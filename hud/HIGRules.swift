@@ -372,6 +372,31 @@ enum AskNotificationRule {
         case lateAnswerToReplacedCard
     }
 
+    /// The line the Walkthrough Record's journal gets for an answer that went to the inbox.
+    ///
+    /// Why it exists: the journal is read in order, and a repeat follows its questions and answers.
+    /// A press on a card that is no longer the open one lands under the entry of the next question,
+    /// so its line names the question it answers and says why it went as a message. Called by
+    /// `HUD.answerAsk` on the routes `.lateAnswer` and `.lateAnswerToReplacedCard`.
+    ///
+    /// @param question - The question of the card pressed, as the session is told about it.
+    /// @param label - The words on the pressed answer.
+    /// @param route - `.lateAnswer` or `.lateAnswerToReplacedCard`.
+    /// @param replacedByAnotherCard - True when `ask.json` holds another card, false when it is gone or unreadable.
+    /// @returns One journal line, indented as the answers `dw` writes.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.lateAnswerJournalLine(question: "❓ 消しますか", label: "続ける", route: .lateAnswer, replacedByAnotherCard: false)
+    /// // "  → 「続ける」（待ち受けが無かったので、メッセージで届けた）"
+    /// ```
+    static func lateAnswerJournalLine(question: String, label: String, route: AnswerRoute, replacedByAnotherCard: Bool) -> String {
+        // The open card answered late: the entry above it in the journal is its own question
+        guard route == .lateAnswerToReplacedCard else { return "  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）" }
+        let why = replacedByAnotherCard ? "確認が差し替わっていた" : "確認が取り下げられていた"
+        return "  → 「\(label)」（「\(question)」への答え。\(why)ので、メッセージで届けた）"
+    }
+
     /// Decide where a press on a Prompt card goes.
     ///
     /// Why it exists: the HUD reads `ask.json` every 0.25 s, so `dw` may have put another card in its

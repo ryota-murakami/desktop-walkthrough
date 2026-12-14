@@ -671,6 +671,10 @@ extension HUD {
     /// {@link AskNotificationRule.lateAnswerMessage} builds ({@link AskNotificationRule.answerRoute}
     /// decides). Called by the card's two answers and by the actions of its system notification.
     ///
+    /// What stays open: the id is read and `ask.json` removed in two steps of this one call, so a card
+    /// `dw` writes between them is still lost. The window is this call's own time, no longer the 0.25 s
+    /// between two refreshes; closing it would take a lock that `dw` and the HUD share.
+    ///
     /// @param answer - "ok" for the first answer, "no" for the second.
     func answerAsk(_ answer: String) {
         guard !askID.isEmpty else { return }
@@ -682,7 +686,8 @@ extension HUD {
         if answer == "ok" { celebrateClear() }
         askOK.isBreathing = false
         // dw may have rewritten or removed ask.json since the last refresh: the id it holds now decides
-        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: idInAskJSON(), waiterAlive: askWaiterAlive())
+        let idNow = idInAskJSON()
+        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: idNow, waiterAlive: askWaiterAlive())
         // One click gets strictly one delivery route: ask-answer or inbox.jsonl, never both
         switch route {
         case .answer:
@@ -694,8 +699,8 @@ extension HUD {
             let text = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
                                                              secondAnswer: answer != "ok", readingCard: askIsReadingCard)
             appendLine(inboxPath, ["text": text])
-            let why = route == .lateAnswer ? "待ち受けが無かった" : "確認が差し替わっていた"
-            appendJournal("  → 「\(label)」（\(why)ので、メッセージで届けた）")
+            appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
+                                                                    replacedByAnotherCard: idNow != nil))
         }
         // A card dw put in place of this one keeps its ask.json
         if route != .lateAnswerToReplacedCard { try? FileManager.default.removeItem(atPath: askPath) }
@@ -716,10 +721,13 @@ extension HUD {
         notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
     }
 
-    /// The id in `ask.json` as it is on disk now; nil when the file is gone or holds no id.
+    /// The id in `ask.json` as it is on disk now; nil when the file is gone, does not parse or holds no id.
     ///
     /// Why it exists: the card on screen is the one the HUD read at its last refresh, and `dw` may
     /// have replaced it since (issue 68). Called by {@link HUD.answerAsk} before it writes anything.
+    /// A file that does not parse is one `dw` is writing (its `>` empties the file before `jq` fills
+    /// it), so the press leaves it for the card to come. A `dw` that dies in between leaves the empty
+    /// file until the next `dw ask`, `dw say` or `dw end`.
     private func idInAskJSON() -> String? {
         guard let data = FileManager.default.contents(atPath: askPath),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
