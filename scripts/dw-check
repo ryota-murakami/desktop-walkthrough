@@ -5694,6 +5694,130 @@ else
   fail "indexed_cases on rows whose cases are gone: '$gone_index'"
 fi
 
+# Rows for cases that only the other suite has: W2 stands in the preview check's section and only the acting check has it,
+# W3 stands in the acting check's section and only the preview check has it. Every case is named in its own section too
+mkdir -p "$scratch/index-wrong-suite/references" "$scratch/index-wrong-suite/hud-tests/unit" "$scratch/index-wrong-suite/hud-tests/acting" \
+  "$scratch/index-wrong-suite/hud-tests/preview"
+cat > "$scratch/index-wrong-suite/references/developing.md" <<'EOF'
+## Checks for the acting UI
+
+| U1 | a case of the unit suite |
+| W1 | a case of the acting check |
+| W2 | a case of the acting check |
+| W3 | a case that only the preview check has |
+
+## Checks for the code preview
+
+| W1 | a case of the preview check |
+| W2 | a case that only the acting check has |
+| W3 | a case of the preview check |
+
+## Checks for the layouts
+EOF
+printf '%s\n' 'report.test("U1", "a") { _ in }' > "$scratch/index-wrong-suite/hud-tests/unit/Tests.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' 'report.test("W2", "b") { _ in }' > "$scratch/index-wrong-suite/hud-tests/acting/Cases.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' 'report.test("W3", "c") { _ in }' > "$scratch/index-wrong-suite/hud-tests/preview/Cases.swift"
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 67: a row whose id only the other suite's cases have fails the check by id and section: the acting
+#   and the preview check each number their own W cases, so a W row is looked up in the suites of its own section;
+#   fails_when=indexed_cases looks the id of a row up in the cases of every suite, so a row left in the wrong section, or
+#   a case renumbered in one suite while the other has the old number, passes;
+#   why_new=the fixture of rows whose cases are gone gives W9 and W4, which no suite has, so a lookup in every suite
+#   fails them just the same;
+#   seam=indexed_cases cut out of scripts/check by sed and run in a folder holding a guide and the suites to read;
+#   no_claim=a case named in prose; which of the sections the unit suite shares a U or V row stands in
+# Act
+wrong_suite_index=$(indexed_cases_lint "$scratch/index-wrong-suite")
+# Assert
+if [ "$wrong_suite_index" = "references/developing.md, \"## Checks for the acting UI\": no case of its suites has W3
+references/developing.md, \"## Checks for the code preview\": no case of its suites has W2
+$gone_hint
+exit 1" ]; then
+  pass "scripts/check's index check names W3 in the acting check's section and W2 in the preview check's, each a case of the other suite only"
+else
+  fail "indexed_cases on rows for cases of the other suite: '$wrong_suite_index'"
+fi
+
+# Rows for a unit case (U9), a render case (V9) and a capture case (R9) that no suite has any more
+mkdir -p "$scratch/index-letters/references" "$scratch/index-letters/hud-tests/unit" "$scratch/index-letters/hud-tests/acting" \
+  "$scratch/index-letters/hud-tests/preview"
+cat > "$scratch/index-letters/references/developing.md" <<'EOF'
+## Checks for the acting UI
+
+| U1 | a case of the unit suite |
+| U9 | a case of the unit suite that was removed |
+| V9 | a render case that was removed |
+| W1 | a case of the acting check |
+| R9 | a capture case that was removed |
+
+## Checks for the code preview
+
+| W1 | a case of the preview check |
+
+## Checks for the layouts
+EOF
+printf '%s\n' 'report.test("U1", "a") { _ in }' > "$scratch/index-letters/hud-tests/unit/Tests.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-letters/hud-tests/acting/Cases.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-letters/hud-tests/preview/Cases.swift"
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 67: a row left behind by a removed case fails the check by id whatever its letter of U, V, W and R,
+#   and the ids of one section are named on one line, in the order of the guide (R, then U, then V);
+#   fails_when=indexed_cases reads rows of one letter only (W), so a removed unit, render or capture case keeps its row;
+#   why_new=the fixture of rows whose cases are gone holds W rows only; the real guide passes, so no run saw a U, V or R
+#   row without its case;
+#   seam=indexed_cases cut out of scripts/check by sed and run in a folder holding a guide and the suites to read;
+#   no_claim=an id in prose (W12 passes in the fixture above); S, N and P rows, which the scripts print and no suite reports
+# Act
+letters_index=$(indexed_cases_lint "$scratch/index-letters")
+# Assert
+if [ "$letters_index" = "references/developing.md, \"## Checks for the acting UI\": no case of its suites has R9 U9 V9
+$gone_hint
+exit 1" ]; then
+  pass "scripts/check's index check names R9, U9 and V9, rows of unit, render and capture cases that are gone"
+else
+  fail "indexed_cases on rows of unit, render and capture cases that are gone: '$letters_index'"
+fi
+
+# A guide without its last section, "## Checks for the layouts", which the unit and the acting suite both read
+mkdir -p "$scratch/index-no-section/references" "$scratch/index-no-section/hud-tests/unit" "$scratch/index-no-section/hud-tests/acting" \
+  "$scratch/index-no-section/hud-tests/preview"
+cat > "$scratch/index-no-section/references/developing.md" <<'EOF'
+## Checks for the acting UI
+
+| U1 | a case of the unit suite |
+| W1 | a case of the acting check |
+
+## Checks for the code preview
+
+| W1 | a case of the preview check |
+EOF
+printf '%s\n' 'report.test("U1", "a") { _ in }' > "$scratch/index-no-section/hud-tests/unit/Tests.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-no-section/hud-tests/acting/Cases.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-no-section/hud-tests/preview/Cases.swift"
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 67: a guide that lacks a section a suite is indexed by fails the check with one line naming the
+#   section for each suite that reads it (two here: unit and acting), and nothing else: the check of rows whose cases are
+#   gone skips the section, and Perl prints no warning on standard error, which indexed_cases_lint reads too;
+#   fails_when=the check of rows whose cases are gone reads a section the guide lacks, so Perl prints "Use of
+#   uninitialized value" lines, or the line that names the missing section goes;
+#   why_new=no guide of these cases lacks a section: the line that names one was never run, and the check of rows added
+#   for issue 67 reads every section a suite names;
+#   seam=indexed_cases cut out of scripts/check by sed and run in a folder holding a guide and the suites to read;
+#   no_claim=a section renamed (the same line); the headings of the real guide, which the first case of this section reads
+# Act
+no_section_index=$(indexed_cases_lint "$scratch/index-no-section")
+# Assert
+if [ "$no_section_index" = "references/developing.md has no section \"## Checks for the layouts\"
+references/developing.md has no section \"## Checks for the layouts\"
+exit 1" ]; then
+  pass "scripts/check's index check names the section a guide lacks once for each suite that reads it, and prints no warning"
+else
+  fail "indexed_cases on a guide without a section: '$no_section_index'"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and
