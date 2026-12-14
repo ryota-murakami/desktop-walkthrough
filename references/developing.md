@@ -88,7 +88,7 @@ The screen border and the acting label (`Claude using Mac`) show only while a wa
 | Command | Checks | Needs | Takes |
 | --- | --- | --- | --- |
 | `scripts/hud-unit` | the rules as plain functions (the U tests) and the label drawn off screen (the V tests) | `swiftc` | about 10 s |
-| `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (W1 to W28 acting, W29 to W33 plus W57 to W59 and W64 to W66 preparing, W60 to W63 Stop opening the Mirror and focusing its Input box) and what its own windows show (the R assertions); last, the `Layout` menu and Default Layout (W34 to W56, see "Checks for the layouts") | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about a minute: a build of about 25 s, then a second status bar for about 45 s, the screen border for about 15 s of them, and in the last 20 s sixteen short launches of a HUD of its own (the first-launch cases), a bar for about a second each (measured in the macOS VM) |
+| `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (W1 to W28 acting, W29 to W33 plus W57 to W59 and W64 to W66 preparing, W60 to W63 Stop opening the Mirror and focusing its Input box, W86 and W87 a Prompt card answered with and without a `dw` process waiting) and what its own windows show (the R assertions); last, the `Layout` menu and Default Layout (W34 to W56, see "Checks for the layouts") | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about a minute: a build of about 25 s, then a second status bar for about 45 s, the screen border for about 15 s of them, and in the last 20 s sixteen short launches of a HUD of its own (the first-launch cases), a bar for about a second each (measured in the macOS VM) |
 | `scripts/hud-acting-check --no-screen` | the same without R | a logged-in macOS session | a few seconds less |
 
 While editing the acting UI run `scripts/hud-unit`, then `scripts/hud-acting-check`. Before a commit run `scripts/check --screen`, which runs both with everything else. CI (the job `hud`) runs `scripts/hud-unit`, type-checks the acting check's sources and runs `scripts/hud-acting-check --no-screen` as its last step; when that step fails, the next one prints the `acting.log` of the kept folder.
@@ -134,7 +134,7 @@ Preparing-label W assertions (`hud-tests/acting/Preparing.swift`, plus `W13` in 
 
 `W60` to `W63` in `hud-tests/acting/StopMirrorFocus.swift` (with `U160` to `U166` in `hud-tests/unit/MirrorFocusRulesTests.swift`) cover pressing Stop to open the Mirror and focus its Input box.
 
-`U268` to `U270` in `hud-tests/unit/HIGRulesTests.swift` cover the message a Prompt card answer sends when no `dw` process waits for it (`AskNotificationRule.lateAnswerMessage`): the second answer of a reading card (`dw wait-user --read`) ends with the pause hint `（読むのを中断：何も聞かずに、続きの合図を待つ）`, every other press keeps the plain `[HUD] <question> → 「<label>」を押しました`.
+`U268` to `U270` in `hud-tests/unit/HIGRulesTests.swift` (with `W86` and `W87` in `hud-tests/acting/LatePromptAnswer.swift`, which press the card's own buttons and read `bridge/inbox.jsonl` and `ask-answer`) cover the message a Prompt card answer sends when no `dw` process waits for it (`AskNotificationRule.lateAnswerMessage`): the second answer of a reading card (`dw wait-user --read`) ends with the pause hint `（読むのを中断：何も聞かずに、続きの合図を待つ）`, every other press keeps the plain `[HUD] <question> → 「<label>」を押しました`.
 
 ## Checks for the code preview
 

@@ -1,0 +1,100 @@
+// The acting check's Prompt card answered with no `dw` process waiting (issue 63): the press reaches
+// `bridge/inbox.jsonl` as a message, and 中断 on a reading card (`dw wait-user --read`) carries the pause
+// hint (W86); with a waiter the answer goes to `ask-answer` and the inbox gets nothing (W87). Read from
+// the HUD's own files. It runs before the layouts, which move the bar.
+import AppKit
+
+extension ActingCheck {
+    // MARK: a Prompt card answered with no dw waiting
+
+    /// The `text` of every line in `bridge/inbox.jsonl`, in order (none while the file is missing).
+    private func inboxTexts() -> [String] {
+        let body = (try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? ""
+        return body.split(separator: "\n").compactMap { line in
+            guard let data = line.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            return object["text"] as? String
+        }
+    }
+
+    /// Open a card from `ask.json`, press one of its two answers with the card's own button, and read
+    /// what the press appended to the inbox.
+    ///
+    /// @param json - The card's `ask.json`, as `cmd_ask` in scripts/dw writes it.
+    /// @param id - The card's id, the same as in `json`.
+    /// @param second - True to press the second answer, false to press the first.
+    /// @returns Whether the card came up with both answers enabled, and the inbox lines the press appended.
+    private func pressAnswer(json: String, id: String, second: Bool) -> (opened: Bool, appended: [String]) {
+        try? json.write(toFile: askPath, atomically: true, encoding: .utf8)
+        let opened = reach(within: 5) {
+            self.hud.askID == id && self.hud.askPanel.isVisible && self.hud.askOK.isEnabled && self.hud.askNo.isEnabled
+        }
+        let before = inboxTexts().count
+        (second ? hud.askNo : hud.askOK).performClick(nil)
+        let appended = Array(inboxTexts().dropFirst(before))
+        // One refresh tick (0.25 s) sees ask.json gone before the next card is written
+        reach { !self.hud.askPanel.isVisible }
+        spin(0.3)
+        return (opened, appended)
+    }
+
+    /// W86 and W87: where a press on a Prompt card goes, with and without a `dw` process waiting for it.
+    func phaseLatePromptAnswer() {
+        defer {
+            // Leave no card, waiter, answer or pending press for the layouts
+            for path in [askPath, askWaiterPath, askAnswerPath] { try? FileManager.default.removeItem(atPath: path) }
+            hud.pendingInput = nil
+            hud.pendingBar.removeFromSuperlayer()
+            hud.refresh()
+            reach { !self.hud.askPanel.isVisible }
+        }
+
+        // Value: protects=issue 63: with no dw process waiting, 中断 pressed on a reading card reaches bridge/inbox.jsonl
+        //   with the pause hint; 次へ on a reading card, and the second answer of a card without "read" right after
+        //   one, reach it as the plain message;
+        //   fails_when=answerAsk keeps the plain message for 中断, passes the wrong answer or read flag to
+        //   lateAnswerMessage, or a card without "read" inherits the flag of the reading card before it;
+        //   seam=ask.json written as cmd_ask writes it, the card's own buttons pressed, inbox.jsonl read back;
+        //   no_claim=how the agent reads the line (no bridge runs here); the words of each case (U268 to U270)
+        report.test("W86", "with no dw waiting, 中断 on a reading card reaches the inbox with the pause hint and other presses with the plain message") { expect in
+            // Arrange: no dw process waits for the answer
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            try? FileManager.default.removeItem(atPath: askAnswerPath)
+            let reading = { (id: String) in
+                "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 2 を読んでください\"}"
+            }
+            let handOver = "{\"buttons\":[],\"icon\":\"🙋\",\"id\":\"late-3\",\"no\":\"できない・中断\",\"ok\":\"完了しました\",\"text\":\"設定を開いてください\"}"
+            // Act
+            let paused = pressAnswer(json: reading("late-1"), id: "late-1", second: true)
+            let next = pressAnswer(json: reading("late-2"), id: "late-2", second: false)
+            let cannot = pressAnswer(json: handOver, id: "late-3", second: true)
+            // Assert
+            expect.equal([paused.opened, next.opened, cannot.opened], [true, true, true], "each card came up with both answers enabled")
+            expect.equal(paused.appended, ["[HUD] 🙋 解説 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"],
+                         "inbox lines after 中断 on a reading card")
+            expect.equal(next.appended, ["[HUD] 🙋 解説 2 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ on a reading card")
+            expect.equal(cannot.appended, ["[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました"],
+                         "inbox lines after できない・中断 on a card without read, right after a reading card")
+            expect.equal(exists(askAnswerPath), false, "ask-answer written with no dw waiting")
+        }
+
+        // Value: protects=issue 63: with a dw process waiting, 中断 on a reading card goes to ask-answer and nothing
+        //   reaches the inbox, as before the hint;
+        //   fails_when=answerAsk appends the late message while a waiter lives, or stops writing ask-answer;
+        //   seam=ask-waiter holds this process's own pid, which kill(pid, 0) finds alive;
+        //   no_claim=the waiting dw process's reply to 中断 (scripts/dw-check holds its ⏸ line)
+        report.test("W87", "with dw waiting, 中断 on a reading card goes to ask-answer and nothing reaches the inbox") { expect in
+            // Arrange: this process stands in for the waiting dw process
+            try? "\(ProcessInfo.processInfo.processIdentifier)".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+            try? FileManager.default.removeItem(atPath: askAnswerPath)
+            let json = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-4\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 2 を読んでください\"}"
+            // Act
+            let paused = pressAnswer(json: json, id: "late-4", second: true)
+            let answer = (try? String(contentsOfFile: askAnswerPath, encoding: .utf8)) ?? "(none)"
+            // Assert
+            expect.equal(paused.opened, true, "the card came up with both answers enabled")
+            expect.equal(paused.appended, [], "inbox lines after 中断 with dw waiting")
+            expect.equal(answer, "late-4 no", "ask-answer after 中断 with dw waiting")
+        }
+    }
+}
