@@ -137,9 +137,10 @@ indexed_cases() {
       if (/^## (.*?)\s*$/) { $heading = $1; $section{$heading} = ""; next }
       $section{$heading} .= $_ if defined $heading;
     }
-    # The ids a suite reports: a string id that opens a call or a tuple, as in report.test("U1", ...) and in the capture
-    # table pixelTests (("R0", ...)), read without comments. N0 and N1 are no cases: endRun prints them inside the text
-    # of a run that checked nothing, never as an id of their own
+    # The ids a suite reports: a string id that opens a report.test or report.record call, or a tuple that opens a line,
+    # as in the capture table pixelTests (("R0", ...)), read without comments. An id-shaped string that opens any other
+    # call (expect.equal("L12", ...)) is no case. N0 and N1 are no cases: endRun prints them inside the text of a run
+    # that checked nothing, never as an id of their own
     my %cases;
     for my $suite (@suites) {
       my $folder = $suite->[0];
@@ -147,9 +148,10 @@ indexed_cases() {
       for my $file (glob "hud-tests/$folder/*.swift") {
         open my $source, "<", $file or die "$file: $!\n";
         my $code = <$source>;
-        # A string is kept as it is, so a // inside one starts no comment
-        $code =~ s{("(?:[^"\\\n]|\\.)*")|//[^\n]*|/\*.*?\*/}{defined $1 ? $1 : ""}gse;
-        $cases{$folder}{$1} = 1 while $code =~ /\(\s*"([A-Z]\d+)"\s*,/g;
+        # A string is kept as it is, so a // inside one starts no comment; a block comment may hold another one
+        $code =~ s{("(?:[^"\\\n]|\\.)*")|//[^\n]*|(/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?2))*+\*/)}{defined $1 ? $1 : ""}gse;
+        $cases{$folder}{$1} = 1 while $code =~ /\breport\.(?:test|record)\(\s*"([A-Z]\d+)"\s*,/g;
+        $cases{$folder}{$1} = 1 while $code =~ /^[ \t]*\(\s*"([A-Z]\d+)"\s*,/mg;
       }
     }
     my ($hit, $unnamed, $gone) = (0, 0, 0);

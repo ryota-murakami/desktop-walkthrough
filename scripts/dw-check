@@ -5818,6 +5818,48 @@ else
   fail "indexed_cases on a guide without a section: '$no_section_index'"
 fi
 
+# A string that looks like an id but opens another call than report.test or report.record, and a call switched off
+# inside a block comment that holds another comment: neither is a case
+mkdir -p "$scratch/index-not-a-case/references" "$scratch/index-not-a-case/hud-tests/unit" "$scratch/index-not-a-case/hud-tests/acting" \
+  "$scratch/index-not-a-case/hud-tests/preview"
+cat > "$scratch/index-not-a-case/references/developing.md" <<'EOF'
+## Checks for the acting UI
+
+| U1 | a case of the unit suite |
+| W1 | a case of the acting check |
+| W9 | a row whose id only a call that is no case holds |
+
+## Checks for the code preview
+
+| W1 | a case of the preview check |
+
+## Checks for the layouts
+EOF
+printf '%s\n' 'report.test("U1", "a") { _ in }' 'expect.equal("L12", label, "the label of line 12")' \
+  '/* off /* why */ report.test("U3", "c") { _ in } */' > "$scratch/index-not-a-case/hud-tests/unit/Tests.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' 'key("W9", 1)' > "$scratch/index-not-a-case/hud-tests/acting/Cases.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-not-a-case/hud-tests/preview/Cases.swift"
+
+# Value: protects=a case is an id that opens a report.test or report.record call, or a tuple that opens a line: a line
+#   label such as "L12" that opens expect.equal asks for no entry, a call inside a block comment that holds another
+#   comment is no case, and a row whose id only such a call holds is named as a row without a case;
+#   fails_when=indexed_cases reads the id of any call that opens with an id-shaped string (it then asks for L12, and
+#   key("W9", 1) stands in for a case that is gone), or ends a block comment at the first */ and reads U3;
+#   why_new=the suites hold "L12" labels and "F1" key names as data, and no run put one first in a call (Codex review
+#   of the pull request for issues 67 and 68);
+#   seam=indexed_cases cut out of scripts/check by sed and run in a folder holding a guide and the suites to read;
+#   no_claim=a tuple that opens a line outside a table of ids, which still counts as a case
+# Act
+not_a_case_index=$(indexed_cases_lint "$scratch/index-not-a-case")
+# Assert
+if [ "$not_a_case_index" = "references/developing.md, \"## Checks for the acting UI\": no case of its suites has W9
+$gone_hint
+exit 1" ]; then
+  pass "scripts/check's index check takes neither expect.equal(\"L12\", ...) nor a call inside a nested block comment for a case, and names W9, a row whose id only key(\"W9\", 1) holds"
+else
+  fail "indexed_cases on calls that are no cases: '$not_a_case_index'"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and

@@ -180,9 +180,11 @@ extension ActingCheck {
         //   cmd_ask, its dw process waiting) reaches the inbox as a late answer to the card pressed, leaves the new card's
         //   ask.json in place and writes no ask-answer; the new card then comes up, and a press on it reaches the waiting dw;
         //   the pending press the bar shows follows the inbox after the first press and ask-answer after the second;
+        //   a press right after the new card opened, as the rest of a double click, is no answer to it;
         //   fails_when=answerAsk answers with the id it read last without reading ask.json again, so it writes the old id
         //   to ask-answer or removes the new card's ask.json; or the HUD never shows the new card after the press; or the
         //   pending press of a replaced card takes the answer route, which reads as delivered at once with no ask-answer;
+        //   or the second click of a double click answers the new card, which opens under the pointer at once;
         //   why_new=W86 to W89 let the HUD read every card before they press it, so the id on screen always matches ask.json;
         //   seam=ask.json rewritten on this thread right before the press, so no 0.25 s refresh runs in between; ask-waiter
         //   holds this process's own pid; ask.json, ask-answer and inbox.jsonl read back;
@@ -211,6 +213,12 @@ extension ActingCheck {
             let newOpened = reach(within: 5) {
                 self.hud.askID == "late-10" && self.hud.askPanel.isVisible && self.hud.askOK.isEnabled && self.hud.askNo.isEnabled
             }
+            // The rest of a double click lands on the new card, which opened where the old one was
+            hud.askOK.performClick(nil)
+            let answerAfterSecondClick = (try? String(contentsOfFile: askAnswerPath, encoding: .utf8)) ?? "(none)"
+            let newStillOpen = hud.askID == "late-10" && hud.askPanel.isVisible
+            // One double-click interval later a press is the user's answer
+            spin(NSEvent.doubleClickInterval + 0.1)
             hud.askOK.performClick(nil)
             let routeAfterPressOnNew = pendingRoute()
             let answerToNew = (try? String(contentsOfFile: askAnswerPath, encoding: .utf8)) ?? "(none)"
@@ -220,6 +228,8 @@ extension ActingCheck {
             expect.equal(answerAfterPress, "(none)", "ask-answer right after the press on the old card")
             expect.equal(appended, ["[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"], "inbox lines after the press on the old card")
             expect.equal(newOpened, true, "the new card came up within 5 s with both answers enabled")
+            expect.equal(answerAfterSecondClick, "(none)", "ask-answer after a second click right after the press on the old card")
+            expect.equal(newStillOpen, true, "the new card still open after that second click")
             expect.equal(answerToNew, "late-10 ok", "ask-answer after the press on the new card")
             expect.equal([routeAfterPress, routeAfterPressOnNew], ["message", "answer"],
                          "the route of the pending press after the press on the old card, and after the press on the new card")

@@ -476,6 +476,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var askPutAway = false
     /// When the current question arrived (for unanswered notification timing).
     var askArrivedAt: Date?
+    /// When a card that `dw` had replaced was last pressed (nil = the last press was on the open card):
+    /// presses within one double-click interval of it are passed over ({@link AskNotificationRule.ignoresPress}).
+    var askReplacedCardPressedAt: Date?
     /// When the current question was first observed continuously out of sight (nil while in sight).
     var askOutOfSightSince: Date?
     /// Id of the question for which a system notification was already delivered (at most one per question).

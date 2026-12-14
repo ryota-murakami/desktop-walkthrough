@@ -289,9 +289,53 @@ func readingCardTests(_ report: TestReport) {
     }
 }
 
-/// U274 and U275: where a press on a Prompt card goes once `dw` may have replaced the card (issue 68), and the
-/// journal line of an answer that went to the inbox.
+/// U274 to U277: where a press on a Prompt card goes once `dw` may have replaced the card (issue 68), the journal
+/// line of an answer that went to the inbox, and what a press on a replaced card leaves out.
 func answerRouteTests(_ report: TestReport) {
+    // Value: protects=after a press on a card dw had replaced, a press within one double-click interval is passed over,
+    //   so the second click of a double click is no answer to the card that opened in its place; a press after the
+    //   interval, and any press when the last one was on the open card, counts;
+    //   fails_when=ignoresPress stops reading the time since the press on the replaced card, passes presses over with
+    //   no such press before, or takes the end of the interval for inside it;
+    //   why_new=the new card opens at once under the pointer since issue 68 (it was removed before), found by the
+    //   adversarial review of /gstack-ship;
+    //   seam=none;
+    //   no_claim=that answerAsk asks the rule first (W90 in hud-acting-check)
+    report.test("U276", "the second click of a double click on a replaced Prompt card is no answer to the card that opens in its place") { expect in
+        // Arrange
+        let pressed = Date(timeIntervalSince1970: 1_000)
+        // Act
+        let secondClick = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.2), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
+        let atTheInterval = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.5), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
+        let later = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(2), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
+        let noReplacedPress = AskNotificationRule.ignoresPress(at: pressed, afterPressOnReplacedCardAt: nil, doubleClickInterval: 0.5)
+        // Assert
+        expect.equal(secondClick, true, "a press 0.2 s after a press on a replaced card is passed over")
+        expect.equal(atTheInterval, false, "a press exactly one double-click interval later counts")
+        expect.equal(later, false, "a press 2 s later counts")
+        expect.equal(noReplacedPress, false, "a press with no press on a replaced card before it counts")
+    }
+
+    // Value: protects=the first answer of a card clears the page in front, except on a card dw has replaced, whose page
+    //   may no longer be the one in front; the second answer clears nothing;
+    //   fails_when=celebratesClear lets a press on a replaced card clear the page in front (it would be marked read for
+    //   a press that was about the page before), or stops clearing on the open card;
+    //   why_new=answerAsk cleared before it knew the route, found by the Codex review of /gstack-ship;
+    //   seam=none;
+    //   no_claim=what celebrateClear draws and writes (it needs a page in front)
+    report.test("U277", "the first answer on a Prompt card dw has replaced does not mark the page in front as read") { expect in
+        // Act
+        let openCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .answer)
+        let lateOnOpenCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswer)
+        let replacedCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswerToReplacedCard)
+        let secondAnswer = AskNotificationRule.celebratesClear(firstAnswer: false, route: .answer)
+        // Assert
+        expect.equal(openCard, true, "first answer on the open card, dw waiting")
+        expect.equal(lateOnOpenCard, true, "first answer on the open card, no dw waiting")
+        expect.equal(replacedCard, false, "first answer on a card dw replaced")
+        expect.equal(secondAnswer, false, "second answer on the open card")
+    }
+
     // Value: protects=the Walkthrough Record's journal line of an answer that went to the inbox: a late answer to the
     //   open card keeps the plain line; a press on a card dw replaced or withdrew names the question it answers and says
     //   which of the two happened;

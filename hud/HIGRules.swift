@@ -382,7 +382,7 @@ enum AskNotificationRule {
     /// @param question - The question of the card pressed, as the session is told about it.
     /// @param label - The words on the pressed answer.
     /// @param route - `.lateAnswer` or `.lateAnswerToReplacedCard`.
-    /// @param replacedByAnotherCard - True when `ask.json` holds another card, false when it is gone or unreadable.
+    /// @param replacedByAnotherCard - True when `ask.json` is there (another card, or one `dw` is still writing), false when it is gone.
     /// @returns One journal line, indented as the answers `dw` writes.
     ///
     /// @example
@@ -391,10 +391,49 @@ enum AskNotificationRule {
     /// // "  → 「続ける」（待ち受けが無かったので、メッセージで届けた）"
     /// ```
     static func lateAnswerJournalLine(question: String, label: String, route: AnswerRoute, replacedByAnotherCard: Bool) -> String {
-        // The open card answered late: the entry above it in the journal is its own question
+        // The open card answered late: the last question entry above it in the journal is its own
         guard route == .lateAnswerToReplacedCard else { return "  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）" }
         let why = replacedByAnotherCard ? "確認が差し替わっていた" : "確認が取り下げられていた"
         return "  → 「\(label)」（「\(question)」への答え。\(why)ので、メッセージで届けた）"
+    }
+
+    /// Whether a press is passed over because it follows a press on a card `dw` had replaced.
+    ///
+    /// Why it exists: after such a press the new card opens at once where the old one was, so the
+    /// second click of a double click would land on its first answer, and the waiting `dw` would take
+    /// a yes to a question the user never read. Called by `HUD.answerAsk` at the start of every press.
+    ///
+    /// @param now - The time of the press.
+    /// @param afterPressOnReplacedCardAt - When a replaced card was last pressed; nil when the last press was on the open card.
+    /// @param doubleClickInterval - The system's double-click time (`NSEvent.doubleClickInterval`), in seconds.
+    /// @returns True while less than one double-click interval has passed since that press.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.ignoresPress(at: t.addingTimeInterval(0.2), afterPressOnReplacedCardAt: t, doubleClickInterval: 0.5) // true
+    /// ```
+    static func ignoresPress(at now: Date, afterPressOnReplacedCardAt: Date?, doubleClickInterval: TimeInterval) -> Bool {
+        // No press on a replaced card came before: every press counts
+        guard let pressedAt = afterPressOnReplacedCardAt else { return false }
+        return now.timeIntervalSince(pressedAt) < doubleClickInterval
+    }
+
+    /// Whether a press marks what the card was about as done (`HUD.celebrateClear`).
+    ///
+    /// Why it exists: the first answer of a hand-over card clears the page in front. A card `dw` has
+    /// replaced was about the page before, which may no longer be the one in front, so its press
+    /// clears nothing. Called by `HUD.answerAsk` once the route is known.
+    ///
+    /// @param firstAnswer - True for the first answer, false for the second.
+    /// @param route - Where the press goes ({@link answerRoute}).
+    /// @returns True for a first answer on any route but `.lateAnswerToReplacedCard`.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswerToReplacedCard) // false
+    /// ```
+    static func celebratesClear(firstAnswer: Bool, route: AnswerRoute) -> Bool {
+        firstAnswer && route != .lateAnswerToReplacedCard
     }
 
     /// Decide where a press on a Prompt card goes.
