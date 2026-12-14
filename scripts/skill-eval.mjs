@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// Asks a headless Claude the questions in fixtures/skill-evals/tasks.json with one copy of the manual
+// (SKILL.md, references/, GLOSSARY.md) and checks each answer. Run it on the manual before and after
+// an edit, then compare: a task the old manual passed must not fail with the new one.
+//
+//   scripts/skill-eval.mjs run <label> <skill-dir> --out <dir> [--trials N] [--model M] [--jobs J] [--task ID]...
+//   scripts/skill-eval.mjs run <label> --no-skill --out <dir>      the control: no manual at all
+//   scripts/skill-eval.mjs compare <before.json> <after.json>      exit 1 when a task got worse
+//
+// The Claude it starts can read files and nothing else (no Bash): it cannot start the HUD.
+import { spawn } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const tasksPath = path.join(repo, 'fixtures/skill-evals/tasks.json')
+
+const SYSTEM = [
+  'You are an agent that has just loaded the skill in ./skill. Its manual is ./skill/SKILL.md.',
+  'Read ./skill/SKILL.md first, then every file it tells you to read for the case at hand.',
+  'If ./skill does not exist, answer from what you know.',
+  'You cannot run commands: say what you would do.',
+  'Answer format: the exact commands you would run, in order, one per line, written as the manual',
+  'writes them (`$DW …`), then at most three sentences. Use only what the files of the skill say.',
+].join(' ')
+
+/**
+ * Compile a pattern of tasks.json, where a leading `(?i)` means "ignore case".
+ *
+ * @param source - The pattern as written in tasks.json.
+ * @returns The regular expression that tests an answer.
+ */
+function pattern(source) {
+  return source.startsWith('(?i)') ? new RegExp(source.slice(4), 'i') : new RegExp(source)
+}
+
+/**
+ * Check one answer against its task.
+ *
+ * @param task - A task of tasks.json (`must`, `must_not`, `order`).
+ * @param answer - What the headless Claude answered.
+ * @returns The reasons the answer fails: empty when it passes.
+ */
+function failures(task, answer) {
+  const reasons = []
+  // Every `must` pattern has to be there
+  for (const source of task.must ?? []) {
+    if (!pattern(source).test(answer)) reasons.push(`missing ${source}`)
+  }
+  // No `must_not` pattern may be there
+  for (const source of task.must_not ?? []) {
+    if (pattern(source).test(answer)) reasons.push(`has ${source}`)
+  }
+  // `order` patterns have to appear first in the order given
+  let last = -1
+  for (const source of task.order ?? []) {
+    const at = answer.search(pattern(source))
+    if (at === -1) continue
+    if (at < last) reasons.push(`out of order ${source}`)
+    last = at
+  }
+  return reasons
+}
+
+/**
+ * Ask one question in a folder that holds the copy of the manual.
+ *
+ * @param cwd - Folder with `skill/` in it (or without, for the control).
+ * @param prompt - The task's question.
+ * @param model - Model alias for `claude --model`.
+ * @returns The answer, or the error text when the call failed.
+ */
+function ask(cwd, prompt, model) {
+  return new Promise((resolve) => {
+    const child = spawn(
+      'claude',
+      // Read-only tools, no skills, no MCP servers, no settings (so no hooks): only the copied manual steers the answer
+      ['-p', prompt, '--system-prompt', SYSTEM, '--tools', 'Read,Grep,Glob', '--disable-slash-commands',
+        '--strict-mcp-config', '--setting-sources', '', '--model', model, '--no-session-persistence'],
+      { cwd, stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+    let out = ''
+    let err = ''
+    child.stdout.on('data', (chunk) => (out += chunk))
+    child.stderr.on('data', (chunk) => (err += chunk))
+    child.on('close', (code) => resolve(code === 0 ? out.trim() : `[claude exited ${code}] ${err.trim()}`))
+  })
+}
+
+/**
+ * Run every task `trials` times, `jobs` at a time, and write the results.
+ *
+ * @param args - Command line after `run`.
+ * @returns Nothing: the results go to `<out>/<label>.json` and a table to stdout.
+ */
+async function run(args) {
+  const label = args[0]
+  const noSkill = args.includes('--no-skill')
+  if (!label || !args.includes('--out') || (!noSkill && !args[1])) return usage()
+  const skillDir = noSkill ? null : path.resolve(args[1])
+  const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback)
+  const out = path.resolve(option('--out', ''))
+  const trials = Number(option('--trials', '2'))
+  const model = option('--model', 'sonnet')
+  const jobs = Number(option('--jobs', '6'))
+  const only = args.flatMap((arg, index) => (arg === '--task' ? [args[index + 1]] : []))
+
+  // The copy the headless Claude reads: the manual and what it points at, nothing else of the repo
+  const cwd = path.join(out, label)
+  mkdirSync(cwd, { recursive: true })
+  if (skillDir) {
+    for (const name of ['SKILL.md', 'references', 'GLOSSARY.md']) {
+      if (existsSync(path.join(skillDir, name))) cpSync(path.join(skillDir, name), path.join(cwd, 'skill', name), { recursive: true })
+    }
+  }
+
+  const tasks = JSON.parse(readFileSync(tasksPath, 'utf8')).filter((task) => only.length === 0 || only.includes(task.id))
+  const queue = tasks.flatMap((task) => Array.from({ length: trials }, (_, trial) => ({ task, trial })))
+  const results = []
+  // A fixed number of workers drain the queue
+  await Promise.all(Array.from({ length: jobs }, async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const answer = await ask(cwd, job.task.prompt, model)
+      results.push({ id: job.task.id, trial: job.trial, failures: failures(job.task, answer), answer })
+    }
+  }))
+  results.sort((a, b) => a.id.localeCompare(b.id) || a.trial - b.trial)
+  writeFileSync(path.join(out, `${label}.json`), JSON.stringify({ label, model, trials, results }, null, 2))
+  for (const task of tasks) {
+    const mine = results.filter((result) => result.id === task.id)
+    const passed = mine.filter((result) => result.failures.length === 0).length
+    const why = [...new Set(mine.flatMap((result) => result.failures))].join('; ')
+    console.log(`${passed}/${mine.length}\t${task.id}${why ? `\t${why}` : ''}`)
+  }
+}
+
+/**
+ * Compare two result files: a task is worse when it passed more often before than after.
+ *
+ * @param beforePath - Results of the manual before the edit.
+ * @param afterPath - Results of the manual after the edit.
+ * @returns Nothing: prints a table and sets exit status 1 when a task got worse.
+ */
+function compare(beforePath, afterPath) {
+  const passes = (file) => {
+    const count = new Map()
+    for (const result of JSON.parse(readFileSync(file, 'utf8')).results) {
+      const entry = count.get(result.id) ?? { passed: 0, total: 0 }
+      entry.total += 1
+      if (result.failures.length === 0) entry.passed += 1
+      count.set(result.id, entry)
+    }
+    return count
+  }
+  const before = passes(beforePath)
+  const after = passes(afterPath)
+  let worse = 0
+  for (const [id, was] of before) {
+    const now = after.get(id) ?? { passed: 0, total: 0 }
+    const verdict = now.passed < was.passed ? 'WORSE' : now.passed > was.passed ? 'better' : 'same'
+    if (verdict === 'WORSE') worse += 1
+    console.log(`${verdict}\t${was.passed}/${was.total} -> ${now.passed}/${now.total}\t${id}`)
+  }
+  process.exitCode = worse > 0 ? 1 : 0
+}
+
+/**
+ * Say how to call the script, for a call it cannot run.
+ *
+ * @returns Nothing: prints the usage and sets exit status 2.
+ */
+function usage() {
+  console.error('usage: skill-eval.mjs run <label> <skill-dir>|--no-skill --out <dir> [--trials N] [--model M] [--jobs J] [--task ID]... | compare <before.json> <after.json>')
+  process.exitCode = 2
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === 'run') await run(rest)
+else if (command === 'compare' && rest.length === 2) compare(rest[0], rest[1])
+else usage()
