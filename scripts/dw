@@ -39,8 +39,10 @@
 #   note --clear                   remove the popup (a new explainer page removes it too)
 #   gate                           only the stop / typing check
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
-#   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval, reading):
+#   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
+#   wait-user --read "<what to read>"             the user reads: 次へ (exit 0) / 中断 (1: a pause, ask nothing) and the
+#                                  feedback button 読んでいます; a question comes from the mirror (76)
 #     both take: --ok "<label>" --no "<label>"   other words on the two answers
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
@@ -1165,9 +1167,10 @@ cmd_step() {
 # ---- questions to the user ----------------------------------------------------------------------
 
 # Consume an answer for open question ID from ask-answer if present, exiting 0 (ok) or 1 (no).
+# READING is true for a reading card (dw wait-user --read), whose second answer is a pause.
 # Returns 1 without exiting when no matching answer is present yet.
 take_ask_answer() {
-  local id="$1" kind="$2" ok_label="$3" no_label="$4" ans=""
+  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans=""
   [ -f "$DW_HOME/ask-answer" ] || return 1
   { IFS= read -r ans < "$DW_HOME/ask-answer"; } 2>/dev/null || true
   ans="${ans%$'\r'}"
@@ -1180,7 +1183,12 @@ take_ask_answer() {
     exit 0
   fi
   journal "  → 「${no_label}」"
-  echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
+  # 中断 on a reading card is a break: a question would come from the mirror, so the agent asks nothing
+  if [ "$reading" = true ]; then
+    echo "⏸ ${no_label}: the user paused the reading: ask nothing. Say it on the bar and wait for their message"
+  else
+    echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
+  fi
   exit 1
 }
 
@@ -1188,19 +1196,27 @@ take_ask_answer() {
 # the question on screen, exit 76 means the user sent a message from the HUD while waiting, and
 # "dw ask --wait" keeps waiting for the same question.
 cmd_ask() {
-  local text="" id waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons=""
+  local text="" id waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
   # button whose press reaches the agent as a message while the question stays open
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ok)     ok_label="${2:?--ok needs a label}"; shift 2 ;;
-      --no)     no_label="${2:?--no needs a label}"; shift 2 ;;
+      --ok)     ok_given="${2:?--ok needs a label}"; shift 2 ;;
+      --no)     no_given="${2:?--no needs a label}"; shift 2 ;;
       --button) buttons="${buttons}${2:?--button needs a label}"$'\n'; shift 2 ;;
+      --read)   reading=true; shift ;;
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
+  # The reading card (wait-user only): 次へ / 中断 and 読んでいます first. Applied once every flag is read,
+  # so --ok and --no win and each --button comes after 読んでいます, whatever their order
+  if [ "$reading" = true ]; then
+    [ "$kind" = wait-user ] || die "dw $kind takes no --read"
+    ok_label="次へ"; no_label="中断"; buttons="読んでいます"$'\n'"$buttons"
+  fi
+  ok_label="${ok_given:-$ok_label}"; no_label="${no_given:-$no_label}"
   [ -n "$text" ] || die "usage: dw $kind \"<text>\" | dw $kind --wait"
   stop_on && { echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; }
   hud_alive || { echo "❓ the HUD is not running: ask in the chat instead" >&2; exit 3; }
@@ -1210,16 +1226,18 @@ cmd_ask() {
   if [ "$text" = "--wait" ]; then
     id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)
     [ -n "$id" ] || die "no pending question to wait for"
-    # The words on the two answers belong to the question that is still open
+    # The words on the two answers, and whether it is a reading card, belong to the question still open
     ok_label=$(jq -r '.ok // "続ける"' "$DW_HOME/ask.json"); no_label=$(jq -r '.no // "キャンセル"' "$DW_HOME/ask.json")
+    reading=$(jq -r '.read == true' "$DW_HOME/ask.json")
     # Return an answer already written for this open question before waiting again
-    take_ask_answer "$id" "$kind" "$ok_label" "$no_label" || true
+    take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
     rm -f "$DW_HOME/ask-answer"
+    # "read" is there only for a reading card
     jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
-      --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" \
-      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons}' > "$DW_HOME/ask.json"
+      --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
+      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons} + (if $reading then {read: true} else {} end)' > "$DW_HOME/ask.json"
     if [ "$kind" = ask ]; then
       printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
     else
@@ -1234,7 +1252,7 @@ cmd_ask() {
   trap 'rm -f "$DW_HOME/ask-waiter"' EXIT
   start_ms=$(now_ms)
   while :; do
-    take_ask_answer "$id" "$kind" "$ok_label" "$no_label" || true
+    take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
     # A typed message or ⏹ wins over the pending question
     if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
     # A message appended to inbox.jsonl ends the wait so the agent can read and answer it right away
@@ -1248,7 +1266,7 @@ cmd_ask() {
       ack_confirmed=0
       while :; do
         # Keep checking for a Prompt card answer while waiting for bridge/ack
-        take_ask_answer "$id" "$kind" "$ok_label" "$no_label" || true
+        take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
         if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
         if [ -f "$BRIDGE/ack" ]; then
           ack_raw=$(read_trimmed "$BRIDGE/ack")
@@ -1268,7 +1286,7 @@ cmd_ask() {
       done
       # Remove ask-waiter first, then check ask-answer once more so a click written while ask-waiter existed is never lost
       rm -f "$DW_HOME/ask-waiter"
-      take_ask_answer "$id" "$kind" "$ok_label" "$no_label" || true
+      take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       if [ "$ack_confirmed" = 1 ]; then
         echo "✉️ the user sent a message from the HUD while the question was open: read it and answer it first. The question stays on the HUD: run 'dw $kind --wait' afterwards to wait for it again" >&2
       else
@@ -1282,7 +1300,7 @@ cmd_ask() {
     [ "$gone" -ge 150 ] && { echo "❓ the HUD closed before an answer: ask in the chat instead" >&2; exit 3; }
     if [ "$waited" -ge $((limit * 10)) ] || { [ "$waited" -ge $((limit * 6)) ] && [ $(($(now_ms) - start_ms)) -ge $((limit * 1000)) ]; }; then
       rm -f "$DW_HOME/ask-waiter"
-      take_ask_answer "$id" "$kind" "$ok_label" "$no_label" || true
+      take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
       exit 75
     fi
