@@ -9,7 +9,7 @@
 #        scripts/check --screen     also run scripts/hud-acting-check and scripts/hud-preview-check: the real HUD
 #                                   on a scratch state folder, made to act and to show code previews (a second
 #                                   status bar, the screen border, an explainer panel and code previews show for
-#                                   about a minute). Exit 3 when everything else passed and one of the two could
+#                                   about three minutes). Exit 3 when everything else passed and one of the two could
 #                                   not look ("not checked": no screen session, no captures allowed, or no page
 #                                   libraries): that is not a pass
 #        scripts/check --strict     pass --strict to scripts/dw-check: exit 3 when everything else passed and
@@ -406,7 +406,7 @@ if [ "$screen" = 1 ]; then
   - HUD: the preview check"
   fi
 else
-  echo "== HUD acting check and HUD preview check: not run (scripts/check --screen runs both; a second status bar, the screen border, an explainer panel and code previews show for about a minute)"
+  echo "== HUD acting check and HUD preview check: not run (scripts/check --screen runs both; a second status bar, the screen border, an explainer panel and code previews show for about three minutes)"
 fi
 
 if [ -n "$failed" ]; then

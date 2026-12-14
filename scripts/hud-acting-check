@@ -9,11 +9,11 @@
 # check. The W assertions read the HUD's own objects (no permission needed); the R assertions look
 # at captures of the HUD's own windows, taken by window number, so nothing else of the screen is in
 # them.
-# It builds for about 25 s (measured in the macOS VM), then shows a second status bar for about 40 s
-# and the screen border for about 15 s of them; in its last 20 s come fifteen short launches of a HUD of
-# its own (the first-launch cases), a bar for about a second each. It never touches the HUD the
+# It builds for about 25 s (measured in the macOS VM), then shows a second status bar for about 105 s
+# (measured there on 2026-12-14, with 88 cases) and the screen border for part of that time; towards the end come
+# twenty-one short launches of a HUD of its own (the first-launch cases), a bar for about a second each. It never touches the HUD the
 # user is watching: its state folder is a scratch one, it registers no system-wide shortcut and it
-# says nothing to VoiceOver. references/developing.md, "Checks for the acting UI", says what each
+# says nothing to VoiceOver. references/developing.md, "Checks for the acting UI" and "Checks for the layouts", says what each
 # id covers and what each S and N asks of whoever reads it.
 #
 # Usage: scripts/hud-acting-check [--no-screen] [--keep]

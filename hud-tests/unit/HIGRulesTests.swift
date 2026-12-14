@@ -236,7 +236,7 @@ private func askJSON(_ json: String) -> [String: Any] {
 
 /// U271 to U273: which `ask.json` makes a reading card, the same for the HUD as for `dw` (issue 65).
 func readingCardTests(_ report: TestReport) {
-    // Value: protects=issue 65: the card cmd_wait_user --read writes ("read": true) is a reading card, so a late 中断 on it
+    // Value: protects=issue 65: the card dw wait-user --read writes ("read": true) is a reading card, so a late 中断 on it
     //   carries the pause hint, and "read": false is not one;
     //   fails_when=isReadingCard rejects a JSON true (a type test that never matches) or reads false as true;
     //   no_claim=that updateAsk calls it on every parse and forgets the flag with the card (W86 and W88 in hud-acting-check)

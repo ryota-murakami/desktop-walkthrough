@@ -88,7 +88,7 @@ The screen border and the acting label (`Claude using Mac`) show only while a wa
 | Command | Checks | Needs | Takes |
 | --- | --- | --- | --- |
 | `scripts/hud-unit` | the rules as plain functions (the U tests) and the label drawn off screen (the V tests) | `swiftc` | about 10 s |
-| `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (W1 to W28 acting, W29 to W33 plus W57 to W59 and W64 to W66 preparing, W60 to W63 Stop opening the Mirror and focusing its Input box, W70 and W71 Stop sent again until the session acknowledges it, W86 to W88 a Prompt card answered with and without a `dw` process waiting and after `dw` withdrew a reading card) and what its own windows show (the R assertions); last, the `Layout` menu and Default Layout (W34 to W56 and W80 to W85, see "Checks for the layouts") | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about two minutes: a build, then a second status bar for about 105 s, the screen border for part of that time, and towards the end twenty-one short launches of a HUD of its own (the first-launch cases), a bar for about a second each (the 105 s measured in the macOS VM on 2026-12-14, with 87 cases) |
+| `scripts/hud-acting-check` | the real HUD on a scratch state folder, made to act: what its own objects say (W1 to W28 acting, W29 to W33 plus W57 to W59 and W64 to W66 preparing, W60 to W63 Stop opening the Mirror and focusing its Input box, W70 and W71 Stop sent again until the session acknowledges it, W86 to W89 a Prompt card answered with and without a `dw` process waiting and after `dw` withdrew a reading card) and what its own windows show (the R assertions); last, the `Layout` menu and Default Layout (W34 to W56 and W80 to W85, see "Checks for the layouts") | a logged-in macOS session; for R, Screen Recording allowed for the terminal | about two minutes: a build, then a second status bar for about 105 s, the screen border for part of that time, and towards the end twenty-one short launches of a HUD of its own (the first-launch cases), a bar for about a second each (the 105 s measured in the macOS VM on 2026-12-14, with 88 cases) |
 | `scripts/hud-acting-check --no-screen` | the same without R | a logged-in macOS session | a few seconds less |
 
 While editing the acting UI run `scripts/hud-unit`, then `scripts/hud-acting-check`. Before a commit run `scripts/check --screen`, which runs both with everything else. CI (the job `hud`) runs `scripts/hud-unit`, type-checks the acting check's sources and runs `scripts/hud-acting-check --no-screen` as its last step; when that step fails, the next one prints the `acting.log` of the kept folder.
@@ -157,13 +157,20 @@ Stop's U and W assertions (`hud-tests/acting/StopMirrorFocus.swift`, with U160 t
 | W70 | a stop the session has not acknowledged is sent again, with the `turnId` of `bridge/state.json`, by the Stop shortcut and by the Stop button while the turn still runs | the same |
 | W71 | once the stop is acknowledged or the turn is idle, the Stop button resumes and the shortcut keeps the stop on | the same |
 
-U268 to U270 in `hud-tests/unit/HIGRulesTests.swift` (with `W86` to `W88` in `hud-tests/acting/LatePromptAnswer.swift`, which press the card's own buttons and read `bridge/inbox.jsonl` and `ask-answer`) cover the message a Prompt card answer sends when no `dw` process waits for it (`AskNotificationRule.lateAnswerMessage`): the second answer of a reading card (`dw wait-user --read`) ends with the pause hint `（読むのを中断：何も聞かずに、続きの合図を待つ）`, every other press keeps the plain `[HUD] <question> → 「<label>」を押しました`. U271 to U273 hold which card is a reading card: one whose `ask.json` holds the JSON boolean `true` for `read`, as `dw wait-user --wait` reads it with jq's `.read == true`; a number, a string, null and a missing key make none (`AskNotificationRule.isReadingCard`).
+U268 to U270 in `hud-tests/unit/HIGRulesTests.swift` (with `W86` to `W89` in `hud-tests/acting/LatePromptAnswer.swift`, which press the card's own buttons and read `bridge/inbox.jsonl` and `ask-answer`) cover the message a Prompt card answer sends when no `dw` process waits for it (`AskNotificationRule.lateAnswerMessage`): the second answer of a reading card (`dw wait-user --read`) ends with the pause hint `（読むのを中断：何も聞かずに、続きの合図を待つ）`, every other press keeps the plain `[HUD] <question> → 「<label>」を押しました`. U271 to U273 hold which card is a reading card: one whose `ask.json` holds the JSON boolean `true` for `read`, as `dw wait-user --wait` reads it with jq's `.read == true`; a number, a string, null and a missing key make none (`AskNotificationRule.isReadingCard`).
 
 | Id | What | When it fails |
 | --- | --- | --- |
-| W86 | with no `dw` waiting, 中断 on a reading card reaches the inbox with the pause hint, and other presses with the plain message | the line carries the value found and the value expected |
+| U268 | a late 中断 on a reading card tells the agent to ask nothing and wait for the user's signal | the line carries the value found and the value expected |
+| U269 | a late 次へ on a reading card reaches the agent as the plain message, without the pause hint | the same |
+| U270 | a late second answer on a card that is not a reading card reaches the agent as the plain message, without the pause hint | the same |
+| U271 | a card whose `ask.json` says `"read": true` is a reading card, and one that says `"read": false` is not | the same |
+| U272 | a card whose `ask.json` says `"read": 1` or `1.0` is not a reading card, as `dw wait-user --wait` reads it | the same |
+| U273 | a card whose `ask.json` says `"read": "true"` or `null`, or has no `"read"`, is not a reading card | the same |
+| W86 | with no `dw` waiting, 中断 on a reading card reaches the inbox with the pause hint, and other presses with the plain message | the same |
 | W87 | with `dw` waiting, 中断 on a reading card goes to `ask-answer` and nothing reaches the inbox | the same |
 | W88 | a reading card that `dw` withdraws (`ask.json` removed) before any press leaves no pause hint on the late second answer of the next card | the same |
+| W89 | a reading card that `dw` replaces in place by a card whose `read` is the number 1 leaves no pause hint on that card's late second answer | the same |
 
 ## Checks for the code preview
 
@@ -333,7 +340,7 @@ The check programs count as migrated: `hud-tests/acting/main.swift` and `hud-tes
 | W84 | a `layout.name` of `1e20` launches without trapping, a stale `place.json` is dropped at launch, and `.layout-lock` makes first launches wait for each other | the same |
 | W85 | a Prompt card placed right under the bar still grows down under it, with its answers enabled, on a taller follow-up question after `ask.json` was removed | the same |
 
-What these checks do not show: a display with a notch and its 38 pt menu bar (the VM has none: U107, U109, U111 and V13 hold the rule and the drawing; W38 sets its bar to 38 pt), a drag by the real pointer (W37 and W43 set the window's origin, which reaches the same delegate calls; a pinned preview held over the bar by the pointer follows it there and drops under it when it is let go), and the window server's delivery of a real press near a button's edge (W38 hands the bar's window a mouse-down and posts its release, and asks `HUD.barTakesPointer` for each point).
+What these checks do not show: a display with a notch and its 38 pt menu bar (the VM has none: U107, U109, U111 and V13 hold the rule and the drawing; W38 sets its bar to 38 pt), a drag by the real pointer (W37 and the preview check's case of a pinned preview moved over the bar set the window's origin, which reaches the same delegate calls; a pinned preview held over the bar by the pointer follows it there and drops under it when it is let go), and the window server's delivery of a real press near a button's edge (W38 hands the bar's window a mouse-down and posts its release, and asks `HUD.barTakesPointer` for each point).
 
 ## Things that bit
 
