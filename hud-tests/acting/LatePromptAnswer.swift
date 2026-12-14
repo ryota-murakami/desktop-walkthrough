@@ -114,7 +114,7 @@ extension ActingCheck {
         //   fails_when=updateAsk never takes the card for a reading card, or keeps askIsReadingCard when ask.json goes away;
         //   why_new=W86 answers every card it opens, so answerAsk clears the flag before the next card arrives;
         //   seam=ask.json written and removed as dw does, the card's own buttons pressed, inbox.jsonl read back;
-        //   no_claim=that the reading card was taken as one (W86 holds that); which dw command removed ask.json
+        //   no_claim=which dw command removed ask.json
         report.test("W88", "a reading card withdrawn by dw before any press leaves no pause hint on the late second answer of the next card") { expect in
             // Arrange: no dw process waits; a reading card opens, then dw removes ask.json before any press
             try? FileManager.default.removeItem(atPath: askWaiterPath)
