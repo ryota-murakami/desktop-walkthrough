@@ -100,7 +100,7 @@ While editing the acting UI run `scripts/hud-unit`, then `scripts/hud-acting-che
 
 A line reads `  ✓ <id> <name>` (passed), `  ✗ <id> <name>: <found>, expected <what>` (failed, with both values) or `  - <id> <name> (not checked)`. The last line starts with the script's name and gives the counts and the time taken, or the reason when the run is not checked (N0, N1); the counts are then on the line before it. Exit status: 0 passed, 1 failed, 2 an unknown argument (named on standard error before the usage text), 3 not checked and nothing failed, which is never a pass.
 
-The tables of ids below and in the next two sections are the index of the cases. Every case of `hud-tests/unit/`, `hud-tests/acting/` and `hud-tests/preview/` is named in it, by its id or inside a range written `U<first> to U<last>`, with the same letter at both ends; a new case gets a row. A range written any other way (a dash, ids in backticks, "the V tests") names only the ids written out in it. The acting check and the preview check each number their own W cases, so a case of the acting check counts only where this section or "Checks for the layouts" names it, and a case of the preview check only where "Checks for the code preview" does. `scripts/check` prints each case that no row names, and fails.
+This section and the next two are the index of the cases, and their tables of ids say what each case covers. Every case of `hud-tests/unit/`, `hud-tests/acting/` and `hud-tests/preview/` is named in them. A case is an id that opens a `report.test` or `report.record` call, or an entry of a table of ids such as `pixelTests` in `hud-tests/acting/Captures.swift`. It is named anywhere in a section of its suite, outside a Markdown comment, by its id or inside a range written `U<first> to U<last>` with the same letter at both ends. A range written any other way (a dash, ids in backticks, "the V tests") names only the ids written out in it. The acting check and the preview check each number their own W cases, so a case of the acting check is named only where this section or "Checks for the layouts" names it, and a case of the preview check only where "Checks for the code preview" does. `scripts/check` prints each case not named, and each U, V, W or R id in the first cell of a table or at an end of a range that no case of the section's suites has (a case removed or renumbered), and fails. N0 and N1 are runs that checked nothing, not cases.
 
 | Id | What | When it fails or is not checked |
 | --- | --- | --- |
@@ -120,6 +120,14 @@ The tables of ids below and in the next two sections are the index of the cases.
 | S4 | the scratch HUD drew its bar within 10 s, holds no system-wide shortcut and runs on the system's clock | read `acting.log` in the kept folder |
 | W | the running HUD's own objects | the line carries the value found and the value expected |
 | R | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
+| R0 | a capture of the check's own magenta window is magenta: later assertions look at real captures | the same |
+| R1 | on screen the border is an opaque blue line at the screen's edge | the same |
+| R2 | on screen the border's glow is there 10 points in and gone 70 points in (no glow with Reduce transparency or Increase contrast) | the same |
+| R3 | on screen the border's corner is rounded: nothing is drawn in the screen's own corner | the same |
+| R4 | on screen the plate is opaque and dark, 145 points wide, and ends 8 points before the red stop button | the same |
+| R5 | on screen the bar at rest holds no plate and no stop button | the same |
+| R6 | on screen the live label follows the clock: the band in the middle at 0.6 seconds, nothing lit at 1.7 seconds | the same |
+| R7 | on screen, while the agent prepares, the dark plate starts where the acting plate started, with no stop button and no border window | the same |
 | N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
 | N1 | not checked: the window server gives the check's process no captures | allow Screen Recording for the terminal (System Settings, Privacy & Security, Screen & System Audio Recording), and run it again. A capture was also refused once for a moment and allowed a minute later: run it again before changing a setting. What a locked screen gives was not tried: a capture that fails while the permission stands is a failed R0, not N1 |
 
