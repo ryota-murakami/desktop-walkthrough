@@ -43,7 +43,7 @@ agy plugin enable desktop-walkthrough
 | `packages/debug`, `fixtures/debug/` | `dw debug`'s IDE side as one committed Node ESM bundle (`dist/debug.mjs`): the `DebuggerBackend` seam with its `jetbrains` (PhpStorm's Debugger MCP Toolset over MCP) and `vscode-bridge` backends, state files, values, Pause page and Note Markdown; and the stand-in IDE, bridge and Chrome its tests and `scripts/dw-check` run against |
 | `hud/` | macOS AppKit `StatusHUD` sources (`HUD`, `Bar`, `Border*`, `Acting*`, `LayoutRules`, `HIGRules`, `Mirror*`, `MirrorFocusRules`, `Explainer`, `CodePreview*`, `AskPrompt`, `AskNotification`, `MenuBarItem`, `Note`, `KeyCast`, `Reading`, `Sound`, `Effects`, `Settings*`, `Controls`, `Appearance`, `PopupFrame`, `Pending`) |
 | `handout/main.swift`, `explainer/*.html`, `sounds/synth.py` | Offscreen WebKit `HandoutRenderer`, Explainer/Code preview/Note/Effects HTML templates, procedural WAV sound generator |
-| `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`) and verification runners |
+| `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check`, `scripts/skill-eval.mjs` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`), verification runners, and the questions that check the manual (`fixtures/skill-evals/tasks.json`) |
 | `hud-tests/`, `fixtures/` | Swift unit (`unit/`), acting (`acting/`), preview (`preview/`), real-pointer (`preview-pointer/`), golden (`fixtures/hud-golden/`), and link (`fixtures/code-links/links.tsv`) test suites |
 
 ## Commands
@@ -58,6 +58,7 @@ pnpm verify                                        # oxlint + prettier check + t
 claude plugin validate . && claude plugin test .   # Claude Code plugin validation and hook suite
 agy plugin validate . --json                       # Antigravity plugin validation (enforces SKILL.md <= 24,000 B)
 .claude/skills/verify-dw-explain-protocol/check.sh # TLA+ protocol verification for dw explain acks
+scripts/skill-eval.mjs run after . --out <dir>     # Ask a headless Claude the manual's questions (run on the old manual too, then `compare`)
 ```
 
 Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop.
@@ -85,6 +86,8 @@ cd ~/.local/state/desktop-walkthrough && test -e layout-before/.kept && sh -c 'f
 ## Reference Pointers
 
 - **Terminology (canonical names)**: read [GLOSSARY.md](GLOSSARY.md) before naming HUD surfaces, states, or commands.
+- **What the user sees on the HUD (surfaces, bar states, Spaces, layouts)**: read [references/hud.md](references/hud.md).
+- **Cutting or moving text of `SKILL.md` or `references/`**: read "Editing the manual" in [references/developing.md](references/developing.md).
 - **HUD/bridge/test development loop & test ID index**: read [references/developing.md](references/developing.md) before changing `hud/`, `hooks/`, `scripts/dw`, or `hud-tests/`.
 - **Antigravity hooks, Reactive Wakeup (`dw watch-inbox`), and harness differences**: read [references/antigravity.md](references/antigravity.md).
 - **Handout export contract & error codes**: read [references/handout.md](references/handout.md) and [fixtures/hud-golden/README.md](fixtures/hud-golden/README.md).

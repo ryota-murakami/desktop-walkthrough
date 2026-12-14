@@ -1,6 +1,6 @@
 # Handout rules and troubleshooting
 
-Detailed contract for `dw handout`. `SKILL.md` carries the summary commands and code table; read this file before troubleshooting a failed export or embedding complex assets.
+The contract of `dw handout`. Read this file when an export fails, before you write audience markers, and before a page embeds images.
 
 ## Export flow and file safety
 
@@ -43,15 +43,21 @@ A page can hold text for one audience only, between two lines that hold nothing 
 - **Links & styles**: links to local files on this Mac emit a warning (colleagues cannot open them). Page `<style>` blocks are stripped so no page restyles another; inline `style` attributes stay.
 - **Secret scan**: checks raw pages, titles, section names, images (SVG text raw & decoded, embedded SVG images, PNG/JPEG/GIF/WebP/font metadata including decoded XMP and inflated compressed text), and rendered HTML (entities like `&amp;`; `<template>` is stripped). Findings report `page N:LINE` and shape name, never file name or secret value. Image pixels (e.g. a token visible in a screenshot) are not OCR'd; review every screenshot before sharing.
 
-## Error code recovery details
+## Error codes
 
-- `HANDOUT_EMPTY`: show pages with `$DW explain` while recording, or pass another record name from `$DW records`.
-- `HANDOUT_RECORD`: re-run once no page is being written; check permissions; ensure one plain file per page number under `pages/`; remove symlinks/pipes/folders/line-break filenames or leftover hidden `.NN.aside.*` / `.N.clearing.*` files.
-- `HANDOUT_MARKER`: fix markers in `pages/NN-*.md` at column 0 on their own lines; if that exported record is currently running, refresh its HUD copy with `$DW explain <file> --page N --record <record-name>`.
-- `HANDOUT_VENDOR`: run `$DW doctor` and verify network access so `dw` can fetch pinned vendor libraries.
-- `HANDOUT_SECRET`: remove the literal value from the page/metadata (reference `op://…` instead, or re-save image without metadata) and re-export.
-- `HANDOUT_DIAGRAM` / `HANDOUT_OVERFLOW`: fix the Mermaid diagram at the reported line or remove inline styles changing diagram text size; run `$DW doctor` if every diagram fails.
-- `HANDOUT_IMAGE`: point at a valid local PNG/JPG/GIF/WebP/AVIF/SVG under 20 MB (100 MB total); replace video/audio/CSS `url()` with static images; inline SVG `<use>`/`<feImage>`.
-- `HANDOUT_TEMPLATE` / `HANDOUT_VERIFY`: skill bug — report with the full message; nothing was published.
-- `HANDOUT_RENDERER`: inspect the log path printed, run `$DW doctor`, and test hanging pages with `$DW explain`.
-- `HANDOUT_OUT_EXISTS`: choose a different `--out` regular file path (never a directory, symlink, pipe, or non-Handout file).
+A failure exits `1` with one of these codes, writes nothing and never replaces a file that is not a Handout.
+
+| Code | Cause | Fix |
+| --- | --- | --- |
+| `HANDOUT_EMPTY` | record has no pages | show pages with `$DW explain` while recording, or pass another record name from `$DW records` |
+| `HANDOUT_RECORD` | concurrent change, unreadable/duplicate page, symlink/pipe/folder, or hidden `.NN.aside.*` | re-run once no page is being written; check permissions; keep one plain file per page number under `pages/`; remove symlinks, pipes, folders, line-break filenames and leftover hidden `.NN.aside.*` / `.N.clearing.*` files |
+| `HANDOUT_MARKER` | mismatched, malformed, or list-nested audience marker (`page N:LINE`) | fix the markers in `pages/NN-*.md`: each on its own line at column 0; if that record is running, refresh its HUD copy with `$DW explain <file> --page N --record <record-name>` |
+| `HANDOUT_VENDOR` | Explainer library missing, changed, or failed to load | run `$DW doctor` and check the network, so `dw` can fetch the pinned vendor libraries |
+| `HANDOUT_SECRET` | secret shape in source, title, section, image/metadata, or rendered HTML | remove the literal value from the page or the metadata (reference `op://…` instead, or re-save the image without metadata) and re-export |
+| `HANDOUT_DIAGRAM` | diagram failed to render or lay out | fix the Mermaid diagram at the reported line; run `$DW doctor` if every diagram fails |
+| `HANDOUT_OVERFLOW` | diagram label overflows its Mermaid box | remove the inline style that changes the diagram's text size, or shorten the label |
+| `HANDOUT_IMAGE` | missing/remote/invalid/oversized image, media, CSS `url()`, or `<use>`/`<feImage>` | point at a valid local PNG/JPG/GIF/WebP/AVIF/SVG under 20 MB (100 MB total); replace video, audio and CSS `url()` with static images; inline SVG `<use>`/`<feImage>` |
+| `HANDOUT_TEMPLATE` | `explainer/page.html` missing reading-marks markers | skill bug: report with the full message; nothing was published |
+| `HANDOUT_VERIFY` | finished Handout lost diagram labels or controls under CSP | skill bug: report with the full message; nothing was published |
+| `HANDOUT_RENDERER` | renderer failed, timed out (30 s/page, 10 min total), or crashed | inspect the log path printed, run `$DW doctor`, and test hanging pages with `$DW explain` |
+| `HANDOUT_OUT_EXISTS` | `--out` is a dir/symlink/pipe, non-Handout file, or unwritable | choose another regular file path for `--out` (never a directory, symlink, pipe, or non-Handout file) |

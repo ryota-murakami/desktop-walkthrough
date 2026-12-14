@@ -193,7 +193,7 @@ test('a failed build names at least one coded reason', () => {
   expect(withParsed.success).toBe(true)
 })
 
-test('a failure code outside the HANDOUT_* table is refused, so SKILL.md can list every code', () => {
+test('a failure code outside the HANDOUT_* table is refused, so references/handout.md can list every code', () => {
   // Arrange
   const result = {
     v: 1,
