@@ -2,6 +2,13 @@
 
 Project guide and agent instructions for `desktop-walkthrough` (`AGENTS.md` is a symlink to this file).
 
+## One User, One Mac
+
+This plugin is ryotamurakami's own, for this Mac (the one [references/this-mac.md](references/this-mac.md) describes). It has no other user and runs on no other machine.
+
+- Never weigh "other users", "end users" or "another machine" in a design, a question, a review or a doc.
+- How ryotamurakami works goes into `SKILL.md` and `references/`; a fact about this Mac goes into `references/this-mac.md`.
+
 ## Requirements
 
 - **Runtime (macOS)**: [agent-desktop](https://github.com/vercel-labs/agent-desktop) native binary with Accessibility permission (`System Settings -> Privacy & Security -> Accessibility`), `jq`, Xcode Command Line Tools (`swiftc`), and `Terminal.app` (for `dw term`). Optional: `python3` (renders WAV sound effects; without it the HUD runs silently). Check with `scripts/dw doctor`.
@@ -9,7 +16,7 @@ Project guide and agent instructions for `desktop-walkthrough` (`AGENTS.md` is a
 - **`dw debug` runtime (optional)**: Node `>=22` on `PATH` for the committed `packages/debug/dist/debug.mjs` (zero `node_modules`), and an IDE whose debugger an agent can call: PhpStorm with its built-in MCP server on (`Settings | Tools | MCP Server`; it has the Debugger MCP Toolset), or Cursor / VS Code with the `laststance.vscode-debug-mcp-bridge` extension. `scripts/dw doctor` says which answers.
 - **Code previews on GitHub links (optional)**: `git` (reads matching local clones without fetching) and `gh` (fallback when no local clone matches). `DW_CODE_WAIT` (default `10` s, max `300` s) bounds each `gh` call; `DW_CODE_BUDGET` (default `20` s) bounds total code-read time per command (`dw explain`, `dw explain --rebuild`, `dw resume`). Cached files live in `~/.local/state/desktop-walkthrough/explain/code/` (`0700`/`0600`), skip reading when `explain.codePreview` is off, and are cleared by `dw explain --clear`, `dw explain --clear-code`, `dw start`, and `dw end`.
 - **Screen-capture & real-pointer checks**: `scripts/hud-acting-check` (for `R` window captures; `--no-screen` skips `R`), `scripts/hud-preview-check --captures`, `scripts/hud-preview-pointer-check --captures`, and `scripts/check --screen` require Screen Recording permission for the terminal (`System Settings -> Privacy & Security -> Screen & System Audio Recording`). `scripts/hud-preview-pointer-check` (opt-in `CGEvent` check, excluded from `scripts/check --screen`) also requires Accessibility permission and hands-off or VM execution.
-- **Development (packages & hooks)**: Node `>=22.12` and `pnpm` (`pnpm@12.21.0`; run `pnpm install`, then `pnpm verify` or `pnpm check`). Claude Code end users need neither; Antigravity and `dw debug` end users need only Node `>=22` (no `pnpm` or `node_modules`) because built artifacts (`packages/mirror/dist/index.html`, `packages/handout/dist/*`, `packages/agy-bridge/dist/bridge.mjs`, `packages/debug/dist/debug.mjs`) are committed.
+- **Development (packages & hooks)**: Node `>=22.12` and `pnpm` (`pnpm@12.21.0`; run `pnpm install`, then `pnpm verify` or `pnpm check`). A walkthrough needs neither: Claude Code runs the hooks as they are, and Antigravity and `dw debug` need only Node `>=22` (no `pnpm` or `node_modules`) because built artifacts (`packages/mirror/dist/index.html`, `packages/handout/dist/*`, `packages/agy-bridge/dist/bridge.mjs`, `packages/debug/dist/debug.mjs`) are committed.
 - **Runtime state & records**: built HUD binaries (`StatusHUD`, `HandoutRenderer`), `settings.json`, logs, and `dw debug`'s state (`debug/`: sessions, layout, the Debug browser's Chrome profile) live in `~/.local/state/desktop-walkthrough/` (never in this repo). Recorded walkthroughs live in `~/.config/desktop-walkthrough/walkthroughs/`.
 
 ## Local Dev Linking

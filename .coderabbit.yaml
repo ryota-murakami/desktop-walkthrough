@@ -32,7 +32,7 @@ reviews:
     modes 0700 and 0600. A change that prints another process's arguments, sends a header to
     another address, or widens a file mode is high risk.
 
-  # Built output is committed on purpose (end users install no node_modules) and is not reviewed.
+  # Built output is committed on purpose (a walkthrough runs without node_modules) and is not reviewed.
   # CI checks that each bundle is the build of its sources.
   path_filters:
     - '!**/dist/**'
@@ -42,7 +42,8 @@ reviews:
     - path: '**'
       instructions: |
         This repository is desktop-walkthrough: a plugin for Claude Code and for Antigravity that
-        lets an agent show its work on a Mac. Its parts:
+        lets an agent show its work on a Mac. It has one user, ryotamurakami, on one Mac: do not
+        ask for support of other users, other machines or other setups. Its parts:
         - SKILL.md: the manual the agent follows. For this product it is code.
         - scripts/dw: the `dw` CLI the agent calls (bash).
         - hud/: the native HUD the user sees (Swift, AppKit).
@@ -138,7 +139,7 @@ reviews:
 
     - path: 'packages/**'
       instructions: |
-        TypeScript, ESM, strict. End users have no node_modules: what ships is the committed
+        TypeScript, ESM, strict. A walkthrough runs without node_modules: what ships is the committed
         bundle of each package (packages/mirror/dist/index.html, packages/handout/dist/*,
         packages/agy-bridge/dist/bridge.mjs, packages/debug/dist/debug.mjs).
         - A change to the sources of packages/mirror, packages/handout, packages/agy-bridge,
