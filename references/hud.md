@@ -30,12 +30,8 @@ Each block has a 読んだ ▼ button and notes have 理解した (HUD plays sou
 
 ## The user's controls
 
-Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the menu bar item (settings), closing, and hiding (right ⌘+⌥, or the shortcut in `hud.toggleKey`) belong to the user.
+Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the optional menu bar item (settings), closing, and hiding (right ⌘+⌥, or the shortcut in `hud.toggleKey`) belong to the user.
 
 ## Layouts
 
 In Default Layout on the primary display (the line `$DW start` prints ends with `status bar under the menu bar`), the bar stays under the menu bar and both `$DW stage` and `$DW layout` start windows below it down to the Dock (on another display, windows place as before and the bar stays there).
-
-## State
-
-State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot.

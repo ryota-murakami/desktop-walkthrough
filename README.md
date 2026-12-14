@@ -6,7 +6,7 @@ Narrated macOS desktop walkthrough plugin for Claude Code and Antigravity (Gemin
 
 ## Install
 
-On ryotamurakami's Mac this repository is the installed plugin: Claude Code loads it through a symlink, and Antigravity through its plugin folder. See "Local Dev Linking" in [CLAUDE.md](CLAUDE.md) and [references/antigravity.md](references/antigravity.md).
+On ryotamurakami's Mac, Claude Code loads this repository through a symlink ("Local Dev Linking" in [CLAUDE.md](CLAUDE.md)). Antigravity runs a copy in `~/.gemini/config/plugins/desktop-walkthrough`: install it again after a change ([references/antigravity.md](references/antigravity.md)).
 
 ## Usage
 

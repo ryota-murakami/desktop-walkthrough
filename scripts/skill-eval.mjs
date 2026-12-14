@@ -22,7 +22,7 @@ const SYSTEM = [
   'If ./skill does not exist, answer from what you know.',
   'You cannot run commands: say what you would do.',
   'Answer format: the exact commands you would run, in order, one per line, written as the manual',
-  'writes them (`$DW …`), then at most three sentences. Use only what the files of the skill say.',
+  'writes them (`$DW …`), then at most three sentences in English. Use only what the files of the skill say.',
 ].join(' ')
 
 /**

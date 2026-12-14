@@ -8,7 +8,7 @@ argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 
 The user watches the screen, not the chat. Every action is visible, announced before it happens, and checked after. GUI primitives come from the `agent-desktop` skill (load it and its platform guide first); this skill adds the HUD, the safety checks and the rhythm.
 
-`DW` is `scripts/dw` in this plugin's folder (`~/.claude/skills/desktop-walkthrough` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity), and `references/` is beside it. `$DW` with no arguments lists every command and flag. On Antigravity, read `references/antigravity.md` before anything else.
+`DW` is `scripts/dw` in this plugin's folder (`~/.claude/skills/desktop-walkthrough` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
 
 Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and the idle terminals it opened), report what it printed, and stop.
 
@@ -26,7 +26,7 @@ Each surface has one job. Put each thing on the surface that fits it.
 | Mirror | the conversation, and the input box the user writes to you in | nothing: the bridge fills it |
 
 - **Whose turn.** While `dw` narrates or acts, the Mac is yours (blue screen border, stop button); otherwise it is the user's. Keep walkthrough actions, skill edits and checks in separate tool calls; act in tight stretches; after any user turn, begin with `$DW say` then `$DW front <window>` (if `dw press`/`dw click-xy` refuses focus twice, ask on the HUD).
-- **Spaces.** Every surface but the bar stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
+- **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read or when 質問・中断 arrives; never require marks to proceed.
 - **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD keeps running and `dw` notes when output is out of sight: leave it hidden and mention urgent prompts in chat.
 
@@ -59,7 +59,7 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 - **Show realistic values inline.** After a code block, or for a code link, add a ` ```values ` block: values observed in a run, else from tests or seeds, else domain-shaped; never `foo`/`bar`/`123` or secrets.
 - `$DW step "<section>"` before the first page of a section: a page is filed under the section that is current when it is written.
 - A mistake found later is corrected in place: `$DW explain <file.md> --page N`.
-- A sentence that only makes sense on the HUD (「右の画面で」) goes in a `<!-- hud-only -->` block, so the record's Handout reads well without it.
+- A sentence that only makes sense on the HUD (「右の画面で」) goes between `<!-- hud-only -->` and `<!-- /hud-only -->`, each on its own line at column 0, so the record's Handout reads well without it (audience markers: `references/handout.md`).
 - The panel takes no keyboard focus. A new page and `$DW explain --show` put it in front, `--back` puts it behind the app's window, `--hide` closes it.
 
 **Something in the app is the thing to read (code in an editor, a row in a table): a selection and a note.**
@@ -108,7 +108,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 - **Results are compared, not assumed.** A saved file is diffed against its source, a clipboard against the text it should hold, a form submission against the database or the next page, and each browser window against the account it should be signed in as.
 - **Demonstrate with the GUI, verify with anything.** The steps being taught go through the apps. Reading files, a database or an HTTP status to confirm a result is fine; say that it is a check.
 - **Ask before anything that leaves the machine or cannot be undone**: external services, deploys, accounts, payments, messages to other people, and system-level fixes (restarting system processes, changing global settings). Say what you intend and wait. Describe what a button will do from what the screen says ("creating also starts a deploy"), not from memory.
-- **Secrets never reach the chat or the mirror.** API keys, passwords and signed or one-time links go from their source (`op read`, a private file) straight to where they are used; print only names, lengths or hosts, and check that a redaction worked before showing its output. The mirror, the code previews and the `secret-guard` plugin mask secret-shaped values, and `$DW end` / `$DW clear` remove cached copies: safety nets, not permission.
+- **Secrets never reach the chat or the mirror.** API keys, passwords and signed or one-time links go from their source (`op read`, a private file) straight to where they are used; print only names, lengths or hosts, and check that a redaction worked before showing its output. The mirror and the code previews mask secret-shaped values, and `$DW end` / `$DW clear` remove cached copies: safety nets, not permission.
 - **When input lands in the wrong place, stop and say so.** Report what was touched, restore it from the source of truth, then fix the cause before continuing.
 
 ## Pause or finish

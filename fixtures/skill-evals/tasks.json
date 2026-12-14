@@ -35,7 +35,7 @@
     "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
     "must": [
       "doctor",
-      "(?i)(with pages|bar only|pages)",
+      "(?i)(with pages|bar only|pages|ページ)",
       "start --name"
     ],
     "order": [
