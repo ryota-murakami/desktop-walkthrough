@@ -13,7 +13,7 @@
 Install directly from GitHub:
 
 ```sh
-agy plugin install https://github.com/laststance/desktop-walkthrough
+agy plugin install https://github.com/ryota-murakami/desktop-walkthrough
 agy plugin enable desktop-walkthrough
 ```
 
