@@ -136,6 +136,23 @@ async function run(args) {
 }
 
 /**
+ * Count, per task, how many trials of a result file passed.
+ *
+ * @param file - A `<label>.json` that `run` wrote.
+ * @returns Task id to `{ passed, total }`.
+ */
+function passes(file) {
+  const count = new Map()
+  for (const result of JSON.parse(readFileSync(file, 'utf8')).results) {
+    const entry = count.get(result.id) ?? { passed: 0, total: 0 }
+    entry.total += 1
+    if (result.failures.length === 0) entry.passed += 1
+    count.set(result.id, entry)
+  }
+  return count
+}
+
+/**
  * Compare two result files: a task is worse when it passed more often before than after.
  *
  * @param beforePath - Results of the manual before the edit.
@@ -143,16 +160,6 @@ async function run(args) {
  * @returns Nothing: prints a table and sets exit status 1 when a task got worse.
  */
 function compare(beforePath, afterPath) {
-  const passes = (file) => {
-    const count = new Map()
-    for (const result of JSON.parse(readFileSync(file, 'utf8')).results) {
-      const entry = count.get(result.id) ?? { passed: 0, total: 0 }
-      entry.total += 1
-      if (result.failures.length === 0) entry.passed += 1
-      count.set(result.id, entry)
-    }
-    return count
-  }
   const before = passes(beforePath)
   const after = passes(afterPath)
   let worse = 0
