@@ -1,7 +1,8 @@
 // The acting check's Prompt card answered with no `dw` process waiting (issue 63): the press reaches
 // `bridge/inbox.jsonl` as a message, and 中断 on a reading card (`dw wait-user --read`) carries the pause
-// hint (W86); with a waiter the answer goes to `ask-answer` and the inbox gets nothing (W87). Read from
-// the HUD's own files. It runs before the layouts, which move the bar.
+// hint (W86); with a waiter the answer goes to `ask-answer` and the inbox gets nothing (W87); a reading
+// card that `dw` withdraws leaves no hint on the next card's late answer (W88, issue 65). Read from the
+// HUD's own files. It runs before the layouts, which move the bar.
 import AppKit
 
 extension ActingCheck {
@@ -38,7 +39,8 @@ extension ActingCheck {
         return (opened, appended)
     }
 
-    /// W86 and W87: where a press on a Prompt card goes, with and without a `dw` process waiting for it.
+    /// W86 to W88: where a press on a Prompt card goes, with and without a `dw` process waiting for it,
+    /// and after `dw` withdrew a reading card.
     func phaseLatePromptAnswer() {
         defer {
             // Leave no card, waiter, answer or pending press for the layouts
@@ -95,6 +97,33 @@ extension ActingCheck {
             expect.equal(paused.opened, true, "the card came up with both answers enabled")
             expect.equal(paused.appended, [], "inbox lines after 中断 with dw waiting")
             expect.equal(answer, "late-4 no", "ask-answer after 中断 with dw waiting")
+        }
+
+        // Value: protects=issue 65: a reading card that dw withdraws (ask.json removed, as cmd_focus_chat or a stop in
+        //   cmd_ask does) leaves no read flag behind: the second answer of the card without "read" that comes next,
+        //   pressed with no dw waiting, reaches the inbox as the plain message;
+        //   fails_when=updateAsk keeps askIsReadingCard when ask.json goes away and a card without "read" leaves it as it was;
+        //   why_new=W86 answers every card it opens, so answerAsk clears the flag before the next card arrives;
+        //   seam=ask.json written and removed as dw does, the card's own buttons pressed, inbox.jsonl read back;
+        //   no_claim=that the reading card was taken as one (W86 holds that); which dw command removed ask.json
+        report.test("W88", "a reading card withdrawn by dw before any press leaves no pause hint on the late second answer of the next card") { expect in
+            // Arrange: no dw process waits; a reading card opens, then dw removes ask.json before any press
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            try? FileManager.default.removeItem(atPath: askAnswerPath)
+            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-5\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 3 を読んでください\"}"
+            try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
+            let readingOpened = reach(within: 5) { self.hud.askID == "late-5" && self.hud.askPanel.isVisible }
+            try? FileManager.default.removeItem(atPath: askPath)
+            let withdrawn = reach(within: 5) { self.hud.askID.isEmpty && !self.hud.askPanel.isVisible }
+            let handOver = "{\"buttons\":[],\"icon\":\"🙋\",\"id\":\"late-6\",\"no\":\"できない・中断\",\"ok\":\"完了しました\",\"text\":\"設定を開いてください\"}"
+            // Act
+            let cannot = pressAnswer(json: handOver, id: "late-6", second: true)
+            // Assert
+            expect.equal([readingOpened, withdrawn, cannot.opened], [true, true, true],
+                         "the reading card came up and went with ask.json, and the next card came up with both answers enabled")
+            expect.equal(cannot.appended, ["[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました"],
+                         "inbox lines after できない・中断 on the card that followed a withdrawn reading card")
+            expect.equal(exists(askAnswerPath), false, "ask-answer written with no dw waiting")
         }
     }
 }
