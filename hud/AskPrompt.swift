@@ -233,7 +233,7 @@ extension HUD {
             askOK.label = AskNotificationRule.resolvedLabel(obj["ok"] as? String, fallback: AskNotificationRule.defaultOKLabel)
             askNo.label = AskNotificationRule.resolvedLabel(obj["no"] as? String, fallback: AskNotificationRule.defaultNoLabel)
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
-            askIsReadingCard = (obj["read"] as? Bool) == true
+            askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
             let icon = (obj["icon"] as? String) ?? "❓"
             askIconText = icon
             // What the session is told about this question keeps the icon as text

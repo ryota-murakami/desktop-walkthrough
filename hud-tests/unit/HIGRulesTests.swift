@@ -6,6 +6,7 @@
 // - Optional Liquid Glass gating and dark dimming scrim on macOS 26+ (U260 to U261)
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
 // - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
+// - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -219,6 +220,72 @@ func lateAnswerMessageTests(_ report: TestReport) {
         // Assert
         expect.equal(cannot, "[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました", "message for できない・中断 on a dw wait-user card")
         expect.equal(cancel, "[HUD] ❓ このファイルを消しますか → 「キャンセル」を押しました", "message for キャンセル on a dw ask card")
+    }
+}
+
+/// The object `JSONSerialization` makes of an `ask.json` text, as `HUD.updateAsk` parses the file.
+///
+/// Why it exists: U271 to U273 feed {@link AskNotificationRule.isReadingCard} the values the HUD gets,
+/// where a JSON `1` and a JSON `true` are both `NSNumber`s; Swift literals would not be.
+///
+/// @param json - The text of an `ask.json`.
+/// @returns Its keys and values, or an empty object when the text is no JSON object.
+private func askJSON(_ json: String) -> [String: Any] {
+    ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]) ?? [:]
+}
+
+/// U271 to U273: which `ask.json` makes a reading card, the same for the HUD as for `dw` (issue 65).
+func readingCardTests(_ report: TestReport) {
+    // Value: protects=issue 65: the card cmd_wait_user --read writes ("read": true) is a reading card, so a late 中断 on it
+    //   carries the pause hint, and "read": false is not one;
+    //   fails_when=isReadingCard rejects a JSON true (a type test that never matches) or reads false as true;
+    //   no_claim=that updateAsk calls it on every parse and forgets the flag with the card (W86 and W88 in hud-acting-check)
+    report.test("U271", "a card whose ask.json says \"read\": true is a reading card, and one that says \"read\": false is not") { expect in
+        // Arrange
+        let reading = askJSON(#"{"id":"r-1","read":true,"text":"解説 2 を読んでください"}"#)
+        let notReading = askJSON(#"{"id":"r-2","read":false,"text":"解説 2 を読んでください"}"#)
+        // Act
+        let readingIsReadingCard = AskNotificationRule.isReadingCard(read: reading["read"])
+        let notReadingIsReadingCard = AskNotificationRule.isReadingCard(read: notReading["read"])
+        // Assert
+        expect.equal(readingIsReadingCard, true, "reading card for \"read\": true")
+        expect.equal(notReadingIsReadingCard, false, "reading card for \"read\": false")
+    }
+
+    // Value: protects=issue 65: "read": 1 or 1.0, which JSONSerialization hands over as an NSNumber that as? Bool reads as
+    //   true, makes no reading card, as jq's .read == true says in dw wait-user --wait, so the HUD adds no pause hint
+    //   that the waiting dw would not print;
+    //   fails_when=isReadingCard casts with as? Bool or reads the number's value;
+    //   no_claim=that a writer emits a number (cmd_ask writes true or no key)
+    report.test("U272", "a card whose ask.json says \"read\": 1 or 1.0 is not a reading card, as dw wait-user --wait reads it") { expect in
+        // Arrange
+        let one = askJSON(#"{"id":"r-3","read":1,"text":"解説 2 を読んでください"}"#)
+        let onePointZero = askJSON(#"{"id":"r-4","read":1.0,"text":"解説 2 を読んでください"}"#)
+        // Act
+        let oneIsReadingCard = AskNotificationRule.isReadingCard(read: one["read"])
+        let onePointZeroIsReadingCard = AskNotificationRule.isReadingCard(read: onePointZero["read"])
+        // Assert
+        expect.equal(oneIsReadingCard, false, "reading card for \"read\": 1")
+        expect.equal(onePointZeroIsReadingCard, false, "reading card for \"read\": 1.0")
+    }
+
+    // Value: protects=issue 65: "read" as the string "true", as null, or no "read" at all makes no reading card, as jq's
+    //   .read == true says in dw wait-user --wait;
+    //   fails_when=isReadingCard reads the words of a string, or takes null or a missing key for true;
+    //   no_claim=that a writer emits a string or null (cmd_ask writes true or no key)
+    report.test("U273", "a card whose ask.json says \"read\": \"true\" or null, or has no \"read\", is not a reading card") { expect in
+        // Arrange
+        let text = askJSON(#"{"id":"r-5","read":"true","text":"解説 2 を読んでください"}"#)
+        let null = askJSON(#"{"id":"r-6","read":null,"text":"解説 2 を読んでください"}"#)
+        let missing = askJSON(#"{"id":"r-7","text":"設定を開いてください"}"#)
+        // Act
+        let textIsReadingCard = AskNotificationRule.isReadingCard(read: text["read"])
+        let nullIsReadingCard = AskNotificationRule.isReadingCard(read: null["read"])
+        let missingIsReadingCard = AskNotificationRule.isReadingCard(read: missing["read"])
+        // Assert
+        expect.equal(textIsReadingCard, false, "reading card for \"read\": \"true\"")
+        expect.equal(nullIsReadingCard, false, "reading card for \"read\": null")
+        expect.equal(missingIsReadingCard, false, "reading card without \"read\"")
     }
 }
 
