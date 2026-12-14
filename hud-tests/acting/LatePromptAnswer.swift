@@ -2,8 +2,9 @@
 // `bridge/inbox.jsonl` as a message, and 中断 on a reading card (`dw wait-user --read`) carries the pause
 // hint (W86); with a waiter the answer goes to `ask-answer` and the inbox gets nothing (W87); a reading
 // card that `dw` withdraws, or replaces in place by a card whose `read` is not the boolean true, leaves no
-// hint on the next card's late answer (W88 and W89, issue 65). Read from the HUD's own files. It runs before
-// the layouts, which move the bar.
+// hint on the next card's late answer (W88 and W89, issue 65); a press on a card that `dw` has just replaced
+// reaches the inbox and leaves the new card to its waiter (W90, issue 68). Read from the HUD's own files. It
+// runs before the layouts, which move the bar.
 import AppKit
 
 extension ActingCheck {
@@ -40,8 +41,15 @@ extension ActingCheck {
         return (opened, appended)
     }
 
-    /// W86 to W89: where a press on a Prompt card goes, with and without a `dw` process waiting for it,
-    /// and after `dw` withdrew a reading card or replaced it in place.
+    /// The id in `ask.json` as it is on disk, or "(none)" while the file is missing or holds no id.
+    private func idInAskJSON() -> String {
+        guard let data = FileManager.default.contents(atPath: askPath),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "(none)" }
+        return (object["id"] as? String) ?? "(none)"
+    }
+
+    /// W86 to W90: where a press on a Prompt card goes, with and without a `dw` process waiting for it,
+    /// after `dw` withdrew a reading card or replaced it in place, and just after `dw` replaced the card.
     func phaseLatePromptAnswer() {
         defer {
             // Leave no card, waiter, answer or pending press for the layouts
@@ -156,6 +164,47 @@ extension ActingCheck {
             expect.equal(cannot.appended, ["[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました"],
                          "inbox lines after できない・中断 on the card that replaced a reading card in place")
             expect.equal(exists(askAnswerPath), false, "ask-answer written with no dw waiting")
+        }
+
+        // Value: protects=issue 68: a press on a Prompt card that dw has replaced since the HUD last read ask.json (a second
+        //   cmd_ask, its dw process waiting) reaches the inbox as a late answer to the card pressed, leaves the new card's
+        //   ask.json in place and writes no ask-answer; the new card then comes up, and a press on it reaches the waiting dw;
+        //   fails_when=answerAsk answers with the id it read last without reading ask.json again, so it writes the old id
+        //   to ask-answer or removes the new card's ask.json; or the HUD never shows the new card after the press;
+        //   why_new=W86 to W89 let the HUD read every card before they press it, so the id on screen always matches ask.json;
+        //   seam=ask.json rewritten on this thread right before the press, so no 0.25 s refresh runs in between; ask-waiter
+        //   holds this process's own pid; ask.json, ask-answer and inbox.jsonl read back;
+        //   no_claim=a press through the card's system notification (it calls answerAsk too); a card dw withdrew
+        //   (ask.json removed) before the press
+        report.test("W90", "a press on a Prompt card that dw has just replaced reaches the inbox as a late answer and leaves the new card to the waiting dw") { expect in
+            // Arrange: this process stands in for the dw process that waits for the new card; the old card is on screen
+            try? "\(ProcessInfo.processInfo.processIdentifier)".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+            try? FileManager.default.removeItem(atPath: askAnswerPath)
+            let old = "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"late-9\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"このファイルを消しますか\"}"
+            let new = "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"late-10\",\"no\":\"やめる\",\"ok\":\"送る\",\"text\":\"この変更を送りますか\"}"
+            try? old.write(toFile: askPath, atomically: true, encoding: .utf8)
+            let oldOpened = reach(within: 5) {
+                self.hud.askID == "late-9" && self.hud.askPanel.isVisible && self.hud.askOK.isEnabled && self.hud.askNo.isEnabled
+            }
+            let before = inboxTexts().count
+            // Act: dw replaces ask.json, and the user presses the old card before the HUD's next refresh
+            try? new.write(toFile: askPath, atomically: true, encoding: .utf8)
+            hud.askOK.performClick(nil)
+            let appended = Array(inboxTexts().dropFirst(before))
+            let idAfterPress = idInAskJSON()
+            let answerAfterPress = (try? String(contentsOfFile: askAnswerPath, encoding: .utf8)) ?? "(none)"
+            let newOpened = reach(within: 5) {
+                self.hud.askID == "late-10" && self.hud.askPanel.isVisible && self.hud.askOK.isEnabled && self.hud.askNo.isEnabled
+            }
+            hud.askOK.performClick(nil)
+            let answerToNew = (try? String(contentsOfFile: askAnswerPath, encoding: .utf8)) ?? "(none)"
+            // Assert
+            expect.equal(oldOpened, true, "the old card came up with both answers enabled")
+            expect.equal(idAfterPress, "late-10", "the id in ask.json right after the press on the old card")
+            expect.equal(answerAfterPress, "(none)", "ask-answer right after the press on the old card")
+            expect.equal(appended, ["[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"], "inbox lines after the press on the old card")
+            expect.equal(newOpened, true, "the new card came up within 5 s with both answers enabled")
+            expect.equal(answerToNew, "late-10 ok", "ask-answer after the press on the new card")
         }
     }
 }
