@@ -5332,6 +5332,74 @@ else
   fail "usable_frame_only: clean '$clean_lint' / another file '$stray_lint' / after '$after_lint' / fake '$fake_lint'"
 fi
 
+echo "== scripts/check: references/developing.md names every case of the HUD's suites"
+# indexed_cases, the check of scripts/check that references/developing.md names every case of hud-tests/unit/, acting/
+# and preview/, cut out of scripts/check and run in the folder $1, which holds the guide and the suites to read. Prints
+# what the check printed, then "exit" and its status
+indexed_cases_lint() {
+  # shellcheck source=/dev/null
+  (cd "$1" && source "$scratch/indexed-cases.sh" && indexed_cases 2>&1; printf 'exit %s' "$?")
+}
+sed -n '/^indexed_cases() {$/,/^}$/p' scripts/check > "$scratch/indexed-cases.sh"
+# The repository's guide without the row of V14, beside the repository's suites
+mkdir -p "$scratch/index-cut/references"
+grep -v '^| V14 |' references/developing.md > "$scratch/index-cut/references/developing.md"
+ln -s "$PWD/hud-tests" "$scratch/index-cut/hud-tests"
+# A guide and suites of the case's own: the acting and the preview check both have W1 to W3, each one's section names
+# what the other suite lacks, and a range has two letters at its ends
+mkdir -p "$scratch/index-apart/references" "$scratch/index-apart/hud-tests/unit" "$scratch/index-apart/hud-tests/acting" \
+  "$scratch/index-apart/hud-tests/preview"
+cat > "$scratch/index-apart/references/developing.md" <<'EOF'
+## Checks for the acting UI
+
+| W1 | a case of the acting check |
+| W3 | a case of the acting check |
+
+## Checks for the code preview
+
+| W1 to W2 | cases of the preview check |
+
+## Checks for the layouts
+
+| U1 to V2 | a range with two letters at its ends |
+EOF
+printf '%s\n' 'report.test("U1", "a") { _ in }' 'report.test("U2", "b") { _ in }' > "$scratch/index-apart/hud-tests/unit/Tests.swift"
+for suite in acting preview; do
+  printf '%s\n' 'report.test("W1", "a") { _ in }' 'report.test("W2", "b") { _ in }' 'report.record("W3", "c", expectation)' \
+    > "$scratch/index-apart/hud-tests/$suite/Cases.swift"
+done
+
+# Value: protects=issue 66: scripts/check passes on references/developing.md, the index of the HUD's test cases, as it is,
+#   and fails naming the id when the row of one is taken away; a W row in the preview check's section does not stand in
+#   for a missing row of the acting check's, nor the other way round; a range with two letters at its ends names its ends
+#   only;
+#   fails_when=indexed_cases stops reading the ids of report.test or report.record, reads the acting and the preview
+#   check's W ids in one another's sections, or expands a range with two letters at its ends;
+#   why_new=63 cases of hud-tests/unit/ had no row, unseen, until a script written for issue 66 looked;
+#   seam=indexed_cases cut out of scripts/check by sed and run in a folder holding a guide and the suites to read;
+#   no_claim=that a row says what its case covers; the loss of a row whose ids a range in a command table names as well
+#   (the check reads ids, not rows); a section of the guide renamed (the check says so on a line of its own)
+index_hint="name each in references/developing.md, in a section of its suite: by its id (U268) or in a range with one letter at both ends (U268 to U270)"
+# Act
+repo_index=$(indexed_cases_lint "$PWD")
+cut_index=$(indexed_cases_lint "$scratch/index-cut")
+apart_index=$(indexed_cases_lint "$scratch/index-apart")
+# Assert
+if [ -s "$scratch/indexed-cases.sh" ] \
+  && [ "$repo_index" = "exit 0" ] \
+  && [ "$cut_index" = "hud-tests/unit/: no row names V14
+$index_hint
+exit 1" ] \
+  && [ "$apart_index" = "hud-tests/unit/: no row names U2
+hud-tests/acting/: no row names W2
+hud-tests/preview/: no row names W3
+$index_hint
+exit 1" ]; then
+  pass "scripts/check's index check passes on the guide, names V14 once its row is gone, and keeps the acting and the preview check's W ids apart"
+else
+  fail "indexed_cases: repository '$repo_index' / without the row of V14 '$cut_index' / suites apart '$apart_index'"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and

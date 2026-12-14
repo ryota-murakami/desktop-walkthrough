@@ -107,6 +107,59 @@ usable_frame_only() {
   ' hud/*.swift
 }
 
+# references/developing.md is the index of the HUD's test cases, where an agent finds a free id and what a case covers
+# (issue 66): every id of report.test and report.record in hud-tests/unit/, acting/ and preview/ is named there by
+# itself (U268) or inside a range with one letter at both ends (U268 to U270). The acting and the preview check each
+# number their own W cases, so each suite is looked up in its own sections of the guide. Prints each id no row names
+indexed_cases() {
+  perl -e '
+    use strict;
+    use warnings;
+    # Each suite, then the sections of the guide that index it
+    my @suites = (
+      [ "unit", "Checks for the acting UI", "Checks for the code preview", "Checks for the layouts" ],
+      [ "acting", "Checks for the acting UI", "Checks for the layouts" ],
+      [ "preview", "Checks for the code preview" ],
+    );
+    my (%section, $heading);
+    open my $guide, "<", "references/developing.md" or die "references/developing.md: $!\n";
+    while (<$guide>) {
+      if (/^## (.*?)\s*$/) { $heading = $1; $section{$heading} = ""; next }
+      $section{$heading} .= $_ if defined $heading;
+    }
+    my ($hit, $unnamed) = (0, 0);
+    for my $suite (@suites) {
+      my ($folder, @headings) = @$suite;
+      my $text = "";
+      for my $name (@headings) {
+        # A section renamed or gone would hide nothing and name nothing: say so
+        if (!exists $section{$name}) { print "references/developing.md has no section \"## $name\"\n"; $hit = 1; next }
+        $text .= $section{$name};
+      }
+      my %named = map { $_ => 1 } $text =~ /\b([UVW]\d+)\b/g;
+      # A range names every id between its ends, only when both ends have the same letter
+      while ($text =~ /\b([UVW])(\d+) to ([UVW])(\d+)\b/g) {
+        next if $1 ne $3;
+        $named{"$1$_"} = 1 for $2 .. $4;
+      }
+      my %cases;
+      for my $file (glob "hud-tests/$folder/*.swift") {
+        open my $source, "<", $file or die "$file: $!\n";
+        while (<$source>) { $cases{$1} = 1 while /report\.(?:test|record)\("([UVW]\d+)"/g }
+      }
+      # A suite with no case read means the check reads nothing there, which is no pass
+      if (!%cases) { print "hud-tests/$folder/: no case read from report.test or report.record\n"; $hit = 1; next }
+      my @missing = sort { substr($a, 0, 1) cmp substr($b, 0, 1) || substr($a, 1) <=> substr($b, 1) }
+        grep { !$named{$_} } keys %cases;
+      next if !@missing;
+      print "hud-tests/$folder/: no row names @missing\n";
+      ($hit, $unnamed) = (1, 1);
+    }
+    print "name each in references/developing.md, in a section of its suite: by its id (U268) or in a range with one letter at both ends (U268 to U270)\n" if $unnamed;
+    exit $hit;
+  '
+}
+
 # Manifest and hooks module as the engine reads them; only problems are printed
 validate_plugin() {
   local out status
@@ -267,6 +320,7 @@ run "HUD preview check: swiftc -typecheck" preview_check_types
 run "HUD preview pointer check: swiftc -typecheck" preview_pointer_check_types
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
+run "HUD test cases: references/developing.md names every one" indexed_cases
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
