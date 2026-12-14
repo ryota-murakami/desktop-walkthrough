@@ -53,14 +53,14 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 
 **The reasoning is the thing to read: a page.** Write Markdown to a file (anywhere: every page is kept in the record) and run `$DW explain <file.md>`. It becomes a numbered page with tables, highlighted code, ` ```mermaid ` diagrams, `<details>` for optional depth and links that open in the browser or the IDE; the panel keeps the earlier pages, so the user can go back while you move on.
 
-- One page per idea: what this piece is for, why it is built this way, what would break without it. Put the page up before the action it explains, and `$DW say` which page to read.
+- One page per idea, written for the user's level: what this piece is for, why it is built this way, what would break without it. Put the page up before the action it explains, and `$DW say` which page to read.
 - A diagram for anything with a sequence, a relation or a before/after. `dw explain` reports each diagram that failed to render: fix the source and run it again with `--replace`.
 - **Tie every diagram to the real thing.** Under each diagram include, as far as it exists, the real screen (annotated screenshot or ` ```record ` log) and a table of GitHub commit-permalink code links, with matching numbers and colours. Fix every link `$DW explain` reports (no preview, past the end of its file).
 - **Show realistic values inline.** After a code block, or for a code link, add a ` ```values ` block: values observed in a run, else from tests or seeds, else domain-shaped; never `foo`/`bar`/`123` or secrets.
 - `$DW step "<section>"` before the first page of a section: a page is filed under the section that is current when it is written.
 - A mistake found later is corrected in place: `$DW explain <file.md> --page N`.
 - A sentence that only makes sense on the HUD (「右の画面で」) goes in a `<!-- hud-only -->` block, so the record's Handout reads well without it.
-- The panel takes no keyboard focus. `$DW explain --show` puts it in front, `--back` behind the app's window, `--hide` closes it.
+- The panel takes no keyboard focus. A new page and `$DW explain --show` put it in front, `--back` puts it behind the app's window, `--hide` closes it.
 
 **Something in the app is the thing to read (code in an editor, a row in a table): a selection and a note.**
 
