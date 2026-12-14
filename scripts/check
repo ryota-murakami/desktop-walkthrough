@@ -133,6 +133,11 @@ skill_size() {
     echo "SKILL.md is ${bytes} bytes (> 24000 byte Antigravity truncation limit)"
     return 1
   fi
+  # The user writes questions in the mirror: a card button for them costs a round trip through the chat (issue 61)
+  if grep -qE 'もっと詳しく|質問・中断' SKILL.md; then
+    echo "SKILL.md names a button for questions (もっと詳しく, 質問・中断): questions come from the mirror"
+    return 1
+  fi
   return 0
 }
 
@@ -280,7 +285,7 @@ if command -v claude >/dev/null 2>&1; then
 else
   echo "== claude CLI not found: plugin validate and tests skipped"
 fi
-run "SKILL.md: symlinked and <= 24,000 bytes (Antigravity limit)" skill_size
+run "SKILL.md: symlinked, <= 24,000 bytes (Antigravity limit), no button for questions" skill_size
 if command -v agy >/dev/null 2>&1; then
   run "plugin: agy plugin validate" validate_antigravity_plugin
 else

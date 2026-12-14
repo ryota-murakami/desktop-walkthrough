@@ -27,7 +27,7 @@ Each surface has one job. Put each thing on the surface that fits it.
 
 - **Whose turn.** While `dw` narrates or acts, the Mac is yours (blue screen border, stop button); otherwise it is the user's. Keep walkthrough actions, skill edits and checks in separate tool calls; act in tight stretches; after any user turn, begin with `$DW say` then `$DW front <window>` (if `dw press`/`dw click-xy` refuses focus twice, ask on the HUD).
 - **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
-- **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read or when 質問・中断 arrives; never require marks to proceed.
+- **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
 - **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD keeps running and `dw` notes when output is out of sight: leave it hidden and mention urgent prompts in chat.
 
 Every surface, what the user can do on it, the bar's states and the layouts: `references/hud.md`.
@@ -81,18 +81,19 @@ Reading takes longer than acting, and the user answers where they are looking: o
 
 | You need | Command | Answers |
 | --- | --- | --- |
-| The user to read, or to do a step themselves (log in, authorize, type a password, change DNS) | `$DW wait-user "<what to read or do, one line>"` (for a step of their own, say in chat what to do first) | 完了しました / できない・中断 |
+| The user to read | `$DW wait-user --read "<what to read, one line>"` | 次へ / 中断, and the feedback button 読んでいます |
+| The user to do a step themselves (log in, authorize, type a password, change DNS) | `$DW wait-user "<what to do, one line>"` (say in chat what to do first) | 完了しました / できない・中断 |
 | A yes or no | `$DW ask "<one-line question with the key facts, e.g. the price>"` | 続ける / キャンセル |
 | An answer that needs explanation or choices | `$DW focus-chat`, then ask in the chat (AskUserQuestion) | |
 
-Both commands take your own words: `--ok "<label>"` and `--no "<label>"` rename the two answers (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button (`--button "読んでいます" --button "もっと詳しく"`). A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open. Choose the labels for the moment, acknowledge a press on the bar (`$DW say`), and act on what it asks for.
+Both commands take your own words: `--ok "<label>"` and `--no "<label>"` rename the two answers (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button. A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open: acknowledge it on the bar (`$DW say`). Add no button for a question or for more detail: the user writes those in the mirror, the wait ends with 76, and the card stays open while you answer.
 
 The exit status is the answer, of these commands and of every `dw` command that honours stop:
 
 | Exit | Means | Do |
 | --- | --- | --- |
 | 0 | the first answer (続ける, 次へ, 完了しました) | go on; after a step of the user's own, check the result on screen |
-| 1 | the second answer (キャンセル, 質問・中断) | `$DW focus-chat` and ask in the chat what they need |
+| 1 | the second answer (キャンセル, できない・中断) | `$DW focus-chat` and ask in the chat what they need. 中断 of a `--read` card is a pause: ask nothing, no `focus-chat`; say it on the bar and wait for their message. When they ask to go on, open the `--read` card again |
 | 75 | still unanswered, or the user started typing / sent a message mid-command | wait (`$DW ask --wait` / `$DW wait-user --wait` / `$DW gate`), read any message, then re-run the command (e.g. `dw front`, whose target may or may not be in front). If you end the turn on an unanswered prompt, a later click arrives as a message |
 | 76 | a HUD message was queued while the question was open (may be unconfirmed if ack timed out) | if the message reached the session, read and answer it first; otherwise check `bridge/errors.txt` or ask in chat. The question stays on the HUD — run `$DW ask --wait` / `$DW wait-user --wait` afterwards |
 | 130 | the user pressed stop | do nothing more; wait for their message |
