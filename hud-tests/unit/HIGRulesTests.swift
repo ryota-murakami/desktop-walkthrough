@@ -289,6 +289,30 @@ func readingCardTests(_ report: TestReport) {
     }
 }
 
+/// U274: where a press on a Prompt card goes once `dw` may have replaced the card (issue 68).
+func answerRouteTests(_ report: TestReport) {
+    // Value: protects=issue 68: a press on a card whose ask.json dw has rewritten with another id, or removed, goes to the
+    //   inbox and keeps ask.json, even while a dw process waits; a press on the card ask.json still holds goes to ask-answer
+    //   with a waiter and to the inbox without one, and its ask.json goes;
+    //   fails_when=answerRoute ignores the id in ask.json, takes a missing ask.json for the card pressed, or stops telling a
+    //   live waiter from none;
+    //   no_claim=that answerAsk reads ask.json at the press and follows the route (W90 in hud-acting-check)
+    report.test("U274", "a press on a Prompt card that dw has replaced or withdrawn goes to the inbox and keeps ask.json, even with dw waiting") { expect in
+        // Act
+        let replacedWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: true)
+        let replacedWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: false)
+        let withdrawnWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: nil, waiterAlive: true)
+        let sameWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "1-1", waiterAlive: true)
+        let sameWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "1-1", waiterAlive: false)
+        // Assert
+        expect.equal(replacedWithWaiter, .lateAnswerToReplacedCard, "route for a card replaced in ask.json, with dw waiting")
+        expect.equal(replacedWithoutWaiter, .lateAnswerToReplacedCard, "route for a card replaced in ask.json, with no dw waiting")
+        expect.equal(withdrawnWithWaiter, .lateAnswerToReplacedCard, "route for a card whose ask.json is gone, with dw waiting")
+        expect.equal(sameWithWaiter, .answer, "route for the card ask.json still holds, with dw waiting")
+        expect.equal(sameWithoutWaiter, .lateAnswer, "route for the card ask.json still holds, with no dw waiting")
+    }
+}
+
 /// U255 to U259: system Light/Dark appearance palettes, TUI Mirror protection, and Mermaid theme choice.
 func appearanceRuleTests(_ report: TestReport) {
     report.test("U255", "appearance helper classifies Light and Dark Aqua and resolves Increase contrast variants") { expect in

@@ -233,13 +233,13 @@ enum ShortcutConflictRule {
 // MARK: - System Notifications for Prompt Card
 
 /// Pure rules for sending a system notification when a prompt card waits out of sight or unanswered,
-/// and for the message of an answer nobody waited for.
+/// and for where an answer goes and the message of an answer nobody waited for.
 ///
 /// Why it exists: the standalone `StatusHUD` binary has no `.app` bundle, so calling
 /// `UNUserNotificationCenter.current()` unconditionally throws an uncaught Objective-C exception.
-/// Keeping trigger timing, once-per-question dedup, urgency, verb defaults, backend selection and
-/// the late answer's message as plain functions guarantees safety and testability. Read by
-/// `AskNotifier`, `HUD.updateAsk` and `HUD.answerAsk`.
+/// Keeping trigger timing, once-per-question dedup, urgency, verb defaults, backend selection, the
+/// answer's route and the late answer's message as plain functions guarantees safety and testability.
+/// Read by `AskNotifier`, `HUD.updateAsk` and `HUD.answerAsk`.
 enum AskNotificationRule {
     /// Default primary answer label: a verb for the outcome, never "OK" (HIG: Alerts).
     static let defaultOKLabel = "続ける"
@@ -341,7 +341,7 @@ enum AskNotificationRule {
     /// Why it exists: once the bounded wait has ended, the press reaches the agent only as this line
     /// in `bridge/inbox.jsonl`. The second answer of a reading card (`dw wait-user --read`) is a pause,
     /// as the CLI's `⏸` reply says while a `dw` process waits; without the same hint here the agent
-    /// may ask why (issue 63). Called by `HUD.answerAsk` when `askWaiterAlive()` is false.
+    /// may ask why (issue 63). Called by `HUD.answerAsk` on every route but `.answer` ({@link answerRoute}).
     ///
     /// @param question - The question as the session is told about it: its icon as text, then the words.
     /// @param label - The words on the pressed answer.
@@ -358,6 +358,40 @@ enum AskNotificationRule {
         let pressed = "[HUD] \(question) → 「\(label)」を押しました"
         // Only a reading card's second answer is a pause; every other press keeps the plain message
         return secondAnswer && readingCard ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
+    }
+
+    /// Where a press on a Prompt card goes, and whether the card's `ask.json` goes with it.
+    enum AnswerRoute: Equatable {
+        /// A `dw ask` / `dw wait-user` process waits for this card: `"<id> <answer>"` goes to
+        /// `ask-answer`, and `ask.json` is removed.
+        case answer
+        /// No process waits: the late answer goes to `bridge/inbox.jsonl`, and `ask.json` is removed.
+        case lateAnswer
+        /// `dw` replaced `ask.json` with another card, or removed it, since the HUD last read it: the
+        /// late answer goes to `bridge/inbox.jsonl`, and `ask.json` stays as it is.
+        case lateAnswerToReplacedCard
+    }
+
+    /// Decide where a press on a Prompt card goes.
+    ///
+    /// Why it exists: the HUD reads `ask.json` every 0.25 s, so `dw` may have put another card in its
+    /// place by the time the user presses the card on screen. Writing the old id to `ask-answer` then
+    /// leaves the new card's waiter without an answer, and removing `ask.json` takes the new card away
+    /// before the user saw it (issue 68). Called by `HUD.answerAsk` on every press.
+    ///
+    /// @param cardID - The id of the card pressed, as the HUD last read it.
+    /// @param idInAskJSON - The id `ask.json` holds at the press; nil when the file is gone or holds no id.
+    /// @param waiterAlive - True while the pid in `ask-waiter` lives.
+    /// @returns `.answer` only for the card `ask.json` still holds and a live waiter.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: true) // .lateAnswerToReplacedCard
+    /// ```
+    static func answerRoute(cardID: String, idInAskJSON: String?, waiterAlive: Bool) -> AnswerRoute {
+        // Another card's ask.json, or none: a live waiter waits for that card, not for the one pressed
+        guard idInAskJSON == cardID else { return .lateAnswerToReplacedCard }
+        return waiterAlive ? .answer : .lateAnswer
     }
 }
 

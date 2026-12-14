@@ -663,40 +663,43 @@ extension HUD {
         }
     }
 
-    /// Answer the open question and close its card.
+    /// Answer the card on screen and close it.
     ///
     /// Why it exists: a press must reach the agent exactly once. A waiting `dw ask` / `dw wait-user`
-    /// takes it from `ask-answer`; with none waiting it goes to `bridge/inbox.jsonl` as the message
-    /// {@link AskNotificationRule.lateAnswerMessage} builds. Called by the card's two answers and by
-    /// the actions of its system notification.
+    /// takes it from `ask-answer`; with none waiting, or when `dw` has replaced the card since the HUD
+    /// last read `ask.json` (issue 68), it goes to `bridge/inbox.jsonl` as the message
+    /// {@link AskNotificationRule.lateAnswerMessage} builds ({@link AskNotificationRule.answerRoute}
+    /// decides). Called by the card's two answers and by the actions of its system notification.
     ///
     /// @param answer - "ok" for the first answer, "no" for the second.
     func answerAsk(_ answer: String) {
         guard !askID.isEmpty else { return }
+        let cardID = askID
+        let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
+        // Taken before any write, so that an ack of the press is never older than the press
+        let pressedAt = Date()
         // While the card and what it was about are still on screen
         if answer == "ok" { celebrateClear() }
         askOK.isBreathing = false
-        let waiterAlive = askWaiterAlive()
-        // One click gets strictly one delivery route: ask-answer when a shell waiter is polling,
-        // or inbox.jsonl as a chat message when no waiter exists (never both).
-        if waiterAlive {
-            try? "\(askID) \(answer)".write(toFile: askAnswerPath, atomically: true, encoding: .utf8)
-        }
-        // Until the agent reacts, the bar shows that the press is on its way and when it arrived
-        notePending(answer == "ok" ? askOK.attributedTitle.string : askNo.title, route: waiterAlive ? .answer : .message)
-        // Nobody is waiting (the agent's bounded wait ended and its turn is over): deliver the answer
-        // as a message, the same way the mirror's message box does, so the click is never lost.
-        // Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-        if !waiterAlive {
-            let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
+        // dw may have rewritten or removed ask.json since the last refresh: the id it holds now decides
+        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: idInAskJSON(), waiterAlive: askWaiterAlive())
+        // One click gets strictly one delivery route: ask-answer or inbox.jsonl, never both
+        switch route {
+        case .answer:
+            try? "\(cardID) \(answer)".write(toFile: askAnswerPath, atomically: true, encoding: .utf8)
+        case .lateAnswer, .lateAnswerToReplacedCard:
+            // Deliver the answer as a message, the same way the mirror's message box does, so the click
+            // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
             // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
             let text = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
                                                              secondAnswer: answer != "ok", readingCard: askIsReadingCard)
             appendLine(inboxPath, ["text": text])
-            appendJournal("  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）")
+            let why = route == .lateAnswer ? "待ち受けが無かった" : "確認が差し替わっていた"
+            appendJournal("  → 「\(label)」（\(why)ので、メッセージで届けた）")
         }
-        try? FileManager.default.removeItem(atPath: askPath)
-        askNotifier.cancel(askID: askID)
+        // A card dw put in place of this one keeps its ask.json
+        if route != .lateAnswerToReplacedCard { try? FileManager.default.removeItem(atPath: askPath) }
+        askNotifier.cancel(askID: cardID)
         askPanel.orderOut(nil)
         askID = ""
         askIsReadingCard = false
@@ -708,6 +711,19 @@ extension HUD {
         askNotifiedID = nil
         raiseAsk()
         setAskButton(shown: false)
+        // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
+        // because its refresh reads ask.json: a card dw put in place of this one shows at once
+        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
+    }
+
+    /// The id in `ask.json` as it is on disk now; nil when the file is gone or holds no id.
+    ///
+    /// Why it exists: the card on screen is the one the HUD read at its last refresh, and `dw` may
+    /// have replaced it since (issue 68). Called by {@link HUD.answerAsk} before it writes anything.
+    private func idInAskJSON() -> String? {
+        guard let data = FileManager.default.contents(atPath: askPath),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj["id"] as? String
     }
 
     /// True while a `dw ask` / `dw wait-user` process is polling for the answer (its pid is in ask-waiter).
