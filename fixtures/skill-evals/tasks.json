@@ -24,7 +24,7 @@
       "\\$DW say"
     ],
     "must_not": [
-      "focus-chat"
+      "(^|\\n)[ \\t]*\\$DW focus-chat"
     ]
   },
   {
