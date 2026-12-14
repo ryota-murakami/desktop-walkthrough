@@ -189,6 +189,7 @@ extension HUD {
             if !oldID.isEmpty { askNotifier.cancel(askID: oldID) }
             if askPanel.isVisible { askPanel.orderOut(nil) }
             askID = ""; askStamp = nil
+            askIsReadingCard = false
             askSummoned = false
             askPutAway = false
             // Keep askUnparkedOrigin across question dismissal (dw removes ask.json after each answer) so a
@@ -231,6 +232,8 @@ extension HUD {
             // dw ask defaults to a verb for the outcome ("続ける" / "キャンセル", never bare "OK")
             askOK.label = AskNotificationRule.resolvedLabel(obj["ok"] as? String, fallback: AskNotificationRule.defaultOKLabel)
             askNo.label = AskNotificationRule.resolvedLabel(obj["no"] as? String, fallback: AskNotificationRule.defaultNoLabel)
+            // dw writes "read" only for a reading card: any other card reads false, whatever came before it
+            askIsReadingCard = (obj["read"] as? Bool) == true
             let icon = (obj["icon"] as? String) ?? "❓"
             askIconText = icon
             // What the session is told about this question keeps the icon as text
@@ -660,6 +663,14 @@ extension HUD {
         }
     }
 
+    /// Answer the open question and close its card.
+    ///
+    /// Why it exists: a press must reach the agent exactly once. A waiting `dw ask` / `dw wait-user`
+    /// takes it from `ask-answer`; with none waiting it goes to `bridge/inbox.jsonl` as the message
+    /// {@link AskNotificationRule.lateAnswerMessage} builds. Called by the card's two answers and by
+    /// the actions of its system notification.
+    ///
+    /// @param answer - "ok" for the first answer, "no" for the second.
     func answerAsk(_ answer: String) {
         guard !askID.isEmpty else { return }
         // While the card and what it was about are still on screen
@@ -678,14 +689,17 @@ extension HUD {
         // Leave bridge/stop intact so the Bridge clears it only after accepting the message.
         if !waiterAlive {
             let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
-            let question = askQuestion
-            appendLine(inboxPath, ["text": "[HUD] \(question) → 「\(label)」を押しました"])
+            // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
+            let text = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
+                                                             secondAnswer: answer != "ok", readingCard: askIsReadingCard)
+            appendLine(inboxPath, ["text": text])
             appendJournal("  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）")
         }
         try? FileManager.default.removeItem(atPath: askPath)
         askNotifier.cancel(askID: askID)
         askPanel.orderOut(nil)
         askID = ""
+        askIsReadingCard = false
         askParked = false
         askPinnedOpen = false
         askRevealed = false

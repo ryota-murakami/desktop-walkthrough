@@ -79,7 +79,7 @@ let layoutKeptMark = "\(layoutBeforeDir)/.kept"
 /// Present in `layout-before/` once Default Layout was applied by itself: a later launch applies
 /// nothing, whatever `settings.json` says (a file deleted or broken starts without `layout.applied`).
 let layoutAppliedMark = "\(layoutBeforeDir)/.applied"
-/// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon"]} here; the answer goes to askAnswerPath ("<id> ok|no").
+/// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read"]} here; the answer goes to askAnswerPath ("<id> ok|no").
 let askPath = "\(stateDir)/ask.json"
 let askAnswerPath = "\(stateDir)/ask-answer"
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
@@ -448,6 +448,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var askID = ""
     /// The icon `dw` gave the open question: "🙋" for a hand-over (read this, do this), "❓" for an approval.
     var askIconText = "❓"
+    /// True while the open question is a reading card (`dw wait-user --read`, `"read": true` in ask.json),
+    /// whose second answer is a pause. Read by {@link HUD.answerAsk} for the message of a late answer.
+    var askIsReadingCard = false
     var askStamp: Date?
     /// Origin the HUD last gave the prompt: a different origin later means the user dragged it.
     var askPlacedOrigin: NSPoint?

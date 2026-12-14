@@ -5,6 +5,7 @@
 // - System Light/Dark appearance palettes, TUI Mirror protection, and Mermaid theme choice (U255 to U259)
 // - Optional Liquid Glass gating and dark dimming scrim on macOS 26+ (U260 to U261)
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
+// - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -170,6 +171,54 @@ func askNotificationRuleTests(_ report: TestReport) {
         let args = AskNotificationRule.osascriptArguments(script: script, question: "-e 確認しますか", title: "Claude からの確認", subtitle: "「続ける」／「キャンセル」")
         // Assert
         expect.equal(args, ["-e", script, "--", "-e 確認しますか", "Claude からの確認", "「続ける」／「キャンセル」"], "argv separates options with -- before payload")
+    }
+}
+
+/// U268 to U270: the message a Prompt card answer sends when no `dw` process waits for it (issue 63).
+func lateAnswerMessageTests(_ report: TestReport) {
+    // Value: protects=issue 63: a 中断 pressed on a reading card after the dw wait ended tells the agent it is a pause,
+    //   so it asks nothing and waits; a reading card whose second answer was renamed with --no says the same;
+    //   fails_when=lateAnswerMessage drops or rewords the hint, or adds it only when the label reads 中断;
+    //   no_claim=that answerAsk passes the card's read flag and the pressed answer (W86 in hud-acting-check)
+    report.test("U268", "a late 中断 on a reading card tells the agent to ask nothing and wait for the user's signal") { expect in
+        // Arrange
+        let question = "🙋 解説 2 を読んでください"
+        // Act
+        let paused = AskNotificationRule.lateAnswerMessage(question: question, label: "中断", secondAnswer: true, readingCard: true)
+        let renamed = AskNotificationRule.lateAnswerMessage(question: question, label: "あとで", secondAnswer: true, readingCard: true)
+        // Assert
+        expect.equal(paused, "[HUD] 🙋 解説 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
+                     "message for 中断 on a reading card")
+        expect.equal(renamed, "[HUD] 🙋 解説 2 を読んでください → 「あとで」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
+                     "message for a reading card's second answer renamed with --no")
+    }
+
+    // Value: protects=issue 63: a late 次へ on a reading card reaches the agent as the plain message it always was;
+    //   fails_when=lateAnswerMessage adds the pause hint to the first answer;
+    //   no_claim=that answerAsk tells the first answer from the second (W86 in hud-acting-check)
+    report.test("U269", "a late 次へ on a reading card reaches the agent as the plain message, without the pause hint") { expect in
+        // Arrange
+        let question = "🙋 解説 2 を読んでください"
+        // Act
+        let next = AskNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, readingCard: true)
+        // Assert
+        expect.equal(next, "[HUD] 🙋 解説 2 を読んでください → 「次へ」を押しました", "message for 次へ on a reading card")
+    }
+
+    // Value: protects=issue 63: the second answer of any card that is not a reading card (dw wait-user without --read,
+    //   dw ask) reaches the agent as the plain message, even when its label holds the word 中断;
+    //   fails_when=lateAnswerMessage adds the pause hint without the read flag, or keys it on the label's words;
+    //   no_claim=that the HUD reads "read" from ask.json and forgets it with the card (W86 in hud-acting-check)
+    report.test("U270", "a late second answer on a card that is not a reading card reaches the agent as the plain message, without the pause hint") { expect in
+        // Arrange
+        let handOver = "🙋 設定を開いてください"
+        let approval = "❓ このファイルを消しますか"
+        // Act
+        let cannot = AskNotificationRule.lateAnswerMessage(question: handOver, label: "できない・中断", secondAnswer: true, readingCard: false)
+        let cancel = AskNotificationRule.lateAnswerMessage(question: approval, label: "キャンセル", secondAnswer: true, readingCard: false)
+        // Assert
+        expect.equal(cannot, "[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました", "message for できない・中断 on a dw wait-user card")
+        expect.equal(cancel, "[HUD] ❓ このファイルを消しますか → 「キャンセル」を押しました", "message for キャンセル on a dw ask card")
     }
 }
 

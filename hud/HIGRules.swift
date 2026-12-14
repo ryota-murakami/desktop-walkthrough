@@ -232,12 +232,14 @@ enum ShortcutConflictRule {
 
 // MARK: - System Notifications for Prompt Card
 
-/// Pure rules for sending a system notification when a prompt card waits out of sight or unanswered.
+/// Pure rules for sending a system notification when a prompt card waits out of sight or unanswered,
+/// and for the message of an answer nobody waited for.
 ///
 /// Why it exists: the standalone `StatusHUD` binary has no `.app` bundle, so calling
 /// `UNUserNotificationCenter.current()` unconditionally throws an uncaught Objective-C exception.
-/// Keeping trigger timing, once-per-question dedup, urgency, verb defaults, and backend selection
-/// as plain functions guarantees safety and testability. Read by `AskNotifier` and `HUD.updateAsk`.
+/// Keeping trigger timing, once-per-question dedup, urgency, verb defaults, backend selection and
+/// the late answer's message as plain functions guarantees safety and testability. Read by
+/// `AskNotifier`, `HUD.updateAsk` and `HUD.answerAsk`.
 enum AskNotificationRule {
     /// Default primary answer label: a verb for the outcome, never "OK" (HIG: Alerts).
     static let defaultOKLabel = "続ける"
@@ -311,6 +313,30 @@ enum AskNotificationRule {
     /// with `"-"` (e.g. `"-e ..."` or `"- 確認"`) is always passed as `item 1 of argv`, never parsed as flags.
     static func osascriptArguments(script: String, question: String, title: String, subtitle: String) -> [String] {
         ["-e", script, "--", question, title, subtitle]
+    }
+
+    /// The chat message for an answer pressed while no `dw ask` / `dw wait-user` process waits for it.
+    ///
+    /// Why it exists: once the bounded wait has ended, the press reaches the agent only as this line
+    /// in `bridge/inbox.jsonl`. The second answer of a reading card (`dw wait-user --read`) is a pause,
+    /// as the CLI's `⏸` reply says while a `dw` process waits; without the same hint here the agent
+    /// may ask why (issue 63). Called by `HUD.answerAsk` when `askWaiterAlive()` is false.
+    ///
+    /// @param question - The question as the session is told about it: its icon as text, then the words.
+    /// @param label - The words on the pressed answer.
+    /// @param secondAnswer - True for the second answer (`--no`, 中断 on a reading card), false for the first.
+    /// @param readingCard - True when the card's `ask.json` holds `"read": true`.
+    /// @returns The `text` of the inbox line.
+    ///
+    /// @example
+    /// ```swift
+    /// lateAnswerMessage(question: "🙋 解説 2 を読む", label: "中断", secondAnswer: true, readingCard: true)
+    /// // "[HUD] 🙋 解説 2 を読む → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"
+    /// ```
+    static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, readingCard: Bool) -> String {
+        let pressed = "[HUD] \(question) → 「\(label)」を押しました"
+        // Only a reading card's second answer is a pause; every other press keeps the plain message
+        return secondAnswer && readingCard ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
     }
 }
 
