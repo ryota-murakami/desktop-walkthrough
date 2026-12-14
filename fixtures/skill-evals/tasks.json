@@ -10,10 +10,10 @@
     "id": "reading-card",
     "prompt": "The user is about to read page 3. Which command do you run to wait for them?",
     "must": [
-      "wait-user --read"
+      "wait-user [^\\n]*--read"
     ],
     "must_not": [
-      "--(no|button) +\"[^\"]*(質問|もっと詳しく)"
+      "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)"
     ]
   },
   {
