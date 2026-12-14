@@ -134,6 +134,8 @@ Preparing-label W assertions (`hud-tests/acting/Preparing.swift`, plus `W13` in 
 
 `W60` to `W63` in `hud-tests/acting/StopMirrorFocus.swift` (with `U160` to `U166` in `hud-tests/unit/MirrorFocusRulesTests.swift`) cover pressing Stop to open the Mirror and focus its Input box.
 
+`U268` to `U270` in `hud-tests/unit/HIGRulesTests.swift` cover the message a Prompt card answer sends when no `dw` process waits for it (`AskNotificationRule.lateAnswerMessage`): the second answer of a reading card (`dw wait-user --read`) ends with the pause hint `（読むのを中断：何も聞かずに、続きの合図を待つ）`, every other press keeps the plain `[HUD] <question> → 「<label>」を押しました`.
+
 ## Checks for the code preview
 
 A code preview shows only while a reader's pointer rests on a code link of an explainer page, and the code it shows was read by `dw explain` before that. Four checks cover its four parts, without a walkthrough and without a reader.
