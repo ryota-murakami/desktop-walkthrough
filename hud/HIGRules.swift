@@ -315,6 +315,27 @@ enum AskNotificationRule {
         ["-e", script, "--", question, title, subtitle]
     }
 
+    /// Whether a Prompt card is a reading card, from the raw value of `"read"` in its `ask.json`.
+    ///
+    /// Why it exists: `dw wait-user --wait` reads the flag with jq's `.read == true`, true only for a
+    /// JSON boolean. `JSONSerialization` hands a JSON `1` over as an `NSNumber` that `as? Bool` also
+    /// reads as true, so a cast alone could make the HUD call a card a reading card that `dw` does not
+    /// (issue 65). Called by `HUD.updateAsk` each time it parses `ask.json`.
+    ///
+    /// @param raw - The value of the key `read` as `JSONSerialization` gives it; nil when the key is missing.
+    /// @returns True only for a JSON boolean `true`: a number, a string, null and a missing key are false.
+    ///
+    /// @example
+    /// ```swift
+    /// let card = try JSONSerialization.jsonObject(with: Data(#"{"read":1}"#.utf8)) as! [String: Any]
+    /// AskNotificationRule.isReadingCard(read: card["read"]) // false, as jq's .read == true says
+    /// ```
+    static func isReadingCard(read raw: Any?) -> Bool {
+        // JSON true and 1 both cast to Bool; only CoreFoundation's type id tells a boolean from a number
+        guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
+        return number.boolValue
+    }
+
     /// The chat message for an answer pressed while no `dw ask` / `dw wait-user` process waits for it.
     ///
     /// Why it exists: once the bounded wait has ended, the press reaches the agent only as this line
@@ -325,7 +346,7 @@ enum AskNotificationRule {
     /// @param question - The question as the session is told about it: its icon as text, then the words.
     /// @param label - The words on the pressed answer.
     /// @param secondAnswer - True for the second answer (`--no`, 中断 on a reading card), false for the first.
-    /// @param readingCard - True when the card's `ask.json` holds `"read": true`.
+    /// @param readingCard - True when the card's `ask.json` holds `"read": true` ({@link isReadingCard}).
     /// @returns The `text` of the inbox line.
     ///
     /// @example
