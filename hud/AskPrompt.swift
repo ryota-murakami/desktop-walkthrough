@@ -663,40 +663,57 @@ extension HUD {
         }
     }
 
-    /// Answer the open question and close its card.
+    /// Answer the card on screen and close it.
     ///
     /// Why it exists: a press must reach the agent exactly once. A waiting `dw ask` / `dw wait-user`
-    /// takes it from `ask-answer`; with none waiting it goes to `bridge/inbox.jsonl` as the message
-    /// {@link AskNotificationRule.lateAnswerMessage} builds. Called by the card's two answers and by
-    /// the actions of its system notification.
+    /// takes it from `ask-answer`; with none waiting, or when `dw` has replaced the card since the HUD
+    /// last read `ask.json` (issue 68), it goes to `bridge/inbox.jsonl` as the message
+    /// {@link AskNotificationRule.lateAnswerMessage} builds ({@link AskNotificationRule.answerRoute}
+    /// decides). Called by the card's two answers and by the actions of its system notification.
+    ///
+    /// What stays open: the id is read and `ask.json` removed in two steps of this one call, so a card
+    /// `dw` writes between them is still lost. The window is this call's own time, no longer the 0.25 s
+    /// between two refreshes; closing it would take a lock that `dw` and the HUD share.
+    ///
+    /// After a press on a card `dw` had replaced, the new card opens under the pointer at once, so
+    /// presses are passed over for one double-click interval: the second click of a double click
+    /// is no answer to a question the user has not read ({@link AskNotificationRule.ignoresPress}).
     ///
     /// @param answer - "ok" for the first answer, "no" for the second.
     func answerAsk(_ answer: String) {
         guard !askID.isEmpty else { return }
-        // While the card and what it was about are still on screen
-        if answer == "ok" { celebrateClear() }
+        // Taken before any write, so that an ack of the press is never older than the press
+        let pressedAt = Date()
+        // The card that took a pressed card's place: the rest of a double click is not its answer
+        guard !AskNotificationRule.ignoresPress(at: pressedAt, afterPressOnReplacedCardAt: askReplacedCardPressedAt,
+                                                doubleClickInterval: NSEvent.doubleClickInterval) else { return }
+        let cardID = askID
+        let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
+        // dw may have rewritten or removed ask.json since the last refresh: the id it holds now decides
+        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: idInAskJSON(), waiterAlive: askWaiterAlive())
+        askReplacedCardPressedAt = route == .lateAnswerToReplacedCard ? pressedAt : nil
+        // While the card and what it was about are still on screen; not for a card dw replaced, whose
+        // page may no longer be the one in front
+        if AskNotificationRule.celebratesClear(firstAnswer: answer == "ok", route: route) { celebrateClear() }
         askOK.isBreathing = false
-        let waiterAlive = askWaiterAlive()
-        // One click gets strictly one delivery route: ask-answer when a shell waiter is polling,
-        // or inbox.jsonl as a chat message when no waiter exists (never both).
-        if waiterAlive {
-            try? "\(askID) \(answer)".write(toFile: askAnswerPath, atomically: true, encoding: .utf8)
-        }
-        // Until the agent reacts, the bar shows that the press is on its way and when it arrived
-        notePending(answer == "ok" ? askOK.attributedTitle.string : askNo.title, route: waiterAlive ? .answer : .message)
-        // Nobody is waiting (the agent's bounded wait ended and its turn is over): deliver the answer
-        // as a message, the same way the mirror's message box does, so the click is never lost.
-        // Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-        if !waiterAlive {
-            let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
+        // One click gets strictly one delivery route: ask-answer or inbox.jsonl, never both
+        switch route {
+        case .answer:
+            try? "\(cardID) \(answer)".write(toFile: askAnswerPath, atomically: true, encoding: .utf8)
+        case .lateAnswer, .lateAnswerToReplacedCard:
+            // Deliver the answer as a message, the same way the mirror's message box does, so the click
+            // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
             // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
             let text = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
                                                              secondAnswer: answer != "ok", readingCard: askIsReadingCard)
             appendLine(inboxPath, ["text": text])
-            appendJournal("  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）")
+            // A file that is there holds another card, or is one dw is still writing: replaced, not withdrawn
+            appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
+                                                                    replacedByAnotherCard: FileManager.default.fileExists(atPath: askPath)))
         }
-        try? FileManager.default.removeItem(atPath: askPath)
-        askNotifier.cancel(askID: askID)
+        // A card dw put in place of this one keeps its ask.json
+        if route != .lateAnswerToReplacedCard { try? FileManager.default.removeItem(atPath: askPath) }
+        askNotifier.cancel(askID: cardID)
         askPanel.orderOut(nil)
         askID = ""
         askIsReadingCard = false
@@ -708,6 +725,22 @@ extension HUD {
         askNotifiedID = nil
         raiseAsk()
         setAskButton(shown: false)
+        // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
+        // because its refresh reads ask.json: a card dw put in place of this one shows at once
+        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
+    }
+
+    /// The id in `ask.json` as it is on disk now; nil when the file is gone, does not parse or holds no id.
+    ///
+    /// Why it exists: the card on screen is the one the HUD read at its last refresh, and `dw` may
+    /// have replaced it since (issue 68). Called by {@link HUD.answerAsk} before it writes anything.
+    /// A file that does not parse is one `dw` is writing (its `>` empties the file before `jq` fills
+    /// it), so the press leaves it for the card to come. A `dw` that dies in between leaves the empty
+    /// file until `dw ask` or `dw wait-user` writes a card over it, or `dw focus-chat` or `dw end` removes it.
+    private func idInAskJSON() -> String? {
+        guard let data = FileManager.default.contents(atPath: askPath),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj["id"] as? String
     }
 
     /// True while a `dw ask` / `dw wait-user` process is polling for the answer (its pid is in ask-waiter).

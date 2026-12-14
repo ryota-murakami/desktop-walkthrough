@@ -108,9 +108,12 @@ usable_frame_only() {
 }
 
 # references/developing.md is the index of the HUD's test cases, where an agent finds a free id and what a case covers
-# (issue 66): every id of report.test and report.record in hud-tests/unit/, acting/ and preview/ is named there by
-# itself (U268) or inside a range with one letter at both ends (U268 to U270). The acting and the preview check each
-# number their own W cases, so each suite is looked up in its own sections of the guide. Prints each id no row names
+# (issue 66). Every id that hud-tests/unit/, acting/ and preview/ report is named in a section of the guide that indexes
+# its suite: anywhere in it, by itself (U268) or inside a range with one letter at both ends (U268 to U270), and outside
+# a Markdown comment. The acting and the preview check each number their own W cases, so each suite is looked up in its
+# own sections. The other way round, a U, V, W or R id in the first cell of a table, or at an end of a range, is a case
+# of the section's suites (issue 67). Prints each case not named and each id no case has. Run by this script;
+# scripts/dw-check cuts it out with sed and runs it on folders of its own
 indexed_cases() {
   perl -e '
     use strict;
@@ -121,41 +124,88 @@ indexed_cases() {
       [ "acting", "Checks for the acting UI", "Checks for the layouts" ],
       [ "preview", "Checks for the code preview" ],
     );
-    my (%section, $heading);
+    # Ids in the order the guide numbers them: by letter, then by number
+    sub by_id { substr($a, 0, 1) cmp substr($b, 0, 1) || substr($a, 1) <=> substr($b, 1) }
+    # Each file is read whole, so that a call whose id is on its next line counts
+    local $/;
     open my $guide, "<", "references/developing.md" or die "references/developing.md: $!\n";
-    while (<$guide>) {
+    my $markdown = <$guide>;
+    # An id inside a Markdown comment is not on the rendered page: it names nothing
+    $markdown =~ s/<!--.*?-->//gs;
+    my (%section, $heading);
+    for (split /^/, $markdown) {
       if (/^## (.*?)\s*$/) { $heading = $1; $section{$heading} = ""; next }
       $section{$heading} .= $_ if defined $heading;
     }
-    my ($hit, $unnamed) = (0, 0);
+    # The ids a suite reports: a string id that opens a report.test or report.record call, or a tuple that opens a line,
+    # as in the capture table pixelTests (("R0", ...)), read without comments. An id-shaped string that opens any other
+    # call (expect.equal("L12", ...)) is no case. N0 and N1 are no cases: endRun prints them inside the text of a run
+    # that checked nothing, never as an id of their own
+    my %cases;
+    for my $suite (@suites) {
+      my $folder = $suite->[0];
+      $cases{$folder} = {};
+      for my $file (glob "hud-tests/$folder/*.swift") {
+        open my $source, "<", $file or die "$file: $!\n";
+        my $code = <$source>;
+        # A string is kept as it is, so a // inside one starts no comment; a block comment may hold another one
+        $code =~ s{("(?:[^"\\\n]|\\.)*")|//[^\n]*|(/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?2))*+\*/)}{defined $1 ? $1 : ""}gse;
+        $cases{$folder}{$1} = 1 while $code =~ /\breport\.(?:test|record)\(\s*"([A-Z]\d+)"\s*,/g;
+        $cases{$folder}{$1} = 1 while $code =~ /^[ \t]*\(\s*"([A-Z]\d+)"\s*,/mg;
+      }
+    }
+    my ($hit, $unnamed, $gone) = (0, 0, 0);
+    my (%folders_of, @indexing);
+    # Each suite against the sections that index it
     for my $suite (@suites) {
       my ($folder, @headings) = @$suite;
       my $text = "";
       for my $name (@headings) {
+        push @indexing, $name if !$folders_of{$name};
+        push @{ $folders_of{$name} }, $folder;
         # A section renamed or gone would hide nothing and name nothing: say so
         if (!exists $section{$name}) { print "references/developing.md has no section \"## $name\"\n"; $hit = 1; next }
         $text .= $section{$name};
       }
-      my %named = map { $_ => 1 } $text =~ /\b([UVW]\d+)\b/g;
-      # A range names every id between its ends, only when both ends have the same letter
-      while ($text =~ /\b([UVW])(\d+) to ([UVW])(\d+)\b/g) {
-        next if $1 ne $3;
-        $named{"$1$_"} = 1 for $2 .. $4;
-      }
-      my %cases;
-      for my $file (glob "hud-tests/$folder/*.swift") {
-        open my $source, "<", $file or die "$file: $!\n";
-        while (<$source>) { $cases{$1} = 1 while /report\.(?:test|record)\("([UVW]\d+)"/g }
-      }
       # A suite with no case read means the check reads nothing there, which is no pass
-      if (!%cases) { print "hud-tests/$folder/: no case read from report.test or report.record\n"; $hit = 1; next }
-      my @missing = sort { substr($a, 0, 1) cmp substr($b, 0, 1) || substr($a, 1) <=> substr($b, 1) }
-        grep { !$named{$_} } keys %cases;
+      if (!%{ $cases{$folder} }) { print "hud-tests/$folder/: no case read (no string id opens a call or a tuple)\n"; $hit = 1; next }
+      my %named = map { $_ => 1 } $text =~ /\b([A-Z]\d+)\b/g;
+      # A range names what lies between its ends, when both have one letter. A case is compared with the two ends and
+      # the range is never expanded, so an end mistyped as U100000000 costs nothing
+      my @ranges;
+      while ($text =~ /\b([A-Z])(\d+) to ([A-Z])(\d+)\b/g) { push @ranges, [ $1, $2, $4 ] if $1 eq $3 }
+      my @missing = sort by_id grep {
+        my ($letter, $number) = /^([A-Z])(\d+)$/;
+        !$named{$_} && !grep { $_->[0] eq $letter && $number >= $_->[1] && $number <= $_->[2] } @ranges;
+      } keys %{ $cases{$folder} };
       next if !@missing;
-      print "hud-tests/$folder/: no row names @missing\n";
+      print "hud-tests/$folder/: not named in references/developing.md: @missing\n";
       ($hit, $unnamed) = (1, 1);
     }
-    print "name each in references/developing.md, in a section of its suite: by its id (U268) or in a range with one letter at both ends (U268 to U270)\n" if $unnamed;
+    # The other way round, section by section: an id in the first cell of a table, or at an end of a range, that no
+    # case of the suites of the section has is left from a case removed or renumbered. Only U, V, W and R ids: the S,
+    # N and P ids name setup steps the scripts print, runs that checked nothing and the cases of the real-pointer
+    # check, which no suite read here reports
+    for my $name (grep { exists $section{$_} } @indexing) {
+      my %has = map { %{ $cases{$_} } } @{ $folders_of{$name} };
+      my %claimed;
+      # The first cell of each line of a table
+      for my $line (split /^/, $section{$name}) {
+        next if $line !~ /^\|([^|]*)\|/;
+        my $cell = $1;
+        $claimed{$_} = 1 for $cell =~ /\b([UVWR]\d+)\b/g;
+      }
+      # Both ends of each range with one letter at both ends
+      while ($section{$name} =~ /\b([UVWR])(\d+) to ([UVWR])(\d+)\b/g) {
+        @claimed{ "$1$2", "$3$4" } = (1, 1) if $1 eq $3;
+      }
+      my @orphans = sort by_id grep { !$has{$_} } keys %claimed;
+      next if !@orphans;
+      print "references/developing.md, \"## $name\": no case of its suites has @orphans\n";
+      ($hit, $gone) = (1, 1);
+    }
+    print "name each in references/developing.md, in a section of its suite and outside a Markdown comment: by its id (U268) or in a range with one letter at both ends (U268 to U270)\n" if $unnamed;
+    print "correct or remove each: an id in the first cell of a table, or at an end of a range, is a case of the suites of its section\n" if $gone;
     exit $hit;
   '
 }
@@ -320,7 +370,7 @@ run "HUD preview check: swiftc -typecheck" preview_check_types
 run "HUD preview pointer check: swiftc -typecheck" preview_pointer_check_types
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
-run "HUD test cases: references/developing.md names every one" indexed_cases
+run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then

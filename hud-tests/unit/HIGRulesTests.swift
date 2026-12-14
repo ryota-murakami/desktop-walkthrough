@@ -289,6 +289,107 @@ func readingCardTests(_ report: TestReport) {
     }
 }
 
+/// U274 to U277: where a press on a Prompt card goes once `dw` may have replaced the card (issue 68), the journal
+/// line of an answer that went to the inbox, and what a press on a replaced card leaves out.
+func answerRouteTests(_ report: TestReport) {
+    // Value: protects=after a press on a card dw had replaced, a press within one double-click interval is passed over,
+    //   so the second click of a double click is no answer to the card that opened in its place; a press after the
+    //   interval, and any press when the last one was on the open card, counts;
+    //   fails_when=ignoresPress stops reading the time since the press on the replaced card, passes presses over with
+    //   no such press before, or takes the end of the interval for inside it;
+    //   why_new=the new card opens at once under the pointer since issue 68 (it was removed before), found by the
+    //   adversarial review of /gstack-ship;
+    //   seam=none;
+    //   no_claim=that answerAsk asks the rule first (W90 in hud-acting-check)
+    report.test("U276", "the second click of a double click on a replaced Prompt card is no answer to the card that opens in its place") { expect in
+        // Arrange
+        let pressed = Date(timeIntervalSince1970: 1_000)
+        // Act
+        let secondClick = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.2), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
+        let atTheInterval = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.5), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
+        let later = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(2), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
+        let noReplacedPress = AskNotificationRule.ignoresPress(at: pressed, afterPressOnReplacedCardAt: nil, doubleClickInterval: 0.5)
+        // Assert
+        expect.equal(secondClick, true, "a press 0.2 s after a press on a replaced card is passed over")
+        expect.equal(atTheInterval, false, "a press exactly one double-click interval later counts")
+        expect.equal(later, false, "a press 2 s later counts")
+        expect.equal(noReplacedPress, false, "a press with no press on a replaced card before it counts")
+    }
+
+    // Value: protects=the first answer of a card clears the page in front, except on a card dw has replaced, whose page
+    //   may no longer be the one in front; the second answer clears nothing;
+    //   fails_when=celebratesClear lets a press on a replaced card clear the page in front (it would be marked read for
+    //   a press that was about the page before), or stops clearing on the open card;
+    //   why_new=answerAsk cleared before it knew the route, found by the Codex review of /gstack-ship;
+    //   seam=none;
+    //   no_claim=what celebrateClear draws and writes (it needs a page in front)
+    report.test("U277", "the first answer on a Prompt card dw has replaced does not mark the page in front as read") { expect in
+        // Act
+        let openCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .answer)
+        let lateOnOpenCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswer)
+        let replacedCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswerToReplacedCard)
+        let secondAnswer = AskNotificationRule.celebratesClear(firstAnswer: false, route: .answer)
+        // Assert
+        expect.equal(openCard, true, "first answer on the open card, dw waiting")
+        expect.equal(lateOnOpenCard, true, "first answer on the open card, no dw waiting")
+        expect.equal(replacedCard, false, "first answer on a card dw replaced")
+        expect.equal(secondAnswer, false, "second answer on the open card")
+    }
+
+    // Value: protects=the Walkthrough Record's journal line of an answer that went to the inbox: a late answer to the
+    //   open card keeps the plain line; a press on a card dw replaced or withdrew names the question it answers and says
+    //   which of the two happened;
+    //   fails_when=lateAnswerJournalLine drops the question of a replaced or withdrawn card (the line then reads as the
+    //   answer to the next question in the journal), mixes up replaced and withdrawn, or adds the question to a plain
+    //   late answer;
+    //   why_new=the line named no question and said replaced for a withdrawn card, found by the review of /gstack-ship;
+    //   seam=none;
+    //   no_claim=that answerAsk appends the line to journal.md (the acting check sets no record folder)
+    report.test("U275", "the journal line of a late answer names the question pressed when the card was replaced or withdrawn, and says which") { expect in
+        // Act
+        let late = AskNotificationRule.lateAnswerJournalLine(question: "❓ このファイルを消しますか", label: "続ける",
+                                                             route: .lateAnswer, replacedByAnotherCard: false)
+        let replaced = AskNotificationRule.lateAnswerJournalLine(question: "❓ このファイルを消しますか", label: "続ける",
+                                                                 route: .lateAnswerToReplacedCard, replacedByAnotherCard: true)
+        let withdrawn = AskNotificationRule.lateAnswerJournalLine(question: "🙋 設定を開いてください", label: "できない・中断",
+                                                                  route: .lateAnswerToReplacedCard, replacedByAnotherCard: false)
+        // Assert
+        expect.equal(late, "  → 「続ける」（待ち受けが無かったので、メッセージで届けた）", "journal line of a late answer to the open card")
+        expect.equal(replaced, "  → 「続ける」（「❓ このファイルを消しますか」への答え。確認が差し替わっていたので、メッセージで届けた）",
+                     "journal line of a press on a card dw replaced")
+        expect.equal(withdrawn, "  → 「できない・中断」（「🙋 設定を開いてください」への答え。確認が取り下げられていたので、メッセージで届けた）",
+                     "journal line of a press on a card dw withdrew")
+    }
+
+    // Value: protects=issue 68: a press on a card whose ask.json dw has rewritten with another id, or removed, goes to the
+    //   inbox and keeps ask.json, even while a dw process waits, and with none waiting yet (dw truncates ask.json before it
+    //   writes the next card and publishes ask-waiter after); a press on the card ask.json still holds goes to ask-answer
+    //   with a waiter and to the inbox without one, and its ask.json goes;
+    //   fails_when=answerRoute ignores the id in ask.json, takes a missing ask.json for the card pressed, hands a missing
+    //   ask.json with no waiter to the route that removes ask.json (the card dw is writing goes), or stops telling a live
+    //   waiter from none;
+    //   why_new=the row of a missing ask.json with no waiter, written by the coverage audit of /gstack-ship: the rows
+    //   before it put a waiter with the missing id, so none reaches that pair;
+    //   seam=none;
+    //   no_claim=that answerAsk reads ask.json at the press and follows the route (W90 in hud-acting-check)
+    report.test("U274", "a press on a Prompt card that dw has replaced or withdrawn goes to the inbox and keeps ask.json, even with dw waiting") { expect in
+        // Act
+        let replacedWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: true)
+        let replacedWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: false)
+        let withdrawnWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: nil, waiterAlive: true)
+        let withdrawnWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: nil, waiterAlive: false)
+        let sameWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "1-1", waiterAlive: true)
+        let sameWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "1-1", waiterAlive: false)
+        // Assert
+        expect.equal(replacedWithWaiter, .lateAnswerToReplacedCard, "route for a card replaced in ask.json, with dw waiting")
+        expect.equal(replacedWithoutWaiter, .lateAnswerToReplacedCard, "route for a card replaced in ask.json, with no dw waiting")
+        expect.equal(withdrawnWithWaiter, .lateAnswerToReplacedCard, "route for a card whose ask.json is gone, with dw waiting")
+        expect.equal(withdrawnWithoutWaiter, .lateAnswerToReplacedCard, "route for a card whose ask.json is gone, with no dw waiting")
+        expect.equal(sameWithWaiter, .answer, "route for the card ask.json still holds, with dw waiting")
+        expect.equal(sameWithoutWaiter, .lateAnswer, "route for the card ask.json still holds, with no dw waiting")
+    }
+}
+
 /// U255 to U259: system Light/Dark appearance palettes, TUI Mirror protection, and Mermaid theme choice.
 func appearanceRuleTests(_ report: TestReport) {
     report.test("U255", "appearance helper classifies Light and Dark Aqua and resolves Increase contrast variants") { expect in
