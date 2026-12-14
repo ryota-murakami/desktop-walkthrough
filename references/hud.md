@@ -1,0 +1,37 @@
+# The HUD: what the user sees and can do
+
+Read this when the user asks about the HUD, when something on it is missing or out of place, or before you tell them where to look or what to press. `GLOSSARY.md` holds the names.
+
+## Surfaces
+
+| Surface | It says | You drive it with | The user can |
+| --- | --- | --- | --- |
+| Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; un-narrated tool calls show their description | drag it, resize it, put it under the menu bar with Default Layout (settings → Layout) |
+| End of the bar and screen border | whose turn the Mac is (see below) | nothing: it is derived from what you do | press stop |
+| Explainer panel | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` | page back, zoom, copy selection (Command-C), mark blocks read, raise via book button |
+| Note popup | a few sentences beside the thing they explain | `$DW note` | drag, copy, press 理解した (dismisses note), close |
+| Code preview | the code a link to the lines points at, beside the explainer | nothing: `$DW explain` reads the code as it builds the page | hover link, scroll, copy linked lines via header button, drag-select (auto-scrolls) + Command-C, pin, drag, close, toggle in settings |
+| Prompt card | a question, its two answers and feedback buttons | `$DW ask`, `$DW wait-user` | answer, give feedback, park at screen edge (click strip or hand button to open), tuck behind explainer (click explainer), toggle or summon to current desktop with hand button |
+| Delivery line | that a press is on its way, then that it arrived | nothing: your first action after a press completes it | |
+| Key display | the keys you send, large at the bottom-left corner of the screen for a few seconds (⌘V, ⇧↓ ×3) | `$DW press`; `$DW keycast` for a key sent another way | switch it off in the settings |
+| Mirror | the conversation with its input box (Claude Code TUI redraw, or Antigravity step transcript) | nothing: the bridge fills it | write to you; Esc in the empty box stops your turn |
+
+## Spaces and visibility
+
+Only the status bar and screen border show on every Space; other surfaces stay on the Space where they opened. Book/chat bar buttons summon explainer/mirror here. The prompt card follows the open note or page (or current Space if none); the hand button lights while the card is visible and shows a dot while it waits out of sight (another Space, behind the explainer, or put away).
+
+## Whose turn the Mac is
+
+While `dw` narrates or acts, the bar shows `<Agent> using Mac` (`Claude` or `Antigravity`) beside the stop button and a blue screen border (a compact blue mark stands in on a bar < ~734 pt or under the notch; both hide while typing in the mirror): the Mac is yours. Otherwise the Mac is the user's: `<Agent> preparing` (other work or thinking >6 s after a `dw` action in the same turn), 待機中 (turn ended or foreground `$DW ask`/`$DW wait-user`), スキル更新中 (editing this skill), 考え中 (thinking with no tool call running), その他作業中 (other tool call). Acting holds 6 s past the last action unless you start to wait or the user stops you; a wait or stop ends preparing.
+
+## Reading marks
+
+Each block has a 読んだ ▼ button and notes have 理解した (HUD plays sounds, updates `✓ 4/9`, shows achievements and clear banners). `$DW explain --progress` prints what was marked.
+
+## The user's controls
+
+Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the optional menu bar item (settings), closing, and hiding (right ⌘+⌥, or the shortcut in `hud.toggleKey`) belong to the user.
+
+## Layouts
+
+In Default Layout on the primary display (the line `$DW start` prints ends with `status bar under the menu bar`), the bar stays under the menu bar and both `$DW stage` and `$DW layout` start windows below it down to the Dock (on another display, windows place as before and the bar stays there).

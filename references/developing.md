@@ -52,6 +52,12 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 
 Everything the three parts say to each other goes through small files in the state folder. A new signal is a new file: name its path in `hud/HUD.swift` (or the surface's own file) with who writes it and what it means, and list it in the header of `hooks/register.ts` when the bridge reads or writes it.
 
+## Editing the manual
+
+`SKILL.md` holds what every walkthrough needs; what only some need goes into a file under `references/`, behind a line in `SKILL.md` that says when to read it; flags and values stay in `dw`'s own list (`scripts/dw` with no arguments).
+
+An edit that cuts or moves text is checked with the questions in `fixtures/skill-evals/tasks.json`: `scripts/skill-eval.mjs run before <checkout of the old manual> --out <dir>`, the same with `after .`, then `scripts/skill-eval.mjs compare <dir>/before.json <dir>/after.json` (exit 1 when a question got worse). It starts a headless Claude that can only read files. A new rule in the manual gets a question of its own, committed before the text that answers it.
+
 ## The loop
 
 1. Edit the source.

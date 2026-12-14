@@ -9361,7 +9361,7 @@ fi
 
 # Value: protects=dw doctor's own lines for dw debug: a missing build fails the doctor (issue 50, section 12) and the
 #   debuggers are then not asked; a missing Node is said and fails nothing;
-#   fails_when=dw doctor passes although the committed build is gone, or fails for every user without Node 22;
+#   fails_when=dw doctor passes although the committed build is gone, or fails whenever Node 22 is missing;
 #   seam=DEBUG_DIST names a file that is not there; debug_node finds nothing; no_claim=the other lines of dw doctor
 # Act
 # Read by dw's doctor_debug, sourced by in_dw
@@ -9385,7 +9385,7 @@ fi
 
 # Value: protects=the room a Dock at the bottom takes is a whole number of points also when its tile size is stored with
 #   a fraction, and 84 when the size is no number;
-#   fails_when=the sum fails on `35.4`: dw debug layout then stops with a usage error for every user whose Dock
+#   fails_when=the sum fails on `35.4`: dw debug layout then stops with a usage error whenever the Dock
 #   stays on screen;
 #   seam=defaults is a stand-in; no_claim=the Dock's real height beyond tile size and 20 pt
 # Act

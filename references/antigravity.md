@@ -2,12 +2,18 @@
 
 `desktop-walkthrough` runs natively in both Claude Code and Antigravity from one repository.
 
+## Operating on Antigravity
+
+- **Tool names**: read `AskUserQuestion` as `ask_question`, `Bash` as `run_command`, `Read`/`Edit`/`Write` as `read_file`/`edit_file`/`write_file`.
+- **Idle HUD messages**: before ending a turn when the user may reply from the HUD Mirror (or click a timed-out prompt card), launch `$DW watch-inbox` as a background `run_command` (`WaitMsBeforeAsync: 500`). When the user submits a HUD message while idle, `watch-inbox` prints it and exits `0`, waking the session via Reactive Wakeup: re-arm it before the next idle pause.
+- **Bridge not loaded**: when `$DW start` prints `bridge: not loaded in this session`, ask the user to enable `desktop-walkthrough` in Plugins Manager and start a new conversation, then carry on: the status bar and settings still work, while mirror/inbox/mid-command stop do not.
+
 ## Install in Antigravity
 
 Install directly from GitHub:
 
 ```sh
-agy plugin install https://github.com/ryota-murakami/desktop-walkthrough
+agy plugin install https://github.com/laststance/desktop-walkthrough
 agy plugin enable desktop-walkthrough
 ```
 
@@ -42,4 +48,3 @@ Unlike Claude Code's in-process TypeScript hook module (`hooks/register.ts`), An
 - **Mid-stream stop**: Antigravity has no `turn.abort()` hook API. Pressing ⏹ Stop halts the next tool call (`PreToolUse` deny), next invocation (`terminationBehavior: "terminate"`), and running `dw` commands (`gate()` / `yield_to_user()`), but cannot cancel an in-flight model streaming chunk mid-response.
 - **Tool-running state (`bridge/tool-running`)**: `PreToolUse` records active tool calls in `bridge/tool-running` and `PostToolUse` / `PreInvocation` / `Stop` clear them (advertising `tools: true` in `bridge/state.json`). Because Antigravity fires `PreToolUse` before its permission prompt (no separate `tool.run` hook), a tool waiting on a permission dialog appears as running rather than `考え中`.
 - **Mirror granularity**: Mirror updates at each step boundary from `transcript_full.jsonl` (no character-by-character token streaming or terminal spinner animation).
-- **Tool name mapping**: `AskUserQuestion` → `ask_question`, `Bash` → `run_command`, `Read`/`Edit`/`Write` → `read_file`/`edit_file`/`write_file`.

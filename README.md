@@ -2,22 +2,11 @@
 
 Narrated macOS desktop walkthrough plugin for Claude Code and Antigravity (Gemini): the agent operates real apps while an on-screen HUD explains each step.
 
+> **A personal plugin.** It is built for one user, ryotamurakami, on one Mac (the one [references/this-mac.md](references/this-mac.md) describes). Nothing here is written, tested or supported for another person or another machine.
+
 ## Install
 
-### Claude Code
-
-```sh
-claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-walkthrough
-```
-
-Or inside Claude Code: `/plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-walkthrough`
-
-### Antigravity (Gemini)
-
-```sh
-agy plugin install https://github.com/ryota-murakami/desktop-walkthrough
-agy plugin enable desktop-walkthrough
-```
+On ryotamurakami's Mac, Claude Code loads this repository through a symlink ("Local Dev Linking" in [CLAUDE.md](CLAUDE.md)). Antigravity runs a copy in `~/.gemini/config/plugins/desktop-walkthrough`: install it again after a change ([references/antigravity.md](references/antigravity.md)).
 
 ## Usage
 

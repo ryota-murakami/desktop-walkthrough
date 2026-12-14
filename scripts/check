@@ -183,18 +183,18 @@ committed_builds() {
   return 1
 }
 
-# dw handout's stable codes are one list (A5): the contract's enum, the code-to-fix table in SKILL.md
+# dw handout's stable codes are one list (A5): the contract's enum, the code-to-fix table in references/handout.md
 # and every code dw, the renderer and the builder raise; and the Handout marker is one literal
 handout_contract() {
   local enum table used status=0
   enum=$(sed -n "/^export const handoutCodeSchema = z.enum(\[/,/^\])/p" packages/handout/src/contract.ts | grep -o 'HANDOUT_[A-Z_]*' | sort -u)
-  table=$(grep -o '^| `HANDOUT_[A-Z_]*`' SKILL.md | grep -o 'HANDOUT_[A-Z_]*' | sort -u)
+  table=$(grep -o '^| `HANDOUT_[A-Z_]*`' references/handout.md | grep -o 'HANDOUT_[A-Z_]*' | sort -u)
   used=$(cat scripts/dw handout/main.swift packages/handout/src/builder/*.ts | grep -o 'HANDOUT_[A-Z][A-Z0-9_]*' \
     | grep -v -x -e HANDOUT_DOM -e HANDOUT_HEAD -e HANDOUT_PROTOCOL_VERSION \
       -e HANDOUT_HUD_WORDS -e HANDOUT_BIN -e HANDOUT_DIST -e HANDOUT_PAGE_LIMIT_MS -e HANDOUT_RUN_LIMIT_MS \
       -e HANDOUT_CONTROLLER_SOURCE -e HANDOUT_CONTROLLER_SHA256 | sort -u)
   if [ "$enum" != "$table" ]; then
-    echo "SKILL.md's code table and contract.ts differ:"; diff <(printf '%s\n' "$enum") <(printf '%s\n' "$table"); status=1
+    echo "references/handout.md's code table and contract.ts differ:"; diff <(printf '%s\n' "$enum") <(printf '%s\n' "$table"); status=1
   fi
   if [ -n "$(comm -23 <(printf '%s\n' "$used") <(printf '%s\n' "$enum"))" ]; then
     echo "codes raised but not in contract.ts: $(comm -23 <(printf '%s\n' "$used") <(printf '%s\n' "$enum") | tr '\n' ' ')"; status=1
@@ -263,7 +263,7 @@ run "HUD preview pointer check: swiftc -typecheck" preview_pointer_check_types
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
-run "Handout: codes, SKILL.md table and marker agree" handout_contract
+run "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
   run "sounds: synth.py parses" python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' sounds/synth.py
   if command -v node >/dev/null 2>&1; then

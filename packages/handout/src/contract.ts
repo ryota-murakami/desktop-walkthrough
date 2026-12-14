@@ -18,8 +18,8 @@
  *                     └──── BuildOutcome ◀── builder;  host publishes, prints HostResult ──▶ dw
  * ```
  *
- * Codes: every failure carries one stable `HANDOUT_*` code (DX D12); SKILL.md lists each with its
- * fix, and scripts/check compares that table with the codes in the code, both ways.
+ * Codes: every failure carries one stable `HANDOUT_*` code (DX D12); references/handout.md lists each
+ * with its fix, and scripts/check compares that table with the codes in the code, both ways.
  *
  * | Code | Raised by | When |
  * | --- | --- | --- |
