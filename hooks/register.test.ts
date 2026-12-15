@@ -566,6 +566,61 @@ test('an inbox message while idle reaches prompt.submit at the next 100 ms tick 
   expect(ack.offset).toBe(expectedBytes)
 })
 
+// Value: protects=issue 71: a press on the Prompt card that reached the inbox while Stop is set (a line marked
+//   "card": true, queued before the Stop or pressed in the moment the card still showed) neither reaches the session nor
+//   lifts Stop, and the cursor moves past it; once Stop is off, a card's line is delivered as before;
+//   fails_when=pollInbox submits every line while stopped (prompt.submit lifts Stop), or drops card lines whether or not
+//   Stop is set, or leaves the cursor on the dropped line;
+//   no_claim=which presses the HUD marks (W95 in hud-acting-check)
+test("a card's press queued while Stop is set does not reach the session and does not lift Stop", async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await h.clock.advance(600)
+  const pressed = '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n'
+
+  // Act: the card's line while stopped, then the same kind of line once Stop is off
+  h.appendFile(`${h.bridge}/inbox.jsonl`, pressed)
+  await h.clock.advance(100)
+  const submittedWhileStopped = [...h.submitted]
+  const stopWhileStopped = h.readFile(`${h.bridge}/stop`)
+  const ackWhileStopped = h.readFile(`${h.bridge}/ack`)
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"card":true,"text":"[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）"}\n')
+  await h.clock.advance(100)
+
+  // Assert
+  expect(submittedWhileStopped).toEqual([])
+  expect(stopWhileStopped).toBe('on')
+  expect(ackWhileStopped).toBe(undefined)
+  expect(h.submitted).toEqual(['[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）'])
+})
+
+// Value: protects=issue 71: in one batch read while Stop is set, a card's press is dropped and a typed Prompt after it is
+//   delivered and lifts Stop, as a typed Prompt always does;
+//   fails_when=the drop of card lines takes the typed Prompt with it, or the typed Prompt no longer lifts Stop;
+//   no_claim=a batch whose card line comes after the typed Prompt (Stop is lifted by then, and the line is delivered)
+test('a batch of a card press and a typed Prompt while Stop is set delivers the Prompt alone and lifts Stop', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await h.clock.advance(600)
+  const batch =
+    '{"card":true,"text":"[HUD] 🙋 解説 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"}\n' +
+    '{"text":"続けてください"}\n'
+
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, batch)
+  await h.clock.advance(100)
+
+  // Assert
+  expect(h.submitted).toEqual(['続けてください'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  const ack = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as { kind?: string; offset?: number }
+  expect(ack.kind).toBe('inbox')
+  expect(ack.offset).toBe(new TextEncoder().encode(batch).byteLength)
+})
+
 // Value: protects=an idle 100 ms fast-timer tick performs exactly two fs.stat calls (control.jsonl and inbox.jsonl) with zero exists/read calls;
 //   fails_when=readNewLines calls fs.exists before stat or reads unchanged files;
 //   no_claim=OS-level syscall count outside $.fs

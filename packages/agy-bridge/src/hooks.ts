@@ -190,6 +190,28 @@ function isStopActiveForPreTool(p: BridgePaths, runningTurn: string | undefined)
   return stopOn
 }
 
+/**
+ * The texts of a batch of HUD inbox records that reach the session.
+ *
+ * Why it exists: a press on the Prompt card (a record marked `"card": true`) answers a question asked
+ * before ⏹ Stop and may be a stray click; delivered, it would lift Stop, which only a typed Prompt
+ * should (issue 71). While Stop is set such records are left out and the cursor moves past them, as
+ * `hooks/register.ts` does. Called by {@link peekInboxPrompts} and {@link handleWatchClaim}.
+ *
+ * @param records - The unread records of `inbox.jsonl`, in order.
+ * @param stopOn - True while `bridge/stop` is `"on"`.
+ * @returns The trimmed texts to deliver; empty texts are left out too.
+ */
+function deliverableTexts(records: readonly Record<string, unknown>[], stopOn: boolean): string[] {
+  const texts: string[] = []
+  for (const record of records) {
+    const text = typeof record.text === 'string' ? record.text.trim() : ''
+    if (text === '' || (stopOn && record.card === true)) continue
+    texts.push(text)
+  }
+  return texts
+}
+
 /** Peeked unread inbox prompts ready to inject, pending stdout flush before committing cursor/ack. */
 interface PendingInboxBatch {
   texts: string[]
@@ -216,13 +238,9 @@ function peekInboxPrompts(p: BridgePaths): PendingInboxBatch | undefined {
     }
     return undefined
   }
-  const texts: string[] = []
-  for (const record of batch.records) {
-    const text = typeof record.text === 'string' ? record.text.trim() : ''
-    if (text !== '') texts.push(text)
-  }
+  const texts = deliverableTexts(batch.records, isStopOn(p))
   if (texts.length === 0) {
-    // Advance past valid JSON objects with empty text so they do not spin forever (no ack).
+    // Advance past valid JSON objects with empty text, and card presses while stopped, so they do not spin forever (no ack).
     commitOffset(p.inboxOffset, batch.nextOffset)
     return undefined
   }
@@ -795,13 +813,9 @@ export function handleWatchClaim(
     return { exitCode: 11 }
   }
 
-  const texts: string[] = []
-  for (const record of batch.records) {
-    const text = typeof record.text === 'string' ? record.text.trim() : ''
-    if (text !== '') texts.push(text)
-  }
+  const texts = deliverableTexts(batch.records, isStopOn(p))
   if (texts.length === 0) {
-    // Advance past blank/empty-text lines so they do not spin forever (no ack).
+    // Advance past blank/empty-text lines, and card presses while stopped, so they do not spin forever (no ack).
     commitOffset(p.inboxOffset, batch.nextOffset)
     return { exitCode: 11 }
   }

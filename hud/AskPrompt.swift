@@ -203,7 +203,11 @@ extension HUD {
 
     /// Show the pending question (if any); hide it once answered or withdrawn.
     func updateAsk() {
-        guard exists(askPath) else {
+        let stopped = isStopOn()
+        // Stop ends the question, as it ends dw's wait for it: the card goes with its ask.json
+        if stopped, !askID.isEmpty { withdrawAskAtStop() }
+        // While stopped no card shows: a press would answer a question asked before the Stop
+        guard exists(askPath), !stopped else {
             let oldID = askID
             if !oldID.isEmpty { askNotifier.cancel(askID: oldID) }
             if askPanel.isVisible { askPanel.orderOut(nil) }
@@ -325,6 +329,17 @@ extension HUD {
         askButton.badgeColor = askInSight ? nil : .systemOrange
         updateAskNotification()
         updateAskBreathing()
+    }
+
+    /// Remove the card on screen and its `ask.json` when the HUD sees Stop.
+    ///
+    /// Why it exists: a card answered after Stop could lift Stop through the Bridge, whichever answer was
+    /// pressed, and its question was asked before the Stop (issue 71, point 2). `dw` removes `ask.json`
+    /// at Stop too, but only while it waits. `ask.json` is taken by rename: a card that is not the one
+    /// shown is put back, for after the Stop. Called by {@link HUD.updateAsk}.
+    private func withdrawAskAtStop() {
+        guard let held = AskHandover.take(askPath, holdingAt: askHeldPath) else { return }
+        if held.id == askID { unlink(held.path) } else { AskHandover.putBack(held, to: askPath) }
     }
 
     /// Deliver at most one system notification when the open question sits out of sight (another
@@ -663,12 +678,13 @@ extension HUD {
     /// sign of whether they are reading, stuck or away. The label goes to the session as a message (the
     /// path the mirror's message box uses); the question stays open for its real answer.
     @objc func askExtraTapped(_ sender: NSButton) {
-        guard !askID.isEmpty, askExtraLabels.indices.contains(sender.tag) else { return }
+        // While stopped the card's buttons do nothing: the card goes at the next refresh (updateAsk)
+        guard !askID.isEmpty, askExtraLabels.indices.contains(sender.tag), !isStopOn() else { return }
         let label = askExtraLabels[sender.tag]
         // Capture send time before publishing so an immediate ack is not rejected as stale
         let sentAt = Date()
         // Not written: the button stays as it was, so the user can press it again, and the bar says why
-        guard appendLine(inboxPath, ["text": "[HUD] フィードバック「\(label)」（確認「\(askQuestion)」は開いたままです）"]) else {
+        guard appendLine(inboxPath, ["text": "[HUD] フィードバック「\(label)」（確認「\(askQuestion)」は開いたままです）", "card": true]) else {
             noteNotSent(label)
             return
         }
@@ -704,7 +720,9 @@ extension HUD {
     ///
     /// @param answer - "ok" for the first answer, "no" for the second.
     func answerAsk(_ answer: String) {
-        guard !askID.isEmpty else { return }
+        // While stopped the card's answers do nothing: only a typed Prompt goes on after a Stop, and the
+        // card goes at the next refresh (updateAsk)
+        guard !askID.isEmpty, !isStopOn() else { return }
         // Taken before any write, so that an ack of the press is never older than the press
         let pressedAt = Date()
         // The card that took a pressed card's place: the rest of a double click is not its answer
@@ -738,7 +756,7 @@ extension HUD {
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-            sent = appendLine(inboxPath, ["text": lateMessage])
+            sent = appendLine(inboxPath, ["text": lateMessage, "card": true])
             // A card that was there held another id, or none: replaced, not withdrawn
             if sent {
                 appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
@@ -796,7 +814,7 @@ extension HUD {
             guard unlink(out.path) == 0 else { return }
             let sentAt = Date()
             // The card went at the press: all that is left to say is that the answer did not reach the agent
-            guard appendLine(inboxPath, ["text": out.lateMessage]) else {
+            guard appendLine(inboxPath, ["text": out.lateMessage, "card": true]) else {
                 noteNotSent(out.label)
                 return
             }

@@ -98,6 +98,9 @@ let askPositionPath = "\(stateDir)/ask-position"
 let askWaiterPath = "\(stateDir)/ask-waiter"
 let feedPath = "\(bridgeDir)/feed.jsonl"
 let statePath = "\(bridgeDir)/state.json"
+/// One Prompt per line, `{"text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
+/// button) adds `"card": true`, which the Bridges drop while Stop is set: a press may be a stray click on a
+/// question asked before the Stop, and only a typed Prompt lifts Stop.
 let inboxPath = "\(bridgeDir)/inbox.jsonl"
 let controlPath = "\(bridgeDir)/control.jsonl"
 /// Stop switch shared with the hud-bridge mod and the agent's shell helpers: "on" / "off"
@@ -174,10 +177,11 @@ func appendJournal(_ text: String) -> Bool {
 /// Append one JSON object as a line to a bridge file the mod polls.
 ///
 /// @param path - `inboxPath` or `controlPath`; made (0600) when missing.
-/// @param object - The record, written with sorted keys.
+/// @param object - The record, written with sorted keys: strings, and `"card": true` on an inbox line
+///   that comes from the Prompt card (the Bridges drop such a line while Stop is set).
 /// @returns False when the line could not be written: the caller says so, since the Bridge never sees it.
 @discardableResult
-func appendLine(_ path: String, _ object: [String: String]) -> Bool {
+func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
           let line = String(data: data, encoding: .utf8) else { return false }

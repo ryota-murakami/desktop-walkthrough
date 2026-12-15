@@ -2008,6 +2008,27 @@ function isStopActiveForPreTool(p, runningTurn) {
 	return stopOn;
 }
 /**
+* The texts of a batch of HUD inbox records that reach the session.
+*
+* Why it exists: a press on the Prompt card (a record marked `"card": true`) answers a question asked
+* before ⏹ Stop and may be a stray click; delivered, it would lift Stop, which only a typed Prompt
+* should (issue 71). While Stop is set such records are left out and the cursor moves past them, as
+* `hooks/register.ts` does. Called by {@link peekInboxPrompts} and {@link handleWatchClaim}.
+*
+* @param records - The unread records of `inbox.jsonl`, in order.
+* @param stopOn - True while `bridge/stop` is `"on"`.
+* @returns The trimmed texts to deliver; empty texts are left out too.
+*/
+function deliverableTexts(records, stopOn) {
+	const texts = [];
+	for (const record of records) {
+		const text = typeof record.text === "string" ? record.text.trim() : "";
+		if (text === "" || stopOn && record.card === true) continue;
+		texts.push(text);
+	}
+	return texts;
+}
+/**
 * Step 3 of deterministic batch precedence: peek unread `inbox.jsonl` lines without committing
 * deliverable prompts yet.
 *
@@ -2025,11 +2046,7 @@ function peekInboxPrompts(p) {
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
 	}
-	const texts = [];
-	for (const record of batch.records) {
-		const text = typeof record.text === "string" ? record.text.trim() : "";
-		if (text !== "") texts.push(text);
-	}
+	const texts = deliverableTexts(batch.records, isStopOn(p));
 	if (texts.length === 0) {
 		commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
@@ -2446,11 +2463,7 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return { exitCode: 11 };
 	}
-	const texts = [];
-	for (const record of batch.records) {
-		const text = typeof record.text === "string" ? record.text.trim() : "";
-		if (text !== "") texts.push(text);
-	}
+	const texts = deliverableTexts(batch.records, isStopOn(p));
 	if (texts.length === 0) {
 		commitOffset(p.inboxOffset, batch.nextOffset);
 		return { exitCode: 11 };

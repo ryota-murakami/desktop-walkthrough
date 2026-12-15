@@ -1,6 +1,7 @@
 // The acting check's Prompt card and the files it shares with `dw` (issue 71): presses and a Prompt that
 // could not be written to the inbox (W92); a press on a card whose `ask.json` is missing or empty (W93); an answer whose `dw` ended before taking it, one `dw` took, and a
-// waiter of another card (W94). Read from the HUD's own files. It runs after the late answers
+// waiter of another card (W94); presses while Stop is set, the card going at Stop, and the mark of a card's
+// record (W95). Read from the HUD's own files. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
 import AppKit
 
@@ -55,6 +56,14 @@ extension ActingCheck {
         return (try? process.run()) == nil ? nil : process
     }
 
+    /// Every line of `bridge/inbox.jsonl` as the object it holds, in order.
+    private func inboxRecords() -> [[String: Any]] {
+        let body = (try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? ""
+        return body.split(separator: "\n").compactMap { line in
+            line.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+    }
+
     /// Open a card from `ask.json` and wait until both of its answers can be pressed.
     ///
     /// @param json - The card's `ask.json`, as `cmd_ask` in scripts/dw writes it.
@@ -67,7 +76,7 @@ extension ActingCheck {
         }
     }
 
-    /// W92 to W94: presses on Prompt cards and the files they share with `dw`.
+    /// W92 to W95: presses on Prompt cards and the files they share with `dw`.
     func phasePromptCard() {
         defer {
             // Leave no card, waiter, answer or pending press for the layouts
@@ -258,6 +267,57 @@ extension ActingCheck {
             expect.equal(secondAppended, [], "inbox lines after dw took the answer and ended")
             expect.equal(thirdAppended, ["[HUD] ❓ このまま進めますか → 「続ける」を押しました"], "inbox lines after a press with the waiter of another card")
             expect.equal(thirdFiles, [], "answer files after a press with the waiter of another card")
+        }
+
+        // Value: protects=issue 71, point 2: while Stop is set, a press on the card's answers or on a feedback button
+        //   sends nothing and writes nothing, and the card goes at the HUD's next look, its ask.json with it, so no press
+        //   of a question asked before the Stop reaches the agent; a card the HUD had not shown is left for after the
+        //   Stop; the inbox line of a card's press carries "card": true for the Bridges, and a Prompt's does not;
+        //   fails_when=answerAsk or askExtraTapped do not look at bridge/stop (the press goes to the inbox, and a Bridge
+        //   that does not drop it lifts Stop), updateAsk keeps the card on screen while stopped or removes a card it never
+        //   showed, or the card's record lacks the mark;
+        //   seam=bridge/stop written as the Stop button does, the buttons pressed before the HUD's next refresh;
+        //   inbox.jsonl read back as records;
+        //   no_claim=what the Bridges do with the mark (hooks/register.test.ts and packages/agy-bridge's specs)
+        report.test("W95", "while Stop is set the Prompt card's buttons send nothing, and the card goes with its ask.json") { expect in
+            // Arrange: no dw process waits; a reading card is on screen
+            for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let reading = { (id: String) in
+                "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 6 を読んでください\"}"
+            }
+            let opened = openCard(reading("w95-1"), id: "w95-1")
+            let before = inboxRecords().count
+            // Act: Stop, and presses before the HUD's next refresh
+            Session.stop(true)
+            hud.askOK.performClick(nil)
+            (hud.askExtras.arrangedSubviews.first as? NSButton)?.performClick(nil)
+            let addedWhileStopped = inboxRecords().count - before
+            let filesWhileStopped = answerFiles()
+            let cardGone = reach { !self.hud.askPanel.isVisible && !FileManager.default.fileExists(atPath: askPath) }
+            // Act: a card the HUD has not shown, written while stopped
+            try? reading("w95-2").write(toFile: askPath, atomically: true, encoding: .utf8)
+            spin(0.6)
+            let unshownWhileStopped = (FileManager.default.fileExists(atPath: askPath), hud.askPanel.isVisible)
+            // Act: Stop lifted, the card shows; its answer and a Prompt go to the inbox
+            Session.stop(false)
+            let shownAfter = openCard(reading("w95-2"), id: "w95-2")
+            hud.askOK.performClick(nil)
+            hud.submitPrompt("この行は何をしますか")
+            let records = Array(inboxRecords().dropFirst(before))
+            // Assert
+            expect.equal(opened, true, "the reading card came up with both answers enabled")
+            expect.equal(addedWhileStopped, 0, "inbox lines added by presses while Stop was set")
+            expect.equal(filesWhileStopped, [], "answer files written by presses while Stop was set")
+            expect.equal(cardGone, true, "the card off screen and its ask.json gone within 3 s of Stop")
+            expect.equal("\(unshownWhileStopped.0) \(unshownWhileStopped.1)", "true false", "ask.json there, and a card on screen, for a card written while stopped")
+            expect.equal(shownAfter, true, "that card came up once Stop was lifted")
+            expect.equal(records.map { ($0["text"] as? String) ?? "" },
+                         ["[HUD] 🙋 解説 6 を読んでください → 「次へ」を押しました", "この行は何をしますか"],
+                         "inbox lines after Stop was lifted")
+            expect.equal(records.map { ($0["card"] as? Bool).map(String.init) ?? "(none)" }, ["true", "(none)"],
+                         "the card mark of the answer's record and of the Prompt's")
         }
     }
 }

@@ -20,7 +20,8 @@ export { maskSecrets } from './secrets'
  * - `bridge/owner`         dw → mod   id of the session the walkthrough belongs to
  * - `bridge/mod.log`       mod → dw   one line per load: time and session id
  * - `bridge/state.json`    mod → HUD  `{ busy, turnId, stopped, sessionId, at, tools }`
- * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box
+ * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box, and `{"text": "...", "card": true}`
+ *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
  * - `bridge/control.jsonl` HUD → mod  `{"cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
  * - `bridge/stop`          both       "on" / "off": the one source of truth for stop
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
@@ -699,7 +700,10 @@ async function pollInbox($: EngineInterface) {
       break
     }
     const text = typeof item.parsed.text === 'string' ? item.parsed.text.trim() : ''
-    if (text === '') {
+    // A press on the Prompt card answers a question asked before the Stop and may be a stray click: while
+    // stopped it is dropped, and only a typed Prompt goes on (issue 71). Stop is read for card lines alone
+    if (text === '' || (item.parsed.card === true && (await isStopOn($)))) {
+      if (S.inboxAnchoredKey !== ownerKey) return
       S.inboxOffset = item.endOffset
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
