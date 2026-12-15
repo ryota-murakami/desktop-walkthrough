@@ -107,7 +107,9 @@ extension ActingCheck {
             let fileAfterMissing = FileManager.default.fileExists(atPath: askPath)
             let heldAfterMissing = FileManager.default.fileExists(atPath: askHeldPath)
             let missingClosed = reach { !self.hud.askPanel.isVisible }
-            // Act: ask.json is emptied, and the user presses the card before the HUD's next refresh
+            // Act: ask.json is emptied, and the user presses the card before the HUD's next refresh. One double-click
+            // interval first: the press on the withdrawn card passes the presses within it over
+            spin(NSEvent.doubleClickInterval + 0.1)
             let emptyOpened = openCard(card("w93-2", "この変更を送りますか"), id: "w93-2")
             let beforeEmpty = inboxLines().count
             FileManager.default.createFile(atPath: askPath, contents: Data())
@@ -138,9 +140,10 @@ extension ActingCheck {
         //   buttons pressed; inbox.jsonl and the answer files read back;
         //   no_claim=dw's side of the race between its rename and the HUD's removal (scripts/dw-check)
         report.test("W94", "an answer whose dw ended before taking it reaches the inbox once, one dw took sends nothing more, and a waiter of another card does not count") { expect in
-            // Arrange
+            // Arrange: W93's last press was on a card it had emptied, which passes presses over for one double-click interval
             for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
             removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
             let card = { (id: String, text: String) in
                 "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"\(id)\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"\(text)\"}"
             }
