@@ -5070,6 +5070,293 @@ rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/reco
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
 
+echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
+# A stand-in IDE: three app bundles (a JetBrains IDE of its own, PhpStorm and a text editor that is no IDE), a
+# project, and its state in files: the file the editor shows and its caret line (set by the launcher's stand-in),
+# the shift+down keys sent since, where the keyboard is (editor or tool), the window's title, which window is in
+# front. StatusHUD's stand-in answers --editor-state from them as the IDE's accessibility would, and
+# --selection-band with a band; a case names its scenario in $DW_CHECK_IDE/scenario
+ide="$scratch/ide"
+export DW_CHECK_IDE="$ide"
+for app in "Stand-in IDE:com.jetbrains.Standin:standin" "PhpStorm:com.jetbrains.PhpStorm:phpstorm" "Text Editor:com.apple.TextEdit:TextEdit"; do
+  IFS=: read -r name bundle_id exe <<< "$app"
+  mkdir -p "$ide/$name.app/Contents/MacOS"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleExecutable</key><string>%s</string></dict></plist>\n' \
+    "$bundle_id" "$exe" > "$ide/$name.app/Contents/Info.plist"
+  printf '#!/bin/sh\n' > "$ide/$name.app/Contents/MacOS/$exe"
+  chmod +x "$ide/$name.app/Contents/MacOS/$exe"
+done
+mkdir -p "$ide/project/app" "$ide/project/.idea"
+cat > "$ide/StatusHUD" <<'STANDIN'
+#!/bin/bash
+d="$DW_CHECK_IDE"
+scenario=$(cat "$d/scenario" 2>/dev/null)
+case "$1" in
+  --editor-state)
+    [ "$scenario" = silent ] && { echo '{"trusted":true,"answered":false,"areas":[]}'; exit 0; }
+    focus=$(cat "$d/focus"); caret=$(cat "$d/caret"); keys=$(cat "$d/keys")
+    reads=$(( $(cat "$d/reads" 2>/dev/null || echo 0) + 1 )); echo "$reads" > "$d/reads"
+    x=100
+    [ "$scenario" = moves ] && [ "$focus" = tool ] && [ $((reads % 2)) = 0 ] && x=104
+    text=""
+    [ "$keys" -gt 0 ] && text="$(sed -n "${caret},$((caret + keys - 1))p" "$(cat "$d/file")" | tr -d '\r')
+"
+    [ "$scenario" = wrong-text ] && text="something else"
+    jq -nc --arg text "$text" --argjson line "$caret" --argjson x "$x" --argjson h "$((keys * 20))" --arg focus "$focus" \
+      '{trusted: true, answered: true, focusedRole: "AXTextArea", projectHeader: [10, 80, 60, 20],
+        areas: (if $text == "" then [] else [{text: $text, line: $line, bounds: [$x, 200.4, 600, $h], focused: ($focus == "editor")}] end)}' ;;
+  --selection-band) echo "100,200,600,60" ;;
+esac
+STANDIN
+chmod +x "$ide/StatusHUD"
+
+# The stand-ins of dw code's reach: agent-desktop's windows, keys and clicks; the app of a process; the IDE's
+# launcher; StatusHUD; screencapture; PhpStorm's MCP server (debug_run); release_modifiers; the gate, counted;
+# and a live HUD (for the typing scenario). Then "$@"
+code_stand_ins() {
+  ad() {
+    local scenario n
+    scenario=$(cat "$DW_CHECK_IDE/scenario" 2>/dev/null)
+    case "$1" in
+      list-windows)
+        jq -nc --arg title "$(cat "$DW_CHECK_IDE/title")" --arg front "$(cat "$DW_CHECK_IDE/front")" \
+          '{data: [{id: "w-21", pid: 4242, app_name: "Stand-in IDE", title: $title, is_focused: ($front == "w-21"), visible: true, bounds: {x: 0, y: 25, width: 1200, height: 800}},
+                   {id: "w-22", pid: 4444, app_name: "PhpStorm", title: $title, is_focused: ($front == "w-22"), visible: true, bounds: {x: 0, y: 25, width: 1200, height: 800}},
+                   {id: "w-30", pid: 4343, app_name: "TextEdit", title: "memo.txt", is_focused: ($front == "w-30"), visible: true, bounds: {x: 0, y: 0, width: 500, height: 400}}]}' ;;
+      press)
+        n=$(( $(cat "$DW_CHECK_IDE/keys") + 1 ))
+        if [ "$scenario" = refuses-2 ] && [ "$n" = 2 ]; then echo '{"ok":false,"error":{"code":"WINDOW_NOT_FOUND"}}'; return 0; fi
+        echo "$n" > "$DW_CHECK_IDE/keys"
+        [ "$scenario" = types-at-2 ] && [ "$n" = 2 ] && touch "$DW_HOME/typing"
+        echo '{"ok":true,"data":{}}' ;;
+      --headed)
+        printf '%s\n' "$*" >> "$DW_CHECK_IDE/clicks"
+        [ "$scenario" = focus-stays ] || echo tool > "$DW_CHECK_IDE/focus"
+        echo '{"ok":true}' ;;
+    esac
+  }
+  code_bundle_of_pid() {
+    case "$1" in 4242) printf '%s' "$DW_CHECK_IDE/Stand-in IDE.app" ;; 4444) printf '%s' "$DW_CHECK_IDE/PhpStorm.app" ;; 4343) printf '%s' "$DW_CHECK_IDE/Text Editor.app" ;; *) return 1 ;; esac
+  }
+  code_launch() {
+    local shown="$3" scenario
+    scenario=$(cat "$DW_CHECK_IDE/scenario" 2>/dev/null)
+    printf '%s\n' "$*" >> "$DW_CHECK_IDE/launches"
+    [ "$scenario" = other-file ] && shown="$DW_CHECK_IDE/project/app/Other.php"
+    printf 'project – %s' "$shown" > "$DW_CHECK_IDE/title"
+    printf '%s' "$3" > "$DW_CHECK_IDE/file"; printf '%s' "$2" > "$DW_CHECK_IDE/caret"; echo 0 > "$DW_CHECK_IDE/keys"; echo editor > "$DW_CHECK_IDE/focus"
+    [ "$scenario" = changes-file ] && printf '// changed\n' >> "$3"
+    return 0
+  }
+  hud_binary() { printf '%s' "$DW_CHECK_IDE/StatusHUD"; }
+  screencapture() { : > "${*: -1}"; }
+  debug_run() { printf '%s\n' "$*" >> "$DW_CHECK_IDE/mcp"; echo tool > "$DW_CHECK_IDE/focus"; }
+  release_modifiers() { echo released >> "$DW_CHECK_IDE/releases"; }
+  gate() { echo gate >> "$DW_CHECK_IDE/gates"; }
+  hud_alive() { return 0; }
+  "$@"
+}
+# A fresh stand-in IDE for a case: the file, the window FRONT in front, no key sent, scenario SCENARIO
+code_fresh() {
+  rm -f "$ide"/{launches,clicks,mcp,releases,gates,reads,keys,file,caret,focus,scenario} "$DW_HOME/typing"
+  printf '<?php\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n        ->whereNull('"'deleted_at'"')\n    )->validate($userId);\n\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n}\n' > "$ide/project/app/Rule.php"
+  printf 'project – %s' "$ide/project/app/Start.php" > "$ide/title"
+  printf '%s' "${1:-w-21}" > "$ide/front"
+  printf '%s' "${2:-}" > "$ide/scenario"
+  echo 0 > "$ide/keys"; echo editor > "$ide/focus"; printf '%s' 1 > "$ide/caret"
+}
+rule="$ide/project/app/Rule.php"
+lines_of() { awk 'END { print NR }' "$1" 2>/dev/null; }
+
+# Value: protects=issue 76: dw code <file>:3-5 --in <w-ID> opens the file at line 3 with the IDE's launcher, waits
+#   for the title, sends shift+down three times, reads the selection back, moves the keyboard out by a click on the
+#   Project tool window's header, and prints the rectangle with the IDE's 46 pt toolbar added; one gate for the
+#   command; the modifier keys are let go; the file is left as it was;
+#   fails_when=the lines are counted otherwise (the off-by-one of 2026-12-15), the keyboard stays in the editor, the
+#   gate runs per key, or Shift stays down for the whole Mac;
+#   seam=dw's own cmd_code with code_stand_ins (agent-desktop, the app of a process, the launcher, StatusHUD);
+#   no_claim=a real JetBrains IDE (tried in CI, references/developing.md)
+# Arrange
+code_fresh
+before=$(shasum -a 256 "$rule")
+# Act
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "$code" = 0 ] && grep -qx "marked: $(cd "$ide/project/app" && pwd -P)/Rule.php L3-5 at 100,200,600,106" <<< "$out" \
+  && grep -q " 3 $(cd "$ide/project/app" && pwd -P)/Rule.php$" "$ide/launches" && [ "$(cat "$ide/keys")" = 3 ] \
+  && grep -q 'mouse-click --xy 40,90' "$ide/clicks" && [ "$(lines_of "$ide/gates")" = 1 ] && [ -s "$ide/releases" ] \
+  && [ "$(shasum -a 256 "$rule")" = "$before" ]; then
+  pass "dw code opens the file at the line, selects the lines key by key, reads them back, moves the keyboard out and prints their rectangle"
+else
+  fail "dw code <file>:3-5 (exit $code): $out | launches $(cat "$ide/launches" 2>&1) | keys $(cat "$ide/keys") | clicks $(cat "$ide/clicks" 2>&1) | gates $(lines_of "$ide/gates") | releases $(lines_of "$ide/releases")"
+fi
+
+# Value: protects=issue 76: --match finds pasted lines whatever their line ends, a byte order mark and blank lines at
+#   the ends of the paste, with the first line the end of a line and the last one the start of one;
+#   fails_when=Windows line ends, a BOM or a partial first or last line make pasted code unfound;
+#   seam=as above, with a paste file;
+#   no_claim=what the Mirror's paste holds
+# Arrange
+code_fresh
+printf '\xef\xbb\xbf\r\n  '"'account_status', 'active')"'\r\n->whereNull('"'deleted_at'"')  \r\n)->valid\r\n\r\n\r\n' > "$scratch/paste.txt"
+# Act
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/paste.txt" --in w-21
+# Assert
+if [ "$code" = 0 ] && grep -q "Rule.php L3-5 at 100,200,600,106$" <<< "$out" && [ "$(cat "$ide/keys")" = 3 ]; then
+  pass "dw code --match finds pasted lines with Windows line ends, a BOM, blank lines around them and partial first and last lines"
+else
+  fail "dw code --match found (exit $code): $out"
+fi
+
+# Value: protects=issue 76: --match fails when the text is not in the file, when it is there twice (and lists both
+#   places), and for one line shorter than eight characters; nothing is opened then;
+#   fails_when=the first of two places is marked, or text that is not there marks some other lines;
+#   seam=as above;
+#   no_claim=none
+# Act
+code_fresh
+printf 'nothing like this is here\n' > "$scratch/missing.txt"
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/missing.txt" --in w-21
+missing="$code:$out"
+printf "return Rule::exists('users', 'id')\n->where('account_status', 'active')\n" > "$scratch/twice.txt"
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/twice.txt" --in w-21
+twice="$code:$out"
+printf 'Rule\n' > "$scratch/short.txt"
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/short.txt" --in w-21
+# Assert
+if [ "${missing%%:*}" = 1 ] && grep -q 'is not in .*Rule.php: nothing was marked' <<< "$missing" \
+  && [ "${twice%%:*}" = 1 ] && grep -q 'more than once (L2-3, L7-8)' <<< "$twice" \
+  && [ "$code" = 1 ] && grep -q 'fewer than 8 characters' <<< "$out" && [ ! -e "$ide/launches" ]; then
+  pass "dw code --match fails for text that is missing, there twice (with both places) or one short line, and opens nothing"
+else
+  fail "dw code --match missing/twice/short: $missing | $twice | $code:$out | launches $(cat "$ide/launches" 2>&1)"
+fi
+
+# Value: protects=issue 76: a file that changes while dw code runs fails the command and names the file; the
+#   modifier keys are let go on that way out too;
+#   fails_when=a change made by a key that reached the editor passes unseen;
+#   seam=the launcher's stand-in appends to the file;
+#   no_claim=what changed it
+# Act
+code_fresh w-21 changes-file
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "$code" = 1 ] && grep -q "Rule.php changed while dw code ran" <<< "$out" && [ -s "$ide/releases" ]; then
+  pass "dw code fails when the file changed meanwhile, names it, and lets go of the modifier keys"
+else
+  fail "dw code with a file that changed (exit $code): $out | releases $(lines_of "$ide/releases")"
+fi
+
+# Value: protects=issue 76: when the keyboard is still in the editor after the click on the header, dw code fails and
+#   says so: a key the user types would replace the selected lines;
+#   fails_when=the command reports the lines marked while the next key would change the file;
+#   seam=the click's stand-in leaves the focus where it was;
+#   no_claim=why a real click would not move it
+# Act
+code_fresh w-21 focus-stays
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "$code" = 1 ] && grep -q 'the keyboard is still in the editor of .*Rule.php' <<< "$out"; then
+  pass "dw code fails when the keyboard is still in the editor after it moved it out"
+else
+  fail "dw code with the keyboard still in the editor (exit $code): $out"
+fi
+
+# Value: protects=issue 76: another file opened, a selection that reads back as other text, and a rectangle that moves
+#   between its two readings each fail the command loudly; with another file no key is sent;
+#   fails_when=dw code selects lines of another file, trusts a selection it did not read back, or anchors a Note to a
+#   rectangle a tool window moved;
+#   seam=the launcher's and StatusHUD's stand-ins;
+#   no_claim=none
+# Act
+code_fresh w-21 other-file
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+other="$code:$out:keys $(cat "$ide/keys")"
+code_fresh w-21 wrong-text
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+wrong="$code:$out"
+code_fresh w-21 moves
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "${other%%:*}" = 1 ] && grep -q 'opened another file: its window.s title is .*Other.php' <<< "$other" && grep -q 'keys 0$' <<< "$other" \
+  && [ "${wrong%%:*}" = 1 ] && grep -q 'reads back as .*something else.*not lines 3-5' <<< "$wrong" \
+  && [ "$code" = 1 ] && grep -q 'moved between two readings (104,200,600,60, then 100,200,600,60)' <<< "$out"; then
+  pass "dw code fails when another file opened, the selection reads back otherwise, or the rectangle moved"
+else
+  fail "dw code other file / wrong text / moved: $other | $wrong | $code:$out"
+fi
+
+# Value: protects=issue 76, finding 13: a key counts only when agent-desktop says ok: true (a refused key fails the
+#   command and Shift is let go), and the user who begins to type meanwhile ends it before the next key (exit 75);
+#   fails_when=a refused key is taken for sent and the lines are short of one, or keys go on while the user types;
+#   seam=agent-desktop's stand-in refuses key 2, or the user starts typing after key 2;
+#   no_claim=agent-desktop's own answers
+# Act
+code_fresh w-21 refuses-2
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+refused="$code:$out:keys $(cat "$ide/keys"):released $(lines_of "$ide/releases")"
+code_fresh w-21 types-at-2
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "${refused%%:*}" = 1 ] && grep -q 'did not take key 2 of 3 (shift+down: WINDOW_NOT_FOUND)' <<< "$refused" && grep -q 'keys 1:released [1-9]' <<< "$refused" \
+  && [ "$code" = 75 ] && [ "$(cat "$ide/keys")" = 2 ] && [ -s "$ide/releases" ]; then
+  pass "dw code counts a key only on ok: true and gives way to the user before every key, letting go of Shift either way"
+else
+  fail "dw code refused key / typing: $refused | $code:$out keys $(cat "$ide/keys") released $(lines_of "$ide/releases")"
+fi
+
+# Value: protects=issue 76: a window of an app that is no JetBrains IDE fails before anything is opened;
+#   fails_when=dw code sends keys to a text editor's window;
+#   seam=the app of the process is a bundle whose id is com.apple.TextEdit;
+#   no_claim=none
+# Act
+code_fresh w-30
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-30
+# Assert
+if [ "$code" = 1 ] && grep -q 'w-30 is a window of TextEdit, not of a JetBrains IDE' <<< "$out" && [ ! -e "$ide/launches" ]; then
+  pass "dw code refuses a window of another app before it opens anything"
+else
+  fail "dw code in a window of another app (exit $code): $out"
+fi
+
+# Value: protects=issue 76: where the IDE answers nothing to accessibility, PhpStorm's own ActivateProjectToolWindow
+#   moves the keyboard out over its MCP server (with the project's folder), the rectangle comes from the selection's
+#   colour, and the line says (not read back);
+#   fails_when=an IDE that answers nothing passes as read back, or no way out of the editor is tried;
+#   seam=StatusHUD's stand-in answers nothing; debug_run's stand-in stands in for the MCP server;
+#   no_claim=the real subcommand (dw debug's case "dw code's ide-action") and the real capture
+# Act
+code_fresh w-22 silent
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-22
+# Assert
+if [ "$code" = 0 ] && grep -q 'Rule.php L3-5 at 100,200,600,106 (not read back)$' <<< "$out" \
+  && grep -qx "ide-action --ide phpstorm --project $(cd "$ide/project" && pwd -P) ActivateProjectToolWindow" "$ide/mcp" && [ ! -e "$ide/clicks" ]; then
+  pass "dw code in a PhpStorm that answers nothing moves the keyboard out over MCP and says the lines were not read back"
+else
+  fail "dw code in a silent PhpStorm (exit $code): $out | mcp $(cat "$ide/mcp" 2>&1) | clicks $(cat "$ide/clicks" 2>&1)"
+fi
+
+# Value: protects=issue 76: dw note --code marks the lines first and shows the Note with their rectangle as its anchor
+#   and the lines in their own label (read back: linesChecked true; not read back: false, shown as 未確認);
+#   fails_when=the Note is shown without its code marked, or its row claims lines the IDE did not read back;
+#   seam=code_stand_ins and hud_shows_notes;
+#   no_claim=the row's drawing (U315 and the captures)
+# Act
+notes_fresh
+code_fresh
+in_dw code_stand_ins hud_shows_notes cmd_note "答え" --keep --title "この 3 行は何？" --code "$rule:3-5" --in w-21
+checked="$code:$(jq -c '[.anchor, .lines, .linesChecked]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
+code_fresh w-22 silent
+in_dw code_stand_ins hud_shows_notes cmd_note "説明" --code "$rule:4" --in w-22
+# Assert
+if [ "$checked" = '0:[[100,200,600,106],"L3-5",true]' ] && [ "$code" = 0 ] \
+  && [ "$(jq -c '[.lines, .linesChecked]' "$DW_HOME/explain/note.json")" = '["L4",false]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
+  pass "dw note --code marks the lines first, anchors the Note to them and labels them, with whether the IDE read them back"
+else
+  fail "dw note --code: kept $checked | plain $code:$out $(cat "$DW_HOME/explain/note.json" 2>&1)"
+fi
+rm -rf "$DW_HOME/explain" "$RECORDS/notes" "$DW_HOME/record_dir" "$DW_HOME/keycast" "$DW_HOME/typing"
+
 echo "== dw stage and dw layout under the Status bar in Default Layout"
 # dw stage and dw layout with the screen's calls replaced: a primary display of 1728 × 1117 pt, a Dock that
 # hides itself, and each move and resize of a window written to $scratch/stage-moves, one line each. The

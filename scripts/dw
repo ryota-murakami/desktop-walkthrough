@@ -40,6 +40,15 @@
 #                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
 #   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
 #                                  remove only the note without --keep; dw start and dw end remove all)
+#   note … --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]
+#                                  mark the lines first (dw code) and anchor the note to them; the note's row shows
+#                                  the lines, with 未確認 when the IDE did not read them back
+#   code <file>:<from>[-<to>] --in <w-ID> | code <file> --match <text file> --in <w-ID>
+#                                  open the file in that JetBrains IDE window with those lines selected (--match: the
+#                                  lines that hold the pasted text), move the keyboard out of the editor, and print
+#                                  "marked: <file> L<from>-<to> at X,Y,W,H" for dw note --anchor. Fails when another
+#                                  file opened, the selection reads back otherwise, the keyboard stays in the editor,
+#                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
@@ -3286,12 +3295,17 @@ note_clear() {
 # a Note shown with --keep (an answer to a question) stays until the reader closes it, five at most.
 cmd_note() {
   local src="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
+  local code="" code_in="" code_match="" lines=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)  title="${2:?--title needs a value}"; shift 2 ;;
       --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
       --width)  width="${2:?--width needs a number}"; shift 2 ;;
       --keep)   keep=1; shift ;;
+      # --code marks the lines in the IDE first (dw code), and the Note takes their rectangle as its anchor
+      --code)   code="${2:?--code needs <file>[:<from>[-<to>]]}"; shift 2 ;;
+      --in)     code_in="${2:?--in needs a w-ID}"; shift 2 ;;
+      --match)  code_match="${2:?--match needs a text file}"; shift 2 ;;
       # --clear alone removes every Note; --clear <id> the one dw note printed that id for
       --clear)  clear=1; shift; if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then clear_id="$1"; shift; fi ;;
       *)        src="$1"; shift ;;
@@ -3305,12 +3319,18 @@ cmd_note() {
     release_lock 5
     return "$i"
   fi
-  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] [--keep] | dw note --clear [<id>]'
+  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep] | dw note --clear [<id>]'
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
   if [ -n "$anchor" ]; then
     printf '%s' "$anchor" | grep -Eq '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$' || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
   fi
   printf '%s' "$width" | grep -Eq '^[0-9]+$' || die "--width takes a number of points"
+  if [ -n "$code" ]; then
+    [ -z "$anchor" ] || die "--code gives the Note its anchor (the marked lines' rectangle): leave out --anchor"
+    code_prepare "$code" "$code_in" "$code_match"
+  elif [ -n "$code_in$code_match" ]; then
+    die "--in and --match go with --code <file>[:<from>[-<to>]]"
+  fi
   gate
   note_owner; ensure_hud; mark_narration
   explain_vendor
@@ -3318,6 +3338,14 @@ cmd_note() {
   # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so
   # neither waits in vain for a frame while the other's Note is shown
   hold_lock "$EXPLAIN/.note-lock" 5 || return 1
+  if [ -n "$code" ]; then
+    # The lines first: a Note about code never shows without its code marked
+    mark_action
+    code_mark
+    anchor="$CODE_RECT"
+    lines="L$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
+    echo "marked: $CODE_FILE $lines at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
+  fi
   md="$EXPLAIN/note.md"
   # The text itself, a file holding it, or standard input
   if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi
@@ -3350,8 +3378,10 @@ cmd_note() {
   rm -f "$EXPLAIN/.note-data.$$" "$shown"
   # The HUD loads the page when this file changes, so it is written last
   jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" --argjson seq "$seq" --arg closed "$closed" \
+    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" \
     '{id: $id, title: $title, width: $width, seq: $seq, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}
-     + (if $closed == "" then {} else {closed: $closed} end)' \
+     + (if $closed == "" then {} else {closed: $closed} end)
+     + (if $lines == "" then {} else {lines: $lines, linesChecked: ($checked == "1")} end)' \
     > "$json.part" && mv "$json.part" "$json"
   printf '%s %s\n' "$(date +%H:%M:%S)" "note: ${title:-$(head -1 "$md")}" >> "$DW_HOME/narration.log"
   # Kept in the record, in the order shown, so a repeat can show the same notes
@@ -3379,6 +3409,293 @@ cmd_note() {
   release_lock 5
   hidden_note "the note"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
+}
+
+# ---- dw code: mark the lines a Note is about, in a JetBrains IDE (issue 76) -----------------------
+#
+# Why it exists: an answer named lines the reader could not find in the editor, and line numbers counted
+# from a printed copy were off by one. dw code opens the file at the first line with the IDE's launcher,
+# selects the lines with shift+down through dw press's own focus check, reads the selection back from the
+# IDE, moves the keyboard out of the editor (so the user's next key cannot change the file) and prints the
+# rectangle dw note --anchor takes. Every step is read back; one that does not hold fails the command.
+
+# Points the IDE's floating toolbar (Ask AI, Extract, Surround) takes under a selection: the anchor covers it
+CODE_TOOLBAR=46
+# Points the rectangle may move between its two readings: more means a tool window that opened shifted the editor
+CODE_MOVED=2
+
+# Let go of the modifier keys a chord left down: agent-desktop posts shift+down with Shift's flag and never
+# Shift's release, and the flag stays set for the whole Mac (the user's next click would select). The mirror
+# lane brings release_modifiers (StatusHUD --release-modifiers); until the lanes meet it may be missing
+code_release() { if declare -F release_modifiers >/dev/null; then release_modifiers; fi; }
+
+# The window w-ID as agent-desktop lists it (every window, not only the large ones): one JSON object, or nothing
+code_window() { ad list-windows 2>/dev/null | jq -c --arg id "$1" '[.data[]? | select(.id == $id)][0] // empty'; }
+
+# The app bundle (the folder that ends in .app) of process PID, from the path of its program
+code_bundle_of_pid() {
+  local exe
+  exe=$(ps -o comm= -p "$1" 2>/dev/null) || return 1
+  case "$exe" in */*.app/Contents/MacOS/*) printf '%s.app' "${exe%%.app/Contents/MacOS/*}" ;; *) return 1 ;; esac
+}
+
+# The launcher and the bundle id of the JetBrains IDE whose process is PID ("<path>\t<id>"): its own program,
+# which opens a file at a line in the running IDE (--line N --column 0 <file>). Status 1 for another app
+code_launcher() {
+  local bundle id exe
+  bundle=$(code_bundle_of_pid "$1") || return 1
+  id=$(/usr/bin/defaults read "$bundle/Contents/Info" CFBundleIdentifier 2>/dev/null)
+  case "$id" in com.jetbrains.*) ;; *) return 1 ;; esac
+  exe=$(/usr/bin/defaults read "$bundle/Contents/Info" CFBundleExecutable 2>/dev/null)
+  [ -n "$exe" ] && [ -x "$bundle/Contents/MacOS/$exe" ] || return 1
+  printf '%s\t%s' "$bundle/Contents/MacOS/$exe" "$id"
+}
+
+# Open FILE at line LINE in the running IDE through LAUNCHER, and wait for the launcher to hand it over (15 s
+# at most): the caret is at the start of that line once the window's title shows the file
+code_launch() {
+  perl -e 'alarm shift; exec @ARGV' 15 /usr/bin/open -W -g -n -a "$1" --args --line "$2" --column 0 "$3" >/dev/null 2>&1
+}
+
+# Whether a window's TITLE shows FILE: its absolute path, its path from the home folder (~/…), or, in a title
+# that shows no path at all, its name
+code_title_shows() {
+  case "$1" in *"$2"*|*"~${2#"$HOME"}"*) return 0 ;; esac
+  case "$1" in */*) return 1 ;; esac
+  case "$1" in *"$(basename "$2")"*) return 0 ;; esac
+  return 1
+}
+
+# The HUD's program, built first when it is missing or older than a source: dw code runs its windowless modes
+# (StatusHUD --editor-state, --selection-band). An older build would take the mode for no state folder and
+# start a HUD on the real one
+hud_binary() {
+  if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
+    need swiftc
+    swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || return 1
+  fi
+  printf '%s' "$HUD_BIN"
+}
+
+# The lines of FILE that the pasted text in PASTE is, one "<from> <to>" per place it is found. Line ends and a
+# byte order mark are made the same, both ends of every line are trimmed, and blank lines at the ends of the
+# paste are dropped; the first pasted line may be the end of a line and the last one the start of one. One
+# pasted line is found in any part of a line, from eight characters up. Status 3: nothing is left of the
+# paste; 4: one line shorter than eight characters
+code_find() {
+  perl -CSD -e '
+    sub lines { my ($t) = @_; $t = "" unless defined $t; $t =~ s/^\x{FEFF}//; $t =~ s/\r\n?/\n/g; my @l = split /\n/, $t, -1; pop @l if @l && $l[-1] eq ""; return @l }
+    sub trim { my ($s) = @_; $s =~ s/^\s+|\s+$//g; return $s }
+    local $/;
+    open(my $f, "<", $ARGV[0]) or exit 2; my @file = map { trim($_) } lines(scalar <$f>);
+    open(my $p, "<", $ARGV[1]) or exit 2; my @paste = map { trim($_) } lines(scalar <$p>);
+    shift @paste while @paste && $paste[0] eq "";
+    pop @paste while @paste && $paste[-1] eq "";
+    exit 3 unless @paste;
+    if (@paste == 1) {
+      exit 4 if length($paste[0]) < 8;
+      for my $i (0 .. $#file) { print $i + 1, " ", $i + 1, "\n" if index($file[$i], $paste[0]) >= 0 }
+      exit 0;
+    }
+    my $n = @paste;
+    LINE: for my $i (0 .. @file - $n) {
+      my ($head, $tail) = ($paste[0], $paste[-1]);
+      next unless length($file[$i]) >= length($head) && substr($file[$i], -length($head)) eq $head;
+      next unless substr($file[$i + $n - 1], 0, length($tail)) eq $tail;
+      for my $k (1 .. $n - 2) { next LINE if $file[$i + $k] ne $paste[$k] }
+      print $i + 1, " ", $i + $n, "\n";
+    }' "$1" "$2"
+}
+
+# Lines FROM to TO of FILE as an editor holds them: line ends made "\n", without a byte order mark and
+# without the line end after the last one
+code_lines_text() {
+  perl -CSD -e 'local $/; open(my $f, "<", $ARGV[0]) or exit 2; my $t = <$f>; $t = "" unless defined $t; $t =~ s/^\x{FEFF}//; $t =~ s/\r\n?/\n/g;
+    my @l = split /\n/, $t, -1; print join("\n", @l[$ARGV[1] - 1 .. $ARGV[2] - 1])' "$1" "$2" "$3"
+}
+
+# The folder of FILE's project: the nearest folder above it that holds .idea (nothing when there is none)
+code_project_root() {
+  local dir
+  dir=$(dirname "$1")
+  while [ "$dir" != / ] && [ -n "$dir" ]; do
+    [ -d "$dir/.idea" ] && { printf '%s' "$dir"; return 0; }
+    dir=$(dirname "$dir")
+  done
+  return 1
+}
+
+# Check what dw code was asked for before anything is done: <file>:<from>[-<to>] (or <file> with --match), a
+# file that exists, lines inside it, and a window of a JetBrains IDE. Sets CODE_FILE (absolute), CODE_FROM,
+# CODE_TO, CODE_WID, CODE_PID, CODE_LAUNCHER, CODE_IDE, CODE_HASH. Dies with what is wrong
+code_prepare() {
+  local target="$1" wid="$2" match="$3" file="" lines="" found count window launcher
+  [ -n "$target" ] || die 'usage: dw code <file>:<from>[-<to>] --in <w-ID> | dw code <file> --match <text file> --in <w-ID>'
+  [[ "$wid" == w-* ]] || die "dw code needs --in <w-ID>: the window of the JetBrains IDE to mark the lines in (dw windows lists them)"
+  if [ -n "$match" ]; then
+    file="$target"
+  else
+    file="${target%:*}"; lines="${target##*:}"
+    [ "$file" != "$target" ] && printf '%s' "$lines" | grep -Eq '^[0-9]+(-[0-9]+)?$' \
+      || die "dw code takes <file>:<from>[-<to>] (like app/Foo.php:53-59), or <file> --match <text file>: not \"$target\""
+  fi
+  [ -f "$file" ] || die "no such file: $file (a path from the current folder, or an absolute one)"
+  CODE_FILE="$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")"
+  count=$(awk 'END { print NR }' "$CODE_FILE")
+  if [ -n "$match" ]; then
+    [ -f "$match" ] || die "no such file: $match (--match takes a file that holds the pasted lines)"
+    found=$(code_find "$CODE_FILE" "$match")
+    case $? in
+      0) ;;
+      3) die "the text in $match is empty: nothing to find in $CODE_FILE" ;;
+      4) die "one pasted line of fewer than 8 characters matches too much: paste more of $CODE_FILE, or give the lines as <file>:<from>-<to>" ;;
+      *) die "$CODE_FILE or $match could not be read" ;;
+    esac
+    [ -n "$found" ] || die "the text in $match is not in $CODE_FILE: nothing was marked"
+    if [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" != 1 ]; then
+      die "the text in $match is in $CODE_FILE more than once ($(printf '%s\n' "$found" | awk '{ printf "%sL%s-%s", (NR > 1 ? ", " : ""), $1, $2 }')): give the lines as <file>:<from>-<to>"
+    fi
+    CODE_FROM="${found% *}"; CODE_TO="${found#* }"
+  else
+    CODE_FROM="${lines%-*}"; CODE_TO="${lines#*-}"
+  fi
+  CODE_FROM=$((10#$CODE_FROM)); CODE_TO=$((10#$CODE_TO))
+  [ "$CODE_FROM" -ge 1 ] && [ "$CODE_FROM" -le "$CODE_TO" ] && [ "$CODE_TO" -le "$count" ] \
+    || die "lines $CODE_FROM-$CODE_TO are not in $CODE_FILE, which has $count line(s)"
+  window=$(code_window "$wid")
+  [ -n "$window" ] || die "there is no window $wid (dw windows lists them; ids change when an app starts again)"
+  CODE_WID="$wid"; CODE_PID=$(jq -r '.pid // empty' <<< "$window")
+  launcher=$(code_launcher "$CODE_PID") || die "$wid is a window of $(jq -r '.app_name // "another app"' <<< "$window"), not of a JetBrains IDE: dw code marks lines in PhpStorm or WebStorm"
+  CODE_LAUNCHER="${launcher%%$'\t'*}"; CODE_IDE="${launcher#*$'\t'}"
+  CODE_HASH=$(shasum -a 256 "$CODE_FILE" | cut -d' ' -f1)
+}
+
+# The rectangle of the lines dw code selected, from one look at the editor: "X,Y,W,H" from the text area whose
+# selection is those lines (STATE is StatusHUD --editor-state's answer, WANT the file holding the lines)
+code_rect_of() {
+  jq -r --rawfile want "$2" --argjson from "$CODE_FROM" '
+    [.areas[]? | select(((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; "")) and .line == $from and (.bounds | length) == 4)][0].bounds
+    // empty | map(round | tostring) | join(",")' <<< "$1"
+}
+
+# Whether the focused element in STATE is the text area whose selection is the lines (the keyboard is still there)
+code_focus_in_editor() {
+  jq -e --rawfile want "$2" '[.areas[]? | select(.focused == true and (((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; ""))))] | length > 0' <<< "$1" >/dev/null
+}
+
+# Two rectangles "X,Y,W,H" within CODE_MOVED points of each other in every number
+code_rect_same() {
+  awk -v a="$1" -v b="$2" -v d="$CODE_MOVED" 'BEGIN { n = split(a, x, ","); split(b, y, ","); if (n != 4) exit 1; for (i = 1; i <= 4; i++) { v = x[i] - y[i]; if (v < 0) v = -v; if (v > d) exit 1 } }'
+}
+
+# The rectangle of the selection's blue band in a capture of the window, for an IDE that answers nothing
+code_band() {
+  local png bounds rect
+  png=$(mktemp "${TMPDIR:-/tmp}/dw-code.XXXXXX") || return 1
+  bounds=$(code_window "$CODE_WID" | jq -r '.bounds | "\(.x) \(.y) \(.width)"')
+  # shellcheck disable=SC2086
+  screencapture -x -o -l "${CODE_WID#w-}" "$png.png" 2>/dev/null && rect=$("$1" --selection-band "$png.png" $bounds 2>/dev/null)
+  rm -f "$png" "$png.png"
+  [ -n "${rect:-}" ] && printf '%s' "$rect"
+}
+
+# Move the keyboard out of the editor: the IDE's own ActivateProjectToolWindow over its MCP server (PhpStorm
+# and WebStorm), else a click on the header of the Project tool window, where accessibility shows it (STATE).
+# Status 1 when neither could be done
+code_focus_out() {
+  local hud="$1" state="$2" ide="" root header
+  case "$CODE_IDE" in com.jetbrains.PhpStorm) ide=phpstorm ;; com.jetbrains.WebStorm) ide=webstorm ;; esac
+  root=$(code_project_root "$CODE_FILE")
+  if [ -n "$ide" ] && [ -n "$root" ] && debug_run ide-action --ide "$ide" --project "$root" ActivateProjectToolWindow >/dev/null 2>&1; then
+    return 0
+  fi
+  header=$(jq -r '.projectHeader // empty | if length == 4 then "\((.[0] + .[2] / 2) | round),\((.[1] + .[3] / 2) | round)" else empty end' <<< "$state")
+  [ -n "$header" ] || return 1
+  yield_to_user
+  require_focus --in "$CODE_WID"
+  ad --headed mouse-click --xy "$header" 2>/dev/null | jq -e '.ok == true' >/dev/null
+}
+
+# Mark the lines code_prepare checked: after the gate and a second with no key, open the file at the first line,
+# select the lines key by key, read them back, move the keyboard out of the editor, and read the rectangle
+# twice. Sets CODE_RECT ("X,Y,W,H", the IDE's floating toolbar included) and CODE_CHECKED (1 when the IDE read
+# the selection back). Dies with what did not hold; the modifier keys are let go on every way out
+code_mark() {
+  local hud title i n answer state want rect first second gave
+  # No key for a second after the gate: keys sent right after the user typed once went into a source file
+  sleep 1
+  yield_to_user
+  require_focus --in "$CODE_WID"
+  hud=$(hud_binary) || die "the HUD's program could not be built (see $DW_HOME/hud-build.log): dw code reads the selection back with it"
+  want=$(mktemp "${TMPDIR:-/tmp}/dw-code-lines.XXXXXX") || die "no scratch file could be made (mktemp failed: is the disk full?): nothing changed"
+  code_lines_text "$CODE_FILE" "$CODE_FROM" "$CODE_TO" > "$want"
+  yield_to_user
+  code_launch "$CODE_LAUNCHER" "$CODE_FROM" "$CODE_FILE" || { rm -f "$want"; die "the IDE's launcher ($CODE_LAUNCHER) did not open $CODE_FILE within 15 s: nothing was selected"; }
+  title=""
+  for ((i = 0; i < 40; i++)); do
+    title=$(code_window "$CODE_WID" | jq -r '.title // ""')
+    code_title_shows "$title" "$CODE_FILE" && break
+    yield_to_user
+    sleep 0.2
+  done
+  code_title_shows "$title" "$CODE_FILE" || { rm -f "$want"; die "the IDE opened another file: its window's title is \"$title\", not $CODE_FILE: nothing was selected"; }
+  sleep 0.4
+  # From the first key on, every way out lets go of the modifier keys
+  trap code_release EXIT
+  n=$((CODE_TO - CODE_FROM + 1))
+  for ((i = 1; i <= n; i++)); do
+    yield_to_user
+    require_focus --in "$CODE_WID"
+    keycast shift+down
+    answer=$(ad press shift+down --window-id "$CODE_WID" 2>/dev/null)
+    # A key counts only when agent-desktop says it was sent
+    [ "$(jq -r '.ok // false' <<< "$answer" 2>/dev/null)" = true ] \
+      || { rm -f "$want"; die "the IDE did not take key $i of $n (shift+down: $(jq -r '.error.code // .error // "no answer"' <<< "$answer" 2>/dev/null)): the lines are not all selected; run the command again"; }
+  done
+  code_release
+  # The editor scrolls with an animation when the selection runs past its view
+  sleep 1.5
+  state=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+  CODE_CHECKED=0
+  if [ "$(jq -r '.answered // false' <<< "$state" 2>/dev/null)" = true ]; then
+    # The IDE answers: the selected text must be the file's lines, starting on the first line
+    [ -n "$(code_rect_of "$state" "$want")" ] || { rm -f "$want"; die "the selection in $CODE_WID reads back as $(jq -c '[.areas[]? | {line, text: (.text | .[0:60])}]' <<< "$state"), not lines $CODE_FROM-$CODE_TO of $CODE_FILE: look at the editor, then run the command again"; }
+    CODE_CHECKED=1
+  fi
+  yield_to_user
+  code_focus_out "$hud" "$state" || { rm -f "$want"; die "the keyboard could not be moved out of the editor (no MCP server answered ActivateProjectToolWindow, and no header of the Project tool window was found): a key the user types would replace the selected lines of $CODE_FILE; open the Project tool window, then run the command again"; }
+  sleep 0.3
+  first=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+  if [ "$CODE_CHECKED" = 1 ]; then
+    ! code_focus_in_editor "$first" "$want" || { rm -f "$want"; die "the keyboard is still in the editor of $CODE_FILE: a key the user types would replace the selected lines; nothing more was done"; }
+    sleep 0.6
+    second=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+    rect=$(code_rect_of "$first" "$want"); gave=$(code_rect_of "$second" "$want")
+  else
+    rect=$(code_band "$hud"); sleep 0.6; gave=$(code_band "$hud")
+  fi
+  rm -f "$want"
+  [ -n "$rect" ] && [ -n "$gave" ] || die "the selection's rectangle could not be read in $CODE_WID (the IDE did not answer, and no selection's blue was found in a capture of the window)"
+  code_rect_same "$rect" "$gave" || die "the selection's rectangle moved between two readings ($rect, then $gave): a tool window that opened shifted the editor; run the command again"
+  [ "$(shasum -a 256 "$CODE_FILE" | cut -d' ' -f1)" = "$CODE_HASH" ] || die "$CODE_FILE changed while dw code ran: look at it in the IDE (Edit → Undo) before you go on"
+  CODE_RECT=$(awk -v r="$gave" -v t="$CODE_TOOLBAR" 'BEGIN { split(r, v, ","); printf "%d,%d,%d,%d", v[1], v[2], v[3], v[4] + t }')
+}
+
+# dw code <file>:<from>[-<to>] --in <w-ID> | dw code <file> --match <text file> --in <w-ID>
+cmd_code() {
+  local target="" wid="" match=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --in)    wid="${2:?--in needs a w-ID}"; shift 2 ;;
+      --match) match="${2:?--match needs a text file}"; shift 2 ;;
+      *)       target="$1"; shift ;;
+    esac
+  done
+  code_prepare "$target" "$wid" "$match"
+  # One gate for the whole command; each key gives way to the user again
+  gate; note_owner; ensure_hud; mark_action
+  code_mark
+  echo "marked: $CODE_FILE L$CODE_FROM-$CODE_TO at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
 }
 
 # ---- dw debug: the IDE's own debugger, one Pause at a time ----------------------------------------
@@ -5002,6 +5319,7 @@ case "${1:-}" in
   watch-inbox) shift; cmd_watch_inbox "$@" ;;
   ad)       shift; cmd_ad "$@" ;;
   note)     shift; cmd_note "$@" ;;
+  code)     shift; cmd_code "$@" ;;
   windows)  shift; cmd_windows "${1:-}" ;;
   front)    shift; cmd_front "$@" ;;
   press)    shift; cmd_press "$@" ;;
