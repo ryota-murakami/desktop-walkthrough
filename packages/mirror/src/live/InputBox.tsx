@@ -7,6 +7,12 @@ import { PromptHistory } from './PromptHistory'
 /** A line of `─` longer than any panel; the box clips it to its width, as a terminal fills its row. */
 const RULE = '─'.repeat(600)
 
+/** How long the box waits for the second Esc that clears it, in milliseconds. */
+const SECOND_ESC_WAIT_MS = 3000
+
+/** How long Esc stops nothing after it cleared the box, in milliseconds: a third press is no stop. */
+const AFTER_CLEAR_MS = 2000
+
 /**
  * Make a textarea as tall as its text.
  *
@@ -32,6 +38,17 @@ function Rule() {
   )
 }
 
+/**
+ * Empty the box through its own editing: WebKit puts the deletion on the box's undo stack (Command-Z brings the
+ * text back) and fires the input event that tells React the box is empty. Setting the value would lose the undo.
+ *
+ * @param area - The Input box's textarea.
+ */
+function clearThroughEditing(area: HTMLTextAreaElement) {
+  area.select()
+  document.execCommand('delete')
+}
+
 /** Insert a line break at the caret (or replace the selection), through the textarea so undo works. */
 function insertNewline(area: HTMLTextAreaElement, removeBackslash: boolean) {
   const start = removeBackslash ? area.selectionStart - 1 : area.selectionStart
@@ -52,18 +69,26 @@ function insertNewline(area: HTMLTextAreaElement, removeBackslash: boolean) {
  * while the text is a single line. The HUD is told about focus, about the box going from empty to
  * not empty and back, and about each sent Prompt through {@link post}.
  *
+ * Esc on a box with text selects all of it and waits 3 s for a second Esc, which empties the box (issue 77: a way
+ * out that needs no caret). Any other key, a click or a lost focus ends the wait; a text selected with Command-A is
+ * not cleared by one Esc. For 2 s after a clear Esc does nothing, so a third press does not stop the turn, and a
+ * held Esc counts as one press.
+ *
  * @param props.isBusy - True while a turn runs: Esc on an empty box interrupts instead of releasing.
  * @param props.placeholder - Dim text shown while the box is empty, when there is one to show.
  * @param props.onDraftChange - Called when the box goes from empty to not empty and back.
+ * @param props.onAwaitsSecondEscChange - Called when the box starts and stops waiting for the Esc that clears it.
  */
 export function InputBox({
   isBusy,
   placeholder,
   onDraftChange,
+  onAwaitsSecondEscChange,
 }: {
   isBusy: boolean
   placeholder?: string
   onDraftChange?: (hasDraft: boolean) => void
+  onAwaitsSecondEscChange?: (awaits: boolean) => void
 }) {
   const [value, setValue] = useState('')
   const areaRef = useRef<HTMLTextAreaElement>(null)
@@ -71,6 +96,24 @@ export function InputBox({
   history.current ??= new PromptHistory()
   const postedDraft = useRef(false)
   const caretAtEnd = useRef(false)
+  const [awaitsSecondEsc, setAwaitsSecondEsc] = useState(false)
+  const secondEscTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const clearedAt = useRef(Number.NEGATIVE_INFINITY)
+
+  // The hint row under the box says what the second Esc does
+  useLayoutEffect(() => {
+    onAwaitsSecondEscChange?.(awaitsSecondEsc)
+  }, [awaitsSecondEsc, onAwaitsSecondEscChange])
+
+  // A wait that outlives the box ends with it
+  useEffect(() => () => clearTimeout(secondEscTimer.current), [])
+
+  /** Start or end the wait for the second Esc. */
+  function awaitSecondEsc(awaits: boolean) {
+    clearTimeout(secondEscTimer.current)
+    if (awaits) secondEscTimer.current = setTimeout(() => setAwaitsSecondEsc(false), SECOND_ESC_WAIT_MS)
+    setAwaitsSecondEsc(awaits)
+  }
 
   // Grow with the text: as many rows as it wraps to
   useLayoutEffect(() => {
@@ -139,11 +182,35 @@ export function InputBox({
     }
 
     if (event.key === 'Escape') {
-      // Esc with text in the box does nothing: the terminal's own rule for it is not documented
-      if (value !== '') return
+      // A held key repeats: one press stays one press
+      if (event.repeat) {
+        event.preventDefault()
+        return
+      }
+      if (value !== '') {
+        event.preventDefault()
+        if (awaitsSecondEsc) {
+          awaitSecondEsc(false)
+          clearedAt.current = Date.now()
+          clearThroughEditing(area)
+        } else {
+          // The first press shows what the second would take, whatever was selected before
+          area.select()
+          awaitSecondEsc(true)
+        }
+        return
+      }
+      // Right after a clear, a third press is the same hand: no stop
+      if (Date.now() - clearedAt.current < AFTER_CLEAR_MS) {
+        event.preventDefault()
+        return
+      }
       post({ type: isBusy ? 'interrupt' : 'release' })
       return
     }
+
+    // Any other key ends the wait for the second Esc, and does what it always does
+    if (awaitsSecondEsc) awaitSecondEsc(false)
 
     if (
       (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
@@ -194,8 +261,13 @@ export function InputBox({
             setValue(event.target.value)
           }}
           onKeyDown={onKeyDown}
+          // A click puts the caret or a selection of the user's own: the second Esc no longer has its text
+          onMouseDown={() => awaitsSecondEsc && awaitSecondEsc(false)}
           onFocus={() => post({ type: 'focus', isFocused: true })}
-          onBlur={() => post({ type: 'focus', isFocused: false })}
+          onBlur={() => {
+            if (awaitsSecondEsc) awaitSecondEsc(false)
+            post({ type: 'focus', isFocused: false })
+          }}
         />
       </div>
       <Rule />

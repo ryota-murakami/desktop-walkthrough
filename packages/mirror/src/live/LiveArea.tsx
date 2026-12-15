@@ -20,6 +20,8 @@ import './live.css'
 export function LiveArea({ live, placeholder }: { live: LiveDocument | undefined; placeholder?: string }) {
   // The footer hides hints that are false for a box with text, so it follows the box's draft
   const [hasDraft, setHasDraft] = useState(false)
+  // So does a box that waits for the Esc that clears it
+  const [awaitsSecondEsc, setAwaitsSecondEsc] = useState(false)
   const isBusy = live?.isBusy === true
   return (
     <Columns className="live-area">
@@ -28,8 +30,9 @@ export function LiveArea({ live, placeholder }: { live: LiveDocument | undefined
         isBusy={isBusy}
         {...(placeholder === undefined ? {} : { placeholder })}
         onDraftChange={setHasDraft}
+        onAwaitsSecondEscChange={setAwaitsSecondEsc}
       />
-      <Footer live={live} hasDraft={hasDraft} />
+      <Footer live={live} hasDraft={hasDraft} awaitsSecondEsc={awaitsSecondEsc} />
     </Columns>
   )
 }

@@ -371,12 +371,47 @@ test('Esc on an empty box gives the keyboard back when nothing runs', () => {
   expect(posted()).toEqual([{ type: 'release' }])
 })
 
-test('Esc on a box with text leaves the text alone and stops nothing', () => {
-  // Arrange
-  render(<LiveArea live={busy({})} />)
+/**
+ * Stand in for WebKit's editing command: `document.execCommand('delete')` removes the selected text through the
+ * box's own editing, which WebKit puts on its undo stack, and fires an input event. The test environment has no
+ * editing commands. Returns the commands asked for, each with the selection it was asked for over.
+ */
+function standInForEditing(box: HTMLTextAreaElement) {
+  const asked: { command: string; selected: string }[] = []
+  Object.defineProperty(document, 'execCommand', {
+    configurable: true,
+    value: (command: string) => {
+      asked.push({ command, selected: box.value.slice(box.selectionStart, box.selectionEnd) })
+      if (command !== 'delete') return false
+      const start = box.selectionStart
+      const kept = box.value.slice(0, start) + box.value.slice(box.selectionEnd)
+      // Editing changes the text under React's own setter, as WebKit's does: React then sees the input event's change
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, kept)
+      box.setSelectionRange(start, start)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
+    },
+  })
+  return asked
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(document, 'execCommand')
+})
+
+/** The box with a draft and the caret in it, the HUD's messages read from here on. */
+function boxWithDraft(text: string) {
+  const view = render(<LiveArea live={busy({ hint: '⏵⏵ accept edits on · esc to interrupt' })} />)
   const box = screen.getByLabelText<HTMLTextAreaElement>('Prompt')
-  fireEvent.change(box, { target: { value: 'half written' } })
+  fireEvent.change(box, { target: { value: text } })
+  box.setSelectionRange(4, 4)
   window.dwMirrorPosted = []
+  return { ...view, box, hint: () => view.container.querySelector('.footer-hint')?.textContent }
+}
+
+test('Esc on a box with text selects all of it, says Esc again to clear under the box, and stops nothing', () => {
+  // Arrange
+  const { box, hint } = boxWithDraft('half written')
 
   // Act
   fireEvent.keyDown(box, { key: 'Escape' })
@@ -384,6 +419,127 @@ test('Esc on a box with text leaves the text alone and stops nothing', () => {
   // Assert
   expect(posted()).toEqual([])
   expect(box.value).toBe('half written')
+  expect([box.selectionStart, box.selectionEnd]).toEqual([0, 12])
+  expect(hint()).toBe('Esc again to clear')
+})
+
+test('a second Esc empties the box through its own editing, so that undo brings the text back', () => {
+  // Arrange
+  const { box, hint } = boxWithDraft('half written')
+  const asked = standInForEditing(box)
+
+  // Act
+  fireEvent.keyDown(box, { key: 'Escape' })
+  fireEvent.keyDown(box, { key: 'Escape' })
+
+  // Assert
+  expect(asked).toEqual([{ command: 'delete', selected: 'half written' }])
+  expect(box.value).toBe('')
+  expect(posted()).toEqual([{ type: 'draft', hasDraft: false }])
+  expect(hint()).toBe('⏵⏵ accept edits on · esc to interrupt')
+})
+
+test('another key, a click, a lost focus or 3 s end the wait for the second Esc, and the next Esc selects again', () => {
+  // Arrange
+  const { box, hint } = boxWithDraft('half written')
+  const asked = standInForEditing(box)
+  const endings: [string, () => void][] = [
+    ['another key', () => fireEvent.keyDown(box, { key: 'ArrowLeft' })],
+    ['a click', () => fireEvent.mouseDown(box)],
+    ['a lost focus', () => fireEvent.blur(box)],
+    ['3 s', () => act(() => vi.advanceTimersByTime(3000))],
+  ]
+
+  // Act
+  const seen = endings.map(([name, end]) => {
+    fireEvent.keyDown(box, { key: 'Escape' })
+    end()
+    const hintAfter = hint()
+    fireEvent.keyDown(box, { key: 'Escape' })
+    const hintAgain = hint()
+    end()
+    return `${name}: ${hintAfter} / ${hintAgain}`
+  })
+
+  // Assert
+  expect(seen).toEqual([
+    'another key: ⏵⏵ accept edits on / Esc again to clear',
+    'a click: ⏵⏵ accept edits on / Esc again to clear',
+    'a lost focus: ⏵⏵ accept edits on / Esc again to clear',
+    '3 s: ⏵⏵ accept edits on / Esc again to clear',
+  ])
+  expect(asked).toEqual([])
+  expect(box.value).toBe('half written')
+})
+
+test('text selected with Command-A is not cleared by one Esc', () => {
+  // Arrange
+  const { box, hint } = boxWithDraft('half written')
+  const asked = standInForEditing(box)
+  box.select()
+
+  // Act
+  fireEvent.keyDown(box, { key: 'Escape' })
+
+  // Assert
+  expect(asked).toEqual([])
+  expect(box.value).toBe('half written')
+  expect(hint()).toBe('Esc again to clear')
+})
+
+test('for 2 s after a clear Esc stops nothing, so a third press does not stop the turn', () => {
+  // Arrange
+  const { box } = boxWithDraft('half written')
+  standInForEditing(box)
+  fireEvent.keyDown(box, { key: 'Escape' })
+  fireEvent.keyDown(box, { key: 'Escape' })
+  window.dwMirrorPosted = []
+
+  // Act
+  fireEvent.keyDown(box, { key: 'Escape' })
+  const atOnce = posted()
+  act(() => vi.advanceTimersByTime(2000))
+  fireEvent.keyDown(box, { key: 'Escape' })
+
+  // Assert
+  expect(atOnce).toEqual([])
+  expect(posted()).toEqual([{ type: 'interrupt' }])
+})
+
+test('a held Esc counts as one press: it selects the text and never clears it, and stops a turn once', () => {
+  // Arrange
+  const { box, hint } = boxWithDraft('half written')
+  const asked = standInForEditing(box)
+
+  // Act
+  fireEvent.keyDown(box, { key: 'Escape' })
+  fireEvent.keyDown(box, { key: 'Escape', repeat: true })
+  fireEvent.keyDown(box, { key: 'Escape', repeat: true })
+  const held = { value: box.value, hint: hint(), asked: [...asked] }
+  fireEvent.change(box, { target: { value: '' } })
+  window.dwMirrorPosted = []
+  fireEvent.keyDown(box, { key: 'Escape' })
+  fireEvent.keyDown(box, { key: 'Escape', repeat: true })
+
+  // Assert
+  expect(held).toEqual({ value: 'half written', hint: 'Esc again to clear', asked: [] })
+  expect(posted()).toEqual([{ type: 'interrupt' }])
+})
+
+test("Esc while an input method converts is the input method's: nothing is selected or cleared", () => {
+  // Arrange
+  const { box, hint } = boxWithDraft('にほんご')
+  const asked = standInForEditing(box)
+
+  // Act
+  fireEvent.keyDown(box, { key: 'Escape', isComposing: true })
+  fireEvent.keyDown(box, { key: 'Escape', keyCode: 229 })
+
+  // Assert
+  expect([box.selectionStart, box.selectionEnd]).toEqual([4, 4])
+  expect(asked).toEqual([])
+  expect(hint()).toBe('⏵⏵ accept edits on')
+  expect(posted()).toEqual([])
 })
 
 test('Up and Down walk through the prompts sent from this page and back to the draft', () => {

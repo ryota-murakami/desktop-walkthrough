@@ -75,9 +75,21 @@ function HintItem({ item }: { item: string }) {
  *
  * @param props.live - The newest live document, undefined until the HUD has handed one over.
  * @param props.hasDraft - True while the Input box holds text: the hint items about interrupting go.
+ * @param props.awaitsSecondEsc - True while the Input box waits for the Esc that clears it: the row says so alone,
+ *   in English like its other hints.
  */
-export function Footer({ live, hasDraft }: { live: LiveDocument | undefined; hasDraft: boolean }) {
-  const items = hintItems(live?.hint ?? '', hasDraft, live?.permissionMode)
+export function Footer({
+  live,
+  hasDraft,
+  awaitsSecondEsc = false,
+}: {
+  live: LiveDocument | undefined
+  hasDraft: boolean
+  awaitsSecondEsc?: boolean
+}) {
+  const items = awaitsSecondEsc
+    ? ['Esc again to clear']
+    : hintItems(live?.hint ?? '', hasDraft, live?.permissionMode)
   const modes = live?.modes ?? []
   return (
     <div className="footer">
