@@ -1,0 +1,155 @@
+// Phase K of the acting check (issue 77): what a draft in the Mirror's Input box holds back, read from the HUD's own
+// `typing` file, status line and Mirror button, on the check's clock. The box's keyboard and draft are the page's own
+// messages handed to `MirrorPage.handlePageMessage`, the key window is the check's (`HUD.mirrorIsKey`): the scratch
+// HUD never takes the keyboard from the user's app (W100 to W105). Real clicks on the real page are
+// hud-mirror-pointer-check's.
+import AppKit
+
+extension ActingCheck {
+    // MARK: K, a draft in the Mirror's Input box
+
+    /// The line while the box has the keyboard.
+    private var typingLine: String { "入力中のため、エージェントの画面操作は待機しています" }
+    /// The line while a draft waits.
+    private var draftNotice: String { "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）" }
+
+    /// What the HUD shows of a draft now: the `typing` file, the status line, and the Mirror button's dot.
+    private func draftSeen() -> String {
+        "typing \(exists(typingPath)), line \(hud.label.stringValue), dot \(hud.mirrorButton.badgeColor == nil ? "none" : "orange")"
+    }
+
+    /// The page's Input box takes or loses the keyboard, as its page and the key window say.
+    private func boxKeyboard(_ has: Bool, key: inout Bool) {
+        key = has
+        hud.mirrorPage.handlePageMessage(["type": "focus", "isFocused": has])
+        // The box remembers the app the user came from: a scratch HUD gives the keyboard back to none
+        hud.mirrorPreviousApp = nil
+    }
+
+    /// W100 to W105.
+    func phaseMirrorDraft() {
+        var mirrorKey = false
+        let savedIsKey = hud.mirrorIsKey
+        hud.mirrorIsKey = { mirrorKey }
+        defer {
+            hud.mirrorIsKey = savedIsKey
+            try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
+            if hudHidden { hud.toggleHidden() }
+            hud.input.stringValue = ""
+            hud.mirrorPage.handlePageMessage(["type": "ready"])
+            try? FileManager.default.removeItem(atPath: mirrorPageDir)
+            try? FileManager.default.removeItem(atPath: mirrorTranscriptPath)
+            try? FileManager.default.removeItem(atPath: mirrorOwnerPath)
+            hud.mirrorPreviousApp = nil
+            hud.pendingInput = nil
+            hud.pendingBar.removeFromSuperlayer()
+            hud.reloadFeed(force: true)
+            reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil }
+        }
+        // The page is shown: a stub page that the check tells it is ready (as in phase J)
+        try? FileManager.default.createDirectory(atPath: mirrorPageDir, withIntermediateDirectories: true)
+        try? "<!doctype html><html><body></body></html>\n".write(toFile: mirrorPagePath, atomically: true, encoding: .utf8)
+        try? "issue-77-session\n".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+        try? "{\"sessionId\":\"issue-77-session\",\"rows\":[]}\n".write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+        let paged = reach { !self.hud.mirrorPage.webView.isHidden }
+        hud.mirrorPage.handlePageMessage(["type": "ready"])
+
+        // W100. Value: protects=issue 77: a draft left in the box when it lost the keyboard keeps the agent waiting for
+        //   30 s on the HUD's clock, with the bar's notice in place of the typing line, then lets it go and the Mirror's
+        //   button carries the dot of a waiting card; fails_when=the draft holds for good (the bug), not at all, or the
+        //   bar and the button do not say it; no_claim=the boundary at exactly 30 s (U168)
+        var w100 = Expectation()
+        w100.isTrue(paged, found: "the page hidden", expected: "the Mirror's page shown")
+        boxKeyboard(true, key: &mirrorKey)
+        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": true])
+        w100.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line while the box has the keyboard")
+        boxKeyboard(false, key: &mirrorKey)
+        w100.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the draft's notice once the box lost the keyboard")
+        clock.now += 29
+        spin(0.5)
+        w100.isTrue(exists(typingPath) && hud.label.stringValue == draftNotice && hud.mirrorButton.badgeColor == nil, found: draftSeen(),
+                    expected: "typing, the notice and no dot 29 s later")
+        clock.now += 2
+        w100.isTrue(reach { !exists(typingPath) && self.hud.lastMode != "typing" && self.hud.mirrorButton.badgeColor == .systemOrange },
+                    found: draftSeen(), expected: "no typing, another line and the orange dot on the Mirror's button 31 s later")
+        report.record("W100", "a draft that lost the keyboard keeps typing with the bar's notice for 30 s on the HUD's clock, then the Mirror's button carries a dot", w100)
+
+        // W101. Value: protects=issue 77: the box that has the keyboard keeps the agent waiting however long it has it;
+        //   giving it the keyboard again takes the dot away, and an emptied box holds nothing and has no dot;
+        //   fails_when=the 30 s cut a box in use, or the dot stays; no_claim=a real key window (P12 of the pointer check)
+        var w101 = Expectation()
+        boxKeyboard(true, key: &mirrorKey)
+        w101.isTrue(reach { exists(typingPath) && self.hud.mirrorButton.badgeColor == nil && self.hud.label.stringValue == self.typingLine },
+                    found: draftSeen(), expected: "typing, the typing line and no dot once the box has the keyboard again")
+        clock.now += 40
+        spin(0.5)
+        w101.isTrue(exists(typingPath) && hud.label.stringValue == typingLine, found: draftSeen(), expected: "typing 40 s later while the box has the keyboard")
+        boxKeyboard(false, key: &mirrorKey)
+        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": false])
+        w101.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil }, found: draftSeen(), expected: "no typing and no dot once the box is empty without the keyboard")
+        report.record("W101", "the box with the keyboard keeps typing past 30 s, the keyboard back takes the dot away, and an empty box holds nothing", w101)
+
+        // W102. Value: protects=issue 77: text left in the older message box, hidden while the page is shown, holds
+        //   nothing back; once the page is gone that box is the one shown, and its draft counts with the same 30 s;
+        //   fails_when=a hidden field holds the agent for good (as before), or the shown one stops counting;
+        //   no_claim=how the user got text into the hidden field
+        var w102 = Expectation()
+        hud.input.stringValue = "left in the hidden box"
+        spin(0.6)
+        w102.isTrue(!exists(typingPath), found: draftSeen(), expected: "no typing for text in the hidden message box while the page is shown")
+        try? FileManager.default.removeItem(atPath: mirrorTranscriptPath)
+        w102.isTrue(reach { self.hud.mirrorPage.webView.isHidden }, found: "the page shown", expected: "the older feed and its message box shown once the Transcript is gone")
+        w102.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice for the shown message box's draft")
+        clock.now += 31
+        w102.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == .systemOrange }, found: draftSeen(), expected: "no typing and the dot 31 s later")
+        hud.input.stringValue = ""
+        w102.isTrue(reach { self.hud.mirrorButton.badgeColor == nil }, found: draftSeen(), expected: "no dot once the message box is empty")
+        try? "{\"sessionId\":\"issue-77-session\",\"rows\":[]}\n".write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+        w102.isTrue(reach { !self.hud.mirrorPage.webView.isHidden }, found: "the page hidden", expected: "the page shown again")
+        report.record("W102", "the hidden message box holds nothing while the page is shown; shown again, its draft counts with the same 30 s", w102)
+
+        // W103. Value: protects=issue 77, finding 9 of the plan: hiding the HUD gives the box's keyboard back and lowers
+        //   typing, but the draft is still in the box: shown again, it holds the agent with the notice;
+        //   fails_when=giving the keyboard back is taken for emptying the box (typing off after hide and show, as seen in
+        //   CI before the fix); no_claim=the page's own blur (it posts its focus when it really loses it)
+        var w103 = Expectation()
+        hud.mirrorPage.handlePageMessage(["type": "ready"])
+        boxKeyboard(true, key: &mirrorKey)
+        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": true])
+        w103.isTrue(reach { exists(typingPath) }, found: draftSeen(), expected: "typing while the box has the keyboard and a draft")
+        hud.toggleHidden()
+        mirrorKey = false
+        w103.equal(exists(typingPath), false, "typing right after the HUD was hidden")
+        w103.equal(hud.mirrorPage.isFocused, false, "the box has the keyboard after the HUD was hidden")
+        hud.toggleHidden()
+        w103.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(),
+                    expected: "typing and the notice for the draft still in the box once the HUD is shown again")
+        report.record("W103", "hiding the HUD gives the box's keyboard back and lowers typing; shown again, the draft still in the box holds with the notice", w103)
+
+        // W104. Value: protects=issue 77: a Mirror concealed for a click (dw click-xy's mirror-suspend) holds nothing back,
+        //   and the draft holds again once it is back within the 30 s; fails_when=a concealed Mirror holds dw, or the
+        //   draft is forgotten across the concealment; no_claim=the chat window in front (U169)
+        var w104 = Expectation()
+        FileManager.default.createFile(atPath: mirrorSuspendPath, contents: Data())
+        w104.isTrue(reach { !exists(typingPath) }, found: draftSeen(), expected: "no typing while the Mirror is concealed for a click")
+        try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
+        w104.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice once the Mirror is back")
+        report.record("W104", "a Mirror concealed for a click holds nothing; back within 30 s, the draft holds again", w104)
+
+        // W105. Value: protects=issue 77: a sent Prompt lowers typing at once, before the page's own message that its box
+        //   is empty; a page that loaded again has an empty box, so its draft no longer holds;
+        //   fails_when=typing stays up after a Prompt until the page's next message, or a reloaded page keeps a draft;
+        //   no_claim=what the Bridge does with the Prompt
+        var w105 = Expectation()
+        boxKeyboard(true, key: &mirrorKey)
+        reach { exists(typingPath) }
+        hud.mirrorPage.handlePageMessage(["type": "submit", "text": "go on"])
+        mirrorKey = false
+        w105.equal(exists(typingPath), false, "typing right after the Prompt was sent")
+        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": true])
+        w105.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice for a new draft without the keyboard")
+        hud.mirrorPage.handlePageMessage(["type": "ready"])
+        w105.isTrue(reach { !exists(typingPath) }, found: draftSeen(), expected: "no typing once the page loaded again")
+        report.record("W105", "a sent Prompt lowers typing at once, and a page that loaded again holds no draft", w105)
+    }
+}

@@ -673,10 +673,10 @@ extension HUD {
     /// @param forceEditing - True when called straight from focus-gained callbacks (`MessageField.becomeFirstResponder`,
     ///   `mirrorPage.onFocus(true)`) before AppKit's key-window state finishes updating, closing the 0.2 s timer lag.
     func updateTypingFlag(forceEditing: Bool = false) {
-        let editing = mirror.isKeyWindow && mirror.firstResponder is NSTextView && (mirror.firstResponder as? NSTextView)?.delegate === input
+        let editing = mirrorIsKey() && mirror.firstResponder is NSTextView && (mirror.firstResponder as? NSTextView)?.delegate === input
         // The page's Input box counts the same way: focused in the key Mirror, or holding a draft
         // A draft in a Mirror that is not on screen is not being typed: it holds nothing back
-        let paging = mirror.isVisible && !mirrorPage.webView.isHidden && ((mirror.isKeyWindow && mirrorPage.isFocused) || mirrorPage.hasDraft)
+        let paging = mirror.isVisible && !mirrorPage.webView.isHidden && ((mirrorIsKey() && mirrorPage.isFocused) || mirrorPage.hasDraft)
         // Not while the HUD is hidden: the user cannot see that a draft keeps the agent waiting
         let typing = (forceEditing || editing || !input.stringValue.isEmpty || paging) && !hudHidden
         if typing && !exists(typingPath) {

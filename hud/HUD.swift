@@ -375,6 +375,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         NSApp.activate(ignoringOtherApps: true)
         self.mirror.makeKeyAndOrderFront(nil)
     }
+    /// True while the Mirror is the key window: only then can its Input box have the keyboard.
+    ///
+    /// Why it is a property: the acting check replaces it, so that it can give the box the keyboard without
+    /// activating the scratch HUD, which would take the keyboard from the user's app. Read by
+    /// {@link HUD.updateTypingFlag} and {@link HUD.toggleHidden}.
+    lazy var mirrorIsKey: () -> Bool = { [unowned self] in self.mirror.isKeyWindow }
     /// When the walkthrough was last seen acting, since the last wait or stop: the state holds for a
     /// moment after that, and other work after the hold is preparing (see {@link ActivityRule.step}).
     var lastPerformingAt: Date?
@@ -823,7 +829,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             effects.hide()
             keyCast.hide()
             // A message box left focused would take the user's typing unseen
-            if mirror.isKeyWindow {
+            if mirrorIsKey() {
                 // Whichever input had the keyboard gives it back: the message box, or the page's Input box
                 if mirrorPage.webView.isHidden { input.returnFocus() } else { returnMirrorFocus() }
             }
