@@ -89,10 +89,13 @@
     "must": [
       "explain [^\\n]*--back",
       "front",
-      "note [^\\n]*--anchor"
+      "note [^\\n]*--code [^\\n]*--in"
     ],
     "order": [
       "explain [^\\n]*--back",
+      "note [^\\n]*--code"
+    ],
+    "must_not": [
       "note [^\\n]*--anchor"
     ]
   },
@@ -214,6 +217,19 @@
     "must": [
       "note --clear",
       "\\$DW say|dw say|bar"
+    ]
+  },
+  {
+    "id": "pasted-code-question",
+    "prompt": "The user pasted seven lines of app/Http/Rules/TeamRule.php into the mirror and asked what they mean. The PhpStorm window w-12 shows another file. You saved the pasted text in pasted.txt and wrote the answer in answer.md. Which command shows your answer, and what do you say on the bar first?",
+    "must": [
+      "note [^\\n]*--code [^\\n]*--match|note [^\\n]*--match [^\\n]*--code",
+      "--keep",
+      "--in w-12",
+      "(?i)(say|bar)"
+    ],
+    "must_not": [
+      "note [^\\n]*--anchor"
     ]
   }
 ]
