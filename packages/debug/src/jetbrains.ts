@@ -52,6 +52,7 @@ import {
   McpToolError,
   type McpTool,
 } from './mcp'
+import { readTextOrNull } from './utils/readTextOrNull'
 import { textDigest } from './utils/textDigest'
 import { inBatches } from './utils/inBatches'
 import { isRecord } from './utils/isRecord'
@@ -275,19 +276,18 @@ export class JetBrainsBackend implements DebuggerBackend {
     })
     // The IDE tried and failed: nothing runs on the file, whoever wrote it
     if (started.state === 'failed_to_start') await this.removeAsWritten(file, config, xml)
-    const left = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+    const isFileThere = fs.existsSync(file)
+    // Read only to say why a file is left after a start that failed: a session that started is returned
+    // whatever the file is by now (its record is the only handle on it)
+    const left = started.state === 'failed_to_start' && isFileThere ? readTextOrNull(file) : null
     return {
       ...started,
       config,
-      wroteConfig: left === null ? null : file,
-      wroteConfigDigest: left === null ? null : textDigest(xml),
+      wroteConfig: isFileThere ? file : null,
+      wroteConfigDigest: isFileThere ? textDigest(xml) : null,
       // A file that is still there after a start that failed: as written (the delete did not work), or changed
       configLeft:
-        started.state !== 'failed_to_start' || left === null
-          ? null
-          : left === xml
-            ? 'undeletable'
-            : 'changed',
+        started.state !== 'failed_to_start' || !isFileThere ? null : left === xml ? 'undeletable' : 'changed',
       ideBrowserProfile: ideBrowserProfileName(config),
     }
   }

@@ -880,6 +880,35 @@ test('a wait the IDE does not answer ends once its time and a margin are over, a
   expect(Date.now() - startedAt).toBeLessThan(4_000)
 })
 
+// Value: protects=a page session that started is returned whatever its run configuration file is by then: one that cannot be read any more (its permissions changed while the IDE waited at its dialog) does not fail the start;
+//   fails_when=the start reads the file again for its report and fails on it: the attach then drops its record while the session runs in the IDE, and no dw debug command can end it;
+//   no_claim=why a file would lose its read permission (the test takes it away while the stand-in IDE holds the start)
+test('a page session that started is returned also when its run configuration file cannot be read by then', async () => {
+  // Arrange
+  scratch.arrange({ holdTools: { xdebug_start_debugger_session: 300 } })
+  const backend = backendFor()
+  await backend.connect()
+  const file = path.join(project, '.idea', 'runConfigurations', 'dw_debug_page.xml')
+
+  // Act: the file loses its read permission while the start waits
+  const starting = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
+  const deadline = Date.now() + 5_000
+  while (!fs.existsSync(file) && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  fs.chmodSync(file, 0o000)
+  const started: unknown = await starting
+    .catch((error: unknown) => error)
+    .finally(() => fs.chmodSync(file, 0o644))
+
+  // Assert
+  expect(started).toMatchObject({
+    sessionId: 'sess-1',
+    state: 'running',
+    wroteConfig: file,
+    configLeft: null,
+  })
+})
+
 // Value: protects=#59 row 19: a look that follows another within one allotment of time gets what the first left of it, and the poll for a run configuration dw wrote gives each look what is left of its 10 s: (1) after a status look the IDE answered late with a refusal, the look at its list of sessions is given up after the rest of the time (1 s at least), not after the whole time again; (2) a look at the run configurations that hangs is given up within the poll's time, not after the IDE's own 30 s; (3) a Pause's stack is read within the time its caller gives;
 //   fails_when=a wait of 10 s lasts twice its margin longer, a page attach waits 30 s on one hung look where it promised 10 s, or a Pause found at the end of a wait is read for 30 s more;
 //   no_claim=the 2 s margin for the IDE's answer to a wait (it needs a real PhpStorm to measure), and that dw debug wait passes the time it has left (the case of scripts/dw-check)

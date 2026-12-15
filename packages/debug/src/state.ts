@@ -29,6 +29,7 @@ import { isRecord } from './utils/isRecord'
 import { readNumber } from './utils/readNumber'
 import { readRecords } from './utils/readRecords'
 import { readString } from './utils/readString'
+import { readTextOrNull } from './utils/readTextOrNull'
 
 /**
  * The Debug browser: the Chrome the page being debugged is in. An IDE opened it for its own debug
@@ -104,6 +105,9 @@ const LOCK = 'state.lock'
 const FORMAT_FILE = 'format'
 /** The name of a holder's entry: its pid, its start in seconds since 1970 (`0`: not known) and a nonce. */
 const LOCK_HOLDER_ENTRY = /^(\d+)\.(\d+)\.[0-9a-f]+$/
+
+/** The file in a lock folder of an earlier dw (before format 2) that holds its owner's pid. */
+const LEGACY_LOCK_OWNER_FILE = 'pid'
 
 /** The command a lock folder names as its holder, with the name of the entry that says so. */
 type LockHolder = { entry: string; pid: number; startedAt: number | null }
@@ -515,6 +519,12 @@ function lockHolder(folder: string): LockHolder | null {
     return null
   }
   for (const entry of entries) {
+    // A lock an earlier dw left: its one file `pid` holds the holder's pid (it knew no start)
+    if (entry === LEGACY_LOCK_OWNER_FILE) {
+      const legacyPid = Number(readTextOrNull(path.join(folder, entry))?.trim())
+      if (Number.isSafeInteger(legacyPid) && legacyPid > 0) return { entry, pid: legacyPid, startedAt: null }
+      continue
+    }
     const named = LOCK_HOLDER_ENTRY.exec(entry)
     if (named === null) continue
     const pid = Number(named[1])

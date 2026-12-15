@@ -1961,17 +1961,24 @@ fi
 #   fails_when=the two copies drift apart and nothing says so until a dw debug command of the older copy fails;
 #   seam=HOME is a scratch folder that holds a copy for each harness; no_claim=that the copies on this Mac agree
 #   (dw doctor itself says that)
+# Arrange and Act: a copy that is older than this one, then one that is newer, then no copy at all
 mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin" "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin"
 printf '{"version":"0.0.1"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
 cp .claude-plugin/plugin.json "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin/plugin.json"
 own_version=$(jq -r .version .claude-plugin/plugin.json)
 HOME="$scratch/doctor-home" in_dw doctor_installs
 differing="$out"
+# The other way round: the copy that runs is the older one, and is the one named
+printf '{"version":"99.0.0"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
+HOME="$scratch/doctor-home" in_dw doctor_installs
+newer_elsewhere="$out"
 HOME="$scratch/empty-home" in_dw doctor_installs
-if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough)" ] && [ -z "$out" ]; then
+if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough)" ] \
+  && [[ "$newer_elsewhere" == "• Antigravity runs desktop-walkthrough 99.0.0 and this copy is $own_version: both keep their state in one folder, so update the older copy ("*")" ]] \
+  && [[ "$newer_elsewhere" != *doctor-home* ]] && [ -z "$out" ]; then
   pass "dw doctor names the harness whose copy of the plugin is another version, and says nothing when the copies agree"
 else
-  fail "dw doctor beside a copy of another version: '$differing' | without copies: '$out'"
+  fail "dw doctor beside a copy of another version: older elsewhere '$differing' | newer elsewhere '$newer_elsewhere' | without copies: '$out'"
 fi
 rm -rf "$DW_HOME/explain"
 
@@ -8105,6 +8112,8 @@ fc_ok=$(
   DW_HOME="$fc_home" env -u CLAUDE_PID bash -c '
     source "$1"
     ad() { [ "$1" = "--headed" ] && [ "$2" = "focus-window" ] && [ "$4" = "w-27916" ]; }
+    # A focus call this stand-in refuses would reach the fallback: it never opens the real Antigravity
+    open() { echo "WRONG_OPEN_CALLED" >&2; return 0; }
     cmd_focus_chat
   ' _ "$scratch/dwlib" 2>&1
 )
@@ -8135,6 +8144,7 @@ fc_claude=$(
 fc_claude_code=$?
 # Assert
 if [ "$fc_ok_code" = 0 ] && printf '%s' "$fc_ok" | grep -q 'Antigravity window w-27916' \
+  && ! printf '%s' "$fc_ok" | grep -q 'WRONG_OPEN_CALLED' \
   && [ "$fc_fb_code" = 0 ] && printf '%s' "$fc_fb" | grep -q 'chat in front: Antigravity' \
   && grep -q 'Antigravity で答えてください' "$fc_home/status.txt" \
   && [ "$fc_claude_code" != 0 ] && printf '%s' "$fc_claude" | grep -q 'cannot tell which terminal runs the chat' \
@@ -11203,16 +11213,22 @@ debug_window_out_of_place() {
   }
   "$@"
 }
+# The layout before is not the one this call would save: a write it should not make then shows. The layout of
+# the cases above is put back after this case (the next one reads it)
+cp "$debug_home/debug/layout.json" "$debug_home/debug/layout.kept"
+jq '.note.width = (.note.width + 7)' "$debug_home/debug/layout.json" > "$debug_home/debug/layout.part" \
+  && mv "$debug_home/debug/layout.part" "$debug_home/debug/layout.json"
 layout_before=$(jq -c . "$debug_home/debug/layout.json" 2>/dev/null)
 # Act
 DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins debug_window_out_of_place cmd_debug layout w-7 w-9
 # Assert
 if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '^debug layout: w-7 is 725x694 at 40,33, not 725x694 at 0,33: the app did not take that place and size$' \
-  && [ "$(jq -c . "$debug_home/debug/layout.json" 2>/dev/null)" = "$layout_before" ]; then
+  && [ -n "$layout_before" ] && [ "$(jq -c . "$debug_home/debug/layout.json" 2>/dev/null)" = "$layout_before" ]; then
   pass "dw debug layout exits 1 when a window took its size and not its place, and keeps the Note's place"
 else
   fail "dw debug layout with a window out of place (exit $code): $out | layout: $(jq -c . "$debug_home/debug/layout.json" 2>&1) (before: $layout_before)"
 fi
+mv "$debug_home/debug/layout.kept" "$debug_home/debug/layout.json"
 
 # Value: protects=a dw debug layout that the gate ends while it moves the windows keeps the Note's place of the layout
 #   before (#55 row 19, #53 row 4);
@@ -11334,6 +11350,38 @@ if [ "$over" = "0:gone" ] && [ ! -e "$debug_home/debug/note-pause" ]; then
   pass "dw debug resume removes the Note of a Pause that is over, and a show names no session for a Note it did not write"
 else
   fail "the Note of another session's Pause: after its session ran on $over | note-pause after a replaced Note: '$(cat "$debug_home/debug/note-pause" 2>&1)' | $out"
+fi
+
+# Value: protects=the Note of another session's Pause stays at dw debug resume only while that session sits at the
+#   place the Note was written for: after the user resumed it in the IDE and it paused at another line, the Note
+#   shows a Pause that is over, and goes; while the session still sits at that place, the Note stays;
+#   fails_when=any paused state of the other session keeps its Note: the Note of line 3 stands beside a program that
+#   sits at line 5;
+#   seam=the stand-in IDE's second session is moved to another line in its scene;
+#   no_claim=a note-pause an earlier dw wrote (it names no place: paused is enough for that one)
+# Arrange: s and t paused at a.ts:3, and the Note of t's Pause on screen
+debug_attached
+jq '.t = (.s | .sessionId = "sess-2")' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_pauses
+debug_scene_change ide '.sessions["sess-2"] = .sessions["sess-1"]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+noted_place=$(cut -d' ' -f3- "$debug_home/debug/note-pause" 2>/dev/null)
+# Act: s is resumed while t sits where its Note says; then t sits at another line, and s is resumed once more
+debug_dw resume s
+at_its_place="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+debug_pauses
+debug_scene_change ide '.sessions["sess-2"].position.line = 5'
+debug_dw wait s
+debug_dw resume s
+at_another_line="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+# Assert
+if [ "$noted_place" = "a.ts:3" ] && [ "$at_its_place" = "0:stays" ] && [ "$at_another_line" = "0:gone" ]; then
+  pass "dw debug resume keeps another session's Note only while that session sits at the place the Note shows"
+else
+  fail "the Note of another session's Pause: noted place '$noted_place' | the session at that place $at_its_place | at another line $at_another_line | $out"
 fi
 
 # Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own

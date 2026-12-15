@@ -1372,6 +1372,23 @@ function eventMessage(event) {
 		return null;
 	}
 }
+// src/utils/readTextOrNull.ts
+/**
+* Reads a file's text for a caller that only describes the file: one that is gone or cannot be read
+* is `null`, not a failure. `startBrowserDebug` asks it of the run configuration file a failed start left.
+*
+* @param file - The file's path.
+* @returns The text, or `null` when the file is not there or cannot be read.
+* @example
+* readTextOrNull('/no/such/file') // => null
+*/
+function readTextOrNull(file) {
+	try {
+		return fs.readFileSync(file, "utf8");
+	} catch {
+		return null;
+	}
+}
 // src/utils/inBatches.ts
 /**
 * Cuts a list into runs of at most `size`, in order; the JetBrains backend sends its breakpoints
@@ -1625,13 +1642,14 @@ var JetBrainsBackend = class {
 			throw error;
 		});
 		if (started.state === "failed_to_start") await this.removeAsWritten(file, config, xml);
-		const left = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+		const isFileThere = fs.existsSync(file);
+		const left = started.state === "failed_to_start" && isFileThere ? readTextOrNull(file) : null;
 		return {
 			...started,
 			config,
-			wroteConfig: left === null ? null : file,
-			wroteConfigDigest: left === null ? null : textDigest(xml),
-			configLeft: started.state !== "failed_to_start" || left === null ? null : left === xml ? "undeletable" : "changed",
+			wroteConfig: isFileThere ? file : null,
+			wroteConfigDigest: isFileThere ? textDigest(xml) : null,
+			configLeft: started.state !== "failed_to_start" || !isFileThere ? null : left === xml ? "undeletable" : "changed",
 			ideBrowserProfile: ideBrowserProfileName(config)
 		};
 	}
@@ -2365,6 +2383,8 @@ var LOCK = "state.lock";
 var FORMAT_FILE = "format";
 /** The name of a holder's entry: its pid, its start in seconds since 1970 (`0`: not known) and a nonce. */
 var LOCK_HOLDER_ENTRY = /^(\d+)\.(\d+)\.[0-9a-f]+$/;
+/** The file in a lock folder of an earlier dw (before format 2) that holds its owner's pid. */
+var LEGACY_LOCK_OWNER_FILE = "pid";
 /**
 * The state folder of `dw debug`.
 *
@@ -2720,6 +2740,15 @@ function lockHolder(folder) {
 		return null;
 	}
 	for (const entry of entries) {
+		if (entry === LEGACY_LOCK_OWNER_FILE) {
+			const legacyPid = Number(readTextOrNull(path.join(folder, entry))?.trim());
+			if (Number.isSafeInteger(legacyPid) && legacyPid > 0) return {
+				entry,
+				pid: legacyPid,
+				startedAt: null
+			};
+			continue;
+		}
 		const named = LOCK_HOLDER_ENTRY.exec(entry);
 		if (named === null) continue;
 		const pid = Number(named[1]);

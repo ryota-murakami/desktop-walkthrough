@@ -406,7 +406,7 @@ test('a state folder a newer dw wrote is refused, and this copy says its own for
 
 // Value: protects=#59 row 9: a lock is taken over when its holder is gone in any of the three ways a kill leaves behind: the folder left empty (killed between removing a dead holder's entry and placing its own, or between the two steps of a release), a holder whose pid no process has, and a holder whose pid another program has by now (its start differs from the one in the entry); no folder is left that only a person can remove;
 //   fails_when=a command killed in the instant of a takeover leaves something every later dw debug command waits 5 s for and fails on, or a lock whose pid was given to another program is waited for and named as held;
-//   no_claim=the holder of an entry without a start (`0`: ps could not be asked): its pid alone decides
+//   no_claim=the holder of an entry without a start (`0`: ps could not be asked, or a lock of an earlier dw, whose file `pid` names its owner): its pid alone decides
 test('a lock left empty, or held by a pid that is gone or is another program by now, is taken at once', () => {
   // Arrange
   const lock = path.join(dir, 'state.lock')
@@ -430,9 +430,14 @@ test('a lock left empty, or held by a pid that is gone or is another program by 
     // This test's own pid, with the start of another process: 1 s after 1970
     fs.writeFileSync(path.join(lock, `${process.pid}.1.0b`), '')
   })
+  takeAfter(() => {
+    fs.mkdirSync(lock, { recursive: true })
+    // A lock an earlier dw left when it was killed: its file `pid` names a process that is gone
+    fs.writeFileSync(path.join(lock, 'pid'), '999999999\n')
+  })
 
   // Assert
-  expect(taken).toEqual(['at once', 'at once', 'at once'])
+  expect(taken).toEqual(['at once', 'at once', 'at once', 'at once'])
   expect(fs.existsSync(lock)).toBe(false)
 })
 

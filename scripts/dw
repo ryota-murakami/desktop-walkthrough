@@ -4908,7 +4908,7 @@ debug_show() {
     note_now=$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)
     case "$note_now" in
       "$note_before"|"") ;;
-      *-"$$"-*) ( umask 077; printf '%s %s\n' "$name" "$note_now" > "$DEBUG_HOME/note-pause" ) ;;
+      *-"$$"-*) ( umask 077; printf '%s %s %s\n' "$name" "$note_now" "$file:$line" > "$DEBUG_HOME/note-pause" ) ;;
     esac
     [ "$part" = 0 ] || [ "$status" != 0 ] || status=$part
   fi
@@ -4974,14 +4974,18 @@ debug_wait_sliced() {
 # the session and the id of the Note it wrote (note-pause). Asked by dw debug resume NAME, which leaves
 # such a Note; a Note nobody recorded, or one written since, is not another session's
 debug_note_of_another_session() {
-  local shown_by="" note_id=""
+  local shown_by="" note_id="" shown_place=""
   [ -f "$DEBUG_HOME/note-pause" ] || return 1
-  read -r shown_by note_id < "$DEBUG_HOME/note-pause" || true
+  # The place is the rest of the line: a file's name can hold spaces
+  read -r shown_by note_id shown_place < "$DEBUG_HOME/note-pause" || true
   [ -n "$shown_by" ] && [ "$shown_by" != "$1" ] && [ -n "$note_id" ] \
     && [ "$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)" = "$note_id" ] || return 1
-  # That session may run on by now (the user resumed it in the IDE): its Note then shows a Pause that is over.
-  # The IDE is asked, as dw debug status asks it
-  debug_run status 2>/dev/null | awk -v name="$shown_by" '$1 == name && $2 == "paused" { found = 1 } END { exit !found }'
+  # That session may run on by now, or sit at another line (the user resumed it in the IDE): its Note then shows
+  # a Pause that is over. The IDE is asked, as dw debug status asks it: the session is paused, and at the place
+  # the Note was written for (a note-pause of an earlier dw names no place: paused is enough for that one)
+  debug_run status 2>/dev/null | awk -v name="$shown_by" -v place="$shown_place" '
+    $1 == name && $2 == "paused" && (place == "" || index($0, name " paused " place " ") == 1) { found = 1 }
+    END { exit !found }'
 }
 
 # Let a paused session run on. The Note belonged to the Pause that is over: it goes unless --keep-note, or
@@ -5389,7 +5393,11 @@ explain_restore_pictures() {
     target="$EXPLAIN/images/${picture##*/}"
     # What stands at the destination stays: a picture is never written over, and nothing is written through a link
     if [ -e "$target" ] || [ -L "$target" ]; then continue; fi
-    if [ -L "$EXPLAIN/images" ] || ! mkdir -p "$EXPLAIN/images" 2>/dev/null || ! cp "$picture" "$target" 2>/dev/null; then
+    if [ -L "$EXPLAIN/images" ] || ! mkdir -p "$EXPLAIN/images" 2>/dev/null; then
+      failed=$((failed + 1))
+    elif ! cp "$picture" "$target" 2>/dev/null; then
+      # A copy that broke off leaves no part of a picture behind: the next resume finds nothing there and tries again
+      rm -f "$target"
       failed=$((failed + 1))
     fi
   done
@@ -6021,7 +6029,7 @@ cmd_doctor() {
 # dw doctor: Claude Code and Antigravity each run a copy of this plugin, and both copies keep their state in one
 # folder. A copy of another version is named: an older one cannot read what a newer one wrote
 doctor_installs() {
-  local own other install harness dir
+  local own other install harness dir older
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
   for install in "Claude Code:$HOME/.claude/skills/desktop-walkthrough" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
     harness=${install%%:*}
@@ -6029,7 +6037,9 @@ doctor_installs() {
     # No copy for that harness, or one without a version: nothing to compare
     other=$(jq -r '.version // empty' "$dir/.claude-plugin/plugin.json" 2>/dev/null) || other=""
     if [ -n "$other" ] && [ "$other" != "$own" ]; then
-      echo "• $harness runs desktop-walkthrough $other and this copy is $own: both keep their state in one folder, so update the older copy ($dir)"
+      # The older of the two is the one to update: sort -V puts it first
+      if [ "$(printf '%s\n%s\n' "$own" "$other" | sort -V | head -n 1)" = "$own" ]; then older="$SKILL_DIR"; else older="$dir"; fi
+      echo "• $harness runs desktop-walkthrough $other and this copy is $own: both keep their state in one folder, so update the older copy ($older)"
     fi
   done
   return 0
