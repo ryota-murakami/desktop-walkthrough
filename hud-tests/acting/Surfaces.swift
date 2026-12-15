@@ -145,13 +145,16 @@ extension ActingCheck {
         //   fails_when=a surface is put at screen-saver level (or any level above status bar + 1), or the Mirror becomes
         //   a non-activating panel again;
         //   why_new=W12 reads the border's level alone;
-        //   seam=the windows NSApp lists, AppKit's own (a status item's, a tool tip's) left out by their class;
+        //   seam=the windows NSApp lists, the system's own (a status item's, a tool tip's, a menu's) left out by the bundle
+        //   their class comes from;
         //   no_claim=desktop switching itself, and focus going back on Enter or Esc (W61)
         report.test("W128", "no window of the HUD lies above the status bar's level but the effects layer, and the Mirror takes the keyboard when clicked") { expect in
-            // Arrange: the HUD's own windows; AppKit's private ones are named NS… or _NS… and are not plain windows or panels
+            // Arrange: the HUD's own windows are plain windows and panels, or of a class this program defines. The
+            // system's own (a menu's, a tool tip's, SPRoundedWindow at the pop-up menu's level in the VM) come from a
+            // framework's bundle and are left out
             let windows = NSApp.windows.filter { window in
                 let name = String(describing: type(of: window))
-                return !(name.hasPrefix("NS") || name.hasPrefix("_NS")) || name == "NSPanel" || name == "NSWindow"
+                return name == "NSPanel" || name == "NSWindow" || Bundle(for: type(of: window)) == Bundle.main
             }
             // Act
             let above = windows.filter { $0.level.rawValue > NSWindow.Level.statusBar.rawValue + 1 }
