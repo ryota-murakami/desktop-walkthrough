@@ -7,6 +7,7 @@
 // - Parked prompt card strip click and hand-button reveal state machine
 // - One line appended to a file that dw and the Bridges write too (the journal, the inbox, the control file)
 // - The Prompt card's ask.json taken by rename at a press, and a card that was not pressed put back
+// - The Prompt card's row of buttons: on two rows the feedback buttons under the text, the answers at the right
 //
 // Foundation only: scripts/hud-unit compiles this file alongside ActingRules.swift without AppKit or Carbon.
 import Foundation
@@ -327,6 +328,53 @@ enum AskHandover {
         if renamex_np(card.path, path, UInt32(RENAME_EXCL)) == 0 { return true }
         unlink(card.path)
         return false
+    }
+}
+
+// MARK: - The Prompt Card's Row of Buttons
+
+/// Where the buttons of a Prompt card go along their row.
+///
+/// Why it exists: a reading card carries two answers and two feedback buttons (読んでいます and Playground),
+/// about 434 pt in one row, so most reading cards take two rows; there the feedback buttons stood right
+/// beside the answers. On two rows they stand at the left edge of the text and the answers at the right,
+/// at least {@link twoRowGap} apart, so a press meant for one does not land on the other (issue 74). One
+/// row keeps today's order: the feedback buttons right before the answers. Called by `HUD.layoutAsk`.
+enum PromptCardLayoutRule {
+    /// Least space between the feedback buttons and the answers on a card of two rows.
+    static let twoRowGap: Double = 20
+
+    /// The width the row of buttons needs, from its first button to its last.
+    ///
+    /// @param feedbackWidth - The width of the feedback buttons together; 0 for a card without any.
+    /// @param noWidth - The width of the second answer.
+    /// @param okWidth - The width of the first answer.
+    /// @param gap - The space between the two answers.
+    /// @param twoRows - True when the buttons have a row of their own under the question.
+    static func buttonRowWidth(feedbackWidth: Double, noWidth: Double, okWidth: Double, gap: Double, twoRows: Bool) -> Double {
+        let answers = noWidth + gap + okWidth
+        guard feedbackWidth > 0 else { return answers }
+        return feedbackWidth + (twoRows ? twoRowGap : gap + 4) + answers
+    }
+
+    /// The left edges of the feedback buttons, the second answer and the first answer.
+    ///
+    /// @param cardWidth - The card's width.
+    /// @param textX - Where the question's text starts.
+    /// @param pad - The card's padding at its right edge.
+    /// @returns The answers from the right edge; the feedback buttons right before them on one row, under the
+    ///   text's left edge on two.
+    ///
+    /// @example
+    /// ```swift
+    /// PromptCardLayoutRule.buttonXs(cardWidth: 620, textX: 58, pad: 14, gap: 8, feedbackWidth: 222,
+    ///                               noWidth: 96, okWidth: 84, twoRows: true) // (58, 418, 522)
+    /// ```
+    static func buttonXs(cardWidth: Double, textX: Double, pad: Double, gap: Double, feedbackWidth: Double,
+                         noWidth: Double, okWidth: Double, twoRows: Bool) -> (feedback: Double, no: Double, ok: Double) {
+        let ok = cardWidth - pad - okWidth
+        let no = ok - gap - noWidth
+        return (twoRows ? textX : no - gap - 4 - feedbackWidth, no, ok)
     }
 }
 

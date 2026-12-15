@@ -11,6 +11,7 @@
 // - ask.json taken by rename at a press, a card not pressed put back, a newer card left in place (U281)
 // - Which dw waits for which card, and an answer whose dw is gone taken back (U282 and U283)
 // - The reading card's Playground button: its message, its mark, its button and its reminder (U284 to U287)
+// - The Prompt card's row of buttons on one row and on two (U288 and U289)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -889,5 +890,51 @@ func playgroundTests(_ report: TestReport) {
         expect.equal(prompt, "この関数は何を返しますか\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。",
                      "the first Prompt after the press")
         expect.equal(promptNoPress, "この関数は何を返しますか", "a Prompt with no press before it")
+    }
+}
+
+/// U288 and U289: where the buttons of a Prompt card go along their row (issue 74).
+func promptCardLayoutTests(_ report: TestReport) {
+    // Value: protects=issue 74: on a card of two rows the feedback buttons stand at the left edge of the text and the
+    //   answers at the right edge, at least 20 pt apart, and the row asks for that much width; a card made wider by its
+    //   question keeps the answers at the right and the gap grows;
+    //   fails_when=buttonXs keeps the feedback buttons beside the answers on two rows, or buttonRowWidth leaves less than
+    //   20 pt between them;
+    //   seam=widths of the reading card's buttons as numbers (読んでいます 112, Playground 104 with its time, 中断 96, 次へ 84);
+    //   no_claim=the widths AppKit gives the real buttons, and the picture (W98 in hud-acting-check, and its capture)
+    report.test("U288", "on two rows the feedback buttons stand under the text's left edge and the answers at the right, at least 20 pt apart") { expect in
+        // Arrange
+        let feedback = 112.0 + 6 + 104, no = 96.0, ok = 84.0, gap = 8.0, textX = 58.0, pad = 14.0
+        // Act
+        let rowWidth = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
+        let tight = PromptCardLayoutRule.buttonXs(cardWidth: textX + rowWidth + pad, textX: textX, pad: pad, gap: gap,
+                                                  feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: true)
+        let wide = PromptCardLayoutRule.buttonXs(cardWidth: 620, textX: textX, pad: pad, gap: gap,
+                                                 feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: true)
+        // Assert
+        expect.equal(rowWidth, 222 + 20 + 96 + 8 + 84, "the width of the row of two-row buttons")
+        expect.equal("\(tight.feedback) \(tight.no) \(tight.ok)", "58.0 300.0 404.0", "x of the feedback buttons, 中断 and 次へ on the narrowest card")
+        expect.equal(tight.no - (tight.feedback + feedback), 20, "space between the feedback buttons and 中断 on the narrowest card")
+        expect.equal("\(wide.feedback) \(wide.no) \(wide.ok)", "58.0 418.0 522.0", "x of the feedback buttons, 中断 and 次へ on a card 620 pt wide")
+    }
+
+    // Value: protects=issue 74: a card of one row keeps the order it had: the feedback buttons right before the answers,
+    //   12 pt from them, all at the right; a card without feedback buttons has its answers alone;
+    //   fails_when=the rule moves the feedback buttons of a one-row card to the left, or counts a gap for buttons it does
+    //   not have;
+    //   seam=widths as numbers;
+    //   no_claim=when a card takes one row (HUD.layoutAsk compares the row with the widest card, 620 pt)
+    report.test("U289", "on one row the feedback buttons stay right before the answers, and a card without them has its answers alone") { expect in
+        // Arrange
+        let feedback = 112.0, no = 96.0, ok = 84.0, gap = 8.0
+        // Act
+        let rowWidth = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: false)
+        let oneRow = PromptCardLayoutRule.buttonXs(cardWidth: 500, textX: 58, pad: 14, gap: gap,
+                                                   feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: false)
+        let answersOnly = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: 0, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
+        // Assert
+        expect.equal(rowWidth, 112 + 12 + 96 + 8 + 84, "the width of a one-row card's buttons")
+        expect.equal("\(oneRow.feedback) \(oneRow.no) \(oneRow.ok)", "174.0 298.0 402.0", "x of the feedback buttons, the second and the first answer on one row")
+        expect.equal(answersOnly, 96 + 8 + 84, "the width of a row without feedback buttons")
     }
 }

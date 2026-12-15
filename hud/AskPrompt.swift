@@ -493,7 +493,8 @@ extension HUD {
     }
 
     /// Lay the card out for the current question: one row when everything fits in
-    /// {@link HUD.askMaxWidth}, else the question (wrapped) above a row of buttons.
+    /// {@link HUD.askMaxWidth}, else the question (wrapped) above a row of buttons, where the feedback
+    /// buttons stand under the text's left edge and the answers at the right ({@link PromptCardLayoutRule}).
     ///
     /// @returns The size the card needs.
     func layoutAsk() -> NSSize {
@@ -509,19 +510,23 @@ extension HUD {
         let noWidth = max(askNo.intrinsicContentSize.width, 96)
         let okWidth = max(askOK.intrinsicContentSize.width, 84)
         let extras = askExtras.arrangedSubviews.isEmpty ? NSSize.zero : askExtras.fittingSize
-        let buttonsWidth = (extras.width > 0 ? extras.width + gap + 4 : 0) + noWidth + gap + okWidth
+        let rowWidth = { (twoRows: Bool) in
+            CGFloat(PromptCardLayoutRule.buttonRowWidth(feedbackWidth: Double(extras.width), noWidth: Double(noWidth),
+                                                        okWidth: Double(okWidth), gap: Double(gap), twoRows: twoRows))
+        }
 
         let size: NSSize
         let textFrame: NSRect
         let buttonsY: CGFloat
-        let oneRow = textX + lineWidth + 12 + buttonsWidth + pad
-        if oneRow <= Self.askMaxWidth {
+        let oneRow = textX + lineWidth + 12 + rowWidth(false) + pad
+        let fitsOneRow = oneRow <= Self.askMaxWidth
+        if fitsOneRow {
             size = NSSize(width: max(oneRow, 340), height: 58)
             textFrame = NSRect(x: textX, y: (58 - lineHeight) / 2, width: lineWidth, height: lineHeight)
             buttonsY = (58 - buttonHeight) / 2
         } else {
             // As wide as the text or the button row needs, up to the limit; the text wraps in what is left
-            let width = max(min(Self.askMaxWidth, textX + lineWidth + pad), textX + buttonsWidth + pad, 420)
+            let width = max(min(Self.askMaxWidth, textX + lineWidth + pad), textX + rowWidth(true) + pad, 420)
             let textWidth = width - textX - pad
             let wrapped = text.boundingRect(with: NSSize(width: textWidth, height: 400),
                                             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
@@ -535,14 +540,14 @@ extension HUD {
         askGripMark.sizeToFit()
         askGripMark.frame.origin = NSPoint(x: 10, y: textFrame.maxY - lineHeight + (lineHeight - askGripMark.frame.height) / 2)
         askIcon.frame = NSRect(x: iconX, y: textFrame.maxY - lineHeight, width: 20, height: lineHeight)
-        // Buttons from the right: the main answer, the other answer, then the feedback buttons
-        var x = size.width - pad - okWidth
-        askOK.frame = NSRect(x: x, y: buttonsY, width: okWidth, height: buttonHeight)
-        x -= gap + noWidth
-        askNo.frame = NSRect(x: x, y: buttonsY, width: noWidth, height: buttonHeight)
+        // The answers from the right; the feedback buttons before them on one row, under the text on two
+        let xs = PromptCardLayoutRule.buttonXs(cardWidth: Double(size.width), textX: Double(textX), pad: Double(pad), gap: Double(gap),
+                                               feedbackWidth: Double(extras.width), noWidth: Double(noWidth), okWidth: Double(okWidth),
+                                               twoRows: !fitsOneRow)
+        askOK.frame = NSRect(x: CGFloat(xs.ok), y: buttonsY, width: okWidth, height: buttonHeight)
+        askNo.frame = NSRect(x: CGFloat(xs.no), y: buttonsY, width: noWidth, height: buttonHeight)
         if extras.width > 0 {
-            x -= gap + 4 + extras.width
-            askExtras.frame = NSRect(x: x, y: buttonsY + (buttonHeight - extras.height) / 2, width: extras.width, height: extras.height)
+            askExtras.frame = NSRect(x: CGFloat(xs.feedback), y: buttonsY + (buttonHeight - extras.height) / 2, width: extras.width, height: extras.height)
         } else {
             askExtras.frame = .zero
         }

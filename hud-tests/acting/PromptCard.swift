@@ -2,7 +2,8 @@
 // could not be written to the inbox (W92); a press on a card whose `ask.json` is missing or empty (W93); an answer whose `dw` ended before taking it, one `dw` took, and a
 // waiter of another card (W94); presses while Stop is set, the card going at Stop, and the mark of a card's
 // record (W95). The reading card's Playground button (issue 74): its press (W96) and the reminder that the
-// answer or the Prompt after it carries (W97). Read from the HUD's own files. It runs after the late answers
+// answer or the Prompt after it carries (W97), and the card of two rows it makes (W98). Read from the HUD's own
+// files and views. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
 import AppKit
 
@@ -71,6 +72,30 @@ extension ActingCheck {
         return AskNotificationRule.playgroundMark(contents: contents, cardID: cardID).map { AskNotificationRule.clock($0) } ?? "(none)"
     }
 
+    /// Draw the Prompt card from its layers into a PNG in the scratch folder, for a person to look at.
+    ///
+    /// Why it exists: `screencapture` needs Screen Recording, which a CI runner may not give; the layers the
+    /// window server would show are drawn here without it.
+    ///
+    /// @param name - File name of the picture in the scratch folder, without extension.
+    private func drawCard(as name: String) {
+        guard let view = hud.askPanel.contentView, let layer = view.layer else { return }
+        let scale = hud.askPanel.backingScaleFactor
+        let width = Int(view.bounds.width * scale), height = Int(view.bounds.height * scale)
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        // A dark backdrop, as the card stands over the user's apps
+        context.setFillColor(CGColor(gray: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.scaleBy(x: scale, y: scale)
+        layer.render(in: context)
+        guard let image = context.makeImage() else { return }
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: "\(scratch)/\(name).png"))
+    }
+
     /// Open a card from `ask.json` and wait until both of its answers can be pressed.
     ///
     /// @param json - The card's `ask.json`, as `cmd_ask` in scripts/dw writes it.
@@ -83,7 +108,7 @@ extension ActingCheck {
         }
     }
 
-    /// W92 to W97: presses on Prompt cards, the files they share with `dw`, and the Playground button.
+    /// W92 to W98: presses on Prompt cards, the files they share with `dw`, and the Playground button.
     func phasePromptCard() {
         defer {
             // Leave no card, waiter, answer or pending press for the layouts
@@ -437,6 +462,43 @@ extension ActingCheck {
             expect.equal(promptTexts, ["この関数は何を返しますか\n" + reminder(secondSince), "ありがとう、続けて", "[HUD] 🙋 解説 9 を読んでください → 「次へ」を押しました"],
                          "inbox lines of the two Prompts and the 次へ after Playground")
             expect.equal(markAfterPrompt, false, "ask-playground after the first Prompt")
+        }
+
+        // Value: protects=issue 74: a reading card with its two answers and two feedback buttons takes two rows for a
+        //   question of everyday length; there the feedback buttons stand at the left edge of the text and the answers at
+        //   the right edge, at least 20 pt apart, all four on one line under the question; a short question without
+        //   feedback buttons keeps one row of 58 pt; the card of two rows is captured (two-row-card.png by screencapture
+        //   when the window server allows it, two-row-card-layers.png drawn from its layers) for a person to look at;
+        //   fails_when=layoutAsk keeps the feedback buttons beside the answers on two rows, or makes the card narrower than
+        //   its row of buttons needs;
+        //   seam=ask.json written as cmd_ask writes it; the frames of the card's own views read back;
+        //   no_claim=how the card looks: the captures are for a person, and nothing compares them here
+        report.test("W98", "a reading card on two rows has its feedback buttons under the text's left edge and its answers at the right, 20 pt apart or more") { expect in
+            // Arrange
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            // Act: a reading card
+            let readingOpened = openCard(readingCard("w98-1", 3), id: "w98-1")
+            let size = hud.askSize
+            let label = hud.askLabel.frame, extras = hud.askExtras.frame, no = hud.askNo.frame, ok = hud.askOK.frame
+            _ = capture(hud.askPanel, as: "two-row-card")
+            drawCard(as: "two-row-card-layers")
+            // Act: a short question without feedback buttons
+            let short = "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w98-2\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"消しますか\"}"
+            let shortOpened = openCard(short, id: "w98-2")
+            let shortHeight = hud.askSize.height
+            try? FileManager.default.removeItem(atPath: askPath)
+            reach { !self.hud.askPanel.isVisible }
+            // Assert
+            expect.equal([readingOpened, shortOpened], [true, true], "both cards came up with both answers enabled")
+            expect.isTrue(size.height > 58 && extras.maxY <= label.minY, found: "a card \(size.width) × \(size.height), buttons up to \(extras.maxY), text from \(label.minY)",
+                          expected: "two rows: the buttons under the question")
+            expect.equal(extras.minX, label.minX, "x of the feedback buttons and of the question's text")
+            expect.isTrue(no.minX - extras.maxX >= 20, found: "\(no.minX - extras.maxX) pt between the feedback buttons and 中断", expected: "20 pt or more")
+            expect.near(Double(ok.maxX), Double(size.width - 14), within: 0.01, "the right edge of 次へ")
+            expect.near(Double(extras.midY), Double(ok.midY), within: 0.01, "the middle of the feedback buttons, against 次へ's")
+            expect.near(Double(no.midY), Double(ok.midY), within: 0.01, "the middle of 中断, against 次へ's")
+            expect.equal(shortHeight, 58, "the height of a short card without feedback buttons")
         }
     }
 }
