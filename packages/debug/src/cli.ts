@@ -542,12 +542,14 @@ async function attach(context: Context, args: string[]): Promise<number> {
     }
     // Set before the session starts: a breakpoint the IDE knows at the start is bound for certain, one
     // added to code that is loaded already was seen not to pause (PhpStorm 2026.3.1, a page's first lines)
-    const placed = await placeBreakpoints(backend, [], points)
-    // Recorded before the start: the breakpoints of an attach killed while it waits are taken back by dw debug end
-    context.state.updateSession(name, (stored) => ({
-      ...(stored ?? claimed),
-      breakpoints: placed.set.map(asOwnBreakpoint),
-    }))
+    // Each request's breakpoints are recorded as soon as the IDE answered it: those of an attach killed while
+    // it sets them, or while it waits for the start, are taken back by dw debug end
+    const placed = await placeBreakpoints(backend, [], points, (batch) => {
+      context.state.updateSession(name, (stored) => ({
+        ...(stored ?? claimed),
+        breakpoints: [...(stored ?? claimed).breakpoints, ...batch.map(asOwnBreakpoint)],
+      }))
+    })
     // The tool call waits for a person when the IDE asks: said before the wait, so the agent can say it on
     context.warn(
       'debug attach: the IDE may ask in a dialog ("Confirm Command Execution") to allow this run configuration: press Allow there (brave mode in Settings | Tools | MCP Server stops the question)',
@@ -591,29 +593,50 @@ async function attach(context: Context, args: string[]): Promise<number> {
     }
     // Written back also when the record is gone by now (a dw debug end after this process was taken
     // for dead): the session runs, and only its record ends it
-    context.state.updateSession(name, (stored) => {
-      const attached: StoredSession = {
-        ...(stored ?? claimed),
-        sessionId: started.sessionId,
-        config: started.config,
-        wroteConfig: started.wroteConfig,
-        wroteConfigDigest: started.wroteConfigDigest,
-        ideBrowserProfile: started.ideBrowserProfile,
+    try {
+      context.state.updateSession(name, (stored) => {
+        const attached: StoredSession = {
+          ...(stored ?? claimed),
+          sessionId: started.sessionId,
+          config: started.config,
+          wroteConfig: started.wroteConfig,
+          wroteConfigDigest: started.wroteConfigDigest,
+          ideBrowserProfile: started.ideBrowserProfile,
+        }
+        // The session is in the record: no attach owns it any more
+        delete attached.attachPid
+        delete attached.attachStartedAt
+        return attached
+      })
+    } catch (error) {
+      // The session runs and its record could not be written (the state lock is held, the disk is full):
+      // no later command could end it, so this one does, and takes back what it set
+      const isStopped = await backend.stop(started.sessionId).then(
+        () => true,
+        () => false,
+      )
+      await takeBack(context, backend, placed.set, project)
+      if (!isStopped) {
+        context.warn(
+          `debug attach: "${started.config}" still runs in the IDE and dw has no record of it: stop it there`,
+        )
       }
-      // The session is in the record: no attach owns it any more
-      delete attached.attachPid
-      delete attached.attachStartedAt
-      return attached
-    })
+      throw error
+    }
     context.print(`debug attach: ${name} ${started.state} (${ide}, ${started.config})`)
     printPlaced(context, points, placed.users)
     return EXIT_DONE
   } catch (error) {
     // No session came of it, and what this attach set in the IDE went again above: its record goes,
     // while it still is this attach's claim (a record another attach took under the name since stays)
-    context.state.updateSession(name, (stored) =>
-      stored === undefined || stored.attachPid === process.pid ? null : stored,
-    )
+    try {
+      context.state.updateSession(name, (stored) =>
+        stored === undefined || stored.attachPid === process.pid ? null : stored,
+      )
+    } catch {
+      // The record could not be written now either: the claim stays, and dw debug end cleans up after it
+      context.warn(`debug attach: the record of ${name} could not be removed: run dw debug end ${name}`)
+    }
     throw error
   }
 }
@@ -782,20 +805,47 @@ async function breakpoints(context: Context, args: string[]): Promise<number> {
   // Every point is checked before the IDE hears of any: one bad point sets none
   const points = positionals.slice(1).map((typed) => pointOf(session.project, typed))
   const backend = await connectedBackend(session, context.env)
-  const placed = await placeBreakpoints(backend, session.breakpoints, points)
-  context.state.updateSession(name, (stored) =>
-    stored === undefined
-      ? null
-      : {
-          ...stored,
-          breakpoints: [
+  // Each request's breakpoints are recorded as soon as the IDE answered it: a break killed midway leaves none
+  // in the IDE without a record, and a record that cannot be written fails the request (its breakpoints go again)
+  const recordedSoFar: Breakpoint[] = []
+  const placing = placeBreakpoints(backend, session.breakpoints, points, (batch) => {
+    context.state.updateSession(name, (stored) =>
+      stored === undefined
+        ? null
+        : { ...stored, breakpoints: [...stored.breakpoints, ...batch.map(asOwnBreakpoint)] },
+    )
+    recordedSoFar.push(...batch)
+  })
+  const placed = await placing.catch((error: unknown) => {
+    // What the failed call set went again from the IDE (or is named in the failure): it leaves the record too
+    if (recordedSoFar.length > 0) {
+      context.state.updateSession(name, (stored) =>
+        stored === undefined
+          ? null
+          : {
+              ...stored,
+              breakpoints: stored.breakpoints.filter(
+                (ownOne) => !recordedSoFar.some((gone) => gone.id === ownOne.id),
+              ),
+            },
+      )
+    }
+    throw error
+  })
+  if (placed.stale.length > 0) {
+    context.state.updateSession(name, (stored) =>
+      stored === undefined
+        ? null
+        : {
+            ...stored,
             // By its id: another recorded breakpoint that once stood at the same place, and moved with its
             // code since, is still in the IDE and stays dw's
-            ...stored.breakpoints.filter((ownOne) => !placed.stale.some((gone) => gone.id === ownOne.id)),
-            ...placed.set.map(asOwnBreakpoint),
-          ],
-        },
-  )
+            breakpoints: stored.breakpoints.filter(
+              (ownOne) => !placed.stale.some((gone) => gone.id === ownOne.id),
+            ),
+          },
+    )
+  }
   printPlaced(context, points, placed.users)
   if (session.pageUrl !== null && placed.set.length > 0) {
     // Seen on PhpStorm 2026.3.1 (issue 52): a breakpoint added to a page session that runs did not always
@@ -816,6 +866,8 @@ async function breakpoints(context: Context, args: string[]): Promise<number> {
  * @param backend - The session's IDE.
  * @param own - The breakpoints dw set for the session so far.
  * @param points - The points asked for.
+ * @param onBatch - Hears of each request's breakpoints as soon as the IDE answered it: the caller
+ *   records them there, so that a command killed midway leaves no breakpoint without a record.
  * @returns `set`: the breakpoints this call set; `users`: the points left to the user's own breakpoints;
  *   `stale`: dw's records of breakpoints that are gone from the IDE, for the caller to drop.
  * @throws {@link DebugError} `DEBUG_BREAKPOINT` when the IDE set none at one of the points it was
@@ -826,6 +878,7 @@ async function placeBreakpoints(
   backend: DebuggerBackend,
   own: OwnBreakpoint[],
   points: Point[],
+  onBatch?: (set: Breakpoint[]) => void,
 ): Promise<{ set: Breakpoint[]; users: Point[]; stale: OwnBreakpoint[] }> {
   if (points.length === 0) return { set: [], users: [], stale: [] }
   const inIde = await backend.listBreakpoints()
@@ -842,7 +895,11 @@ async function placeBreakpoints(
   })
   const users = points.filter((point) => recordedAt(point) === undefined && isInIde(point))
   const toSend = points.filter((point) => !isInIde(point))
-  const set = await backend.setBreakpoints(toSend.map((point) => point.position)).catch((error: unknown) => {
+  const sent = backend.setBreakpoints(
+    toSend.map((point) => point.position),
+    onBatch,
+  )
+  const set = await sent.catch((error: unknown) => {
     if (!(error instanceof LeftBreakpointsError)) throw error
     // A failure midway that the IDE could not take back: named as this command names its points
     const left = toSend.filter((point) =>

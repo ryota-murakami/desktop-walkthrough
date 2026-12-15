@@ -1633,10 +1633,11 @@ var JetBrainsBackend = class {
 			}];
 		});
 	}
-	async setBreakpoints(points) {
+	async setBreakpoints(points, onBatch) {
 		const set = [];
 		try {
 			for (const batch of inBatches(points, 50)) {
+				const ofThisBatch = [];
 				const result = await this.call("xdebug_set_breakpoints", { breakpoints: batch.map((point) => ({
 					filePath: point.filePath,
 					line: point.line
@@ -1645,11 +1646,18 @@ var JetBrainsBackend = class {
 					const point = batch[readNumber(entry, "index") ?? position];
 					const added = entry["added"];
 					const id = readString(entry, "breakpointId") ?? (isRecord(added) ? readString(added, "id") : void 0);
-					if (point !== void 0 && id !== void 0 && entry["success"] !== false) set.push({
-						id,
-						position: point
-					});
+					if (point !== void 0 && id !== void 0 && entry["success"] !== false) {
+						set.push({
+							id,
+							position: point
+						});
+						ofThisBatch.push({
+							id,
+							position: point
+						});
+					}
 				}
+				onBatch?.(ofThisBatch);
 			}
 		} catch (error) {
 			throw !await this.removeBreakpoints(set).then(() => true, () => false) && error instanceof DebugError ? new LeftBreakpointsError(error, set, "the IDE") : error;
@@ -3434,11 +3442,12 @@ async function attach(context, args) {
 				ide
 			}, { host: ideBrowserHost(context.env) }) === "closed") context.warn("debug attach: a Chrome of an earlier debug session was still open on this configuration: closed");
 		}
-		const placed = await placeBreakpoints(backend, [], points);
-		context.state.updateSession(name, (stored) => ({
-			...stored ?? claimed,
-			breakpoints: placed.set.map(asOwnBreakpoint)
-		}));
+		const placed = await placeBreakpoints(backend, [], points, (batch) => {
+			context.state.updateSession(name, (stored) => ({
+				...stored ?? claimed,
+				breakpoints: [...(stored ?? claimed).breakpoints, ...batch.map(asOwnBreakpoint)]
+			}));
+		});
 		context.warn("debug attach: the IDE may ask in a dialog (\"Confirm Command Execution\") to allow this run configuration: press Allow there (brave mode in Settings | Tools | MCP Server stops the question)");
 		const started = await (page === null ? backend.start(config).then((answer) => ({
 			...answer,
@@ -3457,24 +3466,35 @@ async function attach(context, args) {
 			const output = (started.output ?? "").trim().split(/\r?\n/).slice(0, 20).join("\n");
 			throw new DebugError("DEBUG_CONFIG", `"${started.config}" failed to start${output === "" ? "" : `:\n${maskSecrets(output)}`}`);
 		}
-		context.state.updateSession(name, (stored) => {
-			const attached = {
-				...stored ?? claimed,
-				sessionId: started.sessionId,
-				config: started.config,
-				wroteConfig: started.wroteConfig,
-				wroteConfigDigest: started.wroteConfigDigest,
-				ideBrowserProfile: started.ideBrowserProfile
-			};
-			delete attached.attachPid;
-			delete attached.attachStartedAt;
-			return attached;
-		});
+		try {
+			context.state.updateSession(name, (stored) => {
+				const attached = {
+					...stored ?? claimed,
+					sessionId: started.sessionId,
+					config: started.config,
+					wroteConfig: started.wroteConfig,
+					wroteConfigDigest: started.wroteConfigDigest,
+					ideBrowserProfile: started.ideBrowserProfile
+				};
+				delete attached.attachPid;
+				delete attached.attachStartedAt;
+				return attached;
+			});
+		} catch (error) {
+			const isStopped = await backend.stop(started.sessionId).then(() => true, () => false);
+			await takeBack(context, backend, placed.set, project);
+			if (!isStopped) context.warn(`debug attach: "${started.config}" still runs in the IDE and dw has no record of it: stop it there`);
+			throw error;
+		}
 		context.print(`debug attach: ${name} ${started.state} (${ide}, ${started.config})`);
 		printPlaced(context, points, placed.users);
 		return EXIT_DONE;
 	} catch (error) {
-		context.state.updateSession(name, (stored) => stored === void 0 || stored.attachPid === process.pid ? null : stored);
+		try {
+			context.state.updateSession(name, (stored) => stored === void 0 || stored.attachPid === process.pid ? null : stored);
+		} catch {
+			context.warn(`debug attach: the record of ${name} could not be removed: run dw debug end ${name}`);
+		}
 		throw error;
 	}
 }
@@ -3570,10 +3590,24 @@ async function breakpoints(context, args) {
 	}
 	if (positionals.length < 2) throw new UsageError("usage: dw debug break <name> <file>:<line> [<file>:<line>...] | dw debug break <name> --clear");
 	const points = positionals.slice(1).map((typed) => pointOf(session.project, typed));
-	const placed = await placeBreakpoints(await connectedBackend(session, context.env), session.breakpoints, points);
-	context.state.updateSession(name, (stored) => stored === void 0 ? null : {
+	const backend = await connectedBackend(session, context.env);
+	const recordedSoFar = [];
+	const placed = await placeBreakpoints(backend, session.breakpoints, points, (batch) => {
+		context.state.updateSession(name, (stored) => stored === void 0 ? null : {
+			...stored,
+			breakpoints: [...stored.breakpoints, ...batch.map(asOwnBreakpoint)]
+		});
+		recordedSoFar.push(...batch);
+	}).catch((error) => {
+		if (recordedSoFar.length > 0) context.state.updateSession(name, (stored) => stored === void 0 ? null : {
+			...stored,
+			breakpoints: stored.breakpoints.filter((ownOne) => !recordedSoFar.some((gone) => gone.id === ownOne.id))
+		});
+		throw error;
+	});
+	if (placed.stale.length > 0) context.state.updateSession(name, (stored) => stored === void 0 ? null : {
 		...stored,
-		breakpoints: [...stored.breakpoints.filter((ownOne) => !placed.stale.some((gone) => gone.id === ownOne.id)), ...placed.set.map(asOwnBreakpoint)]
+		breakpoints: stored.breakpoints.filter((ownOne) => !placed.stale.some((gone) => gone.id === ownOne.id))
 	});
 	printPlaced(context, points, placed.users);
 	if (session.pageUrl !== null && placed.set.length > 0) context.warn(`debug break: ${name} debugs a page, and a breakpoint added while it runs may not pause in code the page has loaded already: dw debug end ${name}, then dw debug attach ${name} … --break <file>:<line>, is the sure way`);
@@ -3588,13 +3622,15 @@ async function breakpoints(context, args) {
 * @param backend - The session's IDE.
 * @param own - The breakpoints dw set for the session so far.
 * @param points - The points asked for.
+* @param onBatch - Hears of each request's breakpoints as soon as the IDE answered it: the caller
+*   records them there, so that a command killed midway leaves no breakpoint without a record.
 * @returns `set`: the breakpoints this call set; `users`: the points left to the user's own breakpoints;
 *   `stale`: dw's records of breakpoints that are gone from the IDE, for the caller to drop.
 * @throws {@link DebugError} `DEBUG_BREAKPOINT` when the IDE set none at one of the points it was
 *   sent: what this call did set is removed again. A request that failed midway passes on its failure,
 *   naming the points whose breakpoints the backend could not take back.
 */
-async function placeBreakpoints(backend, own, points) {
+async function placeBreakpoints(backend, own, points, onBatch) {
 	if (points.length === 0) return {
 		set: [],
 		users: [],
@@ -3613,7 +3649,7 @@ async function placeBreakpoints(backend, own, points) {
 	});
 	const users = points.filter((point) => recordedAt(point) === void 0 && isInIde(point));
 	const toSend = points.filter((point) => !isInIde(point));
-	const set = await backend.setBreakpoints(toSend.map((point) => point.position)).catch((error) => {
+	const set = await backend.setBreakpoints(toSend.map((point) => point.position), onBatch).catch((error) => {
 		if (!(error instanceof LeftBreakpointsError)) throw error;
 		const left = toSend.filter((point) => error.left.some((breakpoint) => isSamePlace(breakpoint.position, point.position)));
 		throw new DebugError(error.code, `${error.failure.message}: the breakpoints this call set before it could not be taken back and may remain in the IDE, remove them there: ${left.map((point) => point.shown).join(", ")}`);

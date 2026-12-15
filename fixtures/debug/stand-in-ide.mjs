@@ -40,6 +40,7 @@
  *                        only a breakpoint of that owner; an item with an owner alone removes all of them
  *   refuseBreakpointsAt  lines the IDE sets no breakpoint on
  *   failsSetBreakpointsAt  a line: an xdebug_set_breakpoints call that holds it is a tool error and sets nothing
+ *   hangsSetBreakpointsAt  a line: an xdebug_set_breakpoints call that holds it is taken and never answered
  *   refusesRemovals      true: xdebug_remove_breakpoints removes nothing and answers success false per item
  *   frames               the paused session's stack (presentation, index, file, line, isCurrent)
  *   frameValues          the text xdebug_get_frame_values answers
@@ -392,6 +393,15 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
       if (request.socket.destroyed) return
     }
     const calledTool = message.method === 'tools/call' ? message.params?.name : undefined
+    // A request to set a breakpoint at that line is taken and never answered
+    if (
+      calledTool === 'xdebug_set_breakpoints' &&
+      scene.hangsSetBreakpointsAt !== undefined &&
+      (message.params?.arguments?.breakpoints ?? []).some(
+        (asked) => asked.line === scene.hangsSetBreakpointsAt,
+      )
+    )
+      return
     if (calledTool !== undefined) {
       const callsSoFar = toolCalls.get(calledTool) ?? 0
       toolCalls.set(calledTool, callsSoFar + 1)

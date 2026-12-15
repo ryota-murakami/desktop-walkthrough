@@ -113,9 +113,11 @@ export interface DebuggerBackend {
   /**
    * One breakpoint per point, in the order given. A point the IDE gave no id for is left out. All or
    * none: on a failure midway what was set is removed again, and what cannot be is named
-   * ({@link LeftBreakpointsError}).
+   * ({@link LeftBreakpointsError}). `onBatch` hears of the breakpoints of each request as soon as the
+   * IDE answered it: a caller records them there, so that a kill midway leaves none without a record.
+   * When `onBatch` throws, the call fails like a request that failed.
    */
-  setBreakpoints(points: SourcePosition[]): Promise<Breakpoint[]>
+  setBreakpoints(points: SourcePosition[], onBatch?: (set: Breakpoint[]) => void): Promise<Breakpoint[]>
   /**
    * Remove these breakpoints, each by the id the IDE gave it: one that moved along with its code keeps
    * its id and goes too, one that is gone is passed over. When the IDE no longer says a breakpoint is

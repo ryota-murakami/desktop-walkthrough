@@ -294,10 +294,14 @@ export class JetBrainsBackend implements DebuggerBackend {
     })
   }
 
-  async setBreakpoints(points: SourcePosition[]): Promise<Breakpoint[]> {
+  async setBreakpoints(
+    points: SourcePosition[],
+    onBatch?: (set: Breakpoint[]) => void,
+  ): Promise<Breakpoint[]> {
     const set: Breakpoint[] = []
     try {
       for (const batch of inBatches(points, BREAKPOINTS_PER_CALL)) {
+        const ofThisBatch: Breakpoint[] = []
         const result = await this.call(
           'xdebug_set_breakpoints',
           { breakpoints: batch.map((point) => ({ filePath: point.filePath, line: point.line })) },
@@ -311,8 +315,10 @@ export class JetBrainsBackend implements DebuggerBackend {
           // A point the IDE refused (success false) or gave no id for is left out: the caller sees it is missing
           if (point !== undefined && id !== undefined && entry['success'] !== false) {
             set.push({ id, position: point })
+            ofThisBatch.push({ id, position: point })
           }
         }
+        onBatch?.(ofThisBatch)
       }
     } catch (error) {
       // A later batch failed: the caller never learns what the earlier ones set, so they go again. When

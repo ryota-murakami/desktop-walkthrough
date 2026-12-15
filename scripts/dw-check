@@ -10483,6 +10483,84 @@ fi
 rm -f "$debug_home/debug/sessions.json"
 rm -rf "$debug_web/.idea"
 
+# Value: protects=#59 row 3: an attach killed while it sets its breakpoints leaves none without a record: the
+#   breakpoints of each request are recorded as soon as the IDE answered it, and dw debug end takes them back;
+#   fails_when=the record gets the breakpoints only once all are set: the fifty of the first request stay in the IDE
+#   after dw debug end, and nothing of dw's names them;
+#   seam=the stand-in IDE takes the request that holds line 51 and never answers; the attach is the Node side run
+#   directly and killed with SIGKILL; no_claim=a kill while one request is under way (its answer is not read: up to
+#   fifty breakpoints of that one request)
+# Arrange: a file of 60 lines, 51 points in it, and an IDE that never answers the second request
+debug_fresh
+debug_scene ide '{"runConfigurations":["X"],"hangsSetBreakpointsAt":51}'
+printf '// line %s\n' $(seq 1 60) > "$debug_web/long.ts"
+many_breaks=$(printf -- '--break long.ts:%s ' $(seq 1 51))
+# shellcheck disable=SC2086
+DW_DEBUG_STATE_DIR="$debug_home/debug" DW_DEBUG_MCP_URL="$debug_ide_url" node packages/debug/dist/debug.mjs \
+  attach fe --ide phpstorm --project "$debug_web" --config X $many_breaks > /dev/null 2>&1 &
+killed_midway=$!
+waited=0
+until [ "$(jq '[.fe.breakpoints[]?] | length' "$debug_home/debug/sessions.json" 2>/dev/null)" = 50 ] || [ "$waited" -ge 200 ]; do sleep 0.05; waited=$((waited + 1)); done
+recorded_midway=$(jq '[.fe.breakpoints[]?] | length' "$debug_home/debug/sessions.json" 2>/dev/null)
+in_ide_midway=$(jq '[.breakpoints[]? | select(.owner == "agent")] | length' "$debug_dir/ide/scene.json")
+# Act
+kill -9 "$killed_midway" 2>/dev/null
+{ wait "$killed_midway"; } 2>/dev/null
+debug_scene_change ide 'del(.hangsSetBreakpointsAt)'
+debug_dw end fe
+# Assert
+left_in_ide=$(jq '[.breakpoints[]? | select(.owner == "agent")] | length' "$debug_dir/ide/scene.json")
+if [ "$recorded_midway:$in_ide_midway" = '50:50' ] && [ "$code" = 0 ] && [ "$left_in_ide" = 0 ] && [ ! -e "$debug_home/debug/sessions.json" ]; then
+  pass "dw debug end takes back the breakpoints of an attach that was killed while it set them"
+else
+  fail "an attach killed while it set breakpoints: recorded $recorded_midway, in the IDE $in_ide_midway | after dw debug end (exit $code): $left_in_ide left in the IDE: $out"
+fi
+rm -f "$debug_web/long.ts" "$debug_home/debug/sessions.json"
+
+# Value: protects=#59 row 2: a record that cannot be written after the IDE changed something does not leave that
+#   change behind: (1) a dw debug break whose record cannot be written takes its breakpoints back, and says the lock;
+#   (2) a dw debug attach whose session started and whose record cannot be written stops that session, and what is
+#   left of its record is cleaned up by dw debug end;
+#   fails_when=breakpoints stay in the IDE that no record names, or a session runs in the IDE that no dw debug
+#   command can end (its record was dropped, or never got its session);
+#   seam=the state lock is held by this shell (an entry with its pid) from the moment the IDE got the request, which
+#   the stand-in IDE holds 1.5 s; no_claim=a full disk (the same failure of the same write)
+# Arrange
+debug_hold_state_lock_once() {
+  local tool="$1" waited=0
+  until [ -n "$(debug_calls "$tool")" ] || [ "$waited" -ge 200 ]; do sleep 0.05; waited=$((waited + 1)); done
+  mkdir -p "$debug_home/debug/state.lock" && : > "$debug_home/debug/state.lock/$$.0.0a"
+}
+debug_attached
+debug_scene_change ide '.holdTools = {"xdebug_set_breakpoints": 1500}'
+# Act (1)
+( debug_dw break s a.ts:3; printf '%s\n%s\n' "$code" "$out" > "$debug_dir/break-unrecorded" ) &
+unrecorded_break=$!
+debug_hold_state_lock_once xdebug_set_breakpoints
+wait "$unrecorded_break"
+rm -rf "$debug_home/debug/state.lock"
+break_unrecorded="$(head -n 1 "$debug_dir/break-unrecorded"):$(tail -n +2 "$debug_dir/break-unrecorded" | grep -c "state.lock is held by pid $$ and was not let go within 5 s"):$(jq '[.breakpoints[]? | select(.owner == "agent")] | length' "$debug_dir/ide/scene.json"):$(jq '[.s.breakpoints[]?] | length' "$debug_home/debug/sessions.json" 2>&1)"
+debug_dw end s
+# Arrange (2)
+debug_fresh
+debug_scene ide '{"runConfigurations":["X"],"holdTools":{"xdebug_start_debugger_session":1500}}'
+# Act (2)
+( debug_dw attach fe --ide phpstorm --project "$debug_web" --config X --break a.ts:3
+  printf '%s\n%s\n' "$code" "$out" > "$debug_dir/attach-unrecorded" ) &
+unrecorded_attach=$!
+debug_hold_state_lock_once xdebug_start_debugger_session
+wait "$unrecorded_attach"
+rm -rf "$debug_home/debug/state.lock"
+attach_unrecorded="$(head -n 1 "$debug_dir/attach-unrecorded"):$(tail -n +2 "$debug_dir/attach-unrecorded" | grep -c "state.lock is held by pid $$ and was not let go within 5 s"):$(jq -c '[.sessions[]? | select(.state == "running" or .state == "paused")] | length' "$debug_dir/ide/scene.json"):$(jq '[.breakpoints[]? | select(.owner == "agent")] | length' "$debug_dir/ide/scene.json")"
+debug_dw end fe
+# Assert
+if [ "$break_unrecorded" = '1:1:0:0' ] && [ "$attach_unrecorded" = '1:1:0:0' ] && [ ! -e "$debug_home/debug/sessions.json" ]; then
+  pass "a dw debug break or attach whose record cannot be written takes back what it changed in the IDE"
+else
+  fail "a record that cannot be written: break $break_unrecorded | attach $attach_unrecorded | dw debug end after it (exit $code): $out | $(cat "$debug_dir/attach-unrecorded" 2>/dev/null)"
+fi
+rm -f "$debug_home/debug/sessions.json"
+
 # Value: protects=when dw debug end stopped the session and removed its breakpoints but could not delete the run
 #   configuration file, the record stays with what is left (no debugger session, no breakpoints, the file) and the
 #   command fails; a second end deletes the file alone (no STOP, no breakpoint removal) and drops the record; with
