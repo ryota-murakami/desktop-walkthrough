@@ -3578,6 +3578,12 @@ code_rect_of() {
     // empty | map(round | tostring) | join(",")' <<< "$1"
 }
 
+# How many lines the focused text area's selection holds in STATE (its line ends; 0 without a selection), or nothing
+# when the IDE does not answer
+code_selected_lines() {
+  jq -r 'if .answered == true then ([.areas[]? | select(.focused == true)][0].text // "" | [scan("\n")] | length) else empty end' <<< "$1" 2>/dev/null
+}
+
 # Whether the focused element in STATE is the text area whose selection is the lines (the keyboard is still there)
 code_focus_in_editor() {
   jq -e --rawfile want "$2" '[.areas[]? | select(.focused == true and (((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; ""))))] | length > 0' <<< "$1" >/dev/null
@@ -3621,7 +3627,7 @@ code_focus_out() {
 # twice. Sets CODE_RECT ("X,Y,W,H", the IDE's floating toolbar included) and CODE_CHECKED (1 when the IDE read
 # the selection back). Dies with what did not hold; the modifier keys are let go on every way out
 code_mark() {
-  local hud title i n answer state want rect first second gave
+  local hud title i n answer state want rect first second gave tries
   # No key for a second after the gate: keys sent right after the user typed once went into a source file
   sleep 1
   yield_to_user
@@ -3640,17 +3646,36 @@ code_mark() {
   done
   code_title_shows "$title" "$CODE_FILE" || { rm -f "$want"; die "the IDE opened another file: its window's title is \"$title\", not $CODE_FILE: nothing was selected"; }
   sleep 0.4
+  # The editor has the keyboard once the file is open in it: an IDE that has just opened its first editor
+  # answers slowly, and a key sent meanwhile timed out (CI, 2026-12-15). An IDE that answers nothing is not waited for
+  for ((i = 0; i < 20; i++)); do
+    state=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+    case "$(jq -r '.focusedRole // "none"' <<< "$state" 2>/dev/null)" in AXTextArea|none) break ;; esac
+    yield_to_user
+    sleep 0.4
+  done
   # From the first key on, every way out lets go of the modifier keys
   trap code_release EXIT
   n=$((CODE_TO - CODE_FROM + 1))
   for ((i = 1; i <= n; i++)); do
-    yield_to_user
-    require_focus --in "$CODE_WID"
-    keycast shift+down
-    answer=$(ad press shift+down --window-id "$CODE_WID" 2>/dev/null)
-    # A key counts only when agent-desktop says it was sent
-    [ "$(jq -r '.ok // false' <<< "$answer" 2>/dev/null)" = true ] \
-      || { rm -f "$want"; die "the IDE did not take key $i of $n (shift+down: $(jq -r '.error.code // .error // "no answer"' <<< "$answer" 2>/dev/null)): the lines are not all selected; run the command again"; }
+    tries=0
+    while :; do
+      yield_to_user
+      require_focus --in "$CODE_WID"
+      keycast shift+down
+      answer=$(ad press shift+down --window-id "$CODE_WID" 2>/dev/null)
+      # A key counts only when agent-desktop says it was sent
+      [ "$(jq -r '.ok // false' <<< "$answer" 2>/dev/null)" = true ] && break
+      # One that was not sent is sent again, twice at most, and only when the IDE shows that the selection still
+      # holds the lines before it: a key that may have gone out is never sent twice
+      tries=$((tries + 1))
+      if [ "$tries" -le 2 ] && [ "$(code_selected_lines "$("$hud" --editor-state "$CODE_PID" 2>/dev/null)")" = "$((i - 1))" ]; then
+        sleep 0.5
+        continue
+      fi
+      rm -f "$want"
+      die "the IDE did not take key $i of $n (shift+down: $(jq -r '.error.code // .error // "no answer"' <<< "$answer" 2>/dev/null)): the lines are not all selected; run the command again"
+    done
   done
   code_release
   # The editor scrolls with an animation when the selection runs past its view

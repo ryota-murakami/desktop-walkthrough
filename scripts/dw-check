@@ -5095,9 +5095,11 @@ case "$1" in
   --editor-state)
     [ "$scenario" = silent ] && { echo '{"trusted":true,"answered":false,"areas":[]}'; exit 0; }
     focus=$(cat "$d/focus"); caret=$(cat "$d/caret"); keys=$(cat "$d/keys")
-    reads=$(( $(cat "$d/reads" 2>/dev/null || echo 0) + 1 )); echo "$reads" > "$d/reads"
     x=100
-    [ "$scenario" = moves ] && [ "$focus" = tool ] && [ $((reads % 2)) = 0 ] && x=104
+    # moves: the second reading after the keyboard left the editor is 4 pt further right (a tool window opened)
+    if [ "$scenario" = moves ] && [ "$focus" = tool ]; then
+      if [ -e "$d/read-once" ]; then x=104; else : > "$d/read-once"; fi
+    fi
     text=""
     [ "$keys" -gt 0 ] && text="$(sed -n "${caret},$((caret + keys - 1))p" "$(cat "$d/file")" | tr -d '\r')
 "
@@ -5126,6 +5128,12 @@ code_stand_ins() {
       press)
         n=$(( $(cat "$DW_CHECK_IDE/keys") + 1 ))
         if [ "$scenario" = refuses-2 ] && [ "$n" = 2 ]; then echo '{"ok":false,"error":{"code":"WINDOW_NOT_FOUND"}}'; return 0; fi
+        # The first try of key 1 times out before anything is sent (an IDE that just opened its first editor)
+        if [ "$scenario" = timeout-once-1 ] && [ "$n" = 1 ] && [ ! -e "$DW_CHECK_IDE/timed-out" ]; then
+          : > "$DW_CHECK_IDE/timed-out"; echo '{"ok":false,"error":{"code":"TIMEOUT"}}'; return 0
+        fi
+        # Key 2 goes out, and the answer says it timed out
+        if [ "$scenario" = taken-timeout-2 ] && [ "$n" = 2 ]; then echo 2 > "$DW_CHECK_IDE/keys"; echo '{"ok":false,"error":{"code":"TIMEOUT"}}'; return 0; fi
         echo "$n" > "$DW_CHECK_IDE/keys"
         [ "$scenario" = types-at-2 ] && [ "$n" = 2 ] && touch "$DW_HOME/typing"
         echo '{"ok":true,"data":{}}' ;;
@@ -5158,7 +5166,7 @@ code_stand_ins() {
 }
 # A fresh stand-in IDE for a case: the file, the window FRONT in front, no key sent, scenario SCENARIO
 code_fresh() {
-  rm -f "$ide"/{launches,clicks,mcp,releases,gates,reads,keys,file,caret,focus,scenario} "$DW_HOME/typing"
+  rm -f "$ide"/{launches,clicks,mcp,releases,gates,read-once,keys,file,caret,focus,scenario,timed-out} "$DW_HOME/typing"
   printf '<?php\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n        ->whereNull('"'deleted_at'"')\n    )->validate($userId);\n\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n}\n' > "$ide/project/app/Rule.php"
   printf 'project – %s' "$ide/project/app/Start.php" > "$ide/title"
   printf '%s' "${1:-w-21}" > "$ide/front"
@@ -5280,7 +5288,7 @@ in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
 # Assert
 if [ "${other%%:*}" = 1 ] && grep -q 'opened another file: its window.s title is .*Other.php' <<< "$other" && grep -q 'keys 0$' <<< "$other" \
   && [ "${wrong%%:*}" = 1 ] && grep -q 'reads back as .*something else.*not lines 3-5' <<< "$wrong" \
-  && [ "$code" = 1 ] && grep -q 'moved between two readings (104,200,600,60, then 100,200,600,60)' <<< "$out"; then
+  && [ "$code" = 1 ] && grep -q 'moved between two readings (100,200,600,60, then 104,200,600,60)' <<< "$out"; then
   pass "dw code fails when another file opened, the selection reads back otherwise, or the rectangle moved"
 else
   fail "dw code other file / wrong text / moved: $other | $wrong | $code:$out"
@@ -5303,6 +5311,27 @@ if [ "${refused%%:*}" = 1 ] && grep -q 'did not take key 2 of 3 (shift+down: WIN
   pass "dw code counts a key only on ok: true and gives way to the user before every key, letting go of Shift either way"
 else
   fail "dw code refused key / typing: $refused | $code:$out keys $(cat "$ide/keys") released $(lines_of "$ide/releases")"
+fi
+
+# Value: protects=issue 76: a key agent-desktop says it did not send (TIMEOUT: the IDE had just opened its first editor,
+#   seen in CI on 2026-12-15) is sent again when the IDE shows that the selection still holds the lines before it; a
+#   key whose answer timed out but which the selection shows taken is never sent twice: the command fails;
+#   fails_when=a timed-out first key ends the command although nothing went out, or a key that went out is sent again
+#   and one line too many is selected;
+#   seam=agent-desktop's stand-in times out once before sending, or sends and says it timed out;
+#   no_claim=what agent-desktop sends in a real timeout
+# Act
+code_fresh w-21 timeout-once-1
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+again="$code:$out:keys $(cat "$ide/keys")"
+code_fresh w-21 taken-timeout-2
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "${again%%:*}" = 0 ] && grep -q 'L3-5 at 100,200,600,106:keys 3$' <<< "$again" \
+  && [ "$code" = 1 ] && grep -q 'did not take key 2 of 3 (shift+down: TIMEOUT)' <<< "$out" && [ "$(cat "$ide/keys")" = 2 ]; then
+  pass "dw code sends a key again only when the IDE shows it was not taken, and never sends one that went out twice"
+else
+  fail "dw code and a key that timed out: once $again | taken $code:$out keys $(cat "$ide/keys")"
 fi
 
 # Value: protects=issue 76: a window of an app that is no JetBrains IDE fails before anything is opened;

@@ -140,7 +140,8 @@ private func printEditorState(pid: pid_t) -> Int32 {
         // The header of the Project tool window: dw code clicks it to move the keyboard out of the editor
         if header == nil, role == kAXStaticTextRole as String,
            (axValue(element, kAXValueAttribute) as? String) == "Project" || (axValue(element, kAXTitleAttribute) as? String) == "Project",
-           let frame = axFrame(element) {
+           let frame = axFrame(element), frame.width > 0, frame.height > 0 {
+            // A label of no size is not drawn: the header is a label the user sees
             header = frame
         }
         if [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole].contains(where: { $0 as String == role }) { continue }
