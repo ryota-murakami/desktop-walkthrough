@@ -27,7 +27,8 @@
 #
 # Usage: scripts/dw-bench [--runs N] [--out DIR] [--press click|file]
 #   --runs N     measured runs (default 10)
-#   --out DIR    where bench.tsv (every sample) and the runs' logs go (default: a folder under $TMPDIR, printed)
+#   --out DIR    where bench.tsv (every sample) and the runs' logs and timing logs go (default: a new folder under
+#                $TMPDIR, printed). What a run of the same name left there before is replaced
 #   --press      how 次へ is pressed: click (default: a real click on the button, so the HUD writes the press
 #                itself) or file (the answer written as the HUD writes it; the press's time is then the bench's
 #                own, and the table says so)
@@ -62,11 +63,15 @@ if [ -f "$real_state/hud.pid" ] && kill -0 "$(cat "$real_state/hud.pid" 2>/dev/n
   not_run "a walkthrough's HUD runs (pid $(cat "$real_state/hud.pid")): end it first (scripts/dw end)"
 fi
 pgrep -x StatusHUD > /dev/null 2>&1 && not_run "a StatusHUD process runs: end it first"
-for tool in jq perl swiftc; do command -v "$tool" > /dev/null 2>&1 || not_run "$tool is not installed"; done
+for tool in jq perl swiftc agent-desktop; do command -v "$tool" > /dev/null 2>&1 || not_run "$tool is not installed"; done
 launchctl managername 2> /dev/null | grep -q Aqua || not_run "no screen session (as over ssh): the HUD draws nothing here"
 
 scratch=$(mktemp -d) || not_run "no scratch folder could be made"
-[ -n "$out" ] || out="$scratch/out"
+# From here on the scratch folder goes when the bench ends, however it ends (the HUD's teardown joins it below)
+trap 'rm -rf "$scratch"' EXIT
+# The results are kept: in a folder of their own, never inside the scratch folder (the HUD's program, the state and
+# the records of the runs are in there, and go)
+[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/dw-bench.XXXXXX") || not_run "no folder for the results could be made"
 mkdir -p "$out" || not_run "$out could not be made"
 # A state folder and a records folder of the bench's own; nothing of the session that started it is inherited
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config"
@@ -100,7 +105,12 @@ SUPERVISOR='
     # The group exists once either side has made it
     setpgrp($child, $child);
     my $ended_by = 0;
-    my $end_group = sub { $ended_by = $_[0]; kill "TERM", -$child };
+    # TERM to the group, and KILL 2 s later whether or not the command has ended by then: one that ignores TERM
+    # must not hold the supervisor in its wait
+    my $end_group = sub {
+      if ($ended_by) { kill "KILL", -$child; return }
+      $ended_by = $_[0]; kill "TERM", -$child; alarm 2;
+    };
     local $SIG{ALRM} = sub { $end_group->(142) };
     local $SIG{TERM} = sub { $end_group->(143) };
     local $SIG{INT} = sub { $end_group->(130) };
@@ -109,7 +119,7 @@ SUPERVISOR='
     while (1) { my $got = waitpid($child, 0); if ($got == $child) { $status = $?; last } last if $got == -1 && !$!{EINTR} }
     alarm 0;
     if ($ended_by) {
-      # What is left of the group after 2 s is killed, and seen gone
+      # The command has ended: what is left of its group gets the rest of the 2 s, is killed, and is seen gone
       for (1 .. 20) { last unless kill 0, -$child; select(undef, undef, undef, 0.1) }
       kill "KILL", -$child;
       for (1 .. 20) { last unless kill 0, -$child; select(undef, undef, undef, 0.1) }
@@ -203,6 +213,7 @@ one_run() {
   # Into the log as a file of this walkthrough: dw timing reads the files that carry the walkthrough's tag
   cp "$bridge_lines" "$DW_HOME/timing/turn-$(cat "$DW_HOME/timing/walkthrough")-bench.tsv" || return 1
   measured=$(bounded 60 "$DW" timing --tsv 2>> "$log") || return 1
+  rm -rf "$out/$name-timing"
   cp -R "$DW_HOME/timing" "$out/$name-timing" 2> /dev/null
   # The next run starts a HUD of its own: this one is ended and seen gone first
   end_hud >> "$log" 2>&1 || return 1
@@ -210,13 +221,14 @@ one_run() {
 }
 
 # At the end, however the bench ends: its HUD is ended and seen gone, and only then is the scratch folder removed
-# (after a dw end that failed, or with a HUD that still runs, the state folder stays, and the bench says where)
+# (after a dw end that failed, or with a HUD that still runs, the state folder stays, and the bench says where).
+# The results in --out stay
 cleanup() {
   if ! end_hud > /dev/null; then
     echo "dw-bench: the bench's state stays in $scratch" >&2
     return
   fi
-  case "$out" in "$scratch"/*) ;; *) rm -rf "$scratch" ;; esac
+  rm -rf "$scratch"
 }
 trap cleanup EXIT
 
@@ -239,7 +251,9 @@ while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
 done
 
 # The table: every sample, the median and the 95th percentile (nearest rank: of ten samples, the largest) against
-# the limit of issue 80. Rows the bench cannot measure print "-". A row counts only when every run measured it
+# the limit of issue 80. A sample is the whole wait (the total of dw timing), not its commands alone: with no model
+# in the loop the rest is the HUD drawing after a command returned and the few milliseconds the bench itself takes
+# between two commands, and the whole wait is what the limit is about. Rows the bench cannot measure print "-". A row counts only when every run measured it
 # exactly once, with a line of the right shape: times that are whole, not negative, and add up (commands +
 # outside = total). Anything else is said and fails the bench: a missing or doubled sample is a wrong measure
 RUNS="$runs" PRESS="$press" perl -CS -e '
@@ -261,7 +275,7 @@ RUNS="$runs" PRESS="$press" perl -CS -e '
   }
   my $s = sub { sprintf "%.2f s", $_[0] / 1000 };
   my $missed = 0;
-  printf "%3s %9s %9s %9s %6s      %s\n", "n", "median", "p95", "warm-up", "limit", "commands alone, no model: from → to";
+  printf "%3s %9s %9s %9s %6s      %s\n", "n", "median", "p95", "warm-up", "limit", "the whole wait with no model in it: from → to";
   for my $row (@rows) {
     my ($id, $words) = @$row;
     my @absent = grep { !exists $sample{$id}{"run-$_"} } 1 .. $ENV{RUNS};

@@ -204,9 +204,10 @@ function flush($: EngineInterface, turn: Turn) {
           `${home}/timing/turn-${tag}-${name}`,
           `${lines.slice(from, from + FILE_MAX_LINES).join('\n')}\n`,
         )
+        // Said after each file: when a later file's write fails, what is on disk is known as this walkthrough's
+        turn.writtenInto = tag
+        turn.writtenCount = Math.min(lines.length, from + FILE_MAX_LINES)
       }
-      turn.writtenInto = tag
-      turn.writtenCount = lines.length
       // Full files are on disk: their lines go from memory (the lines added meanwhile stay)
       const fullFiles = Math.floor(lines.length / FILE_MAX_LINES)
       if (fullFiles > 0) {

@@ -1879,6 +1879,44 @@ test('a turn that goes from one walkthrough to the next leaves the first one\'s 
   expect(written.length).toBe(2)
 })
 
+// Value: protects=what a turn wrote into one walkthrough's log is known file by file: when a later file of the same
+//   write fails, the lines of the files that did land are still not written again into the next walkthrough's log;
+//   fails_when=a write that failed half way leaves the turn as "nothing written", so that after dw end and dw start
+//   the whole turn, with the first walkthrough's prompt, goes into the second walkthrough's log;
+//   no_claim=the lines of the file that failed (they were never on disk: they go with the turn into the next log)
+test('lines that reached one walkthrough\'s log are not written again into the next, also when a later file of that write failed', async ($, on) => {
+  // Arrange: a turn of 1,203 lines before this session owns anything; then its first walkthrough, whose second file cannot be written
+  const h = await setupBridgeHarness($, on)
+  h.files.set(`${h.bridge}/owner`, { text: 'another-session\n', mtimeMs: Date.now() })
+  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+  await h.setRunningTurn($, 'turn-1')
+  for (let call = 0; call < 600; call++) await $.tool.run({ tool: 'Read', file_path: '/project/README.md' } as never)
+  h.files.set(`${h.bridge}/owner`, { text: 'sess-15\n', mtimeMs: Date.now() })
+  keepTimingLog(h, 'gen-1')
+  h.writeBlocker.set(async path => {
+    // The turn's second file: turn-<tag>-<time>-<turn>-1.tsv
+    if (/\/timing\/turn-4ae12bf2-\d+-\d+-1\.tsv$/.test(path)) throw new Error('the disk is full')
+  })
+
+  // Act: an event in the first walkthrough; then dw end and dw start (a new generation) and an event in the second
+  await $.tool.run({ tool: 'Bash', command: 'dw say one' } as never)
+  await timingWritesSettled()
+  h.writeBlocker.set(undefined)
+  h.files.set(`${h.bridge}/watch.gen`, { text: 'gen-2\n', mtimeMs: Date.now() })
+  await $.tool.run({ tool: 'AskUserQuestion', questions: [] } as never)
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert: the first 1,000 lines are in the first walkthrough's log alone; 1 prompt + 1 start + 602 calls of two lines + 1 end = 1,207
+  const written = await timingFiles(h)
+  const first = written.filter(file => file.path.includes('/turn-4ae12bf2-')).flatMap(file => file.events)
+  const second = written.filter(file => file.path.includes('/turn-49e12a5f-')).flatMap(file => file.events)
+  expect(first.length).toBe(1000)
+  expect(first[0]).toBe('prompt skill')
+  expect(second.length).toBe(207)
+  expect(second.includes('prompt skill')).toBe(false)
+  expect(second.slice(-3)).toEqual(['tool.start waiting', 'tool.end waiting', 'turn.end'])
+})
+
 /**
  * Ask the model once in the running turn, as the query loop does: one `turn.step` that streams the given
  * pieces of text through every plugin's hook. `between` runs after each piece reached this consumer.

@@ -180,6 +180,32 @@ describe("the walkthrough's timing log (issue 80)", () => {
     expect(fs.lstatSync(ownerFile(home)).isSymbolicLink()).toBe(true)
   })
 
+  it('is not held up by a pipe put where its file belongs', () => {
+    // Value: protects=a hook of the walkthrough's owner returns at once when a pipe nobody reads stands where the timing file belongs: the file is opened without waiting, and what is open is written only when it is a plain file; fails_when=the append opens the pipe and waits for a reader (the tool call's hooks would hang until their limit, every time); seam=the hooks run as Antigravity runs them (scripts/agy-hook and the committed build), each ended here after 20 s; no_claim=dw's own reads and writes of the log (scripts/dw-check)
+    // Arrange: a pipe where the owner's timing file belongs
+    const now = Date.now()
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    execFileSync('mkfifo', [ownerFile(home)])
+    const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+    const env = { ...process.env, DW_HOME: home }
+    const run = (event: string) =>
+      execFileSync(AGY_HOOK, [event], {
+        input: JSON.stringify({ ...owner, toolCall }),
+        env,
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+
+    // Act: a call begins and ends, and a new invocation begins (each writes to the timing file)
+    const outputs = [run('PreToolUse'), run('PostToolUse'), run('PreInvocation')]
+
+    // Assert: each hook came back (one that waited on the pipe would have thrown at its limit)
+    expect(outputs.length).toBe(3)
+    expect(fs.statSync(ownerFile(home)).isFIFO()).toBe(true)
+  })
+
   it('names a walkthrough by the tag dw computes for it', () => {
     // Value: protects=the bridge's timing file carries the tag timing_tag in scripts/dw computes (FNV-1a, 32 bits, of "<conversation>\n<generation>", eight hex digits), so dw timing reads this walkthrough's file and no other's; fails_when=the two differ for one walkthrough: dw timing would read no tool call of an Antigravity walkthrough; no_claim=dw's own value for these (scripts/dw-check holds the same four)
     // Arrange: [conversation id, generation]

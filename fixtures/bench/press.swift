@@ -5,7 +5,7 @@
 // moves with the bar, so the button is found through accessibility and clicked where it is.
 //
 // Usage: press <pid> <label>   click the AXButton of the app <pid> whose title or description is <label>
-// Exit: 0 clicked (prints "<label>: x,y,w,h"), 1 no such button, 2 wrong arguments
+// Exit: 0 clicked (prints "<label>: x,y,w,h"), 1 no such button or the click could not be made, 2 wrong arguments
 import AppKit
 import ApplicationServices
 
@@ -39,11 +39,16 @@ func button(under element: AXUIElement, labelled label: String, depth: Int = 0) 
     return nil
 }
 
-/// Post one mouse event at the HID event tap, as a hand on the trackpad does.
+/// Post one mouse event at the HID event tap, as a hand on the trackpad does. An event that cannot be made ends
+/// the helper with status 1: half a click (a press with no release) is no press of the button.
 func post(_ type: CGEventType, at point: CGPoint) {
-    let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: point, mouseButton: .left)
-    if type != .mouseMoved { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
-    event?.post(tap: .cghidEventTap)
+    guard let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type,
+                              mouseCursorPosition: point, mouseButton: .left) else {
+        FileHandle.standardError.write(Data("press: the mouse event could not be made\n".utf8))
+        exit(1)
+    }
+    if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: 1) }
+    event.post(tap: .cghidEventTap)
     usleep(60_000)
 }
 

@@ -262,9 +262,14 @@ timing_page_shown() {
 
 # Start the log of the walkthrough GEN that began at BEGAN (ms) and is owned by the session SID. Called by
 # cmd_start under bridge.lock, once that session is named the owner and the generation is written: the folder
-# appears to the new owner's Bridge alone. What stands under the folder's name already (a file a writer left in
-# the instant after dw end, which the Bridge's write can do: it makes folders) is removed first
+# appears to the new owner's Bridge alone. What stands under the folder's name without being a log (a file a
+# writer left in the instant after dw end, which the Bridge's write can do: it makes folders) is removed first.
+# A log that could not be moved away (timing_archive said so) stays as it is: this walkthrough then keeps none
 timing_begin() {
+  if [ -e "$TIMING/walkthrough" ] || [ -e "$TIMING/dw.tsv" ]; then
+    echo "dw: the timing log of the walkthrough before is still in $TIMING: this walkthrough keeps none" >&2
+    return 0
+  fi
   rm -rf "$TIMING"
   ( umask 077; mkdir -p "$TIMING" ) 2>/dev/null || return 0
   chmod 700 "$TIMING" 2>/dev/null || true
@@ -273,9 +278,11 @@ timing_begin() {
 }
 
 # Move the log into the record of the walkthrough it belongs to (<record>/timing/<when it began>, with -2, -3…
-# when two began in one second), or remove it when it belongs to no record. A log that belongs to a record and
-# cannot be moved there is kept beside the state (timing-unfiled/) and said, never thrown away. Called by
-# cmd_start and cmd_end, under bridge.lock, before the record's name is forgotten
+# when two began in one second), or remove it when it belongs to no record. A log that belongs to a record is
+# never thrown away: when the record cannot take it, it is kept beside the state (timing-unfiled/, else under a
+# name of its own next to the folder) and said; when even that fails it stays where it is, and that is said too.
+# Called by cmd_start and cmd_end, under bridge.lock, before the record's name is forgotten. Status 1 only when
+# the log is still in place
 timing_archive() {
   local dir began name dest n=1
   [ -d "$TIMING" ] || return 0
@@ -289,13 +296,14 @@ timing_archive() {
   dest="$dir/timing/$name"
   while [ -e "$dest" ]; do n=$((n + 1)); dest="$dir/timing/$name-$n"; done
   if mkdir -p "$dir/timing" 2>/dev/null && mv "$TIMING" "$dest" 2>/dev/null; then return 0; fi
-  dest="$DW_HOME/timing-unfiled/$name-$$"
-  if mkdir -p "$DW_HOME/timing-unfiled" 2>/dev/null && mv "$TIMING" "$dest" 2>/dev/null; then
-    echo "dw: the timing log could not be moved into the record ($dir/timing): it is kept in $dest" >&2
-    return 0
-  fi
-  echo "dw: the timing log could not be moved into the record ($dir/timing) nor kept: it is removed" >&2
-  rm -rf "$TIMING"
+  for dest in "$DW_HOME/timing-unfiled/$name-$$" "$TIMING.unfiled-$name-$$"; do
+    if mkdir -p "$(dirname "$dest")" 2>/dev/null && mv "$TIMING" "$dest" 2>/dev/null; then
+      echo "dw: the timing log could not be moved into the record ($dir/timing): it is kept in $dest" >&2
+      return 0
+    fi
+  done
+  echo "dw: the timing log could not be moved into the record ($dir/timing) nor aside: it stays in $TIMING" >&2
+  return 1
 }
 
 # The lines of a timing log in the order they happened. FOLDER holds dw.tsv, hud.tsv, the walkthrough's tag in
@@ -312,7 +320,12 @@ timing_lines() {
       local $/; my $text = <$file>; defined $text ? $text : "" };
     my ($tag) = $read->("$folder/walkthrough") =~ /\A([0-9a-f]{8})\s*\z/;
     my @files = ("$folder/dw.tsv", "$folder/hud.tsv");
-    push @files, sort glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
+    # A turn that went on in further files (<turn>.tsv, <turn>-1.tsv, <turn>-2.tsv…) is read in that order: lines
+    # of one millisecond then stay in the order they were written
+    my $order = sub { my ($name) = $_[0] =~ m{/turn-[0-9a-f]{8}-(.*)\.tsv\z};
+      $name =~ /\A([0-9]+-[0-9]+)(?:-([0-9]+))?\z/ ? ($1, defined $2 ? $2 : 0) : ($name, 0) };
+    push @files, sort { my @a = $order->($a); my @b = $order->($b); $a[0] cmp $b[0] || $a[1] <=> $b[1] }
+      glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
     my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "ok read", "ok card", "no read", "no card");
     my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note hud.shown note.shown card.press mirror.sent
       prompt turn.start turn.end tool.start tool.end reply.first);
