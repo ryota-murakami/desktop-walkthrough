@@ -189,11 +189,17 @@ indexed_cases() {
     for my $name (grep { exists $section{$_} } @indexing) {
       my %has = map { %{ $cases{$_} } } @{ $folders_of{$name} };
       my %claimed;
-      # The first cell of each line of a table
-      for my $line (split /^/, $section{$name}) {
-        next if $line !~ /^\|([^|]*)\|/;
-        my $cell = $1;
-        $claimed{$_} = 1 for $cell =~ /\b([UVWR]\d+)\b/g;
+      # The first cell of each row of a table. A row may be indented, and in a table that has its delimiter row
+      # (--- | ---) it may go without outer pipes; a pipe in a line of prose makes no row
+      for my $block (split /\n[ \t]*\n/, $section{$name}) {
+        my $delimited = $block =~ /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*(?::?-+:?)?[ \t]*$/m;
+        for my $line (split /\n/, $block) {
+          my $cell;
+          if ($line =~ /^[ \t]*\|([^|]*)\|/) { $cell = $1 }
+          elsif ($delimited && $line =~ /^[ \t]*([^|]*)\|/) { $cell = $1 }
+          next if !defined $cell;
+          $claimed{$_} = 1 for $cell =~ /\b([UVWR]\d+)\b/g;
+        }
       }
       # Both ends of each range with one letter at both ends
       while ($section{$name} =~ /\b([UVWR])(\d+) to ([UVWR])(\d+)\b/g) {

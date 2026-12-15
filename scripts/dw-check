@@ -5694,6 +5694,53 @@ else
   fail "indexed_cases on rows whose cases are gone: '$gone_index'"
 fi
 
+# Rows whose cases are gone, written two ways a table allows: W8 indented, W9 without outer pipes in a table with its
+# delimiter row; beside them W7 in a line of prose that holds a pipe in code, which no table holds
+mkdir -p "$scratch/index-row-forms/references" "$scratch/index-row-forms/hud-tests/unit" "$scratch/index-row-forms/hud-tests/acting" \
+  "$scratch/index-row-forms/hud-tests/preview"
+cat > "$scratch/index-row-forms/references/developing.md" <<'EOF'
+## Checks for the acting UI
+
+| U1 | a case of the unit suite |
+| W1 | a case of the acting check |
+  | W8 | an indented row whose case is gone |
+
+W7 is named in prose with `a | b` in it.
+
+Id | What
+--- | ---
+W9 | a row without outer pipes whose case is gone
+
+## Checks for the code preview
+
+| W1 | a case of the preview check |
+
+## Checks for the layouts
+EOF
+printf '%s\n' 'report.test("U1", "a") { _ in }' > "$scratch/index-row-forms/hud-tests/unit/Tests.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-row-forms/hud-tests/acting/Cases.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-row-forms/hud-tests/preview/Cases.swift"
+
+# Value: protects=issue 71, point 9: a row whose case is gone fails the check also when the row is indented or written
+#   without outer pipes in a table, so the index cannot keep a removed case by the way its row is written; a pipe in a
+#   line of prose makes no row;
+#   fails_when=indexed_cases reads only lines that begin with a pipe, or reads the text before any pipe as a first cell
+#   (W7's prose would then be named as a row whose case is gone);
+#   why_new=every row of the fixtures above starts its line with a pipe (Codex structured review of the pull request for
+#   issues 67 and 68);
+#   seam=indexed_cases cut out of scripts/check by sed and run in a folder holding a guide and the suites to read;
+#   no_claim=a table without its delimiter row and without outer pipes, which Markdown draws as prose
+# Act
+row_forms_index=$(indexed_cases_lint "$scratch/index-row-forms")
+# Assert
+if [ "$row_forms_index" = "references/developing.md, \"## Checks for the acting UI\": no case of its suites has W8 W9
+$gone_hint
+exit 1" ]; then
+  pass "scripts/check's index check names W8, an indented row, and W9, a row without outer pipes, whose cases are gone, and reads no row in prose"
+else
+  fail "indexed_cases on rows written other ways: '$row_forms_index'"
+fi
+
 # Rows for cases that only the other suite has: W2 stands in the preview check's section and only the acting check has it,
 # W3 stands in the acting check's section and only the preview check has it. Every case is named in its own section too
 mkdir -p "$scratch/index-wrong-suite/references" "$scratch/index-wrong-suite/hud-tests/unit" "$scratch/index-wrong-suite/hud-tests/acting" \
