@@ -749,7 +749,8 @@ extension ActingCheck {
             func inside(_ frame: NSRect, _ area: NSRect) -> Bool {
                 frame.minX >= area.minX - 0.5 && frame.maxX <= area.maxX + 0.5 && frame.minY >= area.minY - 0.5 && frame.maxY <= area.maxY + 0.5
             }
-            // Arrange & Act: the bar in Default Layout, at the top of the screen
+            // Arrange & Act: no card open, and the bar in Default Layout, at the top of the screen
+            hud.settingsCard.dismiss()
             if !hud.isInDefaultLayout {
                 settings.perform("layout.name")
                 reachLayout()
