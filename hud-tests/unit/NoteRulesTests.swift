@@ -1,8 +1,8 @@
 // Unit tests of hud/NoteRules.swift (issues 78 and 76): the rows of the Note panel and their order
 // (U306), which Note is open after one arrives and after one closes (U307, U308), the labels of a row
 // and what VoiceOver hears (U309, U310, U314), the panel's height under its cap (U311), a press on a
-// header against a drag (U312), the panel kept where it is when another row opens (U313), and the label
-// of the marked lines (U315).
+// header against a drag (U312), the panel kept where it is when another row opens (U313), the label of
+// the marked lines (U315), and the rectangle of a selection read from its colour (U316, U317).
 // Each test is named by what the user sees and compares with hard-coded values.
 import Foundation
 
@@ -204,5 +204,55 @@ func notePanelTests(_ report: TestReport) {
         expect.equal(taller, CGRect(x: 100, y: 340, width: 460, height: 360), "a taller Note opened")
         expect.equal(shorter, CGRect(x: 100, y: 568, width: 460, height: 132), "a shorter Note opened")
         expect.equal(atEdge, CGRect(x: 100, y: 0, width: 460, height: 400), "a taller Note near the screen's lower edge")
+    }
+}
+
+/// U316, U317: the rectangle of a selection read from its colour, where the IDE answers nothing.
+func selectionBandTests(_ report: TestReport) {
+    /// A capture of `width` × `height` px in the editor's background, with rows `rows` painted in the
+    /// selection's blue from `left` to `right` px, and the minimap's band further right.
+    func capture(width: Int, height: Int, rows: ClosedRange<Int>, left: Int, right: Int,
+                 minimap: (rows: ClosedRange<Int>, right: Int)? = nil) -> (Int, Int) -> (Int, Int, Int) {
+        { x, y in
+            let blue = (33, 60, 87)
+            if rows.contains(y), x >= left, x <= right { return blue }
+            if let minimap, minimap.rows.contains(y), x > right, x <= minimap.right { return blue }
+            return (30, 31, 34)
+        }
+    }
+
+    // Value: protects=issue 76: where the IDE answers nothing, the rectangle comes from the rows painted in the
+    //   selection's blue: window pixels divided by the capture's scale plus the window's origin; the minimap's band
+    //   to the right of the editor does not widen it;
+    //   fails_when=the scale or the origin is left out, a row of the minimap sets the right edge, or the IDE's dark
+    //   background counts as selection;
+    //   why_new=each walkthrough read the band with a script of its own;
+    //   seam=none, a pure function (dw hands it a capture through StatusHUD --selection-band);
+    //   no_claim=the colours of another theme than the one measured on 2026-12-14
+    report.test("U316", "a selection the IDE does not read back is found by its blue band, in screen points") { expect in
+        // Arrange: a 2000 × 1200 px capture of a window 1000 pt wide at (50, 30); the band on rows 400 to 520, 200 to
+        // 1600 px, and the minimap's part of it on rows 400 to 430 up to 1900 px
+        let pixel = capture(width: 2000, height: 1200, rows: 400...520, left: 200, right: 1600, minimap: (400...430, 1900))
+        // Act
+        let rect = SelectionBandRule.rectangle(width: 2000, height: 1200, pixel: pixel, windowOrigin: CGPoint(x: 50, y: 30), windowWidth: 1000)
+        // Assert
+        expect.equal(rect, CGRect(x: 150, y: 230, width: 700, height: 61), "the band in points, top-left origin")
+    }
+
+    // Value: protects=issue 76: no rectangle when nothing is selected or only narrow runs are blue (a token, an inlay
+    //   hint), and the dark grey of the minimap's text is no selection;
+    //   fails_when=a word painted blue or a grey row gives a rectangle and the Note is placed beside nothing;
+    //   why_new=as U316;
+    //   seam=none, a pure function;
+    //   no_claim=as U316
+    report.test("U317", "no selection band is found where only narrow runs are blue or the rows are grey") { expect in
+        // Arrange: 100 px of blue (50 pt on a 2× capture), and a row of the minimap's grey across the window
+        let narrow = capture(width: 2000, height: 1200, rows: 400...520, left: 200, right: 300)
+        let grey: (Int, Int) -> (Int, Int, Int) = { _, y in (400...520).contains(y) ? (100, 117, 134) : (30, 31, 34) }
+        // Act
+        let fromNarrow = SelectionBandRule.rectangle(width: 2000, height: 1200, pixel: narrow, windowOrigin: .zero, windowWidth: 1000)
+        let fromGrey = SelectionBandRule.rectangle(width: 2000, height: 1200, pixel: grey, windowOrigin: .zero, windowWidth: 1000)
+        // Assert
+        expect.equal([fromNarrow, fromGrey], [nil, nil], "rectangles from a narrow run and from grey rows")
     }
 }

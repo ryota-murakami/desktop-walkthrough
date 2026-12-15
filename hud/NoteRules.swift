@@ -1,6 +1,7 @@
 // The rules of the Note panel as plain functions: which rows it shows and in what order, which Note is
 // open, what a row says and what VoiceOver hears, how high the panel is, when a press on a header is a
-// drag, and where the panel stays when another row opens (issue 78). Foundation only: scripts/hud-unit
+// drag, and where the panel stays when another row opens (issue 78); and the rectangle of a selection
+// read from its colour where the IDE does not answer (issue 76). Foundation only: scripts/hud-unit
 // compiles this file without the rest of the HUD (hud-tests/unit/NoteRulesTests.swift).
 import Foundation
 
@@ -128,5 +129,66 @@ enum NoteRule {
         if y < Double(usable.minY) { y = Double(usable.minY) }
         if y + tall > Double(usable.maxY) { y = Double(usable.maxY) - tall }
         return CGRect(x: Double(frame.minX), y: y, width: Double(frame.width), height: tall)
+    }
+}
+
+/// The rectangle of a selection a JetBrains editor paints, read from a capture of its window, where
+/// the IDE answers nothing to accessibility (issue 76).
+///
+/// Why it exists: `dw code` reads the selection's bounds from the IDE first (`StatusHUD --editor-state`);
+/// some editors answer nothing, and the walkthrough of 2026-12-14 measured the band instead. Asked by
+/// `StatusHUD --selection-band`, which `dw code` runs on a capture of the window.
+enum SelectionBandRule {
+    /// The selection's blue: blue 60 to 150, above red by 40 and above green by 15 (rgb 33, 60, 87 in
+    /// the owner's dark theme; the minimap's tokens and the inlay hints stay out).
+    static func isSelection(red: Int, green: Int, blue: Int) -> Bool {
+        (60...150).contains(blue) && blue - red >= 40 && blue - green >= 15
+    }
+
+    /// The band's rectangle in screen points from the top-left corner.
+    ///
+    /// Every second row and every fourth column are read; a row counts when its blue runs over 300 px.
+    /// The longest run of such rows (gaps up to 6 px) is the band. The minimap paints the selection's
+    /// visible part to the right of the editor, so the right edge is where the shorter rows end.
+    ///
+    /// @param width - The capture's width in px.
+    /// @param height - The capture's height in px.
+    /// @param pixel - The colour at (x, y) px, from the capture's top-left corner.
+    /// @param windowOrigin - The window's top-left corner on screen, in points.
+    /// @param windowWidth - The window's width in points: the capture's scale is `width / windowWidth`.
+    /// @returns nil when no band is found.
+    static func rectangle(width: Int, height: Int, pixel: (Int, Int) -> (Int, Int, Int),
+                          windowOrigin: CGPoint, windowWidth: Double) -> CGRect? {
+        guard width > 0, height > 0, windowWidth > 0 else { return nil }
+        let scale = Double(width) / windowWidth
+        var rows: [(y: Int, first: Int, last: Int)] = []
+        for y in stride(from: 0, to: height, by: 2) {
+            var first = -1, last = -1, count = 0
+            for x in stride(from: 0, to: width, by: 4) {
+                let (r, g, b) = pixel(x, y)
+                guard isSelection(red: r, green: g, blue: b) else { continue }
+                if first < 0 { first = x }
+                last = x
+                count += 1
+            }
+            if count * 4 > 300 { rows.append((y, first, last)) }
+        }
+        guard !rows.isEmpty else { return nil }
+        // The longest run of rows with gaps of 6 px at most
+        var best = (from: 0, to: 0), runStart = 0
+        for index in 1..<max(1, rows.count) where rows[index].y - rows[index - 1].y > 6 {
+            if index - 1 - runStart > best.to - best.from { best = (runStart, index - 1) }
+            runStart = index
+        }
+        if rows.count - 1 - runStart > best.to - best.from { best = (runStart, rows.count - 1) }
+        let band = rows[best.from...best.to]
+        let left = band.map(\.first).min() ?? 0
+        let ends = band.map(\.last).sorted()
+        let right = ends[ends.count / 5]
+        let top = band.first!.y, bottom = band.last!.y
+        return CGRect(x: (Double(windowOrigin.x) + Double(left) / scale).rounded(),
+                      y: (Double(windowOrigin.y) + Double(top) / scale).rounded(),
+                      width: (Double(right - left) / scale).rounded(),
+                      height: (Double(bottom - top + 2) / scale).rounded())
     }
 }

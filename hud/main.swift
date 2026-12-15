@@ -10,6 +10,7 @@ import AppKit
 
 // Before anything else: no window, no state folder and no HUD for it
 if CommandLine.arguments.dropFirst().first == "--release-modifiers" { exit(releaseStuckModifiers()) }
+runEditorModeIfAsked() // dw code's windowless modes end the process here, before any HUD exists (EditorState.swift)
 // Kept here for as long as the app runs: the HUD's timers hold it weakly
 let hud = startHUD()
 NSApplication.shared.run()
