@@ -10904,9 +10904,10 @@ fi
 
 # Value: protects=issue 50, criterion 14: dw debug end removes exactly the breakpoints dw set (the user's stays), stops
 #   each session, deletes the run configuration it had the IDE write and removes its four state files; the Debug
-#   browser is the IDE's Chrome, which closes with the IDE's session: dw sends it no signal;
+#   browser is the IDE's Chrome, which closes with the IDE's session: the shell side sends its process no signal
+#   (the Node side closes a Chrome the IDE left open after the session stopped: its own cases hold that);
 #   fails_when=a breakpoint of the user's is removed, a session is left paused, the configuration file or a state file
-#   stays, or dw quits the Chrome the IDE opened;
+#   stays, or the shell side signals the process the Debug browser's record names;
 #   seam=the stand-in IDE; kill and lsof are stand-ins: no process ends;
 #   no_claim=that the IDE forgets the configuration at once (it reloads from disk: seen live on 2026-12-09)
 # Arrange: a session on a page (the IDE wrote its configuration) with one breakpoint of dw's beside one of the user's
@@ -10930,7 +10931,7 @@ if [ "$code" = 0 ] && [ "$own_breakpoint" != user-1 ] \
   && [ "$(jq -c '[.breakpoints[].id]' "$debug_dir/ide/scene.json")" = '["user-1"]' ] \
   && [ "$(debug_calls xdebug_control_session | jq -c '[.sessionId, .action]')" = '["sess-1","STOP"]' ] \
   && [ ! -e "$debug_web/.idea/runConfigurations/dw_debug_page.xml" ] && [ -z "$left" ] && ! grep -qx "$$" "$debug_dir/kills" 2>/dev/null; then
-  pass "dw debug end removes dw's own breakpoints, stops the session, deletes its run configuration, clears its state and leaves the IDE's Chrome to the IDE"
+  pass "dw debug end removes dw's own breakpoints, stops the session, deletes its run configuration, clears its state and signals no process from the shell"
 else
   fail "dw debug end (exit $code): $out | removed $(debug_calls xdebug_remove_breakpoints) | left: $left | kills: $(cat "$debug_dir/kills" 2>&1)"
 fi
@@ -10961,9 +10962,10 @@ else
 fi
 
 # Value: protects=a dw debug end that could not end a session exits 1, keeps the session's record and the Debug
-#   browser's, and sends that browser (the IDE's Chrome) no signal; dw clear then still clears the screen and exits 1;
-#   fails_when=the browser's record goes from under a session that is still attached, dw signals a Chrome it did not
-#   open, or dw clear stops halfway (or says 0) while a Debug session is left;
+#   browser's, and the shell side sends the process that record names no signal; dw clear then still clears the
+#   screen and exits 1;
+#   fails_when=the browser's record goes from under a session that is still attached, the shell side signals the
+#   recorded process, or dw clear stops halfway (or says 0) while a Debug session is left;
 #   seam=the session's recorded endpoint is a port nothing listens on; kill is a stand-in; no_claim=real Terminal windows
 # Arrange
 debug_attached
@@ -10978,7 +10980,7 @@ printf '%s' "$debug_record" > "$debug_home/record_dir"
 DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins cmd_clear
 # Assert
 if [ "$browser_kept" = "1:0:9222:s" ] && [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '^cleared: nothing of the walkthrough is left on screen'; then
-  pass "dw debug end keeps the records while a session is not ended and signals no Chrome, and dw clear still clears and exits 1"
+  pass "dw debug end keeps the records while a session is not ended and signals no process from the shell, and dw clear still clears and exits 1"
 else
   fail "dw debug end and dw clear with a session left: browser $browser_kept | clear $code:$out"
 fi

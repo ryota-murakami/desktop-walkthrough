@@ -2,7 +2,7 @@
  * The one seam between `dw debug` and an IDE's debugger: {@link DebuggerBackend}, the types it speaks
  * and the error every command of `dw debug` ends with.
  *
- * One backend implements it: `jetbrains.ts` (the Debugger MCP Toolset of PhpStorm and WebStorm).
+ * One backend implements it: `jetbrains.ts` (PhpStorm's Debugger MCP Toolset; WebStorm has none).
  * `cli.ts` never names a tool or a route itself; the specs run it against the stand-in IDE.
  */
 

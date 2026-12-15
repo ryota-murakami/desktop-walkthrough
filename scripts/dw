@@ -5017,7 +5017,8 @@ debug_end() {
       *)                [ -z "$name" ] || die "dw debug end: one session name at a time, or none for all of them"; name="$1"; shift ;;
     esac
   done
-  # The Debug browser is the Chrome an IDE opened: it closes with the IDE's session, and dw never quits it
+  # The Debug browser is the Chrome an IDE opened: it closes with the IDE's session. One the IDE left open
+  # after its session stopped is closed by the Node side (closeLeftoverIdeBrowser); nothing is signalled here
   debug_run end ${name:+"$name"} ${forget_record:+--forget} || status=1
   [ -z "$name" ] || return "$status"
   # A session that could not be ended keeps its record, and what belongs to its Pause stays with it

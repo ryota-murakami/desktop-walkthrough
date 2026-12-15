@@ -24,7 +24,8 @@ import { readString } from './utils/readString'
 
 /**
  * The Debug browser: the Chrome the page being debugged is in. An IDE opened it for its own debug
- * session, and dw never quits it.
+ * session, and it closes with that session. dw closes it only when the IDE left it open after the
+ * session stopped (`closeLeftoverIdeBrowser`: the next start would stop at the IDE's dialog).
  */
 export type BrowserRecord = {
   pid: number
