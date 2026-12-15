@@ -1946,6 +1946,25 @@ if grep -q '^• 1 folder(s) of cleared panel pages' <<< "$kept" && grep -Eq '^�
 else
   fail "doctor on cleared copies ($kept / $out)"
 fi
+
+# Value: protects=#59 row 18: dw doctor names a copy of the plugin that another harness runs in another version
+#   (Claude Code and Antigravity keep their state in one folder, and an older copy cannot read what a newer one
+#   wrote), with the folder to update; a copy of the same version and a harness without a copy get no line;
+#   fails_when=the two copies drift apart and nothing says so until a dw debug command of the older copy fails;
+#   seam=HOME is a scratch folder that holds a copy for each harness; no_claim=that the copies on this Mac agree
+#   (dw doctor itself says that)
+mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin" "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin"
+printf '{"version":"0.0.1"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
+cp .claude-plugin/plugin.json "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin/plugin.json"
+own_version=$(jq -r .version .claude-plugin/plugin.json)
+HOME="$scratch/doctor-home" in_dw doctor_installs
+differing="$out"
+HOME="$scratch/empty-home" in_dw doctor_installs
+if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough)" ] && [ -z "$out" ]; then
+  pass "dw doctor names the harness whose copy of the plugin is another version, and says nothing when the copies agree"
+else
+  fail "dw doctor beside a copy of another version: '$differing' | without copies: '$out'"
+fi
 rm -rf "$DW_HOME/explain"
 
 # Without a scratch file dw explain reads and builds nothing, and says why

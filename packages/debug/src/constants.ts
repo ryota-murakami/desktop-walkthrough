@@ -89,6 +89,12 @@ export const NOTE_SIDE_MARGINS_PX = 22
 /** Folder and file modes of the state under `$DW_HOME/debug`: the owner alone. */
 export const STATE_DIR_MODE = 0o700
 export const STATE_FILE_MODE = 0o600
+/**
+ * The format of the state folder this copy writes and reads: `2` since `state.lock` is held by an entry
+ * named after its holder and a record can hold `wroteConfigDigest` and `attachStartedAt`. A copy that
+ * finds a higher number in the folder's `format` file refuses the folder.
+ */
+export const STATE_FORMAT = 2
 /** How long a command waits for `state.lock` while another holds it (held around file reads and writes only). */
 export const STATE_LOCK_WAIT_MS = 5_000
 /** How often a command that waits for `state.lock` looks again. */

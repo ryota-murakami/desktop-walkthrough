@@ -14,7 +14,13 @@ import path from 'node:path'
 
 import { IDE_BACKENDS, isIdeName, type BackendName, type IdeName } from './configs'
 import { DebugError } from './backend'
-import { STATE_DIR_MODE, STATE_FILE_MODE, STATE_LOCK_POLL_MS, STATE_LOCK_WAIT_MS } from './constants'
+import {
+  STATE_DIR_MODE,
+  STATE_FILE_MODE,
+  STATE_FORMAT,
+  STATE_LOCK_POLL_MS,
+  STATE_LOCK_WAIT_MS,
+} from './constants'
 import type { DebugLayout, Frame4 } from './layout'
 import { isProcessAlive } from './utils/isProcessAlive'
 import { isSameProcessAlive } from './utils/isSameProcessAlive'
@@ -94,6 +100,8 @@ type StateFile = (typeof STATE_FILES)[number]
  * free, and the next command's folder replaces it.
  */
 const LOCK = 'state.lock'
+/** The file that says which format the folder's files have ({@link STATE_FORMAT}). */
+const FORMAT_FILE = 'format'
 /** The name of a holder's entry: its pid, its start in seconds since 1970 (`0`: not known) and a nonce. */
 const LOCK_HOLDER_ENTRY = /^(\d+)\.(\d+)\.[0-9a-f]+$/
 
@@ -116,6 +124,10 @@ export class DebugState {
   private lockDepth = 0
   /** The name of this command's entry in `state.lock` while it holds the lock. */
   private heldEntry: string | null = null
+  /** Whether this command looked at the folder's `format` file already: once per command is enough. */
+  private isFormatRead = false
+  /** Whether this command wrote its format into the folder already. */
+  private isFormatWritten = false
 
   constructor(readonly dir: string) {}
 
@@ -349,6 +361,7 @@ export class DebugState {
   }
 
   private read(file: StateFile): unknown {
+    this.refuseNewerFormat()
     const target = path.join(this.dir, file)
     let text: string
     try {
@@ -373,11 +386,40 @@ export class DebugState {
   }
 
   private write(file: StateFile, content: unknown): void {
+    this.refuseNewerFormat()
     fs.mkdirSync(this.dir, { recursive: true, mode: STATE_DIR_MODE })
+    if (!this.isFormatWritten) {
+      fs.writeFileSync(path.join(this.dir, FORMAT_FILE), `${STATE_FORMAT}\n`, { mode: STATE_FILE_MODE })
+      this.isFormatWritten = true
+    }
     const target = path.join(this.dir, file)
     const staged = `${target}.part.${process.pid}`
     fs.writeFileSync(staged, `${JSON.stringify(content, null, 2)}\n`, { mode: STATE_FILE_MODE })
     fs.renameSync(staged, target)
+  }
+
+  /**
+   * Refuses a state folder a newer copy of dw wrote: its records may hold what this copy would misread
+   * or write back without. The Claude Code and the Antigravity copies share the folder.
+   *
+   * @throws {@link DebugError} `DEBUG_STATE` naming the folder's format and this copy's.
+   */
+  private refuseNewerFormat(): void {
+    if (this.isFormatRead) return
+    this.isFormatRead = true
+    let written: number
+    try {
+      written = Number(fs.readFileSync(path.join(this.dir, FORMAT_FILE), 'utf8').trim())
+    } catch {
+      // No format file: the folder is new, or an earlier dw's (which this copy reads)
+      return
+    }
+    if (Number.isSafeInteger(written) && written > STATE_FORMAT) {
+      throw new DebugError(
+        'DEBUG_STATE',
+        `${this.dir} was written by a newer desktop-walkthrough (format ${written}, this copy reads up to ${STATE_FORMAT}): update this copy (dw doctor names the copies that differ)`,
+      )
+    }
   }
 
   /**

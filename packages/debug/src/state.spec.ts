@@ -378,6 +378,32 @@ test('a lock left by a killed command is taken over, by one command at a time', 
   expect(fs.existsSync(path.join(dir, 'state.lock'))).toBe(false)
 }, 20_000)
 
+// Value: protects=#59 row 18: a state folder says which format its files have, and a copy of dw that finds a higher one refuses the folder with the reason and what to do (update this copy; dw doctor names the copies that differ): the Claude Code and the Antigravity copies share the folder;
+//   fails_when=an older copy reads records a newer one wrote as if it knew them: it fails on a field it does not expect, or writes the record back without what the newer copy needs;
+//   no_claim=a copy older than this one (it knows no format file, and is named by dw doctor alone)
+test('a state folder a newer dw wrote is refused, and this copy says its own format in the folder', () => {
+  // Arrange
+  new DebugState(dir).updateSession('fe', () => SESSION)
+  const formatWritten = fs.readFileSync(path.join(dir, 'format'), 'utf8')
+  fs.writeFileSync(path.join(dir, 'format'), '3\n')
+
+  // Act
+  let failure: unknown
+  try {
+    new DebugState(dir).sessions()
+  } catch (error) {
+    failure = error
+  }
+
+  // Assert
+  expect(formatWritten).toBe('2\n')
+  expect(failure).toMatchObject({ code: 'DEBUG_STATE' })
+  expect(String(failure)).toContain(
+    'was written by a newer desktop-walkthrough (format 3, this copy reads up to 2)',
+  )
+  expect(String(failure)).toContain('update this copy (dw doctor names the copies that differ)')
+})
+
 // Value: protects=#59 row 9: a lock is taken over when its holder is gone in any of the three ways a kill leaves behind: the folder left empty (killed between removing a dead holder's entry and placing its own, or between the two steps of a release), a holder whose pid no process has, and a holder whose pid another program has by now (its start differs from the one in the entry); no folder is left that only a person can remove;
 //   fails_when=a command killed in the instant of a takeover leaves something every later dw debug command waits 5 s for and fails on, or a lock whose pid was given to another program is waited for and named as held;
 //   no_claim=the holder of an entry without a start (`0`: ps could not be asked): its pid alone decides
