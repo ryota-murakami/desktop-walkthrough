@@ -36,13 +36,21 @@ import {
 } from './configs'
 import {
   BREAKPOINTS_PER_CALL,
+  EMPTY_ANSWER_PAUSE_MS,
   IDE_CALL_TIMEOUT_MS,
   IDE_WAIT_GRACE_MS,
   RUN_CONFIG_POLL_INTERVAL_MS,
   RUN_CONFIG_WAIT_MS,
   SESSION_START_TIMEOUT_MS,
 } from './constants'
-import { McpClient, McpNoAnswerError, McpToolError, type McpTool } from './mcp'
+import {
+  McpBrokenConnectionError,
+  McpClient,
+  McpEmptyAnswerError,
+  McpNoAnswerError,
+  McpToolError,
+  type McpTool,
+} from './mcp'
 import { textDigest } from './utils/textDigest'
 import { inBatches } from './utils/inBatches'
 import { isRecord } from './utils/isRecord'
@@ -143,6 +151,7 @@ export class JetBrainsBackend implements DebuggerBackend {
     // session of dw's): only a session that is new afterwards can be the one this call started
     const before = (await this.liveSessions(config)).map((session) => session.sessionId)
     let answer: Record<string, unknown> = {}
+    let brokenConnection: McpBrokenConnectionError | null = null
     try {
       const result = await this.callTool(
         'xdebug_start_debugger_session',
@@ -153,8 +162,10 @@ export class JetBrainsBackend implements DebuggerBackend {
     } catch (error) {
       if (error instanceof McpToolError) throw toolFailure(error, 'DEBUG_CONFIG')
       // No answer in time is no verdict yet: the IDE asks its user in a dialog before it runs a
-      // configuration for an MCP client, and the call waits for that answer. A refusal is a verdict
-      if (!(error instanceof McpNoAnswerError)) throw error
+      // configuration for an MCP client, and the call waits for that answer. A connection the IDE let go
+      // of is none either: the session may run all the same. A refusal is a verdict
+      if (error instanceof McpBrokenConnectionError) brokenConnection = error
+      else if (!(error instanceof McpNoAnswerError)) throw error
     }
     const sessionId = readString(answer, 'sessionId')
     if (sessionId !== undefined && before.includes(sessionId)) {
@@ -176,6 +187,8 @@ export class JetBrainsBackend implements DebuggerBackend {
     // An answer without a session: the session may have started all the same (the dialog was answered late)
     const started = (await this.liveSessions(config)).find((session) => !before.includes(session.sessionId))
     if (started !== undefined) return started
+    // The IDE answers again and started nothing: the connection that went is what the user needs to hear
+    if (brokenConnection !== null) throw brokenConnection
     throw new DebugError(
       'DEBUG_CONFIG',
       `the IDE started no session for "${config}": it asks in a dialog ("Confirm Command Execution") before it runs a configuration for an MCP client. If that dialog is still open, press Deny (an Allow now would start a session dw no longer waits for), run this command again and press Allow while it waits; or switch on "Run shell commands or run configurations without confirmation (brave mode)" in Settings | Tools | MCP Server`,
@@ -380,6 +393,15 @@ export class JetBrainsBackend implements DebuggerBackend {
         waitRequestTimeout(deadline, this.now()),
       )
     } catch (error) {
+      // An answer that came and held nothing says nothing about the session: its status does. A session
+      // that still runs is asked again only after a rest, not at once, slice after slice
+      if (error instanceof McpEmptyAnswerError) {
+        const status = await this.statusWithin(sessionId, waitRequestTimeout(deadline, this.now()))
+        if (status.state === 'running') {
+          await this.sleep(Math.min(EMPTY_ANSWER_PAUSE_MS, Math.max(0, deadline - this.now())))
+        }
+        return status
+      }
       // No answer within the wait's time: as far as dw can tell it neither paused nor ended in time
       // (the next look at its status finds out more)
       if (error instanceof McpNoAnswerError) return { state: 'running' }

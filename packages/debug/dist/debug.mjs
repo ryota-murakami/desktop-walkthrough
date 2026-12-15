@@ -296,6 +296,8 @@ var UNREADABLE_VALUE = "(not readable here)";
 var NOTE_MEANING_MAX_BYTES = 1200;
 /** How long a command waits for `state.lock` while another holds it (held around file reads and writes only). */
 var STATE_LOCK_WAIT_MS = 5e3;
+/** How long a wait rests after the IDE answered it with nothing while the session still runs, before it is asked again. */
+var EMPTY_ANSWER_PAUSE_MS = 1e3;
 /** How long one look at a process's start (`ps`) may take before it counts as unreadable. */
 var PROCESS_LOOK_TIMEOUT_MS = 2e3;
 // src/utils/isRecord.ts
@@ -1057,6 +1059,33 @@ var McpNoAnswerError = class extends DebugError {
 		this.name = "McpNoAnswerError";
 	}
 };
+/**
+* {@link McpNoAnswerError} for an answer that came and held nothing (an empty body, a message without
+* `result` or `error`), as opposed to one that did not come in time: the IDE is there and answers at once,
+* so a caller that would ask again right away looks at the IDE's state first.
+*/
+var McpEmptyAnswerError = class extends McpNoAnswerError {
+	constructor(message) {
+		super(message);
+		this.name = "McpEmptyAnswerError";
+	}
+};
+/**
+* `DEBUG_IDE` for a connection the IDE let go of before it answered. What the request asked for may
+* have happened all the same: a caller whose request changes the IDE (a start) looks before it gives up.
+*/
+var McpBrokenConnectionError = class extends DebugError {
+	constructor(message) {
+		super("DEBUG_IDE", message);
+		this.name = "McpBrokenConnectionError";
+	}
+};
+/** The system's words for a connection that was there and went while the request waited for its answer. */
+var BROKEN_CONNECTION_CODES = [
+	"UND_ERR_SOCKET",
+	"ECONNRESET",
+	"EPIPE"
+];
 /** What the IDE's settings page offers when the server wants a header this client does not send. */
 var MCP_AUTH_HELP = "the IDE's MCP server refused the connection: in the IDE, Settings | Tools | MCP Server, copy the HTTP Stream config, put its url in DW_DEBUG_MCP_URL and its headers as JSON in a 0600 file named by DW_DEBUG_MCP_HEADERS_FILE";
 /**
@@ -1199,7 +1228,7 @@ var McpClient = class {
 			method,
 			params
 		}, timeoutMs, id);
-		if (message === null) throw new McpNoAnswerError(`the IDE's MCP server at ${this.url} gave no answer to ${method}`);
+		if (message === null) throw new McpEmptyAnswerError(`the IDE's MCP server at ${this.url} gave no answer to ${method}`);
 		const error = message["error"];
 		if (isRecord(error)) throw new DebugError("DEBUG_IDE", `the IDE's MCP server at ${this.url} refused ${method}: ${readString(error, "message") ?? "no reason given"}`);
 		return message["result"];
@@ -1226,7 +1255,9 @@ var McpClient = class {
 			});
 		} catch (error) {
 			if (isTimeout(error)) throw this.noAnswerWithin(timeoutMs);
-			throw new DebugError("DEBUG_IDE", `the IDE's MCP server does not answer at ${this.url} (${sendFailureReason(error)}): start the IDE and enable Settings | Tools | MCP Server`);
+			const reason = sendFailureReason(error);
+			if (BROKEN_CONNECTION_CODES.includes(reason)) throw new McpBrokenConnectionError(`the IDE's MCP server at ${this.url} closed the connection before it answered (${reason}): is the IDE still running?`);
+			throw new DebugError("DEBUG_IDE", `the IDE's MCP server does not answer at ${this.url} (${reason}): start the IDE and enable Settings | Tools | MCP Server`);
 		}
 		if (response.status === 401 || response.status === 403) {
 			await response.body?.cancel();
@@ -1249,7 +1280,7 @@ var McpClient = class {
 			text = await response.text();
 		} catch (error) {
 			if (isTimeout(error)) throw this.noAnswerWithin(timeoutMs);
-			throw new DebugError("DEBUG_IDE", `the IDE's MCP server at ${this.url} closed the connection before it answered: is the IDE still running?`);
+			throw new McpBrokenConnectionError(`the IDE's MCP server at ${this.url} closed the connection before it answered: is the IDE still running?`);
 		}
 		try {
 			const parsed = JSON.parse(text);
@@ -1309,9 +1340,11 @@ async function readEventStream(response, expectedId) {
 * isAnswerTo({ jsonrpc: '2.0', id: 2, result: {} }, 2)              // => true
 * isAnswerTo({ jsonrpc: '2.0', id: 2, method: 'roots/list' }, 2)    // => false
 * isAnswerTo({ jsonrpc: '2.0', id: 1, result: {} }, 2)              // => false
+* isAnswerTo({ jsonrpc: '2.0', id: 2 }, 2)                          // => false
 */
 function isAnswerTo(message, expectedId) {
-	return message["id"] === expectedId && message["method"] === void 0;
+	if (message["id"] !== expectedId || message["method"] !== void 0) return false;
+	return "result" in message || "error" in message;
 }
 /** The JSON object in one event's `data:` lines, or `null` when it holds none. */
 function eventMessage(event) {
@@ -1502,6 +1535,7 @@ var JetBrainsBackend = class {
 	async start(config) {
 		const before = (await this.liveSessions(config)).map((session) => session.sessionId);
 		let answer = {};
+		let brokenConnection = null;
 		try {
 			const result = await this.callTool("xdebug_start_debugger_session", {
 				configurationName: config,
@@ -1510,7 +1544,8 @@ var JetBrainsBackend = class {
 			if (isRecord(result)) answer = result;
 		} catch (error) {
 			if (error instanceof McpToolError) throw toolFailure(error, "DEBUG_CONFIG");
-			if (!(error instanceof McpNoAnswerError)) throw error;
+			if (error instanceof McpBrokenConnectionError) brokenConnection = error;
+			else if (!(error instanceof McpNoAnswerError)) throw error;
 		}
 		const sessionId = readString(answer, "sessionId");
 		if (sessionId !== void 0 && before.includes(sessionId)) throw new DebugError("DEBUG_STATE", `"${config}" runs in the IDE already (session ${sessionId}): stop it there, then run this command again (dw ends what it started, so it starts its own)`);
@@ -1523,6 +1558,7 @@ var JetBrainsBackend = class {
 		};
 		const started = (await this.liveSessions(config)).find((session) => !before.includes(session.sessionId));
 		if (started !== void 0) return started;
+		if (brokenConnection !== null) throw brokenConnection;
 		throw new DebugError("DEBUG_CONFIG", `the IDE started no session for "${config}": it asks in a dialog ("Confirm Command Execution") before it runs a configuration for an MCP client. If that dialog is still open, press Deny (an Allow now would start a session dw no longer waits for), run this command again and press Allow while it waits; or switch on "Run shell commands or run configurations without confirmation (brave mode)" in Settings | Tools | MCP Server`);
 	}
 	async isRunning(config) {
@@ -1654,6 +1690,11 @@ var JetBrainsBackend = class {
 				timeout: timeoutMs
 			}, waitRequestTimeout(deadline, this.now()));
 		} catch (error) {
+			if (error instanceof McpEmptyAnswerError) {
+				const status = await this.statusWithin(sessionId, waitRequestTimeout(deadline, this.now()));
+				if (status.state === "running") await this.sleep(Math.min(EMPTY_ANSWER_PAUSE_MS, Math.max(0, deadline - this.now())));
+				return status;
+			}
 			if (error instanceof McpNoAnswerError) return { state: "running" };
 			if (error instanceof McpToolError) return this.statusWithin(sessionId, waitRequestTimeout(deadline, this.now()));
 			throw error;

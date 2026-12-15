@@ -880,6 +880,72 @@ test('a wait the IDE does not answer ends once its time and a margin are over, a
   expect(Date.now() - startedAt).toBeLessThan(4_000)
 })
 
+// Value: protects=#59 row 20: a wait the IDE answers with nothing (a message with the request's id and neither result nor error, or an empty body) reads the session's status instead of guessing `running`: a session that paused or ended meanwhile is reported as such, and one that still runs is reported after a rest of 1 s, so the next slice does not ask again at once;
+//   fails_when=an IDE that answers every wait with nothing is asked again without a pause, slice after slice, or a Pause that came with such an answer is read as `running`;
+//   no_claim=that PhpStorm answers a wait with nothing (it was never seen to); the rest is counted on the backend's own clock, which the test moves
+test('a wait answered with nothing reads the status, and rests before a session that still runs is asked again', async () => {
+  // Arrange
+  scratch.arrange({
+    emptyAnswers: ['xdebug_control_session'],
+    sessions: { 'sess-1': { state: 'running', position: null } },
+  })
+  let rested = 0
+  const backend = new JetBrainsBackend({
+    ide: 'phpstorm',
+    project,
+    endpoint: ide.url,
+    sleep: (milliseconds) => {
+      rested += milliseconds
+      return Promise.resolve()
+    },
+  })
+  await backend.connect()
+
+  // Act
+  const stillRunning = await backend.waitForPause('sess-1', 10_000)
+  const restedWhileRunning = rested
+  scratch.arrange({
+    emptyAnswers: ['xdebug_control_session'],
+    sessions: { 'sess-1': { state: 'paused', position: { filePath: path.join(project, 'a.ts'), line: 3 } } },
+  })
+  const paused = await backend.waitForPause('sess-1', 10_000)
+
+  // Assert
+  expect(stillRunning).toEqual({ state: 'running' })
+  expect(restedWhileRunning).toBe(1_000)
+  expect(paused).toMatchObject({ state: 'paused', position: { line: 3 } })
+  expect(rested).toBe(1_000)
+})
+
+// Value: protects=#59 row 11: a start whose connection the IDE lets go of before it answers looks for the session it started, and returns it; when the IDE started none, the failure is the connection that went; and a message that has the request's id and neither result nor error is no answer to it;
+//   fails_when=the attach fails with DEBUG_IDE while its session runs in the IDE with no record (nothing ends it, and the next attach is told the configuration runs already), or an answer with nothing in it is read as a session that failed to say its id;
+//   no_claim=that PhpStorm lets go of a connection during a start (it was never seen to)
+test('a start whose connection breaks finds the session the IDE started all the same', async () => {
+  // Arrange
+  scratch.arrange({ runConfigurations: ['X'], dropsAfter: ['xdebug_start_debugger_session'] })
+  const backend = backendFor()
+  await backend.connect()
+
+  // Act
+  const started = await backend.start('X')
+  scratch.arrange({
+    runConfigurations: ['X'],
+    dropsAfter: ['xdebug_start_debugger_session'],
+    startsNothing: true,
+    sessions: {},
+  })
+  const nothingStarted: unknown = await backend.start('X').catch((error: unknown) => error)
+  scratch.arrange({ runConfigurations: ['X'], emptyAnswers: ['xdebug_list_breakpoints'] })
+  const emptyAnswer: unknown = await backend.listBreakpoints().catch((error: unknown) => error)
+
+  // Assert
+  expect(started).toMatchObject({ sessionId: 'sess-1', state: 'running' })
+  expect(nothingStarted).toMatchObject({ code: 'DEBUG_IDE' })
+  expect(String(nothingStarted)).toContain('closed the connection before it answered')
+  expect(emptyAnswer).toMatchObject({ code: 'DEBUG_IDE' })
+  expect(String(emptyAnswer)).toContain('gave no answer to tools/call')
+})
+
 // Value: protects=the stack and the values of a paused PHP frame are read from the toolset's answers as PhpStorm 2026.3.1 gave them: frames with plain paths, values from its text tree (`+ ` before a value with children, a type in braces, a value that is only its type), a nested value and an expression by their own tools;
 //   fails_when=a frame's file stays a URL, the `+ ` mark becomes part of a name, a type is kept in the value, or frameIndex, path or expression is sent under another name;
 //   no_claim=a leaf value of a PHP frame (none was seen live; `├─ $name = value {type}` is expected)
