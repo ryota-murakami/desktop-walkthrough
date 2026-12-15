@@ -200,6 +200,16 @@ export class JetBrainsBackend implements DebuggerBackend {
     return (await this.liveSessions(config)).length > 0
   }
 
+  async runningConfigs(): Promise<string[]> {
+    const result = await this.call('xdebug_get_debugger_status', {})
+    const sessions = isRecord(result) ? readRecords(result, 'sessions') : []
+    return sessions.flatMap((session) => {
+      const state = sessionState(readString(session, 'state'))
+      const config = readString(session, 'runConfigurationName') ?? readString(session, 'name')
+      return config !== undefined && (state === 'running' || state === 'paused') ? [config] : []
+    })
+  }
+
   /**
    * Starts a page session in a Chrome the IDE opens itself, through dw's run configuration of the
    * page's origin (written through the IDE when it is not there as it should be). When no session

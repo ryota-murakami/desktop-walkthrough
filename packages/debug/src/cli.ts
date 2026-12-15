@@ -528,6 +528,18 @@ async function attach(context: Context, args: string[]): Promise<number> {
           `"${pageRuns}" runs in the IDE already: stop it there, then run this command again (dw ends what it started, so it starts its own)`,
         )
       }
+      // The IDE names a Chrome's profile after its configuration with every sign as `_`: two addresses that
+      // differ only in signs (api.dev.test, api-dev.test) share one. The Chrome on it is then the one of the
+      // configuration that runs, and is not closed as a leftover
+      const sharing = (await backend.runningConfigs()).find(
+        (running) => ideBrowserProfileName(running) === ideBrowserProfileName(pageRuns),
+      )
+      if (sharing !== undefined) {
+        throw new DebugError(
+          'DEBUG_STATE',
+          `"${sharing}" runs in the IDE, and its Chrome is on the profile "${pageRuns}" would use (the IDE names both ${ideBrowserProfileName(pageRuns)}): stop it there, then run this command again`,
+        )
+      }
       // A Chrome an earlier session left on this configuration's profile stops the IDE at a dialog: looked
       // for among the caches of this IDE alone (another IDE's Chrome on that name may be one the user debugs in)
       const leftover = await closeLeftoverIdeBrowser(

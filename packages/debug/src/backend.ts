@@ -104,6 +104,8 @@ export interface DebuggerBackend {
   start(config: string): Promise<Started>
   /** Whether a session of the configuration named `config` runs or sits paused in the IDE right now. */
   isRunning(config: string): Promise<boolean>
+  /** The names of the run configurations a session of which runs or sits paused in the IDE right now. */
+  runningConfigs(): Promise<string[]>
   /**
    * Start a debugger session on a page, creating its configuration when none exists: in a Chrome the
    * IDE opens itself.

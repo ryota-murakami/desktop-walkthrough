@@ -10144,6 +10144,39 @@ kill "$users_chrome" 2>/dev/null
 # Its pid is forgotten (it is the last one kept): the suite's end would signal whatever took that pid since
 debug_pids=${debug_pids% $users_chrome}
 
+# Value: protects=#59 row 15: two addresses that differ only in signs (api.dev.test, api-dev.test) get one Chrome
+#   profile name from the IDE; while the configuration of one runs in the IDE, an attach on the other is refused
+#   before anything is closed or written, and says which configuration to stop;
+#   fails_when=the attach on api-dev.test takes the Chrome of the running api.dev.test session for a leftover of
+#   its own and closes it under the user;
+#   seam=the stand-in IDE lists a running session of the other configuration; a perl process on the shared
+#   profile's lock stands in for its Chrome; no_claim=that PhpStorm gives both one folder (the name is made as
+#   PhpStorm 2026.3.1 made it for localhost)
+# Arrange
+debug_fresh
+debug_scene ide '{"sessions":{"sess-user":{"state":"running","position":null,"config":"dw debug: http://api.dev.test"}}}'
+shared_profile="$debug_dir/caches/PhpStorm2026.3/JavaScriptDebugger/chrome-profiles/17301dde/JavascriptDebugType_dw_debug__http___api_dev_test"
+mkdir -p "$shared_profile"
+perl -e 'sleep 60' -- --user-data-dir="$shared_profile" > /dev/null 2>&1 &
+other_chrome=$!
+debug_pids="$debug_pids $other_chrome"
+disown "$other_chrome"
+ln -s "my-mac.local-$other_chrome" "$shared_profile/SingletonLock"
+rm -f "$debug_dir/kills"
+# Act
+debug_dw attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://api-dev.test/
+# Assert
+if [ "$code" = 1 ] \
+  && printf '%s\n' "$out" | grep -q '^dw: DEBUG_STATE "dw debug: http://api.dev.test" runs in the IDE, and its Chrome is on the profile "dw debug: http://api-dev.test" would use (the IDE names both JavascriptDebugType_dw_debug__http___api_dev_test): stop it there, then run this command again$' \
+  && [ -z "$(debug_calls create_new_file)" ] && [ -z "$(debug_calls xdebug_start_debugger_session)" ] && [ ! -s "$debug_dir/kills" ] \
+  && kill -0 "$other_chrome" 2>/dev/null && [ -L "$shared_profile/SingletonLock" ] && [ ! -e "$debug_home/debug/sessions.json" ]; then
+  pass "dw debug attach refuses a page whose Chrome profile a running configuration of another address uses"
+else
+  fail "dw debug attach on an address that shares its profile name with a running configuration (exit $code): $out | tools $(jq -c '.tool' "$debug_dir/ide/requests.jsonl" | tr '\n' ' ') | the other Chrome $(kill -0 "$other_chrome" 2>/dev/null && echo runs || echo gone)"
+fi
+kill -9 "$other_chrome" 2>/dev/null
+debug_pids=${debug_pids% $other_chrome}
+
 # Value: protects=a breakpoint dw set that moved with its code (the IDE lists its id at another line) is still dw's:
 #   asked for at its old line again, a new one is set there and both are on record, so --clear removes both;
 #   fails_when=the moved one's record is dropped as "removed by the user": it stays in the IDE for good;

@@ -1568,6 +1568,14 @@ var JetBrainsBackend = class {
 	async isRunning(config) {
 		return (await this.liveSessions(config)).length > 0;
 	}
+	async runningConfigs() {
+		const result = await this.call("xdebug_get_debugger_status", {});
+		return (isRecord(result) ? readRecords(result, "sessions") : []).flatMap((session) => {
+			const state = sessionState(readString(session, "state"));
+			const config = readString(session, "runConfigurationName") ?? readString(session, "name");
+			return config !== void 0 && (state === "running" || state === "paused") ? [config] : [];
+		});
+	}
 	/**
 	* Starts a page session in a Chrome the IDE opens itself, through dw's run configuration of the
 	* page's origin (written through the IDE when it is not there as it should be). When no session
@@ -3437,6 +3445,8 @@ async function attach(context, args) {
 		const backend = await connectedBackend(target, context.env);
 		if (pageRuns !== null) {
 			if (await backend.isRunning(pageRuns)) throw new DebugError("DEBUG_STATE", `"${pageRuns}" runs in the IDE already: stop it there, then run this command again (dw ends what it started, so it starts its own)`);
+			const sharing = (await backend.runningConfigs()).find((running) => ideBrowserProfileName(running) === ideBrowserProfileName(pageRuns));
+			if (sharing !== void 0) throw new DebugError("DEBUG_STATE", `"${sharing}" runs in the IDE, and its Chrome is on the profile "${pageRuns}" would use (the IDE names both ${ideBrowserProfileName(pageRuns)}): stop it there, then run this command again`);
 			if (await closeLeftoverIdeBrowser({
 				name: ideBrowserProfileName(pageRuns),
 				ide
