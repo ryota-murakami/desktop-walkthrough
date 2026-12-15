@@ -95,6 +95,25 @@ final class AskGrip: HoverCursorView {
     }
 }
 
+/// An answer the HUD wrote to `ask-answer.<id>` for a waiting `dw`, with what goes out if the HUD has to
+/// take it back.
+///
+/// Why it exists: a `dw` that ends between the HUD's look at the waiter and its write never takes the
+/// answer (issue 71, point 1); the HUD follows the file until it is gone ({@link HUD.followAskAnswer}).
+/// Made by {@link HUD.answerAsk}.
+struct AskAnswerOut {
+    /// The id of the card answered.
+    let cardID: String
+    /// `ask-answer.<id>`.
+    let path: String
+    /// The words on the pressed answer, for the bar.
+    let label: String
+    /// The late answer's message, sent to the inbox if the answer is taken back.
+    let lateMessage: String
+    /// The journal line of that late answer.
+    let journalLine: String
+}
+
 extension HUD {
     // MARK: approval prompt
 
@@ -334,7 +353,7 @@ extension HUD {
             question: askLabel.stringValue,
             okLabel: askOK.label,
             noLabel: askNo.label,
-            urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive()),
+            urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive(for: askID)),
             sound: settings.isOn("ask.sound")
         )
         deliverAskNotification(payload)
@@ -666,7 +685,7 @@ extension HUD {
     /// Answer the card on screen and close it.
     ///
     /// Why it exists: a press must reach the agent exactly once. A waiting `dw ask` / `dw wait-user`
-    /// takes it from `ask-answer`; with none waiting, or when `dw` has replaced the card since the HUD
+    /// takes it from `ask-answer.<id>`; with none waiting, or when `dw` has replaced the card since the HUD
     /// last read `ask.json` (issue 68), it goes to `bridge/inbox.jsonl` as the message
     /// {@link AskNotificationRule.lateAnswerMessage} builds ({@link AskNotificationRule.answerRoute}
     /// decides). Called by the card's two answers and by the actions of its system notification.
@@ -694,23 +713,28 @@ extension HUD {
         let held = AskHandover.take(askPath, holdingAt: askHeldPath)
         // Another card, or one that does not parse, goes back where it was: the press answers the card on screen only
         if let held, held.id != cardID { AskHandover.putBack(held, to: askPath) }
-        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: held?.id, waiterAlive: askWaiterAlive())
+        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: held?.id, waiterAlive: askWaiterAlive(for: cardID))
         askReplacedCardPressedAt = route == .lateAnswerToReplacedCard ? pressedAt : nil
         // While the card and what it was about are still on screen; not for a card dw replaced, whose
         // page may no longer be the one in front
         if AskNotificationRule.celebratesClear(firstAnswer: answer == "ok", route: route) { celebrateClear() }
         askOK.isBreathing = false
-        // One click gets strictly one delivery route: ask-answer or inbox.jsonl, never both
+        // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
+        // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
+        let lateMessage = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
+                                                                secondAnswer: answer != "ok", readingCard: askIsReadingCard)
         switch route {
         case .answer:
-            try? "\(cardID) \(answer)".write(toFile: askAnswerPath, atomically: true, encoding: .utf8)
+            // Named by the card, and written whole (atomically), so dw's rename takes all of it or none
+            let path = askAnswerPath(for: cardID)
+            try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)
+            askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
+                                        journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
+                                                                                               route: .lateAnswer, replacedByAnotherCard: false))
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-            // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
-            let text = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
-                                                             secondAnswer: answer != "ok", readingCard: askIsReadingCard)
-            appendLine(inboxPath, ["text": text])
+            appendLine(inboxPath, ["text": lateMessage])
             // A card that was there held another id, or none: replaced, not withdrawn
             appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
                                                                     replacedByAnotherCard: held != nil))
@@ -730,15 +754,45 @@ extension HUD {
         raiseAsk()
         setAskButton(shown: false)
         // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
-        // because its refresh reads ask.json: a card dw put in place of this one shows at once
+        // because its refresh reads ask.json: a card dw put in place of this one shows at once. That refresh
+        // also looks at the waiter once more, now that the answer is written ({@link HUD.followAskAnswer})
         notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
     }
 
-    /// True while a `dw ask` / `dw wait-user` process is polling for the answer (its pid is in ask-waiter).
-    func askWaiterAlive() -> Bool {
-        let text = ((try? String(contentsOfFile: askWaiterPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let pid = pid_t(text), pid > 0 else { return false }
-        return kill(pid, 0) == 0
+    /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`
+    /// waits for that card any more.
+    ///
+    /// Why it exists: `answerAsk` looks at the waiter before it writes. A `dw` that ends in between (killed,
+    /// or out of its wait because a message arrived) never takes the answer, and the press was lost (issue
+    /// 71, point 1). `dw` removes `ask-waiter` first and looks for the answer last, so a file still there
+    /// with no waiter is left for good. Only the side that removes the file has the answer: `dw` takes it
+    /// by rename, the HUD by `unlink`, so it goes out once. Called first by every {@link HUD.refresh}.
+    func followAskAnswer() {
+        guard let out = askAnswerOut else { return }
+        switch AskNotificationRule.answerFollowUp(answerFileExists: exists(out.path), waiterAliveForCard: askWaiterAlive(for: out.cardID)) {
+        case .waiting:
+            return
+        case .taken:
+            askAnswerOut = nil
+        case .takeBack:
+            askAnswerOut = nil
+            // dw renamed it first: it has the answer
+            guard unlink(out.path) == 0 else { return }
+            let sentAt = Date()
+            appendLine(inboxPath, ["text": out.lateMessage])
+            appendJournal(out.journalLine)
+            notePending(out.label, route: .message, at: sentAt)
+        }
+    }
+
+    /// True while a `dw ask` / `dw wait-user` process polls for the answer to this card: `ask-waiter`
+    /// names its pid and the card, and the pid lives ({@link AskNotificationRule.waiter}).
+    ///
+    /// @param cardID - The card whose waiter is asked for.
+    func askWaiterAlive(for cardID: String) -> Bool {
+        let text = (try? String(contentsOfFile: askWaiterPath, encoding: .utf8)) ?? ""
+        guard let waiter = AskNotificationRule.waiter(contents: text), waiter.cardID == cardID else { return false }
+        return kill(waiter.pid, 0) == 0
     }
 
     @objc func askOKTapped() { answerAsk("ok") }

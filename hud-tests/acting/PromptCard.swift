@@ -1,5 +1,6 @@
 // The acting check's Prompt card and the files it shares with `dw` (issue 71): a press on a card whose
-// `ask.json` is missing or empty (W93). Read from the HUD's own files. It runs after the late answers
+// `ask.json` is missing or empty (W93); an answer whose `dw` ended before taking it, one `dw` took, and a
+// waiter of another card (W94). Read from the HUD's own files. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
 import AppKit
 
@@ -16,6 +17,44 @@ extension ActingCheck {
         }
     }
 
+    /// Every `ask-answer.<id>` in the state folder, by name.
+    func answerFiles() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: stateDir)) ?? []).filter { $0.hasPrefix("ask-answer.") }.sorted()
+    }
+
+    /// Remove every `ask-answer.<id>`, as the `dw` of each card would take it.
+    func removeAnswerFiles() {
+        for name in answerFiles() { try? FileManager.default.removeItem(atPath: "\(stateDir)/\(name)") }
+    }
+
+    /// What `ask-answer.<id>` of a card holds, or "(none)" while it is missing.
+    func answerFile(_ cardID: String) -> String {
+        (try? String(contentsOfFile: askAnswerPath(for: cardID), encoding: .utf8)) ?? "(none)"
+    }
+
+    /// Write `ask-waiter` as `cmd_ask` does, with this process standing in for the `dw` that waits for a card.
+    func waitAsThisProcess(for cardID: String) {
+        try? "\(ProcessInfo.processInfo.processIdentifier) \(cardID)".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+    }
+
+    /// The route of the pending press the bar shows, as a word, or "(none)" while no press is pending.
+    private func pendingWay() -> String {
+        switch hud.pendingInput?.route {
+        case .answer?: return "answer"
+        case .message?: return "message"
+        case .stop?: return "stop"
+        case nil: return "(none)"
+        }
+    }
+
+    /// A process that stands in for a waiting `dw`: alive until it is ended.
+    private func standInForDW() -> Process? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["60"]
+        return (try? process.run()) == nil ? nil : process
+    }
+
     /// Open a card from `ask.json` and wait until both of its answers can be pressed.
     ///
     /// @param json - The card's `ask.json`, as `cmd_ask` in scripts/dw writes it.
@@ -28,11 +67,13 @@ extension ActingCheck {
         }
     }
 
-    /// W93: presses on Prompt cards and the files they share with `dw`.
+    /// W93 and W94: presses on Prompt cards and the files they share with `dw`.
     func phasePromptCard() {
         defer {
             // Leave no card, waiter, answer or pending press for the layouts
-            for path in [askPath, askHeldPath, askWaiterPath, askAnswerPath] { try? FileManager.default.removeItem(atPath: path) }
+            for path in [askPath, askHeldPath, askWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            hud.askAnswerOut = nil
             hud.pendingInput = nil
             hud.pendingBar.removeFromSuperlayer()
             hud.refresh()
@@ -52,7 +93,8 @@ extension ActingCheck {
         //   (it shows none: the file does not parse)
         report.test("W93", "a press on a Prompt card whose ask.json is missing or empty reaches the inbox and leaves the file as it was") { expect in
             // Arrange: no dw process waits
-            for path in [askWaiterPath, askAnswerPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
+            for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
             let card = { (id: String, text: String) in
                 "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"\(id)\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"\(text)\"}"
             }
@@ -73,7 +115,7 @@ extension ActingCheck {
             let emptyAppended = Array(inboxLines().dropFirst(beforeEmpty))
             let sizeAfterEmpty = (try? FileManager.default.attributesOfItem(atPath: askPath))?[.size] as? NSNumber
             let heldAfterEmpty = FileManager.default.fileExists(atPath: askHeldPath)
-            let answerWritten = FileManager.default.fileExists(atPath: askAnswerPath)
+            let answerWritten = !answerFiles().isEmpty
             // Assert
             expect.equal([missingOpened, emptyOpened], [true, true], "both cards came up with both answers enabled")
             expect.equal(missingAppended, ["[HUD] ❓ このまま進めますか → 「続ける」を押しました"], "inbox lines after the press with ask.json missing")
@@ -82,6 +124,78 @@ extension ActingCheck {
             expect.equal(emptyAppended, ["[HUD] ❓ この変更を送りますか → 「キャンセル」を押しました"], "inbox lines after the press with ask.json empty")
             expect.equal(sizeAfterEmpty?.intValue, 0, "the size of ask.json after the press with ask.json empty")
             expect.equal([heldAfterEmpty, answerWritten], [false, false], "the held copy, and an answer file, after the press with ask.json empty")
+        }
+
+        // Value: protects=issue 71, point 1: an answer written for a waiting dw that ends without taking it (killed, or
+        //   out of its wait because a message arrived) reaches the inbox once, as a late answer, at a later refresh, and
+        //   its file goes; while that dw lives the answer stays for it; an answer dw takes sends nothing more; a waiter
+        //   that names another card does not count, and the press goes to the inbox at once;
+        //   fails_when=the HUD looks at the waiter only before it writes (the answer of a dw that ended stays for good),
+        //   takes back an answer dw took or still waits for (sent twice), or counts a waiter of any card (the answer is
+        //   written for a dw that waits for another card);
+        //   why_new=W87, W90 and W91 hand the answer to a waiter that never ends, and remove the file themselves;
+        //   seam=/bin/sleep stands in for dw: its pid and the card in ask-waiter, ended with SIGTERM; the card's own
+        //   buttons pressed; inbox.jsonl and the answer files read back;
+        //   no_claim=dw's side of the race between its rename and the HUD's removal (scripts/dw-check)
+        report.test("W94", "an answer whose dw ended before taking it reaches the inbox once, one dw took sends nothing more, and a waiter of another card does not count") { expect in
+            // Arrange
+            for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            let card = { (id: String, text: String) in
+                "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"\(id)\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"\(text)\"}"
+            }
+            // Act: dw waits for w94-1, the user presses, and dw ends before it takes the answer
+            let firstDW = standInForDW()
+            try? "\(firstDW?.processIdentifier ?? 0) w94-1".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+            let firstOpened = openCard(card("w94-1", "このファイルを消しますか"), id: "w94-1")
+            let beforeFirst = inboxLines().count
+            hud.askOK.performClick(nil)
+            let routeAfterPress = pendingWay()
+            let answerAfterPress = answerFile("w94-1")
+            spin(0.6)
+            let whileDWLives = (answerFile("w94-1"), inboxLines().count - beforeFirst)
+            firstDW?.terminate()
+            firstDW?.waitUntilExit()
+            let takenBack = reach { self.answerFile("w94-1") == "(none)" && self.inboxLines().count > beforeFirst }
+            spin(0.6)
+            let firstAppended = Array(inboxLines().dropFirst(beforeFirst))
+            let routeAfterTakeBack = pendingWay()
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            // Act: dw waits for w94-2 and takes the answer, then ends as dw does (its line in ask-waiter goes)
+            let secondDW = standInForDW()
+            try? "\(secondDW?.processIdentifier ?? 0) w94-2".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+            let secondOpened = openCard(card("w94-2", "この変更を送りますか"), id: "w94-2")
+            let beforeSecond = inboxLines().count
+            hud.askOK.performClick(nil)
+            let secondWritten = answerFile("w94-2")
+            removeAnswerFiles()
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            secondDW?.terminate()
+            secondDW?.waitUntilExit()
+            spin(0.6)
+            let secondAppended = Array(inboxLines().dropFirst(beforeSecond))
+            // Act: the dw that waits names another card than the one on screen
+            let otherDW = standInForDW()
+            try? "\(otherDW?.processIdentifier ?? 0) w94-other".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+            let thirdOpened = openCard(card("w94-3", "このまま進めますか"), id: "w94-3")
+            let beforeThird = inboxLines().count
+            hud.askOK.performClick(nil)
+            let thirdAppended = Array(inboxLines().dropFirst(beforeThird))
+            let thirdFiles = answerFiles()
+            otherDW?.terminate()
+            otherDW?.waitUntilExit()
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            // Assert
+            expect.equal([firstOpened, secondOpened, thirdOpened], [true, true, true], "the three cards came up with both answers enabled")
+            expect.equal([routeAfterPress, answerAfterPress], ["answer", "w94-1 ok"], "the pending route, and ask-answer.w94-1, right after the press with dw waiting")
+            expect.equal("\(whileDWLives.0) / \(whileDWLives.1)", "w94-1 ok / 0", "ask-answer.w94-1, and the inbox lines added, 0.6 s later with dw still alive")
+            expect.equal(takenBack, true, "ask-answer.w94-1 gone and an inbox line added within 3 s of dw's end")
+            expect.equal(firstAppended, ["[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"], "inbox lines after dw ended without taking the answer")
+            expect.equal(routeAfterTakeBack, "message", "the pending route after the answer was taken back")
+            expect.equal(secondWritten, "w94-2 ok", "ask-answer.w94-2 right after the press with dw waiting")
+            expect.equal(secondAppended, [], "inbox lines after dw took the answer and ended")
+            expect.equal(thirdAppended, ["[HUD] ❓ このまま進めますか → 「続ける」を押しました"], "inbox lines after a press with the waiter of another card")
+            expect.equal(thirdFiles, [], "answer files after a press with the waiter of another card")
         }
     }
 }

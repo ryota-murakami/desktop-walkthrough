@@ -9,6 +9,7 @@
 // - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
 // - One line appended to a file dw and the Bridges write too: whole, never through a link or into a pipe (U278 to U280)
 // - ask.json taken by rename at a press, a card not pressed put back, a newer card left in place (U281)
+// - Which dw waits for which card, and an answer whose dw is gone taken back (U282 and U283)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -751,5 +752,49 @@ func askHandoverTests(_ report: TestReport) {
         expect.equal(askAfterNewer, newer, "ask.json after a put-back met a newer card")
         expect.equal(heldAfterNewer, false, "the held file after a put-back met a newer card")
         expect.equal(empty, HeldCard(path: held, id: nil), "the card taken from an empty ask.json")
+    }
+}
+
+/// U282 and U283: which `dw` waits for which card, and what becomes of an answer written for one (issue 71).
+func askWaiterTests(_ report: TestReport) {
+    // Value: protects=issue 71: ask-waiter counts for the card it names only: "<pid> <card id>" gives both, and a pid
+    //   alone (as dw wrote it before), a pid that is no number, a line without a card or an empty file give no waiter,
+    //   so the HUD never hands one card's answer to the dw of another;
+    //   fails_when=waiter reads a pid alone as a waiter of any card, or drops the card id;
+    //   seam=none;
+    //   no_claim=that the pid lives (HUD.askWaiterAlive(for:) asks kill(pid, 0)); dw's side (scripts/dw-check)
+    report.test("U282", "ask-waiter names the dw and the card it waits for, and anything else is no waiter") { expect in
+        // Act
+        let named = AskNotificationRule.waiter(contents: "4242 1765780800-4242")
+        let withNewline = AskNotificationRule.waiter(contents: "4242 1765780800-4242\n")
+        let pidAlone = AskNotificationRule.waiter(contents: "4242")
+        let notANumber = AskNotificationRule.waiter(contents: "abc 1765780800-4242")
+        let empty = AskNotificationRule.waiter(contents: "")
+        // Assert
+        expect.equal(named.map { "\($0.pid) \($0.cardID)" }, "4242 1765780800-4242", "the waiter of \"4242 1765780800-4242\"")
+        expect.equal(withNewline.map { "\($0.pid) \($0.cardID)" }, "4242 1765780800-4242", "the waiter of the same line with a newline")
+        expect.equal(pidAlone.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of a pid alone")
+        expect.equal(notANumber.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of a pid that is no number")
+        expect.equal(empty.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of an empty file")
+    }
+
+    // Value: protects=issue 71, point 1: an answer the HUD wrote for a waiting dw is delivered once: gone means dw took
+    //   it; there with its dw still waiting means look again; there with no dw waiting for that card means the HUD takes
+    //   it back and sends it as a late answer;
+    //   fails_when=answerFollowUp waits for good on an answer whose dw is gone (the press is lost), or takes back an
+    //   answer dw already took or still waits for (it would be delivered twice);
+    //   seam=none;
+    //   no_claim=the race between the HUD's removal and dw's rename (W94 in hud-acting-check, and scripts/dw-check)
+    report.test("U283", "an answer whose dw is gone is taken back, one dw took is done, and one dw still waits for stays") { expect in
+        // Act
+        let taken = AskNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForCard: false)
+        let takenWhileWaiting = AskNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForCard: true)
+        let waiting = AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: true)
+        let left = AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: false)
+        // Assert
+        expect.equal(taken, .taken, "an answer file gone, no waiter")
+        expect.equal(takenWhileWaiting, .taken, "an answer file gone, its dw still alive")
+        expect.equal(waiting, .waiting, "an answer file there, its dw waiting")
+        expect.equal(left, .takeBack, "an answer file there, no dw waiting for its card")
     }
 }

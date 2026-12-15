@@ -85,10 +85,16 @@ let askPath = "\(stateDir)/ask.json"
 /// Where a press holds the card it took from `ask.json` by rename, for the length of that one call:
 /// removed when the press answered it, put back when it was another card ({@link AskHandover}).
 let askHeldPath = "\(stateDir)/.ask-pressed.json"
-let askAnswerPath = "\(stateDir)/ask-answer"
+/// The answer to one card, `"<id> ok|no"`, written by the HUD while a `dw` waits for that card. `dw` takes
+/// it by rename; the HUD takes it back by removing it once no `dw` waits for that card (`HUD.followAskAnswer`).
+///
+/// @param cardID - The id of the card answered, as `ask.json` holds it.
+/// @returns `ask-answer.<id>` in the state folder.
+func askAnswerPath(for cardID: String) -> String { "\(stateDir)/ask-answer.\(cardID)" }
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
 let askPositionPath = "\(stateDir)/ask-position"
-/// Pid of the `dw` process currently waiting for the answer (absent or dead = nobody waiting).
+/// `<pid> <card id>` of the `dw` process waiting for the answer to that card (absent, dead, or another card's =
+/// nobody waits for the card on screen). The `dw` that wrote it last is the one there; it removes its own line only.
 let askWaiterPath = "\(stateDir)/ask-waiter"
 let feedPath = "\(bridgeDir)/feed.jsonl"
 let statePath = "\(bridgeDir)/state.json"
@@ -487,6 +493,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When a card that `dw` had replaced was last pressed (nil = the last press was on the open card):
     /// presses within one double-click interval of it are passed over ({@link AskNotificationRule.ignoresPress}).
     var askReplacedCardPressedAt: Date?
+    /// An answer written for a waiting `dw` that `dw` has not taken yet, looked at on every refresh
+    /// ({@link HUD.followAskAnswer}); nil once it was taken or taken back.
+    var askAnswerOut: AskAnswerOut?
     /// When the current question was first observed continuously out of sight (nil while in sight).
     var askOutOfSightSince: Date?
     /// Id of the question for which a system notification was already delivered (at most one per question).
@@ -994,6 +1003,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
 
     func refresh() {
+        // First: an answer whose dw is gone goes out as a late answer, and its line is on the bar below
+        followAskAnswer()
         applyPlaceRequest()
         syncModState()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

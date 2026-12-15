@@ -1166,16 +1166,19 @@ cmd_step() {
 
 # ---- questions to the user ----------------------------------------------------------------------
 
-# Consume an answer for open question ID from ask-answer if present, exiting 0 (ok) or 1 (no).
+# Consume an answer for open question ID from ask-answer.ID if present, exiting 0 (ok) or 1 (no).
 # READING is true for a reading card (dw wait-user --read), whose second answer is a pause.
 # Returns 1 without exiting when no matching answer is present yet.
+# The file is taken by rename: the HUD takes back an answer whose waiter looks gone by removing the file,
+# so exactly one of the two has it, and an answer is never delivered twice
 take_ask_answer() {
-  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans=""
-  [ -f "$DW_HOME/ask-answer" ] || return 1
-  { IFS= read -r ans < "$DW_HOME/ask-answer"; } 2>/dev/null || true
+  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" taken="$DW_HOME/.ask-answer.$1.$$"
+  [ -f "$DW_HOME/ask-answer.$id" ] || return 1
+  mv -f "$DW_HOME/ask-answer.$id" "$taken" 2>/dev/null || return 1
+  { IFS= read -r ans < "$taken"; } 2>/dev/null || true
+  rm -f "$taken"
   ans="${ans%$'\r'}"
   [ "${ans%% *}" = "$id" ] || return 1
-  rm -f "$DW_HOME/ask-answer"
   if [ "${ans##* }" = ok ]; then
     journal "  → 「${ok_label}」"; echo "✅ ${ok_label}: the user answered yes / finished"
     # After a hand-over the agent learns how much of the page was marked as read
@@ -1190,6 +1193,14 @@ take_ask_answer() {
     echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
   fi
   exit 1
+}
+
+# Remove ask-waiter if it still holds this dw's own line (ASK_WAITER_LINE, set by cmd_ask): a dw that opened
+# a card after this one wrote its own line there, and the HUD counts that dw as the waiter of its card
+release_ask_waiter() {
+  [ -n "${ASK_WAITER_LINE:-}" ] || return 0
+  [ "$(cat "$DW_HOME/ask-waiter" 2>/dev/null)" = "$ASK_WAITER_LINE" ] && rm -f "$DW_HOME/ask-waiter"
+  return 0
 }
 
 # A yes/no approval answered with one click on the HUD. The wait is bounded like gate(): exit 75 leaves
@@ -1241,7 +1252,6 @@ cmd_ask() {
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
-    rm -f "$DW_HOME/ask-answer"
     # "read" is there only for a reading card. Written under a name of its own and renamed over ask.json:
     # a > would empty ask.json before jq writes it, and a press or a dw that died then would leave it empty
     if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
@@ -1261,9 +1271,11 @@ cmd_ask() {
     journal "${icon} ${text}（${ok_label}／${no_label}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
   fi
   hidden_note "the question"
-  # Tell the HUD someone is waiting; once this process is gone, a click is delivered as a chat message
-  printf '%s' "$$" > "$DW_HOME/ask-waiter"
-  trap 'rm -f "$DW_HOME/ask-waiter"' EXIT
+  # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.
+  # Another dw may write its own line over it: a dw removes ask-waiter only while it holds its own
+  printf '%s %s' "$$" "$id" > "$DW_HOME/ask-waiter"
+  ASK_WAITER_LINE="$$ $id"
+  trap release_ask_waiter EXIT
   start_ms=$(now_ms)
   while :; do
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
@@ -1298,8 +1310,8 @@ cmd_ask() {
         if [ "$ack_waited" -ge 12 ] && [ $(($(now_ms) - ack_start_ms)) -ge 2000 ]; then break; fi
         sleep 0.1; ack_waited=$((ack_waited + 1))
       done
-      # Remove ask-waiter first, then check ask-answer once more so a click written while ask-waiter existed is never lost
-      rm -f "$DW_HOME/ask-waiter"
+      # Remove ask-waiter first, then check the answer once more so a click written while ask-waiter existed is never lost
+      release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       if [ "$ack_confirmed" = 1 ]; then
         echo "✉️ the user sent a message from the HUD while the question was open: read it and answer it first. The question stays on the HUD: run 'dw $kind --wait' afterwards to wait for it again" >&2
@@ -1311,9 +1323,15 @@ cmd_ask() {
     # A HUD replaced by a new build is back within seconds, with the question still open: only a HUD
     # that stays gone ends the wait (15 s = 150 ticks at 0.1 s)
     if hud_alive; then gone=0; else gone=$((gone + 1)); fi
-    [ "$gone" -ge 150 ] && { echo "❓ the HUD closed before an answer: ask in the chat instead" >&2; exit 3; }
+    if [ "$gone" -ge 150 ]; then
+      # As on every way out but Stop: ask-waiter goes first, the answer is looked for last
+      release_ask_waiter
+      take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
+      echo "❓ the HUD closed before an answer: ask in the chat instead" >&2
+      exit 3
+    fi
     if [ "$waited" -ge $((limit * 10)) ] || { [ "$waited" -ge $((limit * 6)) ] && [ $(($(now_ms) - start_ms)) -ge $((limit * 1000)) ]; }; then
-      rm -f "$DW_HOME/ask-waiter"
+      release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
       exit 75
@@ -4005,6 +4023,8 @@ cmd_start() {
   # A previous HUD must not keep running beside the new one
   if hud_alive; then touch "$DW_HOME/quit"; sleep 1.5; hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null; fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
+  # No card, waiter or answer of an earlier walkthrough is read by this one
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.*
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
@@ -4231,7 +4251,7 @@ cmd_end() {
     for i in 1 2 3 4 5 6; do sleep 0.5; hud_alive || break; done
     hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
   fi
-  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-answer" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" \
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \

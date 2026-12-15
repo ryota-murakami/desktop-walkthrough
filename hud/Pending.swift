@@ -112,8 +112,8 @@ extension HUD {
             let isAntigravity = harness == "antigravity"
             let taken: Bool
             switch pending.route {
-            // The waiting process deletes the answer file when it has read it
-            case .answer: taken = !exists(askAnswerPath)
+            // The waiting process takes the answer file away when it has read it
+            case .answer: taken = askAnswerOut.map { !exists($0.path) } ?? true
             // Under Antigravity, transcript sync rewrites feed.jsonl on every tool call, so only a matching
             // bridge/ack proves delivery; Claude Code keeps the legacy feedPath fallback.
             case .message:

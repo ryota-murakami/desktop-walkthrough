@@ -6742,25 +6742,31 @@ fi
 
 echo "== fast ask, wait-user exit 76, and gate polling (issue 15)"
 ask_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
+# Answer the card in HOME's ask.json with ANSWER (ok or no) as the HUD does: into ask-answer.<id>, the file named by
+# the card, written under another name and renamed into place
+answer_card() {
+  local home="$1" answer="$2" id
+  id=$(jq -r '.id' "$home/ask.json" 2>/dev/null)
+  printf '%s %s\n' "$id" "$answer" > "$home/.answer.$$" && mv -f "$home/.answer.$$" "$home/ask-answer.$id"
+}
 ask_home="$scratch/ask-fast"
 mkdir -p "$ask_home/bridge"
 printf '%s\n' "$$" > "$ask_home/hud.pid"
 printf '%s\n' "$(date +%s)" > "$ask_home/hud.alive"
 
-# Value: protects=dw ask returns within 0.15 s (+0.05 s tolerance) of ask-answer being written;
+# Value: protects=dw ask returns within 0.15 s (+0.05 s tolerance) of ask-answer.<id> being written;
 #   fails_when=cmd_ask still sleeps 0.5 s between checks;
-#   no_claim=real HUD Prompt card click latency (ask-answer is written directly)
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
+#   no_claim=real HUD Prompt card click latency (ask-answer.<id> is written directly)
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
 DW_HOME="$ask_home" DW_ASK_WAIT=5 scripts/dw ask "高速応答テスト" > "$ask_home/fast.out" 2> "$ask_home/fast.err" &
 fast_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
-fast_id=$(jq -r '.id' "$ask_home/ask.json" 2>/dev/null)
 t_ans_start=$(ask_ms)
-printf '%s ok\n' "$fast_id" > "$ask_home/ask-answer"
+answer_card "$ask_home" ok
 wait "$fast_pid"; fast_rc=$?
 t_ans_elapsed=$(( $(ask_ms) - t_ans_start ))
 if [ "$fast_rc" = 0 ] && [ "$t_ans_elapsed" -le 500 ]; then
-  pass "dw ask returns promptly after ask-answer (${t_ans_elapsed} ms)"
+  pass "dw ask returns promptly after ask-answer.<id> (${t_ans_elapsed} ms)"
 else
   fail "dw ask fast answer: rc=$fast_rc elapsed=${t_ans_elapsed}ms out=$(cat "$ask_home/fast.out") err=$(cat "$ask_home/fast.err")"
 fi
@@ -6768,7 +6774,7 @@ fi
 # Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 after 2 s (±0.2 s) with ask.json kept;
 #   fails_when=tick count for 0.1 s polling drifts past 2.2 s or exits before 1.8 s;
 #   no_claim=how long the model itself takes to respond
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 t_lim_start=$(ask_ms)
 DW_HOME="$ask_home" DW_ASK_WAIT=2 scripts/dw ask "2秒上限テスト" > "$ask_home/lim.out" 2> "$ask_home/lim.err"
 lim_rc=$?
@@ -6782,7 +6788,7 @@ fi
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;
 #   fails_when=dw wait-user ignores inbox growth, waits 2 s despite a valid ack, deletes ask.json, or drops the stderr hint;
 #   no_claim=real Claude Code Bridge delivery latency (stand-in ack is written directly)
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "読んでください" > "$ask_home/m76.out" 2> "$ask_home/m76.err" &
 m76_pid=$!
 # ask-waiter is written only after inbox_size baseline is captured
@@ -6802,8 +6808,7 @@ fi
 # Value: protects=dw wait-user --wait resumes waiting for the same open question after exit 76 (and returns an already-written answer immediately);
 #   fails_when=--wait forgets the question or misses an answer written while no waiter ran;
 #   no_claim=none beyond protects
-m76_id=$(jq -r '.id' "$ask_home/ask.json" 2>/dev/null)
-printf '%s ok\n' "$m76_id" > "$ask_home/ask-answer"
+answer_card "$ask_home" ok
 t_w_start=$(ask_ms)
 DW_HOME="$ask_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$ask_home/wait_again.out" 2> "$ask_home/wait_again.err"
 w_rc=$?
@@ -6817,7 +6822,7 @@ fi
 # Value: protects=an older ack offset (smaller than new inbox size) does not count, so dw wait-user waits 2 s (±0.2 s) before exiting 76 with unconfirmed notice;
 #   fails_when=stale ack from an earlier message ends the wait early before delivery or falsely claims delivery confirmed;
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 printf '{"text":"古いメッセージ"}\n' > "$ask_home/bridge/inbox.jsonl"
 old_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"inbox","at":%s,"startOffset":0,"offset":%s}\n' "$(ask_ms)" "$old_sz" > "$ask_home/bridge/ack"
@@ -6837,7 +6842,7 @@ fi
 # Value: protects=an ack for a later message B (startOffset > base) after message A was skipped does NOT confirm A's delivery;
 #   fails_when=offset>=cur_inbox alone treats a later message's ack as confirmation for a skipped message;
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "スキップ後ackテスト" > "$ask_home/skipack.out" 2> "$ask_home/skipack.err" &
 skip_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
@@ -6859,7 +6864,7 @@ fi
 # Value: protects=a control ack does not satisfy inbox delivery, so dw wait-user waits 2 s (±0.2 s) before exiting 76;
 #   fails_when=kind=="control" ends the inbox-ack wait early;
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "control ackテスト" > "$ask_home/ctrlack.out" 2> "$ask_home/ctrlack.err" &
 ctrl_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
@@ -6875,18 +6880,17 @@ else
   fail "control ack wait: rc=$ctrl_rc elapsed=${t_ctrl_elapsed}ms"
 fi
 
-# Value: protects=an answer written to ask-answer while cmd_ask waits for bridge/ack returns exit 0 promptly before the 2 s ack deadline;
-#   fails_when=cmd_ask ignores ask-answer during the 2 s ack wait (so it either exits 76 or only returns at the 2 s fallback);
+# Value: protects=an answer written to ask-answer.<id> while cmd_ask waits for bridge/ack returns exit 0 promptly before the 2 s ack deadline;
+#   fails_when=cmd_ask ignores ask-answer.<id> during the 2 s ack wait (so it either exits 76 or only returns at the 2 s fallback);
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw ask "ack待ち中の回答テスト" > "$ask_home/during_ack.out" 2> "$ask_home/during_ack.err" &
 dack_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
-dack_id=$(jq -r '.id' "$ask_home/ask.json" 2>/dev/null)
 t_dack_start=$(ask_ms)
 printf '{"text":"メッセージ先行"}\n' >> "$ask_home/bridge/inbox.jsonl"
 sleep 0.25
-printf '%s ok\n' "$dack_id" > "$ask_home/ask-answer"
+answer_card "$ask_home" ok
 wait "$dack_pid"; dack_rc=$?
 t_dack_elapsed=$(( $(ask_ms) - t_dack_start ))
 if [ "$dack_rc" = 0 ] && [ "$t_dack_elapsed" -lt 1200 ]; then
@@ -6896,19 +6900,19 @@ else
 fi
 
 # Value: protects=an answer written right as ask-waiter is removed by a matching ack (not the 10 s timeout) is returned by the final re-check;
-#   fails_when=cmd_ask exits 76 without re-checking ask-answer after removing ask-waiter, or only reaches teardown at the 10 s timeout;
+#   fails_when=cmd_ask exits 76 without re-checking ask-answer.<id> after removing ask-waiter, or only reaches teardown at the 10 s timeout;
 #   no_claim=uses an in_dw stand-in rm hook to deterministically hit the post-waiter-removal race window
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 bash -c '
   source "$1"
   hud_alive() { return 0; }
   rm() {
     command rm "$@"
     for arg in "$@"; do
-      if [ "$arg" = "$DW_HOME/ask-waiter" ] && [ -f "$DW_HOME/ask.json" ] && [ ! -f "$DW_HOME/ask-answer" ]; then
+      if [ "$arg" = "$DW_HOME/ask-waiter" ] && [ -f "$DW_HOME/ask.json" ]; then
         local qid
         qid=$(jq -r ".id" "$DW_HOME/ask.json")
-        printf "%s ok\n" "$qid" > "$DW_HOME/ask-answer"
+        [ -f "$DW_HOME/ask-answer.$qid" ] || printf "%s ok\n" "$qid" > "$DW_HOME/ask-answer.$qid"
       fi
     done
   }
@@ -6962,12 +6966,12 @@ printf '%s\n' "$(date +%s)" > "$read_home/hud.alive"
 #   fails_when=--read is taken as words of the question, a preset label is missing, a button for questions
 #   (もっと詳しく) is added, or read is absent;
 #   no_claim=how the HUD draws the card (ask.json is read back; no HUD runs, hud.pid is this check's own pid)
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --read "ページ 3 を読んでください" > "$read_home/open.out" 2> "$read_home/open.err" &
 open_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
 open_card=$(jq -c '[.text, .ok, .no, .buttons, .read]' "$read_home/ask.json" 2>/dev/null)
-printf '%s ok\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+answer_card "$read_home" ok
 wait "$open_pid"; open_rc=$?
 if [ "$open_card" = '["ページ 3 を読んでください","次へ","中断",["読んでいます"],true]' ] && [ "$open_rc" = 0 ]; then
   pass "dw wait-user --read opens the reading card: 次へ / 中断 and the one feedback button 読んでいます"
@@ -6979,12 +6983,12 @@ fi
 #   (⏸ 中断: the user paused the reading: ask nothing), with no order to ask in the chat;
 #   fails_when=the reading card's second answer prints the ❌ line that sends the agent to the chat, or exits 0;
 #   no_claim=what the agent does with the line (the manual's eval question pause-reading asks that); the answer is
-#   written to ask-answer directly, standing in for a click on the HUD
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+#   written to ask-answer.<id> directly, standing in for a click on the HUD
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --read "ページ 3 を読んでください" > "$read_home/pause.out" 2> "$read_home/pause.err" &
 pause_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
-printf '%s no\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+answer_card "$read_home" no
 wait "$pause_pid"; pause_rc=$?
 if [ "$pause_rc" = 1 ] && grep -qF "⏸ 中断: the user paused the reading: ask nothing" "$read_home/pause.out" \
   && ! grep -qF "ask in the chat what happened" "$read_home/pause.out"; then
@@ -6997,13 +7001,13 @@ fi
 #   and answers its 中断 with the pause line and exit 1;
 #   fails_when=--wait forgets that the open card is a reading card and prints the ❌ line;
 #   no_claim=none beyond protects
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=1 scripts/dw wait-user --read "ページ 4 を読んでください" > "$read_home/left.out" 2> "$read_home/left.err"
 left_rc=$?
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$read_home/again.out" 2> "$read_home/again.err" &
 again_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && break; sleep 0.02; done
-printf '%s no\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+answer_card "$read_home" no
 wait "$again_pid"; again_rc=$?
 if [ "$left_rc" = 75 ] && [ "$again_rc" = 1 ] && grep -qF "⏸ 中断: the user paused the reading: ask nothing" "$read_home/again.out" \
   && ! grep -qF "ask in the chat what happened" "$read_home/again.out"; then
@@ -7016,12 +7020,12 @@ fi
 #   second answer (できない・中断) still exits 1 with the line that sends the agent to ask in the chat;
 #   fails_when=every wait-user card becomes a pause, or ask.json carries read for a card opened without --read;
 #   no_claim=none beyond protects
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user "ログインしてください" > "$read_home/step.out" 2> "$read_home/step.err" &
 step_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
 step_has_read=$(jq -r 'has("read")' "$read_home/ask.json" 2>/dev/null)
-printf '%s no\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+answer_card "$read_home" no
 wait "$step_pid"; step_rc=$?
 if [ "$step_has_read" = false ] && [ "$step_rc" = 1 ] \
   && grep -qF "❌ できない・中断: the user declined / could not do it: ask in the chat what happened" "$read_home/step.out" \
@@ -7038,12 +7042,12 @@ fi
 # Open one reading card with dw wait-user ARGS, print [text, ok, no, buttons, read] of its ask.json, answer 次へ
 read_card_with() {
   local pid
-  rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter"
+  rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter"
   DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user "$@" > "$read_home/flags.out" 2> "$read_home/flags.err" &
   pid=$!
   for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
   jq -c '[.text, .ok, .no, .buttons, .read]' "$read_home/ask.json" 2>/dev/null
-  printf '%s ok\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+  answer_card "$read_home" ok
   wait "$pid"
 }
 flags_ok_after=$(read_card_with --read "X" --ok "読みました" --button "あとで")
@@ -7063,7 +7067,7 @@ fi
 #   stderr hint to answer it first, and leaves the card (ask.json, still a reading card) for dw wait-user --wait;
 #   fails_when=the reading card ignores the message, deletes ask.json, or loses read;
 #   no_claim=real Bridge delivery (the inbox line and the matching bridge/ack are written directly)
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=10 scripts/dw wait-user --read "ページ 5 を読んでください" > "$read_home/question.out" 2> "$read_home/question.err" &
 question_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
@@ -7081,7 +7085,7 @@ fi
 # Value: protects=dw ask refuses --read with exit 1 and "dw: dw ask takes no --read" on stderr, writing no ask.json;
 #   fails_when=dw ask takes --read as words of the question, or opens a card before refusing;
 #   no_claim=none beyond protects
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw ask --read "読んだら押してください" > "$read_home/askread.out" 2> "$read_home/askread.err"
 askread_rc=$?
 if [ "$askread_rc" = 1 ] && [ "$(cat "$read_home/askread.err")" = "dw: dw ask takes no --read" ] && [ ! -e "$read_home/ask.json" ]; then
@@ -7090,7 +7094,7 @@ else
   fail "dw ask --read: rc=$askread_rc err=$(cat "$read_home/askread.err") ask.json=$([ -e "$read_home/ask.json" ] && echo yes || echo no)"
 fi
 
-echo "== The Prompt card's files: ask.json written and taken by rename (issue 71)"
+echo "== The Prompt card's files: ask.json by rename, answers named by card (issue 71)"
 card_home="$scratch/ask-card"
 mkdir -p "$card_home/bridge" "$card_home/slow-jq"
 printf '%s\n' "$$" > "$card_home/hud.pid"
@@ -7151,6 +7155,114 @@ if [ "$held_rc" = 75 ] && grep -q "no answer after 1s" "$card_home/held.err" && 
   pass "dw ask --wait looks for ask.json a second time after 50 ms, and waits for a card the HUD put back"
 else
   fail "dw ask --wait while the HUD holds the card: rc=$held_rc err=$(cat "$card_home/held.err")"
+fi
+
+# Value: protects=issue 71: with two dw waiting (the second wrote its card over the first's), the first neither takes
+#   the answer meant for the second nor removes the second's ask-waiter when it ends: ask-waiter holds the pid and the
+#   card of the dw that wrote it last, an answer goes to ask-answer.<id> of its card, and a dw removes ask-waiter only
+#   when it holds its own line;
+#   fails_when=cmd_ask writes the pid alone to ask-waiter, its EXIT trap removes whatever ask-waiter holds, or
+#   take_ask_answer reads one ask-answer for every card;
+#   seam=two dw ask processes on one state folder, the answer written as the HUD writes it (answer_card);
+#   no_claim=which dw the HUD counts as waiting (HUD.askWaiterAlive(for:), W94 in hud-acting-check)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter" "$card_home"/ask-answer.* "$card_home/bridge/inbox.jsonl" "$card_home/bridge/ack"
+DW_HOME="$card_home" DW_ASK_WAIT=1 scripts/dw ask "一つ目のカード" > "$card_home/first.out" 2> "$card_home/first.err" &
+first_pid=$!
+for _ in $(seq 1 100); do grep -q "^$first_pid " "$card_home/ask-waiter" 2>/dev/null && break; sleep 0.02; done
+first_id=$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)
+first_waiter=$(cat "$card_home/ask-waiter" 2>/dev/null)
+DW_HOME="$card_home" DW_ASK_WAIT=6 scripts/dw ask "二つ目のカード" > "$card_home/second.out" 2> "$card_home/second.err" &
+second_pid=$!
+for _ in $(seq 1 100); do grep -q "^$second_pid " "$card_home/ask-waiter" 2>/dev/null && break; sleep 0.02; done
+second_id=$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)
+second_waiter=$(cat "$card_home/ask-waiter" 2>/dev/null)
+# The first dw ends (its wait is 1 s) while the second still waits; then the second card is answered
+wait "$first_pid"; first_rc=$?
+waiter_after_first=$(cat "$card_home/ask-waiter" 2>/dev/null)
+answer_card "$card_home" ok
+wait "$second_pid"; second_rc=$?
+if [ "$first_waiter" = "$first_pid $first_id" ] && [ "$second_waiter" = "$second_pid $second_id" ] \
+  && [ "$first_rc" = 75 ] && [ "$waiter_after_first" = "$second_pid $second_id" ] \
+  && [ "$second_rc" = 0 ] && grep -q "^✅ 続ける" "$card_home/second.out" && [ ! -e "$card_home/ask-answer.$second_id" ]; then
+  pass "two dw waiting: ask-waiter names the card, the first dw neither takes the second's answer nor removes its waiter"
+else
+  fail "two dw waiting: waiters='$first_waiter' / '$second_waiter' (pids $first_pid $second_pid) rc=$first_rc/$second_rc waiter after first='$waiter_after_first' out2=$(cat "$card_home/second.out") err1=$(cat "$card_home/first.err")"
+fi
+
+# Value: protects=issue 71: an answer is delivered once: dw takes ask-answer.<id> by rename, so an answer the HUD took
+#   back in the same instant (its waiter looked gone; the HUD unlinks the file and sends it to the inbox) is not taken
+#   by dw as well, and dw goes on waiting;
+#   fails_when=take_ask_answer reads ask-answer.<id> and then removes it (both the HUD and dw would deliver it);
+#   seam=dw's functions sourced; mv removes its source first, as the HUD's unlink would just before dw's rename;
+#   no_claim=the HUD's side of the race (W94 in hud-acting-check)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter" "$card_home"/ask-answer.* "$card_home/bridge/inbox.jsonl"
+DW_HOME="$card_home" DW_ASK_WAIT=1 bash -c '
+  source "$1"
+  hud_alive() { return 0; }
+  mv() {
+    case "$*" in *ask-answer.*) command rm -f "${@: -2:1}" ;; esac
+    command mv "$@"
+  }
+  answered=0
+  sleep() {
+    if [ "$answered" = 0 ] && [ -f "$DW_HOME/ask.json" ]; then
+      answered=1
+      qid=$(jq -r ".id" "$DW_HOME/ask.json")
+      printf "%s ok\n" "$qid" > "$DW_HOME/ask-answer.$qid"
+    fi
+    command sleep "$@"
+  }
+  cmd_ask "取り戻された回答"
+' _ "$scratch/dwlib" > "$card_home/taken.out" 2> "$card_home/taken.err"
+taken_rc=$?
+if [ "$taken_rc" = 75 ] && ! grep -q "✅" "$card_home/taken.out"; then
+  pass "an answer the HUD took back in the same instant is not taken by dw too: dw takes ask-answer.<id> by rename"
+else
+  fail "answer taken back by the HUD: rc=$taken_rc out=$(cat "$card_home/taken.out") err=$(cat "$card_home/taken.err")"
+fi
+
+# Value: protects=issue 71: dw start and dw end remove the Prompt card's files (ask.json, ask-waiter, every
+#   ask-answer.<id>), so a card, a waiter or an answer of an earlier walkthrough is never read by the next one;
+#   fails_when=cmd_start leaves ask.json (the new HUD would show the old card), or cmd_end leaves ask-waiter or an
+#   ask-answer.<id>;
+#   seam=dw's functions sourced with the stand-ins of the cmd_start and cmd_end cases above; the files planted first;
+#   no_claim=the HUD's own reading of those files at launch
+plant_card_files() {
+  printf '{"id":"old-1","text":"前のカード"}' > "$1/ask.json"
+  printf '99999 old-1' > "$1/ask-waiter"
+  printf 'old-1 ok\n' > "$1/ask-answer.old-1"
+  printf 'old-2 no\n' > "$1/ask-answer.old-2"
+}
+card_files_left() {
+  local left=""
+  for f in "$1/ask.json" "$1/ask-waiter" "$1"/ask-answer.*; do [ -e "$f" ] && left="$left ${f##*/}"; done
+  printf '%s' "${left# }"
+}
+card_start_home="$scratch/ask-card-start"
+mkdir -p "$card_start_home/bridge"
+plant_card_files "$card_start_home"
+DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" \
+  env -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_AGENT CLAUDE_CODE_SESSION_ID="cc-card" CLAUDE_PID=12345 \
+  bash -c '
+    source "$1"
+    need() { :; }; hud_alive() { return 1; }; end_ad_session() { :; }
+    agent-desktop() { return 0; }; owner_pid() { :; }; window_for_tty() { :; }
+    launch_hud() { :; }; focused_brief() { :; }; sleep() { :; }
+    cmd_start --name card-files
+  ' _ "$scratch/dwlib" >/dev/null 2>&1
+start_left=$(card_files_left "$card_start_home")
+plant_card_files "$card_start_home"
+DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" bash -c '
+  source "$1"
+  hud_alive() { return 1; }
+  end_ad_session() { :; }
+  cmd_end
+' _ "$scratch/dwlib" >/dev/null 2>&1
+end_left=$(card_files_left "$card_start_home")
+if [ -z "$start_left" ] && [ -z "$end_left" ]; then
+  pass "dw start and dw end remove ask.json, ask-waiter and every ask-answer.<id>"
+else
+  fail "the Prompt card's files left: after dw start '$start_left', after dw end '$end_left'"
 fi
 
 echo "== The real-pointer preview check's guards (hud-preview-pointer-check)"

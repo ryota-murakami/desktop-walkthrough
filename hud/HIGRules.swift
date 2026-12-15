@@ -456,7 +456,7 @@ enum AskNotificationRule {
     /// Where a press on a Prompt card goes, and whether the card's `ask.json` goes with it.
     enum AnswerRoute: Equatable {
         /// A `dw ask` / `dw wait-user` process waits for this card: `"<id> <answer>"` goes to
-        /// `ask-answer`, and `ask.json` is removed.
+        /// `ask-answer.<id>`, and `ask.json` is removed.
         case answer
         /// No process waits: the late answer goes to `bridge/inbox.jsonl`, and `ask.json` is removed.
         case lateAnswer
@@ -529,16 +529,69 @@ enum AskNotificationRule {
         firstAnswer && route != .lateAnswerToReplacedCard
     }
 
+    /// The `dw` process `ask-waiter` names, and the card it waits for.
+    ///
+    /// Why it exists: two `dw` may wait at once, the second having written its card over the first's;
+    /// a waiter counts only for its own card, so the HUD never hands one card's answer to the `dw` of
+    /// another, nor takes the second's answer back when the first ends (issue 71). Called by
+    /// `HUD.askWaiterAlive(for:)`.
+    ///
+    /// @param contents - The text of `ask-waiter`, as `cmd_ask` writes it: `<pid> <card id>`.
+    /// @returns The pid and the card id, or nil for anything else (a pid alone, a pid that is no number).
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.waiter(contents: "4242 1765780800-4242") // (pid: 4242, cardID: "1765780800-4242")
+    /// ```
+    static func waiter(contents: String) -> (pid: Int32, cardID: String)? {
+        let parts = contents.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", maxSplits: 1)
+        // A pid alone names no card: it waits for none the HUD could answer
+        guard parts.count == 2, let pid = Int32(parts[0]), pid > 0 else { return nil }
+        return (pid, String(parts[1]))
+    }
+
+    /// What the HUD does, at a refresh, about an answer it wrote to `ask-answer.<id>` for a waiting `dw`.
+    enum AnswerFollowUp: Equatable {
+        /// The file is gone: `dw` took it. Nothing more to do.
+        case taken
+        /// The file is there and its `dw` still waits: look again at the next refresh.
+        case waiting
+        /// The file is there and no `dw` waits for that card any more: remove the file, and, if that
+        /// worked, send the answer as a late one.
+        case takeBack
+    }
+
+    /// Decide what becomes of an answer the HUD wrote for a waiting `dw`.
+    ///
+    /// Why it exists: a `dw` that was killed, or that ended its wait because a message arrived, between
+    /// the HUD's look at the waiter and its write, never takes the answer, and the press was lost (issue
+    /// 71, point 1). The HUD looks again at every refresh until the file is gone. Called by
+    /// `HUD.followAskAnswer`.
+    ///
+    /// @param answerFileExists - True while `ask-answer.<id>` is there.
+    /// @param waiterAliveForCard - True while the pid in `ask-waiter` lives and names this card.
+    /// @returns `.taken`, `.waiting` or `.takeBack`.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: false) // .takeBack
+    /// ```
+    static func answerFollowUp(answerFileExists: Bool, waiterAliveForCard: Bool) -> AnswerFollowUp {
+        // dw removes ask-waiter before its last look for the answer, so a file still there with no waiter is left for good
+        guard answerFileExists else { return .taken }
+        return waiterAliveForCard ? .waiting : .takeBack
+    }
+
     /// Decide where a press on a Prompt card goes.
     ///
     /// Why it exists: the HUD reads `ask.json` every 0.25 s, so `dw` may have put another card in its
-    /// place by the time the user presses the card on screen. Writing the old id to `ask-answer` then
+    /// place by the time the user presses the card on screen. Writing the old id's answer then
     /// leaves the new card's waiter without an answer, and removing `ask.json` takes the new card away
     /// before the user saw it (issue 68). Called by `HUD.answerAsk` on every press.
     ///
     /// @param cardID - The id of the card pressed, as the HUD last read it.
     /// @param idInAskJSON - The id `ask.json` holds at the press; nil when the file is gone or holds no id.
-    /// @param waiterAlive - True while the pid in `ask-waiter` lives.
+    /// @param waiterAlive - True while the pid in `ask-waiter` lives and names the card pressed.
     /// @returns `.answer` only for the card `ask.json` still holds and a live waiter.
     ///
     /// @example
