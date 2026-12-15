@@ -402,5 +402,33 @@ extension PreviewCheck {
             expect.isTrue((inNote.last ?? 0) >= 2, found: "\(inNote.last ?? 0) line boxes with the cells breaking anywhere in the Note",
                           expected: "two or more: the table is narrow enough for the case to show a split")
         }
+
+        // Value: protects=issue 84, the pointer stayed an arrow over the edges and grips of the HUD's panels: at launch
+        //   the HUD tells the window server that it sets the pointer's shape while another app is active (the
+        //   connection property SetsCursorInBackground); without it no handle's cursor shows, as the HUD is in the
+        //   background all the time but while the user types in the Mirror;
+        //   fails_when=the call at launch goes (allowCursorInBackground), or the property is set for another connection;
+        //   seam=the window server's own record of the property, read back with CGSCopyConnectionProperty, which is
+        //   looked up at run time like the call that sets it;
+        //   no_claim=the shape the pointer takes on screen: P15 reads that, on a real Mac only (a VM and a CI runner
+        //   give a resting pointer no hover: P1 fails there the same way)
+        report.test("W56", "the HUD has told the window server that it sets the pointer's shape while another app is active") { expect in
+            // Arrange
+            typealias MainConnection = @convention(c) () -> Int32
+            typealias CopyConnectionProperty = @convention(c) (Int32, Int32, CFString, UnsafeMutablePointer<Unmanaged<CFTypeRef>?>) -> Int32
+            guard let image = dlopen(nil, RTLD_LAZY), let mainConnection = dlsym(image, "CGSMainConnectionID"),
+                  let copyProperty = dlsym(image, "CGSCopyConnectionProperty") else {
+                expect.isTrue(false, found: "CGSMainConnectionID or CGSCopyConnectionProperty is not in this system", expected: "both, as on macOS 26")
+                return
+            }
+            let connection = unsafeBitCast(mainConnection, to: MainConnection.self)()
+            var value: Unmanaged<CFTypeRef>?
+            // Act
+            let status = unsafeBitCast(copyProperty, to: CopyConnectionProperty.self)(connection, connection, "SetsCursorInBackground" as CFString, &value)
+            let allowed = (value?.takeRetainedValue() as? Bool) ?? false
+            // Assert
+            expect.equal(status, 0, "the window server's answer to the read")
+            expect.equal(allowed, true, "SetsCursorInBackground of the HUD's own connection")
+        }
     }
 }
