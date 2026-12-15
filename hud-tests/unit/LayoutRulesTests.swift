@@ -4,7 +4,7 @@
 // controls (U121 to U124), when the bar is in the layout and the `top` dw reads (U125, U126 and U134),
 // how long the surfaces take to move (U127), where the bar starts at launch from its saved files
 // (U128 to U133 and U135), and when layout.json is written again (U136); whether a saved bar is on a
-// connected screen (U137).
+// connected screen (U137); where turning Default Layout off puts the surfaces (U290 to U296, issue 75).
 // Each test is named by what the user sees and compares with hard-coded values.
 import Foundation
 
@@ -712,5 +712,171 @@ func layoutEdgeTests(_ report: TestReport) {
         expect.equal(widenedTopRight.resting, CGRect(x: 1380, y: 919, width: 600, height: 150), "top-right resting frame stays clear under bar")
         expect.equal(widenedTopRight.revealed, CGRect(x: 1128, y: 919, width: 600, height: 150), "top-right hover reveals inside visible under bar")
         expect.equal(overflowBottom.parked, true, "bottom overflow after clamping under bar still parks")
+    }
+}
+
+/// The two kept sets the cases below start from, as `layout-last/` (the frames before the last choice in the menu)
+/// and `layout-before/` (the frames before the first launch's layout) hold them, each whole.
+private let lastFiles = ["hud-position": "300.0,200.0", "hud-width": "900.0", "hud-height": "40.0",
+                         "explain-frame": "1000.0,100.0,700.0,900.0", "mirror-frame": "40.0,120.0,700.0,400.0", "ask-position": "500.0,600.0"]
+private let beforeFiles = ["hud-position": "20,120", "hud-width": "1000", "hud-height": "60",
+                           "explain-frame": "1002,0,726,1069", "mirror-frame": "60,140,640,380", "ask-position": "520,620"]
+/// The main screen of these cases, alone.
+private let oneScreen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+
+/// Where turning Default Layout off puts the surfaces, with the main screen alone connected.
+private func offPlan(_ sets: [KeptFrames]) -> LayoutOffPlan {
+    LayoutRule.offPlan(sets: sets, screen: oneScreen, layout: layoutBar, screens: [oneScreen], layouts: [layoutBar])
+}
+
+/// U290 to U296: where turning Default Layout off puts the surfaces (issue 75).
+func layoutOffTests(_ report: TestReport) {
+    // Value: protects=issue 75: turning Default Layout off puts every surface back at the frames kept at the last choice
+    //   of the layout in the menu (layout-last/), not at those kept before the first launch's layout (layout-before/);
+    //   fails_when=the rule reads layout-before/ first, or mixes the two sets for one surface;
+    //   why_new=nothing turned the layout off before;
+    //   seam=none, a pure function;
+    //   no_claim=the files the HUD writes back (hud-acting-check W72)
+    report.test("U290", "turning Default Layout off takes the frames kept at the last choice in the menu before those of the first launch") { expect in
+        // Arrange: both sets whole
+        let sets = [KeptFrames(whole: true, files: lastFiles), KeptFrames(whole: true, files: beforeFiles)]
+        // Act
+        let plan = offPlan(sets)
+        // Assert
+        expect.equal(plan.bar, CGRect(x: 300, y: 200, width: 900, height: 40), "the bar's frame")
+        expect.equal(plan.barSet, 0, "the set the bar's files come from")
+        expect.equal(plan.explainer, .kept(set: 0, place: CGRect(x: 1000, y: 100, width: 700, height: 900)), "the Explainer")
+        expect.equal(plan.mirror, .kept(set: 0, place: CGRect(x: 40, y: 120, width: 700, height: 400)), "the Mirror")
+        expect.equal(plan.promptCard, .kept(set: 0, place: CGPoint(x: 500, y: 600)), "the Prompt card the user placed")
+    }
+
+    // Value: protects=issue 75: a set whose copies were not all made (no mark .kept: a copy failed, or the HUD stopped
+    //   in the middle) is passed over for every surface, so a half-written set never moves a surface;
+    //   fails_when=the rule reads a set without looking at its mark;
+    //   why_new=nothing read the kept sets back while a HUD runs before;
+    //   seam=none, a pure function;
+    //   no_claim=how the HUD reads the mark (it looks for the file .kept)
+    report.test("U291", "a kept set without its mark .kept is passed over: the surfaces take the next set") { expect in
+        // Arrange: layout-last/ not whole
+        let sets = [KeptFrames(whole: false, files: lastFiles), KeptFrames(whole: true, files: beforeFiles)]
+        // Act
+        let plan = offPlan(sets)
+        // Assert
+        expect.equal(plan.bar, CGRect(x: 20, y: 120, width: 1000, height: 60), "the bar's frame")
+        expect.equal(plan.barSet, 1, "the set the bar's files come from")
+        expect.equal(plan.explainer, .kept(set: 1, place: CGRect(x: 1002, y: 0, width: 726, height: 1069)), "the Explainer")
+        expect.equal(plan.mirror, .kept(set: 1, place: CGRect(x: 60, y: 140, width: 640, height: 380)), "the Mirror")
+        expect.equal(plan.promptCard, .kept(set: 1, place: CGPoint(x: 520, y: 620)), "the Prompt card the user placed")
+    }
+
+    // Value: protects=issue 75: a kept frame of the bar that is Default Layout itself (the layout was applied twice) or
+    //   lies off every connected screen (a display that is gone) is passed over, so turning the layout off always
+    //   takes the bar out of the layout and leaves it where it can be pressed;
+    //   fails_when=the rule takes the first set whatever it holds: the bar stays in the layout, or goes off the screen;
+    //   why_new=nothing turned the layout off before;
+    //   seam=none, a pure function;
+    //   no_claim=a bar kept on a second display (the cases have one)
+    report.test("U292", "a kept bar frame that is Default Layout itself or lies off every screen gives way to the next set") { expect in
+        // Arrange: layout-last/ holds the layout's own frame, then a frame above the screen
+        var inLayout = lastFiles, offScreen = lastFiles
+        (inLayout["hud-position"], inLayout["hud-width"], inLayout["hud-height"]) = ("0.0,1069.0", "1728.0", "24.0")
+        (offScreen["hud-position"], offScreen["hud-width"], offScreen["hud-height"]) = ("0.0,1392.0", "2560.0", "24.0")
+        // Act
+        let pastTheLayout = offPlan([KeptFrames(whole: true, files: inLayout), KeptFrames(whole: true, files: beforeFiles)])
+        let pastOffScreen = offPlan([KeptFrames(whole: true, files: offScreen), KeptFrames(whole: true, files: beforeFiles)])
+        let neither = offPlan([KeptFrames(whole: true, files: inLayout), KeptFrames(whole: true, files: offScreen)])
+        // Assert
+        expect.equal([pastTheLayout.bar, pastOffScreen.bar], [CGRect(x: 20, y: 120, width: 1000, height: 60), CGRect(x: 20, y: 120, width: 1000, height: 60)],
+                     "the bar's frame when layout-last/ holds the layout itself, and when it holds a frame above the screen")
+        expect.equal([pastTheLayout.barSet, pastOffScreen.barSet], [1, 1], "the set the bar's files come from")
+        expect.equal(neither.bar, CGRect(x: 244, y: 22, width: 1240, height: 60), "the bar's frame when neither set holds a frame it can take")
+        expect.equal(neither.barSet, nil, "the set the bar's files come from when neither can be taken")
+        expect.equal(pastTheLayout.explainer, .kept(set: 0, place: CGRect(x: 1000, y: 100, width: 700, height: 900)), "the Explainer, from the first whole set all the same")
+    }
+
+    // Value: protects=issue 75: a bar dragged into Default Layout by hand, with no set kept, still leaves the layout
+    //   when it is turned off: it goes where a HUD put it before layouts (min(1240, screen width − 40) by 60, centred,
+    //   22 pt above the screen's lower edge), and the other surfaces take their default frames;
+    //   fails_when=the rule keeps the bar where it is without a set, or gives it the layout's width;
+    //   why_new=nothing turned the layout off before;
+    //   seam=none, a pure function;
+    //   no_claim=the default frames themselves (the HUD works them out once the bar has left the layout)
+    report.test("U293", "with no kept set the bar goes where a HUD put it before layouts, and the other surfaces to their default frames") { expect in
+        // Arrange: no set, and two sets without their mark; a narrow screen too
+        let narrow = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        // Act
+        let none = offPlan([])
+        let unmarked = offPlan([KeptFrames(whole: false, files: lastFiles), KeptFrames(whole: false, files: beforeFiles)])
+        let onNarrow = LayoutRule.offPlan(sets: [], screen: narrow, layout: CGRect(x: 0, y: 720, width: 1024, height: 24), screens: [narrow],
+                                          layouts: [CGRect(x: 0, y: 720, width: 1024, height: 24)])
+        // Assert
+        expect.equal(none, LayoutOffPlan(bar: CGRect(x: 244, y: 22, width: 1240, height: 60), barSet: nil, explainer: .byDefault, mirror: .byDefault, promptCard: .byDefault),
+                     "with no set")
+        expect.equal(unmarked, none, "with two sets without their mark")
+        expect.equal(onNarrow.bar, CGRect(x: 20, y: 22, width: 984, height: 60), "the bar on a screen 1024 pt wide")
+    }
+
+    // Value: protects=issue 75: a surface that had no saved frame when the set was kept (it followed its default frame)
+    //   goes back to its default frame, even when an older set holds a frame for it;
+    //   fails_when=the rule looks for the surface's file in every set and takes an older frame the user had left;
+    //   why_new=nothing turned the layout off before;
+    //   seam=none, a pure function;
+    //   no_claim=none beyond protects
+    report.test("U294", "a surface with no file in the first whole set takes its default frame, even when the next set holds one") { expect in
+        // Arrange: layout-last/ without explain-frame and ask-position
+        var last = lastFiles
+        last["explain-frame"] = nil
+        last["ask-position"] = nil
+        // Act
+        let plan = offPlan([KeptFrames(whole: true, files: last), KeptFrames(whole: true, files: beforeFiles)])
+        // Assert
+        expect.equal(plan.explainer, .byDefault, "the Explainer")
+        expect.equal(plan.promptCard, .byDefault, "the Prompt card (it follows the bar)")
+        expect.equal(plan.mirror, .kept(set: 0, place: CGRect(x: 40, y: 120, width: 700, height: 400)), "the Mirror, whose file is there")
+    }
+
+    // Value: protects=issue 75: a kept frame of the Explainer or the Mirror that lies on no connected screen, or a file
+    //   that cannot be read, sends the surface to the next set, and without one to its default frame: no surface goes
+    //   where it cannot be reached;
+    //   fails_when=the rule takes a frame on a display that is gone, or a broken file stops it at the default frame
+    //   though the next set holds one;
+    //   why_new=nothing turned the layout off before;
+    //   seam=none, a pure function; the test of a frame on a screen is the one the Explainer and the Mirror use for their
+    //   saved frames (a connected screen's frame intersects it);
+    //   no_claim=a Prompt card on no screen (the card keeps a strip of itself on screen wherever its place is)
+    report.test("U295", "a kept surface frame on no connected screen, or a file that cannot be read, gives way to the next set") { expect in
+        // Arrange: layout-last/ with the Explainer on a display that is gone, a broken mirror-frame and ask-position
+        var last = lastFiles
+        last["explain-frame"] = "3000.0,100.0,700.0,900.0"
+        last["mirror-frame"] = "40,120"
+        last["ask-position"] = "here"
+        // Act
+        let plan = offPlan([KeptFrames(whole: true, files: last), KeptFrames(whole: true, files: beforeFiles)])
+        let alone = offPlan([KeptFrames(whole: true, files: last)])
+        // Assert
+        expect.equal(plan.explainer, .kept(set: 1, place: CGRect(x: 1002, y: 0, width: 726, height: 1069)), "the Explainer")
+        expect.equal(plan.mirror, .kept(set: 1, place: CGRect(x: 60, y: 140, width: 640, height: 380)), "the Mirror")
+        expect.equal(plan.promptCard, .kept(set: 1, place: CGPoint(x: 520, y: 620)), "the Prompt card")
+        expect.equal([alone.explainer, alone.mirror], [.byDefault, .byDefault], "the Explainer and the Mirror with no next set")
+        expect.equal(alone.promptCard, .byDefault, "the Prompt card with no next set")
+    }
+
+    // Value: protects=issue 75: a bar kept as a place alone (an install made before layouts saved its width and height
+    //   only after a resize) comes back as a launch gives it, min(1240, screen width − 40) by 60 at that place, and its
+    //   set is the one whose files are written back, so the place stays a place alone;
+    //   fails_when=the rule fills the place with Default Layout's width and height (a bar as wide as the screen from its
+    //   old left edge), or writes the bar's files from the frame;
+    //   why_new=nothing turned the layout off before;
+    //   seam=none, a pure function;
+    //   no_claim=the bytes the HUD writes back (hud-acting-check W77)
+    report.test("U296", "a bar kept as a place alone comes back 1240 by 60 at that place, from its own set") { expect in
+        // Arrange: layout-before/ with hud-position alone
+        let placeAlone = KeptFrames(whole: true, files: ["hud-position": "244,22"])
+        // Act
+        let plan = offPlan([KeptFrames(whole: false, files: lastFiles), placeAlone])
+        // Assert
+        expect.equal(plan.bar, CGRect(x: 244, y: 22, width: 1240, height: 60), "the bar's frame")
+        expect.equal(plan.barSet, 1, "the set the bar's files come from")
+        expect.equal([plan.explainer, plan.mirror], [.byDefault, .byDefault], "the Explainer and the Mirror, with no file in that set")
     }
 }
