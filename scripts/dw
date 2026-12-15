@@ -4896,11 +4896,14 @@ debug_show() {
       ( cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" --back ) > /dev/null 2>&1 || true
       ( cmd_explain --hide ) > /dev/null 2>&1 || true
     fi
-    # Whose Pause the new Note shows: dw debug resume of another session leaves that Note
+    # Whose Pause the new Note shows: dw debug resume of another session leaves that Note. Only a Note this
+    # command wrote is named (a Note's id holds the process that wrote it: <seconds>-<pid>-<number>): another
+    # dw debug show that replaced it meanwhile names its own
     note_now=$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)
-    if [ -n "$note_now" ] && [ "$note_now" != "$note_before" ]; then
-      ( umask 077; printf '%s %s\n' "$name" "$note_now" > "$DEBUG_HOME/note-pause" )
-    fi
+    case "$note_now" in
+      "$note_before"|"") ;;
+      *-"$$"-*) ( umask 077; printf '%s %s\n' "$name" "$note_now" > "$DEBUG_HOME/note-pause" ) ;;
+    esac
     [ "$part" = 0 ] || [ "$status" != 0 ] || status=$part
   fi
   rm -rf "$scratch"
@@ -4969,7 +4972,10 @@ debug_note_of_another_session() {
   [ -f "$DEBUG_HOME/note-pause" ] || return 1
   read -r shown_by note_id < "$DEBUG_HOME/note-pause" || true
   [ -n "$shown_by" ] && [ "$shown_by" != "$1" ] && [ -n "$note_id" ] \
-    && [ "$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)" = "$note_id" ]
+    && [ "$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)" = "$note_id" ] || return 1
+  # That session may run on by now (the user resumed it in the IDE): its Note then shows a Pause that is over.
+  # The IDE is asked, as dw debug status asks it
+  debug_run status 2>/dev/null | awk -v name="$shown_by" '$1 == name && $2 == "paused" { found = 1 } END { exit !found }'
 }
 
 # Let a paused session run on. The Note belonged to the Pause that is over: it goes unless --keep-note, or
@@ -5370,11 +5376,18 @@ explain_restore() {
 # and a resume that the lock refuses would change the pictures of the walkthrough that runs. A link is
 # not followed: not a picture that is one, and not images/ itself (its pictures would be another folder's)
 explain_restore_pictures() {
-  local dir="$1" picture
-  [ ! -L "$dir/images" ] || return 0
+  local dir="$1" picture target failed=0
   for picture in "$dir"/images/pause-*.png; do
-    if [ -f "$picture" ] && [ ! -L "$picture" ]; then mkdir -p "$EXPLAIN/images" && cp "$picture" "$EXPLAIN/images/"; fi
+    # Looked at for each picture: neither the record's images/ nor a picture in it is followed when it is a link
+    [ ! -L "$dir/images" ] && [ -f "$picture" ] && [ ! -L "$picture" ] || continue
+    target="$EXPLAIN/images/${picture##*/}"
+    # What stands at the destination stays: a picture is never written over, and nothing is written through a link
+    if [ -e "$target" ] || [ -L "$target" ]; then continue; fi
+    if [ -L "$EXPLAIN/images" ] || ! mkdir -p "$EXPLAIN/images" 2>/dev/null || ! cp "$picture" "$target" 2>/dev/null; then
+      failed=$((failed + 1))
+    fi
   done
+  [ "$failed" = 0 ] || echo "dw: $failed of the Pauses' pictures could not be put back into the Explainer ($EXPLAIN/images): their pages show no picture" >&2
   return 0
 }
 

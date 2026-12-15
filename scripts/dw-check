@@ -6668,6 +6668,38 @@ if [ "$restored" = '0:png 1:' ] && [ "$code" = 0 ] && [ ! -e "$DW_HOME/explain/i
 else
   fail "dw resume and the Pauses' pictures: a record's own $restored | a record whose images/ is a link (exit $code): $(ls -l "$DW_HOME/explain/images" 2>&1 | tr '\n' ';') | $out"
 fi
+
+# Value: protects=#59 row 25: a picture of a Pause is put back only where nothing stands: a file that is there already
+#   stays as it is, nothing is written through a link there, and a picture that could not be put back is said (its
+#   page shows none), while the resume goes on;
+#   fails_when=a picture in the record is copied over whatever has its name in the Explainer's folder (or through a
+#   link there into another file), or a failed copy is passed over in silence;
+#   seam=explain_restore_pictures as dw resume calls it, with the record's and the Explainer's folders made by hand;
+#   no_claim=how a file of that name comes to be there (the pictures' names carry their time)
+# Arrange: three pictures in the record; in the Explainer one of them is a file already, one is a link to another file
+dir=$(two_page_record pause-pictures-kept)
+mkdir -p "$dir/images"
+printf 'record 1' > "$dir/images/pause-20261210-101500-1.png"
+printf 'record 2' > "$dir/images/pause-20261210-101600-2.png"
+printf 'record 3' > "$dir/images/pause-20261210-101700-3.png"
+rm -rf "$DW_HOME/explain"; mkdir -p "$DW_HOME/explain/images"
+printf 'there already' > "$DW_HOME/explain/images/pause-20261210-101500-1.png"
+printf 'another file' > "$scratch/another-file"
+ln -s "$scratch/another-file" "$DW_HOME/explain/images/pause-20261210-101600-2.png"
+# Act
+in_dw explain_restore_pictures "$dir"
+kept="$code:$(cat "$DW_HOME/explain/images/pause-20261210-101500-1.png"):$(cat "$scratch/another-file"):$(cat "$DW_HOME/explain/images/pause-20261210-101700-3.png" 2>&1)"
+# The Explainer's images/ cannot be made (a file has its name): said, and the resume goes on
+rm -rf "$DW_HOME/explain/images"; : > "$DW_HOME/explain/images"
+in_dw explain_restore_pictures "$dir"
+# Assert
+if [ "$kept" = "0:there already:another file:record 3" ] && [ "$code" = 0 ] \
+  && printf '%s\n' "$out" | grep -q "^dw: 3 of the Pauses' pictures could not be put back into the Explainer"; then
+  pass "dw resume puts a Pause's picture back only where nothing stands, writes through no link, and says a picture it could not put back"
+else
+  fail "the Pauses' pictures beside what is there: $kept | with no images folder (exit $code): $out"
+fi
+rm -rf "$DW_HOME/explain" "$scratch/another-file" "$RECORDS/pause-pictures-kept"
 # Value: protects=a dw resume that bridge.lock refuses (another dw command holds it: a dw end still at work, a
 #   walkthrough being started) changes no picture in the Explainer: the Pauses' pictures come back under the lock,
 #   with the pages;
@@ -10891,6 +10923,49 @@ if [ "$shown" = t ] && [ "$after_other" = "0:stays" ] && [ "$code" = 0 ] && [ ! 
   pass "dw debug resume leaves the Note of another session's Pause, and removes it when that session runs on"
 else
   fail "dw debug resume beside another session's Note: shown by '$shown' | resume s $after_other | resume t $code:$out | $(ls "$debug_home/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=#59 row 24: the Note of another session's Pause stays at dw debug resume only while that session is
+#   still paused: when the user resumed it in the IDE meanwhile, the Note shows a Pause that is over, and goes; and
+#   a dw debug show names itself as the Note's session only for the Note it wrote itself, not for one another dw
+#   debug show put there in the same moment;
+#   fails_when=a Note stays on screen for a Pause the program left long ago, or a show claims another session's Note:
+#   that session's own resume then leaves its Note standing;
+#   seam=the stand-in IDE's second session is set to running in its scene; a Note's id is rewritten to one of
+#   another process right after dw note wrote it, as another dw debug show at that moment leaves it;
+#   no_claim=two real commands at once (the id of a Note names the process that wrote it)
+# Arrange: s and t paused, and the Note of t's Pause on screen
+debug_attached
+jq '.t = (.s | .sessionId = "sess-2")' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_pauses
+debug_scene_change ide '.sessions["sess-2"] = .sessions["sess-1"]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+# Act: t is resumed in the IDE; then s is resumed with dw
+debug_scene_change ide '.sessions["sess-2"].state = "running"'
+debug_dw resume s
+over="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+# A show whose Note another show replaced before it looked: it names no session for that Note
+debug_note_replaced_meanwhile() {
+  eval "$(declare -f cmd_note | sed '1s/^cmd_note/dws_own_cmd_note/')"
+  cmd_note() {
+    local written
+    dws_own_cmd_note "$@"; written=$?
+    jq '.id = "1797340000-1-7"' "$EXPLAIN/note.json" > "$EXPLAIN/note.part" && mv "$EXPLAIN/note.part" "$EXPLAIN/note.json"
+    return "$written"
+  }
+  "$@"
+}
+debug_pauses
+rm -f "$debug_home/debug/note-pause"
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins debug_note_replaced_meanwhile cmd_debug show s --title "別" --meaning "$debug_dir/m.md" --no-shot --no-page
+# Assert
+if [ "$over" = "0:gone" ] && [ ! -e "$debug_home/debug/note-pause" ]; then
+  pass "dw debug resume removes the Note of a Pause that is over, and a show names no session for a Note it did not write"
+else
+  fail "the Note of another session's Pause: after its session ran on $over | note-pause after a replaced Note: '$(cat "$debug_home/debug/note-pause" 2>&1)' | $out"
 fi
 
 # Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own
