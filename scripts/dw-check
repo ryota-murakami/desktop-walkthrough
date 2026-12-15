@@ -10778,11 +10778,40 @@ fi
 # Act: the stand-in's windows keep their sizes, so no placement takes
 DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins cmd_debug layout w-7 w-9 --browser 50
 # Assert
-if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q 'the app did not take that size' && [ "$(cat "$debug_home/debug/browser-window" 2>/dev/null)" = w-7 ] \
+if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q 'the app did not take that place and size' && [ "$(cat "$debug_home/debug/browser-window" 2>/dev/null)" = w-7 ] \
   && [ "$(jq -c . "$debug_home/debug/layout.json")" = '{"browser":[0,33,725,694],"ide":[725,33,1003,1084],"note":{"anchor":[0,735,1,1],"width":703}}' ]; then
   pass "dw debug layout exits 1 when a window kept its own size, remembers the browser's window and keeps the Note's place"
 else
   fail "dw debug layout with windows that keep their size (exit $code): $out | window: $(cat "$debug_home/debug/browser-window" 2>&1) | layout: $(jq -c . "$debug_home/debug/layout.json" 2>&1)"
+fi
+
+# Value: protects=#59 row 23: a window that took its size and not its place fails dw debug layout as one that kept
+#   its size does: the command names where the window is, exits 1, and keeps the Note's place of the layout before
+#   (the Note would otherwise go under a browser frame no window is in);
+#   fails_when=only the size is read back: the layout says done while the browser sits 40 pt to the right, and the
+#   Note covers its left edge;
+#   seam=agent-desktop's stand-in lists the browser's window with the size asked for, 40 pt off its place;
+#   no_claim=an app that refuses a place (none was seen to)
+# Arrange
+debug_window_out_of_place() {
+  ad() {
+    case "$1" in
+      list-windows) printf '{"data":[{"id":"w-7","pid":%s,"app_name":"Google Chrome","visible":true,"bounds":{"x":40,"y":33,"width":725,"height":694}},{"id":"w-9","pid":555,"app_name":"PhpStorm","visible":true,"bounds":{"x":725,"y":33,"width":1003,"height":1084}}]}\n' "$$" ;;
+      list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1728,"height":1117}}]}' ;;
+      move-window|resize-window) printf '%s\n' "$*" >> "$debug_dir/moves" ;;
+    esac
+  }
+  "$@"
+}
+layout_before=$(jq -c . "$debug_home/debug/layout.json" 2>/dev/null)
+# Act
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins debug_window_out_of_place cmd_debug layout w-7 w-9
+# Assert
+if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '^debug layout: w-7 is 725x694 at 40,33, not 725x694 at 0,33: the app did not take that place and size$' \
+  && [ "$(jq -c . "$debug_home/debug/layout.json" 2>/dev/null)" = "$layout_before" ]; then
+  pass "dw debug layout exits 1 when a window took its size and not its place, and keeps the Note's place"
+else
+  fail "dw debug layout with a window out of place (exit $code): $out | layout: $(jq -c . "$debug_home/debug/layout.json" 2>&1) (before: $layout_before)"
 fi
 
 # Value: protects=a dw debug layout that the gate ends while it moves the windows keeps the Note's place of the layout
@@ -11456,6 +11485,50 @@ if [ "$from_input" = "0:debug cookie: SID set for http://localhost:8080" ] \
 else
   fail "dw debug cookie with its value on standard input: $from_input | Chrome: $(cat "$debug_dir/chrome/requests.jsonl" 2>&1) | node arguments: $(tr '\n' '|' < "$debug_dir/node-arguments" 2>&1)"
 fi
+
+# Value: protects=#59 row 16: dw debug cookie <name> with a terminal as its standard input is refused at once, with
+#   the ways to give the value: it never waits there for typing (before the gate, with the keys shown on screen);
+#   fails_when=the command sits at the terminal until a line is typed, and a credential typed there is echoed;
+#   seam=script(1) gives the command a terminal as its standard input; the command is ended after 10 s when it waits;
+#   no_claim=the terminal of a real session (the same test of the descriptor)
+# Act
+on_a_terminal=$(within_seconds 10 script -q /dev/null /bin/bash -c 'source "$1"; DW_HOME="$2"; gate() { :; }; note_owner() { :; }; cmd_debug cookie SID --url http://localhost:8080' probe "$scratch/dwlib" "$debug_home" 2>&1 < /dev/null; echo "status $?")
+# Assert
+case "$on_a_terminal" in
+  *"dw: dw debug cookie: the value of SID comes from standard input, and that is a terminal"*"status "[!1][!4]*|*"dw: dw debug cookie: the value of SID comes from standard input, and that is a terminal"*"status 1"|*"dw: dw debug cookie: the value of SID comes from standard input, and that is a terminal"*"status 0")
+    pass "dw debug cookie <name> refuses a terminal as its standard input at once, and says how to give the value" ;;
+  *) fail "dw debug cookie <name> on a terminal: $(printf '%s' "$on_a_terminal" | tr -d '\r' | tr '\n' '|')" ;;
+esac
+
+# Value: protects=#59 row 17: the scratch folder of dw debug show, which holds the paused file's text, goes with the
+#   command however that ends: one ended by a signal while it waits for the IDE leaves no folder behind;
+#   fails_when=a dw debug show that is ended (the tool call's time ran out) leaves a copy of a file of the user's
+#   project in the temporary folder for good;
+#   seam=the command runs as a process group of its own with the IDE's side replaced by a wait; mktemp gives a
+#   folder this case names; the group is ended with TERM, as a tool call that timed out is;
+#   no_claim=a process ended with KILL (nothing runs then)
+# Arrange
+rm -rf "$debug_dir/show-scratch" "$debug_dir/show-started"
+perl -e 'setpgrp(0, 0); exec @ARGV' /bin/bash -c 'source "$1"; DW_HOME="$2"; folder="$3"; gate() { :; }; note_owner() { :; }; yield_to_user() { :; }
+  ensure_hud() { :; }; mask_secrets() { cat; }
+  mktemp() { mkdir -p "$folder/show-scratch" && printf "%s" "$folder/show-scratch"; }
+  debug_run() { : > "$folder/show-started"; command sleep 30; }
+  cmd_debug show s --title t --meaning "$folder/m.md"' probe "$scratch/dwlib" "$debug_home" "$debug_dir" > /dev/null 2>&1 &
+show_group=$!
+show_waited=0
+until [ -e "$debug_dir/show-started" ] || [ "$show_waited" -ge 100 ]; do command sleep 0.05; show_waited=$((show_waited + 1)); done
+made_first=$([ -d "$debug_dir/show-scratch" ] && echo made || echo none)
+# Act
+kill -TERM -- "-$show_group" 2>/dev/null
+wait "$show_group" 2>/dev/null
+show_status=$?
+# Assert
+if [ "$made_first" = made ] && [ ! -e "$debug_dir/show-scratch" ] && [ "$show_status" = 143 ]; then
+  pass "dw debug show ended by a signal leaves no scratch folder with the paused file's text behind"
+else
+  fail "dw debug show ended by a signal: the folder was $made_first before, $([ -e "$debug_dir/show-scratch" ] && echo 'still there' || echo gone) after, exit $show_status"
+fi
+rm -rf "$debug_dir/show-scratch" "$debug_dir/show-started"
 
 # Value: protects=the cookie (it may be a credential) is sent only once the browser on the port names the process dw
 #   just checked as its own: a browser that took the port after the check, or one that names no browser process,

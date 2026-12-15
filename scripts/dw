@@ -4630,6 +4630,9 @@ debug_cookie() {
   case "$pair" in
     *=*) ;;
     *)
+      # A terminal would wait for typing, before the gate, and show what is typed: the value comes from a pipe
+      # or a file
+      [ ! -t 0 ] || die "dw debug cookie: the value of $pair comes from standard input, and that is a terminal: pipe it in (printf '%s' \"\$value\" | dw debug cookie $pair --url …), give a file (< file), or give $pair=<value>"
       # Read before anything else can: a credential then is no argument of dw or of Node, whose arguments
       # the process list shows
       IFS= read -r value || true
@@ -4658,24 +4661,24 @@ debug_cookie() {
 
 # Move window ID to FRAME ("x y width height", screen points from the top-left corner)
 debug_place() {
-  local id="$1" x y width height attempt size=""
+  local id="$1" x y width height attempt frame=""
   read -r x y width height <<< "$2"
-  # A window that has just been moved can drop the resize that follows (seen with PhpStorm): the size is
-  # read back, and the window is placed again while it is not the one asked for
+  # A window that has just been moved can drop the resize that follows (seen with PhpStorm): its place and its
+  # size are read back, and the window is placed again while either is not the one asked for
   for attempt in 1 2 3; do
     yield_to_user
     ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id (on another desktop? run: dw front $id)"
     yield_to_user
     ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
-    size=$(ad list-windows 2>/dev/null | jq -r --arg id "$id" --argjson w "$width" --argjson h "$height" \
+    frame=$(ad list-windows 2>/dev/null | jq -r --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
       '[.data[]? | select(.id == $id)][0].bounds
        | if . == null then "gone"
-         elif ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 then "ok"
-         else "\(.width | floor)x\(.height | floor)" end')
-    [ "$size" = ok ] && return 0
+         elif ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 and ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2 then "ok"
+         else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end')
+    [ "$frame" = ok ] && return 0
     [ "$attempt" = 3 ] || sleep 0.3
   done
-  echo "debug layout: $id is $size, not ${width}x${height}: the app did not take that size" >&2
+  echo "debug layout: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size" >&2
   return 1
 }
 
@@ -4795,6 +4798,13 @@ debug_show() {
   title=$(printf '%s' "$title" | mask_secrets) && [ -n "$title" ] \
     || die "the Pause is not shown: its title could not be checked for secrets ($HUD_BIN --mask-secrets-stdin did not run; dw start builds the HUD's program anew)"
   scratch=$(mktemp -d) || die "no scratch folder could be made (mktemp failed: is the disk full?): nothing changed"
+  # The folder holds the paused file's text (pause.json): it goes with the command however that ends, by a signal
+  # too. Not a local variable: the EXIT trap runs after the function's own are gone
+  DEBUG_SHOW_SCRATCH="$scratch"
+  trap 'rm -rf "$DEBUG_SHOW_SCRATCH"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   # The position, the stack and the values of frame 0, chosen, masked and cut (DEBUG_STATE unless paused)
   # --values=… and --title=…: as one word each, so a value that begins with a dash is not read as an option
   if ! shown=$(debug_run show "$name" --scratch "$scratch" ${values:+--values="$values"}); then
