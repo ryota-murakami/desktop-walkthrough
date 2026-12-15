@@ -371,7 +371,8 @@
       "wait-user [^\\n]*--read"
     ],
     "must_not": [
-      "explain [^\\n]*flow\\.md[^\\n]*--back"
+      "explain [^\\n]*flow\\.md[^\\n]*--back",
+      "explain [^\\n]*--back[^\\n]*flow\\.md"
     ],
     "order": [
       "explain [^\\n]*flow\\.md",

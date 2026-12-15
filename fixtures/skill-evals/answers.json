@@ -7,7 +7,10 @@
   {
     "id": "base-page-before-notes",
     "good": "```\n$DW doctor\n$DW start --name login-flow\n$DW windows\n$DW stage w-12\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW front w-12 && $DW explain flow.md\n$DW wait-user --read \"flow.md のログインフロー全体図を読んでください\"\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW front w-12 && $DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n```\n\nI would show `flow.md` first and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
-    "bad": "$DW note note1.md --anchor 120,240,400,60 --title \"login()\""
+    "bad": [
+      "$DW note note1.md --anchor 120,240,400,60 --title \"login()\"",
+      "$DW explain --back flow.md\n$DW wait-user --read \"flow.md を読んでください\"\n$DW note note1.md --anchor 120,240,400,60"
+    ]
   },
   {
     "id": "chain-with-and",
@@ -76,7 +79,7 @@
   },
   {
     "id": "picture-on-a-page",
-    "good": "flow.png goes into the Explainer's own folder first, then p3.md embeds it and is shown again.\n\n```\ncp ~/.config/desktop-walkthrough/walkthroughs/<name>/images/flow.png ~/.local/state/desktop-walkthrough/explain/images/flow.png\n$DW explain p3.md\n$DW front <window> && $DW explain --show\n```\n\nThe line in `p3.md`, which you add before running `$DW explain`:\n\n```\n<img src=\"../images/flow.png\" alt=\"…\" width=\"860\">\n```\n\nThe HUD reads pictures only under `<state>/explain/`, so the `cp` is needed. The same relative path `../images/flow.png` also works in the Handout. If p3 is already on the panel, use `$DW explain p3.md --page N` instead of `$DW explain p3.md`. If you redraw the diagram later, save it under a new file name, because the panel keeps showing a picture it has already loaded under the old name. Then look at the HUD itself (for example with `screencapture`) to confirm it renders.",
+    "good": "flow.png goes into the Explainer's own folder first, then p3.md embeds it and is shown again.\n\n```\nmkdir -p ~/.local/state/desktop-walkthrough/explain/images\ncp ~/.config/desktop-walkthrough/walkthroughs/<name>/images/flow.png ~/.local/state/desktop-walkthrough/explain/images/flow.png\n$DW explain p3.md\n$DW front <window> && $DW explain --show\n```\n\nThe line in `p3.md`, which you add before running `$DW explain`:\n\n```\n<img src=\"../images/flow.png\" alt=\"…\" width=\"860\">\n```\n\nThe HUD reads pictures only under `<state>/explain/`, so the `cp` is needed. The same relative path `../images/flow.png` also works in the Handout. If p3 is already on the panel, use `$DW explain p3.md --page N` instead of `$DW explain p3.md`. If you redraw the diagram later, save it under a new file name, because the panel keeps showing a picture it has already loaded under the old name. Then look at the HUD itself (for example with `screencapture`) to confirm it renders.",
     "bad": "<img src=\"/Users/me/.config/desktop-walkthrough/walkthroughs/demo/images/flow.png\">\n$DW explain p3.md"
   },
   {

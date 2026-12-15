@@ -187,7 +187,7 @@ function usage() {
 /**
  * Check the questions themselves, with no model: for every entry of fixtures/skill-evals/answers.json the
  * `good` answer (one a headless Claude gave with the manual) has to pass its question and the `bad` one (the
- * mistake of the past incident the question is for) has to fail it.
+ * mistake of the past incident the question is for; a list when there are several ways of making it) has to fail it.
  *
  * Why it exists: a question is only asked by hand, and its patterns can drift both ways unseen: so narrow that a
  * right answer fails (a placeholder where a ref was expected), or so wide that the mistake passes. scripts/check
@@ -208,7 +208,10 @@ function answers(args) {
     }
     const goodFails = failures(task, entry.good)
     if (goodFails.length > 0) problems.push(`${entry.id}: its good answer fails (${goodFails.join('; ')})`)
-    if (failures(task, entry.bad).length === 0) problems.push(`${entry.id}: its bad answer passes`)
+    // One mistake, or several ways of making it
+    for (const [index, bad] of [entry.bad].flat().entries()) {
+      if (failures(task, bad).length === 0) problems.push(`${entry.id}: its bad answer ${index + 1} passes`)
+    }
   }
   const requiredFor = args[0] === '--require-for' ? args[1] : undefined
   if (requiredFor !== undefined) {

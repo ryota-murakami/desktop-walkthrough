@@ -272,6 +272,12 @@ extension PreviewCheck {
             let pageTakesKey = reach { self.hud.updateCopyHotKey(); return self.hud.copyHotKey.isEnabled }
             hud.copyHotKey.onPress?()
             let pageCopied = clipboard
+            // The pointer leaves the page with the text still selected, then comes back
+            let offPage = NSPoint(x: explainer.panel.frame.minX - 200, y: explainer.panel.frame.minY - 200)
+            pageSelection.pointer = { offPage }
+            let pageGivesKeyAway = reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
+            pageSelection.pointer = { onPage }
+            let pageTakesKeyBack = reach { self.hud.updateCopyHotKey(); return self.hud.copyHotKey.isEnabled }
             _ = pageAnswer("getSelection().removeAllRanges(), ''")
             let pageGivesKey = reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
             pageSelection.pointer = { NSEvent.mouseLocation }
@@ -289,6 +295,12 @@ extension PreviewCheck {
             let noteTakesKey = reach { self.hud.updateCopyHotKey(); return self.hud.copyHotKey.isEnabled }
             hud.copyHotKey.onPress?()
             let noteCopied = clipboard
+            // The same for the Note: the pointer away, the text still selected, and back
+            let offNote = NSPoint(x: hud.notePopup.panel.frame.minX - 200, y: hud.notePopup.panel.frame.minY - 200)
+            noteSelection.pointer = { offNote }
+            let noteGivesKeyAway = reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
+            noteSelection.pointer = { onNote }
+            let noteTakesKeyBack = reach { self.hud.updateCopyHotKey(); return self.hud.copyHotKey.isEnabled }
             _ = noteAnswer("getSelection().removeAllRanges(), ''")
             reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
             noteSelection.pointer = { NSEvent.mouseLocation }
@@ -297,11 +309,13 @@ extension PreviewCheck {
             expect.isTrue(!pageText.isEmpty, found: "no text selected in page 1", expected: "a paragraph of page 1 selected")
             expect.equal(pageTakesKey, true, "the HUD takes Command-C with text selected in the page and the pointer on it")
             expect.equal(pageCopied, pageText, "what Command-C put on the pasteboard from the page")
+            expect.equal([pageGivesKeyAway, pageTakesKeyBack], [true, true], "the HUD gives Command-C back while the pointer is off the page with its text selected, and takes it again when the pointer returns")
             expect.equal(pageGivesKey, true, "the HUD gives Command-C back once nothing is selected in the page")
             expect.equal([shown, rendered], [true, true], "the Note shown with its paragraph")
             expect.equal(noteText, "Command-C でこの段落を写せます。", "the text selected in the Note")
             expect.equal(noteTakesKey, true, "the HUD takes Command-C with text selected in the Note and the pointer on it")
             expect.equal(noteCopied, "Command-C でこの段落を写せます。", "what Command-C put on the pasteboard from the Note")
+            expect.equal([noteGivesKeyAway, noteTakesKeyBack], [true, true], "the same for the Note: Command-C given back with the pointer off it, taken again when the pointer returns")
         }
     }
 

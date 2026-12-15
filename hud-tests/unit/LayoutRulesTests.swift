@@ -904,11 +904,17 @@ func askStepAsideTests(_ report: TestReport) {
         let underAWidePage = LayoutRule.askStepAside(card, reading: wideReading, visible: visible, userPlaced: false)
         let closed = LayoutRule.askStepAside(card, reading: nil, visible: visible, userPlaced: false)
         let clear = LayoutRule.askStepAside(CGRect(x: 100, y: 400, width: 400, height: 60), reading: reading, visible: visible, userPlaced: false)
+        // The Explainer on the left half (no room on its left), and one as wide as the screen at the bottom (no room under it)
+        let rightOfIt = LayoutRule.askStepAside(CGRect(x: 100, y: 400, width: 400, height: 60), reading: CGRect(x: 0, y: 0, width: 620, height: 875),
+                                               visible: visible, userPlaced: false)
+        let aboveIt = LayoutRule.askStepAside(card, reading: CGRect(x: 0, y: 0, width: 1440, height: 575), visible: visible, userPlaced: false)
         // Assert
         expect.equal(dropped, CGRect(x: 900, y: 400, width: 400, height: 60), "a card the user dropped over the Explainer")
         expect.equal(following, CGRect(x: 412, y: 400, width: 400, height: 60), "a card following the bar: left of the Explainer, 820 - 400 - 8")
         expect.equal(underAWidePage, CGRect(x: 900, y: 232, width: 400, height: 60), "a card over an Explainer as wide as the screen: under it, 300 - 60 - 8")
         expect.equal(closed, CGRect(x: 900, y: 400, width: 400, height: 60), "a card following the bar with the Explainer closed")
         expect.equal(clear, CGRect(x: 100, y: 400, width: 400, height: 60), "a card following the bar clear of the Explainer")
+        expect.equal(rightOfIt, CGRect(x: 628, y: 400, width: 400, height: 60), "a card over an Explainer on the left half: right of it, 620 + 8")
+        expect.equal(aboveIt, CGRect(x: 900, y: 583, width: 400, height: 60), "a card over an Explainer as wide as the screen at the bottom: above it, 575 + 8")
     }
 }

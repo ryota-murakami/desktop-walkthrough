@@ -4997,8 +4997,9 @@ debug_note_of_another_session() {
     index($0, name " unreachable ") == 1 { found = 1 }
     index($0, paused) == 1 {
       rest = substr($0, length(paused) + 1)
-      # Without a place the IDE comes next: phpstorm "<configuration>" …
-      if (rest ~ /^(phpstorm|webstorm) "/) found = 1
+      # Without a place the IDE comes next: phpstorm "<configuration>" …. A line that has a place has :<line>
+      # before the IDE, also when the file is named like an IDE
+      if (rest ~ /^(phpstorm|webstorm) "/ && rest !~ /:[0-9]+ (phpstorm|webstorm) "/) found = 1
       else if (place == "" || index(rest, place " ") == 1) found = 1
     }
     END { exit !found }'

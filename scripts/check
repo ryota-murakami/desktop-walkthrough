@@ -269,7 +269,10 @@ pitfalls_held_by() {
       return if !/\.(?:test|spec)\.tsx?$/;
       open my $spec, "<", $_ or die "$_: $!\n";
       my $code = <$spec>;
-      while ($code =~ /\b(?:it|test)(?:\.(?:only|skip|todo))?\(\s*(["\x27\x60])((?:(?!\1)[^\\]|\\.)*)\1/g) {
+      # Comments go first (strings stay, so a title with // in it is whole): a test that is commented out holds nothing
+      $code =~ s{("(?:[^"\\\n]|\\.)*"|\x27(?:[^\x27\\\n]|\\.)*\x27|\x60(?:[^\x60\\]|\\.)*\x60)|//[^\n]*|/\*.*?\*/}{defined $1 ? $1 : ""}gse;
+      # A test that is skipped or still to do does not run: only it(, test( and their .only count
+      while ($code =~ /\b(?:it|test)(?:\.only)?\(\s*(["\x27\x60])((?:(?!\1)[^\\]|\\.)*)\1/g) {
         $titles{ $2 =~ s/\\(.)/$1/gr } = 1;
       }
     } }, grep { -d } "hooks", "packages");
@@ -280,6 +283,11 @@ pitfalls_held_by() {
     my ($hit, $heading, $column, $in_table) = (0, "", undef, 0);
     for my $line (split /\n/, <$pitfalls>) {
       if ($line =~ /^#+\s+(.*?)\s*$/) { $heading = $1; next }
+      # A table written without its outer pipes is not read here: said, so that its rows are not passed over
+      if ($line =~ /^\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+$/) {
+        print "$file, \"$heading\": a table without | at both ends of its rows is not read: write its rows with them\n";
+        $hit = 1;
+      }
       # A line that is no row ends the table
       if ($line !~ /^\s*\|/) { $in_table = 0; next }
       my $row = $line =~ s/^\s*\|//r =~ s/(?<!\\)\|\s*$//r;
