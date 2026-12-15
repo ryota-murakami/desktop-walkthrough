@@ -667,7 +667,11 @@ extension HUD {
         let label = askExtraLabels[sender.tag]
         // Capture send time before publishing so an immediate ack is not rejected as stale
         let sentAt = Date()
-        appendLine(inboxPath, ["text": "[HUD] フィードバック「\(label)」（確認「\(askQuestion)」は開いたままです）"])
+        // Not written: the button stays as it was, so the user can press it again, and the bar says why
+        guard appendLine(inboxPath, ["text": "[HUD] フィードバック「\(label)」（確認「\(askQuestion)」は開いたままです）"]) else {
+            noteNotSent(label)
+            return
+        }
         appendJournal("💬 フィードバック「\(label)」")
         notePending(label, route: .message, at: sentAt)
         feedbackPressed(sender)
@@ -714,31 +718,43 @@ extension HUD {
         // Another card, or one that does not parse, goes back where it was: the press answers the card on screen only
         if let held, held.id != cardID { AskHandover.putBack(held, to: askPath) }
         let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: held?.id, waiterAlive: askWaiterAlive(for: cardID))
+        // The card that opens in a replaced card's place is under the pointer whether this press went or not
         askReplacedCardPressedAt = route == .lateAnswerToReplacedCard ? pressedAt : nil
-        // While the card and what it was about are still on screen; not for a card dw replaced, whose
-        // page may no longer be the one in front
-        if AskNotificationRule.celebratesClear(firstAnswer: answer == "ok", route: route) { celebrateClear() }
-        askOK.isBreathing = false
         // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
         // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
         let lateMessage = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
                                                                 secondAnswer: answer != "ok", readingCard: askIsReadingCard)
+        let sent: Bool
         switch route {
         case .answer:
             // Named by the card, and written whole (atomically), so dw's rename takes all of it or none
             let path = askAnswerPath(for: cardID)
-            try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)
-            askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
-                                        journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
-                                                                                               route: .lateAnswer, replacedByAnotherCard: false))
+            sent = (try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)) != nil
+            if sent {
+                askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
+                                            journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
+                                                                                                   route: .lateAnswer, replacedByAnotherCard: false))
+            }
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-            appendLine(inboxPath, ["text": lateMessage])
+            sent = appendLine(inboxPath, ["text": lateMessage])
             // A card that was there held another id, or none: replaced, not withdrawn
-            appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
-                                                                    replacedByAnotherCard: held != nil))
+            if sent {
+                appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
+                                                                        replacedByAnotherCard: held != nil))
+            }
         }
+        // Not written: the card stays as it was, its ask.json back in place, and the bar says the press did not go
+        guard sent else {
+            if let held, held.id == cardID { AskHandover.putBack(held, to: askPath) }
+            noteNotSent(label)
+            return
+        }
+        // While the card and what it was about are still on screen; not for a card dw replaced, whose
+        // page may no longer be the one in front
+        if AskNotificationRule.celebratesClear(firstAnswer: answer == "ok", route: route) { celebrateClear() }
+        askOK.isBreathing = false
         // The card pressed goes with its answer; a card dw put in place of this one was put back above
         if let held, held.id == cardID { unlink(held.path) }
         askNotifier.cancel(askID: cardID)
@@ -779,7 +795,11 @@ extension HUD {
             // dw renamed it first: it has the answer
             guard unlink(out.path) == 0 else { return }
             let sentAt = Date()
-            appendLine(inboxPath, ["text": out.lateMessage])
+            // The card went at the press: all that is left to say is that the answer did not reach the agent
+            guard appendLine(inboxPath, ["text": out.lateMessage]) else {
+                noteNotSent(out.label)
+                return
+            }
             appendJournal(out.journalLine)
             notePending(out.label, route: .message, at: sentAt)
         }

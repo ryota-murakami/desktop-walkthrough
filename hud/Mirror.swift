@@ -695,19 +695,27 @@ extension HUD {
     @objc func sendMessage() {
         let text = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        submitPrompt(text)
+        // A Prompt that was not written stays in the box, to be sent again
+        guard submitPrompt(text) else { return }
         input.stringValue = ""
         input.returnFocus()
     }
 
     /// Hand a Prompt to the Bridge through the inbox file; it reaches the Session without any GUI step.
     /// Called for the message box ({@link HUD.sendMessage}) and for the page's Input box.
-    func submitPrompt(_ text: String) {
+    ///
+    /// @returns False when the inbox line could not be written: the bar says so ({@link HUD.noteNotSent}).
+    @discardableResult
+    func submitPrompt(_ text: String) -> Bool {
         // Capture send time before publishing so an immediate ack from watch-inbox or a hook is not rejected as stale
         let sentAt = Date()
-        appendLine(inboxPath, ["text": text.trimmingCharacters(in: .whitespacesAndNewlines)])
+        guard appendLine(inboxPath, ["text": text.trimmingCharacters(in: .whitespacesAndNewlines)]) else {
+            noteNotSent("メッセージ")
+            return false
+        }
         notePending("メッセージ", route: .message, at: sentAt)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
+        return true
     }
 }
 

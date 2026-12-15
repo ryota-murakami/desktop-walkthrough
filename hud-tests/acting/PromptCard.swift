@@ -1,5 +1,5 @@
-// The acting check's Prompt card and the files it shares with `dw` (issue 71): a press on a card whose
-// `ask.json` is missing or empty (W93); an answer whose `dw` ended before taking it, one `dw` took, and a
+// The acting check's Prompt card and the files it shares with `dw` (issue 71): presses and a Prompt that
+// could not be written to the inbox (W92); a press on a card whose `ask.json` is missing or empty (W93); an answer whose `dw` ended before taking it, one `dw` took, and a
 // waiter of another card (W94). Read from the HUD's own files. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
 import AppKit
@@ -67,17 +67,76 @@ extension ActingCheck {
         }
     }
 
-    /// W93 and W94: presses on Prompt cards and the files they share with `dw`.
+    /// W92 to W94: presses on Prompt cards and the files they share with `dw`.
     func phasePromptCard() {
         defer {
             // Leave no card, waiter, answer or pending press for the layouts
             for path in [askPath, askHeldPath, askWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
             removeAnswerFiles()
             hud.askAnswerOut = nil
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
             hud.pendingInput = nil
             hud.pendingBar.removeFromSuperlayer()
             hud.refresh()
             reach { !self.hud.askPanel.isVisible }
+        }
+
+        // Value: protects=issue 71, point 4: with the inbox not writable, a late answer on a Prompt card leaves the card on
+        //   screen with its ask.json, a feedback press leaves its button as it was, and a Prompt from the Mirror's message
+        //   box keeps its text; each time the bar says the press was not sent, and VoiceOver hears it; once the inbox is
+        //   writable again the same answer goes through and the card closes;
+        //   fails_when=appendLine returns nothing (the press counts as sent and the card goes, the answer lost), or a
+        //   caller ignores what it returns (answerAsk, askExtraTapped, sendMessage);
+        //   seam=bridge/inbox.jsonl made read-only (0444) for the presses; the card's own buttons and the message box's
+        //   action; the bar's line, its pending line, what VoiceOver would hear and inbox.jsonl read back;
+        //   no_claim=the Mirror's page (it clears its own box: the bar's line is what is left there); a stop whose
+        //   control line could not be written (it goes by bridge/stop alone, logged)
+        report.test("W92", "with the inbox not writable, a press leaves the card on screen and the bar says the press was not sent") { expect in
+            // Arrange: no dw process waits, and the inbox exists and cannot be written
+            for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
+            if !FileManager.default.fileExists(atPath: inboxPath) { FileManager.default.createFile(atPath: inboxPath, contents: nil) }
+            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"w92-1\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 5 を読んでください\"}"
+            let opened = openCard(reading, id: "w92-1")
+            let beforeAll = inboxLines().count
+            try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
+            spoken.removeAll()
+            // Act: the first answer, with no dw waiting
+            hud.askOK.performClick(nil)
+            let answerLine = hud.label.stringValue
+            let cardAfterAnswer = (hud.askID, hud.askPanel.isVisible, (try? String(contentsOfFile: askPath, encoding: .utf8))?.contains("w92-1") ?? false)
+            // Act: the feedback button
+            let feedback = hud.askExtras.arrangedSubviews.compactMap { $0 as? CapsuleButton }.first
+            feedback?.performClick(nil)
+            let feedbackLine = hud.label.stringValue
+            let feedbackAfterPress = (feedback?.label ?? "(none)", feedback?.isEnabled ?? false)
+            // Act: a Prompt from the message box
+            hud.input.stringValue = "この関数は何を返しますか"
+            hud.sendMessage()
+            let promptLine = hud.pendingStatus()?.text ?? "(none)"
+            let draftAfterSend = hud.input.stringValue
+            let heard = spoken
+            let appendedWhileReadOnly = inboxLines().count - beforeAll
+            // Act: the inbox writable again, the same answer
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
+            hud.input.stringValue = ""
+            hud.askOK.performClick(nil)
+            let appendedAfter = Array(inboxLines().dropFirst(beforeAll))
+            let closedAfter = reach { !self.hud.askPanel.isVisible }
+            // Assert
+            expect.equal(opened, true, "the reading card came up with both answers enabled")
+            expect.equal(answerLine, "「次へ」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's line after 次へ with the inbox not writable")
+            expect.equal("\(cardAfterAnswer.0) \(cardAfterAnswer.1) \(cardAfterAnswer.2)", "w92-1 true true",
+                         "the card's id, the card on screen, and ask.json holding it, after 次へ with the inbox not writable")
+            expect.equal(feedbackLine, "「読んでいます」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's line after 読んでいます with the inbox not writable")
+            expect.equal("\(feedbackAfterPress.0) \(feedbackAfterPress.1)", "読んでいます true", "the feedback button's label and state after its press with the inbox not writable")
+            expect.equal(promptLine, "「メッセージ」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's pending line after a Prompt with the inbox not writable")
+            expect.equal(draftAfterSend, "この関数は何を返しますか", "the message box after a Prompt with the inbox not writable")
+            expect.equal(heard.filter { $0.hasSuffix("には届いていません") }.count, 3, "lines VoiceOver would hear that say a press was not sent")
+            expect.equal(appendedWhileReadOnly, 0, "inbox lines added while it was not writable")
+            expect.equal(appendedAfter, ["[HUD] 🙋 解説 5 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ once the inbox is writable again")
+            expect.equal(closedAfter, true, "the card closed after 次へ once the inbox is writable again")
         }
 
         // Value: protects=issue 71, point 8: a press on a card whose ask.json dw has removed reaches the inbox as a late

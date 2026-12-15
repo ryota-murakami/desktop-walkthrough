@@ -1,6 +1,6 @@
 // Delivery progress of the HUD: after the user presses a button (an answer, a feedback button, stop)
 // or sends a message, the bar shows that the input is on its way, that the session took it, and it
-// goes away once the agent has visibly reacted. Methods of the HUD class; stored state is in HUD.swift.
+// goes away once the agent has visibly reacted; or, when its file could not be written, that it was not sent. Methods of the HUD class; stored state is in HUD.swift.
 import AppKit
 import Darwin
 import QuartzCore
@@ -51,6 +51,9 @@ struct PendingInput {
     var sawBusy = false
     /// When the agent reacted (nil = not yet); the bar fades out from then.
     var done: Date?
+    /// True when the input could not be written for the session ({@link HUD.noteNotSent}): nothing travels,
+    /// and the bar says so for a few seconds.
+    var notSent = false
 }
 
 extension HUD {
@@ -74,6 +77,27 @@ extension HUD {
         refresh()
     }
 
+    /// Say on the bar, and to VoiceOver, that an input never left the HUD: its file could not be written.
+    ///
+    /// Why it exists: a press whose line could not be appended was shown as sent and its card hidden, and
+    /// the answer was gone without a word (issue 71, point 4). Called by every control whose press goes to
+    /// the session, when {@link appendLine} or the answer file says it was not written; the control stays
+    /// as it was, so the user can press it again.
+    ///
+    /// @param label - The words on the pressed control.
+    func noteNotSent(_ label: String) {
+        pendingInput = PendingInput(label: label, route: .message, at: Date(), notSent: true)
+        pendingBar.removeAllAnimations()
+        pendingBar.removeFromSuperlayer()
+        announce(notSentLine(label))
+        refresh()
+    }
+
+    /// The bar's line for an input that never left the HUD.
+    private func notSentLine(_ label: String) -> String {
+        "「\(label)」を送れませんでした。\(agentIdentity.app) には届いていません"
+    }
+
     /// Drop an in-flight stop progress bar when the user explicitly clears the stop.
     func clearPendingStop() {
         guard pendingInput?.route == .stop else { return }
@@ -86,6 +110,7 @@ extension HUD {
     /// that goes before it (nil = nothing pending, or a stop: the stopped bar says it all).
     func pendingStatus() -> (symbol: String?, tint: NSColor, text: String)? {
         guard let pending = pendingInput, pending.done == nil, pending.route != .stop else { return nil }
+        if pending.notSent { return ("exclamationmark.triangle.fill", .systemOrange, notSentLine(pending.label)) }
         if pending.delivered != nil {
             return ("tray.and.arrow.down.fill", .labelColor, "「\(pending.label)」が \(agentIdentity.app) に届きました。応答を待っています…")
         }
@@ -102,6 +127,14 @@ extension HUD {
     func updatePending() {
         guard var pending = pendingInput else { return }
         let now = Date()
+        // Nothing travels: the line stays for 6 s, then the bar goes back to the agent's line
+        if pending.notSent {
+            if now.timeIntervalSince(pending.at) > 6 {
+                pendingInput = nil
+                refresh()
+            }
+            return
+        }
         /// True when a file was written after the press.
         func written(_ path: String) -> Bool { mtime(path).map { $0 > pending.at } ?? false }
         let stageBefore = (pending.delivered != nil, pending.done != nil)

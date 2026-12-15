@@ -829,11 +829,18 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             // so an immediate control ack is never rejected as stale. When re-sending an unacknowledged
             // stop while the turn still runs, re-append with the current turnId and restart delivery tracking.
             let sentAt = Date()
-            appendLine(controlPath, StopControlRule.stopRecord(turnId: modTurnId))
+            if !appendLine(controlPath, StopControlRule.stopRecord(turnId: modTurnId)) {
+                // bridge/stop below still stops dw at once and the agent at its next tool call; only the abort of
+                // the running turn, which the control line asks for, waits for that
+                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the stop goes by bridge/stop alone\n".data(using: .utf8)!)
+            }
             setStop(true)
             notePending("停止", route: .stop, at: sentAt)
         case .resume:
-            appendLine(controlPath, ["cmd": "resume"])
+            if !appendLine(controlPath, ["cmd": "resume"]) {
+                // bridge/stop below is what lifts the stop; the control line only tells the Bridge at once
+                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the resume goes by bridge/stop alone\n".data(using: .utf8)!)
+            }
             setStop(false)
             clearPendingStop()
         case .ignore:
