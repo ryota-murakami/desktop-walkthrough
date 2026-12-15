@@ -5,7 +5,7 @@
 // without --keep is replaced under the kept ones (W111); what VoiceOver hears and the bar's line after a
 // sixth kept Note (W112). The pages are the check's own: each reports its height to the HUD as dw's
 // note page does (`{type: "size"}`). With HUD_ACTING_NOTE_CAPTURES set to a folder, it also captures the
-// panel there (one Note, three with the second open, a long title with lines, Light Mode).
+// panel there (one Note, three with the second open, a long title with lines), in the system's appearance.
 import AppKit
 
 extension ActingCheck {
@@ -238,9 +238,10 @@ extension ActingCheck {
         captureNotes()
     }
 
-    /// With HUD_ACTING_NOTE_CAPTURES set, capture the panel: one Note, three with the second open, a long
-    /// title with lines, and Light Mode. Pages from explainer/note.html, with the libraries of
-    /// HUD_ACTING_NOTE_VENDOR when it names a folder of them.
+    /// With HUD_ACTING_NOTE_CAPTURES set, capture the panel: one Note, three with the second open, and a
+    /// long title with lines, in the system's appearance (the HUD sets its own appearance back to the
+    /// system's whenever it changes, so Light and Dark Mode are two runs). Pages from explainer/note.html,
+    /// with the libraries of HUD_ACTING_NOTE_VENDOR when it names a folder of them.
     private func captureNotes() {
         guard let folder = ProcessInfo.processInfo.environment["HUD_ACTING_NOTE_CAPTURES"], !folder.isEmpty,
               let template = try? String(contentsOfFile: "explainer/note.html", encoding: .utf8) else { return }
@@ -256,9 +257,6 @@ extension ActingCheck {
             return template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
                 .replacingOccurrences(of: "<meta charset=\"utf-8\">", with: "<meta charset=\"utf-8\">\n<base href=\"../\">")
         }
-        // The owner's Mac is in Dark Mode: the first three captures are dark, the last one light
-        NSApp.appearance = NSAppearance(named: .darkAqua)
-        hud.notePopup.applyLook()
         let body = "`Rule::exists(...)` は、条件を満たすレコードがあれば **true** を返します。\n\n- `validate()` が結果を真偽値にします\n- 無ければ `false`\n\n```php\n$exists = Rule::exists('users', 'id');\n```"
         func shoot(_ name: String) {
             spin(0.8)
@@ -289,11 +287,5 @@ extension ActingCheck {
         keepNote("c5", seq: 5, title: "短い題名", page: page("c5", body))
         noteOpen("c5", rows: 2)
         shoot("note-long-title-lines")
-        NSApp.appearance = NSAppearance(named: .aqua)
-        hud.notePopup.applyLook()
-        spin(0.5)
-        shoot("note-light-mode")
-        NSApp.appearance = nil
-        hud.notePopup.applyLook()
     }
 }
