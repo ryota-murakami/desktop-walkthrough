@@ -9677,7 +9677,7 @@ fi
 # Arrange
 debug_fresh
 debug_scene ide '{}'
-ide_profile="$debug_dir/ide caches/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457"
+ide_profile="$debug_dir/ide caches/JavaScriptDebugger/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457"
 mkdir -p "$ide_profile"
 printf '41234\n/devtools/browser/abc\n' > "$ide_profile/DevToolsActivePort"
 printf '%s\n' " 6001 /Applications/Google Chrome.app/Contents/Frameworks/Helper --type=renderer --user-data-dir=$ide_profile --lang=en" \
@@ -10668,7 +10668,7 @@ fi
 # Arrange
 debug_fresh
 debug_scene ide '{}'
-named_profile="$debug_dir/ide caches/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457"
+named_profile="$debug_dir/ide caches/JavaScriptDebugger/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457"
 mkdir -p "$named_profile"
 printf '41234\n/devtools/browser/abc\n' > "$named_profile/DevToolsActivePort"
 printf '%s\n' " $$ /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=$named_profile --remote-debugging-port=0 http://localhost:3457/" > "$debug_dir/processes"
@@ -10687,6 +10687,32 @@ else
   fail "the Debug browser's record beside a leftover record: named before '$named_before' | after the first end $after_end | second end $code:$out"
 fi
 rm -f "$debug_dir/processes"
+
+# Value: protects=#59 row 14: a Chrome on a folder with dw's profile name that is in no IDE's caches (no
+#   JavaScriptDebugger/chrome-profiles above it) is not taken for the session's Chrome: the session records none,
+#   and browser.json names none;
+#   fails_when=any Chrome whose profile folder has that name is the session's: dw debug show pictures it, dw debug
+#   cookie writes the app's login into it, and dw debug end closes it;
+#   seam=the process list dw reads names this shell as a Chrome on such a folder; no_claim=moved caches of another
+#   IDE (a caches folder that is not named after a product: nothing tells whose it is, and this Mac's are not moved)
+# Arrange
+debug_fresh
+debug_scene ide '{}'
+stray_profile="$debug_dir/elsewhere/JavascriptDebugType_dw_debug__http___localhost_3457"
+mkdir -p "$stray_profile"
+printf '41234\n/devtools/browser/abc\n' > "$stray_profile/DevToolsActivePort"
+printf '%s\n' " $$ /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=$stray_profile --remote-debugging-port=0 http://localhost:3457/" > "$debug_dir/processes"
+# Act
+debug_dw attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://localhost:3457/
+# Assert
+if [ "$code" = 0 ] && [ "$(jq -c '.fe.ideBrowser' "$debug_home/debug/sessions.json" 2>&1)" = null ] && [ ! -e "$debug_home/debug/browser.json" ]; then
+  pass "dw debug attach takes no Chrome outside an IDE's caches for the session's, whatever its profile folder is named"
+else
+  fail "dw debug attach beside a Chrome on dw's profile name outside an IDE's caches (exit $code): $out | recorded $(jq -c '.fe.ideBrowser' "$debug_home/debug/sessions.json" 2>&1) | browser.json $(cat "$debug_home/debug/browser.json" 2>&1)"
+fi
+debug_dw end fe
+rm -f "$debug_dir/processes"
+rm -rf "$debug_dir/elsewhere" "$debug_web/.idea"
 
 # Value: protects=#59 row 6: dw debug end --forget of a session whose IDE could not be asked leaves the Chrome on the
 #   session's profile alone and says so: whether its configuration still runs is not known, so the Chrome may be the
@@ -11438,7 +11464,7 @@ fi
 # Arrange: a page session and the Chrome the IDE opened for it (this shell stands in for it, on port 41234)
 debug_fresh
 debug_scene ide '{}'
-gone_profile="$debug_dir/ide caches/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457"
+gone_profile="$debug_dir/ide caches/JavaScriptDebugger/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457"
 mkdir -p "$gone_profile"
 printf '41234\n/devtools/browser/abc\n' > "$gone_profile/DevToolsActivePort"
 printf '%s\n' " $$ /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=$gone_profile --remote-debugging-port=0 http://localhost:3457/" > "$debug_dir/processes"
@@ -11760,7 +11786,7 @@ debug_fresh
 debug_scene ide '{}'
 debug_stand_in chrome --browser-pid "$$"
 chrome_port="$stand_in_port"
-cookie_profile="$debug_dir/ide caches/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_8080"
+cookie_profile="$debug_dir/ide caches/JavaScriptDebugger/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_8080"
 mkdir -p "$cookie_profile"
 printf '%s\n/devtools/browser/stand-in\n' "$chrome_port" > "$cookie_profile/DevToolsActivePort"
 printf '%s\n' " $$ /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=$cookie_profile --remote-debugging-port=0 http://localhost:8080/" > "$debug_dir/processes"
@@ -11948,8 +11974,8 @@ debug_web2="$debug_dir/web2"
 rm -rf "$debug_web2"; mkdir -p "$debug_web2"
 debug_side_chrome a; chrome_a_pid=$stand_in_pid; chrome_a_port=$stand_in_port
 debug_side_chrome b; chrome_b_pid=$stand_in_pid; chrome_b_port=$stand_in_port
-profile_a="$debug_dir/ide-chromes/a/JavascriptDebugType_dw_debug__http___localhost_3457"
-profile_b="$debug_dir/ide-chromes/b/JavascriptDebugType_dw_debug__http___localhost_3458"
+profile_a="$debug_dir/ide-chromes/JavaScriptDebugger/chrome-profiles/a/JavascriptDebugType_dw_debug__http___localhost_3457"
+profile_b="$debug_dir/ide-chromes/JavaScriptDebugger/chrome-profiles/b/JavascriptDebugType_dw_debug__http___localhost_3458"
 mkdir -p "$profile_a" "$profile_b"
 printf '%s\n/devtools/browser/a\n' "$chrome_a_port" > "$profile_a/DevToolsActivePort"
 printf '%s\n/devtools/browser/b\n' "$chrome_b_port" > "$profile_b/DevToolsActivePort"
@@ -11997,7 +12023,7 @@ fi
 debug_fresh
 debug_scene ide '{}'
 debug_side_chrome l; chrome_l_pid=$stand_in_pid; chrome_l_port=$stand_in_port
-profile_l="$debug_dir/ide-chromes/l/JavascriptDebugType_dw_debug__http___localhost_3457"
+profile_l="$debug_dir/ide-chromes/JavaScriptDebugger/chrome-profiles/l/JavascriptDebugType_dw_debug__http___localhost_3457"
 mkdir -p "$profile_l"
 printf '%s\n/devtools/browser/l\n' "$chrome_l_port" > "$profile_l/DevToolsActivePort"
 printf '%s\n' " $chrome_l_pid /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=$profile_l --remote-debugging-port=0 http://localhost:3457/" > "$debug_dir/processes"

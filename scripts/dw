@@ -4596,6 +4596,9 @@ debug_ide_browser() {
       # IntelliJIdea2026.3) is that product: a debug profile in it is this session only when the folder
       # begins with the session IDE (phpstorm2026.3 for phpstorm). profileDirs in packages/debug has the same rule
       caches = index(folder, "/JavaScriptDebugger/chrome-profiles/")
+      # A folder of that name outside the caches of an IDE belongs to no session: only an IDE keeps
+      # its debug profiles under JavaScriptDebugger/chrome-profiles
+      if (ide != "" && !caches) next
       if (ide != "" && caches) {
         owner = tolower(substr(folder, 1, caches - 1))
         sub(/.*\//, "", owner)
