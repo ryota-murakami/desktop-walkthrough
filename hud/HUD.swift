@@ -387,6 +387,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var stuckModifiersSince: TimeInterval?
     /// False switches the watch for a modifier left set off: the Mirror's pointer check leaves one set on purpose.
     var healsStuckModifiers = true
+    /// When a release of the watch did not take (uptime): the watch rests for a minute after it, so that a Mac that
+    /// lets this process post no events does not fill the log.
+    var stuckReleaseFailedAt: TimeInterval?
     /// True while Sticky Keys is on (read at launch): a modifier latched there is set with no key down on purpose.
     let stickyKeysOn = UserDefaults(suiteName: "com.apple.universalaccess")?.bool(forKey: "stickyKey") ?? false
     /// What that draft does now: `typing`, the bar's line and the Mirror button's dot follow it. Set by
@@ -1082,16 +1085,21 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// so the program can be found. Called by {@link refresh}. Not while Sticky Keys is on.
     func healStuckModifiers() {
         guard healsStuckModifiers, !stickyKeysOn else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let failed = stuckReleaseFailedAt, now - failed < 60 { return }
         let flags = CGEventSource.flagsState(.hidSystemState).rawValue
-        let look = ModifierReleaseRule.watch(flags: flags, since: stuckModifiersSince, now: ProcessInfo.processInfo.systemUptime)
+        let look = ModifierReleaseRule.watch(flags: flags, since: stuckModifiersSince, now: now)
         stuckModifiersSince = look.since
         guard look.release else { return }
         let result = releaseStuckModifiers()
         let names = result.released.map(\.name).joined(separator: ", ")
+        let took = result.status == 0
+        stuckReleaseFailedAt = took ? nil : now
         let line = "desktop-walkthrough HUD: \(names) was set with no key down for \(ModifierReleaseRule.stuckSeconds) s (flags 0x\(String(flags, radix: 16))): "
-            + (result.status == 0 ? "released" : "its release did not take") + "\n"
+            + (took ? "released" : "its release did not take; the next try is in a minute") + "\n"
         FileHandle.standardError.write(Data(line.utf8))
-        appendJournal("⌨️ 押されたままになっていた \(names) を解除しました")
+        // The journal says what was done: a release that did not take is in the log alone
+        if took { appendJournal("⌨️ 押されたままになっていた \(names) を解除しました") }
     }
 
     func refresh() {

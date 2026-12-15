@@ -500,8 +500,14 @@ final class ActingCheck {
     // MARK: D, typing
 
     private func phaseTyping() {
-        // Arrange
+        // Arrange: the Mirror is open, as it is when the user writes in it (a draft in a closed Mirror holds nothing)
         var w7 = Expectation()
+        settings.set("mirror.visible", 1)
+        reach { self.hud.mirror.isVisible }
+        defer {
+            settings.set("mirror.visible", 0)
+            reach { !self.hud.mirror.isVisible }
+        }
         let spokenBefore = spoken.count
         // Act: a draft in the message box, as a user leaves one
         hud.input.stringValue = "a draft"

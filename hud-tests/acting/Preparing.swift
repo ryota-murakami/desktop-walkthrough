@@ -213,6 +213,9 @@ extension ActingCheck {
         //   no_claim=real keystrokes in the Mirror WebView (input.stringValue drives updateTypingFlag, as in W7)
         // Arrange: still preparing on the wide bar, preparing plate visible
         var w66 = Expectation()
+        // The Mirror is open, as it is when the user writes in it (a draft in a closed Mirror holds nothing)
+        settings.set("mirror.visible", 1)
+        reach { self.hud.mirror.isVisible }
         let spokenBeforeTyping = spoken.count
         // Act: leave a draft in the Mirror message box, as in W7
         hud.input.stringValue = "a draft"
@@ -245,6 +248,8 @@ extension ActingCheck {
         w66.equal(bordersOnScreen, 0, "border windows on screen after typing ended during preparing")
         w66.equal(Array(spoken[spokenBeforeClear...]), ["The acting check is running"], "lines spoken when typing ended during preparing")
         report.record("W66", "typing in the Mirror while preparing keeps the Claude preparing plate, with no border, stop button, badge or handoff spoken", w66)
+        settings.set("mirror.visible", 0)
+        reach { !self.hud.mirror.isVisible }
 
         // W59. Value: protects=after Claude preparing, the next dw action brings back the border, the acting plate
         //   and 停止, hides the preparing plate, and VoiceOver says the takeover;
