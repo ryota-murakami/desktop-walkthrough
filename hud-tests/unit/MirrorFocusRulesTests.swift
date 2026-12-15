@@ -1,6 +1,7 @@
 // Unit tests of hud/MirrorFocusRules.swift (issue 28): Stop-triggered Mirror open/focus decisions
 // (U160 to U163) and MirrorPage pending-focus state transitions across load, ready, and cancel
-// (U164 to U166).
+// (U164 to U166). Issue 77: what a draft in the Input box holds back and for how long (U167 to U169,
+// U300), and what the bar says meanwhile (U301).
 // Each test is named by observable behavior and compares with hard-coded values.
 import Foundation
 
@@ -138,5 +139,89 @@ func mirrorPageFocusStateTests(_ report: TestReport) {
         expect.equal(firedWhileConcealed, false, "ready while concealed does not focus")
         expect.equal(pendingAfterSuppressedReady, false, "suppressed pendingFocusInput does not linger after ready")
         expect.equal(concealedAtReady.isReady, true, "page still transitions to ready even when focus was suppressed")
+    }
+}
+
+/// U167 to U169, U300, U301: what a draft in the Mirror's Input box holds back, for how long, and what the bar says (issue 77).
+func mirrorDraftHoldTests(_ report: TestReport) {
+    // Value: protects=issue 77: the box the user writes in keeps the agent's screen steps waiting for as long as it has
+    //   the keyboard, empty or not, also past the 30 s a draft left behind gets;
+    //   fails_when=the keyboard no longer counts, or the 30 s cut a box that still has the keyboard;
+    //   no_claim=whether the Mirror really is the key window (W101 in hud-acting-check)
+    report.test("U167", "the Input box that has the keyboard keeps the agent waiting, with or without a draft, also past 30 s") { expect in
+        // Arrange & Act
+        let empty = MirrorFocusRule.draftHold(hasKeyboard: true, hasDraft: false, unfocusedFor: nil, concealed: false)
+        let drafted = MirrorFocusRule.draftHold(hasKeyboard: true, hasDraft: true, unfocusedFor: nil, concealed: false)
+        let long = MirrorFocusRule.draftHold(hasKeyboard: true, hasDraft: true, unfocusedFor: 300, concealed: false)
+        // Assert
+        expect.equal([empty, drafted, long], [.typing, .typing, .typing], "hold of an empty box, a draft, a draft with a stale count of 300 s")
+        expect.equal([empty.raisesTyping, drafted.raisesTyping, long.raisesTyping], [true, true, true], "typing raised")
+    }
+
+    // Value: protects=issue 77: a draft the user left in a box without the keyboard holds the agent back for 30 s, then
+    //   lets it go on and marks the Mirror's button instead, so a draft nobody can see no longer stops dw for good;
+    //   fails_when=the limit moves off 30 s, a draft left over it still raises typing, or a box with nothing in it holds;
+    //   no_claim=when the count starts (U300) and the HUD's own clock (W100)
+    report.test("U168", "a draft that lost the keyboard keeps the agent waiting for 30 s, then lets it go and marks the Mirror's button") { expect in
+        // Arrange
+        let times: [TimeInterval] = [0, 29.9, 30, 300]
+        // Act
+        let holds = times.map { MirrorFocusRule.draftHold(hasKeyboard: false, hasDraft: true, unfocusedFor: $0, concealed: false) }
+        let nothing = MirrorFocusRule.draftHold(hasKeyboard: false, hasDraft: false, unfocusedFor: nil, concealed: false)
+        // Assert
+        expect.equal(holds, [.waiting, .waiting, .left, .left], "hold of a draft without the keyboard at 0, 29.9, 30 and 300 s")
+        expect.equal(holds.map(\.raisesTyping), [true, true, false, false], "typing raised at 0, 29.9, 30 and 300 s")
+        expect.equal(MirrorFocusRule.draftHoldSeconds, 30, "seconds a draft without the keyboard holds the agent back")
+        expect.equal(nothing, .none, "hold of an empty box without the keyboard")
+    }
+
+    // Value: protects=issue 77: a Mirror the user cannot see (HUD hidden, suspended for a click, the chat in front) holds
+    //   nothing back, whatever its box holds; a draft left over 30 s still marks the Mirror's button there;
+    //   fails_when=a concealed Mirror raises typing, or a concealed draft loses its mark;
+    //   no_claim=how concealment is read (MirrorFocusRule.isConcealed, U162)
+    report.test("U169", "a concealed Mirror keeps nothing waiting, focused or not, and a draft left over 30 s keeps its mark") { expect in
+        // Arrange & Act
+        let focused = MirrorFocusRule.draftHold(hasKeyboard: true, hasDraft: true, unfocusedFor: nil, concealed: true)
+        let fresh = MirrorFocusRule.draftHold(hasKeyboard: false, hasDraft: true, unfocusedFor: 5, concealed: true)
+        let old = MirrorFocusRule.draftHold(hasKeyboard: false, hasDraft: true, unfocusedFor: 31, concealed: true)
+        // Assert
+        expect.equal([focused, fresh, old], [.none, .none, .left], "hold while concealed: the box with the keyboard, a draft of 5 s, a draft of 31 s")
+    }
+
+    // Value: protects=issue 77 and finding 9 of the plan: the 30 s count from the moment a draft lost the keyboard, start
+    //   over when the box takes it back or is emptied, and run on while the box stays without it, as when the HUD is
+    //   hidden and shown (giving the keyboard back is not emptying the box);
+    //   fails_when=the count restarts on every look, never restarts, or a draft that lost the keyboard counts as none;
+    //   no_claim=the HUD's calls of the clock every 0.2 s (W100, W103)
+    report.test("U300", "the 30 s count from the moment a draft lost the keyboard, start over when the box takes it back or empties, and run on across hide and show") { expect in
+        // Arrange
+        var clock = DraftClock()
+        // Act
+        let typing = clock.step(hasKeyboard: true, hasDraft: true, now: 100)
+        let lost = clock.step(hasKeyboard: false, hasDraft: true, now: 101)
+        let later = clock.step(hasKeyboard: false, hasDraft: true, now: 120)
+        let back = clock.step(hasKeyboard: true, hasDraft: true, now: 121)
+        let lostAgain = clock.step(hasKeyboard: false, hasDraft: true, now: 130)
+        let emptied = clock.step(hasKeyboard: false, hasDraft: false, now: 131)
+        let pasted = clock.step(hasKeyboard: false, hasDraft: true, now: 140)
+        let afterHideAndShow = clock.step(hasKeyboard: false, hasDraft: true, now: 175)
+        // Assert
+        expect.equal([typing, lost, later, back, lostAgain, emptied, pasted, afterHideAndShow],
+                     [nil, 0, 19, nil, 0, nil, 0, 35],
+                     "seconds without the keyboard: typing, lost, 19 s on, back, lost again, emptied, a draft without it, 35 s on")
+    }
+
+    // Value: protects=issue 77: while a draft waits the bar says where it is and how to get back to it, in the plan's
+    //   words and without a countdown (VoiceOver would read every second); while the box has the keyboard the bar says
+    //   the user is typing, as before;
+    //   fails_when=the words change, or the waiting draft is called typing;
+    //   no_claim=the bar's label and what VoiceOver hears (W100)
+    report.test("U301", "while a draft waits the bar says it waits in the Mirror and how to get back, and while the box has the keyboard that the user types") { expect in
+        // Arrange & Act
+        let waiting = MirrorFocusRule.typingLine(for: .waiting)
+        let typing = MirrorFocusRule.typingLine(for: .typing)
+        // Assert
+        expect.equal(waiting, "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）", "the line while a draft waits")
+        expect.equal(typing, "入力中のため、エージェントの画面操作は待機しています", "the line while the box has the keyboard")
     }
 }
