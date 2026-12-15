@@ -10801,6 +10801,46 @@ kill -9 "$chrome_in_use" 2>/dev/null
 debug_pids=${debug_pids% $chrome_in_use}
 rm -rf "$debug_web/.idea"
 
+# Value: protects=#59 row 4: the clean-up of a record an earlier end left (no debugger session, the Chrome's profile
+#   alone) tells an IDE that is gone from one that is there and does not answer: with nothing listening at the IDE's
+#   address the Chrome on the profile is closed and the record goes; with an IDE that takes the request and does not
+#   answer, the Chrome stays, the record is kept and the command fails;
+#   fails_when=an IDE that is only slow counts as gone: the Chrome of a configuration the user started again by hand
+#   is closed under them;
+#   seam=the stand-in IDE takes the first request and never answers, then the record's endpoint is a port nothing
+#   listens on; a perl process on the profile's lock stands in for the Chrome; no_claim=how slow a real IDE gets
+# Arrange
+debug_fresh
+debug_scene ide '{}'
+debug_dw attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://localhost:3457/
+again_profile="$debug_dir/caches/PhpStorm2026.3/JavaScriptDebugger/chrome-profiles/17301dde/JavascriptDebugType_dw_debug__http___localhost_3457"
+mkdir -p "$again_profile"
+perl -e 'sleep 120' -- --user-data-dir="$again_profile" > /dev/null 2>&1 &
+again_chrome=$!
+debug_pids="$debug_pids $again_chrome"
+disown "$again_chrome"
+ln -s "my-mac.local-$again_chrome" "$again_profile/SingletonLock"
+jq '.fe.sessionId = null | .fe.breakpoints = [] | .fe.pause = null | .fe.wroteConfig = null' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+rm -rf "$debug_web/.idea"
+debug_scene ide '{"hangs":["initialize"]}'
+# Act
+debug_dw end fe
+slow_ide="$code:$(kill -0 "$again_chrome" 2>/dev/null && echo runs || echo closed):$(jq -c '.fe.ideBrowserProfile' "$debug_home/debug/sessions.json" 2>&1)"
+jq '.fe.endpoint = "http://127.0.0.1:9/stream"' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_dw end fe
+gone_ide="$code:$(kill -0 "$again_chrome" 2>/dev/null && echo runs || echo closed):$([ -e "$debug_home/debug/sessions.json" ] && echo record)"
+# Assert
+if [ "$slow_ide" = '1:runs:"JavascriptDebugType_dw_debug__http___localhost_3457"' ] && [ "$gone_ide" = '0:closed:' ]; then
+  pass "dw debug end leaves the Chrome of a leftover record while its IDE is there and does not answer, and cleans up once the IDE is gone"
+else
+  fail "the clean-up of a leftover record: an IDE that does not answer $slow_ide | an IDE that is gone $gone_ide ($out)"
+fi
+kill -9 "$again_chrome" 2>/dev/null
+debug_pids=${debug_pids% $again_chrome}
+debug_scene ide '{}'
+
 # Value: protects=a page attach whose start is refused deletes the run configuration file only while its text is
 #   exactly what it wrote: an address changed by hand while the start waited keeps the file, both when the session
 #   failed to start and when the IDE started none;

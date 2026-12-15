@@ -77,6 +77,17 @@ export class McpBrokenConnectionError extends DebugError {
   }
 }
 
+/**
+ * `DEBUG_IDE` for a request that reached no IDE: nothing listens at the address (the IDE is not running, or
+ * its MCP server is off) or the request could not be sent, as opposed to an IDE that is there and slow. A caller that cleans up after an IDE that is gone tells the two apart.
+ */
+export class McpUnreachableError extends DebugError {
+  constructor(message: string) {
+    super('DEBUG_IDE', message)
+    this.name = 'McpUnreachableError'
+  }
+}
+
 /** The system's words for a connection that was there and went while the request waited for its answer. */
 const BROKEN_CONNECTION_CODES = ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE']
 
@@ -279,8 +290,8 @@ export class McpClient {
           `the IDE's MCP server at ${this.url} closed the connection before it answered (${reason}): is the IDE still running?`,
         )
       }
-      throw new DebugError(
-        'DEBUG_IDE',
+      // The request reached no IDE (nothing listens there, or it could not be sent at all)
+      throw new McpUnreachableError(
         `the IDE's MCP server does not answer at ${this.url} (${reason}): start the IDE and enable Settings | Tools | MCP Server`,
       )
     }

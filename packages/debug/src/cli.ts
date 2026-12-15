@@ -53,7 +53,7 @@ import {
 import { closeLeftoverIdeBrowser, realHost, type IdeBrowserHost, type IdeBrowserProfile } from './ideBrowser'
 import { JetBrainsBackend, missingFromToolset } from './jetbrains'
 import { debugLayout } from './layout'
-import { McpClient } from './mcp'
+import { McpClient, McpUnreachableError } from './mcp'
 import { noteMarkdown, pageMarkdown, type PauseSnapshot, type PauseSteps } from './pausePage'
 import {
   DebugState,
@@ -1562,14 +1562,18 @@ async function endSession(
     return { lines, failures }
   }
   // A record that keeps only what an earlier end could not remove (no debugger session, no attach)
-  // has nothing left to ask the IDE: an IDE that is gone does not stop its clean-up
+  // has nothing left to ask an IDE that is gone: nothing listens at its address, and the clean-up goes on
   const isLeftoverOnly = sessionId === null && attachPid === undefined
   let runsInIde = false
   const backend = await withinBudget(
     () => connectedBackend(session, context.env),
     budget,
     'the IDE answered',
-  ).catch(isLeftoverOnly ? () => null : noteFailure)
+  ).catch((error: unknown) =>
+    // Nothing listens at the IDE's address: it is gone, and so is whatever it ran. An IDE that is there
+    // and did not answer in time may run the configuration again: that is a failure, like for any record
+    isLeftoverOnly && error instanceof McpUnreachableError ? null : noteFailure(error),
+  )
   // Whether dw's breakpoints may still be in the IDE: it could not be asked, or it did not remove them
   let areBreakpointsLeft = backend === null
   if (backend !== null) {
@@ -1628,9 +1632,9 @@ async function endSession(
       : session.ideBrowserProfile !== null
         ? { name: session.ideBrowserProfile, ide: session.ide }
         : null
-  // A record with a debugger session that is forgotten because its IDE could not be asked: whether its
-  // configuration still runs is not known, so its Chrome may be in use
-  const isChromeUnknown = forgets && backend === null && !isLeftoverOnly
+  // A record that is forgotten while its IDE is there and could not be asked: whether its configuration
+  // still runs is not known, so its Chrome may be in use
+  const isChromeUnknown = forgets && backend === null && failures.length > 0
   if (ideProfile !== null && isChromeUnknown) {
     warn(
       `debug end: ${name}: the Chrome the IDE opened for it is left as it is (the IDE could not be asked whether "${session.config}" still runs): close it there when it is not in use`,

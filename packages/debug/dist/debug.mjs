@@ -1084,6 +1084,16 @@ var McpBrokenConnectionError = class extends DebugError {
 		this.name = "McpBrokenConnectionError";
 	}
 };
+/**
+* `DEBUG_IDE` for a request that reached no IDE: nothing listens at the address (the IDE is not running, or
+* its MCP server is off) or the request could not be sent, as opposed to an IDE that is there and slow. A caller that cleans up after an IDE that is gone tells the two apart.
+*/
+var McpUnreachableError = class extends DebugError {
+	constructor(message) {
+		super("DEBUG_IDE", message);
+		this.name = "McpUnreachableError";
+	}
+};
 /** The system's words for a connection that was there and went while the request waited for its answer. */
 var BROKEN_CONNECTION_CODES = [
 	"UND_ERR_SOCKET",
@@ -1261,7 +1271,7 @@ var McpClient = class {
 			if (isTimeout(error)) throw this.noAnswerWithin(timeoutMs);
 			const reason = sendFailureReason(error);
 			if (BROKEN_CONNECTION_CODES.includes(reason)) throw new McpBrokenConnectionError(`the IDE's MCP server at ${this.url} closed the connection before it answered (${reason}): is the IDE still running?`);
-			throw new DebugError("DEBUG_IDE", `the IDE's MCP server does not answer at ${this.url} (${reason}): start the IDE and enable Settings | Tools | MCP Server`);
+			throw new McpUnreachableError(`the IDE's MCP server does not answer at ${this.url} (${reason}): start the IDE and enable Settings | Tools | MCP Server`);
 		}
 		if (response.status === 401 || response.status === 403) {
 			await response.body?.cancel();
@@ -2575,9 +2585,11 @@ var DebugState = class {
 	saveLayout(layout) {
 		this.write("layout.json", layout);
 	}
-	/** Removes the four state files. The Chrome profile stays: it holds the app's login. */
+	/** Removes the four state files and the note of their format. The Chrome profile stays: it holds the app's login. */
 	clear() {
 		for (const file of STATE_FILES) fs.rmSync(path.join(this.dir, file), { force: true });
+		fs.rmSync(path.join(this.dir, FORMAT_FILE), { force: true });
+		this.isFormatWritten = false;
 	}
 	read(file) {
 		this.refuseNewerFormat();
@@ -4241,7 +4253,7 @@ async function endSession(context, name, session, forgets, budget) {
 	}
 	const isLeftoverOnly = sessionId === null && attachPid === void 0;
 	let runsInIde = false;
-	const backend = await withinBudget(() => connectedBackend(session, context.env), budget, "the IDE answered").catch(isLeftoverOnly ? () => null : noteFailure);
+	const backend = await withinBudget(() => connectedBackend(session, context.env), budget, "the IDE answered").catch((error) => isLeftoverOnly && error instanceof McpUnreachableError ? null : noteFailure(error));
 	let areBreakpointsLeft = backend === null;
 	if (backend !== null) {
 		await withinBudget(() => backend.removeBreakpoints(ownBreakpoints(session)), budget, "the IDE answered").catch((error) => {
@@ -4274,7 +4286,7 @@ async function endSession(context, name, session, forgets, budget) {
 		name: session.ideBrowserProfile,
 		ide: session.ide
 	} : null;
-	const isChromeUnknown = forgets && backend === null && !isLeftoverOnly;
+	const isChromeUnknown = forgets && backend === null && failures.length > 0;
 	if (ideProfile !== null && isChromeUnknown) warn(`debug end: ${name}: the Chrome the IDE opened for it is left as it is (the IDE could not be asked whether "${session.config}" still runs): close it there when it is not in use`);
 	if (ideProfile !== null && !runsInIde && !isChromeUnknown) {
 		const leftover = await withinBudget(() => closeLeftoverIdeBrowser(ideProfile, {

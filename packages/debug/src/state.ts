@@ -355,9 +355,12 @@ export class DebugState {
     this.write('layout.json', layout)
   }
 
-  /** Removes the four state files. The Chrome profile stays: it holds the app's login. */
+  /** Removes the four state files and the note of their format. The Chrome profile stays: it holds the app's login. */
   clear(): void {
     for (const file of STATE_FILES) fs.rmSync(path.join(this.dir, file), { force: true })
+    // No state file is left to have a format: the next write says it again
+    fs.rmSync(path.join(this.dir, FORMAT_FILE), { force: true })
+    this.isFormatWritten = false
   }
 
   private read(file: StateFile): unknown {
