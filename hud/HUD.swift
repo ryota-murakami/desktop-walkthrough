@@ -197,16 +197,31 @@ func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
 /// and the pointer shows an open hand over it.
 final class DragHandle: HoverCursorView {
     override var hoverCursor: NSCursor { .openHand }
-    /// Called once `performDrag` returns (the user released the mouse button).
+    /// Called once the drag is over: when the primary button is up after the window server took the drag.
     var onDragEnd: (() -> Void)?
     /// Hands the drag of the window to the window server.
     ///
     /// Why it is a property: the acting check replaces it and moves the window itself, as the window
     /// server's drag moves it, so that no drag starts on the screen of the Mac it runs on.
     var dragWindow: (NSWindow, NSEvent) -> Void = { window, event in window.performDrag(with: event) }
+    /// Asks for the primary button every 50 ms from the drag's start until it is up; nil between drags.
+    private var releaseWatch: Timer?
     override func mouseDown(with event: NSEvent) {
         if let window { dragWindow(window, event) }
-        onDragEnd?()
+        // NSWindow.h of performWindowDragWithEvent: "The method will return right away, and a mouseUp may not
+        // get sent." Its return is the drag's start: the end is the button's release, which the window server
+        // tells nobody, so it is asked for. A move of the window with the button up (HUD.windowDidMove) may end
+        // the drag first; each surface's end of a drag can run twice
+        releaseWatch?.invalidate()
+        let watch = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            timer.invalidate()
+            self?.releaseWatch = nil
+            self?.onDragEnd?()
+        }
+        // In the common modes: a timer of the default mode alone waits while AppKit tracks a mouse or a menu
+        RunLoop.main.add(watch, forMode: .common)
+        releaseWatch = watch
     }
 }
 
