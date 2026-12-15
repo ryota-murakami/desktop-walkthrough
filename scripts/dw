@@ -58,6 +58,7 @@
 #                                  file opened, the selection reads back otherwise, the keyboard stays in the editor,
 #                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
+#   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
@@ -1572,6 +1573,18 @@ release_ask_waiter() {
   return 0
 }
 
+# Wait until the HUD that was asked to quit is gone, TICKS twentieths of a second at most. Why: a fixed wait
+# made every restart and every end as long as the slowest HUD; the HUD quits in a fraction of that. Called by
+# cmd_start (a HUD an earlier walkthrough left) and cmd_end, which kill a HUD that is still there afterwards
+wait_hud_gone() {
+  local ticks="$1" i
+  for ((i = 0; i < ticks; i++)); do
+    hud_alive || return 0
+    sleep 0.05
+  done
+  return 0
+}
+
 # Say that this dw waits for card ID: `<pid> <card id>` in ask-waiter, written under a name of its own and renamed
 # into place, so the HUD never reads half a line. Called under the lock of the Prompt card's files (.ask-lock)
 publish_ask_waiter() {
@@ -1581,9 +1594,10 @@ publish_ask_waiter() {
 
 # A yes/no approval answered with one click on the HUD. The wait is bounded like gate(): exit 75 leaves
 # the question on screen, exit 76 means the user sent a message from the HUD while waiting, and
-# "dw ask --wait" keeps waiting for the same question.
+# "dw ask --wait" keeps waiting for the same question. With --until-answered (for a wait that runs as a
+# background task) the wait has no limit of its own.
 cmd_ask() {
-  local text="" id card waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given=""
+  local text="" id card waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
@@ -1594,6 +1608,9 @@ cmd_ask() {
       --no)     no_given="${2:?--no needs a label}"; shift 2 ;;
       --button) buttons="${buttons}${2:?--button needs a label}"$'\n'; shift 2 ;;
       --read)   reading=true; shift ;;
+      # For a wait that runs as a background task: no time limit of its own. It ends with the answer, a message
+      # from the HUD, stop, or a HUD that stays gone, and wakes the agent only then
+      --until-answered) endless=1; shift ;;
       # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
       --step)   of_step=1; shift ;;
       *)        text="${text:+$text }$1"; shift ;;
@@ -1745,7 +1762,7 @@ cmd_ask() {
       echo "❓ the HUD closed before an answer: ask in the chat instead" >&2
       exit 3
     fi
-    if [ "$waited" -ge $((limit * 10)) ] || { [ "$waited" -ge $((limit * 6)) ] && [ $(($(now_ms) - start_ms)) -ge $((limit * 1000)) ]; }; then
+    if [ -z "$endless" ] && { [ "$waited" -ge $((limit * 10)) ] || { [ "$waited" -ge $((limit * 6)) ] && [ $(($(now_ms) - start_ms)) -ge $((limit * 1000)) ]; }; }; then
       release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
@@ -3616,7 +3633,7 @@ cmd_explain() {
   # Match both page and buildId from this build's own report file (falling back to rendered.json for
   # an older running HUD binary), reading the matched JSON once to avoid any race with a newer write.
   report=""
-  for ((i = 0; i <= 20; i++)); do
+  for ((i = 0; i <= 200; i++)); do
     for candidate in "$rendered_report" "$EXPLAIN/rendered.json"; do
       [ -f "$candidate" ] || continue
       if report=$(jq -ce --argjson n "$n" --arg bid "$build_id" 'select((type == "object") and .page == $n and .buildId == $bid)' "$candidate" 2>/dev/null); then
@@ -3624,7 +3641,7 @@ cmd_explain() {
       fi
       report=""
     done
-    [ "$i" -lt 20 ] && sleep 0.5
+    [ "$i" -lt 200 ] && sleep 0.05
   done
   rm -f "$rendered_report"
   if [ -z "$report" ]; then
@@ -4079,9 +4096,10 @@ cmd_note() {
     fi
   fi
   # The popup reports back once it is on screen
-  for ((i = 0; i < 16; i++)); do
+  # Looked for every 0.05 s, 4 s at most: the command returns with the report, not with the next quarter of a second
+  for ((i = 0; i < 80; i++)); do
     [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" = "$id" ] && break
-    sleep 0.25
+    sleep 0.05
   done
   if [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" != "$id" ]; then
     release_lock 5
@@ -5194,15 +5212,16 @@ launch_hud() {
     nohup "$HUD_BIN" "$DW_HOME" > "$DW_HOME/hud.log" 2>&1 6>&- &
   local launched=$! waited=0
   # Until THIS HUD's first heartbeat (written after hud.pid and layout.json): a dw stage right after
-  # dw start then reads this HUD's file. Up to 10 s (50 × 0.2 s); a HUD that ended at launch is not
+  # dw start then reads this HUD's file. Up to 10 s (200 × 0.05 s); a HUD that ended at launch is not
   # waited for, another HUD's hud.alive does not end the wait, and a process still alive after 10 s
   # without a heartbeat is reported as not started (exit 1).
-  while [ "$waited" -lt 50 ]; do
+  # Looked for every 0.05 s, 10 s at most: the wait ends with the HUD's own sign, not with the next fifth of a second
+  while [ "$waited" -lt 200 ]; do
     if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ]; then
       kill -0 "$launched" 2>/dev/null && { timing_mark dw.hud; return 0; }
     fi
     kill -0 "$launched" 2>/dev/null || return 1
-    sleep 0.2
+    sleep 0.05
     waited=$((waited + 1))
   done
   if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ] && kill -0 "$launched" 2>/dev/null; then
@@ -5233,7 +5252,7 @@ cmd_start() {
   # the new log starts once this session is the owner (timing_begin below), with the time this command began
   timing_archive
   # A previous HUD must not keep running beside the new one
-  if hud_alive; then touch "$DW_HOME/quit"; sleep 1.5; hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null; fi
+  if hud_alive; then touch "$DW_HOME/quit"; wait_hud_gone 30; hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null; fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
@@ -5308,9 +5327,10 @@ cmd_start() {
         bridge=connected
       fi
     else
-      for i in 1 2 3 4 5 6; do
+      # Looked for every 0.1 s, 3 s at most
+      for ((i = 0; i < 30; i++)); do
         state_has_session "$sid" && { bridge=connected; break; }
-        sleep 0.5
+        sleep 0.1
       done
     fi
   fi
@@ -5476,7 +5496,7 @@ cmd_end() {
   rm -f "$DW_HOME/record_dir"
   if hud_alive; then
     touch "$DW_HOME/quit"
-    for i in 1 2 3 4 5 6; do sleep 0.5; hud_alive || break; done
+    wait_hud_gone 60
     hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
   fi
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"

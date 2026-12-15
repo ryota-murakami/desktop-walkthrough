@@ -6987,7 +6987,7 @@ with_counted_sleep() {
   "$@"
 }
 
-# Value: protects=issue 22: a HUD that stays alive past launch_hud's 10 s limit (50 × 0.2 s) without writing
+# Value: protects=issue 22: a HUD that stays alive past launch_hud's 10 s limit (200 × 0.05 s) without writing
 #   its first heartbeat is reported as not started (exit 1), and cmd_start reports it as NOT started instead of
 #   claiming it is running;
 #   fails_when=launch_hud falls back to hud_alive after 50 ticks, or cmd_start ignores launch_hud's exit status;
@@ -7001,7 +7001,7 @@ rm -f "$DW_HOME/hud.alive" "$DW_HOME/hud.pid" "$DW_HOME/quit"
 # Act 1: launch_hud directly
 in_dw with_counted_sleep launch_hud
 hang_code="$code"
-hang_ticks=$(grep -c '^0\.2$' "$scratch/launch-sleeps" || true)
+hang_ticks=$(grep -c '^0\.05$' "$scratch/launch-sleeps" || true)
 touch "$DW_HOME/quit"
 command sleep 0.3
 rm -f "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive"
@@ -7023,9 +7023,9 @@ start_out="$out"
 touch "$DW_HOME/quit"
 command sleep 0.3
 # Assert
-if [ "$hang_code" = 1 ] && [ "$hang_ticks" = 50 ] \
+if [ "$hang_code" = 1 ] && [ "$hang_ticks" = 200 ] \
   && grep -q '^hud:.*NOT started.*no heartbeat within 10 s' <<< "$start_out"; then
-  pass "launch_hud returns 1 after 50 × 0.2 s (10 s) without a heartbeat, and cmd_start reports NOT started"
+  pass "launch_hud returns 1 after 200 × 0.05 s (10 s) without a heartbeat, and cmd_start reports NOT started"
 else
   fail "hanging HUD: launch_hud code '$hang_code' ticks '$hang_ticks' / cmd_start hud line '$(grep '^hud:' <<< "$start_out")'"
 fi
@@ -9163,6 +9163,41 @@ if [ "$back" = "0:110:✅ 続ける: the user answered yes / finished" ] \
   pass "dw ask keeps waiting while the HUD is gone for 10 s and takes the answer after it, and ends with exit 3 after 15 s"
 else
   fail "dw ask while the HUD is gone: back after 100 looks '$back' | gone for good '$gone'"
+fi
+
+# Value: protects=issue 80, "dw wait-user in the background waits until there is an answer": with --until-answered
+#   the wait passes its time limit and takes the answer that comes later (exit 0), and it still ends at once with a
+#   stop (exit 130); without the flag the same wait ends after its limit (the case above);
+#   fails_when=a wait that runs as a background task gives up after its limit and wakes the agent only to wait
+#   again (four times in the run issue 80 measured), or a wait without a limit does not hear a stop;
+#   seam=the limit is 1 s (DW_ASK_WAIT), the answer is written 2.5 s after the card (ask-answer.<id> directly);
+#   no_claim=the press on the real card (the acting check holds that)
+# Arrange
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
+# Act: the answer comes after the limit
+DW_HOME="$ask_home" DW_ASK_WAIT=1 scripts/dw wait-user "読んでください" --until-answered > "$ask_home/until.out" 2> "$ask_home/until.err" &
+until_pid=$!
+for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
+sleep 2.5
+still_waits=$(kill -0 "$until_pid" 2>/dev/null && echo waits || echo ended)
+printf '%s\n' "$(date +%s)" > "$ask_home/hud.alive"
+answer_card "$ask_home" ok
+wait "$until_pid"; until_rc=$?
+# Act: a stop ends a wait without a limit
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter"
+printf '%s\n' "$(date +%s)" > "$ask_home/hud.alive"
+DW_HOME="$ask_home" DW_ASK_WAIT=1 scripts/dw wait-user "読んでください" --until-answered > "$ask_home/until-stop.out" 2> "$ask_home/until-stop.err" &
+until_stop_pid=$!
+for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
+sleep 1.3
+printf 'on' > "$ask_home/bridge/stop"
+wait "$until_stop_pid"; until_stop_rc=$?
+rm -f "$ask_home/bridge/stop"
+# Assert
+if [ "$still_waits" = waits ] && [ "$until_rc" = 0 ] && [ "$until_stop_rc" = 130 ]; then
+  pass "dw wait-user --until-answered waits past its time limit for the answer, and ends at once with a stop"
+else
+  fail "dw wait-user --until-answered: 2.5 s after a limit of 1 s it $still_waits, answer rc=$until_rc ($(cat "$ask_home/until.err")), stop rc=$until_stop_rc ($(cat "$ask_home/until-stop.err"))"
 fi
 
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;

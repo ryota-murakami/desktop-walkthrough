@@ -77,7 +77,7 @@ Read every result with the pstack `/statechart` skill. For a violation it shows 
 | `Record` | `record_page "$n" ...` |
 | `Unlock` | `release_lock 7` after record_page |
 | `CodeRead` | `explain_code_held` (time passes). A `--page` rewrite of a page the reader is not on returns 0 here and cleans its own report file |
-| `Confirmed`, `TimedOut` | The loop of 20 × 0.5 s matching `(page, buildId)` in `rendered/<buildId>.json` (or `rendered.json`), cleaning only its own report file, then exit 0, or exit 3 with "the panel did not confirm it rendered" |
+| `Confirmed`, `TimedOut` | The loop of 200 × 0.05 s matching `(page, buildId)` in `rendered/<buildId>.json` (or `rendered.json`), cleaning only its own report file, then exit 0, or exit 3 with "the panel did not confirm it rendered" |
 | `ClearRecord`, `ClearIndex`, `ClearRendered` | `--clear`: `record_clear`, the pages moved aside and the empty index renamed into place, then `rm -f rendered.json` (leaving per-build files in `rendered/` for in-flight waiters), `explain_code_clear` and `release_lock 7` |
 | `PanelLoads`, `PanelReports` | The panel loads any listed page; page.html posts `rendered` with `buildId`; Explainer.swift writes `rendered/<buildId>.json` and `rendered.json` |
 
