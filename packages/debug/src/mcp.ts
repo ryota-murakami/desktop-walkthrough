@@ -54,6 +54,43 @@ export class McpNoAnswerError extends DebugError {
   }
 }
 
+/**
+ * {@link McpNoAnswerError} for an answer that came and held nothing (an empty body, a message without
+ * `result` or `error`), as opposed to one that did not come in time: the IDE is there and answers at once,
+ * so a caller that would ask again right away looks at the IDE's state first.
+ */
+export class McpEmptyAnswerError extends McpNoAnswerError {
+  constructor(message: string) {
+    super(message)
+    this.name = 'McpEmptyAnswerError'
+  }
+}
+
+/**
+ * `DEBUG_IDE` for a connection the IDE let go of before it answered. What the request asked for may
+ * have happened all the same: a caller whose request changes the IDE (a start) looks before it gives up.
+ */
+export class McpBrokenConnectionError extends DebugError {
+  constructor(message: string) {
+    super('DEBUG_IDE', message)
+    this.name = 'McpBrokenConnectionError'
+  }
+}
+
+/**
+ * `DEBUG_IDE` for a request that reached no IDE: nothing listens at the address (the IDE is not running, or
+ * its MCP server is off) or the request could not be sent, as opposed to an IDE that is there and slow. A caller that cleans up after an IDE that is gone tells the two apart.
+ */
+export class McpUnreachableError extends DebugError {
+  constructor(message: string) {
+    super('DEBUG_IDE', message)
+    this.name = 'McpUnreachableError'
+  }
+}
+
+/** The system's words for a connection that was there and went while the request waited for its answer. */
+const BROKEN_CONNECTION_CODES = ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE']
+
 /** What the IDE's settings page offers when the server wants a header this client does not send. */
 export const MCP_AUTH_HELP =
   "the IDE's MCP server refused the connection: in the IDE, Settings | Tools | MCP Server, copy the HTTP Stream config, put its url in DW_DEBUG_MCP_URL and its headers as JSON in a 0600 file named by DW_DEBUG_MCP_HEADERS_FILE"
@@ -207,7 +244,7 @@ export class McpClient {
     const id = this.nextRequestId++
     const message = await this.post({ jsonrpc: '2.0', id, method, params }, timeoutMs, id)
     if (message === null) {
-      throw new McpNoAnswerError(`the IDE's MCP server at ${this.url} gave no answer to ${method}`)
+      throw new McpEmptyAnswerError(`the IDE's MCP server at ${this.url} gave no answer to ${method}`)
     }
     const error = message['error']
     if (isRecord(error)) {
@@ -238,6 +275,11 @@ export class McpClient {
           ...this.extraHeaders,
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
+          // One connection per request: a command can sit still for seconds between two requests (it waits for
+          // `state.lock`, or for a person at the IDE's dialog), and an IDE lets an idle connection go meanwhile.
+          // The next request on it then fails although the IDE is fine (seen with Node 22: the first request after
+          // a 5 s wait). The address is this Mac's own, so a new connection costs nothing
+          connection: 'close',
           ...(this.sessionId === null ? {} : { 'mcp-session-id': this.sessionId }),
           ...(this.protocolVersion === null ? {} : { 'mcp-protocol-version': this.protocolVersion }),
         },
@@ -246,9 +288,16 @@ export class McpClient {
       })
     } catch (error) {
       if (isTimeout(error)) throw this.noAnswerWithin(timeoutMs)
-      throw new DebugError(
-        'DEBUG_IDE',
-        `the IDE's MCP server does not answer at ${this.url} (${sendFailureReason(error)}): start the IDE and enable Settings | Tools | MCP Server`,
+      const reason = sendFailureReason(error)
+      // The request went out and the IDE let go of the connection: what it asked for may have happened
+      if (BROKEN_CONNECTION_CODES.includes(reason)) {
+        throw new McpBrokenConnectionError(
+          `the IDE's MCP server at ${this.url} closed the connection before it answered (${reason}): is the IDE still running?`,
+        )
+      }
+      // The request reached no IDE (nothing listens there, or it could not be sent at all)
+      throw new McpUnreachableError(
+        `the IDE's MCP server does not answer at ${this.url} (${reason}): start the IDE and enable Settings | Tools | MCP Server`,
       )
     }
     if (response.status === 401 || response.status === 403) {
@@ -276,8 +325,7 @@ export class McpClient {
     } catch (error) {
       // The headers came and the answer did not: the time ran out, or the IDE let go of the connection
       if (isTimeout(error)) throw this.noAnswerWithin(timeoutMs)
-      throw new DebugError(
-        'DEBUG_IDE',
+      throw new McpBrokenConnectionError(
         `the IDE's MCP server at ${this.url} closed the connection before it answered: is the IDE still running?`,
       )
     }
@@ -352,9 +400,12 @@ async function readEventStream(
  * isAnswerTo({ jsonrpc: '2.0', id: 2, result: {} }, 2)              // => true
  * isAnswerTo({ jsonrpc: '2.0', id: 2, method: 'roots/list' }, 2)    // => false
  * isAnswerTo({ jsonrpc: '2.0', id: 1, result: {} }, 2)              // => false
+ * isAnswerTo({ jsonrpc: '2.0', id: 2 }, 2)                          // => false
  */
 function isAnswerTo(message: Record<string, unknown>, expectedId: number): boolean {
-  return message['id'] === expectedId && message['method'] === undefined
+  if (message['id'] !== expectedId || message['method'] !== undefined) return false
+  // An answer holds a result or an error: a message with the id alone says nothing
+  return 'result' in message || 'error' in message
 }
 
 /** The JSON object in one event's `data:` lines, or `null` when it holds none. */

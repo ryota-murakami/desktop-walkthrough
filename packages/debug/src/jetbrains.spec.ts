@@ -173,6 +173,9 @@ test('a session on a page writes a JavaScript Debug configuration through the ID
     output: '',
     config: 'dw debug: http://localhost:3000',
     wroteConfig: written,
+    // The SHA-256 of the file's text below: dw debug end deletes the file only while it still has it
+    wroteConfigDigest: 'c3436dcdef16d6e47708bcab59a3b2e8bc9a31a91b2d9ae5da2f6ccd87249880',
+    configLeft: null,
     ideBrowserProfile: 'JavascriptDebugType_dw_debug__http___localhost_3000',
   })
   expect(fs.readFileSync(written, 'utf8')).toBe(
@@ -590,6 +593,53 @@ test('a changed configuration stays when the start it was written for did not ha
   expect(fs.readFileSync(written, 'utf8')).toContain('uri="http://localhost:3000/cart"')
 })
 
+// Value: protects=#59 rows 7 and 10: after a start that failed, a file that is still there is told apart: one that is exactly as dw wrote it could not be deleted (`undeletable`), one whose text changed while the start waited is the user's (`changed`); and at the end of a session the file is dw's to delete only while its text has the digest of what the start wrote: an address changed by hand since keeps it;
+//   fails_when=a file dw wrote a moment ago and cannot delete is reported as changed by the user (nobody then deletes it), or dw debug end deletes the file with the address the user typed into it;
+//   no_claim=what makes a real delete fail (the folder is made read-only here), and a record without a digest (it keeps the rule of the shape, the test above this group)
+test('a run configuration file left after a failed start is undeletable or changed, and at the end only the text dw wrote is deleted', async () => {
+  // Arrange: an IDE whose start fails after 300 ms, long enough to reach the file while the start waits
+  scratch.arrange({ start: { state: 'failed_to_start' }, holdTools: { xdebug_start_debugger_session: 300 } })
+  const backend = backendFor()
+  await backend.connect()
+  const file = path.join(project, '.idea', 'runConfigurations', 'dw_debug_page.xml')
+  const config = 'dw debug: http://localhost:3000'
+  /** Waits until the start wrote its file: the moment the test has the file to itself while the IDE holds the start. */
+  const untilWritten = async (): Promise<void> => {
+    const deadline = Date.now() + 5_000
+    while (!fs.existsSync(file) && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(fs.existsSync(file)).toBe(true)
+  }
+
+  // Act: a start that fails while the folder takes no delete
+  const firstStart = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
+  await untilWritten()
+  fs.chmodSync(path.dirname(file), 0o555)
+  const undeletable = await firstStart.finally(() => fs.chmodSync(path.dirname(file), 0o755))
+  // The end of a session finds the file as dw wrote it
+  const removedAtEnd = await backend.removeConfig(file, config, undeletable.wroteConfigDigest)
+  // The same start again, with the file's address changed by hand while it waits
+  const secondStart = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
+  await untilWritten()
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('localhost:3000/', 'localhost:3000/by-hand'))
+  const changed = await secondStart
+  // The end of a session finds the address typed by hand
+  const keptAtEnd = await backend.removeConfig(file, config, undeletable.wroteConfigDigest)
+
+  // Assert
+  expect([undeletable.state, undeletable.configLeft, undeletable.wroteConfig]).toEqual([
+    'failed_to_start',
+    'undeletable',
+    file,
+  ])
+  expect([changed.state, changed.configLeft, changed.wroteConfig]).toEqual([
+    'failed_to_start',
+    'changed',
+    file,
+  ])
+  expect([removedAtEnd, keptAtEnd, fs.existsSync(file)]).toEqual(['removed', 'kept', true])
+})
+
 // Value: protects=setting breakpoints returns the IDE's id for each point; listing reads every breakpoint that has a place, with a plain path; removing names each id with the owner `agent`, never an owner alone;
 //   fails_when=an id is lost, a file:// URL of the IDE is kept as it is (dw would not recognise the user's breakpoint), the IDE's breakpoint without a place breaks the list, or a removal without an id removes every breakpoint of its owner;
 //   no_claim=the ids PhpStorm gives (bp#1, bp#2 were seen; the stand-in's are bp-1, bp-2)
@@ -828,6 +878,146 @@ test('a wait the IDE does not answer ends once its time and a margin are over, a
   // Assert
   expect(waited).toEqual({ state: 'running' })
   expect(Date.now() - startedAt).toBeLessThan(4_000)
+})
+
+// Value: protects=a page session that started is returned whatever its run configuration file is by then: one that cannot be read any more (its permissions changed while the IDE waited at its dialog) does not fail the start;
+//   fails_when=the start reads the file again for its report and fails on it: the attach then drops its record while the session runs in the IDE, and no dw debug command can end it;
+//   no_claim=why a file would lose its read permission (the test takes it away while the stand-in IDE holds the start)
+test('a page session that started is returned also when its run configuration file cannot be read by then', async () => {
+  // Arrange
+  scratch.arrange({ holdTools: { xdebug_start_debugger_session: 300 } })
+  const backend = backendFor()
+  await backend.connect()
+  const file = path.join(project, '.idea', 'runConfigurations', 'dw_debug_page.xml')
+
+  // Act: the file loses its read permission while the start waits
+  const starting = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
+  const deadline = Date.now() + 5_000
+  while (!fs.existsSync(file) && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  fs.chmodSync(file, 0o000)
+  const started: unknown = await starting
+    .catch((error: unknown) => error)
+    .finally(() => fs.chmodSync(file, 0o644))
+
+  // Assert
+  expect(started).toMatchObject({
+    sessionId: 'sess-1',
+    state: 'running',
+    wroteConfig: file,
+    configLeft: null,
+  })
+})
+
+// Value: protects=#59 row 19: a look that follows another within one allotment of time gets what the first left of it, and the poll for a run configuration dw wrote gives each look what is left of its 10 s: (1) after a status look the IDE answered late with a refusal, the look at its list of sessions is given up after the rest of the time (1 s at least), not after the whole time again; (2) a look at the run configurations that hangs is given up within the poll's time, not after the IDE's own 30 s; (3) a Pause's stack is read within the time its caller gives;
+//   fails_when=a wait of 10 s lasts twice its margin longer, a page attach waits 30 s on one hung look where it promised 10 s, or a Pause found at the end of a wait is read for 30 s more;
+//   no_claim=the 2 s margin for the IDE's answer to a wait (it needs a real PhpStorm to measure), and that dw debug wait passes the time it has left (the case of scripts/dw-check)
+test('a look that follows another gets the time the first left, and a hung look ends within its poll', async () => {
+  // Arrange (1): the status look is answered after 1.5 s with a refusal, the look at the list hangs
+  scratch.arrange({
+    waitTimeoutIsError: true,
+    failsStatusOf: 'sess-1',
+    holdTools: { xdebug_get_debugger_status: 1_500 },
+    hangsAfter: { xdebug_get_debugger_status: 1 },
+    sessions: { 'sess-1': { state: 'running', position: null } },
+  })
+  const waiting = new JetBrainsBackend({ ide: 'phpstorm', project, endpoint: ide.url })
+  await waiting.connect()
+
+  // Act (1)
+  const followingLook: unknown = await waiting.waitForPause('sess-1', 100).catch((error: unknown) => error)
+
+  // Arrange (2): the first look at the run configurations is answered, each later one hangs; the clock
+  // moves 8.9 s at every reading, so the poll's first look has 0.6 s of its 10 s left
+  scratch.arrange({ hangsAfter: { xdebug_get_debugger_status: 1, get_run_configurations: 1 } })
+  let clock = 0
+  const polling = new JetBrainsBackend({
+    ide: 'phpstorm',
+    project,
+    endpoint: ide.url,
+    now: () => (clock += 8_900),
+    sleep: () => Promise.resolve(),
+  })
+  await polling.connect()
+
+  // Act (2), (3)
+  const hungLook: unknown = await polling
+    .startBrowserDebug({ url: 'http://localhost:3000/' }, project)
+    .catch((error: unknown) => error)
+  scratch.arrange({ hangs: ['xdebug_get_stack'] })
+  const stackRead: unknown = await polling.stack('sess-1', 400).catch((error: unknown) => error)
+
+  // Assert
+  expect(String(followingLook)).toContain('gave no answer within 1 s')
+  expect(String(hungLook)).toContain('gave no answer within 1 s')
+  expect(String(stackRead)).toContain('gave no answer within 0 s')
+  expect(fs.existsSync(path.join(project, '.idea', 'runConfigurations', 'dw_debug_page.xml'))).toBe(false)
+}, 20_000)
+
+// Value: protects=#59 row 20: a wait the IDE answers with nothing (a message with the request's id and neither result nor error, or an empty body) reads the session's status instead of guessing `running`: a session that paused or ended meanwhile is reported as such, and one that still runs is reported after a rest of 1 s, so the next slice does not ask again at once;
+//   fails_when=an IDE that answers every wait with nothing is asked again without a pause, slice after slice, or a Pause that came with such an answer is read as `running`;
+//   no_claim=that PhpStorm answers a wait with nothing (it was never seen to); the rest is counted on the backend's own clock, which the test moves
+test('a wait answered with nothing reads the status, and rests before a session that still runs is asked again', async () => {
+  // Arrange
+  scratch.arrange({
+    emptyAnswers: ['xdebug_control_session'],
+    sessions: { 'sess-1': { state: 'running', position: null } },
+  })
+  let rested = 0
+  const backend = new JetBrainsBackend({
+    ide: 'phpstorm',
+    project,
+    endpoint: ide.url,
+    sleep: (milliseconds) => {
+      rested += milliseconds
+      return Promise.resolve()
+    },
+  })
+  await backend.connect()
+
+  // Act
+  const stillRunning = await backend.waitForPause('sess-1', 10_000)
+  const restedWhileRunning = rested
+  scratch.arrange({
+    emptyAnswers: ['xdebug_control_session'],
+    sessions: { 'sess-1': { state: 'paused', position: { filePath: path.join(project, 'a.ts'), line: 3 } } },
+  })
+  const paused = await backend.waitForPause('sess-1', 10_000)
+
+  // Assert
+  expect(stillRunning).toEqual({ state: 'running' })
+  expect(restedWhileRunning).toBe(1_000)
+  expect(paused).toMatchObject({ state: 'paused', position: { line: 3 } })
+  expect(rested).toBe(1_000)
+})
+
+// Value: protects=#59 row 11: a start whose connection the IDE lets go of before it answers looks for the session it started, and returns it; when the IDE started none, the failure is the connection that went; and a message that has the request's id and neither result nor error is no answer to it;
+//   fails_when=the attach fails with DEBUG_IDE while its session runs in the IDE with no record (nothing ends it, and the next attach is told the configuration runs already), or an answer with nothing in it is read as a session that failed to say its id;
+//   no_claim=that PhpStorm lets go of a connection during a start (it was never seen to)
+test('a start whose connection breaks finds the session the IDE started all the same', async () => {
+  // Arrange
+  scratch.arrange({ runConfigurations: ['X'], dropsAfter: ['xdebug_start_debugger_session'] })
+  const backend = backendFor()
+  await backend.connect()
+
+  // Act
+  const started = await backend.start('X')
+  scratch.arrange({
+    runConfigurations: ['X'],
+    dropsAfter: ['xdebug_start_debugger_session'],
+    startsNothing: true,
+    sessions: {},
+  })
+  const nothingStarted: unknown = await backend.start('X').catch((error: unknown) => error)
+  scratch.arrange({ runConfigurations: ['X'], emptyAnswers: ['xdebug_list_breakpoints'] })
+  const emptyAnswer: unknown = await backend.listBreakpoints().catch((error: unknown) => error)
+
+  // Assert
+  expect(started).toMatchObject({ sessionId: 'sess-1', state: 'running' })
+  expect(nothingStarted).toMatchObject({ code: 'DEBUG_IDE' })
+  expect(String(nothingStarted)).toContain('closed the connection before it answered')
+  expect(emptyAnswer).toMatchObject({ code: 'DEBUG_IDE' })
+  expect(String(emptyAnswer)).toContain('gave no answer to tools/call')
 })
 
 // Value: protects=the stack and the values of a paused PHP frame are read from the toolset's answers as PhpStorm 2026.3.1 gave them: frames with plain paths, values from its text tree (`+ ` before a value with children, a type in braces, a value that is only its type), a nested value and an expression by their own tools;

@@ -81,6 +81,13 @@ export type BrowserTarget = { url: string }
 export type BrowserDebug = Started & {
   config: string
   wroteConfig: string | null
+  /** The digest of the text the start went with (`textDigest`), while `wroteConfig` names the file. */
+  wroteConfigDigest: string | null
+  /**
+   * After a start that failed, why the file is still there: its text was `changed` since dw wrote it
+   * (it is the user's now), or it is as dw wrote it and was `undeletable`. `null` when no file is left.
+   */
+  configLeft: 'changed' | 'undeletable' | null
   ideBrowserProfile: string | null
 }
 
@@ -97,6 +104,8 @@ export interface DebuggerBackend {
   start(config: string): Promise<Started>
   /** Whether a session of the configuration named `config` runs or sits paused in the IDE right now. */
   isRunning(config: string): Promise<boolean>
+  /** The names of the run configurations a session of which runs or sits paused in the IDE right now. */
+  runningConfigs(): Promise<string[]>
   /**
    * Start a debugger session on a page, creating its configuration when none exists: in a Chrome the
    * IDE opens itself.
@@ -106,9 +115,11 @@ export interface DebuggerBackend {
   /**
    * One breakpoint per point, in the order given. A point the IDE gave no id for is left out. All or
    * none: on a failure midway what was set is removed again, and what cannot be is named
-   * ({@link LeftBreakpointsError}).
+   * ({@link LeftBreakpointsError}). `onBatch` hears of the breakpoints of each request as soon as the
+   * IDE answered it: a caller records them there, so that a kill midway leaves none without a record.
+   * When `onBatch` throws, the call fails like a request that failed.
    */
-  setBreakpoints(points: SourcePosition[]): Promise<Breakpoint[]>
+  setBreakpoints(points: SourcePosition[], onBatch?: (set: Breakpoint[]) => void): Promise<Breakpoint[]>
   /**
    * Remove these breakpoints, each by the id the IDE gave it: one that moved along with its code keeps
    * its id and goes too, one that is gone is passed over. When the IDE no longer says a breakpoint is
@@ -118,7 +129,8 @@ export interface DebuggerBackend {
   status(sessionId: string): Promise<SessionStatus>
   /** Wait until the session pauses or ends, `timeoutMs` at most: `running` when it did neither in time. */
   waitForPause(sessionId: string, timeoutMs: number): Promise<SessionStatus>
-  stack(sessionId: string): Promise<Frame[]>
+  /** The frames of a paused session, innermost first; `timeoutMs` bounds the read (the IDE's own limit when left out). */
+  stack(sessionId: string, timeoutMs?: number): Promise<Frame[]>
   /** The top-level values of a frame, in the debugger's order. */
   frameValues(sessionId: string, frameIndex: number): Promise<Value[]>
   /** The value below a top-level value: `['cart', 'items']` is `cart.items`. */
@@ -129,10 +141,12 @@ export interface DebuggerBackend {
   stop(sessionId: string): Promise<void>
   /**
    * Delete the configuration file dw had written for a session, and have the IDE forget the
-   * configuration named `config`. `kept`: the file was changed in the IDE since (it is the user's),
-   * or holds another configuration by now, and stays.
+   * configuration named `config`. `kept`: the file was changed since (it is the user's), or holds
+   * another configuration by now, and stays. With `digest` (the digest of the text dw wrote) only the
+   * file with exactly that text is dw's; without one (a record of an earlier dw, or of an attach that
+   * did not finish) a file that keeps the shape dw writes for `config` is.
    */
-  removeConfig(file: string, config: string): Promise<'removed' | 'kept'>
+  removeConfig(file: string, config: string, digest?: string | null): Promise<'removed' | 'kept'>
   /** Let go of what `connect` opened at the IDE (an MCP session), when the command is done. Never throws. */
   close(): Promise<void>
 }

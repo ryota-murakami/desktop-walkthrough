@@ -10,6 +10,7 @@ import { DebugError } from './backend'
 import { JETBRAINS_DEFAULT_MCP_PORTS, STATE_FILE_MODE } from './constants'
 import { escapeHtml } from './utils/escapeHtml'
 import { isRecord } from './utils/isRecord'
+import { textDigest } from './utils/textDigest'
 
 export const IDE_BACKENDS = {
   phpstorm: 'jetbrains',
@@ -229,6 +230,29 @@ export function pageRunConfigKind(xml: string, configName: string): 'dw' | 'chan
     xml === pageRunConfigText(escapedName, escapedUrl)
   if (isAsWritten) return 'dw'
   return escapedName === escapeHtml(configName) ? 'changed' : 'foreign'
+}
+
+/**
+ * Whether the text of a page run configuration file is the one dw wrote for `config`, so that `dw debug
+ * end` may delete the file. `removeConfig` of the backend and `removePageConfig` in `cli.ts` ask it.
+ *
+ * @param text - The file's text now.
+ * @param config - The configuration's name.
+ * @param digest - The digest of the text `attach` went with ({@link textDigest}), kept in the session's
+ *   record; `null` or `undefined` for a record without one (an earlier dw's, or an attach that did not finish).
+ * @returns
+ * - `false` for a file that lost the shape dw writes for `config` (something added in the IDE, another configuration)
+ * - With a digest: `true` only for exactly the text of the attach (an address changed by hand since is the user's)
+ * - Without one: `true` for dw's shape, whatever its address
+ * @example
+ * isOwnPageRunConfig(xml, 'dw debug: http://localhost:3000', textDigest(xml))                             // => true
+ * isOwnPageRunConfig(xml.replace(':3000/', ':3000/x'), 'dw debug: http://localhost:3000', textDigest(xml)) // => false
+ * isOwnPageRunConfig(xml.replace(':3000/', ':3000/x'), 'dw debug: http://localhost:3000', null)            // => true
+ */
+export function isOwnPageRunConfig(text: string, config: string, digest: string | null | undefined): boolean {
+  if (!isPageRunConfigOf(text, config)) return false
+  // A record without a digest keeps the rule of the shape alone
+  return digest === null || digest === undefined || textDigest(text) === digest
 }
 
 /**

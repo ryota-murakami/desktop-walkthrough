@@ -5,6 +5,8 @@
  * `state.spec.ts` bundles it and runs `node <bundle> <state folder> <action> [<argument>...]`:
  * - `count <n>`: counts `n` Pauses and prints the numbers it was given, as one JSON list
  * - `add <prefix> <n>`: adds the sessions `<prefix>-1` to `<prefix>-<n>`, one at a time
+ * - `pause <name> <n>`: sees the Pause of session `<name>` at `/web/a.ts:3` `n` times, and prints the numbers
+ *   it was given as one JSON list
  * - `hold`: takes the lock, prints `held` and keeps it until it is killed
  */
 import fs from 'node:fs'
@@ -22,6 +24,7 @@ const RECORD: SessionRecord = {
   sessionId: 'sess-1',
   config: 'X',
   wroteConfig: null,
+  wroteConfigDigest: null,
   ideBrowserProfile: null,
   ideBrowser: null,
   pageUrl: null,
@@ -38,6 +41,12 @@ if (action === 'count') {
   for (let added = 1; added <= Number(second); added += 1) {
     state.updateSession(`${first}-${added}`, () => RECORD)
   }
+} else if (action === 'pause') {
+  const given: number[] = []
+  for (let seen = 0; seen < Number(second); seen += 1) {
+    given.push(state.notePause(first, { file: '/web/a.ts', line: 3 }, 1_797_340_000).n)
+  }
+  fs.writeSync(1, `${JSON.stringify(given)}\n`)
 } else if (action === 'hold') {
   state.locked(() => {
     // Written at once, not through a stream: the parent kills this process as soon as it reads it

@@ -66,6 +66,7 @@ const SESSION: SessionRecord = {
   sessionId: 'sess-1',
   config: 'X',
   wroteConfig: null,
+  wroteConfigDigest: null,
   ideBrowserProfile: null,
   ideBrowser: null,
   pageUrl: null,
@@ -290,6 +291,44 @@ test('two commands that count Pauses at once give every number once', async () =
   expect(JSON.parse(fs.readFileSync(path.join(dir, 'counter.json'), 'utf8'))).toEqual({ pauses: 100 })
 })
 
+// Value: protects=#59 row 8: one Pause gets one number, also when two commands (a `wait` and a `show`) see it for the
+//   first time at the same moment, and it keeps its number and its start while the session stays at that place; a
+//   Pause at another place is the next one;
+//   fails_when=each command compares against the record it read before the other wrote: one Pause is counted twice,
+//   and its page and its Note carry two numbers;
+//   no_claim=that the IDE names the same place for both commands (it is asked by each)
+test('a Pause two commands see at once gets one number, and the next place the next', async () => {
+  // Arrange: a session that is recorded and not paused yet
+  const state = new DebugState(dir)
+  state.updateSession('fe', () => ({
+    ide: 'phpstorm',
+    backend: 'jetbrains',
+    project: '/web',
+    endpoint: 'http://127.0.0.1:64442/stream',
+    sessionId: 'sess-1',
+    config: 'X',
+    wroteConfig: null,
+    wroteConfigDigest: null,
+    ideBrowserProfile: null,
+    ideBrowser: null,
+    pageUrl: null,
+    holdLimit: null,
+    breakpoints: [],
+    pause: null,
+  }))
+
+  // Act: two commands see the Pause at /web/a.ts:3, twenty times each; then the session pauses elsewhere
+  const ended = await Promise.all([runChild(['pause', 'fe', '20']), runChild(['pause', 'fe', '20'])])
+  const next = state.notePause('fe', { file: '/web/a.ts', line: 8 }, 1_797_340_100)
+
+  // Assert
+  const given = ended.flatMap((one) => JSON.parse(one.stdout) as number[])
+  expect(ended.map((one) => one.code)).toEqual([0, 0])
+  expect(new Set(given)).toEqual(new Set([1]))
+  expect(next).toEqual({ n: 2, since: 1_797_340_100, file: '/web/a.ts', line: 8 })
+  expect(state.storedSession('fe').pause).toEqual(next)
+})
+
 // Value: protects=two dw debug commands that each write a session's record at the same moment both keep their
 //   record: sessions.json is read, changed and written under one lock;
 //   fails_when=the later write is made from what it read before the other's write: a session's record is gone, and
@@ -314,7 +353,7 @@ test('two commands that add a session each at once both find both sessions after
 //   time: the commands after it go on, and two that found the same dead owner do not both take the lock;
 //   fails_when=every later command waits for a lock nobody will let go and fails with DEBUG_STATE, or two commands
 //   that broke the same dead lock both write (a Pause number given twice);
-//   no_claim=a lock whose pid now belongs to another program (it is waited for, then named)
+//   no_claim=a lock whose pid now belongs to another program (the test below)
 test('a lock left by a killed command is taken over, by one command at a time', async () => {
   // Arrange
   const holding = runChild(['hold'], (line, pid) => {
@@ -339,29 +378,93 @@ test('a lock left by a killed command is taken over, by one command at a time', 
   expect(fs.existsSync(path.join(dir, 'state.lock'))).toBe(false)
 }, 20_000)
 
-// Value: protects=a breaker left by a command that died while it took over a dead lock is the one folder no command frees by itself: the failure names that folder, and that it is the one to remove;
-//   fails_when=the failure names state.lock (removing it changes nothing: the next command meets the breaker again), or names no folder to remove;
-//   no_claim=that a breaker is left in practice (it takes a kill within the few file calls of a takeover)
-test('a breaker left by a command that died during a takeover is named as the folder to remove', async () => {
-  // Arrange: the lock of a killed command, and a breaker of the same dead owner beside it
-  const killed = await runChild(['hold'], (line, pid) => {
-    if (line === 'held') process.kill(pid, 'SIGKILL')
-  })
-  fs.cpSync(path.join(dir, 'state.lock'), path.join(dir, 'state.lock.break'), { recursive: true })
-  const state = new DebugState(dir)
+// Value: protects=#59 row 18: a state folder says which format its files have, and a copy of dw that finds a higher one refuses the folder with the reason and what to do (update this copy; dw doctor names the copies that differ): the Claude Code and the Antigravity copies share the folder;
+//   fails_when=an older copy reads records a newer one wrote as if it knew them: it fails on a field it does not expect, or writes the record back without what the newer copy needs;
+//   no_claim=a copy older than this one (it knows no format file, and is named by dw doctor alone)
+test('a state folder a newer dw wrote is refused, and this copy says its own format in the folder', () => {
+  // Arrange
+  new DebugState(dir).updateSession('fe', () => SESSION)
+  const formatWritten = fs.readFileSync(path.join(dir, 'format'), 'utf8')
+  fs.writeFileSync(path.join(dir, 'format'), '3\n')
 
   // Act
   let failure: unknown
   try {
-    state.locked(() => undefined)
+    new DebugState(dir).sessions()
   } catch (error) {
     failure = error
   }
 
   // Assert
-  expect(killed.code).toBe(null)
+  expect(formatWritten).toBe('2\n')
   expect(failure).toMatchObject({ code: 'DEBUG_STATE' })
-  expect(String(failure)).toContain('state.lock.break is held by pid')
-  expect(String(failure)).toContain('if no dw debug command runs, remove')
-  expect(String(failure)).toMatch(/remove \S*state\.lock\.break\)/)
+  expect(String(failure)).toContain(
+    'was written by a newer desktop-walkthrough (format 3, this copy reads up to 2)',
+  )
+  expect(String(failure)).toContain('update this copy (dw doctor names the copies that differ)')
+})
+
+// Value: protects=#59 row 9: a lock is taken over when its holder is gone in any of the three ways a kill leaves behind: the folder left empty (killed between removing a dead holder's entry and placing its own, or between the two steps of a release), a holder whose pid no process has, and a holder whose pid another program has by now (its start differs from the one in the entry); no folder is left that only a person can remove;
+//   fails_when=a command killed in the instant of a takeover leaves something every later dw debug command waits 5 s for and fails on, or a lock whose pid was given to another program is waited for and named as held;
+//   no_claim=the holder of an entry without a start (`0`: ps could not be asked, or a lock of an earlier dw, whose file `pid` names its owner): its pid alone decides
+test('a lock left empty, or held by a pid that is gone or is another program by now, is taken at once', () => {
+  // Arrange
+  const lock = path.join(dir, 'state.lock')
+  const state = new DebugState(dir)
+  const taken: string[] = []
+  const takeAfter = (arrange: () => void): void => {
+    fs.rmSync(lock, { recursive: true, force: true })
+    arrange()
+    const began = Date.now()
+    state.locked(() => taken.push(Date.now() - began < 1_000 ? 'at once' : 'late'))
+  }
+
+  // Act
+  takeAfter(() => fs.mkdirSync(lock, { recursive: true }))
+  takeAfter(() => {
+    fs.mkdirSync(lock, { recursive: true })
+    fs.writeFileSync(path.join(lock, '999999999.1797340000.0a'), '')
+  })
+  takeAfter(() => {
+    fs.mkdirSync(lock, { recursive: true })
+    // This test's own pid, with the start of another process: 1 s after 1970
+    fs.writeFileSync(path.join(lock, `${process.pid}.1.0b`), '')
+  })
+  takeAfter(() => {
+    fs.mkdirSync(lock, { recursive: true })
+    // A lock an earlier dw left when it was killed: its file `pid` names a process that is gone
+    fs.writeFileSync(path.join(lock, 'pid'), '999999999\n')
+  })
+
+  // Assert
+  expect(taken).toEqual(['at once', 'at once', 'at once', 'at once'])
+  expect(fs.existsSync(lock)).toBe(false)
+})
+
+// Value: protects=a lock a command that still runs holds is waited for, and the failure names the lock folder, its holder's pid, and that the folder is the one to remove when no dw debug command runs;
+//   fails_when=a live holder's lock is taken over (two commands then write the state files at once), or the failure names no folder;
+//   no_claim=how long a real command holds the lock (milliseconds, around file reads and writes)
+test('a lock a running command holds is waited for, then named with its holder and the folder to remove', async () => {
+  // Arrange: a command that holds the lock until it is killed
+  let holder = 0
+  let failure: unknown
+  const state = new DebugState(dir)
+
+  // Act
+  const held = await runChild(['hold'], (line, pid) => {
+    if (line !== 'held') return
+    holder = pid
+    try {
+      state.locked(() => undefined)
+    } catch (error) {
+      failure = error
+    }
+    process.kill(pid, 'SIGKILL')
+  })
+
+  // Assert
+  expect(held.code).toBe(null)
+  expect(failure).toMatchObject({ code: 'DEBUG_STATE' })
+  expect(String(failure)).toContain(`state.lock is held by pid ${holder} and was not let go within 5 s`)
+  expect(String(failure)).toMatch(/if no dw debug command runs, remove \S*state\.lock\)/)
 }, 20_000)

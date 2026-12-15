@@ -31,7 +31,7 @@ import {
   IDE_BACKENDS,
   isIdeName,
   mcpHeaders,
-  isPageRunConfigOf,
+  isOwnPageRunConfig,
   pageConfigName,
   pageRunConfigFile,
   type IdeName,
@@ -46,13 +46,14 @@ import {
   LAYOUT_MIN_PERCENT,
   LAYOUT_NOTE_DEFAULT_PERCENT,
   NOTE_MEANING_MAX_BYTES,
+  PAUSE_READ_MIN_MS,
   WAIT_DEFAULT_SECONDS,
   WAIT_MAX_SECONDS,
 } from './constants'
 import { closeLeftoverIdeBrowser, realHost, type IdeBrowserHost, type IdeBrowserProfile } from './ideBrowser'
 import { JetBrainsBackend, missingFromToolset } from './jetbrains'
 import { debugLayout } from './layout'
-import { McpClient } from './mcp'
+import { McpClient, McpUnreachableError } from './mcp'
 import { noteMarkdown, pageMarkdown, type PauseSnapshot, type PauseSteps } from './pausePage'
 import {
   DebugState,
@@ -64,8 +65,10 @@ import {
   type StoredSession,
 } from './state'
 import { isProcessAlive } from './utils/isProcessAlive'
+import { isSameProcessAlive } from './utils/isSameProcessAlive'
 import { isRecord } from './utils/isRecord'
 import { isSameFile } from './utils/isSameFile'
+import { processStartedAt } from './utils/processStartedAt'
 import { readNumber } from './utils/readNumber'
 import { readString } from './utils/readString'
 import { waitRequestTimeout } from './utils/waitRequestTimeout'
@@ -493,14 +496,19 @@ async function attach(context: Context, args: string[]): Promise<number> {
   // PhpStorm runs a page in dw's run configuration of the page's origin, written to one file per project,
   // in a Chrome on that configuration's profile: named in the record at once, so cleanup finds them
   const pageRuns = page !== null ? pageConfigName(new URL(page.url).origin) : null
+  // The claim names this process by pid and start: the pid alone can be another program's after a kill
+  const ownStart = processStartedAt(process.pid)
   const claimed: StoredSession = {
     ...target,
     backend: IDE_BACKENDS[ide],
     sessionId: null,
     // The record is this attach's own until its session is in it: dw debug end leaves it while this process runs
     attachPid: process.pid,
+    ...(ownStart === null ? {} : { attachStartedAt: ownStart }),
     config: pageRuns ?? config,
     wroteConfig: pageRuns === null ? null : pageRunConfigFile(project),
+    // Known once the start wrote the file: until then a file that keeps dw's shape counts as dw's
+    wroteConfigDigest: null,
     ideBrowserProfile: pageRuns === null ? null : ideBrowserProfileName(pageRuns),
     ideBrowser: null,
     pageUrl: page?.url ?? null,
@@ -520,6 +528,18 @@ async function attach(context: Context, args: string[]): Promise<number> {
           `"${pageRuns}" runs in the IDE already: stop it there, then run this command again (dw ends what it started, so it starts its own)`,
         )
       }
+      // The IDE names a Chrome's profile after its configuration with every sign as `_`: two addresses that
+      // differ only in signs (api.dev.test, api-dev.test) share one. The Chrome on it is then the one of the
+      // configuration that runs, and is not closed as a leftover
+      const sharing = (await backend.runningConfigs()).find(
+        (running) => ideBrowserProfileName(running) === ideBrowserProfileName(pageRuns),
+      )
+      if (sharing !== undefined) {
+        throw new DebugError(
+          'DEBUG_STATE',
+          `"${sharing}" runs in the IDE, and its Chrome is on the profile "${pageRuns}" would use (the IDE names both ${ideBrowserProfileName(pageRuns)}): stop it there, then run this command again`,
+        )
+      }
       // A Chrome an earlier session left on this configuration's profile stops the IDE at a dialog: looked
       // for among the caches of this IDE alone (another IDE's Chrome on that name may be one the user debugs in)
       const leftover = await closeLeftoverIdeBrowser(
@@ -534,21 +554,28 @@ async function attach(context: Context, args: string[]): Promise<number> {
     }
     // Set before the session starts: a breakpoint the IDE knows at the start is bound for certain, one
     // added to code that is loaded already was seen not to pause (PhpStorm 2026.3.1, a page's first lines)
-    const placed = await placeBreakpoints(backend, [], points)
-    // Recorded before the start: the breakpoints of an attach killed while it waits are taken back by dw debug end
-    context.state.updateSession(name, (stored) => ({
-      ...(stored ?? claimed),
-      breakpoints: placed.set.map(asOwnBreakpoint),
-    }))
+    // Each request's breakpoints are recorded as soon as the IDE answered it: those of an attach killed while
+    // it sets them, or while it waits for the start, are taken back by dw debug end
+    const placed = await placeBreakpoints(backend, [], points, (batch) => {
+      context.state.updateSession(name, (stored) => ({
+        ...(stored ?? claimed),
+        breakpoints: [...(stored ?? claimed).breakpoints, ...batch.map(asOwnBreakpoint)],
+      }))
+    })
     // The tool call waits for a person when the IDE asks: said before the wait, so the agent can say it on
     context.warn(
       'debug attach: the IDE may ask in a dialog ("Confirm Command Execution") to allow this run configuration: press Allow there (brave mode in Settings | Tools | MCP Server stops the question)',
     )
     const started = await (
       page === null
-        ? backend
-            .start(config)
-            .then((answer) => ({ ...answer, config, wroteConfig: null, ideBrowserProfile: null }))
+        ? backend.start(config).then((answer) => ({
+            ...answer,
+            config,
+            wroteConfig: null,
+            wroteConfigDigest: null,
+            configLeft: null,
+            ideBrowserProfile: null,
+          }))
         : backend.startBrowserDebug(page, project)
     ).catch(async (error: unknown) => {
       // No session: the breakpoints set for it go again
@@ -557,10 +584,13 @@ async function attach(context: Context, args: string[]): Promise<number> {
     })
     if (started.state === 'failed_to_start') {
       await takeBack(context, backend, placed.set, project)
-      // The backend deleted the file it wrote; one that is still there was changed since, and is the user's
+      // The backend deleted the file it wrote; one that is still there was changed since and is the
+      // user's, or is as dw wrote it and could not be deleted
       if (started.wroteConfig !== null) {
         context.warn(
-          `debug attach: ${shownFile(project, started.wroteConfig)} stays (it was changed since dw wrote it)`,
+          started.configLeft === 'undeletable'
+            ? `debug attach: ${shownFile(project, started.wroteConfig)} could not be deleted (it is as dw wrote it): delete it by hand`
+            : `debug attach: ${shownFile(project, started.wroteConfig)} stays (it was changed since dw wrote it)`,
         )
       }
       const output = (started.output ?? '')
@@ -575,27 +605,50 @@ async function attach(context: Context, args: string[]): Promise<number> {
     }
     // Written back also when the record is gone by now (a dw debug end after this process was taken
     // for dead): the session runs, and only its record ends it
-    context.state.updateSession(name, (stored) => {
-      const attached: StoredSession = {
-        ...(stored ?? claimed),
-        sessionId: started.sessionId,
-        config: started.config,
-        wroteConfig: started.wroteConfig,
-        ideBrowserProfile: started.ideBrowserProfile,
+    try {
+      context.state.updateSession(name, (stored) => {
+        const attached: StoredSession = {
+          ...(stored ?? claimed),
+          sessionId: started.sessionId,
+          config: started.config,
+          wroteConfig: started.wroteConfig,
+          wroteConfigDigest: started.wroteConfigDigest,
+          ideBrowserProfile: started.ideBrowserProfile,
+        }
+        // The session is in the record: no attach owns it any more
+        delete attached.attachPid
+        delete attached.attachStartedAt
+        return attached
+      })
+    } catch (error) {
+      // The session runs and its record could not be written (the state lock is held, the disk is full):
+      // no later command could end it, so this one does, and takes back what it set
+      const isStopped = await backend.stop(started.sessionId).then(
+        () => true,
+        () => false,
+      )
+      await takeBack(context, backend, placed.set, project)
+      if (!isStopped) {
+        context.warn(
+          `debug attach: "${started.config}" still runs in the IDE and dw has no record of it: stop it there`,
+        )
       }
-      // The session is in the record: no attach owns it any more
-      delete attached.attachPid
-      return attached
-    })
+      throw error
+    }
     context.print(`debug attach: ${name} ${started.state} (${ide}, ${started.config})`)
     printPlaced(context, points, placed.users)
     return EXIT_DONE
   } catch (error) {
     // No session came of it, and what this attach set in the IDE went again above: its record goes,
     // while it still is this attach's claim (a record another attach took under the name since stays)
-    context.state.updateSession(name, (stored) =>
-      stored === undefined || stored.attachPid === process.pid ? null : stored,
-    )
+    try {
+      context.state.updateSession(name, (stored) =>
+        stored === undefined || stored.attachPid === process.pid ? null : stored,
+      )
+    } catch {
+      // The record could not be written now either: the claim stays, and dw debug end cleans up after it
+      context.warn(`debug attach: the record of ${name} could not be removed: run dw debug end ${name}`)
+    }
     throw error
   }
 }
@@ -764,21 +817,47 @@ async function breakpoints(context: Context, args: string[]): Promise<number> {
   // Every point is checked before the IDE hears of any: one bad point sets none
   const points = positionals.slice(1).map((typed) => pointOf(session.project, typed))
   const backend = await connectedBackend(session, context.env)
-  const placed = await placeBreakpoints(backend, session.breakpoints, points)
-  context.state.updateSession(name, (stored) =>
-    stored === undefined
-      ? null
-      : {
-          ...stored,
-          breakpoints: [
-            ...stored.breakpoints.filter(
-              (ownOne) =>
-                !placed.stale.some((gone) => gone.file === ownOne.file && gone.line === ownOne.line),
+  // Each request's breakpoints are recorded as soon as the IDE answered it: a break killed midway leaves none
+  // in the IDE without a record, and a record that cannot be written fails the request (its breakpoints go again)
+  const recordedSoFar: Breakpoint[] = []
+  const placing = placeBreakpoints(backend, session.breakpoints, points, (batch) => {
+    context.state.updateSession(name, (stored) =>
+      stored === undefined
+        ? null
+        : { ...stored, breakpoints: [...stored.breakpoints, ...batch.map(asOwnBreakpoint)] },
+    )
+    recordedSoFar.push(...batch)
+  })
+  const placed = await placing.catch((error: unknown) => {
+    // What the failed call set went again from the IDE (or is named in the failure): it leaves the record too
+    if (recordedSoFar.length > 0) {
+      context.state.updateSession(name, (stored) =>
+        stored === undefined
+          ? null
+          : {
+              ...stored,
+              breakpoints: stored.breakpoints.filter(
+                (ownOne) => !recordedSoFar.some((gone) => gone.id === ownOne.id),
+              ),
+            },
+      )
+    }
+    throw error
+  })
+  if (placed.stale.length > 0) {
+    context.state.updateSession(name, (stored) =>
+      stored === undefined
+        ? null
+        : {
+            ...stored,
+            // By its id: another recorded breakpoint that once stood at the same place, and moved with its
+            // code since, is still in the IDE and stays dw's
+            breakpoints: stored.breakpoints.filter(
+              (ownOne) => !placed.stale.some((gone) => gone.id === ownOne.id),
             ),
-            ...placed.set.map(asOwnBreakpoint),
-          ],
-        },
-  )
+          },
+    )
+  }
   printPlaced(context, points, placed.users)
   if (session.pageUrl !== null && placed.set.length > 0) {
     // Seen on PhpStorm 2026.3.1 (issue 52): a breakpoint added to a page session that runs did not always
@@ -799,6 +878,8 @@ async function breakpoints(context: Context, args: string[]): Promise<number> {
  * @param backend - The session's IDE.
  * @param own - The breakpoints dw set for the session so far.
  * @param points - The points asked for.
+ * @param onBatch - Hears of each request's breakpoints as soon as the IDE answered it: the caller
+ *   records them there, so that a command killed midway leaves no breakpoint without a record.
  * @returns `set`: the breakpoints this call set; `users`: the points left to the user's own breakpoints;
  *   `stale`: dw's records of breakpoints that are gone from the IDE, for the caller to drop.
  * @throws {@link DebugError} `DEBUG_BREAKPOINT` when the IDE set none at one of the points it was
@@ -809,6 +890,7 @@ async function placeBreakpoints(
   backend: DebuggerBackend,
   own: OwnBreakpoint[],
   points: Point[],
+  onBatch?: (set: Breakpoint[]) => void,
 ): Promise<{ set: Breakpoint[]; users: Point[]; stale: OwnBreakpoint[] }> {
   if (points.length === 0) return { set: [], users: [], stale: [] }
   const inIde = await backend.listBreakpoints()
@@ -825,7 +907,11 @@ async function placeBreakpoints(
   })
   const users = points.filter((point) => recordedAt(point) === undefined && isInIde(point))
   const toSend = points.filter((point) => !isInIde(point))
-  const set = await backend.setBreakpoints(toSend.map((point) => point.position)).catch((error: unknown) => {
+  const sent = backend.setBreakpoints(
+    toSend.map((point) => point.position),
+    onBatch,
+  )
+  const set = await sent.catch((error: unknown) => {
     if (!(error instanceof LeftBreakpointsError)) throw error
     // A failure midway that the IDE could not take back: named as this command names its points
     const left = toSend.filter((point) =>
@@ -889,23 +975,14 @@ async function recordPause(
   session: SessionRecord,
   backend: DebuggerBackend,
   status: SessionStatus,
+  readTimeoutMs?: number,
 ): Promise<{ pause: PauseRecord; top: Frame | undefined }> {
-  const top = (await backend.stack(session.sessionId))[0]
+  const top = (await backend.stack(session.sessionId, readTimeoutMs))[0]
   const file = status.position?.filePath ?? top?.file ?? ''
   const line = status.position?.line ?? top?.line ?? 0
-  // The same Pause seen again keeps its number and its start; a Pause at another place is a new one
-  // (the user resumed in the IDE, and the program went on to the next breakpoint)
-  const earlier =
-    session.pause !== null && session.pause.file === file && session.pause.line === line
-      ? session.pause
-      : null
-  const pause: PauseRecord = {
-    n: earlier?.n ?? context.state.nextPauseNumber(),
-    since: earlier?.since ?? nowSeconds(),
-    file,
-    line,
-  }
-  context.state.updateSession(name, (stored) => (stored === undefined ? null : { ...stored, pause }))
+  // Numbered against the record as it is now, in one locked step: another command may have seen this Pause since
+  // this one read the session
+  const pause = context.state.notePause(name, { file, line }, nowSeconds())
   return { pause, top }
 }
 
@@ -972,7 +1049,10 @@ async function wait(context: Context, args: string[]): Promise<number> {
     return status.state === 'running' ? { kind: 'running', watched } : { kind: 'ended', watched }
   })
   const outcome = await firstOutcome(chains, named)
-  if ('paused' in outcome) return reportPause(context, outcome.paused)
+  // The Pause's stack is read within what is left of the wait, a few seconds at least: not the IDE's own 30 s
+  if ('paused' in outcome) {
+    return reportPause(context, outcome.paused, Math.max(PAUSE_READ_MIN_MS, deadline - Date.now()))
+  }
   if ('ended' in outcome) {
     context.print(`stopped ${outcome.ended.name}`)
     return EXIT_FAILED
@@ -1060,13 +1140,14 @@ function forgetPause(context: Context, name: string, session: SessionRecord): vo
   context.state.updateSession(name, (stored) => (stored === undefined ? null : { ...stored, pause: null }))
 }
 
-async function reportPause(context: Context, paused: Watched): Promise<number> {
+async function reportPause(context: Context, paused: Watched, readTimeoutMs: number): Promise<number> {
   const { pause, top } = await recordPause(
     context,
     paused.name,
     paused.session,
     paused.backend,
     paused.status,
+    readTimeoutMs,
   )
   context.print(
     `paused ${paused.name} ${shownFile(paused.session.project, pause.file)}:${pause.line} ${top?.label ?? ''}`.trimEnd(),
@@ -1418,6 +1499,31 @@ type SessionEnd = { lines: { isWarning: boolean; text: string }[]; failures: str
  * as it is (unless `forgets`); one that stopped but left its Chrome or its file keeps a record of
  * those alone. `end` runs one per session, all at the same time.
  */
+/**
+ * Takes the Debug browser's record off a session whose Chrome closes with it: `browser.json` then names
+ * the Chrome of another session that still runs, or nothing. {@link endSession} calls it when the
+ * session's record goes, and when the record stays only for a file that could not be deleted.
+ *
+ * @param name - The session that ends.
+ * @param session - Its record, as it was before the end.
+ * @example
+ * passDebugBrowserOn(context, 'fe', session) // browser.json names fe2's Chrome, or is gone
+ */
+function passDebugBrowserOn(context: Context, name: string, session: StoredSession): void {
+  context.state.locked(() => {
+    const browser = context.state.browser()
+    if (browser === null || !isIdeBrowserOf(session, browser)) return
+    // Another session's Chrome that still runs is the Debug browser now
+    const next = Object.entries(context.state.records()).flatMap(([other, record]) =>
+      other !== name && record.ideBrowser !== null && isProcessAlive(record.ideBrowser.pid)
+        ? [{ ...record.ideBrowser, url: record.pageUrl ?? 'about:blank' }]
+        : [],
+    )[0]
+    if (next === undefined) context.state.forgetBrowser()
+    else context.state.saveBrowser(next)
+  })
+}
+
 async function endSession(
   context: Context,
   name: string,
@@ -1445,21 +1551,29 @@ async function endSession(
   const { sessionId, attachPid } = session
   // The record of an attach that still runs is that attach's own: its breakpoints and its run
   // configuration file are in use, and it writes its session into the record once the IDE started it
-  if (sessionId === null && attachPid !== undefined && isProcessAlive(attachPid)) {
+  if (
+    sessionId === null &&
+    attachPid !== undefined &&
+    isSameProcessAlive(attachPid, session.attachStartedAt)
+  ) {
     failures.push(
       `DEBUG_STATE ${name}: its dw debug attach still runs (pid ${attachPid}), at the IDE's dialog or on its way there: wait for it, or stop that command, then run dw debug end ${name} again`,
     )
     return { lines, failures }
   }
   // A record that keeps only what an earlier end could not remove (no debugger session, no attach)
-  // has nothing left to ask the IDE: an IDE that is gone does not stop its clean-up
+  // has nothing left to ask an IDE that is gone: nothing listens at its address, and the clean-up goes on
   const isLeftoverOnly = sessionId === null && attachPid === undefined
   let runsInIde = false
   const backend = await withinBudget(
     () => connectedBackend(session, context.env),
     budget,
     'the IDE answered',
-  ).catch(isLeftoverOnly ? () => null : noteFailure)
+  ).catch((error: unknown) =>
+    // Nothing listens at the IDE's address: it is gone, and so is whatever it ran. An IDE that is there
+    // and did not answer in time may run the configuration again: that is a failure, like for any record
+    isLeftoverOnly && error instanceof McpUnreachableError ? null : noteFailure(error),
+  )
   // Whether dw's breakpoints may still be in the IDE: it could not be asked, or it did not remove them
   let areBreakpointsLeft = backend === null
   if (backend !== null) {
@@ -1518,8 +1632,16 @@ async function endSession(
       : session.ideBrowserProfile !== null
         ? { name: session.ideBrowserProfile, ide: session.ide }
         : null
+  // A record that is forgotten while its IDE is there and could not be asked: whether its configuration
+  // still runs is not known, so its Chrome may be in use
+  const isChromeUnknown = forgets && backend === null && failures.length > 0
+  if (ideProfile !== null && isChromeUnknown) {
+    warn(
+      `debug end: ${name}: the Chrome the IDE opened for it is left as it is (the IDE could not be asked whether "${session.config}" still runs): close it there when it is not in use`,
+    )
+  }
   // A Chrome of a configuration that runs is in use, not left: it stays
-  if (ideProfile !== null && !runsInIde) {
+  if (ideProfile !== null && !runsInIde && !isChromeUnknown) {
     // The IDE closes the Chrome it opened most of the time, not always: one left open stops the
     // next session of this configuration at a dialog
     const leftover = await withinBudget(
@@ -1543,7 +1665,7 @@ async function endSession(
   if (session.wroteConfig !== null && !runsInIde) {
     const { wroteConfig } = session
     const kept = await withinBudget(
-      () => removePageConfig(backend, wroteConfig, session.config),
+      () => removePageConfig(backend, wroteConfig, session.config, session.wroteConfigDigest),
       budget,
       'the run configuration file was removed',
     ).catch((error: unknown) => {
@@ -1581,8 +1703,11 @@ async function endSession(
       }
       // No attach owns what is left: the next end needs no IDE for it
       delete leftover.attachPid
+      delete leftover.attachStartedAt
       return leftover
     })
+    // The Chrome is closed and only the file is left: browser.json no longer names a browser that is gone
+    if (!isChromeLeft) passDebugBrowserOn(context, name, session)
     const left = [
       ...(isChromeLeft ? ['the Chrome the IDE opened'] : []),
       ...(isConfigLeft && session.wroteConfig !== null
@@ -1599,18 +1724,7 @@ async function endSession(
     failures.push(`DEBUG_CONFIG ${name}: ${session.wroteConfig} could not be deleted: delete it by hand`)
   }
   context.state.locked(() => {
-    // The Chrome an IDE opened for this session closes with it: it is no longer the Debug browser, and
-    // another session's Chrome that still runs is
-    const browser = context.state.browser()
-    if (browser !== null && isIdeBrowserOf(session, browser)) {
-      const next = Object.entries(context.state.sessions()).flatMap(([other, record]) =>
-        other !== name && record.ideBrowser !== null && isProcessAlive(record.ideBrowser.pid)
-          ? [{ ...record.ideBrowser, url: record.pageUrl ?? 'about:blank' }]
-          : [],
-      )[0]
-      if (next === undefined) context.state.forgetBrowser()
-      else context.state.saveBrowser(next)
-    }
+    passDebugBrowserOn(context, name, session)
     context.state.updateSession(name, () => null)
   })
   print(
@@ -1631,10 +1745,11 @@ async function removePageConfig(
   backend: DebuggerBackend | null,
   file: string,
   config: string,
+  digest: string | null,
 ): Promise<'removed' | 'kept'> {
-  if (backend !== null) return backend.removeConfig(file, config)
+  if (backend !== null) return backend.removeConfig(file, config, digest)
   const written = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
-  if (written !== null && !isPageRunConfigOf(written, config)) return 'kept'
+  if (written !== null && !isOwnPageRunConfig(written, config, digest)) return 'kept'
   fs.rmSync(file, { force: true })
   return 'removed'
 }

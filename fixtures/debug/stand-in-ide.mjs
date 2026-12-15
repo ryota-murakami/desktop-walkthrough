@@ -27,6 +27,12 @@
  *   endlessTools         true: tools/list always names a next page
  *   startsNothing        true: xdebug_start_debugger_session is answered with an empty body and no session
  *                        starts (nobody answered the dialog)
+ *   hangsAfter           { <tool name>: n }: the first n calls of that tool since this stand-in started are
+ *                        answered; each later one is taken and never answered
+ *   emptyAnswers         [<tool name>]: a call of that tool is answered at once with a message that has the
+ *                        request's id and neither a result nor an error; the call is not carried out
+ *   dropsAfter           [<tool name>]: a call of that tool is carried out, then the connection is closed without
+ *                        an answer (an IDE that let go of the connection while it worked)
  *   holdTools            { <tool name>: milliseconds }: a call of that tool is answered that much later (an IDE
  *                        that waits at its dialog, or hangs); one whose client gave up meanwhile is not carried out
  *   sessions             { <sessionId>: { state, position: { filePath, line }, config } }
@@ -34,6 +40,7 @@
  *                        only a breakpoint of that owner; an item with an owner alone removes all of them
  *   refuseBreakpointsAt  lines the IDE sets no breakpoint on
  *   failsSetBreakpointsAt  a line: an xdebug_set_breakpoints call that holds it is a tool error and sets nothing
+ *   hangsSetBreakpointsAt  a line: an xdebug_set_breakpoints call that holds it is taken and never answered
  *   refusesRemovals      true: xdebug_remove_breakpoints removes nothing and answers success false per item
  *   frames               the paused session's stack (presentation, index, file, line, isCurrent)
  *   frameValues          the text xdebug_get_frame_values answers
@@ -283,6 +290,9 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
   }
 
   /** The JSON-RPC result of one request, or `{ rpcError }`. */
+  /** How many calls of each tool arrived so far: `hangsAfter` counts on it. */
+  const toolCalls = new Map()
+
   async function answerTo(message) {
     const scene = readScene()
     if (message.method === 'initialize') {
@@ -382,7 +392,34 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
       // The client gave up (a killed command, a timeout): nothing of the call reaches the scene of a later case
       if (request.socket.destroyed) return
     }
+    const calledTool = message.method === 'tools/call' ? message.params?.name : undefined
+    // A request to set a breakpoint at that line is taken and never answered
+    if (
+      calledTool === 'xdebug_set_breakpoints' &&
+      scene.hangsSetBreakpointsAt !== undefined &&
+      (message.params?.arguments?.breakpoints ?? []).some(
+        (asked) => asked.line === scene.hangsSetBreakpointsAt,
+      )
+    )
+      return
+    if (calledTool !== undefined) {
+      const callsSoFar = toolCalls.get(calledTool) ?? 0
+      toolCalls.set(calledTool, callsSoFar + 1)
+      // Answered so far, hung from here on: the connection stays open until the client gives up
+      if (callsSoFar >= ((scene.hangsAfter ?? {})[calledTool] ?? Infinity)) return
+    }
+    // Answered at once and not carried out: the answer names the request and holds nothing
+    if ((scene.emptyAnswers ?? []).includes(calledTool)) {
+      response.writeHead(200, { ...sessionHeaders, 'content-type': 'application/json' })
+      response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id }))
+      return
+    }
     const result = await answerTo(message)
+    // The call was carried out; the connection goes without an answer
+    if ((scene.dropsAfter ?? []).includes(calledTool)) {
+      request.socket.destroy()
+      return
+    }
     if (result.silent) {
       // An answer with nothing in it
       response.writeHead(200, { ...sessionHeaders, 'content-type': 'application/json' }).end()

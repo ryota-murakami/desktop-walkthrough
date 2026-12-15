@@ -29,20 +29,31 @@ import {
   ideBrowserProfileName,
   pageConfigName,
   pageRunConfigFile,
-  isPageRunConfigOf,
+  isOwnPageRunConfig,
   pageRunConfigKind,
   pageRunConfigXml,
   withPageAddress,
 } from './configs'
 import {
   BREAKPOINTS_PER_CALL,
+  EMPTY_ANSWER_PAUSE_MS,
+  FOLLOWING_LOOK_MIN_MS,
   IDE_CALL_TIMEOUT_MS,
   IDE_WAIT_GRACE_MS,
   RUN_CONFIG_POLL_INTERVAL_MS,
   RUN_CONFIG_WAIT_MS,
   SESSION_START_TIMEOUT_MS,
 } from './constants'
-import { McpClient, McpNoAnswerError, McpToolError, type McpTool } from './mcp'
+import {
+  McpBrokenConnectionError,
+  McpClient,
+  McpEmptyAnswerError,
+  McpNoAnswerError,
+  McpToolError,
+  type McpTool,
+} from './mcp'
+import { readTextOrNull } from './utils/readTextOrNull'
+import { textDigest } from './utils/textDigest'
 import { inBatches } from './utils/inBatches'
 import { isRecord } from './utils/isRecord'
 import { isSameFile } from './utils/isSameFile'
@@ -142,6 +153,7 @@ export class JetBrainsBackend implements DebuggerBackend {
     // session of dw's): only a session that is new afterwards can be the one this call started
     const before = (await this.liveSessions(config)).map((session) => session.sessionId)
     let answer: Record<string, unknown> = {}
+    let brokenConnection: McpBrokenConnectionError | null = null
     try {
       const result = await this.callTool(
         'xdebug_start_debugger_session',
@@ -152,8 +164,10 @@ export class JetBrainsBackend implements DebuggerBackend {
     } catch (error) {
       if (error instanceof McpToolError) throw toolFailure(error, 'DEBUG_CONFIG')
       // No answer in time is no verdict yet: the IDE asks its user in a dialog before it runs a
-      // configuration for an MCP client, and the call waits for that answer. A refusal is a verdict
-      if (!(error instanceof McpNoAnswerError)) throw error
+      // configuration for an MCP client, and the call waits for that answer. A connection the IDE let go
+      // of is none either: the session may run all the same. A refusal is a verdict
+      if (error instanceof McpBrokenConnectionError) brokenConnection = error
+      else if (!(error instanceof McpNoAnswerError)) throw error
     }
     const sessionId = readString(answer, 'sessionId')
     if (sessionId !== undefined && before.includes(sessionId)) {
@@ -175,6 +189,8 @@ export class JetBrainsBackend implements DebuggerBackend {
     // An answer without a session: the session may have started all the same (the dialog was answered late)
     const started = (await this.liveSessions(config)).find((session) => !before.includes(session.sessionId))
     if (started !== undefined) return started
+    // The IDE answers again and started nothing: the connection that went is what the user needs to hear
+    if (brokenConnection !== null) throw brokenConnection
     throw new DebugError(
       'DEBUG_CONFIG',
       `the IDE started no session for "${config}": it asks in a dialog ("Confirm Command Execution") before it runs a configuration for an MCP client. If that dialog is still open, press Deny (an Allow now would start a session dw no longer waits for), run this command again and press Allow while it waits; or switch on "Run shell commands or run configurations without confirmation (brave mode)" in Settings | Tools | MCP Server`,
@@ -183,6 +199,16 @@ export class JetBrainsBackend implements DebuggerBackend {
 
   async isRunning(config: string): Promise<boolean> {
     return (await this.liveSessions(config)).length > 0
+  }
+
+  async runningConfigs(): Promise<string[]> {
+    const result = await this.call('xdebug_get_debugger_status', {})
+    const sessions = isRecord(result) ? readRecords(result, 'sessions') : []
+    return sessions.flatMap((session) => {
+      const state = sessionState(readString(session, 'state'))
+      const config = readString(session, 'runConfigurationName') ?? readString(session, 'name')
+      return config !== undefined && (state === 'running' || state === 'paused') ? [config] : []
+    })
   }
 
   /**
@@ -250,10 +276,18 @@ export class JetBrainsBackend implements DebuggerBackend {
     })
     // The IDE tried and failed: nothing runs on the file, whoever wrote it
     if (started.state === 'failed_to_start') await this.removeAsWritten(file, config, xml)
+    const isFileThere = fs.existsSync(file)
+    // Read only to say why a file is left after a start that failed: a session that started is returned
+    // whatever the file is by now (its record is the only handle on it)
+    const left = started.state === 'failed_to_start' && isFileThere ? readTextOrNull(file) : null
     return {
       ...started,
       config,
-      wroteConfig: fs.existsSync(file) ? file : null,
+      wroteConfig: isFileThere ? file : null,
+      wroteConfigDigest: isFileThere ? textDigest(xml) : null,
+      // A file that is still there after a start that failed: as written (the delete did not work), or changed
+      configLeft:
+        started.state !== 'failed_to_start' || !isFileThere ? null : left === xml ? 'undeletable' : 'changed',
       ideBrowserProfile: ideBrowserProfileName(config),
     }
   }
@@ -270,10 +304,14 @@ export class JetBrainsBackend implements DebuggerBackend {
     })
   }
 
-  async setBreakpoints(points: SourcePosition[]): Promise<Breakpoint[]> {
+  async setBreakpoints(
+    points: SourcePosition[],
+    onBatch?: (set: Breakpoint[]) => void,
+  ): Promise<Breakpoint[]> {
     const set: Breakpoint[] = []
     try {
       for (const batch of inBatches(points, BREAKPOINTS_PER_CALL)) {
+        const ofThisBatch: Breakpoint[] = []
         const result = await this.call(
           'xdebug_set_breakpoints',
           { breakpoints: batch.map((point) => ({ filePath: point.filePath, line: point.line })) },
@@ -287,8 +325,10 @@ export class JetBrainsBackend implements DebuggerBackend {
           // A point the IDE refused (success false) or gave no id for is left out: the caller sees it is missing
           if (point !== undefined && id !== undefined && entry['success'] !== false) {
             set.push({ id, position: point })
+            ofThisBatch.push({ id, position: point })
           }
         }
+        onBatch?.(ofThisBatch)
       }
     } catch (error) {
       // A later batch failed: the caller never learns what the earlier ones set, so they go again. When
@@ -370,6 +410,15 @@ export class JetBrainsBackend implements DebuggerBackend {
         waitRequestTimeout(deadline, this.now()),
       )
     } catch (error) {
+      // An answer that came and held nothing says nothing about the session: its status does. A session
+      // that still runs is asked again only after a rest, not at once, slice after slice
+      if (error instanceof McpEmptyAnswerError) {
+        const status = await this.statusWithin(sessionId, waitRequestTimeout(deadline, this.now()))
+        if (status.state === 'running') {
+          await this.sleep(Math.min(EMPTY_ANSWER_PAUSE_MS, Math.max(0, deadline - this.now())))
+        }
+        return status
+      }
       // No answer within the wait's time: as far as dw can tell it neither paused nor ended in time
       // (the next look at its status finds out more)
       if (error instanceof McpNoAnswerError) return { state: 'running' }
@@ -388,6 +437,7 @@ export class JetBrainsBackend implements DebuggerBackend {
 
   /** {@link JetBrainsBackend.status} with requests that may take `timeoutMs` at most each. */
   private async statusWithin(sessionId: string, timeoutMs: number): Promise<SessionStatus> {
+    const deadline = this.now() + timeoutMs
     let result: unknown
     try {
       result = await this.callTool('xdebug_get_debugger_status', { sessionId }, timeoutMs)
@@ -395,7 +445,9 @@ export class JetBrainsBackend implements DebuggerBackend {
       if (!(error instanceof McpToolError)) throw error
       // A refusal alone does not say that the session ended (the IDE may be busy for a moment): the
       // IDE's list of sessions does. Read as an end, a refusal would drop the record of a live session
-      if (await this.isListed(sessionId, timeoutMs)) throw toolFailure(error, 'DEBUG_IDE')
+      // The second look gets what the first left of the time, not the same time again
+      const leftMs = Math.max(FOLLOWING_LOOK_MIN_MS, deadline - this.now())
+      if (await this.isListed(sessionId, leftMs)) throw toolFailure(error, 'DEBUG_IDE')
       return { state: 'stopped' }
     }
     const sessions = isRecord(result) ? readRecords(result, 'sessions') : []
@@ -404,8 +456,8 @@ export class JetBrainsBackend implements DebuggerBackend {
     return this.statusOf(readString(session, 'state'), session['currentPosition'])
   }
 
-  async stack(sessionId: string): Promise<Frame[]> {
-    const result = await this.call('xdebug_get_stack', { sessionId })
+  async stack(sessionId: string, timeoutMs: number = IDE_CALL_TIMEOUT_MS): Promise<Frame[]> {
+    const result = await this.call('xdebug_get_stack', { sessionId }, 'DEBUG_IDE', timeoutMs)
     if (!isRecord(result)) return []
     return readRecords(result, 'frames').map((entry) => {
       const file = readString(entry, 'file')
@@ -452,11 +504,11 @@ export class JetBrainsBackend implements DebuggerBackend {
     return this.client.close()
   }
 
-  async removeConfig(file: string, config: string): Promise<'removed' | 'kept'> {
+  async removeConfig(file: string, config: string, digest?: string | null): Promise<'removed' | 'kept'> {
     const written = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
-    // A configuration the user changed in the IDE is theirs now, and the one file per project may by
-    // now hold another session's page: only the file as dw wrote it for this configuration goes
-    if (written !== null && !isPageRunConfigOf(written, config)) return 'kept'
+    // A configuration the user changed is theirs now, and the one file per project may by now hold
+    // another session's page: only the file as dw wrote it for this configuration goes
+    if (written !== null && !isOwnPageRunConfig(written, config, digest)) return 'kept'
     fs.rmSync(file, { force: true })
     // The IDE goes on listing a configuration whose file is gone until it reloads from disk
     if (this.schemas.has('invoke_ide_action')) {
@@ -519,8 +571,8 @@ export class JetBrainsBackend implements DebuggerBackend {
   }
 
   /** The names of the project's run configurations, as `get_run_configurations` lists them. */
-  private async runConfigurationNames(): Promise<string[]> {
-    return namesIn(await this.call('get_run_configurations', {}))
+  private async runConfigurationNames(timeoutMs: number = IDE_CALL_TIMEOUT_MS): Promise<string[]> {
+    return namesIn(await this.call('get_run_configurations', {}, 'DEBUG_IDE', timeoutMs))
   }
 
   /** Asks for the run configurations every 500 ms, for 10 s by the clock, until `config` is among them. */
@@ -529,7 +581,9 @@ export class JetBrainsBackend implements DebuggerBackend {
     const deadline = this.now() + RUN_CONFIG_WAIT_MS
     do {
       await this.sleep(RUN_CONFIG_POLL_INTERVAL_MS)
-      if ((await this.runConfigurationNames()).includes(config)) return true
+      // Each look gets what is left of the 10 s, not the IDE's own 30 s
+      const leftMs = Math.max(RUN_CONFIG_POLL_INTERVAL_MS, deadline - this.now())
+      if ((await this.runConfigurationNames(leftMs)).includes(config)) return true
     } while (this.now() < deadline)
     return false
   }

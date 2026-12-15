@@ -25,6 +25,38 @@ afterEach(async () => {
   scratch.remove()
 })
 
+// Value: protects=every request to the IDE goes out on a connection of its own (`connection: close`): a command that sat still between two requests (5 s for `state.lock`, minutes at the IDE's dialog) does not send the next one on a connection the IDE let go of meanwhile;
+//   fails_when=the first request after such a wait fails with a broken connection although the IDE is fine: seen on CI with Node 22, where the stop of a session and the take-back of a breakpoint failed right after a 5 s wait for the lock (the case "a dw debug break or attach whose record cannot be written takes back what it changed in the IDE" of scripts/dw-check);
+//   no_claim=when PhpStorm lets an idle connection go (its server was not measured)
+test('every request to the IDE asks for a connection of its own', async () => {
+  // Arrange: a server that notes what each request says about its connection
+  const connections: (string | undefined)[] = []
+  const server = http.createServer((request, response) => {
+    connections.push(request.headers.connection)
+    let body = ''
+    request.on('data', (chunk: Buffer) => (body += chunk.toString()))
+    request.on('end', () => {
+      const message = JSON.parse(body) as { id?: number }
+      if (message.id === undefined) {
+        response.writeHead(202).end()
+        return
+      }
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [] } }))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const client = new McpClient({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/stream` })
+
+  // Act
+  await client.initialize()
+  await client.listTools()
+  await new Promise((resolve) => server.close(resolve))
+
+  // Assert: initialize, notifications/initialized and tools/list
+  expect(connections).toEqual(['close', 'close', 'close'])
+})
+
 // Value: protects=opening a session is initialize followed by notifications/initialized, the notification already inside the session;
 //   fails_when=the notification is not sent (a strict server then refuses every call) or goes out without the session id;
 //   no_claim=that a real IDE insists on the notification (the stand-in is node:http): live check L1
