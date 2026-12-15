@@ -360,6 +360,33 @@ enum LayoutRule {
         return AskPlacement(resting: frame, parked: parked, revealed: revealed)
     }
 
+    /// Where a Prompt card that is not parked goes when it would cover the Explainer: a card that follows
+    /// the bar steps aside to the first side of the Explainer with room (left, right, under, over), 8 pt
+    /// from it; a card the user placed stays where they dropped it, over the Explainer too.
+    ///
+    /// Why it exists: a card dropped in the middle of the screen went back to the left edge. A card over
+    /// the Explainer stepped aside on every refresh, the one the user had just placed included. Such a
+    /// card now goes behind the Explainer at a click in the page instead (`HUD.tuckAsk`). Called by
+    /// `HUD.askFrame` at every refresh of an unparked card.
+    ///
+    /// @param card - The card's frame.
+    /// @param reading - The Explainer's frame while it is on screen; nil while it is not.
+    /// @param visible - The usable frame of the card's screen (`HUD.usableFrame`).
+    /// @param userPlaced - True when the card stands where the user dragged it (`ask-position`).
+    /// @returns The card's frame: moved along one axis, or as it was.
+    static func askStepAside(_ card: CGRect, reading: CGRect?, visible: CGRect, userPlaced: Bool) -> CGRect {
+        // A place the user chose is kept; a card clear of the Explainer has nothing to step aside from
+        guard !userPlaced, let reading, card.intersects(reading) else { return card }
+        var frame = card
+        let w = card.width, h = card.height
+        // The nearest side that has room for the whole card, in this order
+        if reading.minX - w - 8 >= visible.minX { frame.origin.x = reading.minX - w - 8 }
+        else if reading.maxX + 8 + w <= visible.maxX { frame.origin.x = reading.maxX + 8 }
+        else if reading.minY - h - 8 >= visible.minY { frame.origin.y = reading.minY - h - 8 }
+        else if reading.maxY + 8 + h <= visible.maxY { frame.origin.y = reading.maxY + 8 }
+        return frame
+    }
+
     /// How long the surfaces take to reach the places of a layout that was chosen.
     ///
     /// @param reduceMotion - The system's "Reduce motion".

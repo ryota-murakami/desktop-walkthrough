@@ -568,6 +568,23 @@ enum ActingRule {
         notches.contains { underNotch(plate: rect, notch: $0, margin: margin) }
     }
 
+    /// The part of the status line a display notch would hide, in the label's own coordinates (origin
+    /// at its top left), widened by {@link ActingRule.notchMargin} on either side.
+    ///
+    /// Why it exists: with the bar at the top of a MacBook's screen the status line ran under the notch
+    /// and part of it could not be read. `StatusLabel` leaves this span empty and goes on after it.
+    /// Called by {@link HUD.notchHole} at every refresh.
+    ///
+    /// @param text - The status label's rectangle on screen, in screen points (bottom-left origin).
+    /// @param notches - The notches of the displays the bar touches, in screen points.
+    /// @returns The span to leave empty, or nil when no notch crosses the text.
+    static func notchHole(text: CGRect, notches: [CGRect]) -> CGRect? {
+        // The first notch the text crosses: a bar spans two displays at most, and one notch lies in its row
+        guard let notch = notches.first(where: { text.intersects($0) }) else { return nil }
+        let margin = CGFloat(notchMargin)
+        return CGRect(x: notch.minX - margin - text.minX, y: text.maxY - notch.maxY, width: notch.width + margin * 2, height: notch.height)
+    }
+
     /// True when this transition is a standalone give-back (eligible for the short question-coalescing hold).
     static func isGiveBack(before: Bool, after: Bool, modeLine: String?, hudHidden: Bool = false) -> Bool {
         !hudHidden && before && !after && modeLine == nil

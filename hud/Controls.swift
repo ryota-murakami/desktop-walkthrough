@@ -1447,12 +1447,8 @@ final class ShortcutRecorder: NSView {
     /// Modifier keys held right now ({@link ModifierKeys} bits), shown while recording so the user
     /// sees the keys arrive.
     private var heldKeys = 0
-    /// Every modifier key held since all of them were last up: the shortcut, if they are let go
-    /// without a key.
-    private var chordKeys = 0
-    /// True after a key was pressed until every modifier is up again: those modifiers belonged to
-    /// that key press and are not a shortcut of their own.
-    private var chordSpent = false
+    /// The modifier keys of this hold, and whether a key press spent them ({@link ShortcutCaptureRule}).
+    private var capture = ModifierCapture()
     private let label = NSTextField(labelWithString: "")
     private var resignObserver: NSObjectProtocol?
 
@@ -1492,8 +1488,7 @@ final class ShortcutRecorder: NSView {
         isRecording = true
         hint = nil
         heldKeys = 0
-        chordKeys = 0
-        chordSpent = false
+        capture = ModifierCapture()
         window.makeKey()
         window.makeFirstResponder(self)
         // The card closed, or the user clicked into another window: the shortcut stays as it was
@@ -1523,7 +1518,7 @@ final class ShortcutRecorder: NSView {
     /// Take a key press while recording: the new shortcut, or the reason it cannot be one.
     private func take(_ event: NSEvent) {
         let pressed = Shortcut(event: event)
-        chordSpent = true
+        capture.spent = true
         // Esc and Delete by themselves are commands to the recorder, not shortcuts
         if pressed.modifiers == 0, pressed.keyCode == kVK_Escape { end(recorded: nil, keep: true); return }
         if pressed.modifiers == 0, pressed.keyCode == kVK_Delete || pressed.keyCode == kVK_ForwardDelete { end(recorded: nil, keep: false); return }
@@ -1553,27 +1548,22 @@ final class ShortcutRecorder: NSView {
     override func flagsChanged(with event: NSEvent) {
         guard isRecording else { super.flagsChanged(with: event); return }
         heldKeys = ModifierKeys.held(event.modifierFlags)
-        if heldKeys != 0 {
-            if !chordSpent {
-                hint = nil
-                chordKeys |= heldKeys
-            }
-        } else {
-            // Every modifier is up again with no key pressed: the keys that were held are a shortcut,
-            // also a single one (right Option by itself)
-            let chord = chordSpent ? 0 : chordKeys
-            chordKeys = 0
-            chordSpent = false
-            if ModifierKeys.count(chord) >= 1 {
-                let candidate = Shortcut(keyCode: Shortcut.modifiersOnly, modifiers: chord)
-                let assigned = assignedShortcuts().map { ($0.label, $0.shortcut.keyCode, $0.shortcut.modifiers, $0.shortcut.isModifiersOnly) }
-                switch ShortcutConflictRule.validate(keyCode: candidate.keyCode, modifiers: candidate.modifiers, isModifiersOnly: true, assigned: assigned) {
-                case .ok:
-                    end(recorded: candidate, keep: false)
-                    return
-                case let .rejected(reason):
-                    hint = reason
-                }
+        // A key of a new chord coming down clears the reason the last one was refused
+        if heldKeys != 0, !capture.spent { hint = nil }
+        // Which keys make the shortcut, and when, is the rule's (ShortcutCaptureRule)
+        let next = ShortcutCaptureRule.flagsChanged(held: heldKeys, capture: capture)
+        capture = next.capture
+        // Every modifier is up again with no key pressed: the keys that were held are a shortcut,
+        // also a single one (right Option by itself)
+        if let chord = next.chord {
+            let candidate = Shortcut(keyCode: Shortcut.modifiersOnly, modifiers: chord)
+            let assigned = assignedShortcuts().map { ($0.label, $0.shortcut.keyCode, $0.shortcut.modifiers, $0.shortcut.isModifiersOnly) }
+            switch ShortcutConflictRule.validate(keyCode: candidate.keyCode, modifiers: candidate.modifiers, isModifiersOnly: true, assigned: assigned) {
+            case .ok:
+                end(recorded: candidate, keep: false)
+                return
+            case let .rejected(reason):
+                hint = reason
             }
         }
         updateLook()
