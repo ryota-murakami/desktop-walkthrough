@@ -60,16 +60,46 @@ let stagingNameBytes = 160
 let digestLimitBytes = 512 << 20
 /// How long the run's end waits for the log lines already queued before it prints the result anyway.
 let logFlushWaitMs = 1_000
+/// How long the process lives on after it closed its window, before it exits: WebKit's GPU process
+/// finishes the frames under way meanwhile. Exiting at once wedged the paravirtual GPU of the macOS VM
+/// that runs scripts/handout-check: its WindowServer hung after 37 and 42 exports in a row, until the
+/// VM restarted (references/developing.md, "Things that bit").
+let windDownMs = 1_000
 
-/// Print the result line for dw and exit.
-func finish(_ result: [String: Any], code: Int32) -> Never {
+/// Print the result line for dw.
+func printResult(_ result: [String: Any]) {
     var line = "{\"v\":\(protocolVersion),\"ok\":false,\"diagnostics\":[{\"code\":\"HANDOUT_RENDERER\",\"message\":\"the result could not be written\"}],\"log\":\"(none)\"}"
     if let data = try? JSONSerialization.data(withJSONObject: result), let text = String(data: data, encoding: .utf8) {
         line = text
     }
     print(line)
     fflush(stdout)
+}
+
+/// Print the result line for dw and exit. Used before any window exists.
+func finish(_ result: [String: Any], code: Int32) -> Never {
+    printResult(result)
     exit(code)
+}
+
+/// Whether the process is winding down (`exitAfterWindDown`): what ends after that changes nothing.
+var windingDown = false
+
+/// Close WINDOW and exit with CODE windDownMs later; the run loop keeps turning meanwhile, so WebKit
+/// finishes its frames and lets the window go. A second call (something that ended while the first
+/// waits) keeps the first call's code. Called by both modes once their result is out.
+func exitAfterWindDown(closing window: NSWindow, code: Int32) -> Never {
+    if !windingDown {
+        windingDown = true
+        window.orderOut(nil)
+        // The web views leave the window: WebKit draws nothing more for them
+        window.contentView = nil
+        window.close()
+        // A run loop timer: the loop below fires it whoever called this, a block of the main queue too
+        let timer = Timer(timeInterval: Double(windDownMs) / 1000, repeats: false) { _ in exit(code) }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    while true { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
 }
 
 /// A failure result with one diagnostic.
@@ -1387,14 +1417,17 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
         logQueue.async { try? self.logHandle?.write(contentsOf: entry) }
     }
 
-    /// Print the result line for dw and exit (`finish`), after the log lines already queued are
-    /// written, or logFlushWaitMs, whichever comes first: a log that stalls never keeps the result from
-    /// dw. Every end of the run comes through here.
+    /// Print the result line for dw and exit (`exitAfterWindDown`), after the log lines already queued
+    /// are written, or logFlushWaitMs, whichever comes first: a log that stalls never keeps the result
+    /// from dw. Every end of the run comes through here; one that comes while the first winds down
+    /// prints nothing (dw has its result).
     func end(_ result: [String: Any], code: Int32) -> Never {
+        guard !windingDown else { exitAfterWindDown(closing: window, code: code) }
         let flushed = DispatchSemaphore(value: 0)
         logQueue.async { flushed.signal() }
         _ = flushed.wait(timeout: .now() + .milliseconds(logFlushWaitMs))
-        finish(result, code: code)
+        printResult(result)
+        exitAfterWindDown(closing: window, code: code)
     }
 
     func schedule(after milliseconds: Int, _ action: @escaping () -> Void) -> DispatchWorkItem {
@@ -1405,6 +1438,8 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
 
     /// End the run: the host could not finish (a limit, a crash, a broken builder).
     func failRenderer(_ message: String, page: Int? = nil) -> Never {
+        // The run has ended already: a limit or a load that ends while it winds down is not logged
+        guard !windingDown else { exitAfterWindDown(closing: window, code: 1) }
         log("HANDOUT_RENDERER: \(message)")
         end(failure(code: "HANDOUT_RENDERER", message: message, page: page, log: logPath), code: 1)
     }
@@ -1824,13 +1859,14 @@ final class HUDRenderer: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func next() {
-        guard !pages.isEmpty else { exit(0) }
+        guard !pages.isEmpty else { exitAfterWindDown(closing: window, code: 0) }
         current = pages.removeFirst()
         let page = current
         let limitMs = pageLimitMs
         let item = DispatchWorkItem {
+            guard !windingDown else { return }
             FileHandle.standardError.write(Data("\(hudRenderTimeoutMessage(page: page, limitMs: limitMs))\n".utf8))
-            exit(1)
+            exitAfterWindDown(closing: self.window, code: 1)
         }
         timer = item
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(limitMs), execute: item)
@@ -1838,7 +1874,7 @@ final class HUDRenderer: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let report = message.body as? [String: Any], report["type"] as? String == "rendered" else { return }
+        guard !windingDown, let report = message.body as? [String: Any], report["type"] as? String == "rendered" else { return }
         // Which block is read or ahead is reading state, set by timers that may run before or after the
         // report: it is left out, so the comparison sees the page's structure only
         let probe = """
@@ -1847,10 +1883,11 @@ final class HUDRenderer: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         return { content: content.innerHTML, blocks: document.querySelectorAll('.rd-block').length };
         """
         pageView.callAsyncJavaScript(probe, arguments: [:], in: nil, in: .page) { result in
+            guard !windingDown else { return }
             self.timer?.cancel()
             guard case .success(let value) = result, let dom = value as? [String: Any] else {
                 FileHandle.standardError.write(Data("\(self.current): the page could not be read\n".utf8))
-                exit(1)
+                exitAfterWindDown(closing: self.window, code: 1)
             }
             let line: [String: Any] = ["page": self.current, "report": report, "content": dom["content"] ?? "", "blocks": dom["blocks"] ?? 0]
             if let data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]) {
@@ -1862,8 +1899,9 @@ final class HUDRenderer: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !windingDown else { return }
         FileHandle.standardError.write(Data("\(current): the web content process ended\n".utf8))
-        exit(1)
+        exitAfterWindDown(closing: window, code: 1)
     }
 }
 
