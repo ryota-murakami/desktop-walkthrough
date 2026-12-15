@@ -494,6 +494,14 @@ run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
 run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
+# A question for a headless agent is asked by hand only: its patterns are held here, with no model, against a
+# written good answer and the mistake of the incident it is for (fixtures/skill-evals/answers.json)
+if command -v node >/dev/null 2>&1; then
+  run "skill-evals: each question a past incident is held by passes its good answer and fails the mistake" \
+    node scripts/skill-eval.mjs answers --require-for references/pitfalls.md
+else
+  echo "== skill-evals: skipped (node is not installed)"
+fi
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then

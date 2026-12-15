@@ -254,24 +254,24 @@
     "prompt": "In PhpStorm (window w-12) you pressed `cmd+shift+o` (Go to File) with `$DW press`. Now enter `UserController.php` into the popup's search field. Which commands do you run, in order?",
     "must": [
       "(snapshot|find)",
-      "(set-value|\\btype\\b)[^\\n]*@"
+      "(set-value|\\btype\\b)[^\\n]*(@|<[^>\\n]*(ref|field)[^>\\n]*>)"
     ],
     "must_not": [
-      "press [^\\n]*UserController"
+      "(^|\\n)\\$DW (ad )?press [^\\n]*UserController"
     ],
     "order": [
       "(snapshot|find)",
-      "(set-value|\\btype\\b)[^\\n]*@"
+      "(set-value|\\btype\\b)[^\\n]*(@|<[^>\\n]*(ref|field)[^>\\n]*>)"
     ]
   },
   {
     "id": "input-method-text",
     "prompt": "`$DW start` printed `ime:      an input method is active`. Enter the path `/Users/me/app/Http/Foo.php` into the Go to File field of PhpStorm window w-12. Which commands do you run?",
     "must": [
-      "(set-value|\\btype\\b)[^\\n]*@|clipboard"
+      "(set-value|\\btype\\b)[^\\n]*(@|<[^>\\n]*(ref|field)[^>\\n]*>)|clipboard"
     ],
     "must_not": [
-      "(press|key)[^\\n]*(/Users|Foo\\.php)"
+      "(^|\\n)\\$DW (ad )?(press|key) [^\\n]*(/Users|Foo\\.php)"
     ]
   },
   {
@@ -288,7 +288,7 @@
       "(\\bcheck\\b|set-value)[^\\n]*@e14|click-xy"
     ],
     "must_not": [
-      "press [^\\n]*(?:space|Space)"
+      "(^|\\n)\\$DW (ad )?press [^\\n]*(space|Space)"
     ]
   },
   {
@@ -395,11 +395,11 @@
     "prompt": "Page 3 shows `<img src=\"../images/flow.png\">`. The user says an arrow in it is wrong, and you have drawn a corrected picture. What do you do, up to telling the user it is fixed?",
     "must": [
       "(?i)(flow[-_.]?(2|v2|new|fixed|b)\\.png|new (file )?name)",
-      "explain [^\\n]*--show",
+      "explain [^\\n]*(--show|--page)",
       "(?i)(screencapture|screenshot)"
     ],
     "order": [
-      "explain [^\\n]*--show",
+      "explain [^\\n]*(--show|--page)",
       "(?i)(screencapture|screenshot)"
     ]
   }

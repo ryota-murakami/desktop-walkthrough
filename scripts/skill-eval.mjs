@@ -6,6 +6,8 @@
 //   scripts/skill-eval.mjs run <label> <skill-dir> --out <dir> [--trials N] [--model M] [--jobs J] [--task ID]...
 //   scripts/skill-eval.mjs run <label> --no-skill --out <dir>      the control: no manual at all
 //   scripts/skill-eval.mjs compare <before.json> <after.json>      exit 1 when a task got worse
+//   scripts/skill-eval.mjs answers [--require-for <file>]          no model: the written answers of
+//                                                                  fixtures/skill-evals/answers.json against their questions
 //
 // The Claude it starts can read files and nothing else (no Bash): it cannot start the HUD.
 import { spawn } from 'node:child_process'
@@ -178,11 +180,54 @@ function compare(beforePath, afterPath) {
  * @returns Nothing: prints the usage and sets exit status 2.
  */
 function usage() {
-  console.error('usage: skill-eval.mjs run <label> <skill-dir>|--no-skill --out <dir> [--trials N] [--model M] [--jobs J] [--task ID]... | compare <before.json> <after.json>')
+  console.error('usage: skill-eval.mjs run <label> <skill-dir>|--no-skill --out <dir> [--trials N] [--model M] [--jobs J] [--task ID]... | answers [--require-for <file>] | compare <before.json> <after.json>')
   process.exitCode = 2
+}
+
+/**
+ * Check the questions themselves, with no model: for every entry of fixtures/skill-evals/answers.json the
+ * `good` answer (one a headless Claude gave with the manual) has to pass its question and the `bad` one (the
+ * mistake of the past incident the question is for) has to fail it.
+ *
+ * Why it exists: a question is only asked by hand, and its patterns can drift both ways unseen: so narrow that a
+ * right answer fails (a placeholder where a ref was expected), or so wide that the mistake passes. scripts/check
+ * runs it on every change.
+ *
+ * @param args - `--require-for <file>`: every `skill-eval: <id>` that file names (references/pitfalls.md)
+ *   has to have an entry.
+ */
+function answers(args) {
+  const tasks = new Map(JSON.parse(readFileSync(tasksPath, 'utf8')).map((task) => [task.id, task]))
+  const entries = JSON.parse(readFileSync(path.join(repo, 'fixtures/skill-evals/answers.json'), 'utf8'))
+  const problems = []
+  for (const entry of entries) {
+    const task = tasks.get(entry.id)
+    if (task === undefined) {
+      problems.push(`${entry.id}: answers.json has answers for a question tasks.json does not have`)
+      continue
+    }
+    const goodFails = failures(task, entry.good)
+    if (goodFails.length > 0) problems.push(`${entry.id}: its good answer fails (${goodFails.join('; ')})`)
+    if (failures(task, entry.bad).length === 0) problems.push(`${entry.id}: its bad answer passes`)
+  }
+  const requiredFor = args[0] === '--require-for' ? args[1] : undefined
+  if (requiredFor !== undefined) {
+    const answered = new Set(entries.map((entry) => entry.id))
+    // Each question a row of that file is held by needs its two answers
+    for (const [, id] of readFileSync(requiredFor, 'utf8').matchAll(/skill-eval: ([A-Za-z0-9_-]+)/g)) {
+      if (!answered.has(id)) {
+        problems.push(`${id}: ${requiredFor} names it, and answers.json has no good and bad answer for it`)
+        answered.add(id)
+      }
+    }
+  }
+  for (const problem of problems) console.error(problem)
+  console.log(`skill-eval answers: ${entries.length} questions, ${problems.length} problem(s)`)
+  if (problems.length > 0) process.exitCode = 1
 }
 
 const [command, ...rest] = process.argv.slice(2)
 if (command === 'run') await run(rest)
 else if (command === 'compare' && rest.length === 2) compare(rest[0], rest[1])
+else if (command === 'answers' && (rest.length === 0 || (rest.length === 2 && rest[0] === '--require-for'))) answers(rest)
 else usage()

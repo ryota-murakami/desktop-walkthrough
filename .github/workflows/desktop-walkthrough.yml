@@ -145,6 +145,11 @@ jobs:
       - name: The Mirror's pointer check
         run: scripts/hud-mirror-pointer-check --captures
 
+      # Rests the real pointer on a code link and on a panel's edge: the Code preview opens, and the cursor
+      # changes while another app is active (P1 to P15)
+      - name: The preview's pointer check
+        run: scripts/hud-preview-pointer-check --captures
+
       # The check keeps its scratch folder with --captures and names it: its log and pictures go with the runner
       - name: The Mirror pointer check's log and pictures
         if: always()
