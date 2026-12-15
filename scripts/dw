@@ -32,11 +32,14 @@
 #   explain --clear-code           remove only the Code preview cache (explain/code/), keeping every page
 #   explain --progress             what the reader marked as read: blocks of each page, notes understood, achievements
 #   explain --rebuild              build every page again from its Markdown (after the page template changed)
-#   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N]
+#   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] [--keep]
 #                                  show a short explanation in a popup beside what it explains: the anchor is that
 #                                  thing's screen rectangle (points from the top-left corner, as element bounds and
-#                                  screenshots give them); the popup takes the side with room. One note at a time
-#   note --clear                   remove the popup (a new explainer page removes it too)
+#                                  screenshots give them); the popup takes the side with room. The next note without
+#                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
+#                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
+#   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
+#                                  remove only the note without --keep; dw start and dw end remove all)
 #   gate                           only the stop / typing check
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
@@ -3162,8 +3165,9 @@ cmd_explain() {
   rendered_report="$EXPLAIN/rendered/$build_id.json"
   DW_EXPLAIN_RENDERED="$rendered_report"
   mark_narration
-  # A note belongs to what the page before was about: a new page takes its place
-  [ -n "$page" ] || rm -f "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
+  # A note belongs to what the page before was about: a new page takes its place. A kept Note answers a
+  # question and stays (issue 78)
+  [ -n "$page" ] || note_clear_unkept
   # --back with a page: the request is in place before the page is listed, so the panel takes the new
   # page and steps behind the app in the same moment
   [ "$request" = back ] && printf 'back' > "$EXPLAIN/visibility-request"
@@ -3232,21 +3236,76 @@ cmd_explain() {
   explain_code_print
 }
 
+# Kept Notes (dw note --keep, issue 78): each one has files of its own in this folder, so dw and the HUD never
+# write the same file. dw writes <id>.json (id, title, width, anchor, seq; closed: the title of the oldest Note a
+# sixth one closed) and <id>.html (the page); the HUD writes <id>-shown.json (the frame it shows them at) and removes
+# all three when the reader closes the Note. The HUD lists the folder when its modification time changes
+NOTE_KEPT="$EXPLAIN/kept"
+NOTE_KEPT_LIMIT=5
+
+# Remove the Note shown without --keep, and leave the kept ones. Called by a new explainer page and by dw debug
+# resume: both are about what the Note without --keep explained, and an answer the reader keeps outlives them
+note_clear_unkept() { rm -f "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"; }
+
+# The kept Notes' files (<id>.json), one path per line, oldest first by seq
+note_kept_files() {
+  local f
+  for f in "$NOTE_KEPT"/*.json; do
+    case "$f" in *-shown.json) continue ;; esac
+    [ -f "$f" ] && printf '%s\t%s\n' "$(jq -r '.seq // 0' "$f" 2>/dev/null)" "$f"
+  done | sort -n | cut -f2-
+}
+
+# Remove the kept Note ID: its page, its file and the frame the HUD reported
+note_remove_kept() { rm -f "$NOTE_KEPT/$1.json" "$NOTE_KEPT/$1.html" "$NOTE_KEPT/$1-shown.json"; }
+
+# dw note --clear [ID]: every Note, or the one with that id (a kept one or the one without --keep). An id that is no
+# Note fails and removes nothing: the agent named another Note than the one it meant
+note_clear() {
+  local id="${1:-}"
+  if [ -z "$id" ]; then
+    note_clear_unkept
+    rm -rf "$NOTE_KEPT"
+    echo "note: cleared"
+    return 0
+  fi
+  if [ -f "$NOTE_KEPT/$id.json" ]; then
+    note_remove_kept "$id"
+  elif [ -f "$EXPLAIN/note.json" ] && [ "$(jq -r '.id // ""' "$EXPLAIN/note.json" 2>/dev/null)" = "$id" ]; then
+    note_clear_unkept
+  else
+    echo "dw: there is no Note with id $id (dw note prints the id of each Note it shows): nothing was removed" >&2
+    return 1
+  fi
+  echo "note: cleared $id"
+}
+
 # Show a short explanation in a popup beside the thing it explains (selected code, a button, a row).
 # The bar holds a line and the explainer page sits behind the app while the app is read; a note puts
-# a few sentences where the reader is already looking. One note at a time: the next one replaces it.
+# a few sentences where the reader is already looking. A Note without --keep is replaced by the next one;
+# a Note shown with --keep (an answer to a question) stays until the reader closes it, five at most.
 cmd_note() {
-  local src="" title="" anchor="" width=460 md id i dir n slug
+  local src="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)  title="${2:?--title needs a value}"; shift 2 ;;
       --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
       --width)  width="${2:?--width needs a number}"; shift 2 ;;
-      --clear)  rm -f "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"; echo "note: cleared"; return 0 ;;
+      --keep)   keep=1; shift ;;
+      # --clear alone removes every Note; --clear <id> the one dw note printed that id for
+      --clear)  clear=1; shift; if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then clear_id="$1"; shift; fi ;;
       *)        src="$1"; shift ;;
     esac
   done
-  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] | dw note --clear'
+  if [ -n "$clear" ]; then
+    mkdir -p "$EXPLAIN"
+    # Under the Notes' lock: a dw note that waits for its frame is not left waiting for a Note removed meanwhile
+    hold_lock "$EXPLAIN/.note-lock" 5 || return 1
+    note_clear "$clear_id"; i=$?
+    release_lock 5
+    return "$i"
+  fi
+  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] [--keep] | dw note --clear [<id>]'
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
   if [ -n "$anchor" ]; then
     printf '%s' "$anchor" | grep -Eq '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$' || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
@@ -3256,19 +3315,44 @@ cmd_note() {
   note_owner; ensure_hud; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"
+  # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so
+  # neither waits in vain for a frame while the other's Note is shown
+  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
   md="$EXPLAIN/note.md"
   # The text itself, a file holding it, or standard input
   if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi
-  id="$(date +%s)-$$"
+  id="$(date +%s)-$$-$RANDOM"
+  # One count for every Note, kept or not: the panel opens the newest one left after a close
+  seq=$( { jq -r '.seq // 0' "$EXPLAIN/note.json" 2>/dev/null; note_kept_files | while IFS= read -r json; do jq -r '.seq // 0' "$json"; done; } \
+    | sort -n | tail -1)
+  seq=$(( ${seq:-0} + 1 ))
+  if [ -n "$keep" ]; then
+    mkdir -p "$NOTE_KEPT"
+    page="$NOTE_KEPT/$id.html"; json="$NOTE_KEPT/$id.json"; shown="$NOTE_KEPT/$id-shown.json"
+    # Five kept Notes at most: the oldest goes for a sixth, and the command says which
+    if [ "$(note_kept_files | wc -l | tr -d ' ')" -ge "$NOTE_KEPT_LIMIT" ]; then
+      oldest=$(note_kept_files | head -1)
+      closed=$(jq -r '.title // ""' "$oldest"); [ -n "$closed" ] || closed="メモ"
+      echo "note: closed the oldest kept Note ($closed, id=$(jq -r '.id' "$oldest")): five are kept at most"
+      note_remove_kept "$(jq -r '.id' "$oldest")"
+    fi
+  else
+    page="$EXPLAIN/note.html"; json="$EXPLAIN/note.json"; shown="$EXPLAIN/note-shown.json"
+  fi
   # Like a page, the note carries its text as JSON inside a <script>: "<" is escaped so no text can end that element
   jq -cn --rawfile markdown "$md" --arg id "$id" '{id: $id, markdown: $markdown}' | sed 's/</\\u003c/g' > "$EXPLAIN/.note-data.$$"
-  awk -v data="$EXPLAIN/.note-data.$$" '/<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next } { print }' \
-    "$SKILL_DIR/explainer/note.html" > "$EXPLAIN/note.html.part" && mv "$EXPLAIN/note.html.part" "$EXPLAIN/note.html"
-  rm -f "$EXPLAIN/.note-data.$$" "$EXPLAIN/note-shown.json"
+  # A kept Note's page lies one folder down: <base> points its libraries (vendor/) at explain/vendor
+  awk -v data="$EXPLAIN/.note-data.$$" -v base="$([ -n "$keep" ] && printf 1)" '
+    /<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next }
+    { print }
+    base && /<meta charset="utf-8">/ { print "<base href=\"../\">" }' \
+    "$SKILL_DIR/explainer/note.html" > "$page.part" && mv "$page.part" "$page"
+  rm -f "$EXPLAIN/.note-data.$$" "$shown"
   # The HUD loads the page when this file changes, so it is written last
-  jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" \
-    '{id: $id, title: $title, width: $width, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}' \
-    > "$EXPLAIN/note.json.part" && mv "$EXPLAIN/note.json.part" "$EXPLAIN/note.json"
+  jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" --argjson seq "$seq" --arg closed "$closed" \
+    '{id: $id, title: $title, width: $width, seq: $seq, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}
+     + (if $closed == "" then {} else {closed: $closed} end)' \
+    > "$json.part" && mv "$json.part" "$json"
   printf '%s %s\n' "$(date +%H:%M:%S)" "note: ${title:-$(head -1 "$md")}" >> "$DW_HOME/narration.log"
   # Kept in the record, in the order shown, so a repeat can show the same notes
   dir=$(record_dir)
@@ -3285,14 +3369,16 @@ cmd_note() {
   fi
   # The popup reports back once it is on screen
   for ((i = 0; i < 16; i++)); do
-    [ "$(jq -r '.id // ""' "$EXPLAIN/note-shown.json" 2>/dev/null)" = "$id" ] && break
+    [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" = "$id" ] && break
     sleep 0.25
   done
-  if [ "$(jq -r '.id // ""' "$EXPLAIN/note-shown.json" 2>/dev/null)" != "$id" ]; then
+  if [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" != "$id" ]; then
+    release_lock 5
     echo "note: written, but the popup did not confirm it is on screen (HUD closed?)"; return 3
   fi
+  release_lock 5
   hidden_note "the note"
-  echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$EXPLAIN/note-shown.json") (bottom-left origin)"
+  echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
 }
 
 # ---- dw debug: the IDE's own debugger, one Pause at a time ----------------------------------------
@@ -3840,7 +3926,8 @@ debug_resume() {
   [ "${#wait_seconds}" -le 5 ] || die "dw debug resume: --wait is $DEBUG_WAIT_MAX s at most"
   gate; note_owner
   debug_run resume "$name" || return 1
-  [ -n "$keep" ] || debug_note_of_another_session "$name" || cmd_note --clear >/dev/null
+  # Only the Note without --keep: an answer the reader keeps (dw note --keep) is not about this Pause
+  [ -n "$keep" ] || debug_note_of_another_session "$name" || note_clear_unkept
   [ -n "$wait_seconds" ] || return 0
   # A stop pressed while the IDE was told to resume ends the command here: no wait is started after it
   ( yield_to_user ) || return $?
@@ -4092,6 +4179,8 @@ cmd_start() {
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
+  # The kept Notes go with the walkthrough they answered questions of (issue 78)
+  rm -rf "$NOTE_KEPT"
   # What was read for those pages' links goes too (under its own lock: a read may still be keeping one)
   explain_code_clear
   # A resumed walkthrough gets its pages back before the HUD starts: the HUD takes pages that are there
@@ -4318,6 +4407,8 @@ cmd_end() {
     hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
   fi
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
+  # Kept Notes too (issue 78): dw clear runs this, and the next walkthrough starts with none
+  rm -rf "$NOTE_KEPT"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" \
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \

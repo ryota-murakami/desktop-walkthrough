@@ -4866,6 +4866,210 @@ else
   unchecked "the explain_code cases (git is not installed)"
 fi
 
+echo "== dw note: answer Notes stay (issue 78)"
+# The HUD's stand-in for dw note: while dw note waits for the panel (its sleep), it reports a frame for every Note on
+# file, as the Note panel does once a Note is on screen (note-shown.json, kept/<id>-shown.json). Then "$@"
+hud_shows_notes() {
+  sleep() {
+    local f id
+    if [ -f "$EXPLAIN/note.json" ]; then
+      id=$(jq -r .id "$EXPLAIN/note.json")
+      printf '{"id":"%s","frame":[10,20,460,236]}' "$id" > "$EXPLAIN/note-shown.json"
+    fi
+    for f in "$EXPLAIN"/kept/*.json; do
+      case "$f" in *-shown.json) continue ;; esac
+      [ -f "$f" ] || continue
+      id=$(jq -r .id "$f")
+      printf '{"id":"%s","frame":[10,20,460,300]}' "$id" > "$EXPLAIN/kept/$id-shown.json"
+    done
+  }
+  "$@"
+}
+# The ids of the kept Notes on file, oldest first, one line
+kept_ids() { for f in "$DW_HOME"/explain/kept/*.json; do case "$f" in *-shown.json) ;; *) [ -f "$f" ] && jq -r '"\(.seq) \(.id)"' "$f" ;; esac; done | sort -n | cut -d' ' -f2 | tr '\n' ' '; }
+# A fresh explainer and record for a case of this section
+notes_fresh() {
+  rm -rf "$DW_HOME/explain" "$RECORDS/notes"
+  mkdir -p "$RECORDS/notes/notes" "$DW_HOME/explain"
+  printf '# 記録：notes\n' > "$RECORDS/notes/journal.md"
+  printf '%s' "$RECORDS/notes" > "$DW_HOME/record_dir"
+}
+
+# Value: protects=issue 78: two `dw note --keep` leave both Notes on file, each in files of its own (kept/<id>.json and
+#   kept/<id>.html, seq 1 and 2), the Note without --keep untouched; each command prints its id at the end of the shown
+#   line, and the record keeps both Notes;
+#   fails_when=the second Note overwrites the first (one note.json, as before), the id is not printed (dw note --clear
+#   <id> could not name it), or a kept Note skips the record;
+#   seam=dw's own cmd_note under a scratch state, the HUD's frame reported by hud_shows_notes;
+#   no_claim=the HUD folding the first Note (W106)
+# Arrange
+notes_fresh
+printf '{"id":"plain-1","title":"説明","width":460,"anchor":null,"seq":1}' > "$DW_HOME/explain/note.json"
+# Act
+in_dw hud_shows_notes cmd_note "一つ目の答え" --keep --title "最初の質問"
+first="$code:$out"
+in_dw hud_shows_notes cmd_note "二つ目の答え" --keep --title "次の質問"
+second="$code:$out"
+first_id=$(sed -n 's/.* id=\([0-9-]*\)$/\1/p' <<< "$first")
+# Assert
+if [ "${first%%:*}" = 0 ] && [ "$code" = 0 ] && [ -n "$first_id" ] && [ "$(kept_ids)" = "$first_id $(sed -n 's/.* id=\([0-9-]*\)$/\1/p' <<< "$second") " ] \
+  && [ "$(jq -c '[.title, .seq]' "$DW_HOME/explain/kept/$first_id.json")" = '["最初の質問",2]' ] \
+  && grep -q '一つ目の答え' "$DW_HOME/explain/kept/$first_id.html" \
+  && [ "$(jq -r .id "$DW_HOME/explain/note.json")" = plain-1 ] \
+  && grep -q '^note: shown (次の質問) at x=10 y=20 460x300 (bottom-left origin) id=' <<< "$out" \
+  && [ "$(find "$RECORDS/notes/notes" -name '*.md' | wc -l | tr -d ' ')" = 2 ] && grep -q '最初の質問' "$RECORDS/notes/journal.md"; then
+  pass "two dw note --keep leave both Notes on file with their ids, the Note without --keep untouched, and the record keeps both"
+else
+  fail "two dw note --keep: first $first | second $second | kept $(kept_ids) | $(ls "$DW_HOME/explain" "$DW_HOME/explain/kept" 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 78: a kept Note's page loads the libraries from explain/vendor, one folder up (<base href="../">):
+#   without it marked.js and highlight.js are looked for in explain/kept/vendor and the Note is plain text;
+#   fails_when=the kept page is the note template copied as it is;
+#   seam=the page cmd_note wrote in the case above;
+#   no_claim=that WebKit loads them (the HUD loads pages from explain/)
+if grep -q '<base href="../">' "$DW_HOME/explain/kept/$first_id.html" && ! grep -q '<base' "$DW_HOME/explain/note.html" 2>/dev/null; then
+  pass "a kept Note's page takes the explainer's libraries from one folder up"
+else
+  fail "a kept Note's page and its libraries: $(grep -c '<base' "$DW_HOME/explain/kept/$first_id.html" 2>&1)"
+fi
+
+# Value: protects=issue 78: dw note without --keep replaces only the Note without --keep, and the kept Notes stay;
+#   fails_when=the plain Note removes or rewrites kept/;
+#   seam=as above;
+#   no_claim=the panel's rows (W111)
+# Arrange: the two kept Notes of the case above
+kept_before=$(kept_ids)
+# Act
+in_dw hud_shows_notes cmd_note "選んだ行の説明" --title "説明 2"
+# Assert
+if [ "$code" = 0 ] && [ "$(kept_ids)" = "$kept_before" ] && [ "$(jq -c '[.title, .seq]' "$DW_HOME/explain/note.json")" = '["説明 2",4]' ] \
+  && grep -q '^note: shown (説明 2) at x=10 y=20 460x236 (bottom-left origin) id=' <<< "$out"; then
+  pass "dw note without --keep replaces the Note without --keep and leaves the kept Notes"
+else
+  fail "dw note without --keep beside kept Notes (exit $code): $out | kept $(kept_ids) (before $kept_before) | $(cat "$DW_HOME/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=issue 78: dw note --clear <id> removes that Note and its three files alone; an id that is no Note fails
+#   and removes nothing; dw note --clear removes every Note, kept or not;
+#   fails_when=--clear <id> clears everything, an unknown id passes silently, or --clear leaves kept/;
+#   seam=as above;
+#   no_claim=the HUD taking the rows away (it lists kept/ when the folder changes)
+# Arrange
+second_id=$(kept_ids | cut -d' ' -f2)
+# Act
+in_dw cmd_note --clear "$first_id"
+one="$code:$out:$(kept_ids):$(find "$DW_HOME/explain/kept" -name "$first_id*" | wc -l | tr -d ' ')"
+in_dw cmd_note --clear 123-456
+unknown="$code:$(kept_ids)"
+unknown_out="$out"
+in_dw cmd_note --clear
+# Assert
+if [ "$one" = "0:note: cleared $first_id:$second_id :0" ] && [ "$unknown" = "1:$second_id " ] \
+  && grep -q 'there is no Note with id 123-456' <<< "$unknown_out" \
+  && [ "$code" = 0 ] && [ ! -e "$DW_HOME/explain/kept" ] && [ ! -e "$DW_HOME/explain/note.json" ]; then
+  pass "dw note --clear <id> removes that Note alone, an unknown id fails and removes nothing, and --clear removes every Note"
+else
+  fail "dw note --clear: one $one | unknown $unknown ($unknown_out) | all $code:$out $(ls "$DW_HOME/explain" 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 78: a sixth kept Note closes the oldest by seq, and dw note says which; the new Note's file
+#   names the closed one for the bar's line;
+#   fails_when=a sixth Note is refused, a Note other than the oldest goes, or nothing says that one went;
+#   seam=as above;
+#   no_claim=the bar's line (W112)
+# Arrange: five kept Notes
+notes_fresh
+for n in 1 2 3 4 5; do in_dw hud_shows_notes cmd_note "答え $n" --keep --title "質問 $n"; done
+oldest=$(kept_ids | cut -d' ' -f1)
+# Act
+in_dw hud_shows_notes cmd_note "答え 6" --keep --title "質問 6"
+newest=$(kept_ids | cut -d' ' -f5)
+# Assert
+if [ "$code" = 0 ] && [ "$(kept_ids | wc -w | tr -d ' ')" = 5 ] && ! kept_ids | grep -q "$oldest" \
+  && [ ! -e "$DW_HOME/explain/kept/$oldest.html" ] && [ ! -e "$DW_HOME/explain/kept/$oldest-shown.json" ] \
+  && grep -qF "note: closed the oldest kept Note (質問 1, id=$oldest): five are kept at most" <<< "$out" \
+  && [ "$(jq -r .closed "$DW_HOME/explain/kept/$newest.json")" = "質問 1" ]; then
+  pass "a sixth kept Note closes the oldest, dw note names it, and the new Note's file carries its title for the bar"
+else
+  fail "a sixth kept Note (exit $code): $out | kept $(kept_ids) (oldest $oldest)"
+fi
+
+# Value: protects=issue 78: a kept Note whose panel does not answer (no HUD) is written and dw note says so with exit 3,
+#   as for the Note without --keep;
+#   fails_when=dw note --keep waits forever or reports it shown;
+#   seam=no stand-in HUD: nothing writes kept/<id>-shown.json;
+#   no_claim=why the HUD is gone
+# Act
+notes_fresh
+in_dw cmd_note "答え" --keep --title "HUD なし"
+# Assert
+if [ "$code" = 3 ] && grep -q '^note: written, but the popup did not confirm it is on screen (HUD closed?)' <<< "$out" && [ -n "$(kept_ids)" ]; then
+  pass "dw note --keep without a HUD writes the Note and ends with exit 3"
+else
+  fail "dw note --keep without a HUD (exit $code): $out"
+fi
+
+# Value: protects=issue 78, finding 10: two dw note at once take turns: one lock around the whole command, up to the
+#   frame the HUD reports, so neither waits in vain for a frame the other's Note took;
+#   fails_when=dw note writes while another holds explain/.note-lock;
+#   seam=hold_like_another_dw holds the lock; DW_LOCK_WAIT=0 so the case does not wait 10 s;
+#   no_claim=the order the two Notes then show in
+# Arrange
+notes_fresh
+holder=$(hold_like_another_dw "$DW_HOME/explain/.note-lock")
+# Act
+DW_LOCK_WAIT=0 in_dw hud_shows_notes cmd_note "答え" --keep --title "待つ"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+# Assert
+if [ "$code" = 1 ] && grep -q 'is being changed by another dw' <<< "$out" && [ -z "$(kept_ids)" ]; then
+  pass "dw note waits for another dw note: the lock is held for the whole command"
+else
+  fail "two dw note at once (exit $code): $out | kept $(kept_ids)"
+fi
+
+# Value: protects=issue 78: a new Explainer page removes only the Note without --keep, and the kept Notes stay;
+#   fails_when=dw explain removes kept/ with note.json;
+#   seam=dw's own cmd_explain under in_dw (no HUD: the page is not confirmed, exit 3);
+#   no_claim=the HUD
+# Arrange
+notes_fresh
+in_dw hud_shows_notes cmd_note "答え" --keep --title "残る"
+in_dw hud_shows_notes cmd_note "説明" --title "消える"
+kept_before=$(kept_ids)
+printf '# 次のページ\n\n本文\n' > "$scratch/next-page.md"
+# Act
+in_dw cmd_explain "$scratch/next-page.md"
+# Assert
+if [ -n "$kept_before" ] && [ "$(kept_ids)" = "$kept_before" ] && [ ! -e "$DW_HOME/explain/note.json" ] && [ ! -e "$DW_HOME/explain/note-shown.json" ]; then
+  pass "a new Explainer page removes the Note without --keep and leaves the kept Notes"
+else
+  fail "a new page and the Notes (exit $code): $out | kept $(kept_ids) (before $kept_before) | $(ls "$DW_HOME/explain" | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 78: dw end (which dw clear runs) and dw start remove every Note, the kept ones too, so the next
+#   walkthrough starts with none;
+#   fails_when=kept/ outlives the walkthrough and the next HUD shows an old answer;
+#   seam=dw's own cmd_end and cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
+#   no_claim=the HUD quitting
+# Arrange
+in_dw hud_shows_notes cmd_note "答え" --keep --title "終わりまで"
+mkdir -p "$DW_HOME/bridge"
+# Act
+in_dw start_stand_ins cmd_end
+after_end="$code:$([ -e "$DW_HOME/explain/kept" ] && echo left)"
+in_dw hud_shows_notes cmd_note "答え" --keep --title "次の始まりまで"
+in_dw start_stand_ins cmd_start --name notes-start
+# Assert
+if [ "$after_end" = "0:" ] && [ ! -e "$DW_HOME/explain/kept" ]; then
+  pass "dw end and dw start remove the kept Notes"
+else
+  fail "dw end and dw start and the kept Notes: end $after_end | start $code ($(ls "$DW_HOME/explain" 2>&1 | tr '\n' ' '))"
+fi
+rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+
 echo "== dw stage and dw layout under the Status bar in Default Layout"
 # dw stage and dw layout with the screen's calls replaced: a primary display of 1728 × 1117 pt, a Dock that
 # hides itself, and each move and resize of a window written to $scratch/stage-moves, one line each. The
@@ -9385,25 +9589,28 @@ else
 fi
 
 # Value: protects=issue 50, criterion 12: resume lets the session run on without waiting for its next pause (RESUME,
-#   timeout 0) and takes the Note of the Pause that is over off the screen; --keep-note leaves it;
-#   fails_when=the command hangs until the next breakpoint, or the Note of an old Pause stays beside a running program;
-#   seam=the stand-in IDE; a note.json as dw note leaves it; no_claim=the HUD removing the popup: live check L4
+#   timeout 0) and takes the Note of the Pause that is over off the screen; --keep-note leaves it; and (issue 78) a
+#   Note the reader keeps (dw note --keep) stays;
+#   fails_when=the command hangs until the next breakpoint, the Note of an old Pause stays beside a running program, or
+#   resume clears every Note (dw note --clear) and the answer the reader kept goes with the Pause;
+#   seam=the stand-in IDE; a note.json and a kept Note as dw note leaves them; no_claim=the HUD removing the popup: live check L4
 # Arrange
 debug_attached
 debug_pauses
 debug_dw wait
-mkdir -p "$debug_home/explain"
+mkdir -p "$debug_home/explain/kept"
 printf '{"id":"1"}' > "$debug_home/explain/note.json"
+printf '{"id":"9-9","seq":1}' > "$debug_home/explain/kept/9-9.json"
 # Act
 debug_dw resume s --keep-note
 kept="$code:$([ -f "$debug_home/explain/note.json" ] && echo kept):$(jq -r '.sessions["sess-1"].state' "$debug_dir/ide/scene.json"):$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME")' | wc -l | tr -d ' ')"
 debug_pauses
 debug_dw resume s
 # Assert
-if [ "$code" = 0 ] && [ "$kept" = "0:kept:running:1" ] && [ ! -e "$debug_home/explain/note.json" ] \
+if [ "$code" = 0 ] && [ "$kept" = "0:kept:running:1" ] && [ ! -e "$debug_home/explain/note.json" ] && [ -f "$debug_home/explain/kept/9-9.json" ] \
   && [ "$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME") | [.sessionId, .timeout]')" = '["sess-1",0]
 ["sess-1",0]' ]; then
-  pass "dw debug resume sends RESUME with timeout 0 and removes the Note, or keeps it with --keep-note"
+  pass "dw debug resume sends RESUME with timeout 0 and removes the Note, or keeps it with --keep-note, and leaves kept Notes"
 else
   fail "dw debug resume (exit $code): $out | kept: $kept | $(debug_calls xdebug_control_session)"
 fi
