@@ -13,6 +13,7 @@ import { classifyAntigravityTool, describeAntigravityTool, isGuiToolCall, showsT
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   appendModLog,
+  appendTiming,
   atomicWrite,
   clearToolRunning,
   commitPreToolHudState,
@@ -571,7 +572,17 @@ export function handleHookEvent(
 
   if (event === 'PostToolUse') {
     try {
-      finishRunningTool(p, payload.toolCall?.id)
+      const finished = finishRunningTool(p, payload.toolCall?.id)
+      // For dw timing: a call counts from the commit that let it run (its entry in bridge/tool-running, written
+      // under bridge.lock) to here, and both lines are written now, from the entry that ended. A call that waited
+      // while the user typed, was denied or never began for the bridge has no entry and no line; an entry taken
+      // only to keep the HUD's count right (not the call that ended for certain) has none either
+      if (finished?.isSameCall && finished.startedAt > 0) {
+        appendTiming(p, sid, readTrimmed(p.watchGen), [
+          { event: 'tool.start', at: finished.startedAt },
+          { event: 'tool.end', at: Math.max(finished.startedAt, now()) },
+        ])
+      }
     } catch (err) {
       logBridgeError(p, 'PostToolUse finishRunningTool', err)
     }
@@ -582,6 +593,11 @@ export function handleHookEvent(
   }
 
   if (event === 'PreInvocation') {
+    // For dw timing: a new invocation ends whatever tool call was still counted as running
+    appendTiming(p, sid, readTrimmed(p.watchGen), [
+      { event: 'turn.end', at: now() },
+      { event: 'turn.start', at: now() },
+    ])
     // No foreground tool from a prior step runs when a new LLM invocation starts: clear any
     // leftover tool-running marker (for example after a denied/aborted PreToolUse without PostToolUse).
     clearToolRunning(p)

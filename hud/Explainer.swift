@@ -1038,6 +1038,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// selected (the panel never becomes key, so Command-C reaches the page through {@link PageSelection}).
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        // Before the switch, whose "rendered" case the explain protocol's check holds to its model as it is
+        if type == "rendered" { timingPageRendered(body["buildId"] as? String) }
         switch type {
         case "rendered":
             if let data = sanitizeRenderedReport(body) {

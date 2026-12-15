@@ -176,6 +176,318 @@ stop_on() {
 # Current wall-clock time in milliseconds (used to bound 0.1 s loops cleanly without fork drift).
 now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 
+# ---- the walkthrough's timing log (issue 80) ---------------------------------------------------------
+#
+# Why it exists: a walkthrough started too late and moved on too slowly, and nothing said where the time went.
+# While a walkthrough runs, its three sides write down when things happened: times and words from closed lists,
+# never what a command was given or printed, a prompt's words, a title or a path. dw timing reads it (cmd_timing).
+# One file a writer in <state>/timing (the owner's alone), so that no two programs write one file:
+#   dw.tsv               dw: dw.start, dw.hud, dw.page, dw.note
+#   hud.tsv              the HUD, at the moment the user sees it: hud.shown, note.shown, card.press, mirror.sent
+#                        (hud/HIGRules.swift TimingEvent)
+#   turn-<tag>-<n>.tsv   a Bridge: prompt, turn.start, turn.end, tool.start, tool.end, reply.first. Claude Code's
+#                        writes one file a turn (hooks/timing.ts), Antigravity's one file (turn-<tag>-agy.tsv,
+#                        packages/agy-bridge)
+#   walkthrough          the tag of this walkthrough (timing_tag), written by dw start
+#   pages/<build>        the HUD's mark of a build's first render (an empty file): read and removed by the dw
+#                        explain of that build (timing_page_shown), and never moved into the record
+# A line is <milliseconds since 1970>\t<event>\t<detail>. The folder is made by dw start and moved into the record
+# by dw end. <tag> stands for one walkthrough of one session: a Bridge computes it from its own session id and the
+# walkthrough's generation (bridge/watch.gen), and only the files that carry the tag in `walkthrough` are read. So
+# a session that owned the walkthrough before, and the same session's walkthrough before this one, cannot get into
+# this log, however late they write.
+TIMING="$DW_HOME/timing"
+
+# The tag of the walkthrough GEN of the session SID in the names of its timing files: eight hex digits (FNV-1a,
+# 32 bits, of "<sid>\n<gen>"). The Bridges compute the same (timingTag in hooks/timing.ts and
+# packages/agy-bridge/src/fs.ts). Neither id is written as it is: the log holds times and words of closed lists
+timing_tag() {
+  perl -e 'my $h = 0x811c9dc5; for my $c (unpack("C*", "$ARGV[0]\n$ARGV[1]")) { $h ^= $c; $h = ($h * 0x01000193) & 0xffffffff }
+    printf "%08x", $h' -- "$1" "$2"
+}
+
+# One line of dw's own: EVENT, a DETAIL out of a closed list of dw's words, and optionally the time it happened
+# at in ms (now when left out; anything that is not a number is not written). Never fails its caller and never
+# waits: the file is opened without following a link and without blocking, and written only when what is open is
+# a plain file (a pipe put there would hold dw up for good)
+timing_mark() {
+  [ -d "$TIMING" ] || return 0
+  case "$1" in dw.start|dw.hud|dw.page|dw.note) ;; *) return 0 ;; esac
+  case "${2:-}" in ''|front|keep|step|plain) ;; *) return 0 ;; esac
+  case "${3:-0}" in *[!0-9]*) return 0 ;; esac
+  perl -MFcntl -MTime::HiRes=time -e '
+    my ($path, $event, $detail, $at) = @ARGV;
+    $at = sprintf("%.0f", time * 1000) if $at eq "";
+    sysopen(my $file, $path, O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK | O_NOFOLLOW, 0600) or exit 0;
+    -f $file or exit 0;
+    syswrite($file, "$at\t$event\t$detail\n");' "$TIMING/dw.tsv" "$1" "${2:-}" "${3:-}" 2>/dev/null || true
+}
+
+# Whether the arguments of dw explain ask for a page (a file, or - for standard input), not for the panel to be
+# shown, hidden, cleared or read; prints "back" for a page that goes behind the app's window, else "front"
+explain_page_place() {
+  local place=front shows=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --title|--page|--record) shift; [ $# -eq 0 ] || shift ;;
+      --back) place=back; shift ;;
+      --*) shift ;;
+      *) shows=1; shift ;;
+    esac
+  done
+  [ -n "$shows" ] && printf '%s' "$place"
+}
+
+# The moment FILE was last written, in ms since 1970; nothing for what is not a plain file
+file_written_ms() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 0
+  perl -MTime::HiRes=stat -e 'my @s = stat $ARGV[0] or exit 0; printf "%.0f", $s[9] * 1000' "$1" 2>/dev/null
+}
+
+# Write that the page a dw explain put in front of the user came on screen: called by the dispatcher once
+# cmd_explain returned 0. PLACE: explain_page_place of its arguments. REPORT: the path of the HUD's report of that
+# command's own build (cmd_explain leaves it in DW_EXPLAIN_RENDERED): its name is the build's id. The HUD left a
+# mark under that id in timing/pages/ at the build's first render (timingPageRendered in hud/HUD.swift), and the
+# mark's time is the time of the line. The mark is taken away here. No mark, no line: a page rewritten while the
+# reader is on another one (--page N) renders nothing; and a page put behind the app's window is not on screen
+timing_page_shown() {
+  local place="$1" build at
+  build=$(basename "${2:-}" .json)
+  [[ "$build" =~ ^[0-9A-Fa-f-]{1,64}$ ]] || return 0
+  at=$(file_written_ms "$TIMING/pages/$build")
+  rm -f "$TIMING/pages/$build"
+  [ "$place" = front ] && [ -n "$at" ] || return 0
+  timing_mark dw.page front "$at"
+}
+
+# Start the log of the walkthrough GEN that began at BEGAN (ms) and is owned by the session SID. Called by
+# cmd_start under bridge.lock, once that session is named the owner and the generation is written: the folder
+# appears to the new owner's Bridge alone. What stands under the folder's name without being a log (a file a
+# writer left in the instant after dw end, which the Bridge's write can do: it makes folders) is removed first.
+# A log that could not be moved away (timing_archive said so) stays as it is: this walkthrough then keeps none
+timing_begin() {
+  if [ -e "$TIMING/walkthrough" ] || [ -e "$TIMING/dw.tsv" ]; then
+    echo "dw: the timing log of the walkthrough before is still in $TIMING: this walkthrough keeps none" >&2
+    return 0
+  fi
+  rm -rf "$TIMING"
+  ( umask 077; mkdir -p "$TIMING" ) 2>/dev/null || return 0
+  chmod 700 "$TIMING" 2>/dev/null || true
+  ( umask 077; timing_tag "$2" "$3" > "$TIMING/walkthrough" ) 2>/dev/null || true
+  timing_mark dw.start "" "$1"
+}
+
+# Move the log into the record of the walkthrough it belongs to (<record>/timing/<when it began>, with -2, -3…
+# when two began in one second), or remove it when it belongs to no record. A log that belongs to a record is
+# never thrown away: when the record cannot take it, it is kept beside the state (timing-unfiled/, else under a
+# name of its own next to the folder) and said; when even that fails it stays where it is, and that is said too.
+# Called by cmd_start and cmd_end, under bridge.lock, before the record's name is forgotten. Status 1 only when
+# the log is still in place
+timing_archive() {
+  local dir began name dest n=1
+  [ -d "$TIMING" ] || return 0
+  # Marks no dw explain came back for (it was ended): they hold no time of the log, and their names are ids
+  rm -rf "$TIMING/pages"
+  dir=$(record_dir)
+  began=$(timing_lines "$TIMING" | head -n 1 | cut -f1)
+  # No record, or nothing of a walkthrough in it (a file a late writer left): nothing to keep
+  if [ -z "$dir" ] || [ -z "$began" ]; then rm -rf "$TIMING"; return 0; fi
+  name=$(date -r "$((began / 1000))" +%Y%m%d-%H%M%S)
+  dest="$dir/timing/$name"
+  while [ -e "$dest" ]; do n=$((n + 1)); dest="$dir/timing/$name-$n"; done
+  if mkdir -p "$dir/timing" 2>/dev/null && mv "$TIMING" "$dest" 2>/dev/null; then return 0; fi
+  for dest in "$DW_HOME/timing-unfiled/$name-$$" "$TIMING.unfiled-$name-$$"; do
+    if mkdir -p "$(dirname "$dest")" 2>/dev/null && mv "$TIMING" "$dest" 2>/dev/null; then
+      echo "dw: the timing log could not be moved into the record ($dir/timing): it is kept in $dest" >&2
+      return 0
+    fi
+  done
+  echo "dw: the timing log could not be moved into the record ($dir/timing) nor aside: it stays in $TIMING" >&2
+  return 1
+}
+
+# The lines of a timing log in the order they happened. FOLDER holds dw.tsv, hud.tsv, the walkthrough's tag in
+# `walkthrough` and the Bridges' turn-<tag>-<n>.tsv: only the files of that tag are read. Only a line of three
+# fields passes, with a time first, an event of the closed list and a detail of the closed list: whatever else
+# got into a file is not printed. Each file is opened without following a link and without waiting, and read
+# only when what is open is a plain file
+timing_lines() {
+  perl -MFcntl -e '
+    my $folder = shift;
+    my $read = sub { my ($path) = @_;
+      sysopen(my $file, $path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or return "";
+      -f $file or return "";
+      local $/; my $text = <$file>; defined $text ? $text : "" };
+    my ($tag) = $read->("$folder/walkthrough") =~ /\A([0-9a-f]{8})\s*\z/;
+    my @files = ("$folder/dw.tsv", "$folder/hud.tsv");
+    # A turn that went on in further files (<turn>.tsv, <turn>-1.tsv, <turn>-2.tsv…) is read in that order: lines
+    # of one millisecond then stay in the order they were written
+    my $order = sub { my ($name) = $_[0] =~ m{/turn-[0-9a-f]{8}-(.*)\.tsv\z};
+      $name =~ /\A([0-9]+-[0-9]+)(?:-([0-9]+))?\z/ ? ($1, defined $2 ? $2 : 0) : ($name, 0) };
+    push @files, sort { my @a = $order->($a); my @b = $order->($b); $a[0] cmp $b[0] || $a[1] <=> $b[1] }
+      glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
+    my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "ok read", "ok card", "no read", "no card");
+    my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note hud.shown note.shown card.press mirror.sent
+      prompt turn.start turn.end tool.start tool.end reply.first);
+    my @lines;
+    for my $path (@files) {
+      for my $line (split /\n/, $read->($path)) {
+        my @field = split /\t/, $line, -1;
+        next unless @field == 3 && $field[0] =~ /\A[0-9]{1,15}\z/ && $events{$field[1]} && $details{$field[2]};
+        push @lines, \@field;
+      }
+    }
+    # A stable sort: lines of one millisecond stay in the order of their files and of their writing
+    print join("\t", @$_), "\n" for sort { $a->[0] <=> $b->[0] } @lines;' "$1"
+}
+
+# The rows dw timing prints, one line each: id, limit in ms, and the words. The limits are those of issue 80,
+# set against ChatGPT at high effort (4.8 s to its first sentence, 45.1 s to its full answer, 2026-12-15)
+timing_rows() {
+  cat <<'ROWS'
+hud	5000	/desktop-walkthrough → the HUD on screen
+first-page	20000	/desktop-walkthrough → the first page or Note
+next-prepared	3000	次へ → the next Note or page, prepared
+next	10000	次へ → the next Note or page, not prepared
+question	5000	a Mirror question → the first line of the answer
+ROWS
+}
+
+# Every measurement of a log, one line each: <row id>\t<total ms>\t<commands ms>\t<outside ms>. Reads
+# timing_lines on standard input.
+# commands is the part of the stretch during which a tool call of the agent ran (calls at the same time count
+# once); outside is the rest: the model reading and writing, and whatever else waited.
+# - hud, first-page: from the prompt that ran /desktop-walkthrough (without one: from dw start) to the bar's
+#   first drawing, and to the first page or Note that came on screen after it
+# - next-prepared, next: from 次へ on a reading card to the next Note or page; prepared when no tool call began
+#   in between: the command that showed it was waiting for the press already
+# - question: from a message that left the Mirror to the first text of the reply, or to the answer's kept Note
+#   when that comes first
+# What counts as a page or Note that came on screen:
+# - a page that a dw explain of the walkthrough put in front (dw.page: its time is the moment the HUD saw that
+#   command's own build render for the first time, see timing_page_shown). A page the reader turns back to, a
+#   page a resume puts back, a page rewritten out of sight and a page put behind the app's window have no such line
+# - a Note that arrived, at the moment it was measured, ordered in and not concealed (note.shown); a log without
+#   the HUD's lines (an older HUD) is measured to dw's own (dw.hud, dw.note). A kept Note is an answer: it ends a
+#   question and nothing else
+# dw start itself is a command: when no tool call is open at dw.start (Antigravity's bridge does not see the call
+# that starts the walkthrough: it has no owner yet), the time up to dw.hud counts as commands; without a dw.hud
+# (the HUD did not come up) that stretch ends at the next line that shows dw start is over.
+timing_measure() {
+  perl -e '
+    use strict; use warnings;
+    my @lines = map { chomp; [split /\t/, $_, 3] } <STDIN>;
+    my $hud_writes = grep { $_->[1] =~ /^(hud\.shown|note\.shown)$/ } @lines;
+    my ($busy, $last, $depth) = (0, undef, 0);
+    my ($start, $start_busy, $hud_done, $page_done);
+    my ($press, $press_busy, $began_between);
+    my ($asked, $asked_busy);
+    my $own_start = 0;
+    # A stretch that began at $from (with $from_busy of commands before it) ended at $t
+    my $emit = sub { my ($row, $t, $from, $from_busy) = @_;
+      printf "%s\t%d\t%d\t%d\n", $row, $t - $from, $busy - $from_busy, ($t - $from) - ($busy - $from_busy) };
+    # A page or Note came on screen at $t: the first one of the walkthrough, and the one after a press of 次へ
+    my $on_screen = sub { my ($t) = @_;
+      if (defined $start && !$page_done) { $emit->("first-page", $t, $start, $start_busy); $page_done = 1 }
+      if (defined $press) { $emit->($began_between ? "next" : "next-prepared", $t, $press, $press_busy); undef $press }
+    };
+    for my $line (@lines) {
+      my ($t, $event, $detail) = ($line->[0] + 0, $line->[1], defined $line->[2] ? $line->[2] : "");
+      $busy += $t - $last if $depth > 0 && defined $last;
+      $last = $t;
+      # dw start ends with the HUD up; when dw.hud never came, any later line of dw or the Bridge shows it is over
+      if ($own_start && $event =~ /^(dw\.hud|dw\.page|dw\.note|tool\.start|tool\.end|turn\.start|turn\.end)$/) {
+        $depth-- if $depth > 0; $own_start = 0;
+      }
+      # dw noticed it a poll later than the HUD showed it: used only when the HUD wrote no line of its own
+      unless ($hud_writes) {
+        $event = "hud.shown" if $event eq "dw.hud";
+        $event = "note.shown" if $event eq "dw.note";
+      }
+      if ($event eq "tool.start") { $depth++; $began_between = 1 if defined $press }
+      elsif ($event eq "tool.end") { $depth-- if $depth > 0 }
+      # A tool call whose end was never written must not count on into the next turn
+      elsif ($event eq "turn.end") { $depth = 0 }
+      elsif ($event eq "prompt" && $detail eq "skill") { ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0) }
+      elsif ($event eq "dw.start") {
+        ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0) if !defined $start || $hud_done;
+        if ($depth == 0) { $depth = 1; $own_start = 1 }
+      }
+      elsif ($event eq "hud.shown") { if (defined $start && !$hud_done) { $emit->("hud", $t, $start, $start_busy); $hud_done = 1 } }
+      elsif ($event eq "dw.page") { $on_screen->($t) if $detail eq "front" }
+      elsif ($event eq "note.shown") {
+        if ($detail eq "keep") { if (defined $asked) { $emit->("question", $t, $asked, $asked_busy); undef $asked } }
+        else { $on_screen->($t) }
+      }
+      elsif ($event eq "card.press") {
+        if ($detail eq "ok read") { ($press, $press_busy, $began_between) = ($t, $busy, 0) } else { undef $press }
+      }
+      elsif ($event eq "mirror.sent") { ($asked, $asked_busy) = ($t, $busy) }
+      elsif ($event eq "reply.first") { if (defined $asked) { $emit->("question", $t, $asked, $asked_busy); undef $asked } }
+    }'
+}
+
+# dw timing [<record>] [--tsv]: where the time of a walkthrough went (issue 80).
+# The running walkthrough, or the newest log of a record (a folder, or a name dw records lists). --tsv prints the
+# measurements themselves, one a line (timing_measure), for scripts/dw-bench. Exit 1 when there is no log
+cmd_timing() {
+  local tsv="" from="" dir="" measured
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --tsv) tsv=1; shift ;;
+      *)     from="$1"; shift ;;
+    esac
+  done
+  if [ -z "$from" ]; then
+    dir="$TIMING"
+    [ -d "$dir" ] || dir=$(timing_of_record "$(record_dir)")
+  else
+    [ -d "$from" ] || from="$RECORDS/$from"
+    dir=$(timing_of_record "$from")
+  fi
+  [ -n "$dir" ] && [ -d "$dir" ] || die "there is no timing log here: it is written while a walkthrough runs (dw start to dw end) and kept in its record under timing/"
+  measured=$(timing_lines "$dir" | timing_measure)
+  if [ -n "$tsv" ]; then
+    [ -z "$measured" ] || printf '%s\n' "$measured"
+    return 0
+  fi
+  timing_table "$measured"
+}
+
+# The table of dw timing for MEASURED (the lines of timing_measure): for each row of timing_rows how many
+# times it was measured, the median with its own split (a measurement that was made: the upper of two middle
+# ones), the worst, and the limit with ok or ✗ for the worst
+timing_table() {
+  { timing_rows; printf -- '--\n'; [ -z "$1" ] || printf '%s\n' "$1"; } | perl -CS -e '
+    use strict; use warnings; use utf8;
+    my (@rows, %seen); my $in_rows = 1;
+    while (my $line = <STDIN>) {
+      chomp $line;
+      if ($line eq "--") { $in_rows = 0; next }
+      my @f = split /\t/, $line;
+      if ($in_rows) { push @rows, [@f] } else { push @{ $seen{$f[0]} }, [@f[1 .. 3]] }
+    }
+    my $s = sub { sprintf "%.1f s", $_[0] / 1000 };
+    # The words come last: they hold wide characters, which no column width counts right
+    printf "%3s %9s %9s %9s %9s %6s      %s\n", "n", "median", "worst", "commands", "outside", "limit", "from → to";
+    for my $row (@rows) {
+      my ($id, $limit, $words) = @$row;
+      my @m = sort { $a->[0] <=> $b->[0] } @{ $seen{$id} || [] };
+      if (!@m) { printf "%3d %9s %9s %9s %9s %4d s      %s\n", 0, "-", "-", "-", "-", $limit / 1000, $words; next }
+      my $median = $m[int(@m / 2)]; my $worst = $m[-1][0];
+      printf "%3d %9s %9s %9s %9s %4d s  %-2s  %s\n", scalar @m, $s->($median->[0]), $s->($worst), $s->($median->[1]),
+        $s->($median->[2]), $limit / 1000, $worst <= $limit ? "ok" : "✗", $words;
+    }'
+}
+
+# The folder of the newest timing log a record keeps (<record>/timing/<when it began>); nothing when it has none
+timing_of_record() {
+  local newest
+  [ -n "$1" ] && [ -d "$1/timing" ] || return 0
+  newest=$(find "$1/timing" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -n 1)
+  [ -z "$newest" ] || printf '%s' "$newest"
+}
+
 # File size in bytes, or 0 when absent.
 file_size() {
   [ -f "$1" ] || { echo 0; return 0; }
@@ -3780,6 +4092,7 @@ cmd_note() {
   fi
   release_lock 5
   hidden_note "the note"
+  timing_mark dw.note "$([ -n "$keep" ] && echo keep || { [ -n "$step" ] && echo step || echo plain; })"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
 }
 
@@ -4961,13 +5274,14 @@ launch_hud() {
   # without a heartbeat is reported as not started (exit 1).
   while [ "$waited" -lt 50 ]; do
     if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ]; then
-      kill -0 "$launched" 2>/dev/null && return 0
+      kill -0 "$launched" 2>/dev/null && { timing_mark dw.hud; return 0; }
     fi
     kill -0 "$launched" 2>/dev/null || return 1
     sleep 0.2
     waited=$((waited + 1))
   done
   if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ] && kill -0 "$launched" 2>/dev/null; then
+    timing_mark dw.hud
     return 0
   fi
   return 1
@@ -4976,7 +5290,8 @@ launch_hud() {
 cmd_start() {
   need agent-desktop; need jq
   local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
-  local harness agent_label agent_app watch_gen now_ms
+  local harness agent_label agent_app watch_gen now_ms began_ms
+  began_ms=$(now_ms)
   while [ $# -gt 0 ]; do
     case "$1" in
       --name) name="${2:?--name needs a value}"; shift 2 ;;
@@ -4989,6 +5304,9 @@ cmd_start() {
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
   hold_lock "$BRIDGE/bridge.lock" 6 || return 1
+  # The log of where this walkthrough's time goes: what an earlier walkthrough left goes into its record now, and
+  # the new log starts once this session is the owner (timing_begin below), with the time this command began
+  timing_archive
   # A previous HUD must not keep running beside the new one
   if hud_alive; then touch "$DW_HOME/quit"; sleep 1.5; hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null; fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
@@ -5042,6 +5360,7 @@ cmd_start() {
   printf '%s\n' "$watch_gen" > "$BRIDGE/watch.gen"
   printf '%s\n' "$harness" > "$BRIDGE/harness"
   printf '%s' "$sid" > "$BRIDGE/owner"
+  timing_begin "$began_ms" "$sid" "$watch_gen"
   echo "準備中…" > "$DW_HOME/status.txt"
   rm -f "$DW_HOME/hud-closed-by-user"
   printf '%s' "${owner:-}" > "$DW_HOME/owner.pid"
@@ -5216,6 +5535,8 @@ cmd_end() {
     return 1
   fi
   journal "■ ウォークスルーを終了"
+  # Into the record, while its name is still known
+  timing_archive
   rm -f "$DW_HOME/record_dir"
   if hud_alive; then
     touch "$DW_HOME/quit"
@@ -5809,7 +6130,12 @@ case "${1:-}" in
   clear)    cmd_clear ;;
   step)     shift; cmd_step "$*" ;;
   say)      shift; cmd_say "$*" ;;
-  explain)  shift; cmd_explain "$@" ;;
+  # The page's time is written here, not in cmd_explain (whose text the explain protocol's check holds to its model)
+  explain)  shift; explain_place=$(explain_page_place "$@")
+            cmd_explain "$@"; explain_status=$?
+            [ "$explain_status" != 0 ] || timing_page_shown "$explain_place" "${DW_EXPLAIN_RENDERED:-}"
+            exit "$explain_status" ;;
+  timing)   shift; cmd_timing "$@" ;;
   gate)     gate ;;
   ask)      shift; cmd_ask "$@" ;;
   wait-user) shift; DW_ASK_KIND=wait-user DW_ASK_OK="${DW_ASK_OK:-完了しました}" DW_ASK_NO="${DW_ASK_NO:-できない・中断}" \

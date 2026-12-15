@@ -2,6 +2,15 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { maskSecrets } from './secrets'
+import {
+  awaitTimingReply,
+  dropTimingPrompt,
+  forgetTimingReply,
+  noteTimingTool,
+  noteTimingTurnEnd,
+  noteTimingTurnStart,
+  stageTimingPrompt,
+} from './timing'
 
 export { maskSecrets } from './secrets'
 
@@ -713,6 +722,8 @@ async function pollInbox($: EngineInterface) {
     let submittedViaPrompt = false
     let droppedCard = false
     let stopBoundary: StopBoundary = { controlSize: -1, stopSeq: S.stopSeq }
+    // True while this delivery's typed message waits for its answer in the timing log (timing.ts)
+    let awaitsReply = false
     try {
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
         // Mid-turn: reaches the agent with its next request, like a message typed while it works
@@ -722,12 +733,20 @@ async function pollInbox($: EngineInterface) {
         if (result?.deny !== undefined) {
           throw new Error(`session.append denied: ${result.deny}`)
         }
+        // For dw timing: the answer to a typed message comes with the model's next request
+        if (!isCard) awaitTimingReply()
       } else if (isCard && (await isStopOn($))) {
         // Stop came since the look above: the card's press is dropped here too, never submitted as a Prompt
         droppedCard = true
       } else {
         // Idle (or stopped): snapshot Stop boundary before submit so a Stop pressed while pending is preserved
         stopBoundary = await captureStopBoundary($, p.control)
+        // For dw timing: armed right before the prompt goes, as the turn it starts can ask the model before
+        // the submission returns; taken back below when the prompt is dropped or fails
+        if (!isCard) {
+          awaitTimingReply()
+          awaitsReply = true
+        }
         const result = (await $.prompt.submit({ text, asUser: true })) as { drop?: unknown } | undefined
         if (result?.drop !== undefined) {
           throw new Error('prompt.submit dropped')
@@ -735,6 +754,7 @@ async function pollInbox($: EngineInterface) {
         submittedViaPrompt = true
       }
     } catch (err: unknown) {
+      if (awaitsReply) forgetTimingReply()
       // Do not touch retry/cursor state if ownership moved to a newer generation while delivery was pending
       if (S.inboxAnchoredKey !== ownerKey) return
       if (S.inboxFailedOffset === item.startOffset) {
@@ -912,6 +932,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       S.runningTurn = e.turnId
       noteTurnStart(e.turnId)
+      // For dw timing: the turn's lines begin (timing.ts)
+      noteTimingTurnStart($)
       if (await isActive($)) {
         // A new turn starts as "other work" until a tool call or `dw` says more
         await $.fs.write((await paths($)).toolClass, 'other').catch(() => undefined)
@@ -927,6 +949,7 @@ export const register: Register = on => {
       S.runningTurn = undefined
       S.runningTools = []
       noteTurnComplete()
+      noteTimingTurnEnd($)
       if (await isActive($)) {
         await syncToolRunning($, await paths($))
         await writeState($)
@@ -942,8 +965,18 @@ export const register: Register = on => {
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
     const boundary = ownedBefore ? await captureStopBoundary($, p.control) : undefined
-    const result = await next(e)
+    // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
+    // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
+    const staged = stageTimingPrompt(Date.now(), e.command)
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next(e)
+    } catch (err: unknown) {
+      dropTimingPrompt(staged)
+      throw err
+    }
     const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
+    if (dropped) dropTimingPrompt(staged)
     if (!dropped && ownerKey !== undefined && boundary !== undefined && (await isStopOn($))) {
       await liftStopIfSuperseded($, p, boundary, ownerKey, false)
     }
@@ -996,9 +1029,12 @@ export const register: Register = on => {
     }
     S.runningTools.push(entry)
     if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)
+    // For dw timing: when the call began and ended, with its class and nothing else (timing.ts)
+    noteTimingTool($, 'tool.start', entry.toolClass)
     try {
       return await next(e)
     } finally {
+      noteTimingTool($, 'tool.end', entry.toolClass)
       const idx = S.runningTools.findIndex(item => item.id === entry.id)
       if (idx >= 0) S.runningTools.splice(idx, 1)
       if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)

@@ -847,6 +847,8 @@ extension HUD {
             noteNotSent(label)
             return
         }
+        // The press, at the time it was made, once its answer is written (issue 80: 次へ → the next Note is measured from here)
+        timingMark(.cardPress, .press(isFirstAnswer: answer == "ok", isReadingCard: askIsReadingCard), at: pressedAt)
         // While the card and what it was about are still on screen; not for a card dw replaced, whose
         // page may no longer be the one in front
         if AskNotificationRule.celebratesClear(firstAnswer: answer == "ok", route: route) { celebrateClear() }

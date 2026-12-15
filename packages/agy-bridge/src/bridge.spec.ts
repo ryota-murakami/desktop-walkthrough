@@ -21,6 +21,7 @@ import {
   readJson,
   readTrimmed,
   resolvePaths,
+  timingTag,
   writeAllSync,
   writeBridgeState,
 } from './fs'
@@ -72,6 +73,155 @@ afterEach(() => {
     const dir = tempDirs.pop()!
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+describe("the walkthrough's timing log (issue 80)", () => {
+  /** The owner's timing file: its name carries the tag of ("conv-owner", "gen-1"), never an id. */
+  const ownerFile = (home: string) => path.join(home, 'timing', 'turn-30b512bf-agy.tsv')
+  const owner = { conversationId: 'conv-owner', rootConversationId: 'conv-owner' }
+
+  it('writes when a tool call of the owner began and ended, and nothing of the call itself', () => {
+    // Value: protects=dw timing can split a stretch of an Antigravity walkthrough into the time a tool call ran and the rest: once a call of the owner ended, its start (the commit that let it run) and its end are in the file that carries the walkthrough's tag, with no name, argument or token of the call; fails_when=a line is missing, the start is the time of the end, the file is named so that dw timing does not read it, or the command's text or its token is written; no_claim=how dw timing reads the lines (scripts/dw-check)
+    // Arrange: the owner's walkthrough keeps a timing log (dw start made the folder); the value is put together here
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    const shaped = ['ghp', 'y'.repeat(36)].join('_')
+    const toolCall = {
+      id: 'call-1',
+      name: 'run_command',
+      args: { CommandLine: `curl -H 'Authorization: Bearer ${shaped}' https://api.test` },
+    }
+
+    // Act
+    handleHookEvent('PreToolUse', { ...owner, toolCall }, paths, { now: () => now })
+    const whileItRuns = fs.readdirSync(path.join(home, 'timing'))
+    handleHookEvent('PostToolUse', { ...owner, toolCall }, paths, { now: () => now + 2500 })
+
+    // Assert
+    expect(whileItRuns).toEqual([])
+    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual(['turn-30b512bf-agy.tsv'])
+    expect(fs.readFileSync(ownerFile(home), 'utf8')).toBe(
+      '1700000000000\ttool.start\tother\n1700000002500\ttool.end\tother\n',
+    )
+    expect(fs.statSync(ownerFile(home)).mode & 0o777).toBe(0o600)
+  })
+
+  it('writes nothing without the timing folder, nor for a session that does not own the walkthrough', () => {
+    // Value: protects=the log is the walkthrough's: with no folder (no walkthrough keeps a log, or dw end moved it into the record) the bridge makes none, and another conversation's tool calls stay out of the owner's log; fails_when=a line written after dw end makes the folder again, or a conversation beside the walkthrough adds its calls; no_claim=dw making and moving the folder (scripts/dw-check)
+    // Arrange
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+    const other = { conversationId: 'conv-other', rootConversationId: 'conv-other' }
+
+    // Act: the owner's call without a folder; then, with the folder, another conversation's call
+    handleHookEvent('PreToolUse', { ...owner, toolCall }, paths, { now: () => now })
+    handleHookEvent('PostToolUse', { ...owner, toolCall }, paths, { now: () => now + 100 })
+    const madeFolder = fs.existsSync(path.join(home, 'timing'))
+    fs.mkdirSync(path.join(home, 'timing'))
+    handleHookEvent('PreToolUse', { ...other, toolCall }, paths, { now: () => now + 200 })
+    handleHookEvent('PostToolUse', { ...other, toolCall }, paths, { now: () => now + 300 })
+
+    // Assert
+    expect(madeFolder).toBe(false)
+    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual([])
+  })
+
+  it('counts a tool call only while it runs: not one that is stopped, and no end without its own start', () => {
+    // Value: protects=the time dw timing counts as commands is time a command ran, in whole pairs: a call the HUD's Stop denied writes nothing, the end of a call the bridge never let run (the call that started the walkthrough, before it had an owner) writes nothing, and the end of a call whose id matches no running call does not close another call's stretch; fails_when=a denied call opens a stretch of commands that nothing closes (everything after it counted as commands), or an end that is not the running call's own ends that call's stretch early; no_claim=the wait while the user types (the same path: a call has an entry only from the commit under bridge.lock)
+    // Arrange: the owner's walkthrough keeps a log; one call runs; the user presses Stop
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    const running = { id: 'call-1', name: 'run_command', args: { CommandLine: 'sleep 60' } }
+    const denied = { id: 'call-2', name: 'run_command', args: { CommandLine: 'ls' } }
+    const neverBegun = { id: 'call-0', name: 'run_command', args: { CommandLine: 'dw start --name x' } }
+    handleHookEvent('PreToolUse', { ...owner, toolCall: running }, paths, { now: () => now })
+    fs.writeFileSync(paths.stop, 'on')
+
+    // Act: a call under Stop; the end of a call that never began for the bridge; then the running call's own end
+    const response = handleHookEvent('PreToolUse', { ...owner, toolCall: denied }, paths, {
+      now: () => now + 500,
+    })
+    handleHookEvent('PostToolUse', { ...owner, toolCall: neverBegun }, paths, { now: () => now + 900 })
+    const beforeItsOwnEnd = fs.readdirSync(path.join(home, 'timing'))
+    handleHookEvent('PostToolUse', { ...owner, toolCall: running }, paths, { now: () => now + 4000 })
+
+    // Assert
+    expect(JSON.stringify(response.stdout)).toContain('"decision":"deny"')
+    expect(beforeItsOwnEnd).toEqual([])
+    expect(fs.readFileSync(ownerFile(home), 'utf8')).toBe(
+      '1700000000000\ttool.start\tother\n1700000004000\ttool.end\tother\n',
+    )
+  })
+
+  it('does not write through a link or into a pipe put where its file belongs', () => {
+    // Value: protects=a hook never waits on, and never writes through, what stands where the timing file belongs: a link there is not followed and a pipe is not written, so a hook cannot be held up or made to write elsewhere; fails_when=the append follows a link (the lines land in the file it points at) or opens a pipe and blocks the tool call for good; no_claim=dw's own reads and writes of the log (scripts/dw-check)
+    // Arrange: a link where the owner's file belongs
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    const elsewhere = path.join(home, 'elsewhere.txt')
+    fs.writeFileSync(elsewhere, '')
+    fs.symlinkSync(elsewhere, ownerFile(home))
+    const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+
+    // Act
+    handleHookEvent('PreToolUse', { ...owner, toolCall }, paths, { now: () => now })
+    handleHookEvent('PostToolUse', { ...owner, toolCall }, paths, { now: () => now + 100 })
+
+    // Assert
+    expect(fs.readFileSync(elsewhere, 'utf8')).toBe('')
+    expect(fs.lstatSync(ownerFile(home)).isSymbolicLink()).toBe(true)
+  })
+
+  it('is not held up by a pipe put where its file belongs', () => {
+    // Value: protects=a hook of the walkthrough's owner returns at once when a pipe nobody reads stands where the timing file belongs: the file is opened without waiting, and what is open is written only when it is a plain file; fails_when=the append opens the pipe and waits for a reader (the tool call's hooks would hang until their limit, every time); seam=the hooks run as Antigravity runs them (scripts/agy-hook and the committed build), each ended here after 20 s; no_claim=dw's own reads and writes of the log (scripts/dw-check)
+    // Arrange: a pipe where the owner's timing file belongs
+    const now = Date.now()
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    execFileSync('mkfifo', [ownerFile(home)])
+    const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+    const env = { ...process.env, DW_HOME: home }
+    const run = (event: string) =>
+      execFileSync(AGY_HOOK, [event], {
+        input: JSON.stringify({ ...owner, toolCall }),
+        env,
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+
+    // Act: a call begins and ends, and a new invocation begins (each writes to the timing file)
+    const outputs = [run('PreToolUse'), run('PostToolUse'), run('PreInvocation')]
+
+    // Assert: each hook came back (one that waited on the pipe would have thrown at its limit)
+    expect(outputs.length).toBe(3)
+    expect(fs.statSync(ownerFile(home)).isFIFO()).toBe(true)
+  })
+
+  it('names a walkthrough by the tag dw computes for it', () => {
+    // Value: protects=the bridge's timing file carries the tag timing_tag in scripts/dw computes (FNV-1a, 32 bits, of "<conversation>\n<generation>", eight hex digits), so dw timing reads this walkthrough's file and no other's; fails_when=the two differ for one walkthrough: dw timing would read no tool call of an Antigravity walkthrough; no_claim=dw's own value for these (scripts/dw-check holds the same four)
+    // Arrange: [conversation id, generation]
+    const walkthroughs: [string, string][] = [
+      ['', ''],
+      ['a', 'b'],
+      ['sess-15', 'gen-1'],
+      ['0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', '1797340000-4242-7'],
+    ]
+
+    // Act
+    const tags = walkthroughs.map(([sessionId, generation]) => timingTag(sessionId, generation))
+
+    // Assert
+    expect(tags).toEqual(['0f0c6cdd', '28e4c710', '4ae12bf2', '24368e7d'])
+  })
 })
 
 describe('PreToolUse hook gate and tool classification', () => {

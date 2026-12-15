@@ -64,6 +64,126 @@ enum SharedFile {
     }
 }
 
+// MARK: - The walkthrough's timing log
+
+/// What the HUD writes into the walkthrough's timing log (issue 80): a closed list.
+///
+/// Why it exists: the log goes into the Walkthrough Record, and it must hold times and names only. An event is one
+/// of these, never a text.
+enum TimingEvent: String {
+    /// The bar was drawn for the first time after launch.
+    case hudShown = "hud.shown"
+    /// A Note that arrived is on screen: measured, ordered in and not concealed.
+    case noteShown = "note.shown"
+    /// A button of a Prompt card was pressed and its answer written.
+    case cardPress = "card.press"
+    /// A message left the Mirror's Input box or the message box.
+    case mirrorSent = "mirror.sent"
+}
+
+/// What the HUD may say about an event of the timing log: a closed list, so that no text can be given.
+///
+/// Read by `timing_lines` in scripts/dw, which lets no other detail through.
+enum TimingDetail: String {
+    /// Nothing more to say.
+    case none = ""
+    /// The Note is a kept answer.
+    case keep = "keep"
+    /// The first answer of a reading card (次へ).
+    case okRead = "ok read"
+    /// The second answer of a reading card (中断).
+    case noRead = "no read"
+    /// The first answer of any other card.
+    case okCard = "ok card"
+    /// The second answer of any other card.
+    case noCard = "no card"
+
+    /// The detail of a press on a Prompt card.
+    ///
+    /// @param isFirstAnswer - True for the card's first answer (続ける, 次へ, 完了しました).
+    /// @param isReadingCard - True for a card of `dw wait-user --read`.
+    /// @returns One of the four `ok`/`no` details.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingDetail.press(isFirstAnswer: true, isReadingCard: true) // .okRead: 次へ → the next Note starts here
+    /// ```
+    static func press(isFirstAnswer: Bool, isReadingCard: Bool) -> TimingDetail {
+        switch (isFirstAnswer, isReadingCard) {
+        case (true, true): return .okRead
+        case (false, true): return .noRead
+        case (true, false): return .okCard
+        case (false, false): return .noCard
+        }
+    }
+}
+
+/// One line of the timing log, and what the HUD counts as on screen for it.
+enum TimingRule {
+    /// The line for an event: `<milliseconds since 1970>\t<event>\t<detail>\n`.
+    ///
+    /// Called by `timingMark` in hud/HUD.swift.
+    ///
+    /// @param event - What happened.
+    /// @param detail - What the HUD says about it.
+    /// @param at - When it happened.
+    /// @returns The line, its newline included.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingRule.line(.cardPress, detail: .okRead, at: Date(timeIntervalSince1970: 1797340000.123))
+    /// // "1797340000123\tcard.press\tok read\n"
+    /// ```
+    static func line(_ event: TimingEvent, detail: TimingDetail, at: Date) -> String {
+        "\(Int64((at.timeIntervalSince1970 * 1000).rounded()))\t\(event.rawValue)\t\(detail.rawValue)\n"
+    }
+
+    /// The name of the mark a build's first render leaves in `timing/pages/`: the build's id, when it is one.
+    ///
+    /// The page hands the id back as `dw explain` gave it (a UUID, or `<ms>-<pid>-<number>`); it becomes a file
+    /// name, so anything but hex digits and hyphens (a slash, a dot, a text) is refused. Called by
+    /// `timingPageRendered` in hud/HUD.swift.
+    ///
+    /// @param buildId - What the render report names as its build.
+    /// @returns The id, or nil for a report without one or with one of another shape.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingRule.pageMarkName("0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D") // the same string
+    /// TimingRule.pageMarkName("../owner")                              // nil
+    /// ```
+    static func pageMarkName(_ buildId: String?) -> String? {
+        guard let buildId, !buildId.isEmpty, buildId.utf8.count <= 64 else { return nil }
+        let isIdShaped = buildId.unicodeScalars.allSatisfy {
+            ($0.value >= 48 && $0.value <= 57) || ($0.value >= 65 && $0.value <= 70) || ($0.value >= 97 && $0.value <= 102) || $0 == "-"
+        }
+        return isIdShaped ? buildId : nil
+    }
+
+    /// Whether the Note that arrived is on screen now: the moment "次へ → the next Note" ends.
+    ///
+    /// A Note is ordered in once its page said how high it is; a panel that is concealed (the user hid the HUD, or
+    /// `dw click-xy` clicks under it) is ordered in and still invisible. Before all hold the user sees nothing of
+    /// the Note. Called by the Note panel each time it orders itself in or out.
+    ///
+    /// @param awaiting - The id of the Note that arrived and was not on screen yet, if any.
+    /// @param open - The id of the Note that is open.
+    /// @param height - The open Note's measured height in points (0 until its page reported it).
+    /// @param isOrderedIn - Whether the panel is ordered in.
+    /// @param alpha - The panel's alpha (0 while it is concealed).
+    /// @returns True when the awaited Note is the open one, measured, ordered in and drawn.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isOrderedIn: true, alpha: 1) // true
+    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isOrderedIn: true, alpha: 0) // false: hidden
+    /// ```
+    static func isNoteOnScreen(awaiting: String?, open: String?, height: CGFloat, isOrderedIn: Bool, alpha: CGFloat) -> Bool {
+        guard let awaiting, awaiting == open else { return false }
+        return height > 0 && isOrderedIn && alpha > 0
+    }
+}
+
 // MARK: - Menu Bar Status Item
 
 /// Compact presentation for the menu bar `NSStatusItem` and its pull-down menu.

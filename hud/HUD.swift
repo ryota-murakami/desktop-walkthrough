@@ -174,6 +174,43 @@ let recordDirPath = "\(stateDir)/record_dir"
 /// (a feedback button, an answer nobody was waiting for). `dw` writes the other lines.
 ///
 /// Written as `dw`'s `journal_to` writes: appended in one write, never through a link at
+/// Write one line into the walkthrough's timing log (`<state>/timing/hud.tsv`, issue 80).
+///
+/// Why it exists: `dw timing` measures to the moment the user sees a thing, and `dw` only learns of that moment a
+/// poll later. The HUD writes it when it happens. The folder is `dw start`'s: with none (no walkthrough keeps a
+/// log) nothing is written, and the HUD never makes it. Called where the bar is first drawn, a page says it
+/// rendered, a Note's frame is reported, a card's button is pressed and a message leaves the Mirror.
+///
+/// @param event - What happened.
+/// @param detail - What the HUD says about it, out of its closed list: a title, a question or a message cannot be given.
+/// @param at - When it happened (now, unless the caller took the time before it wrote).
+func timingMark(_ event: TimingEvent, _ detail: TimingDetail = .none, at: Date = Date()) {
+    let folder = "\(stateDir)/timing"
+    var isFolder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { return }
+    _ = SharedFile.append(TimingRule.line(event, detail: detail, at: at), to: "\(folder)/hud.tsv", create: true)
+}
+
+/// Leave the mark of a build's first render in the walkthrough's timing log: an empty file `timing/pages/<build>`.
+///
+/// Why it exists: "the first page" and "次へ → the next page" end when the page of a `dw explain` came on screen.
+/// `dw explain` knows its build and reads the mark's time once it returns (`timing_page_shown` in scripts/dw, which
+/// removes the mark); the HUD knows the moment. The mark is made once: a page drawn again (the reader turned back
+/// to it) keeps the time of its first drawing. Called by the Explainer for each render report.
+///
+/// @param buildId - What the report names as its build; a report without one, or with one that is no id, leaves no mark.
+func timingPageRendered(_ buildId: String?) {
+    guard let name = TimingRule.pageMarkName(buildId) else { return }
+    let folder = "\(stateDir)/timing"
+    var isFolder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { return }
+    try? FileManager.default.createDirectory(atPath: "\(folder)/pages", withIntermediateDirectories: false,
+                                             attributes: [.posixPermissions: 0o700])
+    // Made only when no mark stands there, and never through a link
+    let descriptor = open("\(folder)/pages/\(name)", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    if descriptor >= 0 { close(descriptor) }
+}
+
 /// `journal.md`, and never into a journal the record does not have ({@link SharedFile.append}).
 ///
 /// @param text - The line after its time.
@@ -727,6 +764,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.housekeeping() }
         housekeeping()
         refresh()
+        // The bar says what happens from here on: the moment "the HUD is on screen" is measured to (issue 80)
+        timingMark(.hudShown)
         reloadFeed(force: true)
     }
 

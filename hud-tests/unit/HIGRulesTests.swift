@@ -739,6 +739,76 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(String(decoding: FileManager.default.contents(atPath: empty) ?? Data(), as: UTF8.self),
                      "{\"text\":\"次へ\"}\n", "the file that was empty")
     }
+
+    // Value: protects=issue 80: a line the HUD writes into the walkthrough's timing log is a time in milliseconds, an
+    //   event of a closed list and a detail of a closed list: a title, a question or a message cannot be given as a
+    //   detail at all (the detail is a type, not a string), so the log, which goes into the Walkthrough Record, holds
+    //   no text; and a press on a card is one of four details, of which "ok read" alone starts "次へ → the next Note";
+    //   fails_when=the time is in seconds or not rounded (dw timing sorts by milliseconds), an event or a detail is
+    //   spelled otherwise than scripts/dw's timing_lines lets through (the line would be dropped), or 中断 on a
+    //   reading card is written as "ok read";
+    //   seam=the rule alone; no_claim=that the HUD calls it where the user sees a thing (the bench in the VM), and
+    //   dw's and the Bridge's own lines (scripts/dw-check, hooks/register.test.ts)
+    report.test("U321", "a line of the timing log is a time in milliseconds, an event and a detail of closed lists") { expect in
+        // Arrange
+        let at = Date(timeIntervalSince1970: 1_797_340_000.1234)
+        // Act
+        let press = TimingRule.line(.cardPress, detail: .press(isFirstAnswer: true, isReadingCard: true), at: at)
+        let shown = TimingRule.line(.hudShown, detail: .none, at: at)
+        let kept = TimingRule.line(.noteShown, detail: .keep, at: at)
+        let presses = [(true, true), (false, true), (true, false), (false, false)]
+            .map { TimingDetail.press(isFirstAnswer: $0.0, isReadingCard: $0.1).rawValue }
+        // Assert
+        expect.equal(press, "1797340000123\tcard.press\tok read\n", "a press of 次へ on a reading card")
+        expect.equal(shown, "1797340000123\thud.shown\t\n", "the bar's first drawing")
+        expect.equal(kept, "1797340000123\tnote.shown\tkeep\n", "a kept answer on screen")
+        expect.equal(presses, ["ok read", "no read", "ok card", "no card"], "the four presses")
+        expect.equal([TimingEvent.hudShown, .noteShown, .cardPress, .mirrorSent].map(\.rawValue),
+                     ["hud.shown", "note.shown", "card.press", "mirror.sent"], "the events the HUD writes")
+        expect.equal([TimingDetail.none, .keep, .okRead, .noRead, .okCard, .noCard].map(\.rawValue),
+                     ["", "keep", "ok read", "no read", "ok card", "no card"], "the details the HUD writes")
+    }
+
+    // Value: protects=issue 80: "次へ → the next Note" ends when the user can see the Note: it is the open one,
+    //   its page said how high it is, the panel is ordered in, and the panel is drawn (its alpha is 0 while the user
+    //   has hidden the HUD or a click goes under it, though it is ordered in);
+    //   fails_when=a Note counts while its panel is still ordered out or invisible (the measure ended before the user
+    //   saw the Note), before it was measured, or for a row the reader opened in place of the one that arrived;
+    //   seam=the rule alone; no_claim=that the Note panel calls it with the panel's own state (the bench in the VM
+    //   reads the line it writes), and a real hidden HUD
+    report.test("U322", "a Note counts as on screen when it is the open one, measured, ordered in and drawn") { expect in
+        // Arrange
+        let height: CGFloat = 120
+        // Act
+        let onScreen = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: height, isOrderedIn: true, alpha: 1)
+        let orderedOut = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: height, isOrderedIn: false, alpha: 1)
+        let hidden = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: height, isOrderedIn: true, alpha: 0)
+        let unmeasured = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 0, isOrderedIn: true, alpha: 1)
+        let anotherRow = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n2", height: height, isOrderedIn: true, alpha: 1)
+        let noneAwaited = TimingRule.isNoteOnScreen(awaiting: nil, open: "n1", height: height, isOrderedIn: true, alpha: 1)
+        // Assert
+        expect.equal([onScreen, orderedOut, hidden, unmeasured, anotherRow, noneAwaited],
+                     [true, false, false, false, false, false], "a Note that arrived")
+    }
+
+    // Value: protects=issue 80: the mark a page's first render leaves for dw timing is a file named after the build's
+    //   id, and only an id becomes a name: a UUID as dw explain makes it, or its fallback of digits and hyphens;
+    //   fails_when=a report whose build is "../owner", a path, a text or 65 characters long makes a file of that name
+    //   (the page's own words would name a file beside the walkthrough's state), or a real id is refused (no page
+    //   would ever end a stretch);
+    //   seam=the rule alone; no_claim=that the HUD makes the mark once and dw reads and removes it (scripts/dw-check
+    //   "a page gets a line", and the bench in the VM)
+    report.test("U323", "only a build's id names the mark of a page's first render") { expect in
+        // Arrange
+        let ids = ["0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D", "1797340000123-4242-7", "abcdef01"]
+        let others: [String?] = [nil, "", "../owner", "a/b", "build.json", "ビルド", "a b", String(repeating: "a", count: 65)]
+        // Act
+        let named = ids.map { TimingRule.pageMarkName($0) }
+        let refused = others.map { TimingRule.pageMarkName($0) }
+        // Assert
+        expect.equal(named, ids.map { Optional($0) }, "ids")
+        expect.equal(refused, others.map { _ in String?.none }, "what is no id")
+    }
 }
 
 /// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).

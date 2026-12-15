@@ -258,6 +258,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var lastShown: [String: NSRect] = [:]
     /// True from a Note's arrival until it is placed beside its anchor.
     private var placesBesideAnchor = false
+    /// The Note that arrived and is not on screen yet: its first moment on screen goes into the timing log.
+    private var awaitsFirstShow: String?
     /// The anchor the panel was last placed beside: Default Layout places it there again ({@link placeAgain}).
     private var placementAnchor: NSRect?
     /// What the status bar says for 4 s after a sixth kept Note closed the oldest, from when, on
@@ -346,6 +348,14 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             keptStamp = keptNow
             readNotes()
         }
+        showOrHide()
+    }
+
+    /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
+    ///
+    /// Called on every refresh tick, and at once when the open Note's page said how high it is: the Note then
+    /// shows without waiting for the next tick.
+    private func showOrHide() {
         // A new Note is ordered out until its page reports a height, so it appears on the desktop the
         // user is looking at when `dw note` runs: the one of the app it points into
         // A row the reader opens in a panel on screen keeps the panel there while its page loads: only a Note that
@@ -356,6 +366,16 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         panel.setConcealed(exists(mirrorSuspendPath))
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
         if !wanted, panel.isVisible { panel.orderOut(nil) }
+        // For dw timing: the Note that arrived is on screen from here (another row the reader opened ends the wait).
+        // The panel's alpha says whether it is drawn: it is 0 while the HUD is hidden or a click goes under it
+        guard let awaited = awaitsFirstShow else { return }
+        if awaited != openID {
+            awaitsFirstShow = nil
+        } else if TimingRule.isNoteOnScreen(awaiting: awaited, open: openID, height: heights[awaited] ?? 0,
+                                            isOrderedIn: panel.isVisible, alpha: panel.alphaValue) {
+            timingMark(.noteShown, note(awaited)?.row.kept == true ? .keep : .none)
+            awaitsFirstShow = nil
+        }
     }
 
     /// Read `note.json` and the kept Notes' folder, and take in what changed.
@@ -427,6 +447,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if changedOpen {
             // An arrival is placed beside its own anchor; another row that opens leaves the panel where it is
             placesBesideAnchor = arrived.contains(open) || !panel.isVisible
+            if arrived.contains(open) { awaitsFirstShow = open }
             load(open)
         }
         // A folder read again for a frame the HUD wrote itself changes nothing
@@ -717,6 +738,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         } else {
             reframe(animated: panel.isVisible)
         }
+        // Measured: the Note shows now, not at the next refresh tick. Through refresh, which reads the Notes' files
+        // first: a Note that was taken away while its page loaded is not shown for the moment until the next tick
+        refresh()
     }
 
     /// Tell `dw note` where the open Note is: `{"id", "frame"}` in its own file.

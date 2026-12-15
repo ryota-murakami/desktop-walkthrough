@@ -448,24 +448,44 @@ interface RunningToolDoc {
   calls?: { id?: string; class: string; startedAt: number }[]
 }
 
+/** A tool call that `PostToolUse` took out of `bridge/tool-running`. */
+export interface FinishedTool {
+  /** When `PreToolUse` let the call run (ms since 1970), as written under `bridge.lock`. */
+  startedAt: number
+  /**
+   * True when the entry is the call that ended for certain: its id is the one `PostToolUse` named, or
+   * neither carries an id. False for the fallbacks that keep the HUD's count right without knowing
+   * which call ended (an id that matches no entry takes an untagged one).
+   */
+  isSameCall: boolean
+}
+
 /**
  * Remove one finished tool call from `bridge/tool-running` (deleting the file once none remain).
  *
  * Called under `bridge.lock` by `PostToolUse`.
+ *
+ * @returns
+ * - the entry that was removed, with whether it is the call that ended for certain
+ * - `undefined` when none was removed (a call that was denied, or one the bridge never saw begin)
+ * @example
+ * finishRunningTool(paths, 'call-1') // => { startedAt: 1797340000000, isSameCall: true }
  */
-export function finishRunningTool(p: BridgePaths, toolCallId?: string): void {
+export function finishRunningTool(p: BridgePaths, toolCallId?: string): FinishedTool | undefined {
   const existing = readJson<RunningToolDoc>(p.toolRunning)
-  if (!existing) return
+  if (!existing) return undefined
   const calls = Array.isArray(existing.calls) ? [...existing.calls] : []
   if (calls.length === 0) {
     clearToolRunning(p)
-    return
+    return undefined
   }
   let idx = -1
+  let isSameCall = false
   if (toolCallId && toolCallId !== '') {
     for (let i = calls.length - 1; i >= 0; i -= 1) {
       if (calls[i]?.id === toolCallId) {
         idx = i
+        isSameCall = true
         break
       }
     }
@@ -478,20 +498,24 @@ export function finishRunningTool(p: BridgePaths, toolCallId?: string): void {
         }
       }
     }
-    if (idx < 0) return
+    if (idx < 0) return undefined
   } else {
     idx = calls.length - 1
+    // Without ids on either side, the one running call is the one that ended
+    isSameCall = calls.length === 1 && !calls[idx]?.id
   }
-  calls.splice(idx, 1)
+  const [removed] = calls.splice(idx, 1)
+  const finished: FinishedTool = { startedAt: Number(removed?.startedAt) || 0, isSameCall }
   const latest = calls[calls.length - 1]
   if (!latest) {
     clearToolRunning(p)
-    return
+    return finished
   }
   atomicWrite(
     p.toolRunning,
     JSON.stringify({ count: calls.length, class: latest.class, startedAt: latest.startedAt, calls }),
   )
+  return finished
 }
 
 /** Remove `bridge/tool-running` if present (called on turn end, stop, or session start). */
@@ -507,6 +531,92 @@ export function clearToolRunning(p: BridgePaths): void {
 export function writeAck(p: BridgePaths, kind: 'inbox' | 'control', offset?: number, now = Date.now()): void {
   const payload = offset === undefined ? { kind, at: now } : { kind, at: now, offset }
   atomicWrite(p.ack, JSON.stringify(payload))
+}
+
+/** What the Antigravity bridge writes into the walkthrough's timing log (issue 80): a closed list. */
+export type TimingEvent = 'turn.start' | 'turn.end' | 'tool.start' | 'tool.end'
+
+/**
+ * The tag of one walkthrough of one conversation in the name of its timing file: FNV-1a (32 bits) of
+ * `<conversation id>\n<generation>`, as eight hex digits.
+ *
+ * `timing_tag` in scripts/dw computes the same for the walkthrough it starts, and `dw timing` reads the
+ * files that carry it: a conversation that owned the walkthrough before, and this conversation's
+ * walkthrough before this one, cannot get into the log. Neither id is written. Called by
+ * {@link appendTiming}.
+ *
+ * @param sessionId - The conversation's id (ASCII).
+ * @param generation - The walkthrough's generation (`bridge/watch.gen`).
+ * @returns Eight lower-case hex digits.
+ * @example
+ * timingTag('conv-owner', 'gen-1') // => '30b512bf'
+ */
+export function timingTag(sessionId: string, generation: string): string {
+  let hash = 0x811c9dc5
+  for (const byte of Buffer.from(`${sessionId}\n${generation}`, 'utf8')) {
+    hash ^= byte
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+/** One line for the timing log: what happened, and when (ms since 1970). */
+export interface TimingLine {
+  event: TimingEvent
+  at: number
+}
+
+/**
+ * Appends lines to the walkthrough's timing log: `<state>/timing/turn-<tag>-agy.tsv`, each
+ * `<ms>\t<event>\t<detail>`.
+ *
+ * Why it exists: `dw timing` splits a stretch of a walkthrough into the time a tool call ran and the
+ * rest, and only the bridge sees when a tool call began and ended. Called by `handleHookEvent` for
+ * the walkthrough's owner. Each hook is a process of its own, so the lines are appended in one write
+ * (the kernel puts a short write in whole); `dw timing` sorts by time, so a line may be written after
+ * a later one. The folder is `dw start`'s: without it nothing is written, and the bridge never makes
+ * it. The file is opened without following a link and without waiting, and written only when what is
+ * open is a plain file. A tool's name, its arguments and its output are never written.
+ *
+ * @param p - The bridge's paths.
+ * @param sessionId - The conversation that writes.
+ * @param generation - The walkthrough's generation: with the conversation it names the file.
+ * @param lines - What happened.
+ * @example
+ * appendTiming(paths, 'conv-owner', 'gen-1', [{ event: 'tool.start', at: 1797340000000 }, { event: 'tool.end', at: Date.now() }])
+ */
+export function appendTiming(
+  p: BridgePaths,
+  sessionId: string,
+  generation: string,
+  lines: TimingLine[],
+): void {
+  const folder = path.join(p.home, 'timing')
+  let descriptor: number | undefined
+  try {
+    if (!fs.statSync(folder).isDirectory()) return
+    // Every tool call of Antigravity is "other" for the log: its class is not known here
+    const text = lines
+      .map(
+        ({ event, at }) =>
+          `${Math.round(at)}\t${event}\t${event === 'tool.start' || event === 'tool.end' ? 'other' : ''}\n`,
+      )
+      .join('')
+    descriptor = fs.openSync(
+      path.join(folder, `turn-${timingTag(sessionId, generation)}-agy.tsv`),
+      fs.constants.O_WRONLY |
+        fs.constants.O_APPEND |
+        fs.constants.O_CREAT |
+        fs.constants.O_NONBLOCK |
+        fs.constants.O_NOFOLLOW,
+      0o600,
+    )
+    if (fs.fstatSync(descriptor).isFile()) fs.writeSync(descriptor, text)
+  } catch {
+    // No folder (no walkthrough keeps a log), or a write that failed: timing never costs a hook
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor)
+  }
 }
 
 /** Append one session-load line to `bridge/mod.log` (keeping the newest 50 lines). */
