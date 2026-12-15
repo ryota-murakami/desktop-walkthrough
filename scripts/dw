@@ -1315,9 +1315,10 @@ cmd_ask() {
       release_lock 4
       die "the question could not be written to $DW_HOME/ask-waiter"
     fi
-    mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
-    # A Playground press of the card before is no news for this one
+    # A Playground press of the card before is no news for this one. Removed before the card is there: once it
+    # shows, a press on it writes the mark anew, and removing it then would lose that press
     rm -f "$DW_HOME/ask-playground"
+    mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     release_lock 4
     if [ "$kind" = ask ]; then
       printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
