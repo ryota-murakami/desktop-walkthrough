@@ -1,7 +1,8 @@
 // The primary mouse button held down by a check, for the HUD and for WebKit: `NSEvent.pressedMouseButtons`
 // answers with what the check holds while it holds it. The preview check holds it for a selection dragged in a
-// code preview (hud-tests/preview/Selecting.swift). Such a hold does not prove what the window server delivers
-// to a real pointer.
+// code preview (hud-tests/preview/Selecting.swift), the acting check for a drag of the Status bar by its grip
+// (W79 in hud-tests/acting/Layout.swift). Such a hold does not prove what the window server delivers to a real
+// pointer.
 import AppKit
 
 /// The mouse buttons the check holds down (1: the primary): what the previews read while a drag case runs.
@@ -17,6 +18,7 @@ extension NSEvent {
     /// asks `NSEvent.pressedMouseButtons` for every event it sends a page (WebEventFactory.mm and
     /// PlatformEventFactoryMac.mm, read on 2026-12-08), so a drag handed to the web view in process
     /// would reach the page as a move with no button held, and the page would stop scrolling at once.
+    /// The HUD asks it too, for whether a drag of a surface is over.
     @objc class var checkPressedMouseButtons: Int { heldButtons }
 }
 
