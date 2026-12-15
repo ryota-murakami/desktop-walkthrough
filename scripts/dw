@@ -3424,11 +3424,6 @@ CODE_TOOLBAR=46
 # Points the rectangle may move between its two readings: more means a tool window that opened shifted the editor
 CODE_MOVED=2
 
-# Let go of the modifier keys a chord left down: agent-desktop posts shift+down with Shift's flag and never
-# Shift's release, and the flag stays set for the whole Mac (the user's next click would select). The mirror
-# lane brings release_modifiers (StatusHUD --release-modifiers); until the lanes meet it may be missing
-code_release() { if declare -F release_modifiers >/dev/null; then release_modifiers; fi; }
-
 # The window w-ID as agent-desktop lists it (every window, not only the large ones): one JSON object, or nothing
 code_window() { ad list-windows 2>/dev/null | jq -c --arg id "$1" '[.data[]? | select(.id == $id)][0] // empty'; }
 
@@ -3627,7 +3622,7 @@ code_focus_out() {
 # twice. Sets CODE_RECT ("X,Y,W,H", the IDE's floating toolbar included) and CODE_CHECKED (1 when the IDE read
 # the selection back). Dies with what did not hold; the modifier keys are let go on every way out
 code_mark() {
-  local hud title i n answer state want rect first second gave tries
+  local hud title i n answer state want rect first second gave tries stuck=""
   # No key for a second after the gate: keys sent right after the user typed once went into a source file
   sleep 1
   yield_to_user
@@ -3654,8 +3649,8 @@ code_mark() {
     yield_to_user
     sleep 0.4
   done
-  # From the first key on, every way out lets go of the modifier keys
-  trap code_release EXIT
+  # From the first key on, every way out lets go of Shift (release_modifiers: the key leaves it set for the whole Mac)
+  trap release_modifiers EXIT
   n=$((CODE_TO - CODE_FROM + 1))
   for ((i = 1; i <= n; i++)); do
     tries=0
@@ -3664,6 +3659,8 @@ code_mark() {
       require_focus --in "$CODE_WID"
       keycast shift+down
       answer=$(ad press shift+down --window-id "$CODE_WID" 2>/dev/null)
+      # Let go of Shift after each key, not once at the end: the user may click or type between two of them
+      [ -n "$stuck" ] || release_modifiers || stuck=1
       # A key counts only when agent-desktop says it was sent
       [ "$(jq -r '.ok // false' <<< "$answer" 2>/dev/null)" = true ] && break
       # One that was not sent is sent again, twice at most, and only when the IDE shows that the selection still
@@ -3677,7 +3674,6 @@ code_mark() {
       die "the IDE did not take key $i of $n (shift+down: $(jq -r '.error.code // .error // "no answer"' <<< "$answer" 2>/dev/null)): the lines are not all selected; run the command again"
     done
   done
-  code_release
   # The editor scrolls with an animation when the selection runs past its view
   sleep 1.5
   state=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)

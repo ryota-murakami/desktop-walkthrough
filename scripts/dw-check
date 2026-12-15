@@ -5159,7 +5159,8 @@ code_stand_ins() {
   hud_binary() { printf '%s' "$DW_CHECK_IDE/StatusHUD"; }
   screencapture() { : > "${*: -1}"; }
   debug_run() { printf '%s\n' "$*" >> "$DW_CHECK_IDE/mcp"; echo tool > "$DW_CHECK_IDE/focus"; }
-  release_modifiers() { echo released >> "$DW_CHECK_IDE/releases"; }
+  # Each release says after how many keys it came
+  release_modifiers() { cat "$DW_CHECK_IDE/keys" >> "$DW_CHECK_IDE/releases"; }
   gate() { echo gate >> "$DW_CHECK_IDE/gates"; }
   hud_alive() { return 0; }
   "$@"
@@ -5179,9 +5180,10 @@ lines_of() { awk 'END { print NR }' "$1" 2>/dev/null; }
 # Value: protects=issue 76: dw code <file>:3-5 --in <w-ID> opens the file at line 3 with the IDE's launcher, waits
 #   for the title, sends shift+down three times, reads the selection back, moves the keyboard out by a click on the
 #   Project tool window's header, and prints the rectangle with the IDE's 46 pt toolbar added; one gate for the
-#   command; the modifier keys are let go; the file is left as it was;
+#   command; Shift is let go after every key; the file is left as it was;
 #   fails_when=the lines are counted otherwise (the off-by-one of 2026-12-15), the keyboard stays in the editor, the
-#   gate runs per key, or Shift stays down for the whole Mac;
+#   gate runs per key, or Shift stays down for the whole Mac while the command still sends keys (a user who clicks
+#   the Mirror's Input box then selects its text: issue 77);
 #   seam=dw's own cmd_code with code_stand_ins (agent-desktop, the app of a process, the launcher, StatusHUD);
 #   no_claim=a real JetBrains IDE (tried in CI, references/developing.md)
 # Arrange
@@ -5192,7 +5194,7 @@ in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
 # Assert
 if [ "$code" = 0 ] && grep -qx "marked: $(cd "$ide/project/app" && pwd -P)/Rule.php L3-5 at 100,200,600,106" <<< "$out" \
   && grep -q " 3 $(cd "$ide/project/app" && pwd -P)/Rule.php$" "$ide/launches" && [ "$(cat "$ide/keys")" = 3 ] \
-  && grep -q 'mouse-click --xy 40,90' "$ide/clicks" && [ "$(lines_of "$ide/gates")" = 1 ] && [ -s "$ide/releases" ] \
+  && grep -q 'mouse-click --xy 40,90' "$ide/clicks" && [ "$(lines_of "$ide/gates")" = 1 ] && [ "$(head -3 "$ide/releases" | tr '\n' ' ')" = "1 2 3 " ] \
   && [ "$(shasum -a 256 "$rule")" = "$before" ]; then
   pass "dw code opens the file at the line, selects the lines key by key, reads them back, moves the keyboard out and prints their rectangle"
 else
