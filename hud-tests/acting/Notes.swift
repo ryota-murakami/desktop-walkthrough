@@ -256,6 +256,9 @@ extension ActingCheck {
             return template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
                 .replacingOccurrences(of: "<meta charset=\"utf-8\">", with: "<meta charset=\"utf-8\">\n<base href=\"../\">")
         }
+        // The owner's Mac is in Dark Mode: the first three captures are dark, the last one light
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        hud.notePopup.applyLook()
         let body = "`Rule::exists(...)` は、条件を満たすレコードがあれば **true** を返します。\n\n- `validate()` が結果を真偽値にします\n- 無ければ `false`\n\n```php\n$exists = Rule::exists('users', 'id');\n```"
         func shoot(_ name: String) {
             spin(0.8)
