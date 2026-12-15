@@ -381,6 +381,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// activating the scratch HUD, which would take the keyboard from the user's app. Read by
     /// {@link HUD.updateTypingFlag} and {@link HUD.toggleHidden}.
     lazy var mirrorIsKey: () -> Bool = { [unowned self] in self.mirror.isKeyWindow }
+    /// When the draft in the Mirror's input lost the keyboard, on {@link HUD.actingClock} (issue 77).
+    var draftClock = DraftClock()
+    /// What that draft does now: `typing`, the bar's line and the Mirror button's dot follow it. Set by
+    /// {@link HUD.updateTypingFlag}.
+    var draftHold: DraftHold = .none
     /// When the walkthrough was last seen acting, since the last wait or stop: the state holds for a
     /// moment after that, and other work after the hold is preparing (see {@link ActivityRule.step}).
     var lastPerformingAt: Date?
@@ -1076,7 +1081,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let status: (symbol: String?, tint: NSColor, text: String)
         switch m {
         case "stopped": status = ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
-        case "typing": status = ("keyboard", .labelColor, "入力中のため、エージェントの画面操作は待機しています")
+        case "typing": status = ("keyboard", .labelColor, typingStatusText())
         // An input on its way to the session is said first; the agent's next line takes over when it reacts.
         // At the first launch with layouts, the line says for a moment that Default Layout was applied
         default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)
@@ -1105,6 +1110,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
         explainButton.isActive = explainer.isInSight
         mirrorButton.isActive = settings.isOn("mirror.visible") && !mirror.isOnAnotherSpace
+        showDraftOnMirrorButton()
         updateAsk()
         settingsCard.follow()
         // A bar dragged, resized or moved by a layout: dw's file and the Layout row say where it is now. Not while

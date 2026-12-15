@@ -668,17 +668,26 @@ extension HUD {
         return true
     }
 
-    /// While the message box is being edited (focused, or holding a draft), keep the agent's GUI steps waiting.
+    /// Keep the agent's screen steps waiting (`typing`) while the shown input has the keyboard, and for 30 s after a
+    /// draft lost it; not while the Mirror is concealed or the HUD hidden ({@link MirrorFocusRule.draftHold}).
+    ///
+    /// Why it exists: the agent must not click or type while the user writes a Prompt, and a draft the user left must
+    /// not stop it for good: a box that held text once raised `typing` for as long as the text was there, focused or
+    /// not (issue 77). The bar's line and the Mirror button's dot read {@link HUD.draftHold}. Called every 0.2 s, when
+    /// the box's focus or draft changes, on submit and when the HUD hides.
     ///
     /// @param forceEditing - True when called straight from focus-gained callbacks (`MessageField.becomeFirstResponder`,
     ///   `mirrorPage.onFocus(true)`) before AppKit's key-window state finishes updating, closing the 0.2 s timer lag.
     func updateTypingFlag(forceEditing: Bool = false) {
-        let editing = mirrorIsKey() && mirror.firstResponder is NSTextView && (mirror.firstResponder as? NSTextView)?.delegate === input
-        // The page's Input box counts the same way: focused in the key Mirror, or holding a draft
-        // A draft in a Mirror that is not on screen is not being typed: it holds nothing back
-        let paging = mirror.isVisible && !mirrorPage.webView.isHidden && ((mirrorIsKey() && mirrorPage.isFocused) || mirrorPage.hasDraft)
-        // Not while the HUD is hidden: the user cannot see that a draft keeps the agent waiting
-        let typing = (forceEditing || editing || !input.stringValue.isEmpty || paging) && !hudHidden
+        // Only the input that is shown counts: the page's Input box, or the older message box while the page is not there
+        let paged = !mirrorPage.webView.isHidden
+        let fieldEditing = mirrorIsKey() && (mirror.firstResponder as? NSTextView)?.delegate === input
+        let hasKeyboard = forceEditing || (paged ? mirrorIsKey() && mirrorPage.isFocused : fieldEditing)
+        let hasDraft = paged ? mirrorPage.hasDraft : !input.stringValue.isEmpty
+        let unfocusedFor = draftClock.step(hasKeyboard: hasKeyboard, hasDraft: hasDraft, now: actingClock())
+        draftHold = MirrorFocusRule.draftHold(hasKeyboard: hasKeyboard, hasDraft: hasDraft, unfocusedFor: unfocusedFor,
+                                              concealed: isMirrorConcealed())
+        let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
         } else if !typing && exists(typingPath) {

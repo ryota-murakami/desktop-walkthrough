@@ -40,6 +40,7 @@ extension ActingCheck {
         let savedIsKey = hud.mirrorIsKey
         hud.mirrorIsKey = { window.isKey }
         defer {
+            settings.set("mirror.visible", 0)
             hud.mirrorIsKey = savedIsKey
             try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
             if hudHidden { hud.toggleHidden() }
@@ -54,7 +55,8 @@ extension ActingCheck {
             hud.reloadFeed(force: true)
             reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil }
         }
-        // The page is shown: a stub page that the check tells it is ready (as in phase J)
+        // The Mirror open with its page shown, as when a user writes: a stub page that the check tells it is ready (as in phase J)
+        settings.set("mirror.visible", 1)
         try? FileManager.default.createDirectory(atPath: mirrorPageDir, withIntermediateDirectories: true)
         try? "<!doctype html><html><body></body></html>\n".write(toFile: mirrorPagePath, atomically: true, encoding: .utf8)
         try? "issue-77-session\n".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)

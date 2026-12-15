@@ -231,7 +231,8 @@ extension ActingCheck {
         w66.equal(hud.stateBadge.isHidden, true, "badge hidden while typing during preparing")
         w66.equal(hud.borderTarget, 0, "border wanted while typing during preparing")
         w66.equal(bordersOnScreen, 0, "border windows on screen while typing during preparing")
-        w66.equal(saidWhenTyping, ["入力中のため、エージェントの画面操作は待機しています"], "lines spoken when typing began while preparing")
+        // A draft left in the box without its keyboard waits (issue 77): its line says so
+        w66.equal(saidWhenTyping, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）"], "lines spoken when a draft was left while preparing")
         // Act: clear the draft
         hud.input.stringValue = ""
         let typingCleared = reach { !exists(typingPath) && self.hud.lastMode == "running" }
