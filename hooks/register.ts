@@ -2,7 +2,15 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { maskSecrets } from './secrets'
-import { noteTimingPrompt, noteTimingTool, noteTimingTurnEnd, noteTimingTurnStart } from './timing'
+import {
+  armTimingReply,
+  disarmTimingReply,
+  dropTimingPrompt,
+  noteTimingTool,
+  noteTimingTurnEnd,
+  noteTimingTurnStart,
+  stageTimingPrompt,
+} from './timing'
 
 export { maskSecrets } from './secrets'
 
@@ -715,6 +723,8 @@ async function pollInbox($: EngineInterface) {
     let droppedCard = false
     let stopBoundary: StopBoundary = { controlSize: -1, stopSeq: S.stopSeq }
     try {
+      // For dw timing: the first text after a typed message reached the session is the first line of its answer
+      if (!isCard) armTimingReply()
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
         // Mid-turn: reaches the agent with its next request, like a message typed while it works
         const result = (await $.session.append({
@@ -736,6 +746,7 @@ async function pollInbox($: EngineInterface) {
         submittedViaPrompt = true
       }
     } catch (err: unknown) {
+      disarmTimingReply()
       // Do not touch retry/cursor state if ownership moved to a newer generation while delivery was pending
       if (S.inboxAnchoredKey !== ownerKey) return
       if (S.inboxFailedOffset === item.startOffset) {
@@ -930,7 +941,7 @@ export const register: Register = on => {
       S.runningTurn = undefined
       S.runningTools = []
       noteTurnComplete()
-      await noteTimingTurnEnd($)
+      noteTimingTurnEnd($)
       if (await isActive($)) {
         await syncToolRunning($, await paths($))
         await writeState($)
@@ -946,11 +957,12 @@ export const register: Register = on => {
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
     const boundary = ownedBefore ? await captureStopBoundary($, p.control) : undefined
-    const submittedAt = Date.now()
+    // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
+    // the turn can start before that call returns; a prompt that is refused starts none (timing.ts)
+    stageTimingPrompt(Date.now(), e.command)
     const result = await next(e)
     const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
-    // For dw timing: a prompt that was taken is the first line of the turn it starts (timing.ts)
-    if (!dropped) noteTimingPrompt(submittedAt, e.command)
+    if (dropped) dropTimingPrompt()
     if (!dropped && ownerKey !== undefined && boundary !== undefined && (await isStopOn($))) {
       await liftStopIfSuperseded($, p, boundary, ownerKey, false)
     }

@@ -20,6 +20,10 @@
 # state folder and a records folder of its own: run it in the Cua VM or in CI, never on the screen the user works
 # at. It refuses while a walkthrough's HUD runs.
 #
+# Nothing it starts can hold it up: each command and each look for the button has a time limit, the chained
+# command runs in a process group that is ended as one, and the bench's HUD is ended and seen gone before the
+# next run and before the scratch folder is removed.
+#
 # Usage: scripts/dw-bench [--runs N] [--out DIR] [--press click|file]
 #   --runs N     measured runs (default 10)
 #   --out DIR    where bench.tsv (every sample) and the runs' logs go (default: a folder under $TMPDIR, printed)
@@ -83,6 +87,35 @@ if [ "$press" = click ]; then
 fi
 now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 
+# The longest one command of a run may take: dw start of the warm-up run builds the HUD's program
+COMMAND_LIMIT_S=300
+# Run "$@" for at most LIMIT seconds: a command that hangs is ended by the alarm (status 142), so a run fails
+# with a line in its log and the bench goes on to its end
+bounded() {
+  local limit="$1"; shift
+  perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"
+}
+# The id of the bench's own HUD, when one runs and is the HUD's program; else nothing
+bench_hud() {
+  local id
+  id=$(cat "$DW_HOME/hud.pid" 2> /dev/null)
+  case "$id" in ''|*[!0-9]*) return 0 ;; esac
+  ps -p "$id" -o comm= 2> /dev/null | grep -q 'StatusHUD' && printf '%s' "$id"
+}
+# End the bench's HUD (dw end, then the process itself) and see it gone. HUD: the id it had before the end.
+# Status 1 when it still runs after 5 s
+end_hud() {
+  local hud="$1" waited=0
+  bounded 60 "$DW" end
+  [ -n "$hud" ] || return 0
+  while kill -0 "$hud" 2> /dev/null; do
+    [ "$waited" != 20 ] || kill "$hud" 2> /dev/null
+    [ "$waited" != 40 ] || kill -9 "$hud" 2> /dev/null
+    [ "$waited" -lt 50 ] || return 1
+    sleep 0.1; waited=$((waited + 1))
+  done
+}
+
 # The lines the Bridge would write for the run: the prompt that ran the command, and when each tool call began
 # and ended. Kept in a file of the bench's own until dw start has made the timing folder
 bridge_lines=""
@@ -91,21 +124,24 @@ bridge_mark() { printf '%s\t%s\t%s\n' "$(now_ms)" "$1" "${2:-}" >> "$bridge_line
 as_tool_call() {
   local status
   bridge_mark tool.start other
-  "$@"; status=$?
+  bounded "$COMMAND_LIMIT_S" "$@"; status=$?
   bridge_mark tool.end other
   return "$status"
 }
 
 # Press 次へ on the open reading card. click: a real click on the button, found through accessibility (the HUD
 # then writes the press with its own time); the card is drawn a moment after its file is there, so the button is
-# looked for up to 3 s. file: the answer as the HUD writes it, and the press's line written here
+# looked for until 4 s have passed, each look ended after 2 s at most. file: the answer as the HUD writes it, and
+# the press's line written here
 press_next() {
-  local id tries=0
+  local id hud until_ms
   id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2> /dev/null)
   [ -n "$id" ] || return 1
   if [ "$press" = click ]; then
-    until "$scratch/press" "$(cat "$DW_HOME/hud.pid")" "次へ"; do
-      tries=$((tries + 1)); [ "$tries" -lt 15 ] || return 1
+    hud=$(bench_hud); [ -n "$hud" ] || return 1
+    until_ms=$(($(now_ms) + 4000))
+    until bounded 2 "$scratch/press" "$hud" "次へ"; do
+      [ "$(now_ms)" -lt "$until_ms" ] || return 1
       sleep 0.2
     done
   else
@@ -125,26 +161,34 @@ one_run() {
     as_tool_call "$DW" step "bench" || return 1
     as_tool_call "$DW" explain "$repo/fixtures/bench/page.md" --title "bench" || return 1
     as_tool_call "$DW" note "$repo/fixtures/bench/step-1.md" --step "first" --planned "$repo/fixtures/bench/planned.txt" || return 1
-    # The prepared step: one tool call that waits for the press and shows the next Note behind it
+    # The prepared step: one tool call that waits for the press and shows the next Note behind it. In a process
+    # group of its own with a limit of 90 s, so that a failed press, or a command of it that hangs, ends all of it
     bridge_mark tool.start waiting
-    ( DW_ASK_WAIT=30 "$DW" wait-user --read --step && "$DW" note "$repo/fixtures/bench/step-2.md" --step "second" ) &
+    perl -e 'setpgrp(0, 0); alarm 90; exec @ARGV or exit 127' /bin/bash -c \
+      'DW_ASK_WAIT=30 "$1" wait-user --read --step && "$1" note "$2" --step "second"' chain "$DW" "$repo/fixtures/bench/step-2.md" &
     chain=$!
     while [ ! -f "$DW_HOME/ask.json" ] && [ "$waited" -lt 100 ]; do sleep 0.05; waited=$((waited + 1)); done
-    press_next || { kill "$chain" 2> /dev/null; return 1; }
-    wait "$chain" || return 1
+    press_next || { kill -TERM -- "-$chain" 2> /dev/null; wait "$chain" 2> /dev/null; return 1; }
+    wait "$chain" || { kill -TERM -- "-$chain" 2> /dev/null; return 1; }
     bridge_mark tool.end waiting
     bridge_mark turn.end
   } > "$log" 2>&1
-  cp "$bridge_lines" "$DW_HOME/timing/turn-bench.tsv" || return 1
-  measured=$("$DW" timing --tsv 2>> "$log") || return 1
+  # Into the log as the file of the walkthrough's owner: dw timing reads the files that carry the owner's tag
+  cp "$bridge_lines" "$DW_HOME/timing/turn-$(cat "$DW_HOME/timing/session")-bench.tsv" || return 1
+  measured=$(bounded 60 "$DW" timing --tsv 2>> "$log") || return 1
   cp -R "$DW_HOME/timing" "$out/$name-timing" 2> /dev/null
-  "$DW" end >> "$log" 2>&1
+  # The next run starts a HUD of its own: this one is ended and seen gone first
+  end_hud "$(bench_hud)" >> "$log" 2>&1 || { echo "the HUD of $name did not end" >> "$log"; return 1; }
   printf '%s\n' "$measured"
 }
 
+# At the end, however the bench ends: its HUD is ended and seen gone, and only then is the scratch folder removed
+# (a HUD that still runs keeps its state folder, and the bench says where it is)
 cleanup() {
-  "$DW" end > /dev/null 2>&1
-  [ ! -f "$DW_HOME/hud.pid" ] || kill "$(cat "$DW_HOME/hud.pid" 2> /dev/null)" 2> /dev/null
+  if ! end_hud "$(bench_hud)" > /dev/null 2>&1; then
+    echo "dw-bench: the bench's HUD (pid $(bench_hud)) still runs; its state stays in $scratch" >&2
+    return
+  fi
   case "$out" in "$scratch"/*) ;; *) rm -rf "$scratch" ;; esac
 }
 trap cleanup EXIT

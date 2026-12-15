@@ -12,12 +12,19 @@ import type { EngineInterface } from 'claude-code'
  * arguments, a path, a tool's name as the model gave it, or what a tool printed: the log goes into
  * the Walkthrough Record.
  *
- * Files: `<state>/timing/turn-<ms>.tsv`, one a turn, written whole at each event of that turn (the
- * engine's `$.fs.write` writes a whole file; one file a turn keeps it small). `dw start` makes the
- * folder and `dw end` moves it into the record: the Bridge never makes it, so a line that comes
- * after `dw end` is not written. A turn's events are kept in memory from its prompt on, and reach
- * the file once this session owns the walkthrough: the turn that runs `dw start` is written from
- * its prompt, not from the moment `dw start` named the owner.
+ * Files: `<state>/timing/turn-<tag>-<ms>[-<k>].tsv`, one a turn (a long turn goes on in further files,
+ * so that none grows without end and no line is ever dropped). `<tag>` is this session's
+ * ({@link timingTag}): `dw timing` reads the files of the walkthrough's owner alone, so a session that
+ * owned the walkthrough before cannot get into the log of the next one, however late it writes. A file
+ * is written whole at each event, and only while this session owns a walkthrough whose folder is there:
+ * `dw start` makes the folder and `dw end` moves it into the record. The engine's write makes missing
+ * folders, so a write that runs in the instant after `dw end` looked can leave a folder with that one
+ * file behind: the next `dw start` removes what it finds before it begins its own log. A turn's events
+ * are kept in memory from its prompt on, and reach the file once this session owns the walkthrough: the
+ * turn that runs `dw start` is written from its prompt, not from the moment `dw start` named the owner.
+ *
+ * The functions here are called from the hooks of register.ts and mirror.ts: a plugin has one hook an
+ * event, so timing has none of its own.
  */
 
 /** What the Bridge writes into the timing log. */
@@ -25,26 +32,32 @@ type TimingEvent = 'prompt' | 'turn.start' | 'turn.end' | 'tool.start' | 'tool.e
 
 /**
  * The detail of an event: `skill` on the prompt that ran `/desktop-walkthrough`; for a tool call
- * what kind it is (`classifyTool` in register.ts: the walkthrough's own `dw`, a wait, anything else).
+ * what kind it is (`classifyTool` in register.ts: work on the skill itself, a wait, anything else).
  */
 type TimingDetail = '' | 'skill' | 'waiting' | 'other'
 
 /** The slash command that starts or resumes a walkthrough, as `prompt.submit` names it. */
 const SKILL_COMMAND = 'desktop-walkthrough'
 
-/** A turn holds at most this many lines; the first ones (its prompt, its start) always stay. */
-const TURN_MAX_LINES = 2000
+/** A file of a turn holds this many lines; the turn then goes on in the next file. */
+const FILE_MAX_LINES = 1000
+
+/**
+ * One file of a turn: the time of the turn's first line, the end of the file's name (`<ms>.tsv`, then
+ * `<ms>-1.tsv`…) and its lines, oldest first. Never shared with another turn.
+ */
+type TurnFile = { turn: string; name: string; lines: string[] }
 
 /** The running turn's lines, and what is needed to write them; starts over on every reload. */
 const T = {
-  /** The prompt that will start the next turn of the main loop. */
-  pendingPrompt: undefined as string | undefined,
-  /** The lines of the turn that runs, oldest first; empty between turns. */
-  lines: [] as string[],
-  /** The file of the turn that runs: named after the time of its first line. */
-  file: undefined as string | undefined,
-  /** Whether the running turn's reply has shown its first text. */
-  hasReplied: false,
+  /** The line of a prompt that was submitted and has started no turn yet. */
+  stagedPrompt: undefined as string | undefined,
+  /** The file the running turn writes now; `undefined` between turns. */
+  file: undefined as TurnFile | undefined,
+  /** How many files the running turn has filled before this one. */
+  filled: 0,
+  /** True from the delivery of a message sent from the HUD until the first text of the reply to it. */
+  awaitsReply: false,
   /** Writes go one after the other, so a slow one never lands over a newer one. */
   writing: Promise.resolve() as Promise<void>,
 }
@@ -91,60 +104,99 @@ export function isSkillCommand(command: { name: string } | undefined): boolean {
   return command.name === SKILL_COMMAND || command.name.endsWith(`:${SKILL_COMMAND}`)
 }
 
+/**
+ * The tag of a session in the names of its timing files: FNV-1a (32 bits) of the id, as eight hex digits.
+ *
+ * `timing_tag` in scripts/dw computes the same for the owner, and `dw timing` reads the files that carry
+ * it. The id itself is not written: the log holds times and words of closed lists only. An id is ASCII
+ * (a UUID); a character beyond it would give a tag dw does not compute, and the file would not be read.
+ *
+ * @param sessionId - The session's id.
+ * @returns Eight lower-case hex digits.
+ * @example
+ * timingTag('sess-15') // => '74b4e85c'
+ */
+export function timingTag(sessionId: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < sessionId.length; index++) {
+    hash ^= sessionId.charCodeAt(index) & 0xff
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
 /** The state folder, as `dw` and register.ts find it. */
 async function stateHome($: EngineInterface): Promise<string> {
   return (await $.env.get('DW_HOME')) ?? `${(await $.env.get('HOME')) ?? ''}/.local/state/desktop-walkthrough`
 }
 
-/** Whether this session owns the walkthrough and the walkthrough keeps a timing log. */
-async function writesTiming($: EngineInterface, home: string): Promise<boolean> {
+/** This session's id when it owns the walkthrough and the walkthrough keeps a timing log; else `undefined`. */
+async function owningSession($: EngineInterface, home: string): Promise<string | undefined> {
   try {
     const owner = `${home}/bridge/owner`
-    if (!(await $.fs.exists(`${home}/timing`)) || !(await $.fs.exists(owner))) return false
+    if (!(await $.fs.exists(`${home}/timing`)) || !(await $.fs.exists(owner))) return undefined
     const id = String(await $.fs.read(owner)).trim()
-    return id !== '' && id === (await $.session.id())
+    return id !== '' && id === (await $.session.id()) ? id : undefined
   } catch {
-    return false
+    return undefined
   }
 }
 
-/** Add a line to the running turn; past the limit the newest lines replace the ones after the turn's first two. */
-function keep(line: string) {
-  T.lines.push(line)
-  if (T.lines.length > TURN_MAX_LINES) T.lines.splice(2, T.lines.length - TURN_MAX_LINES)
-}
-
 /**
- * Write the running turn's lines to its file, when this session owns a walkthrough that keeps a log.
+ * Write a file of a turn as it is now, when this session owns a walkthrough that keeps a log.
  *
- * Called after each event of a turn. The lines are taken when the write starts, and writes run one
- * after the other, so the file always holds a whole, newest state. Never throws: timing must not
- * cost a tool call.
+ * Called after each event of a turn. The name and the text are taken here, at once: a write that
+ * runs later (they run one after the other) still writes this turn's lines under this turn's name,
+ * whatever the next turn has begun meanwhile. Never throws, and nobody waits for it: timing must not
+ * cost a tool call or hold up the end of a turn.
  */
-function flush($: EngineInterface) {
-  const file = T.file
-  if (file === undefined || T.lines.length === 0) return
+function flush($: EngineInterface, file: TurnFile | undefined = T.file) {
+  if (file === undefined || file.lines.length === 0) return
+  const name = file.name
+  const text = `${file.lines.join('\n')}\n`
   T.writing = T.writing
     .then(async () => {
       const home = await stateHome($)
-      if (!(await writesTiming($, home))) return
-      // The lines as they are now: a later event's write follows this one
-      await $.fs.write(`${home}/timing/${file}`, `${T.lines.join('\n')}\n`)
+      const sessionId = await owningSession($, home)
+      if (sessionId === undefined) return
+      await $.fs.write(`${home}/timing/turn-${timingTag(sessionId)}-${name}`, text)
     })
     .catch(() => undefined)
 }
 
+/** Add a line to the running turn; a file that is full is written and the turn goes on in the next one. */
+function keep($: EngineInterface, line: string) {
+  if (T.file === undefined) return
+  T.file.lines.push(line)
+  flush($)
+  if (T.file.lines.length >= FILE_MAX_LINES) {
+    T.filled += 1
+    // The turn's first file ends in <ms>.tsv; the further ones add their number: <ms>-1.tsv
+    T.file = { turn: T.file.turn, name: `${T.file.turn}-${T.filled}.tsv`, lines: [] }
+  }
+}
+
 /**
- * A prompt was taken: it is the first line of the turn it starts.
+ * A prompt is being submitted: its line is kept for the turn it starts.
  *
- * Called by register.ts's `prompt.submit` hook (a plugin has one hook an event, so timing has none of
- * its own).
+ * Called by register.ts's `prompt.submit` hook before it hands the prompt on, because the turn can
+ * start before that call returns: the turn then finds its prompt here.
  *
- * @param at - When the prompt was submitted (taken before the engine handled it).
+ * @param at - When the prompt was submitted.
  * @param command - `e.command` of `prompt.submit`.
  */
-export function noteTimingPrompt(at: number, command: { name: string } | undefined) {
-  T.pendingPrompt = timingLine(at, 'prompt', isSkillCommand(command) ? 'skill' : '')
+export function stageTimingPrompt(at: number, command: { name: string } | undefined) {
+  T.stagedPrompt = timingLine(at, 'prompt', isSkillCommand(command) ? 'skill' : '')
+}
+
+/**
+ * The prompt that was staged started no turn (it was dropped): its line goes.
+ *
+ * Called by register.ts's `prompt.submit` hook once the prompt was refused. A prompt whose turn has
+ * started already was taken by that turn, and nothing is left to drop.
+ */
+export function dropTimingPrompt() {
+  T.stagedPrompt = undefined
 }
 
 /**
@@ -155,25 +207,29 @@ export function noteTimingPrompt(at: number, command: { name: string } | undefin
  */
 export function noteTimingTurnStart($: EngineInterface) {
   const at = Date.now()
-  T.lines = []
-  T.hasReplied = false
   // Named after the prompt's time, or the turn's own start: one file a turn, no two alike in a session
-  const first = T.pendingPrompt ?? timingLine(at, 'turn.start')
-  T.file = `turn-${first.slice(0, first.indexOf('\t'))}.tsv`
-  if (T.pendingPrompt !== undefined) keep(T.pendingPrompt)
-  T.pendingPrompt = undefined
-  keep(timingLine(at, 'turn.start'))
-  flush($)
+  const first = T.stagedPrompt ?? timingLine(at, 'turn.start')
+  const turn = first.slice(0, first.indexOf('\t'))
+  T.file = { turn, name: `${turn}.tsv`, lines: [] }
+  T.filled = 0
+  if (T.stagedPrompt !== undefined) keep($, T.stagedPrompt)
+  T.stagedPrompt = undefined
+  keep($, timingLine(at, 'turn.start'))
 }
 
-/** The turn of the main loop ended. Called by register.ts's `turn.complete` hook; resolves once its file is written. */
-export async function noteTimingTurnEnd($: EngineInterface) {
+/**
+ * The turn of the main loop ended. Called by register.ts's `turn.complete` hook.
+ *
+ * The turn's file is handed to the write queue as it is and let go at once: the next turn starts with
+ * a file of its own, and the end of the turn does not wait for a write.
+ */
+export function noteTimingTurnEnd($: EngineInterface) {
+  // A message whose turn ended without text got no first line: the next turn's text is not its answer
+  T.awaitsReply = false
   if (T.file === undefined) return
-  keep(timingLine(Date.now(), 'turn.end'))
-  flush($)
-  await T.writing
-  T.lines = []
+  keep($, timingLine(Date.now(), 'turn.end'))
   T.file = undefined
+  T.filled = 0
 }
 
 /**
@@ -185,22 +241,52 @@ export async function noteTimingTurnEnd($: EngineInterface) {
  * @param toolClass - register.ts's class of the call (`classifyTool`).
  */
 export function noteTimingTool($: EngineInterface, event: 'tool.start' | 'tool.end', toolClass: string | undefined) {
-  if (T.file === undefined) return
-  keep(timingLine(Date.now(), event, timingToolDetail(toolClass)))
-  flush($)
+  keep($, timingLine(Date.now(), event, timingToolDetail(toolClass)))
 }
 
 /**
- * The reply of the running turn showed text: what "a Mirror question → the first line of the answer" is
- * measured to. Only the first text of a turn counts.
+ * A message the user sent from the HUD reached the session: the reply to it is what comes next.
+ *
+ * Called by register.ts right before a typed message from the inbox is handed to the session
+ * (appended to the running turn, or submitted as a prompt: the turn it starts can write text before
+ * that call returns). Text the model was writing before it came is not its answer; only text after
+ * this counts ({@link noteTimingReplyText}).
+ */
+export function armTimingReply() {
+  T.awaitsReply = true
+}
+
+/** The message could not be handed to the session: no reply is waited for. Called by register.ts when the delivery failed. */
+export function disarmTimingReply() {
+  T.awaitsReply = false
+}
+
+/**
+ * The reply showed text: when a message from the HUD waits for its answer, this is the first line of
+ * it ("a Mirror question → the first line of the answer" is measured to here).
  *
  * Called by mirror.ts's `turn.step` hook for each piece of text of the main loop's reply.
  *
  * @param text - The piece of text (only looked at for being more than white space; never kept).
  */
 export function noteTimingReplyText($: EngineInterface, text: string) {
-  if (T.file === undefined || T.hasReplied || text.trim() === '') return
-  T.hasReplied = true
-  keep(timingLine(Date.now(), 'reply.first'))
-  flush($)
+  if (T.file === undefined || !isFirstLineOfAnswer(T.awaitsReply, text)) return
+  T.awaitsReply = false
+  keep($, timingLine(Date.now(), 'reply.first'))
+}
+
+/**
+ * Whether a piece of the reply's text is the first line of the answer to a message from the HUD.
+ *
+ * @param awaitsReply - True from the delivery of such a message until its answer began.
+ * @param text - The piece of text.
+ * @returns True for the first text that is more than white space after a delivery; false for text
+ *   the model wrote with no message waiting (before the question came, or after its answer began).
+ * @example
+ * isFirstLineOfAnswer(false, 'Reading the file.') // => false: nobody asked yet
+ * isFirstLineOfAnswer(true, '  \n')               // => false: nothing to read
+ * isFirstLineOfAnswer(true, 'The answer is…')     // => true
+ */
+export function isFirstLineOfAnswer(awaitsReply: boolean, text: string): boolean {
+  return awaitsReply && text.trim() !== ''
 }

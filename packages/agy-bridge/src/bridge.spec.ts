@@ -21,6 +21,7 @@ import {
   readJson,
   readTrimmed,
   resolvePaths,
+  timingTag,
   writeAllSync,
   writeBridgeState,
 } from './fs'
@@ -75,8 +76,11 @@ afterEach(() => {
 })
 
 describe("the walkthrough's timing log (issue 80)", () => {
+  /** The owner's timing file: its name carries the tag of the conversation `conv-owner`, never the id. */
+  const ownerFile = (home: string) => path.join(home, 'timing', 'turn-0df7b861-agy.tsv')
+
   it('writes when a tool call of the owner began and ended, and nothing of the call itself', () => {
-    // Value: protects=dw timing can split a stretch of an Antigravity walkthrough into the time a tool call ran and the rest: the owner's PreToolUse and PostToolUse leave "tool.start" and "tool.end" with their times, and no name, argument or token of the call reaches the log (it goes into the Walkthrough Record); fails_when=a line is missing, or the command line of the call is written; no_claim=the prompt's time (Antigravity gives the bridge no event for it: dw timing starts those rows at dw start), and how dw timing reads the file
+    // Value: protects=dw timing can split a stretch of an Antigravity walkthrough into the time a tool call ran and the rest: the owner's PreToolUse and PostToolUse leave "tool.start" and "tool.end" with their times in the file that carries the owner's tag, and no name, argument or token of the call; fails_when=a line is missing, the file is named so that dw timing does not read it, or the command's text or its token is written; no_claim=how dw timing reads the lines (scripts/dw-check)
     // Arrange: the owner's walkthrough keeps a timing log (dw start made the folder); the value is put together here
     const now = 1_700_000_000_000
     const { home, paths } = makeTempHome()
@@ -104,13 +108,15 @@ describe("the walkthrough's timing log (issue 80)", () => {
     )
 
     // Assert
-    const written = fs.readFileSync(path.join(home, 'timing', 'agy.tsv'), 'utf8')
-    expect(written).toBe('1700000000000\ttool.start\tother\n1700000002500\ttool.end\tother\n')
-    expect(fs.statSync(path.join(home, 'timing', 'agy.tsv')).mode & 0o777).toBe(0o600)
+    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual(['turn-0df7b861-agy.tsv'])
+    expect(fs.readFileSync(ownerFile(home), 'utf8')).toBe(
+      '1700000000000\ttool.start\tother\n1700000002500\ttool.end\tother\n',
+    )
+    expect(fs.statSync(ownerFile(home)).mode & 0o777).toBe(0o600)
   })
 
   it('writes nothing without the timing folder, nor for a session that does not own the walkthrough', () => {
-    // Value: protects=the log is the walkthrough's: with no folder (no walkthrough keeps a log, or dw end moved it into the record) the bridge makes none, and another conversation's tool calls stay out of the owner's log; fails_when=a line written after dw end makes the folder again, or a session beside the walkthrough adds its calls; no_claim=dw making and moving the folder (scripts/dw-check)
+    // Value: protects=the log is the walkthrough's: with no folder (no walkthrough keeps a log, or dw end moved it into the record) the bridge makes none, and another conversation's tool calls stay out of the owner's log; fails_when=a line written after dw end makes the folder again, or a conversation beside the walkthrough adds its calls; no_claim=dw making and moving the folder (scripts/dw-check)
     // Arrange
     const now = 1_700_000_000_000
     const { home, paths } = makeTempHome()
@@ -136,6 +142,48 @@ describe("the walkthrough's timing log (issue 80)", () => {
     // Assert
     expect(madeFolder).toBe(false)
     expect(fs.readdirSync(path.join(home, 'timing'))).toEqual([])
+  })
+
+  it('counts a tool call only while it runs: not one that is stopped, and no end without its start', () => {
+    // Value: protects=the time dw timing counts as commands is time a command ran: a call the HUD's Stop denied writes no start, and a PostToolUse whose call the bridge never let run (the call that started the walkthrough, before it had an owner) writes no end; fails_when=a denied call opens a stretch of commands that nothing closes (everything after it counted as commands), or an end without a start closes another call's stretch early; no_claim=the wait while the user types (the same branch: the start is written after the commit under bridge.lock)
+    // Arrange: the owner's walkthrough keeps a log; the user has pressed Stop
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    const denied = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+    const neverBegun = { id: 'call-0', name: 'run_command', args: { CommandLine: 'dw start --name x' } }
+    fs.writeFileSync(paths.stop, 'on')
+
+    // Act: a call under Stop; then the end of a call that never began for the bridge
+    const response = handleHookEvent(
+      'PreToolUse',
+      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall: denied },
+      paths,
+      { now: () => now },
+    )
+    handleHookEvent(
+      'PostToolUse',
+      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall: neverBegun },
+      paths,
+      { now: () => now + 900 },
+    )
+
+    // Assert
+    expect(JSON.stringify(response.stdout)).toContain('"decision":"deny"')
+    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual([])
+  })
+
+  it('names a conversation by the tag dw computes for the owner', () => {
+    // Value: protects=the bridge's timing file carries the tag timing_tag in scripts/dw computes (FNV-1a, 32 bits, eight hex digits), so dw timing reads the owner's file; fails_when=the two differ for one id: dw timing would read no tool call of an Antigravity walkthrough; no_claim=dw's own value for these ids (scripts/dw-check holds the same four)
+    // Arrange
+    const ids = ['', 'a', 'sess-15', '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d']
+
+    // Act
+    const tags = ids.map((id) => timingTag(id))
+
+    // Assert
+    expect(tags).toEqual(['811c9dc5', 'e40c292c', '74b4e85c', '3327d2dd'])
   })
 })
 

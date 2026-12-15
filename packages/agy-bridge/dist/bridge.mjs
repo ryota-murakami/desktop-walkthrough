@@ -392,14 +392,20 @@ function writeBridgeState(p, state) {
 * Remove one finished tool call from `bridge/tool-running` (deleting the file once none remain).
 *
 * Called under `bridge.lock` by `PostToolUse`.
+*
+* @returns
+* - `true` when a running call was removed: the call that ended was one `PreToolUse` had let run
+* - `false` when none matched (a call that was denied, or one the bridge never saw begin)
+* @example
+* finishRunningTool(paths, 'call-1') // => true, and `bridge/tool-running` no longer lists call-1
 */
 function finishRunningTool(p, toolCallId) {
 	const existing = readJson(p.toolRunning);
-	if (!existing) return;
+	if (!existing) return false;
 	const calls = Array.isArray(existing.calls) ? [...existing.calls] : [];
 	if (calls.length === 0) {
 		clearToolRunning(p);
-		return;
+		return false;
 	}
 	let idx = -1;
 	if (toolCallId && toolCallId !== "") {
@@ -413,13 +419,13 @@ function finishRunningTool(p, toolCallId) {
 				break;
 			}
 		}
-		if (idx < 0) return;
+		if (idx < 0) return false;
 	} else idx = calls.length - 1;
 	calls.splice(idx, 1);
 	const latest = calls[calls.length - 1];
 	if (!latest) {
 		clearToolRunning(p);
-		return;
+		return true;
 	}
 	atomicWrite(p.toolRunning, JSON.stringify({
 		count: calls.length,
@@ -427,6 +433,7 @@ function finishRunningTool(p, toolCallId) {
 		startedAt: latest.startedAt,
 		calls
 	}));
+	return true;
 }
 /** Remove `bridge/tool-running` if present (called on turn end, stop, or session start). */
 function clearToolRunning(p) {
@@ -447,7 +454,28 @@ function writeAck(p, kind, offset, now = Date.now()) {
 	atomicWrite(p.ack, JSON.stringify(payload));
 }
 /**
-* Appends one line to the walkthrough's timing log: `<state>/timing/agy.tsv`, `<ms>\t<event>\t<detail>`.
+* The tag of a session in the names of its timing files: FNV-1a (32 bits) of the id, as eight hex digits.
+*
+* `timing_tag` in scripts/dw computes the same for the walkthrough's owner, and `dw timing` reads the
+* files that carry it: a conversation that owned the walkthrough before cannot get into the log of the
+* next one. The id itself is not written. Called by {@link appendTiming}.
+*
+* @param sessionId - The conversation's id (ASCII).
+* @returns Eight lower-case hex digits.
+* @example
+* timingTag('conv-owner') // => '0df7b861'
+*/
+function timingTag(sessionId) {
+	let hash = 2166136261;
+	for (const byte of Buffer.from(sessionId, "utf8")) {
+		hash ^= byte;
+		hash = Math.imul(hash, 16777619) >>> 0;
+	}
+	return hash.toString(16).padStart(8, "0");
+}
+/**
+* Appends one line to the walkthrough's timing log: `<state>/timing/turn-<tag>-agy.tsv`,
+* `<ms>\t<event>\t<detail>`.
 *
 * Why it exists: `dw timing` splits a stretch of a walkthrough into the time a tool call ran and the
 * rest, and only the bridge sees when a tool call began and ended. Called by `handleHookEvent` for
@@ -456,17 +484,18 @@ function writeAck(p, kind, offset, now = Date.now()) {
 * bridge never makes it. A tool's name, its arguments and its output are never written.
 *
 * @param p - The bridge's paths.
+* @param sessionId - The conversation that writes: its tag names the file.
 * @param event - What happened.
 * @param at - When, in milliseconds since 1970.
 * @example
-* appendTiming(paths, 'tool.start', Date.now())
+* appendTiming(paths, 'conv-owner', 'tool.start', Date.now())
 */
-function appendTiming(p, event, at) {
+function appendTiming(p, sessionId, event, at) {
 	const folder = path.join(p.home, "timing");
 	try {
 		if (!fs.statSync(folder).isDirectory()) return;
 		const detail = event === "tool.start" || event === "tool.end" ? "other" : "";
-		fs.appendFileSync(path.join(folder, "agy.tsv"), `${Math.round(at)}\t${event}\t${detail}\n`, { mode: 384 });
+		fs.appendFileSync(path.join(folder, `turn-${timingTag(sessionId)}-agy.tsv`), `${Math.round(at)}\t${event}\t${detail}\n`, { mode: 384 });
 	} catch {}
 }
 /** Append one session-load line to `bridge/mod.log` (keeping the newest 50 lines). */
@@ -2202,7 +2231,6 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const sid = conversationId;
 	const hudUp = isHudAlive(p, now());
 	if (event === "PreToolUse") {
-		appendTiming(p, "tool.start", now());
 		const initialGen = readTrimmed(p.watchGen);
 		const started = now();
 		const remainingLockTimeoutSec = () => {
@@ -2284,6 +2312,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			const statusText = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask)) ? maskSecrets(describeAntigravityTool(toolName, args)) : void 0;
 			const checkTyping = isGui && now() - started < TYPING_WAIT_LIMIT_MS;
 			let commitOutcome = "committed";
+			let isCounted = false;
 			try {
 				commitOutcome = commitHud(p, {
 					expectedOwner: sid,
@@ -2298,6 +2327,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 					...statusText === void 0 ? {} : { statusText },
 					checkAskAbsent: true
 				});
+				isCounted = commitOutcome === "committed";
 			} catch (err) {
 				logBridgeError(p, "PreToolUse commitHud", err);
 			}
@@ -2323,6 +2353,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				sleepMs(TYPING_POLL_MS);
 				continue;
 			}
+			if (isCounted) appendTiming(p, sid, "tool.start", now());
 			break;
 		}
 		return {
@@ -2331,9 +2362,8 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		};
 	}
 	if (event === "PostToolUse") {
-		appendTiming(p, "tool.end", now());
 		try {
-			finishRunningTool(p, payload.toolCall?.id);
+			if (finishRunningTool(p, payload.toolCall?.id)) appendTiming(p, sid, "tool.end", now());
 		} catch (err) {
 			logBridgeError(p, "PostToolUse finishRunningTool", err);
 		}
@@ -2344,8 +2374,8 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		};
 	}
 	if (event === "PreInvocation") {
-		appendTiming(p, "turn.end", now());
-		appendTiming(p, "turn.start", now());
+		appendTiming(p, sid, "turn.end", now());
+		appendTiming(p, sid, "turn.start", now());
 		clearToolRunning(p);
 		const existing = readBridgeState(p);
 		const prevSeq = existing?.sessionId === sid ? existing.syncSeq : void 0;

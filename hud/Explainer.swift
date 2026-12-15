@@ -554,6 +554,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
     ]
     private var pages: [ExplainPage] = []
+    /// The builds whose first render went into the timing log ({@link TimingRule.isFirstRender}).
+    private var timedBuilds: Set<String> = []
     /// Number of the page on screen (0 = none).
     private(set) var shown = 0
     /// `current` of the last index read: a change means `dw explain` added a page.
@@ -1038,8 +1040,11 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// selected (the panel never becomes key, so Command-C reaches the page through {@link PageSelection}).
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
-        // Before the switch, whose "rendered" case the explain protocol's check holds to its model as it is
-        if type == "rendered" { timingMark(.pageRendered) }
+        // Before the switch, whose "rendered" case the explain protocol's check holds to its model as it is. Once a
+        // build: a page the reader turns back to reports again, and is no page that arrived
+        if type == "rendered", TimingRule.isFirstRender(of: body["buildId"] as? String, seen: &timedBuilds) {
+            timingMark(.pageRendered)
+        }
         switch type {
         case "rendered":
             if let data = sanitizeRenderedReport(body) {

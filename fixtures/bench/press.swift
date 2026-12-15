@@ -53,6 +53,8 @@ guard arguments.count == 3, let pid = pid_t(arguments[1]) else {
     exit(2)
 }
 let app = AXUIElementCreateApplication(pid)
+// An app that does not answer ends a look after a second, not at the system's own limit (six seconds a call)
+AXUIElementSetMessagingTimeout(app, 1.0)
 // A panel is among the app's children even when it is not among its windows
 let roots = ((attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []) + ((attribute(app, kAXChildrenAttribute) as? [AXUIElement]) ?? [])
 guard let found = roots.lazy.compactMap({ button(under: $0, labelled: arguments[2]) }).first, let rect = frame(of: found), rect.width > 1 else {

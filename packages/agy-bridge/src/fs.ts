@@ -452,14 +452,20 @@ interface RunningToolDoc {
  * Remove one finished tool call from `bridge/tool-running` (deleting the file once none remain).
  *
  * Called under `bridge.lock` by `PostToolUse`.
+ *
+ * @returns
+ * - `true` when a running call was removed: the call that ended was one `PreToolUse` had let run
+ * - `false` when none matched (a call that was denied, or one the bridge never saw begin)
+ * @example
+ * finishRunningTool(paths, 'call-1') // => true, and `bridge/tool-running` no longer lists call-1
  */
-export function finishRunningTool(p: BridgePaths, toolCallId?: string): void {
+export function finishRunningTool(p: BridgePaths, toolCallId?: string): boolean {
   const existing = readJson<RunningToolDoc>(p.toolRunning)
-  if (!existing) return
+  if (!existing) return false
   const calls = Array.isArray(existing.calls) ? [...existing.calls] : []
   if (calls.length === 0) {
     clearToolRunning(p)
-    return
+    return false
   }
   let idx = -1
   if (toolCallId && toolCallId !== '') {
@@ -478,7 +484,7 @@ export function finishRunningTool(p: BridgePaths, toolCallId?: string): void {
         }
       }
     }
-    if (idx < 0) return
+    if (idx < 0) return false
   } else {
     idx = calls.length - 1
   }
@@ -486,12 +492,13 @@ export function finishRunningTool(p: BridgePaths, toolCallId?: string): void {
   const latest = calls[calls.length - 1]
   if (!latest) {
     clearToolRunning(p)
-    return
+    return true
   }
   atomicWrite(
     p.toolRunning,
     JSON.stringify({ count: calls.length, class: latest.class, startedAt: latest.startedAt, calls }),
   )
+  return true
 }
 
 /** Remove `bridge/tool-running` if present (called on turn end, stop, or session start). */
@@ -513,7 +520,29 @@ export function writeAck(p: BridgePaths, kind: 'inbox' | 'control', offset?: num
 export type TimingEvent = 'turn.start' | 'turn.end' | 'tool.start' | 'tool.end'
 
 /**
- * Appends one line to the walkthrough's timing log: `<state>/timing/agy.tsv`, `<ms>\t<event>\t<detail>`.
+ * The tag of a session in the names of its timing files: FNV-1a (32 bits) of the id, as eight hex digits.
+ *
+ * `timing_tag` in scripts/dw computes the same for the walkthrough's owner, and `dw timing` reads the
+ * files that carry it: a conversation that owned the walkthrough before cannot get into the log of the
+ * next one. The id itself is not written. Called by {@link appendTiming}.
+ *
+ * @param sessionId - The conversation's id (ASCII).
+ * @returns Eight lower-case hex digits.
+ * @example
+ * timingTag('conv-owner') // => '0df7b861'
+ */
+export function timingTag(sessionId: string): string {
+  let hash = 0x811c9dc5
+  for (const byte of Buffer.from(sessionId, 'utf8')) {
+    hash ^= byte
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+/**
+ * Appends one line to the walkthrough's timing log: `<state>/timing/turn-<tag>-agy.tsv`,
+ * `<ms>\t<event>\t<detail>`.
  *
  * Why it exists: `dw timing` splits a stretch of a walkthrough into the time a tool call ran and the
  * rest, and only the bridge sees when a tool call began and ended. Called by `handleHookEvent` for
@@ -522,20 +551,23 @@ export type TimingEvent = 'turn.start' | 'turn.end' | 'tool.start' | 'tool.end'
  * bridge never makes it. A tool's name, its arguments and its output are never written.
  *
  * @param p - The bridge's paths.
+ * @param sessionId - The conversation that writes: its tag names the file.
  * @param event - What happened.
  * @param at - When, in milliseconds since 1970.
  * @example
- * appendTiming(paths, 'tool.start', Date.now())
+ * appendTiming(paths, 'conv-owner', 'tool.start', Date.now())
  */
-export function appendTiming(p: BridgePaths, event: TimingEvent, at: number): void {
+export function appendTiming(p: BridgePaths, sessionId: string, event: TimingEvent, at: number): void {
   const folder = path.join(p.home, 'timing')
   try {
     if (!fs.statSync(folder).isDirectory()) return
     // Every tool call of Antigravity is "other" for the log: its class is not known here
     const detail = event === 'tool.start' || event === 'tool.end' ? 'other' : ''
-    fs.appendFileSync(path.join(folder, 'agy.tsv'), `${Math.round(at)}\t${event}\t${detail}\n`, {
-      mode: 0o600,
-    })
+    fs.appendFileSync(
+      path.join(folder, `turn-${timingTag(sessionId)}-agy.tsv`),
+      `${Math.round(at)}\t${event}\t${detail}\n`,
+      { mode: 0o600 },
+    )
   } catch {
     // No folder (no walkthrough keeps a log), or a write that failed: timing never costs a hook
   }

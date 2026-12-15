@@ -762,8 +762,38 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(withTab, "1797340000123\tnote.shown\t\n", "a detail with a tab in it")
         expect.equal(withLineEnd, "1797340000123\tnote.shown\t\n", "a detail with a line end in it")
         expect.equal(withText, "1797340000123\tmirror.sent\t\n", "a detail that is a text")
-        expect.equal([TimingEvent.hudShown, .pageRendered, .noteShown, .noteReframed, .cardPress, .mirrorSent].map(\.rawValue),
-                     ["hud.shown", "page.rendered", "note.shown", "note.reframed", "card.press", "mirror.sent"], "the events the HUD writes")
+        expect.equal([TimingEvent.hudShown, .pageRendered, .noteShown, .cardPress, .mirrorSent].map(\.rawValue),
+                     ["hud.shown", "page.rendered", "note.shown", "card.press", "mirror.sent"], "the events the HUD writes")
+    }
+
+    // Value: protects=issue 80: the timing log holds the moment a thing came on screen, once: a page counts at the
+    //   first render report of its build (the reader turning back to a page, or a panel that opens again, reports
+    //   too), and a Note that arrived counts when it is measured, ordered in and not concealed for a click;
+    //   fails_when=a second report of one build counts again (次へ → next looked instant when the reader turned back a
+    //   page), a report without a build counts, or a Note counts while its panel is still ordered out or concealed
+    //   (the measure ended up to a refresh tick before the user saw the Note), or for a row the reader opened;
+    //   seam=the two rules alone; no_claim=that the Explainer and the Note panel call them (the bench in the VM reads
+    //   the lines they write)
+    report.test("U322", "a page counts once a build and a Note counts when it is really on screen") { expect in
+        // Arrange
+        var seen: Set<String> = []
+        // Act
+        let first = TimingRule.isFirstRender(of: "build-1", seen: &seen)
+        let again = TimingRule.isFirstRender(of: "build-1", seen: &seen)
+        let other = TimingRule.isFirstRender(of: "build-2", seen: &seen)
+        let unnamed = TimingRule.isFirstRender(of: nil, seen: &seen)
+        let empty = TimingRule.isFirstRender(of: "", seen: &seen)
+        let onScreen = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: true, isConcealed: false)
+        let orderedOut = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: false, isConcealed: false)
+        let concealed = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: true, isConcealed: true)
+        let unmeasured = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 0, isVisible: true, isConcealed: false)
+        let anotherRow = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n2", height: 120, isVisible: true, isConcealed: false)
+        let noneAwaited = TimingRule.isNoteOnScreen(awaiting: nil, open: "n1", height: 120, isVisible: true, isConcealed: false)
+        // Assert
+        expect.equal([first, again, other, unnamed, empty], [true, false, true, false, false], "render reports of builds")
+        expect.equal(seen, ["build-1", "build-2"], "the builds counted")
+        expect.equal([onScreen, orderedOut, concealed, unmeasured, anotherRow, noneAwaited],
+                     [true, false, false, false, false, false], "a Note that arrived")
     }
 }
 

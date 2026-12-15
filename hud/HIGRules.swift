@@ -73,12 +73,10 @@ enum SharedFile {
 enum TimingEvent: String {
     /// The bar was drawn for the first time after launch.
     case hudShown = "hud.shown"
-    /// A page of the Explainer said that it rendered.
+    /// A page of the Explainer said for the first time that its build rendered.
     case pageRendered = "page.rendered"
-    /// A Note's frame was reported for the first time: the Note is on screen.
+    /// A Note that arrived is on screen: measured, ordered in and not concealed.
     case noteShown = "note.shown"
-    /// A Note that was on screen got another frame (its page measured again, or it was moved).
-    case noteReframed = "note.reframed"
     /// A button of a Prompt card was pressed and its answer written.
     case cardPress = "card.press"
     /// A message left the Mirror's Input box or the message box.
@@ -106,6 +104,49 @@ enum TimingRule {
     static func line(_ event: TimingEvent, detail: String, at: Date) -> String {
         let plain = detail.unicodeScalars.allSatisfy { ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) || $0 == " " || $0 == "-" }
         return "\(Int64((at.timeIntervalSince1970 * 1000).rounded()))\t\(event.rawValue)\t\(plain ? detail : "")\n"
+    }
+
+    /// Whether a page's render report is the first of its build: the moment `dw explain`'s page came on screen.
+    ///
+    /// A page reports again each time it is drawn (the reader turns back to it, the panel opens again): those are
+    /// no page that arrived, and must not end a stretch the user waited through. Called by the Explainer's message
+    /// handler for each `rendered` report.
+    ///
+    /// @param buildId - The build the report names; a report that names none is never counted.
+    /// @param seen - The builds counted so far; the build is added when this returns true.
+    /// @returns True the first time a build reports, false after that and for a report without a build.
+    ///
+    /// @example
+    /// ```swift
+    /// var seen: Set<String> = []
+    /// TimingRule.isFirstRender(of: "b1", seen: &seen) // true
+    /// TimingRule.isFirstRender(of: "b1", seen: &seen) // false: the reader turned back to the page
+    /// ```
+    static func isFirstRender(of buildId: String?, seen: inout Set<String>) -> Bool {
+        guard let buildId, !buildId.isEmpty else { return false }
+        return seen.insert(buildId).inserted
+    }
+
+    /// Whether the Note that arrived is on screen now: the moment "次へ → the next Note" ends.
+    ///
+    /// A Note is ordered in once its page said how high it is, and is concealed while `dw click-xy` clicks; before
+    /// both hold the user sees nothing of it. Called by the Note panel each time it orders itself in or out.
+    ///
+    /// @param awaiting - The id of the Note that arrived and was not on screen yet, if any.
+    /// @param open - The id of the Note that is open.
+    /// @param height - The open Note's measured height in points (0 until its page reported it).
+    /// @param isVisible - Whether the panel is ordered in.
+    /// @param isConcealed - Whether the panel is hidden for a click.
+    /// @returns True when the awaited Note is the open one, measured, ordered in and not concealed.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: true, isConcealed: false) // true
+    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: false, isConcealed: false) // false
+    /// ```
+    static func isNoteOnScreen(awaiting: String?, open: String?, height: CGFloat, isVisible: Bool, isConcealed: Bool) -> Bool {
+        guard let awaiting, awaiting == open else { return false }
+        return height > 0 && isVisible && !isConcealed
     }
 }
 

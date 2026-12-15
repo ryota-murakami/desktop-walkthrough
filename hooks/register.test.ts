@@ -1,6 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar } from './register'
-import { isSkillCommand, timingLine, timingToolDetail } from './timing'
+import {
+  isFirstLineOfAnswer,
+  isSkillCommand,
+  timingTag,
+  timingLine,
+  timingToolDetail,
+} from './timing'
 
 // Fake credentials are assembled at run time so secret scanners (gitleaks, gstack-redact) do not
 // flag this public file; each one has the shape of the real thing.
@@ -1671,8 +1677,18 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   expect(writesAfterWait).toBe(1)
 })
 
+/**
+ * The Bridge hands its timing writes to a queue and waits for none of them: this lets the queue run dry.
+ * The plugin under test has its own copy of timing.ts, so its queue cannot be awaited from here; every
+ * step of a write (the harness's in-memory files) settles within a turn of the microtask queue.
+ */
+async function timingWritesSettled(): Promise<void> {
+  for (let turn = 0; turn < 200; turn++) await Promise.resolve()
+}
+
 /** The walkthrough's timing log as the Bridge wrote it: each file's lines without their times (`event detail`). */
-function timingFiles(h: TestHarness): { path: string; events: string[]; text: string }[] {
+async function timingFiles(h: TestHarness): Promise<{ path: string; events: string[]; text: string }[]> {
+  await timingWritesSettled()
   return [...h.files.entries()]
     .filter(([path]) => path.startsWith(`${h.home}/timing/turn-`))
     .map(([path, file]) => ({
@@ -1704,11 +1720,12 @@ test('the timing log of a turn holds its prompt, its start, its tool calls and i
   await h.completeRunningTurn($, 'turn-1')
 
   // Assert
-  const written = timingFiles(h)
+  const written = await timingFiles(h)
   expect(written.map(file => file.events)).toEqual([
     ['prompt skill', 'turn.start', 'tool.start other', 'tool.end other', 'tool.start waiting', 'tool.end waiting', 'turn.end'],
   ])
-  expect(written[0]?.path).toMatch(/\/timing\/turn-\d+\.tsv$/)
+  // The file carries the tag of the session that wrote it (sess-15), never the id itself
+  expect(written[0]?.path).toMatch(/\/timing\/turn-74b4e85c-\d+\.tsv$/)
   expect(written[0]?.text).toMatch(/^(\d+\t[a-z.]+\t[a-z]*\n)+$/)
   expect(written[0]?.text.includes(GITHUB_TOKEN)).toBe(false)
   expect(written[0]?.text.includes('Bash')).toBe(false)
@@ -1716,11 +1733,12 @@ test('the timing log of a turn holds its prompt, its start, its tool calls and i
 })
 
 // Value: protects=the timing log is the walkthrough's: with no timing folder (no walkthrough keeps a log, or dw end
-//   moved it into the record) the Bridge writes nothing and makes no folder, and a session that does not own the
-//   walkthrough writes nothing into another session's log;
-//   fails_when=a session beside the walkthrough adds its tool calls to the log, or a line written after dw end
-//   makes the folder again (the next walkthrough would start with an old turn);
-//   no_claim=dw making and moving the folder (scripts/dw-check)
+//   moved it into the record) the Bridge writes nothing, and a session that does not own the walkthrough writes
+//   nothing into another session's log;
+//   fails_when=a session beside the walkthrough adds its tool calls to the log, or a turn after dw end makes the
+//   folder again (the next walkthrough would start with an old turn);
+//   no_claim=a write in the instant after dw end looked (the engine's write makes folders: dw start removes what it
+//   finds, scripts/dw-check "a timing folder a late writer left"); dw making and moving the folder (scripts/dw-check)
 test('no timing is written without the timing folder, nor by a session that does not own the walkthrough', async ($, on) => {
   // Arrange: an owner without a timing folder
   const h = await setupBridgeHarness($, on)
@@ -1729,7 +1747,8 @@ test('no timing is written without the timing folder, nor by a session that does
   await h.setRunningTurn($, 'turn-1')
   await $.tool.run({ tool: 'Bash', command: 'dw say x' } as never)
   await h.completeRunningTurn($, 'turn-1')
-  const withoutFolder = [...h.files.keys()].filter(path => path.includes('/timing'))
+  await timingWritesSettled()
+  const withoutFolder = [...h.files.keys()].filter(path => path.includes('timing'))
   // The folder appears, and the walkthrough passes to another session
   h.writeFile(`${h.home}/timing`, '')
   h.writeFile(`${h.bridge}/owner`, 'another-session\n')
@@ -1739,33 +1758,95 @@ test('no timing is written without the timing folder, nor by a session that does
 
   // Assert
   expect(withoutFolder).toEqual([])
-  expect(timingFiles(h)).toEqual([])
+  expect(await timingFiles(h)).toEqual([])
 })
 
 // Value: protects=the turn that starts a walkthrough is measured from its prompt: what happened before dw start
-//   named this session the owner (the prompt, the first tool calls) is written once it is the owner;
-//   fails_when=the log of that turn begins at the first event after dw start, so "/desktop-walkthrough → the HUD on
-//   screen" loses the time before it (the largest part);
+//   named this session the owner (the prompt, the first tool calls) is written once it is the owner; and a turn
+//   that starts while its prompt is still being submitted finds that prompt (the engine may start the turn before
+//   the submission returns);
+//   fails_when=the log of that turn begins at the first event after dw start, or the prompt's line lands in the
+//   next turn's file, so "/desktop-walkthrough → the HUD on screen" loses the time before dw start;
 //   no_claim=that dw start names the owner and makes the folder in that order (scripts/dw)
 test('a turn that began before this session owned the walkthrough is written from its prompt once it owns it', async ($, on) => {
-  // Arrange: the walkthrough is another session's, and has no log yet
+  // Arrange: the walkthrough is another session's, and has no log yet; the turn starts inside the submission
   const h = await setupBridgeHarness($, on)
   h.writeFile(`${h.bridge}/owner`, 'another-session\n')
+  h.submitBehavior.set(async () => {
+    await h.setRunningTurn($, 'turn-1')
+    return undefined
+  })
 
   // Act: the command and a first tool call; then dw start (it makes the folder and names this session)
   await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
-  await h.setRunningTurn($, 'turn-1')
   await $.tool.run({ tool: 'Read', file_path: '/project/README.md' } as never)
-  const beforeOwning = timingFiles(h).length
+  const beforeOwning = (await timingFiles(h)).length
   h.writeFile(`${h.home}/timing`, '')
   h.writeFile(`${h.bridge}/owner`, 'sess-15\n')
   await $.tool.run({ tool: 'Bash', command: 'dw start --name x' } as never)
+  await h.completeRunningTurn($, 'turn-1')
+  // The next turn has no prompt of its own
+  await h.setRunningTurn($, 'turn-2')
+  await h.completeRunningTurn($, 'turn-2')
 
   // Assert
   expect(beforeOwning).toBe(0)
-  expect(timingFiles(h).map(file => file.events)).toEqual([
-    ['prompt skill', 'turn.start', 'tool.start other', 'tool.end other', 'tool.start other', 'tool.end other'],
+  expect((await timingFiles(h)).map(file => file.events)).toEqual([
+    ['prompt skill', 'turn.start', 'tool.start other', 'tool.end other', 'tool.start other', 'tool.end other', 'turn.end'],
+    ['turn.start', 'turn.end'],
   ])
+})
+
+// Value: protects=a prompt that was refused starts no turn and leaves no line for the next one; and a turn of more
+//   than a thousand events keeps every one of them, in files that follow each other (dw timing needs each tool
+//   call's start with its end: a line dropped from a long turn made later stretches count as outside commands);
+//   fails_when=a dropped prompt's line opens the next turn, or the oldest lines of a long turn are cut;
+//   no_claim=how dw timing merges the files (scripts/dw-check)
+test('a refused prompt leaves no line, and a turn of 1,200 tool calls keeps all of them in files that follow each other', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/timing`, '')
+  h.submitBehavior.set(async () => true)
+
+  // Act: a prompt that is dropped, then a turn that was started by no prompt and runs 1,200 tool calls
+  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+  h.submitBehavior.set(undefined)
+  await h.setRunningTurn($, 'turn-1')
+  for (let call = 0; call < 1200; call++) await $.tool.run({ tool: 'Bash', command: 'true' } as never)
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert
+  const written = await timingFiles(h)
+  const events = written.flatMap(file => file.events)
+  expect(written.map(file => file.events.length)).toEqual([1000, 1000, 402])
+  expect(events[0]).toBe('turn.start')
+  expect(events.filter(event => event === 'tool.start other').length).toBe(1200)
+  expect(events.filter(event => event === 'tool.end other').length).toBe(1200)
+  expect(events[events.length - 1]).toBe('turn.end')
+  expect(written.map(file => file.path.replace(/.*\/turn-74b4e85c-\d{10,}/, 'turn-<ms>'))).toEqual(['turn-<ms>.tsv', 'turn-<ms>-1.tsv', 'turn-<ms>-2.tsv'])
+})
+
+// Value: protects="a Mirror question → the first line of the answer" ends at the first text after the question
+//   reached the session: text the model was writing before it does not count, white space is no line, and one
+//   answer is counted once (the Bridge stops waiting at the first);
+//   fails_when=text of the running turn that came before the question ends the stretch (a question looked answered
+//   in no time), or a question sent late in a turn is never counted;
+//   no_claim=the wiring: register.ts arms it right before it hands the message to the session and mirror.ts passes
+//   each piece of the reply's text (one line each; the measured walkthrough in the VM shows them at work)
+test('only the first text after a message from the HUD was delivered counts as the first line of its answer', () => {
+  // Arrange: [a message waits for its answer, the piece of text]
+  const pieces: [boolean, string][] = [
+    [false, 'I am reading the file.'],
+    [true, '   \n'],
+    [true, 'The answer is this.'],
+    [false, 'And more.'],
+  ]
+
+  // Act
+  const counted = pieces.map(([awaitsReply, text]) => isFirstLineOfAnswer(awaitsReply, text))
+
+  // Assert
+  expect(counted).toEqual([false, false, true, false])
 })
 
 // Value: protects=a prompt that is not the walkthrough's command starts no measurement, and a tool class the Bridge
@@ -1784,4 +1865,20 @@ test('only /desktop-walkthrough is the skill prompt, and an unknown tool class i
   expect(isSkill).toEqual([true, true, false, false])
   expect(details).toEqual(['skill', 'waiting', 'other', 'other', 'other'])
   expect(timingLine(1797340000123.4, 'tool.start', 'skill')).toBe('1797340000123\ttool.start\tskill')
+})
+
+// Value: protects=a session's timing files carry the tag dw computes for the walkthrough's owner (timing_tag in
+//   scripts/dw: FNV-1a, 32 bits, eight hex digits), so that dw timing reads the owner's files and no other session's;
+//   fails_when=the Bridge's tag differs from dw's for the same id (dw timing would read no turn of the walkthrough:
+//   every stretch would count as outside commands), or two ids share a tag by a broken hash;
+//   no_claim=dw's own value for these ids (scripts/dw-check holds the same four)
+test('the tag of a session in its timing file names is the one dw computes for the owner', () => {
+  // Arrange
+  const ids = ['', 'a', 'sess-15', '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d']
+
+  // Act
+  const tags = ids.map(id => timingTag(id))
+
+  // Assert
+  expect(tags).toEqual(['811c9dc5', 'e40c292c', '74b4e85c', '3327d2dd'])
 })

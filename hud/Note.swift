@@ -258,6 +258,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var lastShown: [String: NSRect] = [:]
     /// True from a Note's arrival until it is placed beside its anchor.
     private var placesBesideAnchor = false
+    /// The Note that arrived and is not on screen yet: its first moment on screen goes into the timing log.
+    private var awaitsFirstShow: String?
     /// The anchor the panel was last placed beside: Default Layout places it there again ({@link placeAgain}).
     private var placementAnchor: NSRect?
     /// What the status bar says for 4 s after a sixth kept Note closed the oldest, from when, on
@@ -346,6 +348,14 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             keptStamp = keptNow
             readNotes()
         }
+        showOrHide()
+    }
+
+    /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
+    ///
+    /// Called on every refresh tick, and at once when the open Note's page said how high it is: the Note then
+    /// shows without waiting for the next tick.
+    private func showOrHide() {
         // A new Note is ordered out until its page reports a height, so it appears on the desktop the
         // user is looking at when `dw note` runs: the one of the app it points into
         // A row the reader opens in a panel on screen keeps the panel there while its page loads: only a Note that
@@ -353,9 +363,19 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         let wanted = openID.map { (heights[$0] ?? 0) > 0 || (panel.isVisible && !placesBesideAnchor) } ?? false
         // Out of the way while `dw click-xy` clicks: a floating card would swallow a click that lands on it.
         // Concealed before it is ordered in: a note that opens while the HUD is hidden never shows
-        panel.setConcealed(exists(mirrorSuspendPath))
+        let isConcealed = exists(mirrorSuspendPath)
+        panel.setConcealed(isConcealed)
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
         if !wanted, panel.isVisible { panel.orderOut(nil) }
+        // For dw timing: the Note that arrived is on screen from here (another row the reader opened ends the wait)
+        guard let awaited = awaitsFirstShow else { return }
+        if awaited != openID {
+            awaitsFirstShow = nil
+        } else if TimingRule.isNoteOnScreen(awaiting: awaited, open: openID, height: heights[awaited] ?? 0,
+                                            isVisible: panel.isVisible, isConcealed: isConcealed) {
+            timingMark(.noteShown, note(awaited)?.row.kept == true ? "keep" : "")
+            awaitsFirstShow = nil
+        }
     }
 
     /// Read `note.json` and the kept Notes' folder, and take in what changed.
@@ -427,6 +447,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if changedOpen {
             // An arrival is placed beside its own anchor; another row that opens leaves the panel where it is
             placesBesideAnchor = arrived.contains(open) || !panel.isVisible
+            if arrived.contains(open) { awaitsFirstShow = open }
             load(open)
         }
         // A folder read again for a frame the HUD wrote itself changes nothing
@@ -717,6 +738,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         } else {
             reframe(animated: panel.isVisible)
         }
+        // Measured: the Note shows now, not at the next refresh tick
+        showOrHide()
     }
 
     /// Tell `dw note` where the open Note is: `{"id", "frame"}` in its own file.
@@ -724,8 +747,6 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// @param f - The panel's frame, the one a fold that runs ends at.
     private func reportShown(_ f: NSRect) {
         guard let open = openID, let held = note(open), lastShown[open] != f || !exists(held.shownPath) else { return }
-        // The first frame of a Note is the moment it is on screen; a later one says it was measured or moved again
-        timingMark(lastShown[open] == nil ? .noteShown : .noteReframed, held.row.kept ? "keep" : "")
         lastShown[open] = f
         let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height]]
         if let data = try? JSONSerialization.data(withJSONObject: report) {
