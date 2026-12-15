@@ -65,13 +65,13 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 **Something in the app is the thing to read (code in an editor, a row in a table): a selection and a note.**
 
 1. Add the long page behind the app, for when the user wants the depth: `$DW explain <file.md> --back`.
-2. Bring the app's window to the front (`$DW front <window>`) and select what the explanation is about.
-3. Put the explanation beside it: `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"`. The anchor is the selection's rectangle on screen in points from the top-left corner (an element's bounds, or read from a screenshot); the popup takes the side with room, so the selection stays readable. A note is a few sentences, a short list or a snippet, in Markdown.
+2. Bring the app's window to the front (`$DW front <window>`).
+3. Mark what the explanation is about and put the explanation beside it. Code in a JetBrains IDE: `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` opens the file there, selects the lines, moves the keyboard out of the editor and anchors the note to them; the note shows the lines `dw` marked (never a count of yours). Anything else: select it, then `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"`, the selection's rectangle on screen in points from the top-left corner (an element's bounds, or read from a screenshot). The popup takes the side with room, so the selection stays readable. A note is a few sentences, a short list or a snippet, in Markdown.
 4. The bar only says where to look.
 
 One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note.
 
-**A question from the mirror** gets its answer in a note shown with `--keep`, titled with the question it answers: the next question often builds on it, so it stays (five at most) until the user closes it. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
+**A question from the mirror** gets its answer in a note shown with `--keep`, titled with the question it answers: the next question often builds on it, so it stays (five at most) until the user closes it. A question about code marks that code too: save the pasted lines to a file, say on the bar which file opens, then `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`; the editor changes to that file. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
 
 Nothing secret goes on a page or in a note.
 
