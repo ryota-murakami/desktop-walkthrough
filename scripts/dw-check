@@ -11312,6 +11312,34 @@ else
   fail "dw debug break on a PhpStorm page session: page $on_a_page | configuration $code:$out"
 fi
 
+# Value: protects=issue 55 row 16: when a later batch of a dw debug break fails and the IDE will not remove the batch
+#   this call set before it, the command names those breakpoints as it names its points (relative to the project),
+#   and says to remove them in the IDE;
+#   fails_when=the failure says only that a request failed: fifty breakpoints stay in the editor with no record of
+#   dw's, and nothing tells the user;
+#   seam=the stand-in IDE fails the xdebug_set_breakpoints call that holds line 51 and refuses every removal (dw sends
+#   breakpoints in batches of fifty); no_claim=that a real IDE fails a later batch, or refuses a removal, this way
+# Arrange: a file of 60 lines, and 51 points in it
+debug_attached
+printf '// line %s\n' $(seq 1 60) > "$debug_web/long.ts"
+long_points=$(printf 'long.ts:%s ' $(seq 1 51))
+debug_scene_change ide '.failsSetBreakpointsAt = 51 | .refusesRemovals = true'
+# Act
+# shellcheck disable=SC2086
+debug_dw break s $long_points
+# Assert
+case "$code:$out" in
+  1:*"the breakpoints this call set before it could not be taken back and may remain in the IDE, remove them there: long.ts:1, long.ts:2, "*"long.ts:50")
+    if printf '%s' "$out" | grep -q 'long.ts:51' || [ "$(jq -c '[.s.breakpoints[]?] | length' "$debug_home/debug/sessions.json" 2>/dev/null)" != 0 ]; then
+      fail "dw debug break with a take-back that fails names a point it did not set, or records one (exit $code): $out"
+    else
+      pass "dw debug break names the fifty breakpoints it set and could not take back after a later batch failed"
+    fi ;;
+  *) fail "dw debug break with a take-back that fails (exit $code): $out" ;;
+esac
+rm -f "$debug_web/long.ts"
+debug_scene ide '{}'
+
 # Value: protects=issue 50, criterion 16: with the stop button pressed, dw debug wait ends at dw's gate with exit 130
 #   and the IDE hears nothing;
 #   fails_when=a wait goes on, or anything is sent to the IDE, after the user pressed stop;
