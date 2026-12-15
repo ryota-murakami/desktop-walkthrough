@@ -75,6 +75,25 @@ private func axFrame(_ element: AXUIElement) -> CGRect? {
     return CGRect(origin: point, size: extent)
 }
 
+/// The empty part of the Project tool window's header, between its title and its toolbar, in points from
+/// the top-left corner: a click there moves the keyboard to the tool window, where a click on the title
+/// would open its menu of views.
+///
+/// What the IDE shows (IntelliJ IDEA 2025.2, CI on 2026-12-15): a group described "Project Tool Window"
+/// whose children are a label of no size, the title as a button described "Project" (76 × 41 pt), and a
+/// group described "Action Toolbar" further right.
+private func projectHeader(of toolWindow: AXUIElement) -> CGRect? {
+    let children = (axValue(toolWindow, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    func described(_ role: String, _ text: String) -> CGRect? {
+        children.lazy.filter { (axValue($0, kAXRoleAttribute) as? String) == role && (axValue($0, kAXDescriptionAttribute) as? String) == text }
+            .compactMap { axFrame($0) }.first { $0.width > 0 && $0.height > 0 }
+    }
+    guard let title = described(kAXButtonRole as String, "Project") else { return nil }
+    let end = described(kAXGroupRole as String, "Action Toolbar").map { $0.minX } ?? title.maxX + 60
+    guard end - title.maxX >= 8 else { return nil }
+    return CGRect(x: title.maxX, y: title.minY, width: end - title.maxX, height: title.height)
+}
+
 /// The bounds of a selection on screen: the union of the bounds of each of its lines, so that a range
 /// over many lines gives one rectangle whatever the app answers for a range that spans lines.
 private func selectionBounds(_ area: AXUIElement, range: CFRange, firstLine: Int?) -> CGRect? {
@@ -138,11 +157,8 @@ private func printEditorState(pid: pid_t) -> Int32 {
             continue
         }
         // The header of the Project tool window: dw code clicks it to move the keyboard out of the editor
-        if header == nil, role == kAXStaticTextRole as String,
-           (axValue(element, kAXValueAttribute) as? String) == "Project" || (axValue(element, kAXTitleAttribute) as? String) == "Project",
-           let frame = axFrame(element), frame.width > 0, frame.height > 0 {
-            // A label of no size is not drawn: the header is a label the user sees
-            header = frame
+        if header == nil, role == kAXGroupRole as String, (axValue(element, kAXDescriptionAttribute) as? String) == "Project Tool Window" {
+            header = projectHeader(of: element)
         }
         if [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole].contains(where: { $0 as String == role }) { continue }
         for child in (axValue(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { queue.append(child) }
