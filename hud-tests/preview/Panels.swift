@@ -206,14 +206,16 @@ extension PreviewCheck {
                 explainer.panel.sendEvent(down)
             }
             let levelBehind = hud.askPanel.level
-            let pageOverCard = numbersAbove(hud.askPanel).contains(explainer.panel.windowNumber)
+            // The window server lists the new order a moment after the click: waited for, not read in the same instant
+            // (read at once it was the old order once in the VM)
+            let pageOverCard = reach(within: 2) { self.numbersAbove(self.hud.askPanel).contains(self.explainer.panel.windowNumber) }
             spin(0.3)
             let stillBehind = hud.askTucked
             // Act: a new question
             try? "{\"id\": \"tuck-2\", \"text\": \"次の確認\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
             let raised = reach(within: 5) { self.hud.askID == "tuck-2" && !self.hud.askTucked }
             let levelAfter = hud.askPanel.level
-            let pageOverCardAfter = numbersAbove(hud.askPanel).contains(explainer.panel.windowNumber)
+            let pageOverCardAfter = !reach(within: 2) { !self.numbersAbove(self.hud.askPanel).contains(self.explainer.panel.windowNumber) }
             try? FileManager.default.removeItem(atPath: askPath)
             try? FileManager.default.removeItem(atPath: askPositionPath)
             hud.resetAskPosition()
