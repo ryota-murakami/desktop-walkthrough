@@ -6,6 +6,7 @@
 // - Optional Liquid Glass gating and dimming alpha on macOS 26+
 // - Parked prompt card strip click and hand-button reveal state machine
 // - One line appended to a file that dw and the Bridges write too (the journal, the inbox, the control file)
+// - The Prompt card's ask.json taken by rename at a press, and a card that was not pressed put back
 //
 // Foundation only: scripts/hud-unit compiles this file alongside ActingRules.swift without AppKit or Carbon.
 import Foundation
@@ -270,6 +271,55 @@ enum ShortcutConflictRule {
             return .rejected("\(hit.label)で使用中")
         }
         return .ok
+    }
+}
+
+// MARK: - The Prompt Card's ask.json Taken at a Press
+
+/// A card a press took from `ask.json`, held under a name only the HUD uses until it is removed or put back.
+struct HeldCard: Equatable {
+    /// Where the card is held.
+    let path: String
+    /// The id it holds; nil when the file is no JSON object with a string id (empty, or cut short).
+    let id: String?
+}
+
+/// How a press hands `ask.json` over between `dw` and the HUD, without a lock they share.
+///
+/// Why it exists: a press read the id in `ask.json` and removed the file in two steps, so a card `dw`
+/// wrote between them was lost (issue 71, point 6). A rename takes the file whole: what the HUD holds is
+/// the card that was there at that instant, and a card `dw` writes afterwards lands at `ask.json` beside
+/// it. Called by `HUD.answerAsk` and by the HUD's look at Stop.
+enum AskHandover {
+    /// Take `ask.json` by rename.
+    ///
+    /// @param path - `ask.json`.
+    /// @param held - The name the card is held under.
+    /// @returns The held card, or nil when there was none to take.
+    ///
+    /// @example
+    /// ```swift
+    /// AskHandover.take(askPath, holdingAt: askHeldPath)?.id // "1765780800-4242"
+    /// ```
+    static func take(_ path: String, holdingAt held: String) -> HeldCard? {
+        // One rename: dw's next card, written by its own rename, can only land beside what is held here
+        guard rename(path, held) == 0 else { return nil }
+        let data = FileManager.default.contents(atPath: held) ?? Data()
+        let id = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
+        return HeldCard(path: held, id: id)
+    }
+
+    /// Put a held card back at `ask.json`, unless a card stands there now: that one is newer and wins.
+    ///
+    /// @param card - The card {@link take} held.
+    /// @param path - `ask.json`.
+    /// @returns True when the held card is back at `path`; false when a newer card was there, and the held one is gone.
+    @discardableResult
+    static func putBack(_ card: HeldCard, to path: String) -> Bool {
+        // RENAME_EXCL: the rename fails instead of replacing a card dw wrote while this one was held
+        if renamex_np(card.path, path, UInt32(RENAME_EXCL)) == 0 { return true }
+        unlink(card.path)
+        return false
     }
 }
 

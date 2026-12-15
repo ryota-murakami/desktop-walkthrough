@@ -8,6 +8,7 @@
 // - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
 // - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
 // - One line appended to a file dw and the Bridges write too: whole, never through a link or into a pipe (U278 to U280)
+// - ask.json taken by rename at a press, a card not pressed put back, a newer card left in place (U281)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -700,5 +701,55 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(String(mode, radix: 8), "600", "the inbox's mode")
         expect.equal(intoJournal, false, "the line written into the missing journal")
         expect.equal(FileManager.default.fileExists(atPath: journal), false, "a journal made by the HUD")
+    }
+}
+
+/// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).
+func askHandoverTests(_ report: TestReport) {
+    // Value: protects=issue 71, point 6: a press takes ask.json whole by rename, so a card dw writes after it lands
+    //   beside what the HUD holds instead of being read and then removed; a card that was not pressed goes back byte for
+    //   byte; when a newer card already stands at ask.json, the held one is dropped and the newer one stays;
+    //   fails_when=take reads ask.json and leaves it in place (a card written next is removed with it), take reports a
+    //   card when none was there, putBack overwrites a newer card (a plain rename) or leaves the held file behind;
+    //   seam=ask.json and the held name in a scratch folder, read back after each step;
+    //   no_claim=that answerAsk takes ask.json before it decides the route (W90 and W93 in hud-acting-check); a card dw
+    //   writes in the instant between take and putBack (the newer-card case stands in for it)
+    report.test("U281", "a press takes ask.json whole, puts back a card it did not press byte for byte, and lets a newer card win") { expect in
+        // Arrange
+        let folder = scratchFolder("u281")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let ask = "\(folder)/ask.json"
+        let held = "\(folder)/.ask-pressed.json"
+        let older = #"{"id":"1-1","text":"このファイルを消しますか"}"#
+        let newer = #"{"id":"2-2","text":"この変更を送りますか"}"#
+        // Act: nothing to take
+        let none = AskHandover.take(ask, holdingAt: held)
+        // Act: a card taken and put back
+        try? older.write(toFile: ask, atomically: true, encoding: .utf8)
+        let taken = AskHandover.take(ask, holdingAt: held)
+        let askWhileHeld = FileManager.default.fileExists(atPath: ask)
+        let backAlone = taken.map { AskHandover.putBack($0, to: ask) }
+        let askAfterPutBack = try? String(contentsOfFile: ask, encoding: .utf8)
+        let heldAfterPutBack = FileManager.default.fileExists(atPath: held)
+        // Act: a card taken while a newer one is written at ask.json
+        let takenAgain = AskHandover.take(ask, holdingAt: held)
+        try? newer.write(toFile: ask, atomically: true, encoding: .utf8)
+        let backOverNewer = takenAgain.map { AskHandover.putBack($0, to: ask) }
+        let askAfterNewer = try? String(contentsOfFile: ask, encoding: .utf8)
+        let heldAfterNewer = FileManager.default.fileExists(atPath: held)
+        // Act: an empty ask.json, as a writer cut short leaves it
+        try? "".write(toFile: ask, atomically: true, encoding: .utf8)
+        let empty = AskHandover.take(ask, holdingAt: held)
+        // Assert
+        expect.equal(none, nil, "the card taken when there is no ask.json")
+        expect.equal(taken, HeldCard(path: held, id: "1-1"), "the card taken from ask.json")
+        expect.equal(askWhileHeld, false, "ask.json there while the card is held")
+        expect.equal(backAlone, true, "put back with no card at ask.json")
+        expect.equal(askAfterPutBack, older, "ask.json after the card was put back")
+        expect.equal(heldAfterPutBack, false, "the held file after the card was put back")
+        expect.equal(backOverNewer, false, "put back with a newer card at ask.json")
+        expect.equal(askAfterNewer, newer, "ask.json after a put-back met a newer card")
+        expect.equal(heldAfterNewer, false, "the held file after a put-back met a newer card")
+        expect.equal(empty, HeldCard(path: held, id: nil), "the card taken from an empty ask.json")
     }
 }

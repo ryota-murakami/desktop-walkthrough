@@ -7090,6 +7090,69 @@ else
   fail "dw ask --read: rc=$askread_rc err=$(cat "$read_home/askread.err") ask.json=$([ -e "$read_home/ask.json" ] && echo yes || echo no)"
 fi
 
+echo "== The Prompt card's files: ask.json written and taken by rename (issue 71)"
+card_home="$scratch/ask-card"
+mkdir -p "$card_home/bridge" "$card_home/slow-jq"
+printf '%s\n' "$$" > "$card_home/hud.pid"
+printf '%s\n' "$(date +%s)" > "$card_home/hud.alive"
+# A jq that takes 0.3 s before it writes a card (its -n form, cmd_ask's), as on a busy Mac
+card_real_jq=$(command -v jq)
+cat > "$card_home/slow-jq/jq" <<EOF
+#!/bin/bash
+[ "\$1" = -n ] && sleep 0.3
+exec "$card_real_jq" "\$@"
+EOF
+chmod +x "$card_home/slow-jq/jq"
+
+# Value: protects=issue 71: while dw writes a card, ask.json is either the card before it (none here) or the whole new
+#   card, never an empty file: a press then keeps no empty ask.json that the bar and the Antigravity bridge would read as
+#   a question pending, with no card on screen;
+#   fails_when=cmd_ask writes ask.json with > (the shell empties the file before jq writes it) instead of writing a
+#   name of its own and renaming it over ask.json;
+#   seam=a jq on PATH that waits 0.3 s before it writes; ask.json read every 20 ms meanwhile;
+#   no_claim=a dw killed before its rename (it leaves its own ask.json.<pid>, which nothing reads)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter" "$card_home/bridge/inbox.jsonl" "$card_home/bridge/ack"
+PATH="$card_home/slow-jq:$PATH" DW_HOME="$card_home" DW_ASK_WAIT=3 scripts/dw ask "書いている途中のカード" > "$card_home/slow.out" 2> "$card_home/slow.err" &
+slow_pid=$!
+slow_empty_seen=no
+for _ in $(seq 1 100); do
+  if [ -e "$card_home/ask.json" ] && [ ! -s "$card_home/ask.json" ]; then slow_empty_seen=yes; fi
+  [ -s "$card_home/ask.json" ] && break
+  sleep 0.02
+done
+slow_text=$(jq -r '.text' "$card_home/ask.json" 2>/dev/null)
+kill "$slow_pid" 2>/dev/null; wait "$slow_pid" 2>/dev/null
+if [ "$slow_empty_seen" = no ] && [ "$slow_text" = "書いている途中のカード" ]; then
+  pass "while dw writes a card, ask.json is never an empty file: it is written to a name of its own and renamed"
+else
+  fail "ask.json while dw writes it: empty seen=$slow_empty_seen text=$slow_text err=$(cat "$card_home/slow.err")"
+fi
+
+# Value: protects=issue 71: dw ask --wait that finds no ask.json looks again 50 ms later, so a card the HUD holds for
+#   the length of one press (it takes ask.json by rename and puts back a card that is not the one pressed) is waited
+#   for, and not taken for no question at all;
+#   fails_when=cmd_ask --wait reads ask.json once and dies with "no pending question to wait for" when it is not there;
+#   seam=dw's functions sourced; sleep 0.05 puts the card back at ask.json, as the HUD's put-back would;
+#   no_claim=a card the HUD holds longer than 50 ms (one call of answerAsk is far shorter)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter"
+DW_HOME="$card_home" DW_ASK_WAIT=1 bash -c '
+  source "$1"
+  hud_alive() { return 0; }
+  sleep() {
+    if [ "$1" = 0.05 ] && [ ! -e "$DW_HOME/ask.json" ]; then
+      printf "%s" "{\"id\":\"held-1\",\"text\":\"押した直後のカード\",\"ok\":\"続ける\",\"no\":\"キャンセル\"}" > "$DW_HOME/ask.json"
+    fi
+    command sleep "$@"
+  }
+  cmd_ask --wait
+' _ "$scratch/dwlib" > "$card_home/held.out" 2> "$card_home/held.err"
+held_rc=$?
+if [ "$held_rc" = 75 ] && grep -q "no answer after 1s" "$card_home/held.err" && ! grep -q "no pending question" "$card_home/held.err"; then
+  pass "dw ask --wait looks for ask.json a second time after 50 ms, and waits for a card the HUD put back"
+else
+  fail "dw ask --wait while the HUD holds the card: rc=$held_rc err=$(cat "$card_home/held.err")"
+fi
+
 echo "== The real-pointer preview check's guards (hud-preview-pointer-check)"
 # Value: protects=scripts/hud-preview-pointer-check refuses immediately (S0, exit 1) while a live walkthrough
 #   HUD runs without building or moving the pointer, ignores a malformed hud.pid and reports S2 (or N2 away

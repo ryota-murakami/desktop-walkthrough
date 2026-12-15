@@ -1196,7 +1196,7 @@ take_ask_answer() {
 # the question on screen, exit 76 means the user sent a message from the HUD while waiting, and
 # "dw ask --wait" keeps waiting for the same question.
 cmd_ask() {
-  local text="" id waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given=""
+  local text="" id card waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
@@ -1224,20 +1224,34 @@ cmd_ask() {
   # as the card appears is detected (and tests waiting on ask-waiter can append safely).
   inbox_size=$(file_size "$BRIDGE/inbox.jsonl")
   if [ "$text" = "--wait" ]; then
-    id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)
+    card=$(cat "$DW_HOME/ask.json" 2>/dev/null)
+    id=$(printf '%s' "$card" | jq -r '.id // empty' 2>/dev/null)
+    # A press takes ask.json by rename for the length of one call and puts back a card it did not answer:
+    # a card that is not there now may be there again 50 ms later
+    if [ -z "$id" ]; then
+      sleep 0.05
+      card=$(cat "$DW_HOME/ask.json" 2>/dev/null)
+      id=$(printf '%s' "$card" | jq -r '.id // empty' 2>/dev/null)
+    fi
     [ -n "$id" ] || die "no pending question to wait for"
     # The words on the two answers, and whether it is a reading card, belong to the question still open
-    ok_label=$(jq -r '.ok // "続ける"' "$DW_HOME/ask.json"); no_label=$(jq -r '.no // "キャンセル"' "$DW_HOME/ask.json")
-    reading=$(jq -r '.read == true' "$DW_HOME/ask.json")
+    ok_label=$(printf '%s' "$card" | jq -r '.ok // "続ける"'); no_label=$(printf '%s' "$card" | jq -r '.no // "キャンセル"')
+    reading=$(printf '%s' "$card" | jq -r '.read == true')
     # Return an answer already written for this open question before waiting again
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
     rm -f "$DW_HOME/ask-answer"
-    # "read" is there only for a reading card
-    jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
+    # "read" is there only for a reading card. Written under a name of its own and renamed over ask.json:
+    # a > would empty ask.json before jq writes it, and a press or a dw that died then would leave it empty
+    if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
       --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
-      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons} + (if $reading then {read: true} else {} end)' > "$DW_HOME/ask.json"
+      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons} + (if $reading then {read: true} else {} end)' \
+      > "$DW_HOME/ask.json.$$"; then
+      rm -f "$DW_HOME/ask.json.$$"
+      die "the question could not be written to $DW_HOME/ask.json"
+    fi
+    mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     if [ "$kind" = ask ]; then
       printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
     else

@@ -671,9 +671,9 @@ extension HUD {
     /// {@link AskNotificationRule.lateAnswerMessage} builds ({@link AskNotificationRule.answerRoute}
     /// decides). Called by the card's two answers and by the actions of its system notification.
     ///
-    /// What stays open: the id is read and `ask.json` removed in two steps of this one call, so a card
-    /// `dw` writes between them is still lost. The window is this call's own time, no longer the 0.25 s
-    /// between two refreshes; closing it would take a lock that `dw` and the HUD share.
+    /// `ask.json` is taken by rename before anything is decided ({@link AskHandover}): the card held is
+    /// the one that was there at that instant, a card that is not the one pressed goes back with an
+    /// exclusive rename, and a card `dw` writes meanwhile lands at `ask.json` beside it (issue 71).
     ///
     /// After a press on a card `dw` had replaced, the new card opens under the pointer at once, so
     /// presses are passed over for one double-click interval: the second click of a double click
@@ -689,8 +689,12 @@ extension HUD {
                                                 doubleClickInterval: NSEvent.doubleClickInterval) else { return }
         let cardID = askID
         let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
-        // dw may have rewritten or removed ask.json since the last refresh: the id it holds now decides
-        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: idInAskJSON(), waiterAlive: askWaiterAlive())
+        // dw may have rewritten or removed ask.json since the last refresh: the card it holds now decides.
+        // Taken whole, so that dw cannot write a card between the read and the removal
+        let held = AskHandover.take(askPath, holdingAt: askHeldPath)
+        // Another card, or one that does not parse, goes back where it was: the press answers the card on screen only
+        if let held, held.id != cardID { AskHandover.putBack(held, to: askPath) }
+        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: held?.id, waiterAlive: askWaiterAlive())
         askReplacedCardPressedAt = route == .lateAnswerToReplacedCard ? pressedAt : nil
         // While the card and what it was about are still on screen; not for a card dw replaced, whose
         // page may no longer be the one in front
@@ -707,12 +711,12 @@ extension HUD {
             let text = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
                                                              secondAnswer: answer != "ok", readingCard: askIsReadingCard)
             appendLine(inboxPath, ["text": text])
-            // A file that is there holds another card, or is one dw is still writing: replaced, not withdrawn
+            // A card that was there held another id, or none: replaced, not withdrawn
             appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
-                                                                    replacedByAnotherCard: FileManager.default.fileExists(atPath: askPath)))
+                                                                    replacedByAnotherCard: held != nil))
         }
-        // A card dw put in place of this one keeps its ask.json
-        if route != .lateAnswerToReplacedCard { try? FileManager.default.removeItem(atPath: askPath) }
+        // The card pressed goes with its answer; a card dw put in place of this one was put back above
+        if let held, held.id == cardID { unlink(held.path) }
         askNotifier.cancel(askID: cardID)
         askPanel.orderOut(nil)
         askID = ""
@@ -728,19 +732,6 @@ extension HUD {
         // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
         // because its refresh reads ask.json: a card dw put in place of this one shows at once
         notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
-    }
-
-    /// The id in `ask.json` as it is on disk now; nil when the file is gone, does not parse or holds no id.
-    ///
-    /// Why it exists: the card on screen is the one the HUD read at its last refresh, and `dw` may
-    /// have replaced it since (issue 68). Called by {@link HUD.answerAsk} before it writes anything.
-    /// A file that does not parse is one `dw` is writing (its `>` empties the file before `jq` fills
-    /// it), so the press leaves it for the card to come. A `dw` that dies in between leaves the empty
-    /// file until `dw ask` or `dw wait-user` writes a card over it, or `dw focus-chat` or `dw end` removes it.
-    private func idInAskJSON() -> String? {
-        guard let data = FileManager.default.contents(atPath: askPath),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return obj["id"] as? String
     }
 
     /// True while a `dw ask` / `dw wait-user` process is polling for the answer (its pid is in ask-waiter).

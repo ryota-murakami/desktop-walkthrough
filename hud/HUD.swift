@@ -80,7 +80,11 @@ let layoutKeptMark = "\(layoutBeforeDir)/.kept"
 /// nothing, whatever `settings.json` says (a file deleted or broken starts without `layout.applied`).
 let layoutAppliedMark = "\(layoutBeforeDir)/.applied"
 /// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read"]} here; the answer goes to askAnswerPath ("<id> ok|no").
+/// `dw` writes it under a name of its own and renames it into place, so it is never seen half written.
 let askPath = "\(stateDir)/ask.json"
+/// Where a press holds the card it took from `ask.json` by rename, for the length of that one call:
+/// removed when the press answered it, put back when it was another card ({@link AskHandover}).
+let askHeldPath = "\(stateDir)/.ask-pressed.json"
 let askAnswerPath = "\(stateDir)/ask-answer"
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
 let askPositionPath = "\(stateDir)/ask-position"
