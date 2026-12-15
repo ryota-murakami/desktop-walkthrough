@@ -80,6 +80,17 @@ final class MirrorPointerCheck {
                         isActive: object["isActive"] as? Bool ?? false, pageHasFocus: object["pageHasFocus"] as? Bool ?? false)
     }
 
+    /// The box once its page has handled the click that was just posted. A posted click reaches the page's own
+    /// process a moment later: read in the same instant, the box is still as it was before the click (seen on CI,
+    /// twice in twelve runs: the caret and the next key were right, the read came first). Waits until the caret
+    /// stands at `index` or 1 s passed, then reads; a click that never places the caret still fails its case.
+    ///
+    /// @param index - The character the click was made on.
+    func boxAfterClick(onCharacter index: Int) -> BoxState {
+        reach(within: 1) { let seen = self.box(); return seen.start == index && seen.end == index }
+        return box()
+    }
+
     /// The hint row under the box, as drawn.
     func hintRow() -> String {
         js("document.querySelector('.footer-hint') ? document.querySelector('.footer-hint').textContent : ''") as? String ?? ""
@@ -119,7 +130,7 @@ final class MirrorPointerCheck {
         if !reach(within: 2, { self.box().text == draftText }) { leaveDraft(caret: draftText.count, focused: true) }
         other.bringToFront()
         hands.click(at: point(atCharacter: 8))
-        let click = box(), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
+        let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
         return (click, box(), front, mirrorIsKey)
     }
@@ -172,7 +183,7 @@ final class MirrorPointerCheck {
         try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
         p7.isTrue(reach { self.hud.mirror.alphaValue == 1 }, found: "the Mirror's alpha \(hud.mirror.alphaValue)", expected: "the Mirror back")
         hands.click(at: point(atCharacter: 8))
-        let click = box(), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
+        let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
         expectWorkingClick((click, box(), front, mirrorIsKey), into: &p7, "after dw click-xy")
         report.record("P7", "the same right after dw click-xy concealed the Mirror for a click", p7)

@@ -11974,7 +11974,7 @@ debug_scene_change ide '.sessions["sess-2"] = .sessions["sess-1"]'
 debug_dw wait s
 debug_dw wait t
 debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
-shown=$(cut -d' ' -f1 "$debug_home/debug/note-pause" 2>/dev/null)
+shown=$(head -n 1 "$debug_home/debug/note-pause" 2>/dev/null | cut -d' ' -f1)
 # Act
 debug_dw resume s
 after_other="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays)"
@@ -12045,7 +12045,7 @@ debug_scene_change ide '.sessions["sess-2"] = .sessions["sess-1"]'
 debug_dw wait s
 debug_dw wait t
 debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
-noted_place=$(cut -d' ' -f3- "$debug_home/debug/note-pause" 2>/dev/null)
+noted_place=$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)
 # Act: s is resumed while t sits where its Note says; then t sits at another line, and s is resumed once more
 debug_dw resume s
 at_its_place="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
@@ -12086,6 +12086,44 @@ else
   fail "the Note of a session whose IDE does not answer (exit $code): $([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone) | $out"
 fi
 jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+
+# Value: protects=the place of another session's Pause is compared as it is: a file whose name begins with a space
+#   keeps its Note while its session sits there, and a session the IDE reports as paused without a place (the place
+#   is not known) keeps its Note too;
+#   fails_when=the place loses its first space on the way into note-pause, or a Pause without a reported place counts
+#   as another place: the Note of a session that still sits at its Pause goes;
+#   seam=the stand-in IDE's second session sits in a file named " lead.ts", then reports its Pause without a position
+#   (the Note's place came from the frame); no_claim=a file's name with a line break in it
+# Arrange: s paused at a.ts:3, t paused at " lead.ts":3, and the Note of t's Pause on screen
+debug_attached
+jq '.t = (.s | .sessionId = "sess-2")' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_pauses
+cp "$debug_web/a.ts" "$debug_web/ lead.ts"
+debug_scene_change ide --arg file "file://$debug_web/ lead.ts" \
+  '.sessions["sess-2"] = (.sessions["sess-1"] | .position = {filePath: $file, line: 3})
+   | .frames = [{presentation: "submit(),  lead.ts:3", index: 0, file: $file, line: 3, isCurrent: true}]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+noted_place=$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)
+# Act: s is resumed while t sits in that file; then t reports its Pause without a place, and s is resumed again
+debug_dw resume s
+name_with_space="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+debug_pauses
+debug_scene_change ide '.sessions["sess-2"].position = null'
+debug_dw wait s
+debug_dw resume s
+without_place="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+# Assert
+if [ "$noted_place" = " lead.ts:3" ] && [ "$name_with_space" = "0:stays" ] && [ "$without_place" = "0:stays" ]; then
+  pass "dw debug resume keeps another session's Note for a file whose name begins with a space, and for a Pause reported without a place"
+else
+  fail "the Note of another session's Pause: noted place '$noted_place' | a name that begins with a space $name_with_space | a Pause without a place $without_place | $out"
+fi
+rm -f "$debug_web/ lead.ts"
+jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" 2>/dev/null \
   && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
 
 # Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own
