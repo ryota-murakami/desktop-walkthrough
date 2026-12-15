@@ -250,6 +250,8 @@ in_dw() {
       gate() { :; }
       note_owner() { :; }
       ensure_hud() { :; }
+      # It posts key events to the whole Mac: the cases that look at it define their own
+      release_modifiers() { :; }
       explain_vendor() { :; }
       handout_renderer() { :; }
       sleep() { :; }
@@ -799,6 +801,138 @@ if [ "$code" = 75 ] && [ ! -e "$DW_HOME/keycast" ] && [ ! -e "$scratch/press-sen
   pass "gate yields after its 0.5 s pause when typing resumes before dw press acts (exit 75)"
 else
   fail "gate post-0.5s yield on dw press (exit $code): $out"
+fi
+
+# The modifiers a key combination leaves set (issue 77): agent-desktop posts a chord's key with the modifier's flag
+# and never the modifier's own release, so dw runs `StatusHUD --release-modifiers` after it. A stand-in program
+# logs each call; the stand-in agent-desktop logs each key into the same file, so the order shows
+cat > "$scratch/release-hud" <<'EOF'
+#!/bin/bash
+# Stands in for StatusHUD --release-modifiers: logs the call, says what the real one says when a modifier stays set
+printf 'StatusHUD %s\n' "$*" >> "$DW_CHECK_KEYS"
+if [ "${DW_CHECK_RELEASE_STATUS:-0}" != 0 ]; then echo "StatusHUD --release-modifiers: Shift stays set (stand-in)" >&2; fi
+exit "${DW_CHECK_RELEASE_STATUS:-0}"
+EOF
+# A program built before the flag existed: it takes any argument for a state folder and would start a HUD
+cat > "$scratch/old-hud" <<'EOF'
+#!/bin/bash
+printf 'old HUD started with %s\n' "$*" >> "$DW_CHECK_KEYS"
+EOF
+chmod +x "$scratch/release-hud" "$scratch/old-hud"
+# Runs dw's function "$@" with focus granted, the given program as the HUD's, and agent-desktop answering
+# $DW_CHECK_AD_ANSWER (exit $DW_CHECK_AD_STATUS); $out holds what it printed, $keys_sent the log
+press_with_stand_ins() {
+  # The cases above leave the user typing: here nobody types, and nothing is stopped
+  rm -f "$scratch/keys" "$DW_HOME/typing" "$DW_HOME/bridge/stop"
+  out=$(
+    DW_CHECK_KEYS="$scratch/keys" bash -c '
+      source "$1"; shift
+      HUD_BIN="$1"; shift
+      hud_alive() { return 0; }
+      is_focused() { return 0; }
+      gate() { :; }; note_owner() { :; }; ensure_hud() { :; }
+      ad() {
+        local answer="${DW_CHECK_AD_ANSWER:-}"
+        [ -n "$answer" ] || answer="{\"ok\":true}"
+        printf "ad %s\n" "$*" >> "$DW_CHECK_KEYS"; printf "%s\n" "$answer"; return "${DW_CHECK_AD_STATUS:-0}"
+      }
+      "$@"
+    ' _ "$scratch/dwlib" "$@" 2>&1
+  )
+  code=$?
+  keys_sent=""
+  [ ! -f "$scratch/keys" ] || keys_sent=$(tr '\n' ';' < "$scratch/keys")
+}
+
+# Value (issue 77): protects=a chord dw press sends is followed by the release of its modifier, after the key;
+#   fails_when=cmd_press no longer calls release_modifiers, calls it before the key, or prints more than the answer;
+#   why_new=nothing released modifiers before; seam=the HUD's program and agent-desktop are stand-ins;
+#   no_claim=that the system takes the releases (hud-mirror-pointer-check, P9)
+# Act
+press_with_stand_ins "$scratch/release-hud" cmd_press shift+down --in TextEdit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = '{"ok":true,"error":null}' ] \
+  && [ "$keys_sent" = "ad press shift+down --app TextEdit;StatusHUD --release-modifiers;" ]; then
+  pass "dw press of a chord releases its modifier after the key"
+else
+  fail "dw press shift+down and the release (exit $code): $keys_sent / $out"
+fi
+
+# Value (issue 77): protects=a chord whose press failed is still followed by the release (agent-desktop may have
+#   posted the key before it failed), and dw press keeps the press's answer;
+#   fails_when=the release hangs on the press's status; why_new=the case above presses with success;
+#   seam=as above; no_claim=which failures post a key
+# Act
+DW_CHECK_AD_ANSWER='{"ok":false,"error":{"code":"ELEMENT_NOT_FOUND"}}' DW_CHECK_AD_STATUS=1 press_with_stand_ins "$scratch/release-hud" cmd_press cmd+c --in w-42
+# Assert
+if [ "$code" = 0 ] && [ "$out" = '{"ok":false,"error":"ELEMENT_NOT_FOUND"}' ] \
+  && [ "$keys_sent" = "ad press cmd+c --window-id w-42;StatusHUD --release-modifiers;" ]; then
+  pass "dw press of a chord that failed still releases its modifier and prints the press's answer"
+else
+  fail "dw press cmd+c that failed and the release (exit $code): $keys_sent / $out"
+fi
+
+# Value (issue 77): protects=a plain key costs no release (no modifier, nothing left set); the modifier names
+#   agent-desktop takes, side-specific and in capitals, count as modifiers;
+#   fails_when=every press runs the program, or a chord spelt lcmd+v or Ctrl+Option+X is taken for a plain key;
+#   why_new=the cases above send common chords; seam=as above; no_claim=agent-desktop's parser itself
+# Act
+press_with_stand_ins "$scratch/release-hud" cmd_press escape --in TextEdit
+plain="$keys_sent"
+for chord in lcmd+v Ctrl+Option+X rshift+tab; do
+  press_with_stand_ins "$scratch/release-hud" cmd_press "$chord" --in TextEdit
+  plain="$plain|$keys_sent"
+done
+# Assert
+if [ "$plain" = "ad press escape --app TextEdit;|ad press lcmd+v --app TextEdit;StatusHUD --release-modifiers;|ad press Ctrl+Option+X --app TextEdit;StatusHUD --release-modifiers;|ad press rshift+tab --app TextEdit;StatusHUD --release-modifiers;" ]; then
+  pass "dw press of a plain key releases nothing, and chords spelt lcmd+v, Ctrl+Option+X and rshift+tab release"
+else
+  fail "dw press and which keys count as chords: $plain"
+fi
+
+# Value (issue 77): protects=dw ad press sends a chord the way dw press does: shown, then its modifier released;
+#   another agent-desktop command and a plain key release nothing; agent-desktop's status stays the command's;
+#   fails_when=the release is lost from dw ad, runs after a click, or misses a combination after agent-desktop's options;
+#   why_new=dw ad had the keycast alone; seam=as above; no_claim=which options agent-desktop takes
+# Act
+press_with_stand_ins "$scratch/release-hud" cmd_ad press cmd+shift+z --app TextEdit
+ad_chord="$code $keys_sent"
+DW_CHECK_AD_STATUS=3 press_with_stand_ins "$scratch/release-hud" cmd_ad press return --app TextEdit
+ad_plain="$code $keys_sent"
+press_with_stand_ins "$scratch/release-hud" cmd_ad click @e3
+ad_click="$code $keys_sent"
+press_with_stand_ins "$scratch/release-hud" cmd_ad press --app TextEdit cmd+c
+ad_options_first="$code $keys_sent"
+# Assert
+if [ "$ad_chord" = "0 ad press cmd+shift+z --app TextEdit;StatusHUD --release-modifiers;" ] \
+  && [ "$ad_plain" = "3 ad press return --app TextEdit;" ] && [ "$ad_click" = "0 ad click @e3;" ] \
+  && [ "$ad_options_first" = "0 ad press --app TextEdit cmd+c;StatusHUD --release-modifiers;" ]; then
+  pass "dw ad press of a chord releases its modifier; a plain key and a click do not, and agent-desktop's status stays"
+else
+  fail "dw ad and the release: $ad_chord | $ad_plain | $ad_click | $ad_options_first"
+fi
+
+# Value (issue 77): protects=a release that did not take is said on standard error, in the program's words, and dw
+#   press still answers with the press (the key went); a program built before --release-modifiers is never started
+#   with it (it would take the flag for a state folder and start a second HUD on the real one), and dw says so;
+#   fails_when=a failed release passes in silence, or an old StatusHUD is run;
+#   why_new=the cases above release with success; seam=as above; no_claim=the real program's words (U305)
+# Act
+DW_CHECK_RELEASE_STATUS=1 press_with_stand_ins "$scratch/release-hud" cmd_press shift+down --in TextEdit
+failed_release="$code $keys_sent $out"
+press_with_stand_ins "$scratch/old-hud" cmd_press shift+down --in TextEdit
+old_release="$code $keys_sent $out"
+press_with_stand_ins "$scratch/no-such-hud" release_modifiers
+missing_release="$code $out"
+# Assert
+if [ "$failed_release" = "0 ad press shift+down --app TextEdit;StatusHUD --release-modifiers; {\"ok\":true,\"error\":null}
+StatusHUD --release-modifiers: Shift stays set (stand-in)" ] \
+  && [ "$old_release" = "0 ad press shift+down --app TextEdit; {\"ok\":true,\"error\":null}
+dw: the modifiers of the keys just sent were not released: $scratch/old-hud was built before --release-modifiers (dw start builds it anew); a Shift or Command they left set changes every click and key until then" ] \
+  && [ "$missing_release" = "1 dw: the modifiers of the keys just sent were not released: $scratch/no-such-hud is missing (dw start builds it anew); a Shift or Command they left set changes every click and key until then" ]; then
+  pass "a release that did not take is said in the program's words, an old or missing StatusHUD is not run and dw says so"
+else
+  fail "release_modifiers when it cannot release: $failed_release | $old_release | $missing_release"
 fi
 
 # click-xy: yields during the 0.45 s mirror-suspend pause, removes mirror-suspend, does not click
@@ -5147,6 +5281,27 @@ else
   fail "dw start with a Debug session left attached: $out"
 fi
 rm -rf "$DW_HOME/debug" "$DW_HOME/session-start-lock" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$RECORDS/lock-check"
+
+# Value (issue 77): protects=dw start releases the modifiers an earlier walkthrough's keys may have left set, once,
+#   with no combination to look at, after the HUD's program was built (launch_hud builds it);
+#   fails_when=cmd_start no longer calls release_modifiers, calls it before launch_hud, or calls it twice;
+#   why_new=nothing released modifiers before; seam=start_stand_ins, launch_hud and release_modifiers log their calls;
+#   no_claim=the program's own release (P9 of hud-mirror-pointer-check)
+start_releasing() {
+  launch_hud() { printf 'launch\n' >> "$scratch/start-order"; }
+  release_modifiers() { printf 'release with %s words\n' "$#" >> "$scratch/start-order"; }
+  cmd_start --name release-check
+}
+rm -f "$scratch/start-order"
+# Act
+in_dw start_stand_ins start_releasing
+# Assert
+if [ "$(tr '\n' ';' < "$scratch/start-order" 2>/dev/null)" = "launch;release with 0 words;" ]; then
+  pass "dw start releases the modifiers once, after the HUD's program is built"
+else
+  fail "dw start and the release: $(tr '\n' ';' < "$scratch/start-order" 2>&1) | $out"
+fi
+rm -rf "$scratch/start-order" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$RECORDS/release-check"
 
 # Value: protects=dw resume brings the Pauses' pictures back from the record into the Explainer, whose copies dw end
 #   removed, before the HUD starts: the Pause pages it puts back show their pictures (#55 row 21); a picture in the
