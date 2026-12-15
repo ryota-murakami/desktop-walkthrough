@@ -6733,6 +6733,35 @@ if [ "$kept" = "0:there already:another file:record 3" ] && [ "$code" = 0 ] \
 else
   fail "the Pauses' pictures beside what is there: $kept | with no images folder (exit $code): $out"
 fi
+
+# Value: protects=a copy of a Pause's picture that breaks off leaves no part of the picture in the Explainer: the
+#   failure is said, and the next dw resume, which finds nothing there, puts the whole picture back;
+#   fails_when=the part stays: every later resume takes it for the picture and skips it, and the page shows a
+#   broken picture with no word about it;
+#   seam=cp is a stand-in that writes half of the file and fails, the first time; no_claim=why a real copy breaks off
+# Arrange: one picture in the record, none in the Explainer
+dir=$(two_page_record pause-picture-broken-copy)
+mkdir -p "$dir/images"
+printf 'the whole picture' > "$dir/images/pause-20261210-101800-4.png"
+rm -rf "$DW_HOME/explain"; mkdir -p "$DW_HOME/explain"
+restore_with_a_copy_that_breaks_once() {
+  cp() {
+    if [ ! -e "$scratch/copy-broke" ]; then : > "$scratch/copy-broke"; printf 'the who' > "$2"; return 1; fi
+    command cp "$@"
+  }
+  explain_restore_pictures "$1"
+}
+rm -f "$scratch/copy-broke"
+# Act
+in_dw restore_with_a_copy_that_breaks_once "$dir"
+broken="$code:$([ -e "$DW_HOME/explain/images/pause-20261210-101800-4.png" ] && echo part || echo nothing):$(printf '%s\n' "$out" | grep -c "^dw: 1 of the Pauses' pictures could not be put back into the Explainer")"
+in_dw restore_with_a_copy_that_breaks_once "$dir"
+# Assert
+if [ "$broken" = '0:nothing:1' ] && [ "$(cat "$DW_HOME/explain/images/pause-20261210-101800-4.png" 2>&1)" = 'the whole picture' ]; then
+  pass "dw resume leaves no part of a Pause's picture after a copy that broke off, and the next resume puts it back whole"
+else
+  fail "a copy of a Pause's picture that breaks off: first resume $broken | after the second: $(cat "$DW_HOME/explain/images/pause-20261210-101800-4.png" 2>&1) ($out)"
+fi
 rm -rf "$DW_HOME/explain" "$scratch/another-file" "$RECORDS/pause-pictures-kept"
 # Value: protects=a dw resume that bridge.lock refuses (another dw command holds it: a dw end still at work, a
 #   walkthrough being started) changes no picture in the Explainer: the Pauses' pictures come back under the lock,
@@ -11383,6 +11412,33 @@ if [ "$noted_place" = "a.ts:3" ] && [ "$at_its_place" = "0:stays" ] && [ "$at_an
 else
   fail "the Note of another session's Pause: noted place '$noted_place' | the session at that place $at_its_place | at another line $at_another_line | $out"
 fi
+
+# Value: protects=the Note of another session's Pause stays at dw debug resume when that session's IDE does not
+#   answer now: a session that cannot be asked is not known to be over;
+#   fails_when=a Note goes although its session still sits paused, only because its IDE was slow or closed for a
+#   moment; seam=the other session's recorded endpoint is a port nothing listens on;
+#   no_claim=what that session does meanwhile (the next dw debug resume asks again)
+# Arrange: s and t paused, the Note of t's Pause on screen, and t's IDE out of reach
+debug_attached
+jq '.t = (.s | .sessionId = "sess-2")' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_pauses
+debug_scene_change ide '.sessions["sess-2"] = .sessions["sess-1"]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+jq '.t.endpoint = "http://127.0.0.1:9/stream"' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+# Act
+debug_dw resume s
+# Assert
+if [ "$code" = 0 ] && [ -f "$debug_home/explain/note.json" ]; then
+  pass "dw debug resume keeps the Note of another session whose IDE does not answer"
+else
+  fail "the Note of a session whose IDE does not answer (exit $code): $([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone) | $out"
+fi
+jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
 
 # Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own
 #   ActivateProjectToolWindow: debug.mjs ide-action calls invoke_ide_action with the action and the project's folder,

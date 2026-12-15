@@ -4983,8 +4983,10 @@ debug_note_of_another_session() {
   # That session may run on by now, or sit at another line (the user resumed it in the IDE): its Note then shows
   # a Pause that is over. The IDE is asked, as dw debug status asks it: the session is paused, and at the place
   # the Note was written for (a note-pause of an earlier dw names no place: paused is enough for that one)
+  # A session whose IDE does not answer now is not known to be over: its Note stays (unreachable)
   debug_run status 2>/dev/null | awk -v name="$shown_by" -v place="$shown_place" '
     $1 == name && $2 == "paused" && (place == "" || index($0, name " paused " place " ") == 1) { found = 1 }
+    $1 == name && $2 == "unreachable" { found = 1 }
     END { exit !found }'
 }
 
