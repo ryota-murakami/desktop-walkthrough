@@ -76,11 +76,12 @@ afterEach(() => {
 })
 
 describe("the walkthrough's timing log (issue 80)", () => {
-  /** The owner's timing file: its name carries the tag of the conversation `conv-owner`, never the id. */
-  const ownerFile = (home: string) => path.join(home, 'timing', 'turn-0df7b861-agy.tsv')
+  /** The owner's timing file: its name carries the tag of ("conv-owner", "gen-1"), never an id. */
+  const ownerFile = (home: string) => path.join(home, 'timing', 'turn-30b512bf-agy.tsv')
+  const owner = { conversationId: 'conv-owner', rootConversationId: 'conv-owner' }
 
   it('writes when a tool call of the owner began and ended, and nothing of the call itself', () => {
-    // Value: protects=dw timing can split a stretch of an Antigravity walkthrough into the time a tool call ran and the rest: the owner's PreToolUse and PostToolUse leave "tool.start" and "tool.end" with their times in the file that carries the owner's tag, and no name, argument or token of the call; fails_when=a line is missing, the file is named so that dw timing does not read it, or the command's text or its token is written; no_claim=how dw timing reads the lines (scripts/dw-check)
+    // Value: protects=dw timing can split a stretch of an Antigravity walkthrough into the time a tool call ran and the rest: once a call of the owner ended, its start (the commit that let it run) and its end are in the file that carries the walkthrough's tag, with no name, argument or token of the call; fails_when=a line is missing, the start is the time of the end, the file is named so that dw timing does not read it, or the command's text or its token is written; no_claim=how dw timing reads the lines (scripts/dw-check)
     // Arrange: the owner's walkthrough keeps a timing log (dw start made the folder); the value is put together here
     const now = 1_700_000_000_000
     const { home, paths } = makeTempHome()
@@ -94,21 +95,13 @@ describe("the walkthrough's timing log (issue 80)", () => {
     }
 
     // Act
-    handleHookEvent(
-      'PreToolUse',
-      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall },
-      paths,
-      { now: () => now },
-    )
-    handleHookEvent(
-      'PostToolUse',
-      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall },
-      paths,
-      { now: () => now + 2500 },
-    )
+    handleHookEvent('PreToolUse', { ...owner, toolCall }, paths, { now: () => now })
+    const whileItRuns = fs.readdirSync(path.join(home, 'timing'))
+    handleHookEvent('PostToolUse', { ...owner, toolCall }, paths, { now: () => now + 2500 })
 
     // Assert
-    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual(['turn-0df7b861-agy.tsv'])
+    expect(whileItRuns).toEqual([])
+    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual(['turn-30b512bf-agy.tsv'])
     expect(fs.readFileSync(ownerFile(home), 'utf8')).toBe(
       '1700000000000\ttool.start\tother\n1700000002500\ttool.end\tother\n',
     )
@@ -122,68 +115,86 @@ describe("the walkthrough's timing log (issue 80)", () => {
     const { home, paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', now)
     const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+    const other = { conversationId: 'conv-other', rootConversationId: 'conv-other' }
 
-    // Act: the owner without a folder; then, with the folder, another conversation
-    handleHookEvent(
-      'PreToolUse',
-      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall },
-      paths,
-      { now: () => now },
-    )
+    // Act: the owner's call without a folder; then, with the folder, another conversation's call
+    handleHookEvent('PreToolUse', { ...owner, toolCall }, paths, { now: () => now })
+    handleHookEvent('PostToolUse', { ...owner, toolCall }, paths, { now: () => now + 100 })
     const madeFolder = fs.existsSync(path.join(home, 'timing'))
     fs.mkdirSync(path.join(home, 'timing'))
-    handleHookEvent(
-      'PreToolUse',
-      { conversationId: 'conv-other', rootConversationId: 'conv-other', toolCall },
-      paths,
-      { now: () => now },
-    )
+    handleHookEvent('PreToolUse', { ...other, toolCall }, paths, { now: () => now + 200 })
+    handleHookEvent('PostToolUse', { ...other, toolCall }, paths, { now: () => now + 300 })
 
     // Assert
     expect(madeFolder).toBe(false)
     expect(fs.readdirSync(path.join(home, 'timing'))).toEqual([])
   })
 
-  it('counts a tool call only while it runs: not one that is stopped, and no end without its start', () => {
-    // Value: protects=the time dw timing counts as commands is time a command ran: a call the HUD's Stop denied writes no start, and a PostToolUse whose call the bridge never let run (the call that started the walkthrough, before it had an owner) writes no end; fails_when=a denied call opens a stretch of commands that nothing closes (everything after it counted as commands), or an end without a start closes another call's stretch early; no_claim=the wait while the user types (the same branch: the start is written after the commit under bridge.lock)
-    // Arrange: the owner's walkthrough keeps a log; the user has pressed Stop
+  it('counts a tool call only while it runs: not one that is stopped, and no end without its own start', () => {
+    // Value: protects=the time dw timing counts as commands is time a command ran, in whole pairs: a call the HUD's Stop denied writes nothing, the end of a call the bridge never let run (the call that started the walkthrough, before it had an owner) writes nothing, and the end of a call whose id matches no running call does not close another call's stretch; fails_when=a denied call opens a stretch of commands that nothing closes (everything after it counted as commands), or an end that is not the running call's own ends that call's stretch early; no_claim=the wait while the user types (the same path: a call has an entry only from the commit under bridge.lock)
+    // Arrange: the owner's walkthrough keeps a log; one call runs; the user presses Stop
     const now = 1_700_000_000_000
     const { home, paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', now)
     fs.mkdirSync(path.join(home, 'timing'))
-    const denied = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+    const running = { id: 'call-1', name: 'run_command', args: { CommandLine: 'sleep 60' } }
+    const denied = { id: 'call-2', name: 'run_command', args: { CommandLine: 'ls' } }
     const neverBegun = { id: 'call-0', name: 'run_command', args: { CommandLine: 'dw start --name x' } }
+    handleHookEvent('PreToolUse', { ...owner, toolCall: running }, paths, { now: () => now })
     fs.writeFileSync(paths.stop, 'on')
 
-    // Act: a call under Stop; then the end of a call that never began for the bridge
-    const response = handleHookEvent(
-      'PreToolUse',
-      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall: denied },
-      paths,
-      { now: () => now },
-    )
-    handleHookEvent(
-      'PostToolUse',
-      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall: neverBegun },
-      paths,
-      { now: () => now + 900 },
-    )
+    // Act: a call under Stop; the end of a call that never began for the bridge; then the running call's own end
+    const response = handleHookEvent('PreToolUse', { ...owner, toolCall: denied }, paths, {
+      now: () => now + 500,
+    })
+    handleHookEvent('PostToolUse', { ...owner, toolCall: neverBegun }, paths, { now: () => now + 900 })
+    const beforeItsOwnEnd = fs.readdirSync(path.join(home, 'timing'))
+    handleHookEvent('PostToolUse', { ...owner, toolCall: running }, paths, { now: () => now + 4000 })
 
     // Assert
     expect(JSON.stringify(response.stdout)).toContain('"decision":"deny"')
-    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual([])
+    expect(beforeItsOwnEnd).toEqual([])
+    expect(fs.readFileSync(ownerFile(home), 'utf8')).toBe(
+      '1700000000000\ttool.start\tother\n1700000004000\ttool.end\tother\n',
+    )
   })
 
-  it('names a conversation by the tag dw computes for the owner', () => {
-    // Value: protects=the bridge's timing file carries the tag timing_tag in scripts/dw computes (FNV-1a, 32 bits, eight hex digits), so dw timing reads the owner's file; fails_when=the two differ for one id: dw timing would read no tool call of an Antigravity walkthrough; no_claim=dw's own value for these ids (scripts/dw-check holds the same four)
-    // Arrange
-    const ids = ['', 'a', 'sess-15', '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d']
+  it('does not write through a link or into a pipe put where its file belongs', () => {
+    // Value: protects=a hook never waits on, and never writes through, what stands where the timing file belongs: a link there is not followed and a pipe is not written, so a hook cannot be held up or made to write elsewhere; fails_when=the append follows a link (the lines land in the file it points at) or opens a pipe and blocks the tool call for good; no_claim=dw's own reads and writes of the log (scripts/dw-check)
+    // Arrange: a link where the owner's file belongs
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    const elsewhere = path.join(home, 'elsewhere.txt')
+    fs.writeFileSync(elsewhere, '')
+    fs.symlinkSync(elsewhere, ownerFile(home))
+    const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
 
     // Act
-    const tags = ids.map((id) => timingTag(id))
+    handleHookEvent('PreToolUse', { ...owner, toolCall }, paths, { now: () => now })
+    handleHookEvent('PostToolUse', { ...owner, toolCall }, paths, { now: () => now + 100 })
 
     // Assert
-    expect(tags).toEqual(['811c9dc5', 'e40c292c', '74b4e85c', '3327d2dd'])
+    expect(fs.readFileSync(elsewhere, 'utf8')).toBe('')
+    expect(fs.lstatSync(ownerFile(home)).isSymbolicLink()).toBe(true)
+  })
+
+  it('names a walkthrough by the tag dw computes for it', () => {
+    // Value: protects=the bridge's timing file carries the tag timing_tag in scripts/dw computes (FNV-1a, 32 bits, of "<conversation>\n<generation>", eight hex digits), so dw timing reads this walkthrough's file and no other's; fails_when=the two differ for one walkthrough: dw timing would read no tool call of an Antigravity walkthrough; no_claim=dw's own value for these (scripts/dw-check holds the same four)
+    // Arrange: [conversation id, generation]
+    const walkthroughs: [string, string][] = [
+      ['', ''],
+      ['a', 'b'],
+      ['sess-15', 'gen-1'],
+      ['0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', '1797340000-4242-7'],
+    ]
+
+    // Act
+    const tags = walkthroughs.map(([sessionId, generation]) => timingTag(sessionId, generation))
+
+    // Assert
+    expect(tags).toEqual(['0f0c6cdd', '28e4c710', '4ae12bf2', '24368e7d'])
   })
 })
 

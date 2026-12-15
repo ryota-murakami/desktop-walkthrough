@@ -73,8 +73,6 @@ enum SharedFile {
 enum TimingEvent: String {
     /// The bar was drawn for the first time after launch.
     case hudShown = "hud.shown"
-    /// A page of the Explainer said for the first time that its build rendered.
-    case pageRendered = "page.rendered"
     /// A Note that arrived is on screen: measured, ordered in and not concealed.
     case noteShown = "note.shown"
     /// A button of a Prompt card was pressed and its answer written.
@@ -83,70 +81,106 @@ enum TimingEvent: String {
     case mirrorSent = "mirror.sent"
 }
 
-/// One line of the timing log, as every writer of it writes one.
+/// What the HUD may say about an event of the timing log: a closed list, so that no text can be given.
+///
+/// Read by `timing_lines` in scripts/dw, which lets no other detail through.
+enum TimingDetail: String {
+    /// Nothing more to say.
+    case none = ""
+    /// The Note is a kept answer.
+    case keep = "keep"
+    /// The first answer of a reading card (次へ).
+    case okRead = "ok read"
+    /// The second answer of a reading card (中断).
+    case noRead = "no read"
+    /// The first answer of any other card.
+    case okCard = "ok card"
+    /// The second answer of any other card.
+    case noCard = "no card"
+
+    /// The detail of a press on a Prompt card.
+    ///
+    /// @param isFirstAnswer - True for the card's first answer (続ける, 次へ, 完了しました).
+    /// @param isReadingCard - True for a card of `dw wait-user --read`.
+    /// @returns One of the four `ok`/`no` details.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingDetail.press(isFirstAnswer: true, isReadingCard: true) // .okRead: 次へ → the next Note starts here
+    /// ```
+    static func press(isFirstAnswer: Bool, isReadingCard: Bool) -> TimingDetail {
+        switch (isFirstAnswer, isReadingCard) {
+        case (true, true): return .okRead
+        case (false, true): return .noRead
+        case (true, false): return .okCard
+        case (false, false): return .noCard
+        }
+    }
+}
+
+/// One line of the timing log, and what the HUD counts as on screen for it.
 enum TimingRule {
     /// The line for an event: `<milliseconds since 1970>\t<event>\t<detail>\n`.
     ///
     /// Called by `timingMark` in hud/HUD.swift.
     ///
     /// @param event - What happened.
-    /// @param detail - Words of the HUD's own that say more (`ok read`, `no card`): lower-case letters, digits, a
-    ///   space and a hyphen. Anything else is left out whole, so that no tab, line end or text of the user's
-    ///   can get into the log.
+    /// @param detail - What the HUD says about it.
     /// @param at - When it happened.
     /// @returns The line, its newline included.
     ///
     /// @example
     /// ```swift
-    /// TimingRule.line(.cardPress, detail: "ok read", at: Date(timeIntervalSince1970: 1797340000.123))
+    /// TimingRule.line(.cardPress, detail: .okRead, at: Date(timeIntervalSince1970: 1797340000.123))
     /// // "1797340000123\tcard.press\tok read\n"
     /// ```
-    static func line(_ event: TimingEvent, detail: String, at: Date) -> String {
-        let plain = detail.unicodeScalars.allSatisfy { ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) || $0 == " " || $0 == "-" }
-        return "\(Int64((at.timeIntervalSince1970 * 1000).rounded()))\t\(event.rawValue)\t\(plain ? detail : "")\n"
+    static func line(_ event: TimingEvent, detail: TimingDetail, at: Date) -> String {
+        "\(Int64((at.timeIntervalSince1970 * 1000).rounded()))\t\(event.rawValue)\t\(detail.rawValue)\n"
     }
 
-    /// Whether a page's render report is the first of its build: the moment `dw explain`'s page came on screen.
+    /// The name of the mark a build's first render leaves in `timing/pages/`: the build's id, when it is one.
     ///
-    /// A page reports again each time it is drawn (the reader turns back to it, the panel opens again): those are
-    /// no page that arrived, and must not end a stretch the user waited through. Called by the Explainer's message
-    /// handler for each `rendered` report.
+    /// The page hands the id back as `dw explain` gave it (a UUID, or `<ms>-<pid>-<number>`); it becomes a file
+    /// name, so anything but hex digits and hyphens (a slash, a dot, a text) is refused. Called by
+    /// `timingPageRendered` in hud/HUD.swift.
     ///
-    /// @param buildId - The build the report names; a report that names none is never counted.
-    /// @param seen - The builds counted so far; the build is added when this returns true.
-    /// @returns True the first time a build reports, false after that and for a report without a build.
+    /// @param buildId - What the render report names as its build.
+    /// @returns The id, or nil for a report without one or with one of another shape.
     ///
     /// @example
     /// ```swift
-    /// var seen: Set<String> = []
-    /// TimingRule.isFirstRender(of: "b1", seen: &seen) // true
-    /// TimingRule.isFirstRender(of: "b1", seen: &seen) // false: the reader turned back to the page
+    /// TimingRule.pageMarkName("0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D") // the same string
+    /// TimingRule.pageMarkName("../owner")                              // nil
     /// ```
-    static func isFirstRender(of buildId: String?, seen: inout Set<String>) -> Bool {
-        guard let buildId, !buildId.isEmpty else { return false }
-        return seen.insert(buildId).inserted
+    static func pageMarkName(_ buildId: String?) -> String? {
+        guard let buildId, !buildId.isEmpty, buildId.utf8.count <= 64 else { return nil }
+        let isIdShaped = buildId.unicodeScalars.allSatisfy {
+            ($0.value >= 48 && $0.value <= 57) || ($0.value >= 65 && $0.value <= 70) || ($0.value >= 97 && $0.value <= 102) || $0 == "-"
+        }
+        return isIdShaped ? buildId : nil
     }
 
     /// Whether the Note that arrived is on screen now: the moment "次へ → the next Note" ends.
     ///
-    /// A Note is ordered in once its page said how high it is, and is concealed while `dw click-xy` clicks; before
-    /// both hold the user sees nothing of it. Called by the Note panel each time it orders itself in or out.
+    /// A Note is ordered in once its page said how high it is; a panel that is concealed (the user hid the HUD, or
+    /// `dw click-xy` clicks under it) is ordered in and still invisible. Before all hold the user sees nothing of
+    /// the Note. Called by the Note panel each time it orders itself in or out.
     ///
     /// @param awaiting - The id of the Note that arrived and was not on screen yet, if any.
     /// @param open - The id of the Note that is open.
     /// @param height - The open Note's measured height in points (0 until its page reported it).
-    /// @param isVisible - Whether the panel is ordered in.
-    /// @param isConcealed - Whether the panel is hidden for a click.
-    /// @returns True when the awaited Note is the open one, measured, ordered in and not concealed.
+    /// @param isOrderedIn - Whether the panel is ordered in.
+    /// @param alpha - The panel's alpha (0 while it is concealed).
+    /// @returns True when the awaited Note is the open one, measured, ordered in and drawn.
     ///
     /// @example
     /// ```swift
-    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: true, isConcealed: false) // true
-    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: false, isConcealed: false) // false
+    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isOrderedIn: true, alpha: 1) // true
+    /// TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isOrderedIn: true, alpha: 0) // false: hidden
     /// ```
-    static func isNoteOnScreen(awaiting: String?, open: String?, height: CGFloat, isVisible: Bool, isConcealed: Bool) -> Bool {
+    static func isNoteOnScreen(awaiting: String?, open: String?, height: CGFloat, isOrderedIn: Bool, alpha: CGFloat) -> Bool {
         guard let awaiting, awaiting == open else { return false }
-        return height > 0 && isVisible && !isConcealed
+        return height > 0 && isOrderedIn && alpha > 0
     }
 }
 

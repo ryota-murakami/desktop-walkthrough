@@ -740,60 +740,74 @@ func sharedFileTests(_ report: TestReport) {
                      "{\"text\":\"次へ\"}\n", "the file that was empty")
     }
 
-    // Value: protects=issue 80: a line the HUD writes into the walkthrough's timing log is a time, an event of a
-    //   closed list and a detail of the HUD's own words; anything else given as a detail (a title, a question, a tab
-    //   or a line end) is left out whole, so that the log, which goes into the Walkthrough Record, holds no text;
-    //   fails_when=the time is in seconds or not rounded (dw timing sorts by milliseconds), or a detail with a tab, a
-    //   line end, a capital or Japanese text is written as it is;
+    // Value: protects=issue 80: a line the HUD writes into the walkthrough's timing log is a time in milliseconds, an
+    //   event of a closed list and a detail of a closed list: a title, a question or a message cannot be given as a
+    //   detail at all (the detail is a type, not a string), so the log, which goes into the Walkthrough Record, holds
+    //   no text; and a press on a card is one of four details, of which "ok read" alone starts "次へ → the next Note";
+    //   fails_when=the time is in seconds or not rounded (dw timing sorts by milliseconds), an event or a detail is
+    //   spelled otherwise than scripts/dw's timing_lines lets through (the line would be dropped), or 中断 on a
+    //   reading card is written as "ok read";
     //   seam=the rule alone; no_claim=that the HUD calls it where the user sees a thing (the bench in the VM), and
     //   dw's and the Bridge's own lines (scripts/dw-check, hooks/register.test.ts)
-    report.test("U321", "a line of the timing log is a time in milliseconds, an event and a plain detail, and no text gets in") { expect in
+    report.test("U321", "a line of the timing log is a time in milliseconds, an event and a detail of closed lists") { expect in
         // Arrange
         let at = Date(timeIntervalSince1970: 1_797_340_000.1234)
         // Act
-        let press = TimingRule.line(.cardPress, detail: "ok read", at: at)
-        let shown = TimingRule.line(.hudShown, detail: "", at: at)
-        let withTab = TimingRule.line(.noteShown, detail: "keep\tmore", at: at)
-        let withLineEnd = TimingRule.line(.noteShown, detail: "keep\nprompt\tskill", at: at)
-        let withText = TimingRule.line(.mirrorSent, detail: "質問の本文 Secret", at: at)
+        let press = TimingRule.line(.cardPress, detail: .press(isFirstAnswer: true, isReadingCard: true), at: at)
+        let shown = TimingRule.line(.hudShown, detail: .none, at: at)
+        let kept = TimingRule.line(.noteShown, detail: .keep, at: at)
+        let presses = [(true, true), (false, true), (true, false), (false, false)]
+            .map { TimingDetail.press(isFirstAnswer: $0.0, isReadingCard: $0.1).rawValue }
         // Assert
         expect.equal(press, "1797340000123\tcard.press\tok read\n", "a press of 次へ on a reading card")
         expect.equal(shown, "1797340000123\thud.shown\t\n", "the bar's first drawing")
-        expect.equal(withTab, "1797340000123\tnote.shown\t\n", "a detail with a tab in it")
-        expect.equal(withLineEnd, "1797340000123\tnote.shown\t\n", "a detail with a line end in it")
-        expect.equal(withText, "1797340000123\tmirror.sent\t\n", "a detail that is a text")
-        expect.equal([TimingEvent.hudShown, .pageRendered, .noteShown, .cardPress, .mirrorSent].map(\.rawValue),
-                     ["hud.shown", "page.rendered", "note.shown", "card.press", "mirror.sent"], "the events the HUD writes")
+        expect.equal(kept, "1797340000123\tnote.shown\tkeep\n", "a kept answer on screen")
+        expect.equal(presses, ["ok read", "no read", "ok card", "no card"], "the four presses")
+        expect.equal([TimingEvent.hudShown, .noteShown, .cardPress, .mirrorSent].map(\.rawValue),
+                     ["hud.shown", "note.shown", "card.press", "mirror.sent"], "the events the HUD writes")
+        expect.equal([TimingDetail.none, .keep, .okRead, .noRead, .okCard, .noCard].map(\.rawValue),
+                     ["", "keep", "ok read", "no read", "ok card", "no card"], "the details the HUD writes")
     }
 
-    // Value: protects=issue 80: the timing log holds the moment a thing came on screen, once: a page counts at the
-    //   first render report of its build (the reader turning back to a page, or a panel that opens again, reports
-    //   too), and a Note that arrived counts when it is measured, ordered in and not concealed for a click;
-    //   fails_when=a second report of one build counts again (次へ → next looked instant when the reader turned back a
-    //   page), a report without a build counts, or a Note counts while its panel is still ordered out or concealed
-    //   (the measure ended up to a refresh tick before the user saw the Note), or for a row the reader opened;
-    //   seam=the two rules alone; no_claim=that the Explainer and the Note panel call them (the bench in the VM reads
-    //   the lines they write)
-    report.test("U322", "a page counts once a build and a Note counts when it is really on screen") { expect in
+    // Value: protects=issue 80: "次へ → the next Note" ends when the user can see the Note: it is the open one,
+    //   its page said how high it is, the panel is ordered in, and the panel is drawn (its alpha is 0 while the user
+    //   has hidden the HUD or a click goes under it, though it is ordered in);
+    //   fails_when=a Note counts while its panel is still ordered out or invisible (the measure ended before the user
+    //   saw the Note), before it was measured, or for a row the reader opened in place of the one that arrived;
+    //   seam=the rule alone; no_claim=that the Note panel calls it with the panel's own state (the bench in the VM
+    //   reads the line it writes), and a real hidden HUD
+    report.test("U322", "a Note counts as on screen when it is the open one, measured, ordered in and drawn") { expect in
         // Arrange
-        var seen: Set<String> = []
+        let height: CGFloat = 120
         // Act
-        let first = TimingRule.isFirstRender(of: "build-1", seen: &seen)
-        let again = TimingRule.isFirstRender(of: "build-1", seen: &seen)
-        let other = TimingRule.isFirstRender(of: "build-2", seen: &seen)
-        let unnamed = TimingRule.isFirstRender(of: nil, seen: &seen)
-        let empty = TimingRule.isFirstRender(of: "", seen: &seen)
-        let onScreen = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: true, isConcealed: false)
-        let orderedOut = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: false, isConcealed: false)
-        let concealed = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 120, isVisible: true, isConcealed: true)
-        let unmeasured = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 0, isVisible: true, isConcealed: false)
-        let anotherRow = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n2", height: 120, isVisible: true, isConcealed: false)
-        let noneAwaited = TimingRule.isNoteOnScreen(awaiting: nil, open: "n1", height: 120, isVisible: true, isConcealed: false)
+        let onScreen = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: height, isOrderedIn: true, alpha: 1)
+        let orderedOut = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: height, isOrderedIn: false, alpha: 1)
+        let hidden = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: height, isOrderedIn: true, alpha: 0)
+        let unmeasured = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n1", height: 0, isOrderedIn: true, alpha: 1)
+        let anotherRow = TimingRule.isNoteOnScreen(awaiting: "n1", open: "n2", height: height, isOrderedIn: true, alpha: 1)
+        let noneAwaited = TimingRule.isNoteOnScreen(awaiting: nil, open: "n1", height: height, isOrderedIn: true, alpha: 1)
         // Assert
-        expect.equal([first, again, other, unnamed, empty], [true, false, true, false, false], "render reports of builds")
-        expect.equal(seen, ["build-1", "build-2"], "the builds counted")
-        expect.equal([onScreen, orderedOut, concealed, unmeasured, anotherRow, noneAwaited],
+        expect.equal([onScreen, orderedOut, hidden, unmeasured, anotherRow, noneAwaited],
                      [true, false, false, false, false, false], "a Note that arrived")
+    }
+
+    // Value: protects=issue 80: the mark a page's first render leaves for dw timing is a file named after the build's
+    //   id, and only an id becomes a name: a UUID as dw explain makes it, or its fallback of digits and hyphens;
+    //   fails_when=a report whose build is "../owner", a path, a text or 65 characters long makes a file of that name
+    //   (the page's own words would name a file beside the walkthrough's state), or a real id is refused (no page
+    //   would ever end a stretch);
+    //   seam=the rule alone; no_claim=that the HUD makes the mark once and dw reads and removes it (scripts/dw-check
+    //   "a page gets a line", and the bench in the VM)
+    report.test("U323", "only a build's id names the mark of a page's first render") { expect in
+        // Arrange
+        let ids = ["0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D", "1797340000123-4242-7", "abcdef01"]
+        let others: [String?] = [nil, "", "../owner", "a/b", "build.json", "ビルド", "a b", String(repeating: "a", count: 65)]
+        // Act
+        let named = ids.map { TimingRule.pageMarkName($0) }
+        let refused = others.map { TimingRule.pageMarkName($0) }
+        // Assert
+        expect.equal(named, ids.map { Optional($0) }, "ids")
+        expect.equal(refused, others.map { _ in String?.none }, "what is no id")
     }
 }
 

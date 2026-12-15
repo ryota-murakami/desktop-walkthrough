@@ -523,8 +523,6 @@ export function handleHookEvent(
       const statusText = mayShowStatus ? maskSecrets(describeAntigravityTool(toolName, args)) : undefined
       const checkTyping = isGui && now() - started < TYPING_WAIT_LIMIT_MS
       let commitOutcome: PreToolCommitResult = 'committed'
-      // True once the call stands in bridge/tool-running (a commit that threw wrote nothing there)
-      let isCounted = false
       try {
         // Revalidate owner, generation, Stop state, live heartbeat, and GUI typing flag under a
         // deadline-bounded bridge.lock.
@@ -541,7 +539,6 @@ export function handleHookEvent(
           ...(statusText === undefined ? {} : { statusText }),
           checkAskAbsent: true,
         })
-        isCounted = commitOutcome === 'committed'
       } catch (err) {
         logBridgeError(p, 'PreToolUse commitHud', err)
       }
@@ -567,9 +564,6 @@ export function handleHookEvent(
         sleepMs(TYPING_POLL_MS)
         continue
       }
-      // For dw timing: the call runs from here (its end: PostToolUse). Not before: a call that waits while the
-      // user types, or is denied, runs nothing
-      if (isCounted) appendTiming(p, sid, 'tool.start', now())
       break
     }
     // CRITICAL: empty stdout passes through without overriding Antigravity permission prompts.
@@ -578,8 +572,17 @@ export function handleHookEvent(
 
   if (event === 'PostToolUse') {
     try {
-      // For dw timing: the end of a call that was let run; a call the bridge never counted ends none
-      if (finishRunningTool(p, payload.toolCall?.id)) appendTiming(p, sid, 'tool.end', now())
+      const finished = finishRunningTool(p, payload.toolCall?.id)
+      // For dw timing: a call counts from the commit that let it run (its entry in bridge/tool-running, written
+      // under bridge.lock) to here, and both lines are written now, from the entry that ended. A call that waited
+      // while the user typed, was denied or never began for the bridge has no entry and no line; an entry taken
+      // only to keep the HUD's count right (not the call that ended for certain) has none either
+      if (finished?.isSameCall && finished.startedAt > 0) {
+        appendTiming(p, sid, readTrimmed(p.watchGen), [
+          { event: 'tool.start', at: finished.startedAt },
+          { event: 'tool.end', at: Math.max(finished.startedAt, now()) },
+        ])
+      }
     } catch (err) {
       logBridgeError(p, 'PostToolUse finishRunningTool', err)
     }
@@ -591,8 +594,10 @@ export function handleHookEvent(
 
   if (event === 'PreInvocation') {
     // For dw timing: a new invocation ends whatever tool call was still counted as running
-    appendTiming(p, sid, 'turn.end', now())
-    appendTiming(p, sid, 'turn.start', now())
+    appendTiming(p, sid, readTrimmed(p.watchGen), [
+      { event: 'turn.end', at: now() },
+      { event: 'turn.start', at: now() },
+    ])
     // No foreground tool from a prior step runs when a new LLM invocation starts: clear any
     // leftover tool-running marker (for example after a denied/aborted PreToolUse without PostToolUse).
     clearToolRunning(p)

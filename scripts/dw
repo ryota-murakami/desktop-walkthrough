@@ -182,34 +182,45 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 # While a walkthrough runs, its three sides write down when things happened: times and words from closed lists,
 # never what a command was given or printed, a prompt's words, a title or a path. dw timing reads it (cmd_timing).
 # One file a writer in <state>/timing (the owner's alone), so that no two programs write one file:
-#   dw.tsv               dw: dw.start, dw.hud, dw.page.begin, dw.page, dw.note
-#   hud.tsv              the HUD, at the moment the user sees it: hud.shown, page.rendered, note.shown, card.press,
-#                        mirror.sent (hud/HIGRules.swift TimingEvent)
-#   turn-<tag>-<n>.tsv   the Bridge of the session whose tag is <tag> (timing_tag): prompt, turn.start, turn.end,
-#                        tool.start, tool.end, reply.first. Claude Code's writes one file a turn (hooks/timing.ts),
-#                        Antigravity's one file (turn-<tag>-agy.tsv, packages/agy-bridge)
-#   session              the tag of the session that owns the walkthrough, written by dw start
+#   dw.tsv               dw: dw.start, dw.hud, dw.page, dw.note
+#   hud.tsv              the HUD, at the moment the user sees it: hud.shown, note.shown, card.press, mirror.sent
+#                        (hud/HIGRules.swift TimingEvent)
+#   turn-<tag>-<n>.tsv   a Bridge: prompt, turn.start, turn.end, tool.start, tool.end, reply.first. Claude Code's
+#                        writes one file a turn (hooks/timing.ts), Antigravity's one file (turn-<tag>-agy.tsv,
+#                        packages/agy-bridge)
+#   walkthrough          the tag of this walkthrough (timing_tag), written by dw start
+#   pages/<build>        the HUD's mark of a build's first render (an empty file): read and removed by the dw
+#                        explain of that build (timing_page_shown), and never moved into the record
 # A line is <milliseconds since 1970>\t<event>\t<detail>. The folder is made by dw start and moved into the record
-# by dw end; nobody else makes it, so a writer that comes late (the Bridge's line for dw end itself) writes nothing.
-# A Bridge names its file after its own session, and only the owner's files are read: a session that owned the
-# walkthrough before, and writes a moment after the next one began, cannot get into the new log.
+# by dw end. <tag> stands for one walkthrough of one session: a Bridge computes it from its own session id and the
+# walkthrough's generation (bridge/watch.gen), and only the files that carry the tag in `walkthrough` are read. So
+# a session that owned the walkthrough before, and the same session's walkthrough before this one, cannot get into
+# this log, however late they write.
 TIMING="$DW_HOME/timing"
 
-# The tag of a session in the names of its timing files: eight hex digits (FNV-1a, 32 bits, of the id's bytes).
-# The Bridges compute the same (timingTag in hooks/timing.ts and packages/agy-bridge/src/fs.ts). A session id
-# is not written as it is: the log holds times and words of closed lists only
+# The tag of the walkthrough GEN of the session SID in the names of its timing files: eight hex digits (FNV-1a,
+# 32 bits, of "<sid>\n<gen>"). The Bridges compute the same (timingTag in hooks/timing.ts and
+# packages/agy-bridge/src/fs.ts). Neither id is written as it is: the log holds times and words of closed lists
 timing_tag() {
-  perl -e 'my $h = 0x811c9dc5; for my $c (unpack("C*", $ARGV[0])) { $h ^= $c; $h = ($h * 0x01000193) & 0xffffffff }
-    printf "%08x", $h' -- "$1"
+  perl -e 'my $h = 0x811c9dc5; for my $c (unpack("C*", "$ARGV[0]\n$ARGV[1]")) { $h ^= $c; $h = ($h * 0x01000193) & 0xffffffff }
+    printf "%08x", $h' -- "$1" "$2"
 }
 
 # One line of dw's own: EVENT, a DETAIL out of a closed list of dw's words, and optionally the time it happened
-# at in ms (now when left out; anything that is not a number is not written). Never fails its caller
+# at in ms (now when left out; anything that is not a number is not written). Never fails its caller and never
+# waits: the file is opened without following a link and without blocking, and written only when what is open is
+# a plain file (a pipe put there would hold dw up for good)
 timing_mark() {
   [ -d "$TIMING" ] || return 0
-  case "${2:-}" in ''|back|front|keep|step|plain) ;; *) return 0 ;; esac
+  case "$1" in dw.start|dw.hud|dw.page|dw.note) ;; *) return 0 ;; esac
+  case "${2:-}" in ''|front|keep|step|plain) ;; *) return 0 ;; esac
   case "${3:-0}" in *[!0-9]*) return 0 ;; esac
-  printf '%s\t%s\t%s\n' "${3:-$(now_ms)}" "$1" "${2:-}" >> "$TIMING/dw.tsv" 2>/dev/null || true
+  perl -MFcntl -MTime::HiRes=time -e '
+    my ($path, $event, $detail, $at) = @ARGV;
+    $at = sprintf("%.0f", time * 1000) if $at eq "";
+    sysopen(my $file, $path, O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK | O_NOFOLLOW, 0600) or exit 0;
+    -f $file or exit 0;
+    syswrite($file, "$at\t$event\t$detail\n");' "$TIMING/dw.tsv" "$1" "${2:-}" "${3:-}" 2>/dev/null || true
 }
 
 # Whether the arguments of dw explain ask for a page (a file, or - for standard input), not for the panel to be
@@ -227,41 +238,94 @@ explain_page_place() {
   [ -n "$shows" ] && printf '%s' "$place"
 }
 
-# Start the log of a walkthrough that began at BEGAN (ms) and is owned by the session SID. Called by cmd_start
-# under bridge.lock, once that session is named the owner: the folder appears to the new owner's Bridge alone
+# The moment FILE was last written, in ms since 1970; nothing for what is not a plain file
+file_written_ms() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 0
+  perl -MTime::HiRes=stat -e 'my @s = stat $ARGV[0] or exit 0; printf "%.0f", $s[9] * 1000' "$1" 2>/dev/null
+}
+
+# Write that the page a dw explain put in front of the user came on screen: called by the dispatcher once
+# cmd_explain returned 0. PLACE: explain_page_place of its arguments. REPORT: the path of the HUD's report of that
+# command's own build (cmd_explain leaves it in DW_EXPLAIN_RENDERED): its name is the build's id. The HUD left a
+# mark under that id in timing/pages/ at the build's first render (timingPageRendered in hud/HUD.swift), and the
+# mark's time is the time of the line. The mark is taken away here. No mark, no line: a page rewritten while the
+# reader is on another one (--page N) renders nothing; and a page put behind the app's window is not on screen
+timing_page_shown() {
+  local place="$1" build at
+  build=$(basename "${2:-}" .json)
+  [[ "$build" =~ ^[0-9A-Fa-f-]{1,64}$ ]] || return 0
+  at=$(file_written_ms "$TIMING/pages/$build")
+  rm -f "$TIMING/pages/$build"
+  [ "$place" = front ] && [ -n "$at" ] || return 0
+  timing_mark dw.page front "$at"
+}
+
+# Start the log of the walkthrough GEN that began at BEGAN (ms) and is owned by the session SID. Called by
+# cmd_start under bridge.lock, once that session is named the owner and the generation is written: the folder
+# appears to the new owner's Bridge alone. What stands under the folder's name already (a file a writer left in
+# the instant after dw end, which the Bridge's write can do: it makes folders) is removed first
 timing_begin() {
+  rm -rf "$TIMING"
   ( umask 077; mkdir -p "$TIMING" ) 2>/dev/null || return 0
   chmod 700 "$TIMING" 2>/dev/null || true
-  ( umask 077; timing_tag "$2" > "$TIMING/session" ) 2>/dev/null || true
+  ( umask 077; timing_tag "$2" "$3" > "$TIMING/walkthrough" ) 2>/dev/null || true
   timing_mark dw.start "" "$1"
 }
 
-# Move the log into the record of the walkthrough it belongs to (<record>/timing/<when it began>), or remove it
-# when there is no record. Called by cmd_start and cmd_end, under bridge.lock, before the record's name is forgotten
+# Move the log into the record of the walkthrough it belongs to (<record>/timing/<when it began>, with -2, -3…
+# when two began in one second), or remove it when it belongs to no record. A log that belongs to a record and
+# cannot be moved there is kept beside the state (timing-unfiled/) and said, never thrown away. Called by
+# cmd_start and cmd_end, under bridge.lock, before the record's name is forgotten
 timing_archive() {
-  local dir began
+  local dir began name dest n=1
   [ -d "$TIMING" ] || return 0
+  # Marks no dw explain came back for (it was ended): they hold no time of the log, and their names are ids
+  rm -rf "$TIMING/pages"
   dir=$(record_dir)
   began=$(timing_lines "$TIMING" | head -n 1 | cut -f1)
-  if [ -n "$dir" ] && [ -n "$began" ] && mkdir -p "$dir/timing" 2>/dev/null \
-    && mv "$TIMING" "$dir/timing/$(date -r "$((began / 1000))" +%Y%m%d-%H%M%S)" 2>/dev/null; then
+  # No record, or nothing of a walkthrough in it (a file a late writer left): nothing to keep
+  if [ -z "$dir" ] || [ -z "$began" ]; then rm -rf "$TIMING"; return 0; fi
+  name=$(date -r "$((began / 1000))" +%Y%m%d-%H%M%S)
+  dest="$dir/timing/$name"
+  while [ -e "$dest" ]; do n=$((n + 1)); dest="$dir/timing/$name-$n"; done
+  if mkdir -p "$dir/timing" 2>/dev/null && mv "$TIMING" "$dest" 2>/dev/null; then return 0; fi
+  dest="$DW_HOME/timing-unfiled/$name-$$"
+  if mkdir -p "$DW_HOME/timing-unfiled" 2>/dev/null && mv "$TIMING" "$dest" 2>/dev/null; then
+    echo "dw: the timing log could not be moved into the record ($dir/timing): it is kept in $dest" >&2
     return 0
   fi
+  echo "dw: the timing log could not be moved into the record ($dir/timing) nor kept: it is removed" >&2
   rm -rf "$TIMING"
 }
 
-# The lines of a timing log in the order they happened. FOLDER holds dw.tsv, hud.tsv, the owner's tag in
-# `session` and the Bridges' turn-<tag>-<n>.tsv: only the files of the owner's tag are read. Only a line of three
-# fields passes, with a time first, an event of small letters and dots, and a detail of small letters, digits,
-# spaces and hyphens: whatever else got into a file is not printed
+# The lines of a timing log in the order they happened. FOLDER holds dw.tsv, hud.tsv, the walkthrough's tag in
+# `walkthrough` and the Bridges' turn-<tag>-<n>.tsv: only the files of that tag are read. Only a line of three
+# fields passes, with a time first, an event of the closed list and a detail of the closed list: whatever else
+# got into a file is not printed. Each file is opened without following a link and without waiting, and read
+# only when what is open is a plain file
 timing_lines() {
-  local tag
-  tag=$(head -c 8 "$1/session" 2>/dev/null)
-  case "$tag" in *[!0-9a-f]*|"") tag="" ;; esac
-  {
-    cat "$1/dw.tsv" "$1/hud.tsv" 2>/dev/null
-    [ -z "$tag" ] || cat "$1"/turn-"$tag"-*.tsv 2>/dev/null
-  } | LC_ALL=C awk -F '\t' 'NF == 3 && $1 ~ /^[0-9]+$/ && $2 ~ /^[a-z.]+$/ && $3 ~ /^[a-z0-9 -]*$/' | sort -n -s -k1,1
+  perl -MFcntl -e '
+    my $folder = shift;
+    my $read = sub { my ($path) = @_;
+      sysopen(my $file, $path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or return "";
+      -f $file or return "";
+      local $/; my $text = <$file>; defined $text ? $text : "" };
+    my ($tag) = $read->("$folder/walkthrough") =~ /\A([0-9a-f]{8})\s*\z/;
+    my @files = ("$folder/dw.tsv", "$folder/hud.tsv");
+    push @files, sort glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
+    my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "ok read", "ok card", "no read", "no card");
+    my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note hud.shown note.shown card.press mirror.sent
+      prompt turn.start turn.end tool.start tool.end reply.first);
+    my @lines;
+    for my $path (@files) {
+      for my $line (split /\n/, $read->($path)) {
+        my @field = split /\t/, $line, -1;
+        next unless @field == 3 && $field[0] =~ /\A[0-9]{1,15}\z/ && $events{$field[1]} && $details{$field[2]};
+        push @lines, \@field;
+      }
+    }
+    # A stable sort: lines of one millisecond stay in the order of their files and of their writing
+    print join("\t", @$_), "\n" for sort { $a->[0] <=> $b->[0] } @lines;' "$1"
 }
 
 # The rows dw timing prints, one line each: id, limit in ms, and the words. The limits are those of issue 80,
@@ -287,16 +351,15 @@ ROWS
 # - question: from a message that left the Mirror to the first text of the reply, or to the answer's kept Note
 #   when that comes first
 # What counts as a page or Note that came on screen:
-# - a page that a dw explain of the walkthrough built (dw.page, written when that command confirmed its own
-#   build's render), at the moment the HUD saw a build render for the first time since that command began
-#   (page.rendered), else at dw.page itself. A page the reader turns back to, or one a resume puts back into the
-#   panel, is built by no such command and ends nothing. A page put behind the app's window (--back) is not on
-#   screen: it ends nothing either
+# - a page that a dw explain of the walkthrough put in front (dw.page: its time is the moment the HUD saw that
+#   command's own build render for the first time, see timing_page_shown). A page the reader turns back to, a
+#   page a resume puts back, a page rewritten out of sight and a page put behind the app's window have no such line
 # - a Note that arrived, at the moment it was measured, ordered in and not concealed (note.shown); a log without
 #   the HUD's lines (an older HUD) is measured to dw's own (dw.hud, dw.note). A kept Note is an answer: it ends a
 #   question and nothing else
 # dw start itself is a command: when no tool call is open at dw.start (Antigravity's bridge does not see the call
-# that starts the walkthrough: it has no owner yet), the time up to dw.hud counts as commands.
+# that starts the walkthrough: it has no owner yet), the time up to dw.hud counts as commands; without a dw.hud
+# (the HUD did not come up) that stretch ends at the next line that shows dw start is over.
 timing_measure() {
   perl -e '
     use strict; use warnings;
@@ -306,22 +369,23 @@ timing_measure() {
     my ($start, $start_busy, $hud_done, $page_done);
     my ($press, $press_busy, $began_between);
     my ($asked, $asked_busy);
-    my ($rendered, $own_start);
-    # A stretch that began at $from (with $from_busy of commands before it) ended at $t (with $t_busy before it)
-    my $emit = sub { my ($row, $t, $t_busy, $from, $from_busy) = @_;
-      printf "%s\t%d\t%d\t%d\n", $row, $t - $from, $t_busy - $from_busy, ($t - $from) - ($t_busy - $from_busy) };
+    my $own_start = 0;
+    # A stretch that began at $from (with $from_busy of commands before it) ended at $t
+    my $emit = sub { my ($row, $t, $from, $from_busy) = @_;
+      printf "%s\t%d\t%d\t%d\n", $row, $t - $from, $busy - $from_busy, ($t - $from) - ($busy - $from_busy) };
     # A page or Note came on screen at $t: the first one of the walkthrough, and the one after a press of 次へ
-    my $on_screen = sub { my ($t, $t_busy) = @_;
-      if (defined $start && !$page_done) { $emit->("first-page", $t, $t_busy, $start, $start_busy); $page_done = 1 }
-      if (defined $press) { $emit->($began_between ? "next" : "next-prepared", $t, $t_busy, $press, $press_busy); undef $press }
+    my $on_screen = sub { my ($t) = @_;
+      if (defined $start && !$page_done) { $emit->("first-page", $t, $start, $start_busy); $page_done = 1 }
+      if (defined $press) { $emit->($began_between ? "next" : "next-prepared", $t, $press, $press_busy); undef $press }
     };
     for my $line (@lines) {
       my ($t, $event, $detail) = ($line->[0] + 0, $line->[1], defined $line->[2] ? $line->[2] : "");
-      # A clock that went back (the time was set) is not time that passed
-      $busy += $t - $last if $depth > 0 && defined $last && $t > $last;
+      $busy += $t - $last if $depth > 0 && defined $last;
       $last = $t;
-      # dw start ends with the HUD up: a stretch of commands that dw opened itself ends here
-      if ($event eq "dw.hud" && $own_start) { $depth-- if $depth > 0; $own_start = 0 }
+      # dw start ends with the HUD up; when dw.hud never came, any later line of dw or the Bridge shows it is over
+      if ($own_start && $event =~ /^(dw\.hud|dw\.page|dw\.note|tool\.start|tool\.end|turn\.start|turn\.end)$/) {
+        $depth-- if $depth > 0; $own_start = 0;
+      }
       # dw noticed it a poll later than the HUD showed it: used only when the HUD wrote no line of its own
       unless ($hud_writes) {
         $event = "hud.shown" if $event eq "dw.hud";
@@ -330,32 +394,23 @@ timing_measure() {
       if ($event eq "tool.start") { $depth++; $began_between = 1 if defined $press }
       elsif ($event eq "tool.end") { $depth-- if $depth > 0 }
       # A tool call whose end was never written must not count on into the next turn
-      elsif ($event eq "turn.end") { $depth = 0; $own_start = 0 }
+      elsif ($event eq "turn.end") { $depth = 0 }
       elsif ($event eq "prompt" && $detail eq "skill") { ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0) }
       elsif ($event eq "dw.start") {
         ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0) if !defined $start || $hud_done;
         if ($depth == 0) { $depth = 1; $own_start = 1 }
       }
-      elsif ($event eq "hud.shown") {
-        if (defined $start && !$hud_done) { $emit->("hud", $t, $busy, $start, $start_busy); $hud_done = 1 }
-      }
-      # A dw explain began to build a page: what rendered before it is not its page
-      elsif ($event eq "dw.page.begin") { undef $rendered }
-      elsif ($event eq "page.rendered") { $rendered = [$t, $busy] }
-      elsif ($event eq "dw.page") {
-        next if $detail eq "back";
-        $on_screen->(defined $rendered ? @$rendered : ($t, $busy));
-      }
+      elsif ($event eq "hud.shown") { if (defined $start && !$hud_done) { $emit->("hud", $t, $start, $start_busy); $hud_done = 1 } }
+      elsif ($event eq "dw.page") { $on_screen->($t) if $detail eq "front" }
       elsif ($event eq "note.shown") {
-        if ($detail eq "keep") {
-          if (defined $asked) { $emit->("question", $t, $busy, $asked, $asked_busy); undef $asked }
-        } else { $on_screen->($t, $busy) }
+        if ($detail eq "keep") { if (defined $asked) { $emit->("question", $t, $asked, $asked_busy); undef $asked } }
+        else { $on_screen->($t) }
       }
       elsif ($event eq "card.press") {
         if ($detail eq "ok read") { ($press, $press_busy, $began_between) = ($t, $busy, 0) } else { undef $press }
       }
       elsif ($event eq "mirror.sent") { ($asked, $asked_busy) = ($t, $busy) }
-      elsif ($event eq "reply.first") { if (defined $asked) { $emit->("question", $t, $busy, $asked, $asked_busy); undef $asked } }
+      elsif ($event eq "reply.first") { if (defined $asked) { $emit->("question", $t, $asked, $asked_busy); undef $asked } }
     }'
 }
 
@@ -4853,7 +4908,6 @@ debug_show() {
     # dw explain's own gate takes a new measure of the inbox
     ( yield_to_user ); part=$?
     case "$part" in 75|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
-    timing_mark dw.page.begin back
     ( cmd_explain "$scratch/page.md" --title "$title" --back ); part=$?
     # The gate ended it (the user sent a message or is still typing, 75; the stop button, 130): nothing more
     # is shown and no Pause is journaled, as for any command the gate ends
@@ -4864,7 +4918,6 @@ debug_show() {
     [ "$part" = 0 ] || status=$part
     # The page's number, for the case that its step list must be taken back (the Note below could not add the step)
     [ "$part" != 0 ] || page_n=$(jq -r '[.pages[]?.n] | max // empty' "$EXPLAIN/index.json" 2>/dev/null)
-    [ "$part" != 0 ] || timing_mark dw.page back
     # Behind the frontmost window the panel would still lie over the other one (the browser and the IDE sit
     # side by side): it is closed, and the book button on the bar opens the page. After the page was
     # acknowledged, so the HUD does not take the request for the page's own
@@ -5215,6 +5268,7 @@ launch_hud() {
     waited=$((waited + 1))
   done
   if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ] && kill -0 "$launched" 2>/dev/null; then
+    timing_mark dw.hud
     return 0
   fi
   return 1
@@ -5293,7 +5347,7 @@ cmd_start() {
   printf '%s\n' "$watch_gen" > "$BRIDGE/watch.gen"
   printf '%s\n' "$harness" > "$BRIDGE/harness"
   printf '%s' "$sid" > "$BRIDGE/owner"
-  timing_begin "$began_ms" "$sid"
+  timing_begin "$began_ms" "$sid" "$watch_gen"
   echo "準備中…" > "$DW_HOME/status.txt"
   rm -f "$DW_HOME/hud-closed-by-user"
   printf '%s' "${owner:-}" > "$DW_HOME/owner.pid"
@@ -6064,9 +6118,9 @@ case "${1:-}" in
   step)     shift; cmd_step "$*" ;;
   say)      shift; cmd_say "$*" ;;
   # The page's time is written here, not in cmd_explain (whose text the explain protocol's check holds to its model)
-  explain)  shift; explain_place=$(explain_page_place "$@") && timing_mark dw.page.begin "$explain_place"
+  explain)  shift; explain_place=$(explain_page_place "$@")
             cmd_explain "$@"; explain_status=$?
-            [ "$explain_status" != 0 ] || [ -z "$explain_place" ] || timing_mark dw.page "$explain_place"
+            [ "$explain_status" != 0 ] || timing_page_shown "$explain_place" "${DW_EXPLAIN_RENDERED:-}"
             exit "$explain_status" ;;
   timing)   shift; cmd_timing "$@" ;;
   gate)     gate ;;

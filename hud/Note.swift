@@ -363,17 +363,17 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         let wanted = openID.map { (heights[$0] ?? 0) > 0 || (panel.isVisible && !placesBesideAnchor) } ?? false
         // Out of the way while `dw click-xy` clicks: a floating card would swallow a click that lands on it.
         // Concealed before it is ordered in: a note that opens while the HUD is hidden never shows
-        let isConcealed = exists(mirrorSuspendPath)
-        panel.setConcealed(isConcealed)
+        panel.setConcealed(exists(mirrorSuspendPath))
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
         if !wanted, panel.isVisible { panel.orderOut(nil) }
-        // For dw timing: the Note that arrived is on screen from here (another row the reader opened ends the wait)
+        // For dw timing: the Note that arrived is on screen from here (another row the reader opened ends the wait).
+        // The panel's alpha says whether it is drawn: it is 0 while the HUD is hidden or a click goes under it
         guard let awaited = awaitsFirstShow else { return }
         if awaited != openID {
             awaitsFirstShow = nil
         } else if TimingRule.isNoteOnScreen(awaiting: awaited, open: openID, height: heights[awaited] ?? 0,
-                                            isVisible: panel.isVisible, isConcealed: isConcealed) {
-            timingMark(.noteShown, note(awaited)?.row.kept == true ? "keep" : "")
+                                            isOrderedIn: panel.isVisible, alpha: panel.alphaValue) {
+            timingMark(.noteShown, note(awaited)?.row.kept == true ? .keep : .none)
             awaitsFirstShow = nil
         }
     }
@@ -738,8 +738,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         } else {
             reframe(animated: panel.isVisible)
         }
-        // Measured: the Note shows now, not at the next refresh tick
-        showOrHide()
+        // Measured: the Note shows now, not at the next refresh tick. Through refresh, which reads the Notes' files
+        // first: a Note that was taken away while its page loaded is not shown for the moment until the next tick
+        refresh()
     }
 
     /// Tell `dw note` where the open Note is: `{"id", "frame"}` in its own file.

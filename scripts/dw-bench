@@ -20,9 +20,10 @@
 # state folder and a records folder of its own: run it in the Cua VM or in CI, never on the screen the user works
 # at. It refuses while a walkthrough's HUD runs.
 #
-# Nothing it starts can hold it up: each command and each look for the button has a time limit, the chained
-# command runs in a process group that is ended as one, and the bench's HUD is ended and seen gone before the
-# next run and before the scratch folder is removed.
+# Nothing it starts can hold it up: every program it runs (each command, each look for the button, the helper's
+# build) runs under a supervisor, in a process group of its own, with a time limit; at the limit the whole group
+# is ended (TERM, then KILL) and reaped. The bench's HUD is ended and seen gone before the next run and before the
+# scratch folder is removed, and a dw end that fails is a failed run.
 #
 # Usage: scripts/dw-bench [--runs N] [--out DIR] [--press click|file]
 #   --runs N     measured runs (default 10)
@@ -80,40 +81,65 @@ fi
 [ ! -d "$state_of_machine/explain/vendor" ] || { mkdir -p "$DW_HOME/explain" && cp -Rp "$state_of_machine/explain/vendor" "$DW_HOME/explain/vendor"; }
 
 DW="$repo/scripts/dw"
-# The bench's hand: a real click on a button of the HUD, found by its label (fixtures/bench/press.swift)
-if [ "$press" = click ]; then
-  swiftc -O -swift-version 5 "$repo/fixtures/bench/press.swift" -o "$scratch/press" 2> "$out/press-build.log" \
-    || not_run "the bench's press helper did not build (see $out/press-build.log); --press file runs without it"
-fi
 now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 
 # The longest one command of a run may take: dw start of the warm-up run builds the HUD's program
 COMMAND_LIMIT_S=300
-# Run "$@" for at most LIMIT seconds: a command that hangs is ended by the alarm (status 142), so a run fails
-# with a line in its log and the bench goes on to its end
-bounded() {
-  local limit="$1"; shift
-  perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"
-}
-# The id of the bench's own HUD, when one runs and is the HUD's program; else nothing
-bench_hud() {
-  local id
-  id=$(cat "$DW_HOME/hud.pid" 2> /dev/null)
-  case "$id" in ''|*[!0-9]*) return 0 ;; esac
-  ps -p "$id" -o comm= 2> /dev/null | grep -q 'StatusHUD' && printf '%s' "$id"
-}
-# End the bench's HUD (dw end, then the process itself) and see it gone. HUD: the id it had before the end.
-# Status 1 when it still runs after 5 s
+# Run "$@" for at most LIMIT seconds, under a supervisor: the command runs in a process group of its own, and at
+# the limit (or when the supervisor is told to end) the whole group gets TERM, then KILL after 2 s, and is reaped,
+# so no child of a command that hangs lives on with the bench's files or holds a pipe of the bench open. Status:
+# the command's own; 142 at the limit; 127 when it could not be run. A program the command leaves running on
+# purpose (dw start leaves the HUD) stays, unless the limit was hit. SUPERVISOR is the program itself, for the one
+# place that runs it in the background and must be able to tell it to end
+SUPERVISOR='
+    use strict; use warnings; use POSIX ();
+    my ($limit, @command) = @ARGV;
+    my $child = fork();
+    defined $child or exit 127;
+    if (!$child) { setpgrp(0, 0); exec { $command[0] } @command or POSIX::_exit(127) }
+    # The group exists once either side has made it
+    setpgrp($child, $child);
+    my $ended_by = 0;
+    my $end_group = sub { $ended_by = $_[0]; kill "TERM", -$child };
+    local $SIG{ALRM} = sub { $end_group->(142) };
+    local $SIG{TERM} = sub { $end_group->(143) };
+    local $SIG{INT} = sub { $end_group->(130) };
+    alarm $limit;
+    my $status = 0;
+    while (1) { my $got = waitpid($child, 0); if ($got == $child) { $status = $?; last } last if $got == -1 && !$!{EINTR} }
+    alarm 0;
+    if ($ended_by) {
+      # What is left of the group after 2 s is killed, and seen gone
+      for (1 .. 20) { last unless kill 0, -$child; select(undef, undef, undef, 0.1) }
+      kill "KILL", -$child;
+      for (1 .. 20) { last unless kill 0, -$child; select(undef, undef, undef, 0.1) }
+      exit $ended_by;
+    }
+    exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);'
+bounded() { perl -e "$SUPERVISOR" "$@"; }
+
+# The bench's hand: a real click on a button of the HUD, found by its label (fixtures/bench/press.swift)
+if [ "$press" = click ]; then
+  bounded "$COMMAND_LIMIT_S" swiftc -O -swift-version 5 "$repo/fixtures/bench/press.swift" -o "$scratch/press" 2> "$out/press-build.log" \
+    || not_run "the bench's press helper did not build (see $out/press-build.log); --press file runs without it"
+fi
+
+# The ids of the bench's own HUDs: the processes of the HUD's program in the bench's state folder, whether or not
+# one has written hud.pid yet. One a line; nothing when none runs
+bench_huds() { pgrep -f "^$DW_HOME/bin/StatusHUD" 2> /dev/null; }
+# End the bench's walkthrough and its HUD, and see every HUD of the bench gone. Status 1 when dw end failed (what
+# it would have closed may still be open) or a HUD still runs after 5 s; what went wrong is said on standard error
 end_hud() {
-  local hud="$1" waited=0
-  bounded 60 "$DW" end
-  [ -n "$hud" ] || return 0
-  while kill -0 "$hud" 2> /dev/null; do
-    [ "$waited" != 20 ] || kill "$hud" 2> /dev/null
-    [ "$waited" != 40 ] || kill -9 "$hud" 2> /dev/null
-    [ "$waited" -lt 50 ] || return 1
+  local ended=0 waited=0 hud
+  [ ! -e "$DW_HOME/bridge/owner" ] && [ -z "$(bench_huds)" ] && return 0
+  bounded 60 "$DW" end || { ended=$?; echo "dw-bench: dw end failed (status $ended)" >&2; }
+  while [ -n "$(bench_huds)" ]; do
+    if [ "$waited" = 20 ]; then for hud in $(bench_huds); do kill "$hud" 2> /dev/null; done; fi
+    if [ "$waited" = 40 ]; then for hud in $(bench_huds); do kill -9 "$hud" 2> /dev/null; done; fi
+    if [ "$waited" -ge 50 ]; then echo "dw-bench: the bench's HUD still runs (pid $(bench_huds | tr '\n' ' '))" >&2; return 1; fi
     sleep 0.1; waited=$((waited + 1))
   done
+  [ "$ended" = 0 ]
 }
 
 # The lines the Bridge would write for the run: the prompt that ran the command, and when each tool call began
@@ -138,7 +164,7 @@ press_next() {
   id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2> /dev/null)
   [ -n "$id" ] || return 1
   if [ "$press" = click ]; then
-    hud=$(bench_hud); [ -n "$hud" ] || return 1
+    hud=$(bench_huds | head -n 1); [ -n "$hud" ] || return 1
     until_ms=$(($(now_ms) + 4000))
     until bounded 2 "$scratch/press" "$hud" "次へ"; do
       [ "$(now_ms)" -lt "$until_ms" ] || return 1
@@ -161,32 +187,33 @@ one_run() {
     as_tool_call "$DW" step "bench" || return 1
     as_tool_call "$DW" explain "$repo/fixtures/bench/page.md" --title "bench" || return 1
     as_tool_call "$DW" note "$repo/fixtures/bench/step-1.md" --step "first" --planned "$repo/fixtures/bench/planned.txt" || return 1
-    # The prepared step: one tool call that waits for the press and shows the next Note behind it. In a process
-    # group of its own with a limit of 90 s, so that a failed press, or a command of it that hangs, ends all of it
+    # The prepared step: one tool call that waits for the press and shows the next Note behind it. Under the
+    # supervisor, with a limit of 90 s: a failed press ends it (TERM to the supervisor ends the whole group)
     bridge_mark tool.start waiting
-    perl -e 'setpgrp(0, 0); alarm 90; exec @ARGV or exit 127' /bin/bash -c \
-      'DW_ASK_WAIT=30 "$1" wait-user --read --step && "$1" note "$2" --step "second"' chain "$DW" "$repo/fixtures/bench/step-2.md" &
+    # (the supervisor itself, not the function: $! is then the supervisor, which a TERM must reach)
+    perl -e "$SUPERVISOR" 90 /bin/bash -c 'DW_ASK_WAIT=30 "$1" wait-user --read --step && "$1" note "$2" --step "second"' \
+      chain "$DW" "$repo/fixtures/bench/step-2.md" &
     chain=$!
     while [ ! -f "$DW_HOME/ask.json" ] && [ "$waited" -lt 100 ]; do sleep 0.05; waited=$((waited + 1)); done
-    press_next || { kill -TERM -- "-$chain" 2> /dev/null; wait "$chain" 2> /dev/null; return 1; }
-    wait "$chain" || { kill -TERM -- "-$chain" 2> /dev/null; return 1; }
+    press_next || { kill -TERM "$chain" 2> /dev/null; wait "$chain" 2> /dev/null; return 1; }
+    wait "$chain" || return 1
     bridge_mark tool.end waiting
     bridge_mark turn.end
   } > "$log" 2>&1
-  # Into the log as the file of the walkthrough's owner: dw timing reads the files that carry the owner's tag
-  cp "$bridge_lines" "$DW_HOME/timing/turn-$(cat "$DW_HOME/timing/session")-bench.tsv" || return 1
+  # Into the log as a file of this walkthrough: dw timing reads the files that carry the walkthrough's tag
+  cp "$bridge_lines" "$DW_HOME/timing/turn-$(cat "$DW_HOME/timing/walkthrough")-bench.tsv" || return 1
   measured=$(bounded 60 "$DW" timing --tsv 2>> "$log") || return 1
   cp -R "$DW_HOME/timing" "$out/$name-timing" 2> /dev/null
   # The next run starts a HUD of its own: this one is ended and seen gone first
-  end_hud "$(bench_hud)" >> "$log" 2>&1 || { echo "the HUD of $name did not end" >> "$log"; return 1; }
+  end_hud >> "$log" 2>&1 || return 1
   printf '%s\n' "$measured"
 }
 
 # At the end, however the bench ends: its HUD is ended and seen gone, and only then is the scratch folder removed
-# (a HUD that still runs keeps its state folder, and the bench says where it is)
+# (after a dw end that failed, or with a HUD that still runs, the state folder stays, and the bench says where)
 cleanup() {
-  if ! end_hud "$(bench_hud)" > /dev/null 2>&1; then
-    echo "dw-bench: the bench's HUD (pid $(bench_hud)) still runs; its state stays in $scratch" >&2
+  if ! end_hud > /dev/null; then
+    echo "dw-bench: the bench's state stays in $scratch" >&2
     return
   fi
   case "$out" in "$scratch"/*) ;; *) rm -rf "$scratch" ;; esac
@@ -212,25 +239,34 @@ while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
 done
 
 # The table: every sample, the median and the 95th percentile (nearest rank: of ten samples, the largest) against
-# the limit of issue 80. Rows the bench cannot measure print "-"
+# the limit of issue 80. Rows the bench cannot measure print "-". A row counts only when every run measured it
+# exactly once, with a line of the right shape: times that are whole, not negative, and add up (commands +
+# outside = total). Anything else is said and fails the bench: a missing or doubled sample is a wrong measure
 RUNS="$runs" PRESS="$press" perl -CS -e '
   use strict; use warnings; use utf8;
   my %limit = (hud => 5000, "first-page" => 20000, "next-prepared" => 3000);
   my @rows = (["hud", "/desktop-walkthrough → the HUD on screen"], ["first-page", "/desktop-walkthrough → the first page or Note"],
               ["next-prepared", "次へ → the next Note or page, prepared"]);
-  my (%samples, %warm);
+  my (%sample, %warm, @wrong);
   while (my $line = <STDIN>) {
-    chomp $line; my ($run, $row, $total) = split /\t/, $line;
-    next unless defined $total;
-    if ($run eq "warm-up") { $warm{$row} = $total } else { push @{ $samples{$row} }, $total }
+    chomp $line; my @field = split /\t/, $line, -1;
+    my ($run, $row, $total, $commands, $outside) = @field;
+    my $unreadable = grep { !defined $_ || !/\A[0-9]{1,9}\z/ } ($total, $commands, $outside);
+    if (@field != 5 || $unreadable) { push @wrong, "a line that is no measurement: $line"; next }
+    if ($commands + $outside != $total) { push @wrong, "$run $row: $commands + $outside is not $total"; next }
+    next unless exists $limit{$row};
+    if ($run eq "warm-up") { $warm{$row} = $total; next }
+    if (exists $sample{$row}{$run}) { push @wrong, "$run measured $row twice"; next }
+    $sample{$row}{$run} = $total;
   }
   my $s = sub { sprintf "%.2f s", $_[0] / 1000 };
   my $missed = 0;
   printf "%3s %9s %9s %9s %6s      %s\n", "n", "median", "p95", "warm-up", "limit", "commands alone, no model: from → to";
   for my $row (@rows) {
     my ($id, $words) = @$row;
-    my @m = sort { $a <=> $b } @{ $samples{$id} || [] };
-    if (@m < $ENV{RUNS}) { printf "%3d %9s %9s %9s %4d s  ✗   %s (%d of %d runs measured it)\n", scalar @m, "-", "-", "-", $limit{$id} / 1000, $words, scalar @m, $ENV{RUNS}; $missed = 1; next }
+    my @absent = grep { !exists $sample{$id}{"run-$_"} } 1 .. $ENV{RUNS};
+    my @m = sort { $a <=> $b } map { $sample{$id}{"run-$_"} } grep { exists $sample{$id}{"run-$_"} } 1 .. $ENV{RUNS};
+    if (@absent) { printf "%3d %9s %9s %9s %4d s  ✗   %s (not measured by run %s)\n", scalar @m, "-", "-", "-", $limit{$id} / 1000, $words, join(", ", @absent); $missed = 1; next }
     my $median = $m[int(@m / 2)];
     my $rank = int(0.95 * @m); $rank++ if $rank < 0.95 * @m; my $p95 = $m[$rank - 1];
     my $ok = $p95 <= $limit{$id};
@@ -241,6 +277,7 @@ RUNS="$runs" PRESS="$press" perl -CS -e '
   printf "%3s %9s %9s %9s %4d s      %s\n", "-", "-", "-", "-", 10, "次へ → the next Note or page, not prepared (needs a model: dw timing on a real walkthrough)";
   printf "%3s %9s %9s %9s %4d s      %s\n", "-", "-", "-", "-", 5, "a Mirror question → the first line of the answer (needs a model: dw timing on a real walkthrough)";
   print "    次へ was written as a file, not pressed: its time is the bench'"'"'s own, a few ms before the HUD would write it\n" if $ENV{PRESS} eq "file";
+  if (@wrong) { print "  ✗ $_\n" for @wrong; $missed = 1 }
   exit $missed;
 ' < "$out/bench.tsv"
 table=$?

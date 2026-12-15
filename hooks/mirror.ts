@@ -2,7 +2,7 @@ import type { EngineInterface, Register, RenderPropsOf, TurnStepChunk } from 'cl
 
 import type { LiveDocument, Row, Text, ToolCall, TranscriptDocument } from '../packages/protocol/src/index'
 import { maskSecrets } from './secrets'
-import { noteTimingReplyText } from './timing'
+import { noteTimingReplyText, noteTimingRequest } from './timing'
 
 /**
  * What the Bridge writes for the Mirror: the Session's conversation as Rows, and the live state the
@@ -767,6 +767,8 @@ export function registerMirror(on: On, isWatched: () => boolean) {
   on('turn.step', async function* ($, e, next) {
     // A subagent's responses, and a Session nobody watches, pass untouched
     if (e.agentId !== undefined || e.turnId !== M.turn || !isWatched()) return yield* next(e)
+    // For dw timing: the model is asked again; what it writes from here can answer a message that waits
+    noteTimingRequest()
     if (typeof e.effort === 'string') setLive({ effort: e.effort })
     const stream = next(e)
     let arrived = 0
