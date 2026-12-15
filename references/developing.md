@@ -186,6 +186,14 @@ U268 to U270 in `hud-tests/unit/HIGRulesTests.swift` (with `W86` to `W89` in `hu
 | W90 | a press on a Prompt card that `dw` has just replaced reaches the inbox as a late answer and leaves the new card in place; the rest of a double click does not answer the new card | the same |
 | W91 | a press on the Prompt card that `ask.json` still holds removes `ask.json` and hides the card, with and without `dw` waiting | the same |
 
+U278 to U280 in `hud-tests/unit/HIGRulesTests.swift` cover the one way the HUD appends a line to a file that `dw` and the Bridges write too (`SharedFile.append`, issue 71): `appendJournal` and `appendLine` open the file for appending, never through a link and never waiting on a pipe, write the whole line in one `write`, and say whether it was written. U278 runs `/bin/sh` appending with `>>` beside it, as `journal_to` in `scripts/dw` does.
+
+| Id | What | When it fails |
+| --- | --- | --- |
+| U278 | a journal line the HUD writes while `dw` appends its own is never overwritten: 100 lines each, all 200 found, in five rounds | the line carries the value found and the value expected |
+| U279 | nothing is written through a link at `journal.md`, a pipe nobody reads is not waited on, a pipe with a reader and a folder take nothing, and each says so | the same |
+| U280 | a missing `inbox.jsonl` is made readable by its owner only (0600); a missing `journal.md` is not made | the same |
+
 ## Checks for the code preview
 
 A code preview shows only while a reader's pointer rests on a code link of an explainer page, and the code it shows was read by `dw explain` before that. Four checks cover its four parts, without a walkthrough and without a reader.

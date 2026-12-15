@@ -7,6 +7,7 @@
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
 // - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
 // - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
+// - One line appended to a file dw and the Bridges write too: whole, never through a link or into a pipe (U278 to U280)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -570,5 +571,134 @@ func parkedPromptRuleTests(_ report: TestReport) {
         expect.equal(pointerLeft.revealArmed, true, "arms hover once pointer leaves strip")
         expect.equal(pointerReturned.hoverRevealed, true, "armed hover reveals card on strip entry")
         expect.equal(unpinnedLeft.hoverRevealed, false, "unpinned hover collapses when pointer leaves expanded card")
+    }
+}
+
+/// A scratch folder of the run's own, removed by the caller.
+///
+/// @param tag - What the folder is for, in its name.
+/// @returns The folder's path.
+private func scratchFolder(_ tag: String) -> String {
+    let folder = NSTemporaryDirectory() + "dw-\(tag)-\(UUID().uuidString)"
+    try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+/// The lines of a file, without their newlines; none for a file that is missing.
+private func lines(of path: String) -> [String] {
+    ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+}
+
+/// U278 to U280: one line appended to a file that `dw` and the Bridges write too (issue 71).
+func sharedFileTests(_ report: TestReport) {
+    // Value: protects=issue 71: a journal line the HUD writes while dw appends its own lines with >> overwrites none of
+    //   them: 100 lines from each writer, all 200 are in the file;
+    //   fails_when=SharedFile.append seeks to the end and writes without O_APPEND, so a line dw appended between the seek
+    //   and the write is written over;
+    //   seam=a /bin/sh loop appends with >> as journal_to in scripts/dw does, started first and running while the HUD's
+    //   lines go out; the file read back;
+    //   no_claim=a journal on a network volume, where O_APPEND may not hold; that every round makes the writers meet (the
+    //   HUD's lines are spread over dw's, and five rounds run, to make it likely)
+    report.test("U278", "a journal line the HUD writes while dw appends its own is never overwritten: 100 lines each, all 200 found") { expect in
+        // Arrange
+        let folder = scratchFolder("u278")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        // Five rounds: the writers meet in most rounds, so a lost line shows in nearly every run
+        var rounds: [(written: Int, found: [String])] = []
+        // Act
+        for round in 0..<5 {
+            let journal = "\(folder)/journal-\(round).md"
+            FileManager.default.createFile(atPath: journal, contents: nil)
+            let dw = Process()
+            dw.executableURL = URL(fileURLWithPath: "/bin/sh")
+            dw.arguments = ["-c", "i=0; while [ \"$i\" -lt 100 ]; do printf -- '- dw %s\\n' \"$i\" >> \"$1\"; i=$((i + 1)); done", "sh", journal]
+            try? dw.run()
+            // dw's first line is there before the HUD's: the two writers run at the same time
+            let started = Date()
+            while lines(of: journal).isEmpty, Date().timeIntervalSince(started) < 5 { usleep(200) }
+            var written = 0
+            for index in 0..<100 {
+                if SharedFile.append("- hud \(index)\n", to: journal, create: false) { written += 1 }
+                usleep(50)
+            }
+            dw.waitUntilExit()
+            rounds.append((written, lines(of: journal)))
+        }
+        // Assert
+        for (round, result) in rounds.enumerated() {
+            expect.equal(result.written, 100, "round \(round + 1): lines the HUD's appends said they wrote")
+            expect.equal(result.found.count, 200, "round \(round + 1): lines in the journal")
+            expect.equal(Set(result.found.filter { $0.hasPrefix("- dw ") }), Set((0..<100).map { "- dw \($0)" }), "round \(round + 1): dw's 100 lines")
+            expect.equal(Set(result.found.filter { $0.hasPrefix("- hud ") }), Set((0..<100).map { "- hud \($0)" }), "round \(round + 1): the HUD's 100 lines")
+        }
+    }
+
+    // Value: protects=issue 71: the HUD writes nothing through a link at journal.md, as dw refuses one (journal_writable);
+    //   a pipe at a Bridge file is not waited on, a pipe that has a reader and a folder take nothing; each says it was
+    //   not written;
+    //   fails_when=SharedFile.append follows a link, opens a pipe without O_NONBLOCK (it waits for a reader for good),
+    //   writes into whatever opens without asking fstat for a regular file, or reports a line it could not write as
+    //   written;
+    //   seam=a link, a pipe and a folder made in a scratch folder; the link's target read back;
+    //   no_claim=a link in a folder above the file (only the last part of the path is not followed, as dw's test reads it)
+    report.test("U279", "the HUD writes nothing through a link at journal.md, waits on no pipe and writes into no folder, and says so") { expect in
+        // Arrange
+        let folder = scratchFolder("u279")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let elsewhere = "\(folder)/elsewhere.md"
+        try? "kept\n".write(toFile: elsewhere, atomically: true, encoding: .utf8)
+        try? FileManager.default.createSymbolicLink(atPath: "\(folder)/journal.md", withDestinationPath: elsewhere)
+        _ = mkfifo("\(folder)/inbox.jsonl", 0o600)
+        try? FileManager.default.createDirectory(atPath: "\(folder)/control.jsonl", withIntermediateDirectories: false)
+        // Act
+        let throughLink = SharedFile.append("- 09:00:00 💬 フィードバック「読んでいます」\n", to: "\(folder)/journal.md", create: false)
+        // On a thread of its own: an append that waits for a reader of the pipe would hold the test for good
+        var intoPipe: Bool?
+        let pipeDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            intoPipe = SharedFile.append("{\"text\":\"次へ\"}\n", to: "\(folder)/inbox.jsonl", create: true)
+            pipeDone.signal()
+        }
+        let pipeAnswered = pipeDone.wait(timeout: .now() + 2) == .success
+        // The same pipe with a reader: it opens, and only fstat tells it from a file
+        let reader = open("\(folder)/inbox.jsonl", O_RDONLY | O_NONBLOCK)
+        let intoReadPipe = SharedFile.append("{\"text\":\"次へ\"}\n", to: "\(folder)/inbox.jsonl", create: true)
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let bytesInPipe = read(reader, &buffer, buffer.count)
+        close(reader)
+        let intoFolder = SharedFile.append("{\"cmd\":\"stop\"}\n", to: "\(folder)/control.jsonl", create: true)
+        // Assert
+        expect.equal(throughLink, false, "written through the link at journal.md")
+        expect.equal(lines(of: elsewhere), ["kept"], "the lines of the file the link points to")
+        expect.equal(pipeAnswered, true, "the append to a pipe nobody reads came back within 2 s")
+        expect.equal(intoPipe, false, "written into the pipe")
+        expect.equal(intoReadPipe, false, "written into the pipe that has a reader")
+        expect.equal(max(bytesInPipe, 0), 0, "bytes the reader of the pipe got")
+        expect.equal(intoFolder, false, "written into the folder")
+    }
+
+    // Value: protects=issue 71: the first press of a walkthrough finds no inbox.jsonl and makes it, readable by its owner
+    //   only; a journal that is missing is not made by the HUD (dw makes it with the record), and the line says it was
+    //   not written;
+    //   fails_when=SharedFile.append opens without O_CREAT for the Bridge's files (the first press is lost), with O_CREAT
+    //   for the journal (a record dw never made gets a journal), or with a mode others can read;
+    //   seam=missing files in a scratch folder; the file, its bytes and its mode read back;
+    //   no_claim=the umask of the HUD's process (0600 holds under every umask, which only removes bits)
+    report.test("U280", "the HUD makes a missing inbox readable by its owner only, and makes no journal that is missing") { expect in
+        // Arrange
+        let folder = scratchFolder("u280")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let inbox = "\(folder)/inbox.jsonl"
+        let journal = "\(folder)/journal.md"
+        // Act
+        let intoInbox = SharedFile.append("{\"text\":\"次へ\"}\n", to: inbox, create: true)
+        let intoJournal = SharedFile.append("- 09:00:00 💬 フィードバック「読んでいます」\n", to: journal, create: false)
+        let mode = ((try? FileManager.default.attributesOfItem(atPath: inbox))?[.posixPermissions] as? NSNumber)?.intValue ?? -1
+        // Assert
+        expect.equal(intoInbox, true, "the line written into the missing inbox")
+        expect.equal(lines(of: inbox), ["{\"text\":\"次へ\"}"], "the lines of the inbox")
+        expect.equal(String(mode, radix: 8), "600", "the inbox's mode")
+        expect.equal(intoJournal, false, "the line written into the missing journal")
+        expect.equal(FileManager.default.fileExists(atPath: journal), false, "a journal made by the HUD")
     }
 }

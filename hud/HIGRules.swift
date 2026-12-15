@@ -5,9 +5,52 @@
 // - Light and dark system appearance resolution, surface palettes, and Mermaid theme choice
 // - Optional Liquid Glass gating and dimming alpha on macOS 26+
 // - Parked prompt card strip click and hand-button reveal state machine
+// - One line appended to a file that dw and the Bridges write too (the journal, the inbox, the control file)
 //
 // Foundation only: scripts/hud-unit compiles this file alongside ActingRules.swift without AppKit or Carbon.
 import Foundation
+
+// MARK: - One Line Appended to a Shared File
+
+/// Appends a whole line to a file that other writers share: the journal of a Walkthrough Record, which
+/// `dw` appends to with `>>`, and the Bridge's `inbox.jsonl` and `control.jsonl`.
+///
+/// Why it exists: the HUD opened those files with `FileHandle(forWritingAtPath:)`, which follows a
+/// symbolic link (`dw` refuses a linked journal), sought to the end and wrote, so a line `dw` appended in
+/// between could be overwritten; and it returned without a word when a file could not be opened, so a
+/// press was counted as sent that never was (issue 71). Called by `appendJournal` and `appendLine` in
+/// hud/HUD.swift, the only two writers of those files in the HUD.
+enum SharedFile {
+    /// Append one line in one `write`, to a regular file only.
+    ///
+    /// The file is opened for appending, so the kernel puts the line at the end as it is when the line
+    /// is written; a link at `path` is not followed, and a pipe is not waited on.
+    ///
+    /// @param line - The whole line, its newline included.
+    /// @param path - The file to append to.
+    /// @param create - True for the Bridge's files, made 0600 when missing; false for the journal, which
+    ///   `dw` makes with the record and which the HUD never makes.
+    /// @returns True only when every byte of the line went into a regular file at `path`.
+    ///
+    /// @example
+    /// ```swift
+    /// SharedFile.append("{\"text\":\"次へ\"}\n", to: inboxPath, create: true) // false when the inbox is a link
+    /// ```
+    static func append(_ line: String, to path: String, create: Bool) -> Bool {
+        // O_NOFOLLOW: a link at the path fails the open; O_NONBLOCK: a pipe with no reader fails it at once
+        let flags = O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0)
+        let fd = open(path, flags, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        // A pipe with a reader, a device or a socket opens all the same: only a regular file takes the line
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
+        let bytes = Array(line.utf8)
+        let count = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+        // A part of the line is no line: the caller handles it as not written
+        return count == bytes.count
+    }
+}
 
 // MARK: - Menu Bar Status Item
 

@@ -146,28 +146,32 @@ let recordDirPath = "\(stateDir)/record_dir"
 
 /// Add a line to the journal of the walkthrough being recorded, for events only the HUD sees
 /// (a feedback button, an answer nobody was waiting for). `dw` writes the other lines.
-func appendJournal(_ text: String) {
+///
+/// Written as `dw`'s `journal_to` writes: appended in one write, never through a link at
+/// `journal.md`, and never into a journal the record does not have ({@link SharedFile.append}).
+///
+/// @param text - The line after its time.
+/// @returns False when no walkthrough is recorded or the line could not be written.
+@discardableResult
+func appendJournal(_ text: String) -> Bool {
     guard let dir = (try? String(contentsOfFile: recordDirPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !dir.isEmpty, let handle = FileHandle(forWritingAtPath: "\(dir)/journal.md") else { return }
+          !dir.isEmpty else { return false }
     let formatter = DateFormatter()
     formatter.dateFormat = "HH:mm:ss"
-    handle.seekToEndOfFile()
-    handle.write("- \(formatter.string(from: Date())) \(text)\n".data(using: .utf8)!)
-    handle.closeFile()
+    return SharedFile.append("- \(formatter.string(from: Date())) \(text)\n", to: "\(dir)/journal.md", create: false)
 }
 
 /// Append one JSON object as a line to a bridge file the mod polls.
-func appendLine(_ path: String, _ object: [String: String]) {
+///
+/// @param path - `inboxPath` or `controlPath`; made (0600) when missing.
+/// @param object - The record, written with sorted keys.
+/// @returns False when the line could not be written: the caller says so, since the Bridge never sees it.
+@discardableResult
+func appendLine(_ path: String, _ object: [String: String]) -> Bool {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-          var line = String(data: data, encoding: .utf8) else { return }
-    line += "\n"
-    if !exists(path) { FileManager.default.createFile(atPath: path, contents: nil) }
-    if let handle = FileHandle(forWritingAtPath: path) {
-        handle.seekToEndOfFile()
-        handle.write(line.data(using: .utf8)!)
-        handle.closeFile()
-    }
+          let line = String(data: data, encoding: .utf8) else { return false }
+    return SharedFile.append(line + "\n", to: path, create: true)
 }
 
 /// Drag handle: dragging it moves the window it sits in (the grip of the bar and of each panel),
