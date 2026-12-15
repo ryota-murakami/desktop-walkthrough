@@ -136,14 +136,14 @@ extension ActingCheck {
         //   to change it, for 4 s, unless a narration replaces it sooner;
         //   fails_when=the sentence stays, goes before 4 s, or hides the agent's next narration;
         //   why_new=the status line had no line of the HUD's own about its frames;
-        //   seam=the check's clock (HUD.actingClock) times the 4 s; HUD.showLayoutNotice starts the line as the
+        //   seam=the check's clock (HUD.actingClock) times the 4 s; HUD.showLayoutNotice(.applied) starts the line as the
         //   first launch does (W41 reads it at a real first launch);
         //   no_claim=VoiceOver's own speech (the check holds the voice)
         var w44 = Expectation()
         // Arrange: the turn has ended and the status file holds the fixture's line
         reach { self.hud.lastActivity == .waiting }
         // Act
-        hud.showLayoutNotice()
+        hud.showLayoutNotice(.applied)
         let shown = reach { self.hud.label.stringValue == Self.noticeLine }
         clock.now += 3.9
         spin(0.3)
@@ -155,7 +155,7 @@ extension ActingCheck {
         w44.equal(atAlmostFour, Self.noticeLine, "the status line 3.9 s later")
         w44.isTrue(gone, found: "the status line 4.1 s later: \(hud.label.stringValue)", expected: "the agent's line again, The acting check is running")
         // Act: the sentence again, and a narration 0 s later
-        hud.showLayoutNotice()
+        hud.showLayoutNotice(.applied)
         reach { self.hud.label.stringValue == Self.noticeLine }
         try? "A narration".write(toFile: statusPath, atomically: true, encoding: .utf8)
         let narrated = reach { self.hud.label.stringValue == "A narration" }
@@ -978,7 +978,8 @@ extension ActingCheck {
         //   back in the layout;
         //   why_new=nothing turned the layout off before, and nothing happened during a move of the surfaces;
         //   seam=the items chosen with performActionForItem; during the move the check calls the HUD's own refresh and
-        //   screenParametersChanged, as a tick and a change of the displays call them, and writes place.json as dw stage does;
+        //   screenParametersChanged, as a tick and a change of the displays call them, writes place.json as dw stage does,
+        //   and reads the HUD's screensChangedDuringMove;
         //   no_claim=a real change of the displays (the runner has one), and the moves with Reduce motion on (they are at once:
         //   nothing can happen during them)
         report.test("W75", "applying and turning off twice gives the same frames, and during the move layout.json, a place request and a change of screens wait") { expect in
@@ -992,7 +993,7 @@ extension ActingCheck {
             let applied = applyFromMenu()
             let layoutBytes = FileManager.default.contents(atPath: layoutPath)
             let chose = chooseInCard(Self.offItem)
-            var during: (moving: Bool, layoutKept: Bool, placeWaits: Bool, notPulledBack: Bool)?
+            var during: (moving: Bool, layoutKept: Bool, placeWaits: Bool, notPulledBack: Bool, deferred: Bool)?
             if !reduceMotion {
                 // Into the move: the bar is between its two places
                 spin(0.08)
@@ -1002,9 +1003,10 @@ extension ActingCheck {
                 let layoutKept = FileManager.default.contents(atPath: layoutPath) == layoutBytes
                 let placeWaits = exists(placeRequestPath)
                 hud.screenParametersChanged()
-                during = (moving, layoutKept, placeWaits, !same(hud.panel.frame, layoutFrame))
+                during = (moving, layoutKept, placeWaits, !same(hud.panel.frame, layoutFrame), hud.screensChangedDuringMove)
             }
             let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
+            let changeTaken = !hud.screensChangedDuringMove
             let placeTaken = reach { !exists(placeRequestPath) }
             reach { self.hud.askPanel.frame.origin == before[3].origin }
             let twice = surfaceFrames
@@ -1018,6 +1020,8 @@ extension ActingCheck {
                 expect.equal(during.layoutKept, true, "layout.json as it was before the move, after a refresh during it")
                 expect.equal(during.placeWaits, true, "place.json still there after a refresh during the move")
                 expect.equal(during.notPulledBack, true, "the bar off the layout's frame right after a change of screens during the move")
+                expect.equal(during.deferred, true, "the change of screens kept for the end of the move")
+                expect.equal(changeTaken, true, "the change of screens taken once the move was over")
             }
             expect.equal(placeTaken, true, "place.json taken at a tick after the move")
             expect.isTrue((file["bar"] as? [Double]) == [twice[0].minX, twice[0].minY, twice[0].width, twice[0].height].map { Double($0) } && file["top"] == nil,

@@ -23,8 +23,8 @@ enum LayoutRule {
     static let tolerance = 0.5
     /// Seconds the surfaces take to reach their places when a layout is chosen.
     static let moveSeconds = 0.25
-    /// Seconds the status line says that the layout was applied at the first launch, unless a
-    /// narration replaces it sooner.
+    /// Seconds the status line says what Default Layout did (applied at the first launch, or turned
+    /// off), unless a narration replaces it sooner.
     static let noticeSeconds = 4.0
 
     /// Height of the menu bar's strip at the top of a screen, in points.
@@ -420,6 +420,12 @@ enum LayoutReturn<Place: Equatable>: Equatable {
     case kept(set: Int, place: Place)
     /// The surface's default frame: its file is removed.
     case byDefault
+
+    /// The index of the set the surface's file is written back from; nil at its default frame.
+    var set: Int? {
+        if case let .kept(set, _) = self { return set }
+        return nil
+    }
 }
 
 /// Where turning Default Layout off puts every surface ({@link LayoutRule.offPlan}).

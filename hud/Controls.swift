@@ -535,6 +535,8 @@ final class SettingRow: NSView {
     /// The pull-down button of a `.choice` setting: its title names the option in effect, or 選択…
     /// when none is. Read by the acting check.
     private(set) var choice: NSPopUpButton?
+    /// The item of the setting's `offTitle` in that menu: it turns the option in effect off.
+    private var offItem: NSMenuItem?
 
     /// - Parameters:
     ///   - compact: Stack a slider under its title, for narrow columns.
@@ -645,6 +647,14 @@ final class SettingRow: NSView {
             // A pull-down's first item is its title (set by sync); the menu lists the options after it
             control.addItem(withTitle: "")
             for option in options { control.menu?.addItem(NSMenuItem(title: option, action: nil, keyEquivalent: "")) }
+            // The item that turns the option in effect off, set apart by a separator; sync enables it
+            if let offTitle = setting.offTitle {
+                control.autoenablesItems = false
+                control.menu?.addItem(.separator())
+                let item = NSMenuItem(title: offTitle, action: nil, keyEquivalent: "")
+                control.menu?.addItem(item)
+                offItem = item
+            }
             control.target = self
             control.action = #selector(choicePicked(_:))
             // Named by the setting's short label; its value is what the button reads (set by sync)
@@ -703,6 +713,8 @@ final class SettingRow: NSView {
         choice.setTitle(title)
         for (index, item) in choice.itemArray.dropFirst().enumerated() { item.state = index == current ? .on : .off }
         choice.setAccessibilityValue(title)
+        // Something to turn off only while an option is in effect
+        offItem?.isEnabled = current != nil
     }
 
     @objc private func switchChanged(_ sender: HUDSwitch) { store.set(setting.id, sender.isOn ? 1 : 0) }
@@ -711,10 +723,16 @@ final class SettingRow: NSView {
 
     /// An option was chosen in the pull-down's menu: its index is stored and the setting's action
     /// runs, also for the option already in effect (choosing Default Layout again applies it again).
+    /// The item of `offTitle` stores nothing and runs the action `<id>.off`.
     @objc private func choicePicked(_ sender: NSPopUpButton) {
+        if let offItem, sender.selectedItem === offItem {
+            store.perform("\(setting.id).off")
+            return
+        }
         // Item 0 is the button's title; the options follow it
+        guard case let .choice(options) = setting.kind else { return }
         let index = sender.indexOfSelectedItem - 1
-        guard index >= 0 else { return }
+        guard options.indices.contains(index) else { return }
         store.set(setting.id, Double(index))
         store.perform(setting.id)
     }
