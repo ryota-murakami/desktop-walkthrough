@@ -29,7 +29,7 @@ import {
   ideBrowserProfileName,
   pageConfigName,
   pageRunConfigFile,
-  isPageRunConfigOf,
+  isOwnPageRunConfig,
   pageRunConfigKind,
   pageRunConfigXml,
   withPageAddress,
@@ -43,6 +43,7 @@ import {
   SESSION_START_TIMEOUT_MS,
 } from './constants'
 import { McpClient, McpNoAnswerError, McpToolError, type McpTool } from './mcp'
+import { textDigest } from './utils/textDigest'
 import { inBatches } from './utils/inBatches'
 import { isRecord } from './utils/isRecord'
 import { isSameFile } from './utils/isSameFile'
@@ -250,10 +251,19 @@ export class JetBrainsBackend implements DebuggerBackend {
     })
     // The IDE tried and failed: nothing runs on the file, whoever wrote it
     if (started.state === 'failed_to_start') await this.removeAsWritten(file, config, xml)
+    const left = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
     return {
       ...started,
       config,
-      wroteConfig: fs.existsSync(file) ? file : null,
+      wroteConfig: left === null ? null : file,
+      wroteConfigDigest: left === null ? null : textDigest(xml),
+      // A file that is still there after a start that failed: as written (the delete did not work), or changed
+      configLeft:
+        started.state !== 'failed_to_start' || left === null
+          ? null
+          : left === xml
+            ? 'undeletable'
+            : 'changed',
       ideBrowserProfile: ideBrowserProfileName(config),
     }
   }
@@ -452,11 +462,11 @@ export class JetBrainsBackend implements DebuggerBackend {
     return this.client.close()
   }
 
-  async removeConfig(file: string, config: string): Promise<'removed' | 'kept'> {
+  async removeConfig(file: string, config: string, digest?: string | null): Promise<'removed' | 'kept'> {
     const written = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
-    // A configuration the user changed in the IDE is theirs now, and the one file per project may by
-    // now hold another session's page: only the file as dw wrote it for this configuration goes
-    if (written !== null && !isPageRunConfigOf(written, config)) return 'kept'
+    // A configuration the user changed is theirs now, and the one file per project may by now hold
+    // another session's page: only the file as dw wrote it for this configuration goes
+    if (written !== null && !isOwnPageRunConfig(written, config, digest)) return 'kept'
     fs.rmSync(file, { force: true })
     // The IDE goes on listing a configuration whose file is gone until it reloads from disk
     if (this.schemas.has('invoke_ide_action')) {

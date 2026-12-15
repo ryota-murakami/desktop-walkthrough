@@ -50,6 +50,8 @@ export type SessionRecord = {
    * first write on (a killed attach's file is found too); removed at its end while it is as dw wrote it.
    */
   wroteConfig: string | null
+  /** The digest of the text of `wroteConfig` as `attach` wrote it; `null` while it is not known. */
+  wroteConfigDigest: string | null
   /** For a session whose IDE opens a Chrome of its own: the last folder of that Chrome's profile, from the attach's first write on. */
   ideBrowserProfile: string | null
   /**
@@ -504,6 +506,7 @@ function readStoredSession(entry: Record<string, unknown>): StoredSession | null
     ...(attachPid === undefined || sessionId !== null ? {} : { attachPid }),
     config,
     wroteConfig: readString(entry, 'wroteConfig') ?? null,
+    wroteConfigDigest: readString(entry, 'wroteConfigDigest') ?? null,
     ideBrowserProfile: readString(entry, 'ideBrowserProfile') ?? null,
     ideBrowser: isRecord(entry['ideBrowser']) ? chromeOf(entry['ideBrowser']) : null,
     pageUrl: readString(entry, 'pageUrl') ?? null,

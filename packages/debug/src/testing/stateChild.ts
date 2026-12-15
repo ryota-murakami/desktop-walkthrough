@@ -24,6 +24,7 @@ const RECORD: SessionRecord = {
   sessionId: 'sess-1',
   config: 'X',
   wroteConfig: null,
+  wroteConfigDigest: null,
   ideBrowserProfile: null,
   ideBrowser: null,
   pageUrl: null,

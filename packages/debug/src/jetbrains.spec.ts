@@ -173,6 +173,9 @@ test('a session on a page writes a JavaScript Debug configuration through the ID
     output: '',
     config: 'dw debug: http://localhost:3000',
     wroteConfig: written,
+    // The SHA-256 of the file's text below: dw debug end deletes the file only while it still has it
+    wroteConfigDigest: 'c3436dcdef16d6e47708bcab59a3b2e8bc9a31a91b2d9ae5da2f6ccd87249880',
+    configLeft: null,
     ideBrowserProfile: 'JavascriptDebugType_dw_debug__http___localhost_3000',
   })
   expect(fs.readFileSync(written, 'utf8')).toBe(
@@ -588,6 +591,56 @@ test('a changed configuration stays when the start it was written for did not ha
   expect(failure).toMatchObject({ code: 'DEBUG_CONFIG' })
   expect(fs.readFileSync(written, 'utf8')).toContain('<mapping url="x" />')
   expect(fs.readFileSync(written, 'utf8')).toContain('uri="http://localhost:3000/cart"')
+})
+
+// Value: protects=#59 rows 7 and 10: after a start that failed, a file that is still there is told apart: one that is exactly as dw wrote it could not be deleted (`undeletable`), one whose text changed while the start waited is the user's (`changed`); and at the end of a session the file is dw's to delete only while its text has the digest of what the start wrote: an address changed by hand since keeps it;
+//   fails_when=a file dw wrote a moment ago and cannot delete is reported as changed by the user (nobody then deletes it), or dw debug end deletes the file with the address the user typed into it;
+//   no_claim=what makes a real delete fail (the folder is made read-only here), and a record without a digest (it keeps the rule of the shape, the test above this group)
+test('a run configuration file left after a failed start is undeletable or changed, and at the end only the text dw wrote is deleted', async () => {
+  // Arrange: an IDE whose start fails after 300 ms, long enough to reach the file while the start waits
+  scratch.arrange({ start: { state: 'failed_to_start' }, holdTools: { xdebug_start_debugger_session: 300 } })
+  const backend = backendFor()
+  await backend.connect()
+  const file = path.join(project, '.idea', 'runConfigurations', 'dw_debug_page.xml')
+  const config = 'dw debug: http://localhost:3000'
+  /** Waits until the start wrote its file; a start that ended without one fails the test at once. */
+  const untilWritten = async (starting: Promise<unknown>): Promise<void> => {
+    let isOver = false
+    const markOver = (): void => {
+      isOver = true
+    }
+    starting.then(markOver, markOver)
+    while (!fs.existsSync(file) && !isOver) await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(fs.existsSync(file)).toBe(true)
+  }
+
+  // Act: a start that fails while the folder takes no delete
+  const firstStart = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
+  await untilWritten(firstStart)
+  fs.chmodSync(path.dirname(file), 0o555)
+  const undeletable = await firstStart.finally(() => fs.chmodSync(path.dirname(file), 0o755))
+  // The end of a session finds the file as dw wrote it
+  const removedAtEnd = await backend.removeConfig(file, config, undeletable.wroteConfigDigest)
+  // The same start again, with the file's address changed by hand while it waits
+  const secondStart = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
+  await untilWritten(secondStart)
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('localhost:3000/', 'localhost:3000/by-hand'))
+  const changed = await secondStart
+  // The end of a session finds the address typed by hand
+  const keptAtEnd = await backend.removeConfig(file, config, undeletable.wroteConfigDigest)
+
+  // Assert
+  expect([undeletable.state, undeletable.configLeft, undeletable.wroteConfig]).toEqual([
+    'failed_to_start',
+    'undeletable',
+    file,
+  ])
+  expect([changed.state, changed.configLeft, changed.wroteConfig]).toEqual([
+    'failed_to_start',
+    'changed',
+    file,
+  ])
+  expect([removedAtEnd, keptAtEnd, fs.existsSync(file)]).toEqual(['removed', 'kept', true])
 })
 
 // Value: protects=setting breakpoints returns the IDE's id for each point; listing reads every breakpoint that has a place, with a plain path; removing names each id with the owner `agent`, never an owner alone;

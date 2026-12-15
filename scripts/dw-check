@@ -10639,6 +10639,67 @@ else
   fail "dw debug attach refused after the page's address was changed by hand: failed to start $failed | started none $none"
 fi
 
+# Value: protects=#59 row 10: a page attach that failed to start and could not delete the run configuration file it
+#   wrote a moment ago says so (the file is as dw wrote it: delete it by hand), not that the file was changed;
+#   fails_when=a file dw wrote and cannot delete is reported as changed by the user, so nobody deletes it;
+#   seam=the stand-in IDE holds the start 1.5 s, and the case makes the file's folder read-only meanwhile;
+#   no_claim=what makes a real delete fail on this Mac
+# Arrange
+debug_fresh
+debug_scene ide '{"start":{"state":"failed_to_start","output":"x"},"holdTools":{"xdebug_start_debugger_session":1500}}'
+( debug_dw attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://localhost:3457/
+  printf '%s\n%s\n' "$code" "$out" > "$debug_dir/attach-undeletable" ) &
+undeletable_attach=$!
+waited=0
+until [ -n "$(debug_calls xdebug_start_debugger_session)" ] || [ "$waited" -ge 200 ]; do sleep 0.05; waited=$((waited + 1)); done
+chmod 555 "$debug_web/.idea/runConfigurations"
+# Act
+wait "$undeletable_attach"
+chmod 755 "$debug_web/.idea/runConfigurations"
+code=$(head -n 1 "$debug_dir/attach-undeletable")
+out=$(tail -n +2 "$debug_dir/attach-undeletable")
+# Assert
+if [ "$code" = 1 ] && [ -e "$debug_page_config" ] \
+  && printf '%s\n' "$out" | grep -q '^debug attach: .idea/runConfigurations/dw_debug_page.xml could not be deleted (it is as dw wrote it): delete it by hand$' \
+  && ! printf '%s\n' "$out" | grep -q 'it was changed since dw wrote it'; then
+  pass "dw debug attach that failed to start says a run configuration file it could not delete, and does not call it changed"
+else
+  fail "dw debug attach that failed to start beside a file it cannot delete (exit $code): $out"
+fi
+rm -rf "$debug_web/.idea"
+
+# Value: protects=#59 row 7: dw debug end deletes the page run configuration file only while its text is the one the
+#   attach went with (its digest is in the session's record): a file whose address was changed by hand since stays,
+#   and is said; a record without a digest (written by an earlier dw) keeps the rule of the shape, and its file goes;
+#   fails_when=the end of a session deletes the file with the address the user typed into it, or a record of an
+#   earlier dw leaves its file in the project for good;
+#   seam=the file's uri is changed with sed after the attach; the digest is taken out of the record with jq;
+#   no_claim=an edit made in PhpStorm's own editor (the same file on disk)
+# Arrange
+debug_ends_after_address_change() {
+  debug_fresh
+  debug_scene ide '{}'
+  debug_dw attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://localhost:3457/
+  recorded_digest=$(jq -r '.fe.wroteConfigDigest' "$debug_home/debug/sessions.json")
+  sed -i '' 's|uri="http://localhost:3457/"|uri="http://localhost:3457/by-hand"|' "$debug_page_config"
+  [ -z "${1:-}" ] || { jq 'del(.fe.wroteConfigDigest)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+    && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"; }
+  debug_dw end fe
+}
+# Act
+debug_ends_after_address_change
+with_digest="$code:${#recorded_digest}:$(grep -c 'uri="http://localhost:3457/by-hand"' "$debug_page_config" 2>/dev/null):$(printf '%s\n' "$out" | grep -c '^debug end: fe: .idea/runConfigurations/dw_debug_page.xml stays (it was changed in the IDE since dw wrote it)$'):$([ -e "$debug_home/debug/sessions.json" ] && echo record)"
+rm -rf "$debug_web/.idea"
+debug_ends_after_address_change without-digest
+without_digest="$code:$([ -e "$debug_page_config" ] && echo file):$([ -e "$debug_home/debug/sessions.json" ] && echo record)"
+# Assert
+if [ "$with_digest" = '0:64:1:1:' ] && [ "$without_digest" = '0::' ]; then
+  pass "dw debug end keeps a run configuration file whose address was changed by hand, and deletes the file of a record without a digest"
+else
+  fail "dw debug end after the page's address was changed by hand: with a digest $with_digest | without one $without_digest ($out)"
+fi
+rm -rf "$debug_web/.idea"
+
 # Value: protects=issue 50, criterion 7: wait says `running` (exit 75) while the session runs; once it pauses it prints
 #   `paused <name> <file>:<line> <frame>` (exit 0) and counts one Pause; a second wait on the same Pause prints the same
 #   line and counts nothing; after a resume the next Pause is number 2;

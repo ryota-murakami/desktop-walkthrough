@@ -31,7 +31,7 @@ import {
   IDE_BACKENDS,
   isIdeName,
   mcpHeaders,
-  isPageRunConfigOf,
+  isOwnPageRunConfig,
   pageConfigName,
   pageRunConfigFile,
   type IdeName,
@@ -501,6 +501,8 @@ async function attach(context: Context, args: string[]): Promise<number> {
     attachPid: process.pid,
     config: pageRuns ?? config,
     wroteConfig: pageRuns === null ? null : pageRunConfigFile(project),
+    // Known once the start wrote the file: until then a file that keeps dw's shape counts as dw's
+    wroteConfigDigest: null,
     ideBrowserProfile: pageRuns === null ? null : ideBrowserProfileName(pageRuns),
     ideBrowser: null,
     pageUrl: page?.url ?? null,
@@ -546,9 +548,14 @@ async function attach(context: Context, args: string[]): Promise<number> {
     )
     const started = await (
       page === null
-        ? backend
-            .start(config)
-            .then((answer) => ({ ...answer, config, wroteConfig: null, ideBrowserProfile: null }))
+        ? backend.start(config).then((answer) => ({
+            ...answer,
+            config,
+            wroteConfig: null,
+            wroteConfigDigest: null,
+            configLeft: null,
+            ideBrowserProfile: null,
+          }))
         : backend.startBrowserDebug(page, project)
     ).catch(async (error: unknown) => {
       // No session: the breakpoints set for it go again
@@ -557,10 +564,13 @@ async function attach(context: Context, args: string[]): Promise<number> {
     })
     if (started.state === 'failed_to_start') {
       await takeBack(context, backend, placed.set, project)
-      // The backend deleted the file it wrote; one that is still there was changed since, and is the user's
+      // The backend deleted the file it wrote; one that is still there was changed since and is the
+      // user's, or is as dw wrote it and could not be deleted
       if (started.wroteConfig !== null) {
         context.warn(
-          `debug attach: ${shownFile(project, started.wroteConfig)} stays (it was changed since dw wrote it)`,
+          started.configLeft === 'undeletable'
+            ? `debug attach: ${shownFile(project, started.wroteConfig)} could not be deleted (it is as dw wrote it): delete it by hand`
+            : `debug attach: ${shownFile(project, started.wroteConfig)} stays (it was changed since dw wrote it)`,
         )
       }
       const output = (started.output ?? '')
@@ -581,6 +591,7 @@ async function attach(context: Context, args: string[]): Promise<number> {
         sessionId: started.sessionId,
         config: started.config,
         wroteConfig: started.wroteConfig,
+        wroteConfigDigest: started.wroteConfigDigest,
         ideBrowserProfile: started.ideBrowserProfile,
       }
       // The session is in the record: no attach owns it any more
@@ -1565,7 +1576,7 @@ async function endSession(
   if (session.wroteConfig !== null && !runsInIde) {
     const { wroteConfig } = session
     const kept = await withinBudget(
-      () => removePageConfig(backend, wroteConfig, session.config),
+      () => removePageConfig(backend, wroteConfig, session.config, session.wroteConfigDigest),
       budget,
       'the run configuration file was removed',
     ).catch((error: unknown) => {
@@ -1644,10 +1655,11 @@ async function removePageConfig(
   backend: DebuggerBackend | null,
   file: string,
   config: string,
+  digest: string | null,
 ): Promise<'removed' | 'kept'> {
-  if (backend !== null) return backend.removeConfig(file, config)
+  if (backend !== null) return backend.removeConfig(file, config, digest)
   const written = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
-  if (written !== null && !isPageRunConfigOf(written, config)) return 'kept'
+  if (written !== null && !isOwnPageRunConfig(written, config, digest)) return 'kept'
   fs.rmSync(file, { force: true })
   return 'removed'
 }

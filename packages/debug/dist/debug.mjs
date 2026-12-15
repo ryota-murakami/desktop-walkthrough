@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import os from "node:os";
+import crypto, { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
 // ../../hooks/secrets.ts
 /**
 * Secrets never reach the HUD: every text the Bridge writes for it passes {@link maskSecrets}. They
@@ -580,6 +580,19 @@ async function closeBrowser(port) {
 function escapeHtml(text) {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
+// src/utils/textDigest.ts
+/**
+* The SHA-256 of a text, as hex: `dw debug attach` keeps it of the run configuration file it had the
+* IDE write, and `dw debug end` deletes that file only while its text still has this digest.
+*
+* @param text - The file's text.
+* @returns 64 hex digits.
+* @example
+* textDigest('') // => 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+*/
+function textDigest(text) {
+	return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
 // src/configs.ts
 /**
 * Where an IDE's debugger API is and how it debugs a page: the endpoint of the built-in MCP server
@@ -764,6 +777,27 @@ function pageRunConfigKind(xml, configName) {
 	if (escapedName === void 0 || escapedUrl === void 0) return "foreign";
 	if (escapedName.startsWith(escapeHtml(PAGE_CONFIG_PREFIX)) && xml === pageRunConfigText(escapedName, escapedUrl)) return "dw";
 	return escapedName === escapeHtml(configName) ? "changed" : "foreign";
+}
+/**
+* Whether the text of a page run configuration file is the one dw wrote for `config`, so that `dw debug
+* end` may delete the file. `removeConfig` of the backend and `removePageConfig` in `cli.ts` ask it.
+*
+* @param text - The file's text now.
+* @param config - The configuration's name.
+* @param digest - The digest of the text `attach` went with ({@link textDigest}), kept in the session's
+*   record; `null` or `undefined` for a record without one (an earlier dw's, or an attach that did not finish).
+* @returns
+* - `false` for a file that lost the shape dw writes for `config` (something added in the IDE, another configuration)
+* - With a digest: `true` only for exactly the text of the attach (an address changed by hand since is the user's)
+* - Without one: `true` for dw's shape, whatever its address
+* @example
+* isOwnPageRunConfig(xml, 'dw debug: http://localhost:3000', textDigest(xml))                             // => true
+* isOwnPageRunConfig(xml.replace(':3000/', ':3000/x'), 'dw debug: http://localhost:3000', textDigest(xml)) // => false
+* isOwnPageRunConfig(xml.replace(':3000/', ':3000/x'), 'dw debug: http://localhost:3000', null)            // => true
+*/
+function isOwnPageRunConfig(text, config, digest) {
+	if (!isPageRunConfigOf(text, config)) return false;
+	return digest === null || digest === void 0 || textDigest(text) === digest;
 }
 /**
 * Whether a run configuration file is exactly what dw writes for the configuration `configName` (for
@@ -1530,10 +1564,13 @@ var JetBrainsBackend = class {
 			throw error;
 		});
 		if (started.state === "failed_to_start") await this.removeAsWritten(file, config, xml);
+		const left = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
 		return {
 			...started,
 			config,
-			wroteConfig: fs.existsSync(file) ? file : null,
+			wroteConfig: left === null ? null : file,
+			wroteConfigDigest: left === null ? null : textDigest(xml),
+			configLeft: started.state !== "failed_to_start" || left === null ? null : left === xml ? "undeletable" : "changed",
 			ideBrowserProfile: ideBrowserProfileName(config)
 		};
 	}
@@ -1698,9 +1735,9 @@ var JetBrainsBackend = class {
 	close() {
 		return this.client.close();
 	}
-	async removeConfig(file, config) {
+	async removeConfig(file, config, digest) {
 		const written = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
-		if (written !== null && !isPageRunConfigOf(written, config)) return "kept";
+		if (written !== null && !isOwnPageRunConfig(written, config, digest)) return "kept";
 		fs.rmSync(file, { force: true });
 		if (this.schemas.has("invoke_ide_action")) await this.callTool("invoke_ide_action", { actionId: "Synchronize" });
 		return "removed";
@@ -2560,6 +2597,7 @@ function readStoredSession(entry) {
 		...attachPid === void 0 || sessionId !== null ? {} : { attachPid },
 		config,
 		wroteConfig: readString(entry, "wroteConfig") ?? null,
+		wroteConfigDigest: readString(entry, "wroteConfigDigest") ?? null,
 		ideBrowserProfile: readString(entry, "ideBrowserProfile") ?? null,
 		ideBrowser: isRecord(entry["ideBrowser"]) ? chromeOf(entry["ideBrowser"]) : null,
 		pageUrl: readString(entry, "pageUrl") ?? null,
@@ -3252,6 +3290,7 @@ async function attach(context, args) {
 		attachPid: process.pid,
 		config: pageRuns ?? config,
 		wroteConfig: pageRuns === null ? null : pageRunConfigFile(project),
+		wroteConfigDigest: null,
 		ideBrowserProfile: pageRuns === null ? null : ideBrowserProfileName(pageRuns),
 		ideBrowser: null,
 		pageUrl: page?.url ?? null,
@@ -3279,6 +3318,8 @@ async function attach(context, args) {
 			...answer,
 			config,
 			wroteConfig: null,
+			wroteConfigDigest: null,
+			configLeft: null,
 			ideBrowserProfile: null
 		})) : backend.startBrowserDebug(page, project)).catch(async (error) => {
 			await takeBack(context, backend, placed.set, project);
@@ -3286,7 +3327,7 @@ async function attach(context, args) {
 		});
 		if (started.state === "failed_to_start") {
 			await takeBack(context, backend, placed.set, project);
-			if (started.wroteConfig !== null) context.warn(`debug attach: ${shownFile(project, started.wroteConfig)} stays (it was changed since dw wrote it)`);
+			if (started.wroteConfig !== null) context.warn(started.configLeft === "undeletable" ? `debug attach: ${shownFile(project, started.wroteConfig)} could not be deleted (it is as dw wrote it): delete it by hand` : `debug attach: ${shownFile(project, started.wroteConfig)} stays (it was changed since dw wrote it)`);
 			const output = (started.output ?? "").trim().split(/\r?\n/).slice(0, 20).join("\n");
 			throw new DebugError("DEBUG_CONFIG", `"${started.config}" failed to start${output === "" ? "" : `:\n${maskSecrets(output)}`}`);
 		}
@@ -3296,6 +3337,7 @@ async function attach(context, args) {
 				sessionId: started.sessionId,
 				config: started.config,
 				wroteConfig: started.wroteConfig,
+				wroteConfigDigest: started.wroteConfigDigest,
 				ideBrowserProfile: started.ideBrowserProfile
 			};
 			delete attached.attachPid;
@@ -4046,7 +4088,7 @@ async function endSession(context, name, session, forgets, budget) {
 	let isConfigLeft = false;
 	if (session.wroteConfig !== null && !runsInIde) {
 		const { wroteConfig } = session;
-		const kept = await withinBudget(() => removePageConfig(backend, wroteConfig, session.config), budget, "the run configuration file was removed").catch((error) => {
+		const kept = await withinBudget(() => removePageConfig(backend, wroteConfig, session.config, session.wroteConfigDigest), budget, "the run configuration file was removed").catch((error) => {
 			if (fs.existsSync(wroteConfig)) {
 				noteFailure(error);
 				return "left";
@@ -4095,10 +4137,10 @@ async function endSession(context, name, session, forgets, budget) {
 * Removes the run configuration file dw had an IDE write, unless the user changed it since: through
 * the IDE when it answers (it then forgets the configuration at once), else from disk.
 */
-async function removePageConfig(backend, file, config) {
-	if (backend !== null) return backend.removeConfig(file, config);
+async function removePageConfig(backend, file, config, digest) {
+	if (backend !== null) return backend.removeConfig(file, config, digest);
 	const written = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
-	if (written !== null && !isPageRunConfigOf(written, config)) return "kept";
+	if (written !== null && !isOwnPageRunConfig(written, config, digest)) return "kept";
 	fs.rmSync(file, { force: true });
 	return "removed";
 }
