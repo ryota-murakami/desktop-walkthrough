@@ -11556,6 +11556,25 @@ else
   fail "dw debug wait with an IDE that stops answering: wait $hung_wait in ${hung_wait_seconds}s | stop $stopped in ${stopped_seconds}s | first look $code:$out in ${hung_look_seconds}s"
 fi
 
+# Value: protects=#59 row 19: dw debug wait reads the stack of the Pause it found within the time it has left, 5 s at
+#   least: a wait of 1 s whose Pause's stack the IDE never answers fails with DEBUG_IDE after about 5 s;
+#   fails_when=the stack is read with the IDE's own limit: the wait of 1 s lasts 30 s more;
+#   seam=the stand-in IDE takes the stack request and never answers; no_claim=how late a real IDE answers
+# Arrange
+debug_attached
+debug_scene_change ide '.sessions["sess-1"] = {state: "paused", position: {filePath: "'"$debug_web"'/a.ts", line: 3}, config: "X"} | .hangs = ["xdebug_get_stack"]'
+# Act
+started=$(date +%s)
+debug_dw wait s --timeout 1
+hung_stack_seconds=$(( $(date +%s) - started ))
+debug_scene_change ide 'del(.hangs)'
+# Assert
+if [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '^dw: DEBUG_IDE .*gave no answer within 5 s' && [ "$hung_stack_seconds" -le 12 ]; then
+  pass "dw debug wait reads a Pause's stack within the time it has left, not the IDE's own 30 s"
+else
+  fail "dw debug wait whose Pause's stack the IDE never answers (exit $code, ${hung_stack_seconds}s): $out"
+fi
+
 # Value: protects=issue 55 row 17: the Pause page shows the code as show read it, the values on the paused statement,
 #   even when the file changes while the picture is taken (between show and show-markdown);
 #   fails_when=show-markdown reads the file a second time: a line put in above moves the code, and the values stand on

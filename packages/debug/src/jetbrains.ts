@@ -37,6 +37,7 @@ import {
 import {
   BREAKPOINTS_PER_CALL,
   EMPTY_ANSWER_PAUSE_MS,
+  FOLLOWING_LOOK_MIN_MS,
   IDE_CALL_TIMEOUT_MS,
   IDE_WAIT_GRACE_MS,
   RUN_CONFIG_POLL_INTERVAL_MS,
@@ -420,6 +421,7 @@ export class JetBrainsBackend implements DebuggerBackend {
 
   /** {@link JetBrainsBackend.status} with requests that may take `timeoutMs` at most each. */
   private async statusWithin(sessionId: string, timeoutMs: number): Promise<SessionStatus> {
+    const deadline = this.now() + timeoutMs
     let result: unknown
     try {
       result = await this.callTool('xdebug_get_debugger_status', { sessionId }, timeoutMs)
@@ -427,7 +429,9 @@ export class JetBrainsBackend implements DebuggerBackend {
       if (!(error instanceof McpToolError)) throw error
       // A refusal alone does not say that the session ended (the IDE may be busy for a moment): the
       // IDE's list of sessions does. Read as an end, a refusal would drop the record of a live session
-      if (await this.isListed(sessionId, timeoutMs)) throw toolFailure(error, 'DEBUG_IDE')
+      // The second look gets what the first left of the time, not the same time again
+      const leftMs = Math.max(FOLLOWING_LOOK_MIN_MS, deadline - this.now())
+      if (await this.isListed(sessionId, leftMs)) throw toolFailure(error, 'DEBUG_IDE')
       return { state: 'stopped' }
     }
     const sessions = isRecord(result) ? readRecords(result, 'sessions') : []
@@ -436,8 +440,8 @@ export class JetBrainsBackend implements DebuggerBackend {
     return this.statusOf(readString(session, 'state'), session['currentPosition'])
   }
 
-  async stack(sessionId: string): Promise<Frame[]> {
-    const result = await this.call('xdebug_get_stack', { sessionId })
+  async stack(sessionId: string, timeoutMs: number = IDE_CALL_TIMEOUT_MS): Promise<Frame[]> {
+    const result = await this.call('xdebug_get_stack', { sessionId }, 'DEBUG_IDE', timeoutMs)
     if (!isRecord(result)) return []
     return readRecords(result, 'frames').map((entry) => {
       const file = readString(entry, 'file')
@@ -551,8 +555,8 @@ export class JetBrainsBackend implements DebuggerBackend {
   }
 
   /** The names of the project's run configurations, as `get_run_configurations` lists them. */
-  private async runConfigurationNames(): Promise<string[]> {
-    return namesIn(await this.call('get_run_configurations', {}))
+  private async runConfigurationNames(timeoutMs: number = IDE_CALL_TIMEOUT_MS): Promise<string[]> {
+    return namesIn(await this.call('get_run_configurations', {}, 'DEBUG_IDE', timeoutMs))
   }
 
   /** Asks for the run configurations every 500 ms, for 10 s by the clock, until `config` is among them. */
@@ -561,7 +565,9 @@ export class JetBrainsBackend implements DebuggerBackend {
     const deadline = this.now() + RUN_CONFIG_WAIT_MS
     do {
       await this.sleep(RUN_CONFIG_POLL_INTERVAL_MS)
-      if ((await this.runConfigurationNames()).includes(config)) return true
+      // Each look gets what is left of the 10 s, not the IDE's own 30 s
+      const leftMs = Math.max(RUN_CONFIG_POLL_INTERVAL_MS, deadline - this.now())
+      if ((await this.runConfigurationNames(leftMs)).includes(config)) return true
     } while (this.now() < deadline)
     return false
   }

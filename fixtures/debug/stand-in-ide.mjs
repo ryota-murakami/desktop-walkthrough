@@ -27,6 +27,8 @@
  *   endlessTools         true: tools/list always names a next page
  *   startsNothing        true: xdebug_start_debugger_session is answered with an empty body and no session
  *                        starts (nobody answered the dialog)
+ *   hangsAfter           { <tool name>: n }: the first n calls of that tool since this stand-in started are
+ *                        answered; each later one is taken and never answered
  *   emptyAnswers         [<tool name>]: a call of that tool is answered at once with a message that has the
  *                        request's id and neither a result nor an error; the call is not carried out
  *   dropsAfter           [<tool name>]: a call of that tool is carried out, then the connection is closed without
@@ -287,6 +289,9 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
   }
 
   /** The JSON-RPC result of one request, or `{ rpcError }`. */
+  /** How many calls of each tool arrived so far: `hangsAfter` counts on it. */
+  const toolCalls = new Map()
+
   async function answerTo(message) {
     const scene = readScene()
     if (message.method === 'initialize') {
@@ -387,6 +392,12 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
       if (request.socket.destroyed) return
     }
     const calledTool = message.method === 'tools/call' ? message.params?.name : undefined
+    if (calledTool !== undefined) {
+      const callsSoFar = toolCalls.get(calledTool) ?? 0
+      toolCalls.set(calledTool, callsSoFar + 1)
+      // Answered so far, hung from here on: the connection stays open until the client gives up
+      if (callsSoFar >= ((scene.hangsAfter ?? {})[calledTool] ?? Infinity)) return
+    }
     // Answered at once and not carried out: the answer names the request and holds nothing
     if ((scene.emptyAnswers ?? []).includes(calledTool)) {
       response.writeHead(200, { ...sessionHeaders, 'content-type': 'application/json' })

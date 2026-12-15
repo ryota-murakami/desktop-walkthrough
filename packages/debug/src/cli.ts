@@ -46,6 +46,7 @@ import {
   LAYOUT_MIN_PERCENT,
   LAYOUT_NOTE_DEFAULT_PERCENT,
   NOTE_MEANING_MAX_BYTES,
+  PAUSE_READ_MIN_MS,
   WAIT_DEFAULT_SECONDS,
   WAIT_MAX_SECONDS,
 } from './constants'
@@ -905,8 +906,9 @@ async function recordPause(
   session: SessionRecord,
   backend: DebuggerBackend,
   status: SessionStatus,
+  readTimeoutMs?: number,
 ): Promise<{ pause: PauseRecord; top: Frame | undefined }> {
-  const top = (await backend.stack(session.sessionId))[0]
+  const top = (await backend.stack(session.sessionId, readTimeoutMs))[0]
   const file = status.position?.filePath ?? top?.file ?? ''
   const line = status.position?.line ?? top?.line ?? 0
   // Numbered against the record as it is now, in one locked step: another command may have seen this Pause since
@@ -978,7 +980,10 @@ async function wait(context: Context, args: string[]): Promise<number> {
     return status.state === 'running' ? { kind: 'running', watched } : { kind: 'ended', watched }
   })
   const outcome = await firstOutcome(chains, named)
-  if ('paused' in outcome) return reportPause(context, outcome.paused)
+  // The Pause's stack is read within what is left of the wait, a few seconds at least: not the IDE's own 30 s
+  if ('paused' in outcome) {
+    return reportPause(context, outcome.paused, Math.max(PAUSE_READ_MIN_MS, deadline - Date.now()))
+  }
   if ('ended' in outcome) {
     context.print(`stopped ${outcome.ended.name}`)
     return EXIT_FAILED
@@ -1066,13 +1071,14 @@ function forgetPause(context: Context, name: string, session: SessionRecord): vo
   context.state.updateSession(name, (stored) => (stored === undefined ? null : { ...stored, pause: null }))
 }
 
-async function reportPause(context: Context, paused: Watched): Promise<number> {
+async function reportPause(context: Context, paused: Watched, readTimeoutMs: number): Promise<number> {
   const { pause, top } = await recordPause(
     context,
     paused.name,
     paused.session,
     paused.backend,
     paused.status,
+    readTimeoutMs,
   )
   context.print(
     `paused ${paused.name} ${shownFile(paused.session.project, pause.file)}:${pause.line} ${top?.label ?? ''}`.trimEnd(),

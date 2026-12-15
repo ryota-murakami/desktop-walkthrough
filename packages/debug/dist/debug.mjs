@@ -296,6 +296,10 @@ var UNREADABLE_VALUE = "(not readable here)";
 var NOTE_MEANING_MAX_BYTES = 1200;
 /** How long a command waits for `state.lock` while another holds it (held around file reads and writes only). */
 var STATE_LOCK_WAIT_MS = 5e3;
+/** The least time a look that follows another within one allotment gets: what the first left of it can be nothing. */
+var FOLLOWING_LOOK_MIN_MS = 1e3;
+/** The least time the stack of a Pause that `dw debug wait` found is read for, when the wait's own time is up. */
+var PAUSE_READ_MIN_MS = 5e3;
 /** How long a wait rests after the IDE answered it with nothing while the session still runs, before it is asked again. */
 var EMPTY_ANSWER_PAUSE_MS = 1e3;
 /** How long one look at a process's start (`ps`) may take before it counts as unreadable. */
@@ -1705,20 +1709,22 @@ var JetBrainsBackend = class {
 	}
 	/** {@link JetBrainsBackend.status} with requests that may take `timeoutMs` at most each. */
 	async statusWithin(sessionId, timeoutMs) {
+		const deadline = this.now() + timeoutMs;
 		let result;
 		try {
 			result = await this.callTool("xdebug_get_debugger_status", { sessionId }, timeoutMs);
 		} catch (error) {
 			if (!(error instanceof McpToolError)) throw error;
-			if (await this.isListed(sessionId, timeoutMs)) throw toolFailure(error, "DEBUG_IDE");
+			const leftMs = Math.max(FOLLOWING_LOOK_MIN_MS, deadline - this.now());
+			if (await this.isListed(sessionId, leftMs)) throw toolFailure(error, "DEBUG_IDE");
 			return { state: "stopped" };
 		}
 		const session = (isRecord(result) ? readRecords(result, "sessions") : []).find((entry) => readString(entry, "sessionId") === sessionId);
 		if (session === void 0) return { state: "stopped" };
 		return this.statusOf(readString(session, "state"), session["currentPosition"]);
 	}
-	async stack(sessionId) {
-		const result = await this.call("xdebug_get_stack", { sessionId });
+	async stack(sessionId, timeoutMs = IDE_CALL_TIMEOUT_MS) {
+		const result = await this.call("xdebug_get_stack", { sessionId }, "DEBUG_IDE", timeoutMs);
 		if (!isRecord(result)) return [];
 		return readRecords(result, "frames").map((entry) => {
 			const file = readString(entry, "file");
@@ -1832,15 +1838,16 @@ var JetBrainsBackend = class {
 		});
 	}
 	/** The names of the project's run configurations, as `get_run_configurations` lists them. */
-	async runConfigurationNames() {
-		return namesIn(await this.call("get_run_configurations", {}));
+	async runConfigurationNames(timeoutMs = IDE_CALL_TIMEOUT_MS) {
+		return namesIn(await this.call("get_run_configurations", {}, "DEBUG_IDE", timeoutMs));
 	}
 	/** Asks for the run configurations every 500 ms, for 10 s by the clock, until `config` is among them. */
 	async listsRunConfiguration(config) {
 		const deadline = this.now() + RUN_CONFIG_WAIT_MS;
 		do {
 			await this.sleep(500);
-			if ((await this.runConfigurationNames()).includes(config)) return true;
+			const leftMs = Math.max(500, deadline - this.now());
+			if ((await this.runConfigurationNames(leftMs)).includes(config)) return true;
 		} while (this.now() < deadline);
 		return false;
 	}
@@ -3649,8 +3656,8 @@ function ownBreakpoints(session) {
 * A session that already has a Pause recorded keeps its number and its start: only a session whose
 * `pause` was `null` counts one more.
 */
-async function recordPause(context, name, session, backend, status) {
-	const top = (await backend.stack(session.sessionId))[0];
+async function recordPause(context, name, session, backend, status, readTimeoutMs) {
+	const top = (await backend.stack(session.sessionId, readTimeoutMs))[0];
 	const file = status.position?.filePath ?? top?.file ?? "";
 	const line = status.position?.line ?? top?.line ?? 0;
 	return {
@@ -3743,7 +3750,7 @@ async function wait(context, args) {
 			watched
 		};
 	}), named);
-	if ("paused" in outcome) return reportPause(context, outcome.paused);
+	if ("paused" in outcome) return reportPause(context, outcome.paused, Math.max(PAUSE_READ_MIN_MS, deadline - Date.now()));
 	if ("ended" in outcome) {
 		context.print(`stopped ${outcome.ended.name}`);
 		return EXIT_FAILED;
@@ -3813,8 +3820,8 @@ function forgetPause(context, name, session) {
 		pause: null
 	});
 }
-async function reportPause(context, paused) {
-	const { pause, top } = await recordPause(context, paused.name, paused.session, paused.backend, paused.status);
+async function reportPause(context, paused, readTimeoutMs) {
+	const { pause, top } = await recordPause(context, paused.name, paused.session, paused.backend, paused.status, readTimeoutMs);
 	context.print(`paused ${paused.name} ${shownFile(paused.session.project, pause.file)}:${pause.line} ${top?.label ?? ""}`.trimEnd());
 	return EXIT_DONE;
 }

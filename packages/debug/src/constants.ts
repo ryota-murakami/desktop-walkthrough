@@ -93,6 +93,10 @@ export const STATE_FILE_MODE = 0o600
 export const STATE_LOCK_WAIT_MS = 5_000
 /** How often a command that waits for `state.lock` looks again. */
 export const STATE_LOCK_POLL_MS = 10
+/** The least time a look that follows another within one allotment gets: what the first left of it can be nothing. */
+export const FOLLOWING_LOOK_MIN_MS = 1_000
+/** The least time the stack of a Pause that `dw debug wait` found is read for, when the wait's own time is up. */
+export const PAUSE_READ_MIN_MS = 5_000
 /** How long a wait rests after the IDE answered it with nothing while the session still runs, before it is asked again. */
 export const EMPTY_ANSWER_PAUSE_MS = 1_000
 /** How long one look at a process's start (`ps`) may take before it counts as unreadable. */

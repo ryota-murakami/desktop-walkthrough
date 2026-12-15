@@ -125,7 +125,8 @@ export interface DebuggerBackend {
   status(sessionId: string): Promise<SessionStatus>
   /** Wait until the session pauses or ends, `timeoutMs` at most: `running` when it did neither in time. */
   waitForPause(sessionId: string, timeoutMs: number): Promise<SessionStatus>
-  stack(sessionId: string): Promise<Frame[]>
+  /** The frames of a paused session, innermost first; `timeoutMs` bounds the read (the IDE's own limit when left out). */
+  stack(sessionId: string, timeoutMs?: number): Promise<Frame[]>
   /** The top-level values of a frame, in the debugger's order. */
   frameValues(sessionId: string, frameIndex: number): Promise<Value[]>
   /** The value below a top-level value: `['cart', 'items']` is `cart.items`. */
