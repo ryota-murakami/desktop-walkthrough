@@ -8208,7 +8208,7 @@ if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
     "dw debug attach refused by the IDE" "dw debug attach with a headers file" "dw debug attach @chrome" "dw debug attach @chrome never listed" \
     "dw debug break with a bad point" "dw debug break on the user's breakpoint" "dw debug wait while running" "dw debug wait at a Pause" \
     "dw debug show" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
-    "dw debug resume beside another session's Note" \
+    "dw debug resume beside another session's Note" "dw code's ide-action" \
     "dw debug resume over the Hold limit" "dw debug end" "dw end with a Debug session" "dw debug with the bridge" "dw debug wait after stop" \
     "dw debug browser" "dw debug cookie" "dw doctor's debugger lines" "dw debug break after a removal in the IDE" \
     "dw debug attach on PhpStorm beside dw's Debug browser" "dw debug show ended by the gate" "dw debug end with an IDE that is gone" \
@@ -9640,6 +9640,28 @@ if [ "$shown" = t ] && [ "$after_other" = "0:stays" ] && [ "$code" = 0 ] && [ ! 
   pass "dw debug resume leaves the Note of another session's Pause, and removes it when that session runs on"
 else
   fail "dw debug resume beside another session's Note: shown by '$shown' | resume s $after_other | resume t $code:$out | $(ls "$debug_home/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own
+#   ActivateProjectToolWindow: debug.mjs ide-action calls invoke_ide_action with the action and the project's folder,
+#   and a usage without an action is refused before the IDE hears of it;
+#   fails_when=the subcommand is missing from the build (dw code would then fall back to a click), sends no projectPath
+#   (the IDE picks another open project), or calls the IDE with nothing to do;
+#   seam=the built debug.mjs against the stand-in IDE;
+#   no_claim=that PhpStorm moves the focus (tried against a real IDE in CI, references/developing.md)
+# Arrange
+debug_fresh
+debug_scene ide '{}'
+# Act
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_run ide-action --ide phpstorm --project "$debug_web" ActivateProjectToolWindow
+acted="$code:$out"
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_run ide-action --ide phpstorm --project "$debug_web"
+# Assert
+if [ "$acted" = "0:ide-action: ActivateProjectToolWindow" ] && [ "$code" = 1 ] && grep -q 'usage: debug.mjs ide-action' <<< "$out" \
+  && [ "$(debug_calls invoke_ide_action)" = "$(jq -nc --arg p "$debug_web" '{actionId: "ActivateProjectToolWindow", projectPath: $p}')" ]; then
+  pass "dw code's ide-action runs ActivateProjectToolWindow in the project over the IDE's MCP server, and refuses a usage without an action"
+else
+  fail "dw code's ide-action: $acted | without an action $code:$out | calls $(debug_calls invoke_ide_action)"
 fi
 
 # Value: protects=issue 50, criterion 13: a session paused longer than its Hold limit is resumed all the same, with a

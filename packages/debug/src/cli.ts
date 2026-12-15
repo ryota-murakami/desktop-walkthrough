@@ -1833,6 +1833,33 @@ async function listIdeTools(context: Context, args: string[]): Promise<number> {
   return EXIT_DONE
 }
 
+/**
+ * `ide-action --ide phpstorm|webstorm --project <dir> <actionId>`: run one action of the IDE over its MCP
+ * server (`invoke_ide_action`).
+ *
+ * Why it exists: `dw code` moves the keyboard out of the editor once the lines are selected, with the
+ * IDE's own `ActivateProjectToolWindow`, so that no key and no click is needed (issue 76). The server
+ * runs an action without an editor, so editor actions stay disabled there: only actions of the window
+ * are asked for.
+ */
+async function ideAction(context: Context, args: string[]): Promise<number> {
+  const { values, positionals } = parsed('ide-action', args, {
+    ide: { type: 'string' },
+    project: { type: 'string' },
+  })
+  const ide = requiredOption('ide-action', values, 'ide')
+  const project = requiredOption('ide-action', values, 'project')
+  const [actionId] = positionals
+  if ((ide !== 'phpstorm' && ide !== 'webstorm') || actionId === undefined || positionals.length !== 1)
+    throw new UsageError('usage: debug.mjs ide-action --ide phpstorm|webstorm --project <dir> <actionId>')
+  const client = new McpClient({ url: jetbrainsEndpoint(ide, context.env), headers: mcpHeaders(context.env) })
+  openedAtIde.push(client)
+  await client.initialize()
+  await client.callTool('invoke_ide_action', { actionId, projectPath: project })
+  context.print(`ide-action: ${actionId}`)
+  return EXIT_DONE
+}
+
 // ---- entry -----------------------------------------------------------------------------------
 
 const COMMANDS: Record<string, (context: Context, args: string[]) => Promise<number>> = {
@@ -1853,10 +1880,11 @@ const COMMANDS: Record<string, (context: Context, args: string[]) => Promise<num
   end,
   doctor,
   tools: listIdeTools,
+  'ide-action': ideAction,
 }
 
 /** The subcommands that read and write no state file: they run without a state folder (`tools` records the fixture). */
-const STATELESS_COMMANDS = new Set(['doctor', 'tools'])
+const STATELESS_COMMANDS = new Set(['doctor', 'tools', 'ide-action'])
 
 async function main(): Promise<number> {
   const [commandName = '', ...args] = process.argv.slice(2)

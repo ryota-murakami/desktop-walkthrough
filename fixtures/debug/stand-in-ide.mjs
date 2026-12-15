@@ -17,7 +17,8 @@
  *   readsProjectFiles    false: a file written with create_new_file never becomes a listed configuration
  *   projectConfigurations  names it lists from <projectPath>/.idea/runConfigurations: a file it wrote
  *                        itself (create_new_file) is listed at once; one that changed on disk only after
- *                        invoke_ide_action Synchronize, as in the real IDE
+ *                        invoke_ide_action Synchronize, as in the real IDE (ActivateProjectToolWindow is
+ *                        answered too, and changes nothing here)
  *   start                { state, output, silent }: what xdebug_start_debugger_session answers (default
  *                        running); silent: the session starts, but the call is answered with an empty body
  *                        (as the IDE does when its "Confirm Command Execution" dialog is answered late)
@@ -114,6 +115,9 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
         return { text: '[success]' }
       }
       case 'invoke_ide_action': {
+        // Activate the Project tool window (dw code moves the keyboard out of the editor with it): the
+        // call is in the requests' log, which is what the stand-in says of it
+        if (args.actionId === 'ActivateProjectToolWindow') return { text: '[success]' }
         if (args.actionId !== 'Synchronize')
           return { error: `The stand-in IDE has no action ${args.actionId}` }
         // "Reload All from Disk": what changed on disk is known from now on
