@@ -339,12 +339,12 @@ printf '1111' > "$owner_home/owner.pid"
 : > "$scratch/launches"
 # Act: dw say from the restarted agent (pid 4242), then dw ad, then dw say once the user quit the HUD
 CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_say "次の手順へ進みます"
-said="$code:$(cat "$owner_home/owner.pid"):$(lines_of "$scratch/launches"):$out"
+said="$code:$(cat "$owner_home/owner.pid"):$(grep -c '' "$scratch/launches"):$out"
 CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_ad list-windows
-acted="$code:$(lines_of "$scratch/launches"):$out"
+acted="$code:$(grep -c '' "$scratch/launches"):$out"
 : > "$owner_home/hud-closed-by-user"
 CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_say "次の手順へ進みます"
-closed="$code:$(lines_of "$scratch/launches"):$out"
+closed="$code:$(grep -c '' "$scratch/launches"):$out"
 # Assert
 if [ "$said" = "0:4242:1:dw: the HUD was not running: relaunched it" ] \
   && [ "$acted" = '0:2:dw: the HUD was not running: relaunched it
@@ -1196,7 +1196,7 @@ terminal_stand_ins() {
   term_exists() { return 0; }
   term_call() {
     printf '%s\n' "$1" >> "$scratch/term-calls"
-    if [ "$(lines_of "$scratch/term-calls")" -gt 40 ]; then echo "dw-check: call loop cut off" >&2; exit 99; fi
+    if [ "$(grep -c '' "$scratch/term-calls")" -gt 40 ]; then echo "dw-check: call loop cut off" >&2; exit 99; fi
   }
   term_busy() { term_call busy; [ "${DW_CHECK_TERM_BUSY:-0}" = 1 ]; }
   term_send() { term_call "send $1"; }
@@ -2797,39 +2797,6 @@ else
   fail "dw explain marker error (exit $code: $out)"
 fi
 rm -f "$DW_HOME/record_dir"
-
-# dw start's stand-ins (start_stand_ins), with a launch_hud that writes into $scratch/pages-at-launch how many pages the
-# Explainer's index lists at the moment the HUD starts ("no index" when there is none). Then "$@"
-pages_seen_at_launch() {
-  launch_hud() {
-    jq '.pages | length' "$DW_HOME/explain/index.json" > "$scratch/pages-at-launch" 2>/dev/null \
-      || echo "no index" > "$scratch/pages-at-launch"
-  }
-  "$@"
-}
-
-# Value: protects=dw resume does not open the Explainer the user had closed, on the chat's Space: the record's pages are
-#   back in the Explainer's index before the HUD starts, so the HUD loads them as pages that were there at launch and
-#   leaves the panel open or closed as the user left it;
-#   fails_when=the pages are put back after launch_hud (the HUD then takes each one for a new page and opens the panel);
-#   why_new=the resume cases of the code links check that the HUD starts before the links are read, not when the pages
-#   come back; seam=dw start's screen, agent-desktop and HUD are stand-ins (start_stand_ins), launch_hud reads the
-#   index; no_claim=that the HUD leaves the panel closed for pages there at launch (hud/Explainer.swift)
-# Arrange: a record of two pages, an Explainer with none
-dir=$(two_page_record resume-before-hud)
-resume_home="$scratch/resume-before-hud"
-mkdir -p "$resume_home"
-rm -f "$scratch/pages-at-launch"
-# Act
-DW_HOME="$resume_home" in_dw start_stand_ins pages_seen_at_launch cmd_resume resume-before-hud
-# Assert
-if [ "$code" = 0 ] && [ "$(cat "$scratch/pages-at-launch" 2>/dev/null)" = 2 ] \
-  && grep -q '^resumed:  2 page(s) back in the explainer' <<< "$out"; then
-  pass "dw resume puts the record's pages back into the Explainer before the HUD starts"
-else
-  fail "dw resume and the HUD's start (exit $code): pages at launch '$(cat "$scratch/pages-at-launch" 2>&1)' | $out"
-fi
-rm -rf "$dir"
 
 echo "== audience markers"
 printf '本文\r\n<!-- hud-only -->\r\nHUD だけの段落\r\n<!-- /hud-only -->\r\n' > "$scratch/crlf.md"
@@ -7219,6 +7186,39 @@ else
   fail "dw resume refused by the bridge lock (exit $code): picture now: $(cat "$DW_HOME/explain/images/pause-20261210-101500-1.png" 2>&1) | $out"
 fi
 rm -rf "$linked" "$DW_HOME/explain" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$dir"
+
+# dw start's stand-ins (start_stand_ins), with a launch_hud that writes into $scratch/pages-at-launch how many pages the
+# Explainer's index lists at the moment the HUD starts ("no index" when there is none). Then "$@"
+pages_seen_at_launch() {
+  launch_hud() {
+    jq '.pages | length' "$DW_HOME/explain/index.json" > "$scratch/pages-at-launch" 2>/dev/null \
+      || echo "no index" > "$scratch/pages-at-launch"
+  }
+  "$@"
+}
+
+# Value: protects=dw resume does not open the Explainer the user had closed, on the chat's Space: the record's pages are
+#   back in the Explainer's index before the HUD starts, so the HUD loads them as pages that were there at launch and
+#   leaves the panel open or closed as the user left it;
+#   fails_when=the pages are put back after launch_hud (the HUD then takes each one for a new page and opens the panel);
+#   why_new=the resume cases of the code links check that the HUD starts before the links are read, not when the pages
+#   come back; seam=dw start's screen, agent-desktop and HUD are stand-ins (start_stand_ins), launch_hud reads the
+#   index; no_claim=that the HUD leaves the panel closed for pages there at launch (hud/Explainer.swift)
+# Arrange: a record of two pages, an Explainer with none
+dir=$(two_page_record resume-before-hud)
+resume_home="$scratch/resume-before-hud"
+mkdir -p "$resume_home"
+rm -f "$scratch/pages-at-launch"
+# Act
+DW_HOME="$resume_home" in_dw start_stand_ins pages_seen_at_launch cmd_resume resume-before-hud
+# Assert
+if [ "$code" = 0 ] && [ "$(cat "$scratch/pages-at-launch" 2>/dev/null)" = 2 ] \
+  && grep -q '^resumed:  2 page(s) back in the explainer' <<< "$out"; then
+  pass "dw resume puts the record's pages back into the Explainer before the HUD starts"
+else
+  fail "dw resume and the HUD's start (exit $code): pages at launch '$(cat "$scratch/pages-at-launch" 2>&1)' | $out"
+fi
+rm -rf "$dir"
 
 echo "== CLAUDE.md: Default Layout way back copies before removing and stops on copy failure"
 # Value: protects=issue 22: the sh command under ## Default Layout in CLAUDE.md copies kept files before
