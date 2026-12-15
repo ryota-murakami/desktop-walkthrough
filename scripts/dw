@@ -1651,14 +1651,16 @@ release_modifiers() {
 # Why it exists: a Note's title and text are the agent's words, and they go to the Note panel, VoiceOver, the bar
 # (when a sixth kept Note closes the oldest), and the record. The manual says nothing secret goes into a Note; this
 # is the net under that rule. dw has no masker of its own: the HUD's program has the Bridge's patterns
-# (StatusHUD --mask-secrets, hud/CodePreviewRules.swift). Called by cmd_note. Status 1 with nothing printed when
+# (StatusHUD --mask-secrets-stdin, hud/CodePreviewRules.swift). Called by cmd_note. Status 1 with nothing printed when
 # the program cannot be built or run: the caller then shows nothing.
 mask_secrets() {
   local tool
   tool=$(hud_binary) || return 1
-  # A program built before the flag existed takes it for a state folder and starts a second HUD: it is never run so
-  grep -qF -- '--mask-secrets' "$tool" 2>/dev/null || return 1
-  "$tool" --mask-secrets
+  # A program built before the flag existed takes it for a state folder and starts a second HUD: it is never run so.
+  # The flag's text is looked for in the program, which holds it only because it is longer than 15 bytes: Swift keeps
+  # a shorter text inside the code, where grep does not find it (--mask-secrets was not found in a program that had it)
+  grep -qF -- '--mask-secrets-stdin' "$tool" 2>/dev/null || return 1
+  "$tool" --mask-secrets-stdin
 }
 
 cmd_press() {
@@ -3371,7 +3373,7 @@ cmd_note() {
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
   # Before anything is marked in the IDE: a Note whose text cannot be checked for secrets is not shown
   mask_secrets < /dev/null > /dev/null \
-    || die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets did not run; see $DW_HOME/hud-build.log, or run dw start, which builds the HUD's program anew)"
+    || die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin did not run; see $DW_HOME/hud-build.log, or run dw start, which builds the HUD's program anew)"
   if [ -n "$anchor" ]; then
     printf '%s' "$anchor" | grep -Eq '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$' || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
   fi
@@ -3405,7 +3407,7 @@ cmd_note() {
   # The title and the text as every reader gets them: the panel, VoiceOver, the bar, the record
   if ! mask_secrets < "$md" > "$md.masked" || ! mv -f "$md.masked" "$md" || ! title=$(printf '%s' "$title" | mask_secrets); then
     rm -f "$md" "$md.masked"
-    die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets failed)"
+    die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin failed)"
   fi
   id="$(date +%s)-$$-$RANDOM"
   # One count for every Note, kept or not: the panel opens the newest one left after a close

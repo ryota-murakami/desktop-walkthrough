@@ -1939,14 +1939,14 @@ func codePreviewFollowupTests(_ report: TestReport) {
                      "oversized, symlink, directory, FIFO, and missing files all return nil")
     }
 
-    // Value: protects=what dw note hands StatusHUD --mask-secrets comes back with its secret-shaped values masked and
+    // Value: protects=what dw note hands StatusHUD --mask-secrets-stdin comes back with its secret-shaped values masked and
     //   every other byte as it was (Japanese text, Markdown, the last newline), so a Note's title and text reach the
     //   panel, VoiceOver, the bar and the record masked;
     //   fails_when=the mode writes its input through unmasked, drops or adds a byte of ordinary text, or answers 0 for
     //   input that is no text;
-    //   seam=pipes in place of standard input and output; no_claim=that hud/main.swift calls it for --mask-secrets and
+    //   seam=pipes in place of standard input and output; no_claim=that hud/main.swift calls it for --mask-secrets-stdin and
     //   that dw note calls the program (scripts/dw-check holds dw note to its masker), and which shapes are secrets (U210)
-    report.test("U320", "StatusHUD --mask-secrets masks a token in a Note and leaves the rest of the text as it was") { expect in
+    report.test("U320", "StatusHUD --mask-secrets-stdin masks a token in a Note and leaves the rest of the text as it was") { expect in
         // Arrange: the token is put together at run time, so that no scanner takes this file for a leak
         let token = ["ghp", "1234567890abcdefghijklmnop"].joined(separator: "_")
         func masked(_ input: Data) -> (status: Int32, text: String) {

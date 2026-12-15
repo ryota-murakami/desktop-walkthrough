@@ -1240,7 +1240,7 @@ private enum CodeSecretMasker {
     }()
 }
 
-/// `StatusHUD --mask-secrets`: the text read from `input`, its secret-shaped values masked, written to `output`.
+/// `StatusHUD --mask-secrets-stdin`: the text read from `input`, its secret-shaped values masked, written to `output`.
 ///
 /// Why it exists: `dw note` shows a title and a text the agent wrote. They reach the Note panel, VoiceOver, the
 /// bar (when a sixth kept Note closes the oldest), the record, and for a step the later Notes of its run. `dw` is
