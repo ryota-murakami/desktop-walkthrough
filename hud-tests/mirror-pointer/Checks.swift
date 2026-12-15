@@ -182,7 +182,7 @@ final class MirrorPointerCheck {
     func runRelease() -> (status: Int32, stderr: String, madeState: Bool) {
         // What the program's rule will see: the system's flags and the modifier keys' states
         let keys = ChordModifier.allCases.flatMap(\.keys).map { "\($0):\(CGEventSource.keyState(.hidSystemState, key: $0) ? "down" : "up")" }
-        let seen = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue) { CGEventSource.keyState(.hidSystemState, key: $0) }
+        let seen = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue)
         FileHandle.standardError.write(Data("before --release-modifiers: flags \(systemFlags()), keys \(keys.joined(separator: " ")), plan \(seen.released)\n".utf8))
         let home = "\(scratch)/release-home-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
@@ -324,6 +324,8 @@ final class MirrorPointerCheck {
         clockAhead += 31
         p12.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor != nil },
                    found: "typing \(exists(typingPath)), dot \(String(describing: hud.mirrorButton.badgeColor))", expected: "no typing and a dot on the Mirror's button 31 s later")
+        // The status line crossfades when its mode changes: the picture waits for the change to end
+        spin(1)
         if wantsCaptures { capture(hud.panel, as: "bar-draft-dot", in: scratch) }
         hands.click(at: point(atCharacter: 8))
         p12.isTrue(reach { exists(typingPath) && self.hud.mirrorButton.badgeColor == nil },

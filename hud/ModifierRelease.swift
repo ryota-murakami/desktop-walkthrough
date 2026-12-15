@@ -3,7 +3,7 @@
 // modifier state (`hidSystemState` too) and every later click and key on the Mac carries it: a Shift click selects
 // from the caret to the click, a Command click leaves the HUD behind. `scripts/dw` runs
 // `StatusHUD --release-modifiers` after such a chord and at `dw start` (`release_modifiers`).
-// The rule is plain functions over raw flags and the keys' states (tested by scripts/hud-unit, hud-tests/unit);
+// The rule is a plain function over the raw flags (tested by scripts/hud-unit, hud-tests/unit);
 // the posting is the last function.
 import CoreGraphics
 import Foundation
@@ -65,7 +65,7 @@ struct ModifierKeyRelease: Equatable {
 
 /// What `--release-modifiers` posts ({@link ModifierReleaseRule.plan}).
 struct ModifierReleasePlan: Equatable {
-    /// The modifiers set in the system's flags while neither of their keys is down.
+    /// The modifiers set in the system's flags while neither of their keys is down (no bit of either key).
     let released: [ChordModifier]
     /// The releases to post, in order: both keys of each released modifier.
     let events: [ModifierKeyRelease]
@@ -77,18 +77,20 @@ struct ModifierReleasePlan: Equatable {
 /// flags they release (an event takes its source's flags, the very ones that are stuck) nor drop the others'.
 /// Plain functions, so that scripts/hud-unit holds every case without posting an event.
 enum ModifierReleaseRule {
-    /// The releases for the system's flags and the keys that are down now.
+    /// The releases for the system's flags.
     ///
+    /// A key that is down sets the bit that names it beside its modifier's flag (a keyboard's events carry it); a
+    /// chord's flag alone sets no such bit. `CGEventSource.keyState` cannot tell the two apart: it says a modifier's
+    /// left key is down whenever the flag is set (measured in CI on macOS 26 and 27: flags 0x20020000, key 56 down).
     /// Called by {@link releaseStuckModifiers}.
     ///
     /// @param flags - The system's modifier flags (`CGEventSource.flagsState(.hidSystemState)`, raw).
-    /// @param isKeyDown - Whether a key is down (`CGEventSource.keyState(.hidSystemState, key:)`).
     /// @returns The modifiers to release and their releases. Each release carries the flags without the released
     ///   modifiers' bits, so a held modifier, Caps Lock, Fn and the system's own bits stay as they are.
-    static func plan(flags: UInt64, isKeyDown: (UInt16) -> Bool) -> ModifierReleasePlan {
-        // Set, and no key of it under a finger: a chord left it there
+    static func plan(flags: UInt64) -> ModifierReleasePlan {
+        // Set, and the bit of neither of its keys: an event's flags set it, no key that is down
         let released = ChordModifier.allCases.filter { modifier in
-            flags & modifier.flag != 0 && !modifier.keys.contains(where: isKeyDown)
+            flags & modifier.flag != 0 && flags & modifier.deviceBits == 0
         }
         let kept = released.reduce(flags) { $0 & ~($1.flag | $1.deviceBits) }
         let events = released.flatMap { modifier in modifier.keys.map { ModifierKeyRelease(key: $0, flags: kept) } }
@@ -123,9 +125,7 @@ enum ModifierReleaseRule {
 ///   on standard error.
 func releaseStuckModifiers() -> Int32 {
     let source = CGEventSource(stateID: .hidSystemState)
-    let plan = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue) {
-        CGEventSource.keyState(.hidSystemState, key: $0)
-    }
+    let plan = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue)
     guard !plan.released.isEmpty else { return 0 }
     for release in plan.events {
         let event = CGEvent(keyboardEventSource: source, virtualKey: release.key, keyDown: false)

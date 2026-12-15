@@ -1,43 +1,43 @@
 // Unit tests of hud/ModifierRelease.swift (issue 77): which modifiers `StatusHUD --release-modifiers` releases from
-// the system's flags and the keys' states, with which flags (U302 to U304), and how it ends (U305).
-// The flags are raw `CGEventFlags` values: 0x20000 Shift, 0x40000 Control, 0x80000 Option, 0x100000 Command,
-// 0x10000 Caps Lock, 0x800000 Fn, 0x20000000 the bit the system sets on every event it did not coalesce.
+// the system's flags, with which flags (U302 to U304), and how it ends (U305).
+// The flags are raw `CGEventFlags` values: 0x20000 Shift, 0x40000 Control, 0x80000 Option, 0x100000 Command; the bits
+// of a modifier's left and right key 0x2 and 0x4 (Shift), 0x1 and 0x2000 (Control), 0x20 and 0x40 (Option), 0x8 and
+// 0x10 (Command), which the system sets for a key that is down;
+// 0x10000 Caps Lock, 0x800000 Fn, 0x20000000 a bit the system's state carries once events were posted (seen in CI
+// on macOS 26 and 27; no modifier).
 // Each test is named by observable behavior and compares with hard-coded values.
 import Foundation
 
 /// U302 to U305: the modifiers a chord left set, their releases, and the exit status.
 func modifierReleaseTests(_ report: TestReport) {
     // Value: protects=issue 77: Shift or Command left set by `agent-desktop press shift+down` / `cmd+c` (its flag on,
-    //   neither of its keys down) gets the release of both its keys, with flags that no longer hold it, so the next
-    //   click puts the caret where it lands;
+    //   the bit of neither of its keys: an event's flags set it, no key) gets the release of both its keys, with flags
+    //   that no longer hold it, so the next click puts the caret where it lands (flags as measured in CI);
     //   fails_when=a stuck modifier is skipped, only one of its keys is released, or the releases still carry it;
     //   no_claim=that the system takes the releases (P8 and P9 of hud-mirror-pointer-check, on macOS 26 and 27)
     report.test("U302", "a modifier a chord left set gets the release of both its keys, with flags that no longer hold it") { expect in
-        // Arrange
-        let nothingDown: (UInt16) -> Bool = { _ in false }
-        // Act
-        let shift = ModifierReleaseRule.plan(flags: 0x2002_0000, isKeyDown: nothingDown)
-        let command = ModifierReleaseRule.plan(flags: 0x10_0008, isKeyDown: nothingDown)
+        // Arrange & Act
+        let shift = ModifierReleaseRule.plan(flags: 0x2002_0000)
+        let command = ModifierReleaseRule.plan(flags: 0x2010_0000)
         // Assert
         expect.equal(shift.released, [.shift], "modifiers released from Shift left set")
         expect.equal(shift.events, [ModifierKeyRelease(key: 56, flags: 0x2000_0000), ModifierKeyRelease(key: 60, flags: 0x2000_0000)],
                      "releases for Shift left set")
-        expect.equal(command.released, [.command], "modifiers released from Command left set with its left key's bit")
-        expect.equal(command.events, [ModifierKeyRelease(key: 55, flags: 0), ModifierKeyRelease(key: 54, flags: 0)],
+        expect.equal(command.released, [.command], "modifiers released from Command left set")
+        expect.equal(command.events, [ModifierKeyRelease(key: 55, flags: 0x2000_0000), ModifierKeyRelease(key: 54, flags: 0x2000_0000)],
                      "releases for Command left set")
     }
 
-    // Value: protects=issue 77: a modifier the user really holds (its left or right key down) is never released, and
-    //   the releases of the others carry its flag, so it stays held;
-    //   fails_when=--release-modifiers lets go of a key under the user's finger, or drops its flag with another's release;
-    //   no_claim=what the system reports as a key held down (P10 of hud-mirror-pointer-check posts a real key-down)
+    // Value: protects=issue 77: a modifier the user really holds (the bit of its left or right key set) is never
+    //   released, and the releases of the others carry its flag and bit, so it stays held;
+    //   fails_when=--release-modifiers lets go of a key under the user's finger, drops its flag with another's release,
+    //   or asks CGEventSource.keyState, which says a modifier's left key is down whenever its flag is set (measured in
+    //   CI on macOS 26 and 27): then nothing is ever released;
+    //   no_claim=a real finger (P10 of hud-mirror-pointer-check presses Shift as a keyboard does, with its key's bit)
     report.test("U303", "a modifier whose key the user holds is left alone, and the other releases keep its flag") { expect in
-        // Arrange
-        let leftCommandDown: (UInt16) -> Bool = { $0 == 55 }
-        let rightShiftDown: (UInt16) -> Bool = { $0 == 60 }
-        // Act
-        let shiftUnderHeldCommand = ModifierReleaseRule.plan(flags: 0x12_0008, isKeyDown: leftCommandDown)
-        let heldShift = ModifierReleaseRule.plan(flags: 0x2_0004, isKeyDown: rightShiftDown)
+        // Arrange & Act
+        let shiftUnderHeldCommand = ModifierReleaseRule.plan(flags: 0x12_0008)
+        let heldShift = ModifierReleaseRule.plan(flags: 0x2_0004)
         // Assert
         expect.equal(shiftUnderHeldCommand.released, [.shift], "modifiers released with Command held")
         expect.equal(shiftUnderHeldCommand.events,
@@ -53,12 +53,10 @@ func modifierReleaseTests(_ report: TestReport) {
     //   fails_when=a release is posted for nothing, Caps Lock or Fn is dropped, or a stuck modifier is missed;
     //   no_claim=how the system reads Caps Lock afterwards
     report.test("U304", "nothing is posted when no modifier is set, and Caps Lock, Fn and the system's bits stay on the releases") { expect in
-        // Arrange
-        let nothingDown: (UInt16) -> Bool = { _ in false }
-        // Act
-        let clear = ModifierReleaseRule.plan(flags: 0x2000_0000, isKeyDown: nothingDown)
-        let control = ModifierReleaseRule.plan(flags: 0x85_0001, isKeyDown: nothingDown)
-        let all = ModifierReleaseRule.plan(flags: 0x1E_0000, isKeyDown: nothingDown)
+        // Arrange & Act
+        let clear = ModifierReleaseRule.plan(flags: 0x2000_0000)
+        let control = ModifierReleaseRule.plan(flags: 0x85_0000)
+        let all = ModifierReleaseRule.plan(flags: 0x1E_0000)
         // Assert
         expect.equal(clear.events, [], "releases with no modifier set")
         expect.equal(control.released, [.control], "modifiers released from Control with Caps Lock and Fn")
