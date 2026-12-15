@@ -3945,6 +3945,28 @@ function withinBudget(step, budget, what) {
 * as it is (unless `forgets`); one that stopped but left its Chrome or its file keeps a record of
 * those alone. `end` runs one per session, all at the same time.
 */
+/**
+* Takes the Debug browser's record off a session whose Chrome closes with it: `browser.json` then names
+* the Chrome of another session that still runs, or nothing. {@link endSession} calls it when the
+* session's record goes, and when the record stays only for a file that could not be deleted.
+*
+* @param name - The session that ends.
+* @param session - Its record, as it was before the end.
+* @example
+* passDebugBrowserOn(context, 'fe', session) // browser.json names fe2's Chrome, or is gone
+*/
+function passDebugBrowserOn(context, name, session) {
+	context.state.locked(() => {
+		const browser = context.state.browser();
+		if (browser === null || !isIdeBrowserOf(session, browser)) return;
+		const next = Object.entries(context.state.records()).flatMap(([other, record]) => other !== name && record.ideBrowser !== null && isProcessAlive(record.ideBrowser.pid) ? [{
+			...record.ideBrowser,
+			url: record.pageUrl ?? "about:blank"
+		}] : [])[0];
+		if (next === void 0) context.state.forgetBrowser();
+		else context.state.saveBrowser(next);
+	});
+}
 async function endSession(context, name, session, forgets, budget) {
 	const lines = [];
 	const failures = [];
@@ -4008,7 +4030,9 @@ async function endSession(context, name, session, forgets, budget) {
 		name: session.ideBrowserProfile,
 		ide: session.ide
 	} : null;
-	if (ideProfile !== null && !runsInIde) {
+	const isChromeUnknown = forgets && backend === null && !isLeftoverOnly;
+	if (ideProfile !== null && isChromeUnknown) warn(`debug end: ${name}: the Chrome the IDE opened for it is left as it is (the IDE could not be asked whether "${session.config}" still runs): close it there when it is not in use`);
+	if (ideProfile !== null && !runsInIde && !isChromeUnknown) {
 		const leftover = await withinBudget(() => closeLeftoverIdeBrowser(ideProfile, {
 			graceMs: IDE_BROWSER_OWN_CLOSE_WAIT_MS,
 			host: ideBrowserHost(context.env)
@@ -4048,6 +4072,7 @@ async function endSession(context, name, session, forgets, budget) {
 			delete leftover.attachPid;
 			return leftover;
 		});
+		if (!isChromeLeft) passDebugBrowserOn(context, name, session);
 		const left = [...isChromeLeft ? ["the Chrome the IDE opened"] : [], ...isConfigLeft && session.wroteConfig !== null ? [shownFile(session.project, session.wroteConfig)] : []];
 		failures.push(`DEBUG_STATE ${name}: its debugger session is over, but ${left.join(" and ")} could not be removed, and its record keeps them: run dw debug end ${name} again`);
 		return {
@@ -4057,15 +4082,7 @@ async function endSession(context, name, session, forgets, budget) {
 	}
 	if (isConfigLeft) failures.push(`DEBUG_CONFIG ${name}: ${session.wroteConfig} could not be deleted: delete it by hand`);
 	context.state.locked(() => {
-		const browser = context.state.browser();
-		if (browser !== null && isIdeBrowserOf(session, browser)) {
-			const next = Object.entries(context.state.sessions()).flatMap(([other, record]) => other !== name && record.ideBrowser !== null && isProcessAlive(record.ideBrowser.pid) ? [{
-				...record.ideBrowser,
-				url: record.pageUrl ?? "about:blank"
-			}] : [])[0];
-			if (next === void 0) context.state.forgetBrowser();
-			else context.state.saveBrowser(next);
-		}
+		passDebugBrowserOn(context, name, session);
 		context.state.updateSession(name, () => null);
 	});
 	print(!isEnded ? `debug end: ${name} forgotten (it was not ended)` : sessionId === null ? `debug end: ${name} cleaned up (it had no debugger session to stop)` : `debug end: ${name} ended`);

@@ -10542,6 +10542,71 @@ else
   fail "dw debug end with an IDE's Chrome that does not quit: first $first | second $second ($out)"
 fi
 
+# Value: protects=#59 row 5: when dw debug end stopped a page session whose Chrome is the Debug browser, and only the
+#   run configuration file could not be deleted, the record that stays has no Chrome any more and browser.json names
+#   none either: no later command takes the closed Chrome for the Debug browser;
+#   fails_when=browser.json goes on naming the Chrome of a session that is over until the last session ends: dw debug
+#   status lists it, and dw debug show would picture its window;
+#   seam=the Chrome dw debug attach found among the processes (this shell stands in for it); the file is made
+#   immutable (chflags uchg) for the first end; no_claim=a Chrome that does not quit (the case above)
+# Arrange
+debug_fresh
+debug_scene ide '{}'
+named_profile="$debug_dir/ide caches/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457"
+mkdir -p "$named_profile"
+printf '41234\n/devtools/browser/abc\n' > "$named_profile/DevToolsActivePort"
+printf '%s\n' " $$ /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=$named_profile --remote-debugging-port=0 http://localhost:3457/" > "$debug_dir/processes"
+debug_dw attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://localhost:3457/
+named_before=$(jq -r '.pid' "$debug_home/debug/browser.json" 2>/dev/null)
+chflags uchg "$debug_page_config"
+# Act
+debug_dw end fe
+after_end="$code:$([ -e "$debug_home/debug/browser.json" ] && echo named || echo forgotten):$(jq -c '[.fe.sessionId, .fe.ideBrowser]' "$debug_home/debug/sessions.json" 2>&1)"
+chflags nouchg "$debug_page_config"
+debug_dw end fe
+# Assert
+if [ "$named_before" = "$$" ] && [ "$after_end" = '1:forgotten:[null,null]' ] && [ "$code" = 0 ]; then
+  pass "dw debug end forgets the Debug browser of a session whose record stays only for a file it could not delete"
+else
+  fail "the Debug browser's record beside a leftover record: named before '$named_before' | after the first end $after_end | second end $code:$out"
+fi
+rm -f "$debug_dir/processes"
+
+# Value: protects=#59 row 6: dw debug end --forget of a session whose IDE could not be asked leaves the Chrome on the
+#   session's profile alone and says so: whether its configuration still runs is not known, so the Chrome may be the
+#   one the user debugs in;
+#   fails_when=a record is dropped with --forget and the Chrome of a configuration that still runs is closed under
+#   the user, because the IDE that could have said so did not answer;
+#   seam=the session's recorded endpoint is a port nothing listens on; a perl process on the profile's lock, with
+#   the profile in its command line, stands in for the Chrome; no_claim=an IDE that answers (the Chrome of a
+#   configuration that does not run is closed then, as before)
+# Arrange
+debug_fresh
+debug_scene ide '{}'
+debug_dw attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://localhost:3457/
+used_profile="$debug_dir/caches/PhpStorm2026.3/JavaScriptDebugger/chrome-profiles/17301dde/JavascriptDebugType_dw_debug__http___localhost_3457"
+mkdir -p "$used_profile"
+perl -e 'sleep 120' -- --user-data-dir="$used_profile" > /dev/null 2>&1 &
+chrome_in_use=$!
+debug_pids="$debug_pids $chrome_in_use"
+disown "$chrome_in_use"
+ln -s "my-mac.local-$chrome_in_use" "$used_profile/SingletonLock"
+jq '.fe.endpoint = "http://127.0.0.1:9/stream"' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+# Act
+debug_dw end fe --forget
+# Assert
+if kill -0 "$chrome_in_use" 2>/dev/null \
+  && printf '%s\n' "$out" | grep -q '^debug end: fe: the Chrome the IDE opened for it is left as it is (the IDE could not be asked whether "dw debug: http://localhost:3457" still runs): close it there when it is not in use$' \
+  && [ ! -e "$debug_home/debug/sessions.json" ]; then
+  pass "dw debug end --forget leaves the Chrome of a session whose IDE could not be asked, and says so"
+else
+  fail "dw debug end --forget with an IDE that could not be asked (exit $code): $out | the Chrome $(kill -0 "$chrome_in_use" 2>/dev/null && echo runs || echo 'was ended') | record $(cat "$debug_home/debug/sessions.json" 2>&1)"
+fi
+kill -9 "$chrome_in_use" 2>/dev/null
+debug_pids=${debug_pids% $chrome_in_use}
+rm -rf "$debug_web/.idea"
+
 # Value: protects=a page attach whose start is refused deletes the run configuration file only while its text is
 #   exactly what it wrote: an address changed by hand while the start waited keeps the file, both when the session
 #   failed to start and when the IDE started none;
