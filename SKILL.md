@@ -71,6 +71,8 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 
 One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note.
 
+**Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. The note then shows the steps so far above its text, the current one highlighted, and the user presses an earlier step to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
+
 **A question from the mirror** gets its answer in a note shown with `--keep`, titled with the question it answers: the next question often builds on it, so it stays (five at most) until the user closes it. A question about code marks that code too: save the pasted lines to a file, say on the bar which file opens, then `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`; the editor changes to that file. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
 
 Nothing secret goes on a page or in a note (`dw note` masks secret-shaped values: a net, not permission).

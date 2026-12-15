@@ -59,7 +59,7 @@ import { closeLeftoverIdeBrowser, realHost, type IdeBrowserHost, type IdeBrowser
 import { JetBrainsBackend, missingFromToolset } from './jetbrains'
 import { debugLayout } from './layout'
 import { McpClient } from './mcp'
-import { noteMarkdown, pageMarkdown, type PauseSnapshot } from './pausePage'
+import { noteMarkdown, pageMarkdown, type PauseSnapshot, type PauseSteps } from './pausePage'
 import {
   DebugState,
   withDebuggerSession,
@@ -1228,8 +1228,13 @@ async function reportPause(context: Context, paused: Watched): Promise<number> {
 }
 
 /** What `show` keeps for `show-markdown` in the scratch folder: the Pause as read, and the time left to hold it. */
-/** `holdUntil`: when the Hold limit of this Pause is over, in seconds since 1970 (`null` without a limit). */
-type ShownPause = PauseSnapshot & { holdUntil: number | null }
+/**
+ * `holdUntil`: when the Hold limit of this Pause is over, in seconds since 1970 (`null` without a limit).
+ * `since`: when this Pause began, in seconds since 1970; with the session's name and the Pause's number
+ * it names one Pause for good (`scripts/dw` keys the Pause's step by it: the numbers start over once
+ * every session has ended).
+ */
+type ShownPause = PauseSnapshot & { holdUntil: number | null; since: number }
 /** The paused file's text as `show` read it, for the page's code (`null`: it could not be read here). */
 type ShownSource = { source: string | null }
 
@@ -1265,6 +1270,7 @@ async function show(context: Context, args: string[]): Promise<number> {
     // The moment, not the seconds left: what is left is worked out when it is printed, after the
     // picture and the page took their time
     holdUntil: session.holdLimit === null ? null : pause.since + session.holdLimit,
+    since: pause.since,
   }
   // The file's text goes along: the page shows the code the values were read on, not a second read
   // after the picture, when the file may have changed
@@ -1345,15 +1351,51 @@ function shownPause(scratch: string): PauseSnapshot & ShownSource {
   }
 }
 
+/**
+ * The run of steps `scripts/dw` worked out for a Pause (`dw debug show`), read from the file it wrote.
+ *
+ * @param file - A JSON file: `{current, steps: [{n, name, place?}], planned: [name]}`.
+ * @returns The run, or `null` when the file does not hold one (the page then shows no step list:
+ *   a Pause is shown all the same).
+ */
+function pauseSteps(file: string): PauseSteps | null {
+  let stored: unknown
+  try {
+    stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+  if (!isRecord(stored)) return null
+  const current = readNumber(stored, 'current')
+  const listed: unknown = stored['steps']
+  const planned: unknown = stored['planned']
+  if (current === undefined || !Array.isArray(listed)) return null
+  const steps: PauseSteps['steps'] = []
+  for (const entry of listed) {
+    if (!isRecord(entry)) return null
+    const n = readNumber(entry, 'n')
+    const name = readString(entry, 'name')
+    if (n === undefined || name === undefined) return null
+    steps.push({ n, name, place: readString(entry, 'place') ?? null })
+  }
+  return {
+    current,
+    steps,
+    planned: Array.isArray(planned) ? planned.filter((name) => typeof name === 'string') : [],
+  }
+}
+
 async function showMarkdown(context: Context, args: string[]): Promise<number> {
   const { values } = parsed('show', args, {
     scratch: { type: 'string' },
     title: { type: 'string' },
     meaning: { type: 'string' },
     picture: { type: 'string' },
+    steps: { type: 'string' },
   })
   const scratch = requiredOption('show', values, 'scratch')
   const meaningFile = requiredOption('show', values, 'meaning')
+  const stepsFile = textOption(values, 'steps')
   const { source, ...snapshot } = shownPause(scratch)
   const meaning = fs.readFileSync(meaningFile, 'utf8')
   const page = path.join(scratch, 'page.md')
@@ -1366,6 +1408,7 @@ async function showMarkdown(context: Context, args: string[]): Promise<number> {
       snapshot,
       source,
       picture: textOption(values, 'picture') ?? null,
+      steps: stepsFile === undefined ? null : pauseSteps(stepsFile),
     }),
   )
   fs.writeFileSync(note, noteMarkdown({ meaning, valueLines: snapshot.valueLines }))

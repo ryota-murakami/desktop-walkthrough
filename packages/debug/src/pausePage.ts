@@ -30,6 +30,19 @@ export type PauseSnapshot = {
   valueLines: string[]
 }
 
+/**
+ * The run of steps a Pause is one step of, as `scripts/dw` keeps it (`explain/steps/run.json`): the steps
+ * explained so far in running order, and the names of the steps the agent planned.
+ */
+export type PauseSteps = {
+  /** The number of the step this Pause is. */
+  current: number
+  /** The steps explained so far, this Pause's among them. */
+  steps: { n: number; name: string; place: string | null }[]
+  /** Every step's name in order, when the agent named them up front (`dw note --planned`); else empty. */
+  planned: string[]
+}
+
 /** The code fence language of each file extension the Explainer highlights. */
 const LANGUAGES = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'php', 'vue', 'py', 'rb', 'go', 'java', 'kt'])
 
@@ -87,7 +100,9 @@ export function excerpt(source: string, line: number): { code: string; row: numb
  * @param page.snapshot - What was read at the Pause.
  * @param page.source - The paused file's text, or `null` when the local file could not be read.
  * @param page.picture - The picture's file name under `images/`, or `null` when there is none.
+ * @param page.steps - The run this Pause is a step of, or `null`/absent when it is none (`--no-step`).
  * @returns
+ * - With steps: first the count and the list of steps ({@link stepsBlock})
  * - The meaning (a secret-shaped text in it masked), the paused position, the code around the line, a
  *   `values` fence on the line's row, the picture
  * - Without values: no `values` fence. Without a picture: no image line
@@ -101,9 +116,11 @@ export function pageMarkdown(page: {
   snapshot: PauseSnapshot
   source: string | null
   picture: string | null
+  steps?: PauseSteps | null
 }): string {
   const { snapshot } = page
   const blocks = [
+    page.steps === undefined || page.steps === null ? '' : stepsBlock(page.steps),
     // The meaning is written at the Pause, with the run-time values in view: one quoted in it is
     // masked like the values themselves
     maskSecrets(page.meaning).trim(),
@@ -146,6 +163,43 @@ export function noteMarkdown(note: { meaning: string; valueLines: string[] }): s
   const blocks = [maskSecrets(note.meaning).trim()]
   if (note.valueLines.length > 0) blocks.push('**値**', valueList(note.valueLines))
   return `${blocks.filter((block) => block !== '').join('\n\n')}\n`
+}
+
+/**
+ * The steps of a run as the first block of a Pause's page: where this Pause is among what was explained.
+ *
+ * Why it exists: at the fifth Pause of a chapter the reader could not tell where the explanation was
+ * (issue 81). The Note draws the same run as its Stepper; `scripts/dw` hands both the same run.
+ * Called by {@link pageMarkdown}.
+ *
+ * @param run - The run with this Pause's step in it.
+ * @returns `**ステップ 2/5**` (the total only for a planned run that still fits its plan), then an HTML
+ *   ordered list: each explained step's name and place, the current one bold with `（現在）`, each
+ *   planned step that is to come with `（これから）`. Names and places are escaped, and masked like
+ *   the page's other text.
+ * @example
+ * stepsBlock({ current: 2, steps: [{ n: 1, name: '送信', place: 'Cart.tsx:42' }, { n: 2, name: '検証', place: null }], planned: [] })
+ * // => '**ステップ 2**\n\n<ol>\n<li>送信 <code>Cart.tsx:42</code></li>\n<li><strong>検証</strong>（現在）</li>\n</ol>'
+ */
+export function stepsBlock(run: PauseSteps): string {
+  const done = run.steps.length
+  const fitsPlan = run.planned.length > 0 && run.planned.length >= done
+  // One line each: a blank line inside the list would end its HTML block, and what follows it would be read
+  // as Markdown (a name `alpha\n\n**beta**` showed a bold "beta")
+  const shown = (text: string) => escapeHtml(maskSecrets(text).replace(/\s*[\r\n]+\s*/g, ' '))
+  const items = run.steps.map((step) => {
+    const name = shown(step.name)
+    const place = step.place === null ? '' : ` <code>${shown(step.place)}</code>`
+    return step.n === run.current
+      ? `<li><strong>${name}</strong>${place}（現在）</li>`
+      : `<li>${name}${place}</li>`
+  })
+  // The steps the plan names beyond those explained: still to come
+  for (const name of fitsPlan ? run.planned.slice(done) : []) {
+    items.push(`<li>${shown(name)}（これから）</li>`)
+  }
+  const count = `**ステップ ${run.current}${fitsPlan ? `/${run.planned.length}` : ''}**`
+  return `${count}\n\n<ol>\n${items.join('\n')}\n</ol>`
 }
 
 function valueList(valueLines: string[]): string {

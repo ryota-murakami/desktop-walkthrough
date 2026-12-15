@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { excerpt, noteMarkdown, pageMarkdown, type PauseSnapshot } from './pausePage'
+import { excerpt, noteMarkdown, pageMarkdown, stepsBlock, type PauseSnapshot } from './pausePage'
 
 /** A file of `count` lines: `line 1` … `line <count>`. */
 function fileOf(count: number): string {
@@ -403,4 +403,97 @@ test('code with hundreds of thousands of backtick runs still gets its page', () 
   // Assert
   expect(page).toContain('\n```tsx\n` ` ')
   expect(page).toContain('\nsend()\n```\n')
+})
+
+// Value: protects=issue 81: the page of the second Pause of a chapter starts with where it is: the count, the first Pause's step, its own step marked, the planned steps still to come;
+//   fails_when=the list is missing, the current step is not marked, a planned step that was explained is listed twice, or the total is shown for a run that has no plan;
+//   no_claim=that scripts/dw hands the run over (scripts/dw-check), and how the Explainer draws the list
+test('the page of a Pause that is step 2 of 3 starts with the count and the three steps, the second marked', () => {
+  // Arrange
+  const steps = {
+    current: 2,
+    steps: [
+      { n: 1, name: '1/3 送信', place: 'CartForm.tsx:10' },
+      { n: 2, name: '2/3 検証', place: 'StoreOrderRequest.php:27' },
+    ],
+    planned: ['送信', '検証', '保存'],
+  }
+
+  // Act
+  const page = pageMarkdown({
+    meaning: '検証する。',
+    title: '2/3 検証',
+    snapshot,
+    source: null,
+    picture: null,
+    steps,
+  })
+
+  // Assert
+  expect(
+    page.startsWith(
+      '**ステップ 2/3**\n\n<ol>\n<li>1/3 送信 <code>CartForm.tsx:10</code></li>\n<li><strong>2/3 検証</strong> <code>StoreOrderRequest.php:27</code>（現在）</li>\n<li>保存（これから）</li>\n</ol>\n\n検証する。',
+    ),
+  ).toBe(true)
+})
+
+// Value: protects=a run nobody planned shows no total, and a Pause shown with --no-step has a page as before issue 81;
+//   fails_when=the count reads "1/0", or a page without steps starts with an empty list;
+//   no_claim=none beyond protects
+test('a run without a plan counts without a total, and a page without steps starts with the meaning', () => {
+  // Arrange
+  const unplanned = { current: 1, steps: [{ n: 1, name: '送信', place: null }], planned: [] }
+
+  // Act
+  const block = stepsBlock(unplanned)
+  const pageWithoutSteps = pageMarkdown({
+    meaning: '送る。',
+    title: '送信',
+    snapshot,
+    source: null,
+    picture: null,
+  })
+
+  // Assert
+  expect(block).toBe('**ステップ 1**\n\n<ol>\n<li><strong>送信</strong>（現在）</li>\n</ol>')
+  expect(pageWithoutSteps.startsWith('送る。\n\n**止まった位置**')).toBe(true)
+})
+
+// Value: protects=a step's name is the agent's words: markup in it is shown as text on the page, and a secret-shaped value in it is masked like the page's other text;
+//   fails_when=a name is put into the list as HTML, or a key in a name reaches the page and the record;
+//   no_claim=the sanitizer of the Explainer page, and the Note's Stepper (packages/codepreview/src/note.spec.ts)
+test('a step name with markup is escaped, and a secret-shaped value in it is masked', () => {
+  // Arrange: the value is put together here, so that no scanner takes this file for a leak
+  const shaped = ['sk', 'ant', 'api03', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('-')
+  const run = {
+    current: 1,
+    steps: [{ n: 1, name: `<b>fetch</b> with ${shaped}`, place: null }],
+    planned: [],
+  }
+
+  // Act
+  const block = stepsBlock(run)
+
+  // Assert
+  expect(block).toContain('&lt;b&gt;fetch&lt;/b&gt;')
+  expect(block).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789')
+})
+
+// Value: protects=a step's name of several lines is one line in the list: a blank line inside the list would end its HTML block, and the Markdown after it would be drawn (a bold "beta" in place of the name as stored);
+//   fails_when=the name's line ends reach the page; no_claim=the Explainer's Markdown renderer itself
+test('a step name with a blank line in it is one line of the list', () => {
+  // Arrange
+  const run = {
+    current: 1,
+    steps: [{ n: 1, name: 'alpha\n\n**beta**', place: 'A.php:1\r\nB' }],
+    planned: ['alpha', 'next\nstep'],
+  }
+
+  // Act
+  const block = stepsBlock(run)
+
+  // Assert
+  expect(block).toBe(
+    '**ステップ 1/2**\n\n<ol>\n<li><strong>alpha **beta**</strong> <code>A.php:1 B</code>（現在）</li>\n<li>next step（これから）</li>\n</ol>',
+  )
 })

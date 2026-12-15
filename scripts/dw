@@ -43,6 +43,14 @@
 #   note … --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]
 #                                  mark the lines first (dw code) and anchor the note to them; the note's row shows
 #                                  the lines, with 未確認 when the IDE did not read them back
+#   note … --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]
+#                                  the note is one step of a run: code explained in the order it runs (a Call Stack, a
+#                                  request's way through the layers). The note shows the steps so far above its text,
+#                                  the current one highlighted; the user presses an earlier step to read it again. A run
+#                                  is the steps of one section: dw step starts a new one, --first starts over within a
+#                                  section. The step's place is the lines of --code, else --place. --planned (first step
+#                                  only): a file with every step's name, one a line, so the count has a total and the
+#                                  steps to come show. --replace <n>: rewrite step n. Never type a count into a title
 #   code <file>:<from>[-<to>] --in <w-ID> | code <file> --match <text file> --in <w-ID>
 #                                  open the file in that JetBrains IDE window with those lines selected (--match: the
 #                                  lines that hold the pasted text), move the keyboard out of the editor, and print
@@ -57,6 +65,8 @@
 #                                  feedback buttons 読んでいます and Playground (the user went to try things in their own
 #                                  editor: ask and touch nothing; the answer after it prints "↩ Playground since HH:MM",
 #                                  check the state first); a question comes from the mirror (76)
+#   wait-user --read --step ["<text>"]            the reading card of the current step: it says
+#                                  ステップ 3/5「<name>」のメモを読んでください from the run (dw note --step)
 #     both take: --ok "<label>" --no "<label>"   other words on the two answers
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
@@ -92,7 +102,7 @@
 #                                  remove the breakpoints dw set
 #   debug wait [<name>...] [--timeout SECONDS]   (60 s unless given, 90 s at most)
 #                                  wait for a Pause: paused (exit 0) / still running (75) / the session ended (1)
-#   debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note]
+#   debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]
 #                                  show the Pause: a Note under the browser, and an explainer page (the line's meaning,
 #                                  the code with its run-time values, a picture of the browser) in the closed panel:
 #                                  the book button opens it
@@ -1172,7 +1182,27 @@ cmd_say() {
 # A new section: the prefix of the status line, and a heading in the journal
 cmd_step() {
   local dir
-  printf '%s' "$*" > "$DW_HOME/step"
+  # Stop, or a message the user is writing, ends the command here, before anything changes: dw say's own gate
+  # comes after the section and the run were changed, and a stopped command would have ended the run all the same
+  gate
+  # A new section starts a new run of steps (issue 81), also under a name that was used before. The section's
+  # name and the run change together under the Notes' lock: a dw note --step that is writing its step is not cut
+  # in two, and a lock that cannot be had fails the command (the old run would go on counting under the new name).
+  # The name first: when it cannot be written the run stays, with the section it belongs to
+  if [ -d "$EXPLAIN/steps" ]; then
+    hold_lock "$EXPLAIN/.note-lock" 5 || { echo "dw: the section was not changed: another dw note is at work (run dw step again)" >&2; return 1; }
+    if ! printf '%s' "$*" > "$DW_HOME/step" 2>/dev/null; then
+      release_lock 5
+      echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2; return 1
+    fi
+    if ! steps_clear; then
+      release_lock 5
+      echo "dw: the section is \"$*\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2; return 1
+    fi
+    release_lock 5
+  elif ! printf '%s' "$*" > "$DW_HOME/step" 2>/dev/null; then
+    echo "dw: the section was not changed ($DW_HOME/step could not be written)" >&2; return 1
+  fi
   dir=$(record_dir)
   [ -n "$dir" ] && journal_writable "$dir" && printf '\n## %s\n\n' "$*" >> "$dir/journal.md"
   DW_JOURNAL_SKIP=1 cmd_say "$*"
@@ -1249,7 +1279,7 @@ publish_ask_waiter() {
 cmd_ask() {
   local text="" id card waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
-  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed
+  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
   # button whose press reaches the agent as a message while the question stays open
   while [ $# -gt 0 ]; do
@@ -1258,6 +1288,8 @@ cmd_ask() {
       --no)     no_given="${2:?--no needs a label}"; shift 2 ;;
       --button) buttons="${buttons}${2:?--button needs a label}"$'\n'; shift 2 ;;
       --read)   reading=true; shift ;;
+      # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
+      --step)   of_step=1; shift ;;
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
@@ -1269,6 +1301,21 @@ cmd_ask() {
     ok_label="次へ"; no_label="中断"; buttons="読んでいます"$'\n'"Playground"$'\n'"$buttons"
   fi
   ok_label="${ok_given:-$ok_label}"; no_label="${no_given:-$no_label}"
+  if [ -n "$of_step" ]; then
+    [ "$reading" = true ] || die "--step goes with --read: dw wait-user --read --step [\"<text>\"]"
+    # The step of the Note on screen (dw note --step wrote its number into the Note's file): an aside shown since,
+    # or a Note of a run that is over, is no step to read
+    # On screen: the HUD wrote the frame of this very Note (note-shown.json), and takes that file away when the
+    # user closes the Note
+    of_n=$(jq -r '.step // empty' "$EXPLAIN/note.json" 2>/dev/null)
+    run=$(steps_run 2>/dev/null) && [ -n "$of_n" ] && [ -n "$(jq -r --argjson n "$of_n" '[.steps[] | select(.n == $n) | .name][0] // empty' <<< "$run")" ] \
+      && [ "$(jq -r '.id // empty' "$EXPLAIN/note-shown.json" 2>/dev/null)" = "$(jq -r '.id // "-"' "$EXPLAIN/note.json" 2>/dev/null)" ] \
+      || die "the Note on screen is no step of this section's run (an aside took its place, the user closed it, or the section is new): show the step first (dw note <file.md> --step \"<name>\"), or wait with dw wait-user --read \"<what to read>\""
+    # ステップ 3/5「<name>」のメモを読んでください: the total only when the run was planned and still fits its plan
+    text="$(jq -r --argjson n "$of_n" '(.steps | length) as $done | (.planned | length) as $all
+      | "ステップ \($n)" + (if $all >= $done and $all > 0 then "/\($all)" else "" end)
+        + "「\([.steps[] | select(.n == $n) | .name][0])」のメモを読んでください"' <<< "$run")${text:+ $text}"
+  fi
   [ -n "$text" ] || die "usage: dw $kind \"<text>\" | dw $kind --wait"
   stop_on && { echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; }
   hud_alive || { echo "❓ the HUD is not running: ask in the chat instead" >&2; exit 3; }
@@ -3319,6 +3366,184 @@ note_remove_kept() {
   rm -f "$NOTE_KEPT/$1.json" "$NOTE_KEPT/$1.html" "$NOTE_KEPT/$1-shown.json"
 }
 
+# ---- a run of steps: code explained in the order it runs (issue 81) ---------------------------------
+#
+# Why it exists: at the fifth Note of a Call Stack the reader could not tell where the explanation was. A Note
+# shown with --step is one step of a run; its page draws the steps so far above its text (explainer/note.html),
+# the current one highlighted. A run is the steps of one section: dw step ends it (cmd_step), and so do dw start
+# and dw end; dw note --clear takes the Notes away and leaves the run, so the next step goes on counting. dw keeps
+# the run in this folder, under the Notes' lock: run.json (the section, the planned names, the current step, the
+# step written last, the step whose lines the editor shows, and each step's number, name, place and key) and
+# <n>.md, the text of step n, which the page shows again when the reader presses that step. The owner's files alone.
+STEPS="$EXPLAIN/steps"
+STEPS_MAX=40
+STEPS_TEXT_MAX=32768
+STEPS_ALL_MAX=409600
+
+# End the run: its file and every step's text
+steps_clear() { rm -rf "$STEPS"; }
+
+# The run on file as JSON, when it is the current section's. Status 1 with nothing printed when there is none, or
+# when the one on file is an earlier section's (it is over). Status 2, with the reason on standard error, when the
+# file is there and cannot be read as a run: the caller then changes nothing (taken for "no run", the next step
+# would be step 1 and the other steps' texts would be removed)
+steps_run() {
+  local section run
+  section=$(cat "$DW_HOME/step" 2>/dev/null)
+  [ -f "$STEPS/run.json" ] || return 1
+  if ! run=$(jq -c 'if (.steps | type) == "array" and (.current | type) == "number" and (.section | type) == "string" then . else error("no run") end' "$STEPS/run.json" 2>/dev/null); then
+    echo "dw: the run of steps on file cannot be read ($STEPS/run.json): nothing was changed. Start the run over with --first, or remove the folder $STEPS" >&2
+    return 2
+  fi
+  [ "$(jq -r '.section' <<< "$run")" = "$section" ] || return 1
+  printf '%s\n' "$run"
+}
+
+# The run as it would be with one more step, as JSON on standard output; nothing is written.
+# NAME the step's name; PLACE where its code is ("Rule.php:53-59", may be empty); CHECKED "marked" (dw marked the
+# lines in the IDE and read them back), "unread" (marked, not read back) or "" (--place, or no place); KEY a name that makes a second call replace the step (a debugger Pause), or empty;
+# FIRST 1 to start a new run; REPLACE the number of the step to rewrite, or empty; PLANNED a file with the
+# run's step names, one a line, or empty. Status 1 with the reason on standard error when it cannot be.
+# Called by cmd_note (which writes it with steps_commit) and by debug_show (for the Pause page, before the Note)
+steps_candidate() {
+  local name="$1" place="$2" checked="$3" key="$4" first="$5" replace="$6" planned="$7" section run="{}" names="[]"
+  section=$(cat "$DW_HOME/step" 2>/dev/null)
+  # --first starts over; else the section's run goes on (a run that cannot be read stops the command: status 2)
+  if [ -z "$first" ]; then
+    run=$(steps_run)
+    case $? in 0) ;; 1) run="{}" ;; *) return 1 ;; esac
+  fi
+  if [ -n "$planned" ]; then
+    [ -f "$planned" ] || { echo "dw: no such file: $planned (--planned takes a file with the run's step names, one a line)" >&2; return 1; }
+    [ "$(jq -r '(.steps // []) | length' <<< "$run")" = 0 ] \
+      || { echo "dw: --planned goes with the first step of a run (this run has steps already): start a new one with --first, or leave it out" >&2; return 1; }
+    # Read, then masked, each seen to work by itself: a plan that cannot be read must not pass as a run without one
+    names=$(tr -d '\r' < "$planned") || { echo "dw: $planned could not be read: the run got no plan, and no step was added" >&2; return 1; }
+    names=$(printf '%s\n' "$names" | mask_secrets) \
+      || { echo "dw: the step names in $planned could not be checked for secrets" >&2; return 1; }
+    # One name a line: CR LF read, blank lines passed over
+    names=$(printf '%s\n' "$names" | jq -Rn '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]')
+    [ "$names" != "[]" ] || { echo "dw: $planned names no step (one name a line, every step of the run in order)" >&2; return 1; }
+  fi
+  # written: the step this call adds or rewrites. selection: that step when dw marked its lines in the IDE, else
+  # nothing (what the editor shows then is not known)
+  # The step's object is built in parentheses: jq 1.7 (/usr/bin/jq) binds "as" to the last term of a sum alone, and
+  # jq 1.8 (Homebrew) to the whole sum; without them the name landed on the run and the steps had numbers only
+  jq -n --argjson run "$run" --arg section "$section" --arg name "$name" --arg place "$place" --arg checked "$checked" \
+    --arg key "$key" --arg replace "$replace" --argjson names "$names" --argjson max "$STEPS_MAX" '
+    def wrote($n): {written: $n, selection: (if $checked != "" then $n else null end)};
+    ($run + {section: $section, planned: (if ($names | length) > 0 then $names else ($run.planned // []) end),
+             steps: ($run.steps // []), current: ($run.current // 0)}) as $r
+    | ({name: $name} + (if $place == "" then {} else {place: $place, checked: ($checked != "unread")} end)
+       + (if $key == "" then {} else {key: $key} end)) as $step
+    | ([$r.steps[] | select($key != "" and .key == $key) | .n][0]) as $same
+    | if $replace != "" then
+        ($replace | tonumber) as $n
+        | if ([$r.steps[] | select(.n == $n)] | length) == 0 then error("there is no step \($n) in this run (it has \($r.steps | length))")
+          # A rewritten step keeps its place unless a new one is given
+          else $r + {steps: [$r.steps[] | if .n == $n then ({place, checked, key} | with_entries(select(.value != null))) + $step + {n: $n} else . end]} + wrote($n) end
+      elif $same != null then
+        $r + {steps: [$r.steps[] | if .n == $same then $step + {n: $same} else . end], current: $same} + wrote($same)
+      elif ($r.steps | length) >= $max then error("a run holds \($max) steps at most: start a new section (dw step), or a new run with --first")
+      else (($r.steps | length) + 1) as $n | $r + {steps: ($r.steps + [$step + {n: $n}]), current: $n} + wrote($n) end' 2> "${TMPDIR:-/tmp}/dw-steps.$$.err" \
+    || { echo "dw: $(sed -n 's/^jq: error (at <unknown>): //p' "${TMPDIR:-/tmp}/dw-steps.$$.err" | head -1)" >&2; rm -f "${TMPDIR:-/tmp}/dw-steps.$$.err"; return 1; }
+  rm -f "${TMPDIR:-/tmp}/dw-steps.$$.err"
+}
+
+# Whether RUN, with the text in MD as step N's, is within the limits. Status 1 with the limit on standard error.
+# Only the texts RUN keeps count: those of a run that is over go when this one is written (steps_commit).
+# Called by cmd_note before it marks anything in the IDE, by debug_show before it shows a page that lists the
+# step, and by steps_commit
+steps_fits() {
+  local run="$1" n="$2" md="$3" size all f keep
+  size=$(file_size "$md")
+  [ "$size" -le "$STEPS_TEXT_MAX" ] || { echo "dw: the text of a step is $size bytes: $STEPS_TEXT_MAX at most (a Note is a few sentences; the long version goes on a page)" >&2; return 1; }
+  keep=$(jq -r '[.steps[].n | tostring] | join(" ")' <<< "$run")
+  all=$size
+  for f in "$STEPS"/[0-9]*.md; do
+    [ -f "$f" ] && [ "$f" != "$STEPS/$n.md" ] || continue
+    case " $keep " in *" $(basename "$f" .md) "*) all=$((all + $(file_size "$f"))) ;; esac
+  done
+  [ "$all" -le "$STEPS_ALL_MAX" ] || { echo "dw: the steps of this run hold $all bytes of text: $STEPS_ALL_MAX at most; start a new section (dw step), or a new run with --first" >&2; return 1; }
+}
+
+# Write the run RUN, with the text in MD as step N's. Under the Notes' lock (cmd_note holds it). Status 1 and the
+# run as it was when the text or the run is over its limit, or cannot be written. What was there before is kept
+# beside it (.undo-*): cmd_note takes the step back with steps_undo when the Note could not be put on screen, and
+# lets the copies go with steps_settle once it is
+steps_commit() {
+  local run="$1" n="$2" md="$3"
+  steps_fits "$run" "$n" "$md" || return 1
+  ( umask 077; mkdir -p "$STEPS" ) && chmod 700 "$STEPS" || return 1
+  rm -f "$STEPS"/.undo-* 2>/dev/null
+  if ! { [ ! -f "$STEPS/$n.md" ] || cp -p "$STEPS/$n.md" "$STEPS/.undo-$n.md"; } \
+    || ! { [ ! -f "$STEPS/run.json" ] || cp -p "$STEPS/run.json" "$STEPS/.undo-run.json"; } \
+    || ! ( umask 077; printf '%s' "$n" > "$STEPS/.undo-n" && cat "$md" > "$STEPS/.$n.md.$$" && printf '%s\n' "$run" > "$STEPS/.run.json.$$" ) \
+    || ! mv -f "$STEPS/.$n.md.$$" "$STEPS/$n.md" || ! mv -f "$STEPS/.run.json.$$" "$STEPS/run.json"; then
+    steps_undo
+    echo "dw: the run of steps could not be written ($STEPS): the step was not added" >&2
+    return 1
+  fi
+}
+
+# Take back what the last steps_commit wrote: step N's text and the run are what they were before it (or gone,
+# when there was none). Called by steps_commit itself and by cmd_note when the Note's page could not be put in place
+steps_undo() {
+  local n
+  n=$(cat "$STEPS/.undo-n" 2>/dev/null) || n=""
+  if [ -n "$n" ]; then
+    if [ -f "$STEPS/.undo-$n.md" ]; then mv -f "$STEPS/.undo-$n.md" "$STEPS/$n.md"; else rm -f "$STEPS/$n.md"; fi
+    if [ -f "$STEPS/.undo-run.json" ]; then mv -f "$STEPS/.undo-run.json" "$STEPS/run.json"; else rm -f "$STEPS/run.json"; fi
+  fi
+  rm -f "$STEPS"/.undo-* "$STEPS"/.[0-9]*.md.* "$STEPS"/.run.json.* 2>/dev/null
+  # A run that had no step before this one leaves no folder
+  rmdir "$STEPS" 2>/dev/null || true
+}
+
+# The Note of the step RUN was written for is in place: the copies steps_commit kept go, and with them the texts
+# of steps this run no longer holds (a run that started over). Nothing is removed unless the run's own list of
+# steps could be read
+steps_settle() {
+  local run="$1" f keep
+  rm -f "$STEPS"/.undo-* 2>/dev/null
+  keep=$(jq -r '[.steps[].n | tostring] | join(" ")' <<< "$run") && [ -n "$keep" ] || return 0
+  for f in "$STEPS"/[0-9]*.md; do
+    [ -f "$f" ] || continue
+    case " $keep " in *" $(basename "$f" .md) "*) ;; *) rm -f "$f" ;; esac
+  done
+}
+
+# What a Note's page draws of RUN, as JSON on standard output: the current step's number, the total (null when it
+# is not known), view (the step whose text the page shows first: the one this Note is written for, which after
+# --replace is not the current one), selection (the step whose lines the editor shows, when dw marked them for
+# the step written last), and a row for each step: explained ones with their text (the page shows it again at a
+# press), planned ones after them. MD holds the text of the step being written, which is not in the run's folder
+# yet. The texts go to jq through a file, never as an argument: together they can pass what one command takes.
+# Status 1 with nothing printed when it cannot be made
+steps_page_data() {
+  local run="$1" md="$2" texts="{}" f n own status held="$EXPLAIN/.steps-texts.$$"
+  own=$(jq -r '.written' <<< "$run")
+  for n in $(jq -r '.steps[].n' <<< "$run"); do
+    f="$STEPS/$n.md"; [ "$n" != "$own" ] || f="$md"
+    # A step without its text would show an empty Note at a press: said, not passed over
+    [ -f "$f" ] || { echo "dw: the text of step $n is missing ($f): start the run over with --first" >&2; return 1; }
+    texts=$(jq --arg n "$n" --rawfile text "$f" '. + {($n): $text}' <<< "$texts") || return 1
+  done
+  ( umask 077; printf '%s\n' "$texts" > "$held" ) || { rm -f "$held"; return 1; }
+  jq -c --slurpfile texts "$held" '
+    if ($texts | length) != 1 then error("the steps texts could not be read") else . end
+    | (.steps | length) as $done | (.planned | length) as $all | .current as $current | .planned as $planned
+    | {current: $current, view: .written, selection: (.selection // null),
+       total: (if $all >= $done and $all > 0 then $all else null end),
+       rows: ([.steps[] | {n, name, place: (.place // ""), checked: (.checked != false),
+                 state: (if .n == $current then "current" else "explained" end), markdown: ($texts[0][(.n | tostring)] // "")}]
+              + [range($done; [$all, $done] | max) | {n: (. + 1), name: $planned[.], place: "", checked: true, state: "planned"}])}
+    ' <<< "$run"
+  status=$?
+  rm -f "$held"
+  return "$status"
+}
+
 # dw note --clear [ID]: every Note, or the one with that id (a kept one or the one without --keep). An id that is no
 # Note fails and removes nothing: the agent named another Note than the one it meant
 note_clear() {
@@ -3347,6 +3572,7 @@ note_clear() {
 cmd_note() {
   local src="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   local code="" code_in="" code_match="" lines=""
+  local step="" step_first="" step_replace="" step_place="" step_planned="" step_ref="" step_expect="" run="" step_n="" steps="null"
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)  title="${2:?--title needs a value}"; shift 2 ;;
@@ -3357,6 +3583,17 @@ cmd_note() {
       --code)   code="${2:?--code needs <file>[:<from>[-<to>]]}"; shift 2 ;;
       --in)     code_in="${2:?--in needs a w-ID}"; shift 2 ;;
       --match)  code_match="${2:?--match needs a text file}"; shift 2 ;;
+      # --step: the Note is one step of the section's run, and its page draws the steps so far above its text
+      # One line: a name is shown in a row, on the reading card and in a list on a Pause's page
+      --step)     step=$(printf '%s' "${2:?--step needs the step\'s name}" | tr '\r\n\t' '   '); shift 2 ;;
+      --first)    step_first=1; shift ;;
+      --replace)  step_replace="${2:?--replace needs the number of a step}"; shift 2 ;;
+      --place)    step_place=$(printf '%s' "${2:?--place needs where the code is (File.php:74)}" | tr '\r\n\t' '   '); shift 2 ;;
+      --planned)  step_planned="${2:?--planned needs a file with the step names}"; shift 2 ;;
+      # A debugger Pause names its step, so that dw debug show for the same Pause rewrites it (debug_show)
+      --step-key) step_ref="${2:?--step-key needs a key}"; shift 2 ;;
+      # ... and the number its page gave the step: said when the run gives it another (debug_show)
+      --step-expect) step_expect="${2:?--step-expect needs a number}"; shift 2 ;;
       # --clear alone removes every Note; --clear <id> the one dw note printed that id for
       --clear)  clear=1; shift; if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then clear_id="$1"; shift; fi ;;
       *)        src="$1"; shift ;;
@@ -3370,15 +3607,26 @@ cmd_note() {
     release_lock 5
     return "$i"
   fi
-  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep] | dw note --clear [<id>]'
+  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
   # Before anything is marked in the IDE: a Note whose text cannot be checked for secrets is not shown
   mask_secrets < /dev/null > /dev/null \
     || die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin did not run; see $DW_HOME/hud-build.log, or run dw start, which builds the HUD's program anew)"
   if [ -n "$anchor" ]; then
-    printf '%s' "$anchor" | grep -Eq '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$' || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
+    # The whole value: grep reads it line by line, and a value of two lines would pass on its first
+    [[ "$anchor" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]] || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
   fi
-  printf '%s' "$width" | grep -Eq '^[0-9]+$' || die "--width takes a number of points"
+  [[ "$width" =~ ^[0-9]{1,5}$ ]] || die "--width takes a number of points"
+  if [ -n "$step" ]; then
+    [ -z "$keep" ] || die "--step and --keep do not go together: a step gives way to the next step (the Stepper shows it again), an answer to a question is kept"
+    [ -z "$step_place" ] || [ -z "$code" ] || die "--code gives the step its place (the lines dw marks): leave out --place"
+    [ -z "$step_replace" ] || [[ "$step_replace" =~ ^[1-9][0-9]?$ ]] || die "--replace takes the number of a step of this run, not \"$step_replace\""
+    [ -z "$step_replace" ] || [ -z "$step_first" ] || die "--first starts a new run, which has no step to --replace"
+    # A step's name is its Note's title unless one is given
+    [ -n "$title" ] || title="$step"
+  elif [ -n "$step_first$step_replace$step_place$step_planned$step_ref$step_expect" ]; then
+    die "--first, --replace, --place and --planned go with --step \"<the step's name>\""
+  fi
   if [ -n "$code" ]; then
     [ -z "$anchor" ] || die "--code gives the Note its anchor (the marked lines' rectangle): leave out --anchor"
     code_prepare "$code" "$code_in" "$code_match"
@@ -3392,6 +3640,30 @@ cmd_note() {
   # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so neither
   # sends its keys into the file the other opened, nor waits in vain for a frame while the other's Note is shown
   hold_lock "$EXPLAIN/.note-lock" 5 || return 1
+  md="$EXPLAIN/note.md"
+  # The text itself, a file holding it, or standard input. A file that cannot be read, or no text at all, shows no
+  # Note: an empty one would take the place of the Note on screen (and with --replace, of a step's text)
+  if ! { if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi; } \
+    || ! grep -q '[^[:space:]]' "$md"; then
+    rm -f "$md"; release_lock 5
+    die "the Note is not shown: its text could not be read or is empty ($src)"
+  fi
+  # The title and the text as every reader gets them: the panel, VoiceOver, the bar, the record
+  if ! mask_secrets < "$md" > "$md.masked" || ! mv -f "$md.masked" "$md" || ! title=$(printf '%s' "$title" | mask_secrets); then
+    rm -f "$md" "$md.masked"
+    die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin failed)"
+  fi
+  if [ -n "$step" ]; then
+    # The step's name and place show in every later Note of the run: masked like the title
+    if ! step=$(printf '%s' "$step" | mask_secrets) || ! step_place=$(printf '%s' "$step_place" | mask_secrets); then
+      rm -f "$md"
+      die "the Note is not shown: the step's name could not be checked for secrets ($HUD_BIN --mask-secrets-stdin failed)"
+    fi
+    # Before anything is marked in the IDE: a step the run cannot take (a --replace of no step, a plan on a later
+    # step, a 41st step, a text over the limit) is refused here, and the editor stays as it is
+    run=$(steps_candidate "$step" "$step_place" "" "$step_ref" "$step_first" "$step_replace" "$step_planned") || { release_lock 5; return 1; }
+    steps_fits "$run" "$(jq -r '.written' <<< "$run")" "$md" || { release_lock 5; return 1; }
+  fi
   if [ -n "$code" ]; then
     # The lines first: a Note about code never shows without its code marked. The lock's descriptor is closed for
     # what code_mark starts: agent-desktop may start a process that outlives this command (its cursor), and that
@@ -3402,13 +3674,18 @@ cmd_note() {
     lines="L$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
     echo "marked: $CODE_FILE $lines at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
   fi
-  md="$EXPLAIN/note.md"
-  # The text itself, a file holding it, or standard input
-  if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi
-  # The title and the text as every reader gets them: the panel, VoiceOver, the bar, the record
-  if ! mask_secrets < "$md" > "$md.masked" || ! mv -f "$md.masked" "$md" || ! title=$(printf '%s' "$title" | mask_secrets); then
-    rm -f "$md" "$md.masked"
-    die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin failed)"
+  if [ -n "$step" ]; then
+    # The run with this step. The place is the lines dw marked (and whether the IDE read them back), else what
+    # --place says
+    if [ -n "$code" ]; then
+      step_place=$(printf '%s' "$(basename "$CODE_FILE"):$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")" | mask_secrets) \
+        || { release_lock 5; return 1; }
+    fi
+    run=$(steps_candidate "$step" "$step_place" "$([ -z "$code" ] || { [ "${CODE_CHECKED:-}" = 1 ] && echo marked || echo unread; })" \
+      "$step_ref" "$step_first" "$step_replace" "$step_planned") || { release_lock 5; return 1; }
+    step_n=$(jq -r '.written' <<< "$run")
+    steps=$(steps_page_data "$run" "$md") && [ -n "$steps" ] \
+      || { echo "dw: what the Stepper shows could not be put together: the step was not added, and no Note is shown" >&2; release_lock 5; return 1; }
   fi
   id="$(date +%s)-$$-$RANDOM"
   # One count for every Note, kept or not: the panel opens the newest one left after a close
@@ -3429,22 +3706,55 @@ cmd_note() {
   else
     page="$EXPLAIN/note.html"; json="$EXPLAIN/note.json"; shown="$EXPLAIN/note-shown.json"
   fi
-  # Like a page, the note carries its text as JSON inside a <script>: "<" is escaped so no text can end that element
-  jq -cn --rawfile markdown "$md" --arg id "$id" '{id: $id, markdown: $markdown}' | sed 's/</\\u003c/g' > "$EXPLAIN/.note-data.$$"
+  # Like a page, the note carries its text as JSON inside a <script>: "<" is escaped so no text can end that element.
+  # The run's steps go to jq through a file (their texts together can pass what one command takes as arguments),
+  # and each command is seen to work: a page without its data would show an empty Note
   # A kept Note's page lies one folder down: <base> points its libraries (vendor/) at explain/vendor
-  awk -v data="$EXPLAIN/.note-data.$$" -v base="$([ -n "$keep" ] && printf 1)" '
-    /<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next }
-    { print }
-    base && /<meta charset="utf-8">/ { print "<base href=\"../\">" }' \
-    "$SKILL_DIR/explainer/note.html" > "$page.part" && mv "$page.part" "$page"
-  rm -f "$EXPLAIN/.note-data.$$" "$shown"
-  # The HUD loads the page when this file changes, so it is written last
-  jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" --argjson seq "$seq" --arg closed "$closed" \
-    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" \
+  if ! ( umask 077; printf '%s\n' "$steps" > "$EXPLAIN/.note-steps.$$" ) \
+    || ! jq -cn --rawfile markdown "$md" --arg id "$id" --slurpfile steps "$EXPLAIN/.note-steps.$$" \
+      '{id: $id, markdown: $markdown} + (if $steps[0] == null then {} else {steps: $steps[0]} end)' > "$EXPLAIN/.note-data.raw.$$" \
+    || ! sed 's/</\\u003c/g' "$EXPLAIN/.note-data.raw.$$" > "$EXPLAIN/.note-data.$$" || [ ! -s "$EXPLAIN/.note-data.$$" ] \
+    || ! awk -v data="$EXPLAIN/.note-data.$$" -v base="$([ -n "$keep" ] && printf 1)" '
+      /<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next }
+      { print }
+      base && /<meta charset="utf-8">/ { print "<base href=\"../\">" }' \
+      "$SKILL_DIR/explainer/note.html" > "$page.part"; then
+    rm -f "$EXPLAIN/.note-steps.$$" "$EXPLAIN/.note-data.raw.$$" "$EXPLAIN/.note-data.$$" "$page.part"
+    release_lock 5
+    die "the Note's page could not be written ($page): no Note is shown, and no step was added"
+  fi
+  rm -f "$EXPLAIN/.note-steps.$$" "$EXPLAIN/.note-data.raw.$$" "$EXPLAIN/.note-data.$$"
+  # The Note's file, made ready beside the page. step: the step this Note is (dw wait-user --read --step names the
+  # step of the Note on screen)
+  if ! jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" --argjson seq "$seq" --arg closed "$closed" \
+    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" --arg step "$step_n" \
     '{id: $id, title: $title, width: $width, seq: $seq, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}
      + (if $closed == "" then {} else {closed: $closed} end)
-     + (if $lines == "" then {} else {lines: $lines, linesChecked: ($checked == "1")} end)' \
-    > "$json.part" && mv "$json.part" "$json"
+     + (if $lines == "" then {} else {lines: $lines, linesChecked: ($checked == "1")} end)
+     + (if $step == "" then {} else {step: ($step | tonumber)} end)' \
+    > "$json.part"; then
+    rm -f "$page.part" "$json.part"; release_lock 5
+    die "the Note's file could not be written ($json): no Note is shown, and no step was added"
+  fi
+  # The run is written once the page and the Note's file are ready, and they are put in place once the run is
+  # written: a step the run could not take shows no Note that counts it. The HUD loads the page when the Note's
+  # file changes, so that file goes last
+  if [ -n "$step" ] && ! steps_commit "$run" "$step_n" "$md"; then
+    rm -f "$page.part" "$json.part"; release_lock 5; return 1
+  fi
+  if ! mv -f "$page.part" "$page" || ! { rm -f "$shown"; mv -f "$json.part" "$json"; }; then
+    rm -f "$page.part" "$json.part"
+    # The step was written for a Note that is not on screen: the run is put back as it was, so that the same
+    # command again adds the step once, not twice
+    [ -z "$step" ] || steps_undo
+    release_lock 5
+    die "the Note could not be put in place ($page): look at the folder's permissions$([ -z "$step" ] || printf '. The step was not added')"
+  fi
+  [ -z "$step" ] || steps_settle "$run"
+  # dw debug show built the Pause's page before this Note: said when the run gave the step another number
+  if [ -n "$step_expect" ] && [ "$step_expect" != "$step_n" ]; then
+    echo "dw: this Pause is step $step_n of the run, and its page says step $step_expect (another step was added meanwhile): show the Pause again and the page is put right" >&2
+  fi
   printf '%s %s\n' "$(date +%H:%M:%S)" "note: ${title:-$(head -1 "$md")}" >> "$DW_HOME/narration.log"
   # Kept in the record, in the order shown, so a repeat can show the same notes
   dir=$(record_dir)
@@ -4227,6 +4537,7 @@ debug_drop_picture() {
 debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
   local n file line picture="" anchor="" width="" left until status=0 part note_before note_now
+  local no_step="" step_ref="" step_place="" run="" steps_file="" page_n=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
@@ -4236,12 +4547,17 @@ debug_show() {
       --no-shot) no_shot=1; shift ;;
       --no-page) no_page=1; shift ;;
       --no-note) no_note=1; shift ;;
+      # The Pause is not a step of the section's run: no Stepper on its Note, no step list on its page
+      --no-step) no_step=1; shift ;;
       *)         name="$1"; shift ;;
     esac
   done
-  [ -n "$name" ] && [ -n "$title" ] && [ -n "$meaning" ] || die 'usage: dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note]'
+  [ -n "$name" ] && [ -n "$title" ] && [ -n "$meaning" ] || die 'usage: dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]'
   [ -f "$meaning" ] || die "no such file: $meaning"
   gate; note_owner; ensure_hud
+  # The title goes to the page, the picture's words, the Note, the Stepper and the journal: masked once, here
+  title=$(printf '%s' "$title" | mask_secrets) && [ -n "$title" ] \
+    || die "the Pause is not shown: its title could not be checked for secrets ($HUD_BIN --mask-secrets-stdin did not run; dw start builds the HUD's program anew)"
   scratch=$(mktemp -d) || die "no scratch folder could be made (mktemp failed: is the disk full?): nothing changed"
   # The position, the stack and the values of frame 0, chosen, masked and cut (DEBUG_STATE unless paused)
   # --values=… and --title=…: as one word each, so a value that begins with a dash is not read as an option
@@ -4255,8 +4571,36 @@ debug_show() {
   case "$part" in 75|130) rm -rf "$scratch"; return "$part" ;; esac
   # Only the page holds the picture: without a page none is taken (it would lie in the record unseen)
   [ -n "$no_shot" ] || [ -n "$no_page" ] || picture=$(debug_picture "$n" "$shot" "$name")
-  if ! made=$(debug_run show-markdown --scratch "$scratch" --title="$title" --meaning="$meaning" ${picture:+--picture="$picture"}); then
+  # The Pause is a step of the section's run (issue 81): its name the title, its place the paused line. The run with
+  # this step is worked out here, before the page, so that the page's list and the Note's Stepper agree; dw note
+  # writes it. A second show of the same Pause rewrites its step: the key names the Pause by its session, its
+  # number and the second it began (the numbers start over once every session has ended). Without a Note there is
+  # no step: the Stepper is the Note's
+  if [ -z "$no_step" ] && [ -z "$no_note" ]; then
+    step_ref="pause:$name:$n:$(jq -r '.since // 0' <<< "$shown")"; step_place="$(basename "$file"):$line"
+    if run=$(steps_candidate "$title" "$step_place" "" "$step_ref" "" "" ""); then
+      steps_file="$scratch/steps.json"; printf '%s\n' "$run" > "$steps_file"
+    else
+      # The run is full: the Pause is shown without a step, and the reason was said
+      no_step=1
+    fi
+  else
+    no_step=1
+  fi
+  if ! made=$(debug_run show-markdown --scratch "$scratch" --title="$title" --meaning="$meaning" ${picture:+--picture="$picture"} \
+    ${steps_file:+--steps="$steps_file"}); then
     debug_drop_picture "$picture"; rm -rf "$scratch"; return 1
+  fi
+  # The Note's text is known now: a step the run cannot take (its text over the limit, or the text of an earlier
+  # step missing, without which the Note's page cannot be made) is no step, and the page is built again without
+  # the list, so that it does not count a step the Note will not be
+  if [ -n "$steps_file" ] && ! { steps_fits "$run" "$(jq -r '.written' <<< "$run")" "$scratch/note.md" \
+    && steps_page_data "$run" "$scratch/note.md" > /dev/null; }; then
+    echo "debug show: this Pause is shown without a step (see the line above)" >&2
+    no_step=1; steps_file=""
+    if ! made=$(debug_run show-markdown --scratch "$scratch" --title="$title" --meaning="$meaning" ${picture:+--picture="$picture"}); then
+      debug_drop_picture "$picture"; rm -rf "$scratch"; return 1
+    fi
   fi
   # Each in a shell of its own: dw explain sets an exit trap and ends the shell it runs in when it fails
   if [ -z "$no_page" ]; then
@@ -4272,6 +4616,8 @@ debug_show() {
     # goes; a page that was written (the HUD closed, the record not written) keeps it
     [ "$part" = 0 ] || [ -z "$picture" ] || grep -rqsF "$picture" "$EXPLAIN/pages" || debug_drop_picture "$picture"
     [ "$part" = 0 ] || status=$part
+    # The page's number, for the case that its step list must be taken back (the Note below could not add the step)
+    [ "$part" != 0 ] || page_n=$(jq -r '[.pages[]?.n] | max // empty' "$EXPLAIN/index.json" 2>/dev/null)
     # Behind the frontmost window the panel would still lie over the other one (the browser and the IDE sit
     # side by side): it is closed, and the book button on the bar opens the page. After the page was
     # acknowledged, so the HUD does not take the request for the page's own
@@ -4288,8 +4634,22 @@ debug_show() {
     ( yield_to_user ); part=$?
     case "$part" in 75|130) rm -rf "$scratch"; return "$part" ;; esac
     note_before=$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)
-    ( cmd_note "$scratch/note.md" --title "$title" ${anchor:+--anchor "$anchor"} ${width:+--width "$width"} ); part=$?
+    if [ -z "$no_step" ]; then
+      ( cmd_note "$scratch/note.md" --title "$title" ${anchor:+--anchor "$anchor"} ${width:+--width "$width"} \
+          --step "$title" --step-key "$step_ref" --place "$step_place" --step-expect "$(jq -r '.written' <<< "$run")" ); part=$?
+    else
+      ( cmd_note "$scratch/note.md" --title "$title" ${anchor:+--anchor "$anchor"} ${width:+--width "$width"} ); part=$?
+    fi
     case "$part" in 75|130) rm -rf "$scratch"; return "$part" ;; esac
+    # The Note could not add the step its page lists: the page is shown again without the list, so that the
+    # record does not count a step the run never got
+    if [ -z "$no_step" ] && [ "$part" != 0 ] && [ -n "$page_n" ] \
+      && ! jq -e --arg key "$step_ref" '[.steps[]? | select(.key == $key)] | length > 0' "$EXPLAIN/steps/run.json" > /dev/null 2>&1 \
+      && debug_run show-markdown --scratch "$scratch" --title="$title" --meaning="$meaning" ${picture:+--picture="$picture"} > /dev/null; then
+      echo "debug show: the Pause's step could not be added (see above): its page is shown again without the step list" >&2
+      ( cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" --back ) > /dev/null 2>&1 || true
+      ( cmd_explain --hide ) > /dev/null 2>&1 || true
+    fi
     # Whose Pause the new Note shows: dw debug resume of another session leaves that Note
     note_now=$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)
     if [ -n "$note_now" ] && [ "$note_now" != "$note_before" ]; then
@@ -4637,8 +4997,8 @@ cmd_start() {
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
-  # The kept Notes go with the walkthrough they answered questions of (issue 78)
-  rm -rf "$NOTE_KEPT"
+  # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps
+  rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
   # What was read for those pages' links goes too (under its own lock: a read may still be keeping one)
   explain_code_clear
   # A resumed walkthrough gets its pages back before the HUD starts: the HUD takes pages that are there
@@ -4863,8 +5223,8 @@ cmd_end() {
     hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
   fi
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
-  # Kept Notes too (issue 78): dw clear runs this, and the next walkthrough starts with none
-  rm -rf "$NOTE_KEPT"
+  # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
+  rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" \
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \

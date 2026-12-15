@@ -75,7 +75,8 @@ extension ActingCheck {
     }
 
     /// W106 to W112: kept Notes in one panel, the fold, a press against a drag, closing one, the Note
-    /// without --keep under kept ones, and what VoiceOver and the bar say.
+    /// without --keep under kept ones, and what VoiceOver and the bar say. W117: the Stepper of a Note of a run.
+    /// W118: a closed Note is not on screen for dw.
     func phaseNotes() {
         defer { clearNotes() }
         let popup = hud.notePopup
@@ -233,6 +234,96 @@ extension ActingCheck {
             expect.equal(spoken.contains("メモ「六つ目」（2 件中 2）"), true, "the arrival in what VoiceOver heard: \(spoken)")
             expect.equal([folded?.accessibilityRole()?.rawValue, folded?.accessibilityLabel(), folded?.isAccessibilityExpanded().description],
                          ["AXButton", "メモ 1/2、最初の質問", "false"], "the folded row for VoiceOver")
+        }
+
+        // Value: protects=issue 81: in the HUD's own web view, a Note of a run draws its Stepper above its text and the
+        //   panel is as tall as the page with it; a press on an earlier step shows that step's text with the line that
+        //   names it, 理解した is not offered meanwhile and a press on it closes nothing; the way back shows the current
+        //   step again, and 理解した then closes the Note;
+        //   fails_when=the page's script does not run in the web view (its policy, a syntax the web view lacks), the
+        //   panel cuts the Stepper off, or 理解した pressed while step 1 shows closes the Note of step 3;
+        //   why_new=a Note showed its text alone;
+        //   seam=explainer/note.html itself with the data dw note --step writes (three steps explained of five), loaded
+        //   from note.html as the HUD loads it; presses are clicks made in the page; no library (the text shows as written);
+        //   no_claim=dw writing that data (scripts/dw-check), the rows' look (the screenshots), and a real pointer
+        report.test("W117", "a Note of a run draws its Stepper, shows an earlier step at a press, and offers 理解した for the current step only") { expect in
+            // Arrange: the reading marks on, which 理解した needs; the page as dw note --step writes it
+            clearNotes()
+            settings.set("reading.marks", 1)
+            func row(_ n: Int, _ name: String, _ state: String, _ place: String = "") -> [String: Any] {
+                var object: [String: Any] = ["n": n, "name": name, "place": place, "checked": true, "state": state]
+                if state != "planned" { object["markdown"] = "\(name) の説明" }
+                return object
+            }
+            let run: [String: Any] = ["current": 3, "view": 3, "selection": NSNull(), "total": 5, "rows": [
+                row(1, "OrderController::store", "explained", "OrderController.php:42-58"),
+                row(2, "StoreOrderRequest::rules", "explained", "StoreOrderRequest.php:21-34"),
+                row(3, "Rule::exists", "current", "StoreOrderRequest.php:27"),
+                row(4, "OrderService::create", "planned"), row(5, "OrderRepository::save", "planned"),
+            ]]
+            let data = (try? JSONSerialization.data(withJSONObject: ["id": "s3", "markdown": "Rule::exists の説明", "steps": run]))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let template = (try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)) ?? ""
+            try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
+                .write(toFile: notePagePath, atomically: true, encoding: .utf8)
+            try? "{\"id\": \"s3\", \"title\": \"Rule::exists\", \"width\": 460, \"seq\": 9, \"anchor\": [200, 200, 300, 40]}"
+                .write(toFile: notePath, atomically: true, encoding: .utf8)
+            let opened = noteOpen("s3", rows: 1)
+            /// What a script says of the page, as text ("" when it gave nothing within 3 s).
+            func read(_ script: String) -> String {
+                var answer: String?
+                popup.evaluate(script) { value in answer = (value as? String) ?? (value as? NSNumber)?.stringValue ?? "" }
+                _ = reach(within: 3) { answer != nil }
+                return answer ?? ""
+            }
+            let shown = "document.getElementById('content').textContent.trim() + '|' + (document.getElementById('viewing').hidden ? '' : document.getElementById('viewing-text').textContent) + '|' + document.getElementById('understood').hidden"
+            // Act
+            let rows = read("Array.from(document.querySelectorAll('#stepper-rows .step'), r => r.dataset.step + ':' + r.className.replace('step ', '')).join(' ')")
+            let pageHeight = Double(read("String(Math.ceil(document.body.getBoundingClientRect().height))")) ?? 0
+            let stepperHeight = Double(read("String(Math.ceil(document.getElementById('stepper').getBoundingClientRect().height))")) ?? 0
+            let fits = reach(within: 3) { abs(Double(popup.openPageFrame.height) - pageHeight) <= 2 }
+            popup.evaluate("document.querySelector('#stepper-rows [data-step=\"1\"]').click()")
+            let earlier = read(shown)
+            popup.evaluate("document.querySelector('#understood button').click()")
+            spin(1.5)
+            let keptOpen = popup.rows.map(\.id)
+            popup.evaluate("document.getElementById('viewing-back').click()")
+            let back = read(shown)
+            popup.evaluate("document.querySelector('#understood button').click()")
+            let closed = reach(within: 5) { popup.rows.isEmpty }
+            // Assert
+            expect.equal(opened, true, "the Note of the step open in the panel")
+            expect.equal(rows, "1:explained 2:explained 3:current 4:planned 5:planned", "the Stepper's rows in the web view")
+            expect.equal(stepperHeight >= 120, true, "the Stepper's height: \(stepperHeight) pt for a count line and five rows of 24 pt")
+            expect.equal(fits, true, "the page in the panel as tall as the page says (\(pageHeight) pt), got \(popup.openPageFrame.height)")
+            expect.equal(earlier, "OrderController::store の説明|ステップ 1 を表示中|true", "the text, the line and 理解した hidden after a press on step 1")
+            expect.equal(keptOpen, ["s3"], "the Notes after 理解した was pressed while step 1 shows")
+            expect.equal(back, "Rule::exists の説明||false", "the text, no line and 理解した shown after the way back")
+            expect.equal(closed, true, "the Note closed by 理解した on the current step")
+        }
+
+        // Value: protects=the Note without --keep that the user closed with × is not on screen for dw either: its
+        //   note-shown.json goes, so dw wait-user --read --step asks for no reading of a closed Note (issue 81); the
+        //   Note's own file stays (dw removes it with the next Note);
+        //   fails_when=× leaves note-shown.json, and the reading card of a step opens for a Note nobody can see;
+        //   why_new=dw did not ask whether the Note was still on screen;
+        //   seam=note.json written as dw note writes it, × pressed through the panel's own close;
+        //   no_claim=dw reading the file (scripts/dw-check)
+        report.test("W118", "× on the Note without --keep takes its note-shown.json away, and leaves the Note's own file") { expect in
+            // Arrange
+            clearNotes()
+            plainNote("p9", seq: 9, title: "手順のメモ")
+            let opened = noteOpen("p9", rows: 1)
+            let shown = reach(within: 5) { exists(noteShownPath) }
+            // Act
+            popup.close("p9")
+            let gone = reach(within: 3) { !exists(noteShownPath) }
+            spin(0.6)
+            // Assert
+            expect.equal([opened, shown], [true, true], "the Note open, and its frame on file")
+            expect.equal(gone, true, "note-shown.json gone after ×")
+            expect.equal(exists(noteShownPath), false, "note-shown.json still gone 0.6 s later")
+            expect.equal(exists(notePath), true, "the Note's own file")
         }
 
         captureNotes()

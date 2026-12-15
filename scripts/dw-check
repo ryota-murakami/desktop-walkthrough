@@ -5058,23 +5058,27 @@ else
 fi
 
 # Value: protects=issue 78: dw end (which dw clear runs) and dw start remove every Note, the kept ones too, so the next
-#   walkthrough starts with none;
-#   fails_when=kept/ outlives the walkthrough and the next HUD shows an old answer;
+#   walkthrough starts with none; and the run of steps goes with them (issue 81), so no step of an earlier
+#   walkthrough is counted in the next one's Stepper;
+#   fails_when=kept/ or steps/ outlives the walkthrough and the next HUD shows an old answer or an old step;
 #   seam=dw's own cmd_end and cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
 #   no_claim=the HUD quitting
 # Arrange
 in_dw hud_shows_notes cmd_note "答え" --keep --title "終わりまで"
+in_dw hud_shows_notes cmd_note "一つ目の手順" --step "終わりまでの手順"
 mkdir -p "$DW_HOME/bridge"
 # Act
 in_dw start_stand_ins cmd_end
-after_end="$code:$([ -e "$DW_HOME/explain/kept" ] && echo left)"
+after_end="$code:$([ -e "$DW_HOME/explain/kept" ] && echo left):$([ -e "$DW_HOME/explain/steps" ] && echo run)"
 in_dw hud_shows_notes cmd_note "答え" --keep --title "次の始まりまで"
+in_dw hud_shows_notes cmd_note "一つ目の手順" --step "次の始まりまでの手順"
+had_run=$([ -f "$DW_HOME/explain/steps/run.json" ] && echo yes)
 in_dw start_stand_ins cmd_start --name notes-start
 # Assert
-if [ "$after_end" = "0:" ] && [ ! -e "$DW_HOME/explain/kept" ]; then
-  pass "dw end and dw start remove the kept Notes"
+if [ "$after_end" = "0::" ] && [ ! -e "$DW_HOME/explain/kept" ] && [ "$had_run" = yes ] && [ ! -e "$DW_HOME/explain/steps" ]; then
+  pass "dw end and dw start remove the kept Notes and the run of steps"
 else
-  fail "dw end and dw start and the kept Notes: end $after_end | start $code ($(ls "$DW_HOME/explain" 2>&1 | tr '\n' ' '))"
+  fail "dw end and dw start and the kept Notes and the run: end $after_end | run before start: $had_run | start $code ($(ls "$DW_HOME/explain" 2>&1 | tr '\n' ' '))"
 fi
 rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
@@ -5161,6 +5165,317 @@ if [ "$without" = "1:1:0" ] && [ "$failed" = "1:1" ] && [ ! -e "$DW_HOME/explain
   pass "dw note shows no Note whose text cannot be checked for secrets, and leaves no copy of the text"
 else
   fail "dw note without a working masker: none $without | fails on text $failed | $(find "$DW_HOME/explain" -type f 2>&1 | tr '\n' ' ') | $(grep -rl HIMITSU "$DW_HOME/explain" "$RECORDS/notes" 2>&1 | tr '\n' ' ')"
+fi
+
+echo "== dw note --step: the steps of a run, drawn above the Note (issue 81)"
+
+# A fresh explainer and record, in the section SECTION (dw step writes its name there)
+steps_fresh() { notes_fresh; printf '%s' "$1" > "$DW_HOME/step"; }
+# What the page of the Note without --keep holds of its run: the jq filter FILTER of its data's .steps
+page_steps() { sed -n '/<script id="dw-data"/,/<\/script>/p' "$DW_HOME/explain/note.html" | sed -n 2p | jq -c ".steps | $1"; }
+# The run on file: the jq filter FILTER of explain/steps/run.json
+run_json() { jq -c "$1" "$DW_HOME/explain/steps/run.json" 2>&1; }
+# The plan of a Call Stack of five frames, with a CR LF line end, an empty line and no last line end
+printf 'ControllerA\r\n\r\nServiceB\nRuleC\nRepoD\nModelE' > "$scratch/planned-steps.txt"
+
+# Value: protects=issue 81: the third `dw note --step` of a planned run leaves a page that holds the run: the count
+#   3 of 5, the two steps explained before with their names, places and texts, the current one, and the two still to
+#   come; the Note's title is the step's name; the run's files are the owner's alone;
+#   fails_when=a step is lost or numbered anew, an earlier step's text is not in the page (a press on it would show
+#   nothing), the plan's total is missing or counts the empty line, the title must be typed again, or another account
+#   can read the texts;
+#   seam=dw's own cmd_note under a scratch state, the HUD's frame reported by hud_shows_notes;
+#   no_claim=how the page draws the rows (packages/codepreview/src/note.spec.ts), and the HUD's panel (W117)
+# Arrange
+steps_fresh "注文の検証"
+# Act
+in_dw hud_shows_notes cmd_note "一つ目の説明" --step "ControllerA" --place "A.php:10" --planned "$scratch/planned-steps.txt"
+first="$code"
+in_dw hud_shows_notes cmd_note "二つ目の説明" --step "ServiceB" --place "B.php:20-30"
+in_dw hud_shows_notes cmd_note "三つ目の説明" --step "RuleC"
+# Assert
+if [ "$first:$code" = "0:0" ] \
+  && [ "$(run_json '[.section, .current, [.steps[] | [.n, .name, (.place // "")]]]')" = '["注文の検証",3,[[1,"ControllerA","A.php:10"],[2,"ServiceB","B.php:20-30"],[3,"RuleC",""]]]' ] \
+  && [ "$(page_steps '[.current, .view, .total, [.rows[] | [.n, .state]]]')" = '[3,3,5,[[1,"explained"],[2,"explained"],[3,"current"],[4,"planned"],[5,"planned"]]]' ] \
+  && [ "$(page_steps '[.rows[] | (.markdown // "-")]')" = '["一つ目の説明\n","二つ目の説明\n","三つ目の説明\n","-","-"]' ] \
+  && [ "$(page_steps '[.rows[3].name, .rows[4].name]')" = '["RepoD","ModelE"]' ] \
+  && [ "$(jq -c '[.title, .step]' "$DW_HOME/explain/note.json")" = '["RuleC",3]' ] \
+  && [ "$(stat -f '%Lp' "$DW_HOME/explain/steps")" = 700 ] \
+  && [ "$(stat -f '%Lp' "$DW_HOME/explain/steps/run.json" "$DW_HOME/explain/steps/1.md" | tr '\n' ' ')" = "600 600 " ]; then
+  pass "three dw note --step of a planned run: the page holds the count 3 of 5, the earlier steps with their texts, and the steps to come"
+else
+  fail "dw note --step, three of five (exit $first, $code): $out | run $(run_json .) | page $(page_steps . 2>&1) | $(ls -la "$DW_HOME/explain/steps" 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=a run is the steps of one section: after dw step the next --step is step 1 of a new run and the old
+#   run's texts are gone, also when the section's name is one that was used before; --first starts over inside a
+#   section; a Note without --step shows no Stepper and leaves the run as it is (an aside between two steps), and so
+#   does dw note --clear (the Notes go, the count goes on);
+#   fails_when=steps of an earlier section stay in the Stepper (a section named as an earlier one was took up that
+#   one's steps), an old step's text survives into the new run, --first appends, or a plain Note or a clear of the
+#   Notes ends the run (step 4 of 5 came back as step 1 with no total);
+#   seam=dw's own cmd_step and cmd_note, the HUD's frame reported by hud_shows_notes; no_claim=dw step's journal line
+# Arrange: the run of three steps of the case above
+# Act
+in_dw hud_shows_notes cmd_note "脇道の説明" --title "補足"
+aside="$code:$(page_steps . 2>/dev/null):$(run_json '.steps | length')"
+in_dw cmd_note --clear
+in_dw hud_shows_notes cmd_note "四つ目の説明" --step "RepoD"
+after_clear="$code:$(run_json '[.current, (.planned | length), (.steps | length)]'):$(page_steps '[.current, .total]')"
+in_dw cmd_step "保存の流れ"
+gone_at_step=$([ -e "$DW_HOME/explain/steps" ] && echo left || echo gone)
+in_dw hud_shows_notes cmd_note "新しい節の一つ目" --step "SaveA"
+new_section="$code:$(run_json '[.section, .current, .planned, [.steps[].name]]'):$(ls "$DW_HOME/explain/steps" | tr '\n' ' ')"
+in_dw hud_shows_notes cmd_note "二つ目" --step "SaveB"
+in_dw hud_shows_notes cmd_note "やり直しの一つ目" --step "Again" --first
+started_over="$code:$(run_json '[.current, [.steps[].name]]'):$(ls "$DW_HOME/explain/steps" | tr '\n' ' ')"
+in_dw cmd_step "保存の流れ"
+in_dw hud_shows_notes cmd_note "同じ名前の節の一つ目" --step "SameName"
+# Assert
+if [ "$aside" = "0:null:3" ] && [ "$after_clear" = '0:[4,5,4]:[4,5]' ] && [ "$gone_at_step" = gone ] \
+  && [ "$new_section" = '0:["保存の流れ",1,[],["SaveA"]]:1.md run.json ' ] && [ "$started_over" = '0:[1,["Again"]]:1.md run.json ' ] \
+  && [ "$code:$(run_json '[.section, .current, [.steps[].name]]')" = '0:["保存の流れ",1,["SameName"]]' ]; then
+  pass "dw step and --first start a new run (also under a section name used before), and a Note without --step or dw note --clear leaves the run"
+else
+  fail "the run across sections: aside $aside | after --clear $after_clear | at dw step $gone_at_step | new section $new_section | --first $started_over | same name $code $(run_json .)"
+fi
+
+# Value: protects=a step is known by its number: the same function explained twice is two steps (a recursion, a second
+#   call), and --replace rewrites one step's name and text, keeps its place, leaves the current step where it is, and
+#   the Note opens on the rewritten step;
+#   fails_when=the second call of a function overwrites the first, --replace appends or moves the current step or
+#   loses the place, or the page shows the rewritten text as the current step's;
+#   seam=as above; no_claim=the line the page shows for a step that is not the current one (note.spec.ts)
+# Arrange
+steps_fresh "再帰"
+in_dw hud_shows_notes cmd_note "一回目" --step "walk" --place "Tree.php:12"
+in_dw hud_shows_notes cmd_note "二回目" --step "walk" --place "Tree.php:12"
+in_dw hud_shows_notes cmd_note "葉" --step "leaf"
+# Act
+in_dw hud_shows_notes cmd_note "二回目を直した" --step "walk（子）" --replace 2
+# Assert
+if [ "$code" = 0 ] && [ "$(run_json '[.current, [.steps[] | [.n, .name, (.place // "")]]]')" = '[3,[[1,"walk","Tree.php:12"],[2,"walk（子）","Tree.php:12"],[3,"leaf",""]]]' ] \
+  && [ "$(page_steps '[.current, .view, .rows[1].markdown]')" = '[3,2,"二回目を直した\n"]' ] \
+  && [ "$(cat "$DW_HOME/explain/steps/2.md")" = "二回目を直した" ]; then
+  pass "the same name twice is two steps, and --replace rewrites one step in place and opens the Note on it"
+else
+  fail "two steps of one name and --replace (exit $code): $out | run $(run_json .) | page $(page_steps '[.current, .view]' 2>&1)"
+fi
+
+# Value: protects=a --step command that cannot be right is refused before anything changes: with --keep (a step is
+#   not an answer), --place beside --code, --replace of a step the run does not have or that is no number, --planned on
+#   a later step, and the step options without --step;
+#   fails_when=one of them is taken (a kept step would never give way, a plan would change under the reader), or a
+#   refusal still writes the run or the Note;
+#   seam=as above; no_claim=the wording beyond the words matched
+# Arrange: the run of three steps of the case above
+run_before=$(run_json .)
+note_before=$(jq -r .id "$DW_HOME/explain/note.json")
+refused=""
+# Act
+in_dw hud_shows_notes cmd_note "x" --step "s" --keep;                         refused="$refused $code:$(printf '%s' "$out" | grep -c 'do not go together')"
+in_dw hud_shows_notes cmd_note "x" --step "s" --place "A:1" --code "a.php:1" --in w-1; refused="$refused $code:$(printf '%s' "$out" | grep -c 'leave out --place')"
+in_dw hud_shows_notes cmd_note "x" --step "s" --replace 9;                    refused="$refused $code:$(printf '%s' "$out" | grep -c 'there is no step 9 in this run (it has 3)')"
+in_dw hud_shows_notes cmd_note "x" --step "s" --replace two;                  refused="$refused $code:$(printf '%s' "$out" | grep -c 'takes the number of a step')"
+in_dw hud_shows_notes cmd_note "x" --step "s" --planned "$scratch/planned-steps.txt"; refused="$refused $code:$(printf '%s' "$out" | grep -c 'goes with the first step of a run')"
+in_dw hud_shows_notes cmd_note "x" --place "A:1";                             refused="$refused $code:$(printf '%s' "$out" | grep -c 'go with --step')"
+in_dw hud_shows_notes cmd_note "x" --step "s" --first --replace 1;            refused="$refused $code:$(printf '%s' "$out" | grep -c 'no step to --replace')"
+# A plan that cannot be read or names nothing is no plan: the run must not start as one without a total
+: > "$scratch/planned-empty.txt"; printf 'A\nB\n' > "$scratch/planned-unreadable.txt"; chmod 000 "$scratch/planned-unreadable.txt"
+in_dw hud_shows_notes cmd_note "x" --step "s" --first --planned "$scratch/planned-empty.txt";      refused="$refused $code:$(printf '%s' "$out" | grep -c 'names no step')"
+in_dw hud_shows_notes cmd_note "x" --step "s" --first --planned "$scratch/planned-unreadable.txt"; refused="$refused $code:$(printf '%s' "$out" | grep -c 'could not be read')"
+chmod 600 "$scratch/planned-unreadable.txt"
+# A step the run cannot take is refused before the lines are marked in the IDE: the editor stays as it is
+lines_marked_for() {
+  # Read by dw's cmd_note, which these two stand in for
+  # shellcheck disable=SC2034
+  code_prepare() { CODE_FILE="$scratch/a.php"; CODE_FROM=1; CODE_TO=2; }
+  # shellcheck disable=SC2034
+  code_mark() { : > "$scratch/lines-marked"; CODE_RECT="1,2,3,4"; CODE_CHECKED=1; }
+  "$@"
+}
+rm -f "$scratch/lines-marked"
+in_dw lines_marked_for hud_shows_notes cmd_note "x" --step "s" --replace 9 --code a.php:1-2 --in w-1
+refused="$refused $code:$(printf '%s' "$out" | grep -c 'there is no step 9'):$([ -e "$scratch/lines-marked" ] && echo marked || echo untouched)"
+# Assert
+if [ "$refused" = " 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1:untouched" ] && [ "$(run_json .)" = "$run_before" ] \
+  && [ "$(jq -r .id "$DW_HOME/explain/note.json")" = "$note_before" ]; then
+  pass "dw note refuses --step with --keep, --place with --code, a --replace or --planned that does not fit, a plan it cannot read, and step options without --step, before it marks a line"
+else
+  fail "refusals of dw note --step:$refused | run changed: $([ "$(run_json .)" = "$run_before" ] || echo yes) | note changed: $([ "$(jq -r .id "$DW_HOME/explain/note.json")" = "$note_before" ] || echo yes) | last: $out"
+fi
+
+# Value: protects=a run cannot grow without end inside every later Note's page: a step's text over 32 KB, a run over
+#   400 KB of texts and a 41st step are refused, and say which limit; the texts of a run that is over do not count
+#   against the next one;
+#   fails_when=a limit is not checked, is checked after the run was written, or counts the files a run that starts
+#   over is about to remove (a first step of 20 KB was refused after a long run, with no way out but dw note --clear);
+#   seam=steps_commit and steps_candidate called with a run made by hand (forty real dw note would only be slower);
+#   no_claim=that the numbers are the right ones
+# Arrange: a run of thirteen steps whose texts hold 393,222 bytes
+steps_fresh "上限"
+in_dw hud_shows_notes cmd_note "一つ目" --step "one"
+head -c 32769 /dev/zero | tr '\0' 'a' > "$scratch/step-too-long.md"
+head -c 32768 /dev/zero | tr '\0' 'a' > "$scratch/step-at-limit.md"
+head -c 20000 /dev/zero | tr '\0' 'a' > "$scratch/step-20k.md"
+for i in $(seq 2 13); do cp "$scratch/step-at-limit.md" "$DW_HOME/explain/steps/$i.md"; done
+thirteen=$(jq -nc '{section: "上限", planned: [], current: 13, written: 13, selection: null, steps: [range(1; 14) | {n: ., name: "s\(.)"}]}')
+printf '%s\n' "$thirteen" > "$DW_HOME/explain/steps/run.json"
+fourteen=$(jq -c '.steps += [{n: 14, name: "s14"}] | .current = 14 | .written = 14' <<< "$thirteen")
+forty=$(jq -nc '{section: "上限", planned: [], current: 40, written: 40, selection: null, steps: [range(1; 41) | {n: ., name: "s\(.)"}]}')
+# Act
+in_dw hud_shows_notes cmd_note "$scratch/step-too-long.md" --step "long"
+too_long="$code:$(printf '%s' "$out" | grep -c 'the text of a step is 32769 bytes: 32768 at most')"
+in_dw steps_commit "$fourteen" 14 "$scratch/step-at-limit.md"
+too_much="$code:$(printf '%s' "$out" | grep -c '409600 at most'):$([ -e "$DW_HOME/explain/steps/14.md" ] && echo written || echo none)"
+in_dw hud_shows_notes cmd_note "$scratch/step-20k.md" --step "fresh" --first
+fresh="$code:$(run_json '[.current, (.steps | length)]'):$(ls "$DW_HOME/explain/steps" | tr '\n' ' ')"
+printf '%s\n' "$forty" > "$DW_HOME/explain/steps/run.json"
+in_dw steps_candidate "s41" "" "" "" "" "" ""
+too_many="$code:$(printf '%s' "$out" | grep -c 'a run holds 40 steps at most')"
+# Assert
+if [ "$too_long" = "1:1" ] && [ "$too_much" = "1:1:none" ] && [ "$fresh" = '0:[1,1]:1.md run.json ' ] && [ "$too_many" = "1:1" ]; then
+  pass "a step's text over 32 KB, a run's texts over 400 KB and a 41st step are refused, and a run that starts over does not count the old texts"
+else
+  fail "the run's limits: text $too_long | all texts $too_much | a new run after a long one $fresh | steps $too_many | $out"
+fi
+
+# Value: protects=a failure on the way never costs a step that was explained: a run file that cannot be read stops
+#   the command (it is not taken for "no run": step 4 would be step 1 and the texts of the others removed), a step
+#   whose text is missing is said, and a text that cannot be read or is empty shows no Note and replaces no step;
+#   fails_when=a damaged run.json starts the count over, an unreadable file rewrites a step with an empty text, or a
+#   press on a step would show nothing without a word;
+#   seam=the run's files damaged by hand under a scratch state; no_claim=how a file gets damaged
+# Arrange: a run of two steps
+steps_fresh "壊れた流れ"
+in_dw hud_shows_notes cmd_note "一つ目" --step "one"
+in_dw hud_shows_notes cmd_note "二つ目" --step "two"
+run_before=$(run_json .)
+printf 'x\n' > "$scratch/step-unreadable.md"; chmod 000 "$scratch/step-unreadable.md"
+# Act
+in_dw hud_shows_notes cmd_note "$scratch/step-unreadable.md" --step "two（直した）" --replace 2
+unreadable="$code:$(printf '%s' "$out" | grep -c 'could not be read or is empty'):$(cat "$DW_HOME/explain/steps/2.md")"
+chmod 600 "$scratch/step-unreadable.md"
+in_dw hud_shows_notes cmd_note "   " --step "空"
+empty="$code:$(printf '%s' "$out" | grep -c 'could not be read or is empty')"
+in_dw hud_shows_notes cmd_note "x" --step "幅" --width "$(printf '460\nx')"
+two_lines="$code:$(printf '%s' "$out" | grep -c -- '--width takes a number')"
+unchanged=$([ "$(run_json .)" = "$run_before" ] && echo same || echo changed)
+cp "$DW_HOME/explain/steps/1.md" "$scratch/step-one-kept.md"; rm -f "$DW_HOME/explain/steps/1.md"
+in_dw hud_shows_notes cmd_note "三つ目" --step "three"
+missing="$code:$(printf '%s' "$out" | grep -c 'the text of step 1 is missing'):$(run_json '.steps | length')"
+cp "$scratch/step-one-kept.md" "$DW_HOME/explain/steps/1.md"
+printf 'not a run\n' > "$DW_HOME/explain/steps/run.json"
+in_dw hud_shows_notes cmd_note "三つ目" --step "three"
+damaged="$code:$(printf '%s' "$out" | grep -c 'cannot be read'):$(ls "$DW_HOME/explain/steps" | tr '\n' ' ')"
+# Assert
+if [ "$unreadable" = "1:1:二つ目" ] && [ "$empty" = "1:1" ] && [ "$two_lines" = "1:1" ] && [ "$unchanged" = same ] \
+  && [ "$missing" = "1:1:2" ] && [ "$damaged" = "1:1:1.md 2.md run.json " ]; then
+  pass "a text that cannot be read, an empty text, a missing step text and a run file that cannot be read stop dw note --step and cost no step"
+else
+  fail "dw note --step on damaged input: unreadable text $unreadable | empty $empty | two-line width $two_lines | run $unchanged | missing text $missing | damaged run $damaged | $out"
+fi
+
+# Value: protects=dw step changes the section and ends the run together or not at all: while another dw note holds
+#   the Notes' lock it fails and leaves both, so the old run cannot go on counting under the new section's name;
+#   and the number dw debug show gave a Pause on its page is compared with the one the run gives it;
+#   fails_when=dw step writes the new section and passes over the run it could not lock, or a Pause whose page
+#   says step 9 becomes another step without a word;
+#   seam=the lock held by a process of the check's own, DW_LOCK_WAIT=0; --step-expect given by hand as debug_show gives it;
+#   no_claim=how long dw waits for the lock by default (hold_lock's own cases)
+# Arrange
+steps_fresh "節 A"
+in_dw hud_shows_notes cmd_note "一つ目" --step "one"
+perl -MFcntl=:flock -e 'open(my $l, "+>>", $ARGV[0]) or exit 1; flock($l, LOCK_EX) or exit 1; open(my $m, ">", $ARGV[1]); close($m); sleep 4' \
+  "$DW_HOME/explain/.note-lock" "$scratch/note-lock-held" &
+lock_holder=$!
+for _ in $(seq 1 100); do [ -e "$scratch/note-lock-held" ] && break; sleep 0.02; done
+# Act
+DW_LOCK_WAIT=0 in_dw cmd_step "節 B"
+while_held="$code:$(cat "$DW_HOME/step"):$(run_json '.steps | length')"
+kill "$lock_holder" 2>/dev/null; wait "$lock_holder" 2>/dev/null
+in_dw cmd_step "節 B"
+after="$code:$(cat "$DW_HOME/step"):$([ -e "$DW_HOME/explain/steps" ] && echo run || echo none)"
+in_dw hud_shows_notes cmd_note "停止の説明" --step "停止" --step-key "pause:s:1:1" --step-expect 9
+expected="$code:$(printf '%s' "$out" | grep -c 'this Pause is step 1 of the run, and its page says step 9')"
+rm -f "$scratch/note-lock-held"
+# Assert
+if [ "$while_held" = "1:節 A:1" ] && [ "$after" = "0:節 B:none" ] && [ "$expected" = "0:1" ]; then
+  pass "dw step fails and changes nothing while the Notes' lock is held, and a Pause whose page gave it another number is said"
+else
+  fail "dw step under a held lock: $while_held | once free $after | --step-expect $expected | $out"
+fi
+
+# Value: protects=dw step ends a run only when it goes through: with Stop on it ends before anything changes (dw
+#   say's gate came after the run was gone), and when the section's name cannot be written the run stays with the
+#   section it belongs to;
+#   fails_when=a stopped dw step, or one that could not write the section, still removes the steps (the next step
+#   was step 1);
+#   seam=gate replaced by one that ends the command as Stop does (exit 130); the section's file made a folder, which
+#   no write replaces; no_claim=the real gate (its own cases)
+# Arrange
+stopped() { gate() { exit 130; }; "$@"; }
+steps_fresh "止めた節"
+in_dw hud_shows_notes cmd_note "一つ目" --step "one"
+# Act
+in_dw stopped cmd_step "次の節"
+with_stop="$code:$(cat "$DW_HOME/step"):$(run_json '.steps | length')"
+rm -f "$DW_HOME/step"; mkdir "$DW_HOME/step"
+in_dw cmd_step "次の節"
+unwritable="$code:$(printf '%s' "$out" | grep -c 'the run of steps is as it was'):$(run_json '.steps | length')"
+rmdir "$DW_HOME/step"
+# Assert
+if [ "$with_stop" = "130:止めた節:1" ] && [ "$unwritable" = "1:1:1" ]; then
+  pass "dw step leaves the run when Stop is on, and when the section's name cannot be written"
+else
+  fail "dw step that does not go through: with Stop $with_stop | section not writable $unwritable | $out"
+fi
+
+# Value: protects=a step that was written is taken back when its Note cannot be put on screen, and when the run's own
+#   file cannot be replaced: the run and the texts are what they were, nothing is left beside them, and the same
+#   command again adds the step once;
+#   fails_when=the text of step 1 is the failed replacement's under the old name, or a Note that never showed counts
+#   as a step (the retry made it two), or .undo and .part files stay;
+#   seam=mv replaced by one that fails for the run's file, or for the Note's page; no_claim=why a rename fails
+# Arrange: a run of two steps
+no_rename_of() {
+  DW_CHECK_NO_RENAME="$1"; shift
+  # The name is a pattern on purpose: it matches the destination whatever the scratch folder is
+  # shellcheck disable=SC2254
+  mv() { case "${*: -1}" in $DW_CHECK_NO_RENAME) return 1 ;; *) command mv "$@" ;; esac; }
+  "$@"
+}
+steps_fresh "取り消し"
+in_dw hud_shows_notes cmd_note "一つ目" --step "one"
+in_dw hud_shows_notes cmd_note "二つ目" --step "two"
+run_before=$(run_json .)
+left_beside() { find "$DW_HOME/explain/steps" "$DW_HOME/explain" -maxdepth 1 \( -name '.undo-*' -o -name '*.part' -o -name '.run.json.*' -o -name '.[0-9]*.md.*' -o -name '.note-steps.*' -o -name '.note-data.*' -o -name '.steps-texts.*' \) 2>/dev/null | wc -l | tr -d ' '; }
+# Act
+in_dw no_rename_of '*/steps/run.json' hud_shows_notes cmd_note "一つ目を直した" --step "one（直した）" --replace 1
+run_rename="$code:$(cat "$DW_HOME/explain/steps/1.md"):$([ "$(run_json .)" = "$run_before" ] && echo same || echo changed):$(left_beside)"
+in_dw no_rename_of '*/explain/note.html' hud_shows_notes cmd_note "三つ目" --step "three"
+page_rename="$code:$(printf '%s' "$out" | grep -c 'The step was not added'):$([ "$(run_json .)" = "$run_before" ] && echo same || echo changed):$([ -e "$DW_HOME/explain/steps/3.md" ] && echo text || echo none):$(left_beside)"
+in_dw hud_shows_notes cmd_note "三つ目" --step "three"
+# Assert
+if [ "$run_rename" = "1:一つ目:same:0" ] && [ "$page_rename" = "1:1:same:none:0" ] \
+  && [ "$code:$(run_json '[.current, [.steps[].name]]')" = '0:[3,["one","two","three"]]' ]; then
+  pass "a step whose run or Note could not be put in place is taken back whole, and the same command again adds it once"
+else
+  fail "a step taken back: run not replaced $run_rename | page not placed $page_rename | again $code $(run_json '[.current, [.steps[].name]]') | $out"
+fi
+
+# Value: protects=a step's name is one line wherever it shows: line ends and tabs in --step and --place become spaces
+#   (a name of two lines broke the list on a Pause's page and the reading card);
+#   fails_when=the run holds a name with a line end; no_claim=how the pages draw it (pausePage.spec.ts, note.spec.ts)
+# Arrange
+steps_fresh "一行"
+# Act
+in_dw hud_shows_notes cmd_note "説明" --step "$(printf 'alpha\n\n**beta**')" --place "$(printf 'A.php:1\tB')"
+# Assert
+if [ "$code" = 0 ] && [ "$(run_json '[.steps[0].name, .steps[0].place]')" = '["alpha  **beta**","A.php:1 B"]' ]; then
+  pass "a step's name and place are kept as one line"
+else
+  fail "a step name of several lines (exit $code): $(run_json '.steps[0]') | $out"
 fi
 
 echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
@@ -7972,6 +8287,76 @@ else
   fail "dw ask --read: rc=$askread_rc err=$(cat "$read_home/askread.err") ask.json=$([ -e "$read_home/ask.json" ] && echo yes || echo no)"
 fi
 
+echo "== dw wait-user --read --step: the reading card names the current step (issue 81)"
+
+# Value: protects=issue 81: the reading card of a step says which step of how many, with the step's name, from the
+#   run dw note --step wrote: the count is never typed by the agent (a typed "5/5" was wrong once the run grew); words
+#   given after --step follow that line; a run without a plan shows no total;
+#   fails_when=the card shows only the given words, a total the run does not have, or another step's name;
+#   seam=the run written by dw's own cmd_note under the card's state folder; ask.json read back (no HUD runs);
+#   no_claim=how the HUD draws the card
+# Arrange
+rm -rf "$read_home/explain"; mkdir -p "$read_home/explain"
+printf '%s' "注文の検証" > "$read_home/step"
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "一つ目" --step "ControllerA" --planned "$scratch/planned-steps.txt"
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "二つ目" --step "ServiceB"
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "三つ目" --step "RuleC"
+# Act
+step_card=$(read_card_with --read --step)
+step_card_words=$(read_card_with --read --step "読み終えたら 次へ")
+printf '%s' "計画のない節" > "$read_home/step"
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "一つ目" --step "First"
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "二つ目" --step "Second"
+step_card_unplanned=$(read_card_with --read --step)
+# The Note on screen is the one to read: after a step was rewritten, the card names that step, not the current one
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "一つ目を直した" --step "First（直した）" --replace 1
+step_card_rewritten=$(read_card_with --read --step)
+# Assert
+if [ "$step_card" = '["ステップ 3/5「RuleC」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ] \
+  && [ "$step_card_words" = '["ステップ 3/5「RuleC」のメモを読んでください 読み終えたら 次へ","次へ","中断",["読んでいます","Playground"],true]' ] \
+  && [ "$step_card_unplanned" = '["ステップ 2「Second」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ] \
+  && [ "$step_card_rewritten" = '["ステップ 1「First（直した）」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ]; then
+  pass "dw wait-user --read --step names the step of the Note on screen and its count from the run, with the total only for a planned run"
+else
+  fail "the reading card of a step: planned $step_card | with words $step_card_words | unplanned $step_card_unplanned | rewritten $step_card_rewritten | $(cat "$read_home/flags.err" 2>&1)"
+fi
+
+# Value: protects=a reading card for a step that is not on screen is not opened: after an aside (a Note without
+#   --step) took the step's place, after the user closed the step's Note (the HUD takes note-shown.json away), in a
+#   new section while the old step's Note still shows, and for --step without --read, the command fails before any
+#   card is written;
+#   fails_when=the card asks the user to read step 2 while an aside shows or after the Note was closed, opens with
+#   an empty name ("ステップ 0「」"), or names a step of an earlier section;
+#   seam=dw's own cmd_note and cmd_step under the card's state folder; note-shown.json removed as the HUD removes
+#   it at × (W118); no_claim=none beyond protects
+# Arrange: the run of the case above, then an aside
+card_refused() {
+  rm -f "$read_home/ask.json" "$read_home/ask-waiter"
+  DW_HOME="$read_home" scripts/dw wait-user "$@" > "$read_home/nostep.out" 2> "$read_home/nostep.err"
+  printf '%s:%s:%s' "$?" "$(grep -c -- "$CARD_REASON" "$read_home/nostep.err")" "$([ -e "$read_home/ask.json" ] && echo card || echo none)"
+}
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "脇道" --title "補足"
+# Act
+CARD_REASON='the Note on screen is no step'
+after_aside=$(card_refused --read --step)
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "三つ目" --step "Third"
+shown_again=$(read_card_with --read --step)
+rm -f "$read_home/explain/note-shown.json"
+after_close=$(card_refused --read --step)
+DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "三つ目をもう一度" --step "Third" --replace 3
+DW_HOME="$read_home" in_dw cmd_step "次の節"
+new_section=$(card_refused --read --step)
+CARD_REASON='--step goes with --read'
+no_read=$(card_refused --step "手順")
+# Assert
+if [ "$after_aside" = "1:1:none" ] && [ "$shown_again" = '["ステップ 3「Third」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ] \
+  && [ "$after_close" = "1:1:none" ] && [ "$new_section" = "1:1:none" ] && [ "$no_read" = "1:1:none" ]; then
+  pass "dw wait-user --read --step opens no card while an aside shows, after the Note was closed, or in a new section, and --step needs --read"
+else
+  fail "the reading card without a step on screen: after an aside $after_aside | step shown again $shown_again | after × $after_close | new section $new_section | no --read $no_read | $(cat "$read_home/nostep.err" 2>&1)"
+fi
+rm -rf "$read_home/explain" "$read_home/step"
+
 echo "== dw wait-user --read: the Playground button and its reminder (issue 74)"
 play_home="$scratch/ask-playground"
 mkdir -p "$play_home/bridge"
@@ -8133,12 +8518,21 @@ fi
 rm -f "$card_home/ask.json" "$card_home/ask-waiter" "$card_home"/ask-answer.* "$card_home/bridge/inbox.jsonl" "$card_home/bridge/ack"
 DW_HOME="$card_home" DW_ASK_WAIT=1 scripts/dw ask "一つ目のカード" > "$card_home/first.out" 2> "$card_home/first.err" &
 first_pid=$!
-for _ in $(seq 1 100); do grep -q "^$first_pid " "$card_home/ask-waiter" 2>/dev/null && break; sleep 0.02; done
+# dw writes its line into ask-waiter first and its card after it: the card is read once it is the one the line names
+for _ in $(seq 1 100); do
+  grep -q "^$first_pid " "$card_home/ask-waiter" 2>/dev/null \
+    && [ "$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)" = "$(cut -d' ' -f2 "$card_home/ask-waiter" 2>/dev/null)" ] && break
+  sleep 0.02
+done
 first_id=$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)
 first_waiter=$(cat "$card_home/ask-waiter" 2>/dev/null)
 DW_HOME="$card_home" DW_ASK_WAIT=6 scripts/dw ask "二つ目のカード" > "$card_home/second.out" 2> "$card_home/second.err" &
 second_pid=$!
-for _ in $(seq 1 100); do grep -q "^$second_pid " "$card_home/ask-waiter" 2>/dev/null && break; sleep 0.02; done
+for _ in $(seq 1 100); do
+  grep -q "^$second_pid " "$card_home/ask-waiter" 2>/dev/null \
+    && [ "$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)" = "$(cut -d' ' -f2 "$card_home/ask-waiter" 2>/dev/null)" ] && break
+  sleep 0.02
+done
 second_id=$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)
 second_waiter=$(cat "$card_home/ask-waiter" 2>/dev/null)
 # The first dw ends (its wait is 1 s) while the second still waits; then the second card is answered
@@ -8676,7 +9070,7 @@ if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
     "dw debug attach with a bad --break point" "dw debug attach @chrome over stale lock files" "dw debug attach without a needed tool" \
     "dw debug attach refused by the IDE" "dw debug attach with a headers file" "dw debug attach @chrome" "dw debug attach @chrome never listed" \
     "dw debug break with a bad point" "dw debug break on the user's breakpoint" "dw debug wait while running" "dw debug wait at a Pause" \
-    "dw debug show" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
+    "dw debug show" "dw debug show and the run of steps" "dw debug show with a step the run cannot take" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
     "dw debug resume beside another session's Note" "dw code's ide-action" \
     "dw debug resume over the Hold limit" "dw debug end" "dw end with a Debug session" "dw debug with the bridge" "dw debug wait after stop" \
     "dw debug browser" "dw debug cookie" "dw doctor's debugger lines" "dw debug break after a removal in the IDE" \
@@ -8747,7 +9141,7 @@ dw debug attach <name> --ide phpstorm|webstorm|cursor|code --project <dir> --con
 dw debug break <name> <file>:<line> [<file>:<line>...]
 dw debug break <name> --clear
 dw debug wait [<name>...] [--timeout SECONDS]   (60 s unless given, 90 s at most)
-dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note]
+dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]
 dw debug resume <name> [--wait SECONDS] [--keep-note]
 dw debug status
 dw debug end [<name>] [--forget]
@@ -9903,6 +10297,61 @@ if [ "$code" = 3 ] && grep -qx 'source: run' "$page" && grep -qx '3: count = 3' 
 else
   fail "dw debug show (exit $code): $out | page: $(cat "$page" 2>&1)"
 fi
+
+# Value: protects=issue 81: a Pause shown with dw debug show is a step of the run: its name the title, its place the
+#   paused line; the page starts with the count and the step, and the Note's page holds the same run; a second show
+#   of the same Pause rewrites its step instead of adding one; --no-step shows a Pause that is no step; the step's
+#   key names the Pause by its session, its number and the second it began, so that the first Pause after
+#   dw debug end (the numbers start over) does not overwrite the first step;
+#   fails_when=the Note of a Pause has no Stepper, the page and the Note disagree, showing a Pause twice counts it
+#   twice (step 2 of a run that paused once), the key is the session and the number alone, or --no-step still adds
+#   a step;
+#   seam=the Pause of the case above (the stand-in IDE's frame); no HUD; no_claim=how the Explainer and the Note draw
+#   the steps (pausePage.spec.ts, note.spec.ts)
+# Arrange: the Pause shown by the case above
+debug_note_steps() { sed -n '/<script id="dw-data"/,/<\/script>/p' "$debug_home/explain/note.html" | sed -n 2p | jq -c "$1"; }
+debug_run_steps() { jq -c '[.current, [.steps[] | [.n, .name, .place, .key]]]' "$debug_home/explain/steps/run.json" 2>&1; }
+# The key of the Pause shown: its session, its number and the second it began, as the session's record holds it
+pause_ref="pause:s:1:$(jq -r '.s.pause.since' "$debug_home/debug/sessions.json")"
+first_show="$(debug_run_steps)|$(head -n 1 "$page")|$(debug_note_steps '.steps | [.current, .view, [.rows[] | [.n, .name, .place, .state]]]')"
+# Act
+debug_dw show s --title "送信（直した）" --meaning "$debug_dir/m.md" --no-page
+second_show=$(debug_run_steps)
+debug_dw show s --title "脇道" --meaning "$debug_dir/m.md" --no-page --no-step
+# Assert
+if [ "$first_show" = '[1,[[1,"送信","a.ts:3","'"$pause_ref"'"]]]|**ステップ 1**|[1,1,[[1,"送信","a.ts:3","current"]]]' ] \
+  && [ "$second_show" = '[1,[[1,"送信（直した）","a.ts:3","'"$pause_ref"'"]]]' ] && printf '%s' "$pause_ref" | grep -Eq '^pause:s:1:[0-9]{9,}$' \
+  && [ "$(debug_run_steps)" = "$second_show" ] && [ "$(debug_note_steps '.steps')" = null ]; then
+  pass "dw debug show makes the Pause a step of the run on its page and its Note, once however often it is shown, and --no-step leaves it out"
+else
+  fail "dw debug show and the run of steps: first $first_show | second $second_show | after --no-step $(debug_run_steps) note $(debug_note_steps '.steps' 2>&1)"
+fi
+
+# Value: protects=a Pause's page lists its step only when the Note can add that step: with an earlier step's text
+#   missing (the Note's page cannot be made), the Pause is shown as one that is no step, its page has no step list,
+#   and the run is as it was;
+#   fails_when=the page and the record list a step the run never got, with no Note beside it;
+#   seam=the run of the case above with its step's text removed by hand; a second Pause from the stand-in IDE;
+#   no_claim=why a text would be missing
+# Arrange: the first step's text is gone; the session runs on to a second Pause
+rm -f "$debug_home/explain/steps/1.md"
+run_before_broken=$(debug_run_steps)
+debug_dw resume s
+debug_pauses
+debug_dw wait s
+pages_before_broken=$(find "$debug_record/pages" -name '*.md' | wc -l | tr -d ' ')
+# Act
+debug_dw show s --title "二つ目の停止" --meaning "$debug_dir/m.md"
+# Assert
+newest_page=$(find "$debug_record/pages" -name '*.md' | sort | tail -n 1)
+if printf '%s' "$out" | grep -q 'this Pause is shown without a step' && [ "$(debug_run_steps)" = "$run_before_broken" ] \
+  && [ "$(find "$debug_record/pages" -name '*.md' | wc -l | tr -d ' ')" = "$((pages_before_broken + 1))" ] \
+  && ! grep -q 'ステップ' "$newest_page" && [ "$(debug_note_steps '.steps')" = null ]; then
+  pass "a Pause whose step the run cannot take is shown without a step: no list on its page, no Stepper, the run as it was"
+else
+  fail "dw debug show with an earlier step's text missing (exit $code): $out | run $(debug_run_steps) (before $run_before_broken) | page $(head -3 "$newest_page" 2>&1 | tr '\n' ' ') | note $(debug_note_steps '.steps' 2>&1)"
+fi
+rm -rf "$debug_home/explain/steps"
 
 # Value: protects=the Pause's picture is taken only of a window that is on screen: for one that is not, and for a
 #   --shot that is no window id, show says "no picture" and pictures nothing;

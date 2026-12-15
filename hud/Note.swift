@@ -453,7 +453,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// Close Note `id` alone: a kept Note's files go, the Note without `--keep` stays closed until the
-    /// next one; the newest Note left opens. Called by × in its header and once it was understood.
+    /// next one and its `note-shown.json` goes (the file says that this Note is on screen: `dw wait-user
+    /// --read --step` asks for no reading of a Note the user closed); the newest Note left opens. Called
+    /// by × in its header and once it was understood.
     func close(_ id: String) {
         guard let held = note(id) else { return }
         if held.row.kept {
@@ -461,6 +463,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             kept[id] = nil
         } else {
             dismissedUnkept = id
+            try? FileManager.default.removeItem(atPath: held.shownPath)
         }
         update(arrived: [])
     }
@@ -647,7 +650,13 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// Run a script in the open Note's page.
-    func evaluate(_ script: String) { webView.evaluateJavaScript(script) }
+    ///
+    /// @param script - The JavaScript to run.
+    /// @param then - Called with the script's value once it ran (nil when it threw or gave none). The acting check
+    ///   reads the page this way; the HUD itself needs no answer.
+    func evaluate(_ script: String, then: ((Any?) -> Void)? = nil) {
+        webView.evaluateJavaScript(script) { value, _ in then?(value) }
+    }
 
     /// Mark the open Note as understood: a badge in its header, and (animated) the outline swelling once.
     func showUnderstood(animated: Bool) {
