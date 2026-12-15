@@ -434,6 +434,24 @@ describe('a long run is folded, and never hides where the reader is', () => {
     expect(stepperRows()[3]?.current).toBe(true)
   })
 
+  // Value: protects=unfolding and folding keep the focus in the Stepper: the pressed row is gone with the redraw,
+  // so the focus goes to たたむ after unfolding, and to the folded range's row after folding (VoiceOver is not
+  // sent back to the page's start);
+  // fails_when=the focus is on the page's body after either press; no_claim=what VoiceOver reads (by ear)
+  test('unfolding moves the focus to たたむ, and folding moves it to the folded range', () => {
+    // Arrange
+    mountNotePage(runOf(12))
+
+    // Act
+    document.querySelector<HTMLElement>('#stepper-rows .gap')?.click()
+    const afterUnfold = document.activeElement?.id
+    byId('stepper-fold').click()
+
+    // Assert
+    expect(afterUnfold).toBe('stepper-fold')
+    expect(document.activeElement?.classList.contains('gap')).toBe(true)
+  })
+
   // Value: protects=the step whose text is on screen is never inside a folded range: the reader always sees
   // which row the text belongs to; fails_when=step 5's row is folded into "2〜10" while its text shows;
   // no_claim=none beyond protects

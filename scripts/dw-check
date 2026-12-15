@@ -5406,6 +5406,78 @@ else
   fail "dw step under a held lock: $while_held | once free $after | --step-expect $expected | $out"
 fi
 
+# Value: protects=dw step ends a run only when it goes through: with Stop on it ends before anything changes (dw
+#   say's gate came after the run was gone), and when the section's name cannot be written the run stays with the
+#   section it belongs to;
+#   fails_when=a stopped dw step, or one that could not write the section, still removes the steps (the next step
+#   was step 1);
+#   seam=gate replaced by one that ends the command as Stop does (exit 130); the section's file made a folder, which
+#   no write replaces; no_claim=the real gate (its own cases)
+# Arrange
+stopped() { gate() { exit 130; }; "$@"; }
+steps_fresh "止めた節"
+in_dw hud_shows_notes cmd_note "一つ目" --step "one"
+# Act
+in_dw stopped cmd_step "次の節"
+with_stop="$code:$(cat "$DW_HOME/step"):$(run_json '.steps | length')"
+rm -f "$DW_HOME/step"; mkdir "$DW_HOME/step"
+in_dw cmd_step "次の節"
+unwritable="$code:$(printf '%s' "$out" | grep -c 'the run of steps is as it was'):$(run_json '.steps | length')"
+rmdir "$DW_HOME/step"
+# Assert
+if [ "$with_stop" = "130:止めた節:1" ] && [ "$unwritable" = "1:1:1" ]; then
+  pass "dw step leaves the run when Stop is on, and when the section's name cannot be written"
+else
+  fail "dw step that does not go through: with Stop $with_stop | section not writable $unwritable | $out"
+fi
+
+# Value: protects=a step that was written is taken back when its Note cannot be put on screen, and when the run's own
+#   file cannot be replaced: the run and the texts are what they were, nothing is left beside them, and the same
+#   command again adds the step once;
+#   fails_when=the text of step 1 is the failed replacement's under the old name, or a Note that never showed counts
+#   as a step (the retry made it two), or .undo and .part files stay;
+#   seam=mv replaced by one that fails for the run's file, or for the Note's page; no_claim=why a rename fails
+# Arrange: a run of two steps
+no_rename_of() {
+  DW_CHECK_NO_RENAME="$1"; shift
+  # The name is a pattern on purpose: it matches the destination whatever the scratch folder is
+  # shellcheck disable=SC2254
+  mv() { case "${*: -1}" in $DW_CHECK_NO_RENAME) return 1 ;; *) command mv "$@" ;; esac; }
+  "$@"
+}
+steps_fresh "取り消し"
+in_dw hud_shows_notes cmd_note "一つ目" --step "one"
+in_dw hud_shows_notes cmd_note "二つ目" --step "two"
+run_before=$(run_json .)
+left_beside() { find "$DW_HOME/explain/steps" "$DW_HOME/explain" -maxdepth 1 \( -name '.undo-*' -o -name '*.part' -o -name '.run.json.*' -o -name '.[0-9]*.md.*' -o -name '.note-steps.*' -o -name '.note-data.*' -o -name '.steps-texts.*' \) 2>/dev/null | wc -l | tr -d ' '; }
+# Act
+in_dw no_rename_of '*/steps/run.json' hud_shows_notes cmd_note "一つ目を直した" --step "one（直した）" --replace 1
+run_rename="$code:$(cat "$DW_HOME/explain/steps/1.md"):$([ "$(run_json .)" = "$run_before" ] && echo same || echo changed):$(left_beside)"
+in_dw no_rename_of '*/explain/note.html' hud_shows_notes cmd_note "三つ目" --step "three"
+page_rename="$code:$(printf '%s' "$out" | grep -c 'The step was not added'):$([ "$(run_json .)" = "$run_before" ] && echo same || echo changed):$([ -e "$DW_HOME/explain/steps/3.md" ] && echo text || echo none):$(left_beside)"
+in_dw hud_shows_notes cmd_note "三つ目" --step "three"
+# Assert
+if [ "$run_rename" = "1:一つ目:same:0" ] && [ "$page_rename" = "1:1:same:none:0" ] \
+  && [ "$code:$(run_json '[.current, [.steps[].name]]')" = '0:[3,["one","two","three"]]' ]; then
+  pass "a step whose run or Note could not be put in place is taken back whole, and the same command again adds it once"
+else
+  fail "a step taken back: run not replaced $run_rename | page not placed $page_rename | again $code $(run_json '[.current, [.steps[].name]]') | $out"
+fi
+
+# Value: protects=a step's name is one line wherever it shows: line ends and tabs in --step and --place become spaces
+#   (a name of two lines broke the list on a Pause's page and the reading card);
+#   fails_when=the run holds a name with a line end; no_claim=how the pages draw it (pausePage.spec.ts, note.spec.ts)
+# Arrange
+steps_fresh "一行"
+# Act
+in_dw hud_shows_notes cmd_note "説明" --step "$(printf 'alpha\n\n**beta**')" --place "$(printf 'A.php:1\tB')"
+# Assert
+if [ "$code" = 0 ] && [ "$(run_json '[.steps[0].name, .steps[0].place]')" = '["alpha  **beta**","A.php:1 B"]' ]; then
+  pass "a step's name and place are kept as one line"
+else
+  fail "a step name of several lines (exit $code): $(run_json '.steps[0]') | $out"
+fi
+
 echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
 # A stand-in IDE: three app bundles (a JetBrains IDE of its own, PhpStorm and a text editor that is no IDE), a
 # project, and its state in files: the file the editor shows and its caret line (set by the launcher's stand-in),
@@ -8998,7 +9070,7 @@ if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
     "dw debug attach with a bad --break point" "dw debug attach @chrome over stale lock files" "dw debug attach without a needed tool" \
     "dw debug attach refused by the IDE" "dw debug attach with a headers file" "dw debug attach @chrome" "dw debug attach @chrome never listed" \
     "dw debug break with a bad point" "dw debug break on the user's breakpoint" "dw debug wait while running" "dw debug wait at a Pause" \
-    "dw debug show" "dw debug show and the run of steps" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
+    "dw debug show" "dw debug show and the run of steps" "dw debug show with a step the run cannot take" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
     "dw debug resume beside another session's Note" "dw code's ide-action" \
     "dw debug resume over the Hold limit" "dw debug end" "dw end with a Debug session" "dw debug with the bridge" "dw debug wait after stop" \
     "dw debug browser" "dw debug cookie" "dw doctor's debugger lines" "dw debug break after a removal in the IDE" \
@@ -10254,6 +10326,32 @@ if [ "$first_show" = '[1,[[1,"送信","a.ts:3","'"$pause_ref"'"]]]|**ステッ�
 else
   fail "dw debug show and the run of steps: first $first_show | second $second_show | after --no-step $(debug_run_steps) note $(debug_note_steps '.steps' 2>&1)"
 fi
+
+# Value: protects=a Pause's page lists its step only when the Note can add that step: with an earlier step's text
+#   missing (the Note's page cannot be made), the Pause is shown as one that is no step, its page has no step list,
+#   and the run is as it was;
+#   fails_when=the page and the record list a step the run never got, with no Note beside it;
+#   seam=the run of the case above with its step's text removed by hand; a second Pause from the stand-in IDE;
+#   no_claim=why a text would be missing
+# Arrange: the first step's text is gone; the session runs on to a second Pause
+rm -f "$debug_home/explain/steps/1.md"
+run_before_broken=$(debug_run_steps)
+debug_dw resume s
+debug_pauses
+debug_dw wait s
+pages_before_broken=$(find "$debug_record/pages" -name '*.md' | wc -l | tr -d ' ')
+# Act
+debug_dw show s --title "二つ目の停止" --meaning "$debug_dir/m.md"
+# Assert
+newest_page=$(find "$debug_record/pages" -name '*.md' | sort | tail -n 1)
+if printf '%s' "$out" | grep -q 'this Pause is shown without a step' && [ "$(debug_run_steps)" = "$run_before_broken" ] \
+  && [ "$(find "$debug_record/pages" -name '*.md' | wc -l | tr -d ' ')" = "$((pages_before_broken + 1))" ] \
+  && ! grep -q 'ステップ' "$newest_page" && [ "$(debug_note_steps '.steps')" = null ]; then
+  pass "a Pause whose step the run cannot take is shown without a step: no list on its page, no Stepper, the run as it was"
+else
+  fail "dw debug show with an earlier step's text missing (exit $code): $out | run $(debug_run_steps) (before $run_before_broken) | page $(head -3 "$newest_page" 2>&1 | tr '\n' ' ') | note $(debug_note_steps '.steps' 2>&1)"
+fi
+rm -rf "$debug_home/explain/steps"
 
 # Value: protects=the Pause's picture is taken only of a window that is on screen: for one that is not, and for a
 #   --shot that is no window id, show says "no picture" and pictures nothing;

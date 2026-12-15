@@ -184,16 +184,19 @@ export function noteMarkdown(note: { meaning: string; valueLines: string[] }): s
 export function stepsBlock(run: PauseSteps): string {
   const done = run.steps.length
   const fitsPlan = run.planned.length > 0 && run.planned.length >= done
+  // One line each: a blank line inside the list would end its HTML block, and what follows it would be read
+  // as Markdown (a name `alpha\n\n**beta**` showed a bold "beta")
+  const shown = (text: string) => escapeHtml(maskSecrets(text).replace(/\s*[\r\n]+\s*/g, ' '))
   const items = run.steps.map((step) => {
-    const name = escapeHtml(maskSecrets(step.name))
-    const place = step.place === null ? '' : ` <code>${escapeHtml(maskSecrets(step.place))}</code>`
+    const name = shown(step.name)
+    const place = step.place === null ? '' : ` <code>${shown(step.place)}</code>`
     return step.n === run.current
       ? `<li><strong>${name}</strong>${place}（現在）</li>`
       : `<li>${name}${place}</li>`
   })
   // The steps the plan names beyond those explained: still to come
   for (const name of fitsPlan ? run.planned.slice(done) : []) {
-    items.push(`<li>${escapeHtml(maskSecrets(name))}（これから）</li>`)
+    items.push(`<li>${shown(name)}（これから）</li>`)
   }
   const count = `**ステップ ${run.current}${fitsPlan ? `/${run.planned.length}` : ''}**`
   return `${count}\n\n<ol>\n${items.join('\n')}\n</ol>`

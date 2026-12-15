@@ -301,7 +301,8 @@
         gap.setAttribute('aria-expanded', 'false');
         gap.setAttribute('aria-label', 'ステップ ' + entry.gap[0] + ' から ' + entry.gap[1] + ' を表示');
         gap.append(span('n', '…'), span('name', entry.gap[0] + '〜' + entry.gap[1] + ' を表示'));
-        gap.addEventListener('click', () => { unfolded = true; drawStepper(); });
+        // The row that was pressed is gone with the redraw: the focus goes to たたむ, which the list now shows
+        gap.addEventListener('click', () => { unfolded = true; drawStepper(); focusOn(document.getElementById('stepper-fold')); });
         item.append(gap);
       }
       list.append(item);
@@ -323,6 +324,11 @@
     document.getElementById('stepper').hidden = false;
   }
 
+  /** Give an element of the Stepper the focus after a redraw took the pressed one away: VoiceOver stays in the list. */
+  function focusOn(element) {
+    if (element && element.focus) element.focus({ preventScroll: true });
+  }
+
   /** Show step n's text: an earlier step's at a press on its row, the current one's on the way back. */
   function showStep(n) {
     const row = rowOf(n);
@@ -337,15 +343,19 @@
     // A long list: the text that was asked for is brought into view
     if (content.scrollIntoView) content.scrollIntoView({ block: 'nearest' });
     // The list was drawn anew: the focus goes to the way back, or to the current step's row once back
-    const next = n === steps.current
+    focusOn(n === steps.current
       ? document.querySelector('#stepper-rows [data-step="' + n + '"]')
-      : document.getElementById('viewing-back');
-    if (next && next.focus) next.focus({ preventScroll: true });
+      : document.getElementById('viewing-back'));
   }
 
   showText(data.markdown);
   if (steps) {
-    document.getElementById('stepper-fold').addEventListener('click', () => { unfolded = false; drawStepper(); });
+    // たたむ hides itself: the focus goes to the first folded range, or to the current step's row
+    document.getElementById('stepper-fold').addEventListener('click', () => {
+      unfolded = false;
+      drawStepper();
+      focusOn(document.querySelector('#stepper-rows .gap') || document.querySelector('#stepper-rows [data-step="' + steps.current + '"]'));
+    });
     document.getElementById('viewing-back').addEventListener('click', () => showStep(steps.current));
     drawStepper();
   }

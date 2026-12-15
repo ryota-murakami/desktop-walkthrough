@@ -2617,12 +2617,13 @@ function noteMarkdown(note) {
 function stepsBlock(run) {
 	const done = run.steps.length;
 	const fitsPlan = run.planned.length > 0 && run.planned.length >= done;
+	const shown = (text) => escapeHtml(maskSecrets(text).replace(/\s*[\r\n]+\s*/g, " "));
 	const items = run.steps.map((step) => {
-		const name = escapeHtml(maskSecrets(step.name));
-		const place = step.place === null ? "" : ` <code>${escapeHtml(maskSecrets(step.place))}</code>`;
+		const name = shown(step.name);
+		const place = step.place === null ? "" : ` <code>${shown(step.place)}</code>`;
 		return step.n === run.current ? `<li><strong>${name}</strong>${place}（現在）</li>` : `<li>${name}${place}</li>`;
 	});
-	for (const name of fitsPlan ? run.planned.slice(done) : []) items.push(`<li>${escapeHtml(maskSecrets(name))}（これから）</li>`);
+	for (const name of fitsPlan ? run.planned.slice(done) : []) items.push(`<li>${shown(name)}（これから）</li>`);
 	return `${`**ステップ ${run.current}${fitsPlan ? `/${run.planned.length}` : ""}**`}\n\n<ol>\n${items.join("\n")}\n</ol>`;
 }
 function valueList(valueLines) {

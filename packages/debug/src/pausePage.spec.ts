@@ -478,3 +478,22 @@ test('a step name with markup is escaped, and a secret-shaped value in it is mas
   expect(block).toContain('&lt;b&gt;fetch&lt;/b&gt;')
   expect(block).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789')
 })
+
+// Value: protects=a step's name of several lines is one line in the list: a blank line inside the list would end its HTML block, and the Markdown after it would be drawn (a bold "beta" in place of the name as stored);
+//   fails_when=the name's line ends reach the page; no_claim=the Explainer's Markdown renderer itself
+test('a step name with a blank line in it is one line of the list', () => {
+  // Arrange
+  const run = {
+    current: 1,
+    steps: [{ n: 1, name: 'alpha\n\n**beta**', place: 'A.php:1\r\nB' }],
+    planned: ['alpha', 'next\nstep'],
+  }
+
+  // Act
+  const block = stepsBlock(run)
+
+  // Assert
+  expect(block).toBe(
+    '**ステップ 1/2**\n\n<ol>\n<li><strong>alpha **beta**</strong> <code>A.php:1 B</code>（現在）</li>\n<li>next step（これから）</li>\n</ol>',
+  )
+})
