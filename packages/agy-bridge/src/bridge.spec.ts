@@ -619,7 +619,13 @@ describe('A press on the Prompt card while Stop is set (issue 71)', () => {
     atomicWrite(paths.stop, 'off')
     writeBridgeState(paths, { busy: false, stopped: false, sessionId: 'conv-owner', at: now })
     fs.appendFileSync(paths.inbox, CARD_LINE, 'utf8')
-    const claim = handleWatchClaim(paths, 'conv-owner', 'gen-1', () => atomicWrite(paths.stop, 'on'), () => now + 50)
+    const claim = handleWatchClaim(
+      paths,
+      'conv-owner',
+      'gen-1',
+      () => atomicWrite(paths.stop, 'on'),
+      () => now + 50,
+    )
 
     // Assert
     expect(hook.exitCode).toBe(0)
