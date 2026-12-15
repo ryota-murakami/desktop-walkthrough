@@ -14,7 +14,7 @@ Read this when the user asks about the HUD, when something on it is missing or o
 | Prompt card | a question, its two answers and feedback buttons (a reading card's 読んでいます and Playground stand under the question, apart from the answers) | `$DW ask`, `$DW wait-user` | answer, give feedback (Playground: off to try things in their own editor; its button keeps the time of the press), park at screen edge (click strip or hand button to open), tuck behind explainer (click explainer), toggle or summon to current desktop with hand button |
 | Delivery line | that a press is on its way, then that it arrived | nothing: your first action after a press completes it | |
 | Key display | the keys you send, large at the bottom-left corner of the screen for a few seconds (⌘V, ⇧↓ ×3) | `$DW press`; `$DW keycast` for a key sent another way | switch it off in the settings |
-| Mirror | the conversation with its input box (Claude Code TUI redraw, or Antigravity step transcript) | nothing: the bridge fills it | write to you; Esc in the empty box stops your turn |
+| Mirror | the conversation with its input box (Claude Code TUI redraw, or Antigravity step transcript) | nothing: the bridge fills it | write to you; Esc in the empty box stops your turn; Esc on text selects it (`Esc again to clear`), a second Esc clears it |
 
 ## Spaces and visibility
 
@@ -23,6 +23,10 @@ Only the status bar and screen border show on every Space; other surfaces stay o
 ## Whose turn the Mac is
 
 While `dw` narrates or acts, the bar shows `<Agent> using Mac` (`Claude` or `Antigravity`) beside the stop button and a blue screen border (a compact blue mark stands in on a bar < ~734 pt or under the notch; both hide while typing in the mirror): the Mac is yours. Otherwise the Mac is the user's: `<Agent> preparing` (other work or thinking >6 s after a `dw` action in the same turn), 待機中 (turn ended or foreground `$DW ask`/`$DW wait-user`), スキル更新中 (editing this skill), 考え中 (thinking with no tool call running), その他作業中 (other tool call). Acting holds 6 s past the last action unless you start to wait or the user stops you; a wait or stop ends preparing.
+
+## A draft in the Mirror
+
+While the user writes in the Mirror's Input box, `dw` waits before it acts on the screen (`typing`). A draft they leave there (another app came to the front, the box lost the keyboard) holds `dw` for 30 s more, and the bar says 「ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）」; after that `dw` goes on and the Mirror's button carries a dot until the draft is sent, cleared or typed in again. Nothing is held while the Mirror is concealed or the HUD hidden.
 
 ## Reading marks
 

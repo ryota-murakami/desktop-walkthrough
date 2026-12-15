@@ -120,6 +120,10 @@ _Avoid_: message box, text box, prompt box
 What the user sends to the Session to start or steer a turn.
 _Avoid_: message (every Row is a message of some kind)
 
+**Draft**:
+Text in the Input box that has not been sent. While the box has the keyboard, and for 30 s after a Draft lost it, the agent's screen steps wait (`typing`); after that the Mirror's button carries a dot.
+_Avoid_: unsent message, pending input (that is a press on its way to the Session)
+
 ### Machinery
 
 **Bridge**:

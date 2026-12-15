@@ -16,6 +16,7 @@ Each row is something that actually went wrong, why, and the rule or helper that
 | A drag meant for the HUD moved the chat window instead | The user had closed the HUD; the command that said so and the drag were chained with `;` | Chain a physical action to its precondition with `&&`; try HUD changes on a scratch HUD (`StatusHUD <tmp state folder>`) |
 | A file was reported different from its source although it was identical | `git diff <commit> -- <path>` does not see a file that is not tracked yet | Compare contents: `git show <commit>:<path> \| cmp - <path>` |
 | A test failed on a step taken straight from the tutorial | An earlier chapter's file was missing a method | When a check fails, compare earlier files with their source before blaming the new step |
+| A click on the Mirror's Input box selected text instead of putting the caret there, and the next key replaced it as a capital (issue 77) | `dw press shift+down` had left Shift set in the system's modifier state: agent-desktop 1.4.0 posts a chord's key with the modifier's flag and never the modifier's own release, and every later click and key carries it (Command: a click leaves the HUD behind) | `dw press` and `dw ad press` release a chord's modifiers after it (`StatusHUD --release-modifiers`), and `dw start` does once. A modifier that stays set is said on standard error: ask the user to press and release it once |
 
 ## Waiting and visibility
 
