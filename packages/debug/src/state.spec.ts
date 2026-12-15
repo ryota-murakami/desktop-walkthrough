@@ -219,29 +219,39 @@ test('a command on a session without a debugger session is refused and told to r
 })
 
 // Value: protects=#53 row 6: the Debug browser's record holds what dw reads of it (its process, its debugging port, its
-//   profile, its address and who opened it), and such a record is read back as the Debug browser;
-//   fails_when=the record needs the Chrome app it was opened with again, a field nothing reads: a record without it is
-//   taken for no Debug browser at all;
+//   profile and its address), and such a record is read back as the Debug browser, also one an earlier dw wrote with
+//   a field that is read no more;
+//   fails_when=the record needs a field nothing reads (the Chrome app it was opened with, who opened it): a record
+//   without it, or with it, is taken for no Debug browser at all;
 //   no_claim=none beyond protects
-test('the Debug browser is read back from a record without the Chrome app it was opened with', () => {
-  // Arrange
+test('the Debug browser is read back from its record, whatever else an earlier dw wrote into it', () => {
+  // Arrange: a record as dw writes it now, and one of an earlier dw
   const state = new DebugState(dir)
+  const profile =
+    '/caches/PhpStorm2026.3/JavaScriptDebugger/chrome-profiles/1/JavascriptDebugType_dw_debug__http___localhost_3457'
   fs.writeFileSync(
     path.join(dir, 'browser.json'),
-    '{"pid":4242,"port":9222,"profile":"/state/debug/chrome-profile","url":"http://localhost:3457/","owner":"dw"}',
+    JSON.stringify({ pid: 4242, port: 9222, profile, url: 'http://localhost:3457/' }),
   )
 
   // Act
   const browser = state.browser()
+  fs.writeFileSync(
+    path.join(dir, 'browser.json'),
+    JSON.stringify({
+      pid: 4242,
+      port: 9222,
+      profile,
+      url: 'http://localhost:3457/',
+      owner: 'ide',
+      app: '/Applications/Google Chrome.app',
+    }),
+  )
+  const ofEarlierDw = state.browser()
 
   // Assert
-  expect(browser).toEqual({
-    pid: 4242,
-    port: 9222,
-    profile: '/state/debug/chrome-profile',
-    url: 'http://localhost:3457/',
-    owner: 'dw',
-  })
+  expect(browser).toEqual({ pid: 4242, port: 9222, profile, url: 'http://localhost:3457/' })
+  expect(ofEarlierDw).toEqual({ pid: 4242, port: 9222, profile, url: 'http://localhost:3457/' })
 })
 
 // Value: protects=an attach that claimed its name and then failed leaves nothing behind: with its record dropped and no

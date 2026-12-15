@@ -55,7 +55,7 @@ Hover or pin up to 4 code panels beside the Explainer with linked-line markers, 
 
 ### Debugger Pauses
 
-`dw debug` pauses the IDE's own debugger (PhpStorm, or Cursor / VS Code through the Debug MCP Bridge) at breakpoints and shows each Pause three ways at once: the IDE at the paused line, the browser at that moment, and a Note with the line's real values. See [references/debug.md](references/debug.md).
+`dw debug` pauses PhpStorm's own debugger at breakpoints and shows each Pause three ways at once: the IDE at the paused line, the browser at that moment, and a Note with the line's real values. See [references/debug.md](references/debug.md).
 
 ---
 

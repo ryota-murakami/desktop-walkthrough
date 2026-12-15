@@ -1,22 +1,19 @@
 /**
- * Where an IDE's debugger API is and what an attach to the Debug browser looks like in each IDE:
- * the endpoint of the built-in MCP server (PhpStorm, WebStorm), its extra headers, the run
- * configuration dw writes for PhpStorm, and the launch configuration it posts to the bridge.
+ * Where an IDE's debugger API is and how it debugs a page: the endpoint of the built-in MCP server
+ * (PhpStorm, WebStorm), its extra headers, and the run configuration dw writes for it.
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import { DebugError } from './backend'
-import { BRIDGE_DEFAULT_PORT, JETBRAINS_DEFAULT_MCP_PORTS, STATE_FILE_MODE } from './constants'
+import { JETBRAINS_DEFAULT_MCP_PORTS, STATE_FILE_MODE } from './constants'
 import { escapeHtml } from './utils/escapeHtml'
 import { isRecord } from './utils/isRecord'
 
 export const IDE_BACKENDS = {
   phpstorm: 'jetbrains',
   webstorm: 'jetbrains',
-  cursor: 'vscode-bridge',
-  code: 'vscode-bridge',
 } as const
 export type IdeName = keyof typeof IDE_BACKENDS
 export type BackendName = (typeof IDE_BACKENDS)[IdeName]
@@ -32,7 +29,7 @@ type Environment = Record<string, string | undefined>
  *
  * @param name - The option's value.
  * @returns
- * - `true` for `phpstorm`, `webstorm`, `cursor` and `code`
+ * - `true` for `phpstorm` and `webstorm`
  * - `false` otherwise
  * @example
  * isIdeName('phpstorm') // => true
@@ -157,19 +154,6 @@ export function mcpHeaders(env: Environment): Record<string, string> {
 }
 
 /**
- * The Debug MCP Bridge's address in Cursor or VS Code.
- *
- * @param env - The environment (`VSCODE_DEBUG_PORT` is the bridge's own setting).
- * @returns `http://127.0.0.1:<VSCODE_DEBUG_PORT or 7779>`.
- * @example
- * bridgeEndpoint({}) // => 'http://127.0.0.1:7779'
- */
-export function bridgeEndpoint(env: Environment): string {
-  const port = env['VSCODE_DEBUG_PORT']
-  return `http://127.0.0.1:${port !== undefined && /^\d+$/.test(port) ? port : BRIDGE_DEFAULT_PORT}`
-}
-
-/**
  * The name of the run configuration PhpStorm debugs the pages of `origin` with. One name per origin:
  * the IDE keeps the profile of the Chrome it opens under that name, and with it the app's login.
  *
@@ -286,39 +270,4 @@ export function withPageAddress(xml: string, url: string): string {
  */
 export function ideBrowserProfileName(configName: string): `JavascriptDebugType_${string}` {
   return `JavascriptDebugType_${configName.replace(/[^A-Za-z0-9]/g, '_')}`
-}
-
-/**
- * The name of the launch configuration that attaches the bridge's editor to the Debug browser on `port`.
- *
- * @example
- * chromeConfigName(9222) // => 'dw debug: Chrome 9222'
- */
-export function chromeConfigName(port: number): `dw debug: Chrome ${number}` {
-  return `dw debug: Chrome ${port}`
-}
-
-/**
- * The launch configuration the bridge is sent to attach js-debug to the Debug browser.
- *
- * @param browser - The Debug browser's port and the address it was opened with.
- * @param project - The project folder, js-debug's `webRoot`.
- * @returns A `chrome` `attach` configuration limited to pages of the browser's origin.
- * @example
- * bridgeChromeAttachConfig({ port: 9222, url: 'http://localhost:3000/cart' }, '/abs/web')
- * // => { type: 'chrome', request: 'attach', name: 'dw debug: Chrome 9222', port: 9222,
- * //      webRoot: '/abs/web', urlFilter: 'http://localhost:3000/*' }
- */
-export function bridgeChromeAttachConfig(
-  browser: { port: number; url: string },
-  project: string,
-): Record<string, unknown> {
-  return {
-    type: 'chrome',
-    request: 'attach',
-    name: chromeConfigName(browser.port),
-    port: browser.port,
-    webRoot: project,
-    urlFilter: `${new URL(browser.url).origin}/*`,
-  }
 }

@@ -1,16 +1,13 @@
 /**
- * The Debug browser's debugging port: whether Chrome answers on it, which port is free for a new
- * one, setting a cookie through it (Chrome DevTools Protocol, `Storage.setCookies`) and taking it to
- * another page (`Page.navigate`).
+ * The Debug browser's debugging port: whether Chrome answers on it, setting a cookie through it
+ * (Chrome DevTools Protocol, `Storage.setCookies`) and asking a Chrome to close (`Browser.close`).
  *
- * `dw debug browser` and `dw debug cookie` call these; an IDE attaches to the same port by itself.
+ * `dw debug cookie` and the cleanup of a Chrome an IDE left open call these; the IDE attaches to the
+ * same port by itself.
  */
-import net from 'node:net'
-
 import { DebugError } from './backend'
-import { BROWSER_CLOSE_TIMEOUT_MS, BROWSER_POLL_INTERVAL_MS, IDE_CALL_TIMEOUT_MS } from './constants'
+import { BROWSER_CLOSE_TIMEOUT_MS, IDE_CALL_TIMEOUT_MS } from './constants'
 import { isRecord } from './utils/isRecord'
-import { isSameAddress } from './utils/isSameAddress'
 import { readNumber } from './utils/readNumber'
 import { readRecords } from './utils/readRecords'
 import { readString } from './utils/readString'
@@ -51,57 +48,6 @@ function isLocalSocketOn(address: string, port: number): boolean {
     (socket.hostname === '127.0.0.1' || socket.hostname === 'localhost') &&
     Number(socket.port) === port
   )
-}
-
-/**
- * Waits for a Chrome that was just launched to open its debugging port.
- *
- * @param port - The debugging port it was launched with.
- * @param waitMs - How long it gets.
- * @throws {@link DebugError} `DEBUG_BROWSER` when the port does not answer in time.
- * @example
- * await waitForBrowser(9222, 15_000)
- */
-export async function waitForBrowser(port: number, waitMs: number): Promise<void> {
-  const deadline = Date.now() + waitMs
-  for (;;) {
-    if ((await browserSocket(port)) !== null) return
-    if (Date.now() >= deadline) {
-      throw new DebugError(
-        'DEBUG_BROWSER',
-        `Chrome did not open its debugging port ${port} within ${Math.round(waitMs / 1000)} s`,
-      )
-    }
-    await new Promise((resolve) => setTimeout(resolve, BROWSER_POLL_INTERVAL_MS))
-  }
-}
-
-/**
- * Finds the first port of a range that nothing listens on; `dw debug browser` calls it when no
- * `--port` is given.
- *
- * @param firstPort - The first port to try.
- * @param lastPort - The last one.
- * @returns
- * - The first free port
- * - `null` when every port of the range is taken
- * @example
- * await firstFreePort(9222, 9229) // => 9222
- */
-export async function firstFreePort(firstPort: number, lastPort: number): Promise<number | null> {
-  for (let port = firstPort; port <= lastPort; port++) {
-    if (await isPortFree(port)) return port
-  }
-  return null
-}
-
-/** Whether a listener can be bound to the port on 127.0.0.1 right now. */
-export function isPortFree(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const probe = net.createServer()
-    probe.once('error', () => resolve(false))
-    probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(true)))
-  })
 }
 
 /**
@@ -166,69 +112,6 @@ function browserProcessId(answer: BrowserAnswer): number | null {
   return (browserProcess === undefined ? undefined : readNumber(browserProcess, 'id')) ?? null
 }
 
-/**
- * Takes the Debug browser to another page: its tab of the page's origin goes there, and a browser
- * with no tab of that origin opens one on it (a tab of another origin stays where it is). Going to a
- * page again would reload it, so nothing is sent when a tab is on the page already, or when dw sent
- * the browser there last and a tab of the origin is still open (the app took it on from there).
- * `dw debug browser` calls it when it is asked for a page of the origin its Debug browser is on.
- *
- * @param port - The Debug browser's debugging port.
- * @param url - The page to go to.
- * @param lastSentTo - The address dw sent this browser to last: with several tabs of the origin open,
- *   the tab on that address is the one dw opened, and it is the one that goes.
- * @throws {@link DebugError} `DEBUG_BROWSER` when the browser does not answer, refuses a step, or
- *   says that it could not load the page.
- * @example
- * await goToPage(9222, 'http://localhost:3457/cart', 'http://localhost:3457/')
- */
-export async function goToPage(port: number, url: string, lastSentTo?: string): Promise<void> {
-  // The origin alone in what is said: an address may carry a token in its query
-  const origin = new URL(url).origin
-  await withBrowserSocket(port, async (call) => {
-    const tabs = readRecords(
-      resultOf(await call('Target.getTargets'), 'list its tabs'),
-      'targetInfos',
-    ).filter((target) => readString(target, 'type') === 'page')
-    // Its tabs of the page's origin alone: a tab of another origin is the user's own, and goes nowhere
-    const tabsOfOrigin = tabs.filter((target) => originOf(readString(target, 'url')) === origin)
-    // A tab is on that page already: nothing is sent
-    if (tabsOfOrigin.some((target) => isSameAddress(readString(target, 'url'), url))) return
-    // dw sent the browser to that page last, and its tab of the origin is still open: the app took it
-    // on from there (a redirect to its login page, the user's own clicks), and it is not sent back
-    if (tabsOfOrigin.length > 0 && isSameAddress(lastSentTo, url)) return
-    // With several tabs of the origin, the one dw sent there last is the one that goes on
-    const tab =
-      tabsOfOrigin.find((target) => isSameAddress(readString(target, 'url'), lastSentTo)) ?? tabsOfOrigin[0]
-    // No tab of that origin (the app's tab was closed, or Chrome on macOS runs on without a window):
-    // a blank one is opened, and goes to the page like a tab that was there. Opened on the page
-    // itself, its answer would name the tab and say nothing of a page that did not load
-    const targetId =
-      tab === undefined
-        ? readString(
-            resultOf(await call('Target.createTarget', { url: 'about:blank' }), `open ${origin}`),
-            'targetId',
-          )
-        : readString(tab, 'targetId')
-    if (targetId === undefined) {
-      throw new DebugError('DEBUG_BROWSER', `the Debug browser named no tab to take to ${origin}`)
-    }
-    const attached = resultOf(
-      await call('Target.attachToTarget', { targetId, flatten: true }),
-      `go to ${origin}`,
-    )
-    const navigated = resultOf(
-      await call('Page.navigate', { url }, readString(attached, 'sessionId')),
-      `go to ${origin}`,
-    )
-    // A page Chrome could not load (the dev server is down) comes back as an answer that names the reason
-    const loadFailure = readString(navigated, 'errorText')
-    if (loadFailure !== undefined && loadFailure !== '') {
-      throw new DebugError('DEBUG_BROWSER', `the Debug browser could not load ${origin}: ${loadFailure}`)
-    }
-  })
-}
-
 /** The answer of a Chrome to one request: what it returned, or the reason it gave for refusing. */
 type BrowserAnswer = { result: Record<string, unknown> } | { refusal: string }
 
@@ -242,7 +125,7 @@ type BrowserCall = (
 /**
  * Opens the browser's own DevTools socket on `port`, runs `use` with it, and closes it again. Each
  * request waits for its own answer; the browser's events on the same socket are passed over.
- * {@link setCookie} and {@link goToPage} talk to the Debug browser through it.
+ * {@link setCookie} talks to the Debug browser through it.
  *
  * @param timeoutMs - How long the socket may take to open, and each request to be answered.
  * @throws {@link DebugError} `DEBUG_BROWSER` when nothing answers on the port, the socket does not
@@ -349,7 +232,7 @@ async function withBrowserSocket<T>(
 }
 
 /**
- * What a request returned, for the steps of {@link setCookie} and {@link goToPage}: a refusal ends the
+ * What a request returned, for the steps of {@link setCookie}: a refusal ends the
  * command with `DEBUG_BROWSER` and the browser's reason.
  *
  * @param what - The step, as the failure names it (`take the cookie`).
@@ -361,17 +244,6 @@ function resultOf(answer: BrowserAnswer, what: string): Record<string, unknown> 
     throw new DebugError('DEBUG_BROWSER', `the Debug browser refused to ${what}: ${answer.refusal}`)
   }
   return answer.result
-}
-
-/**
- * The origin of a tab's address, which {@link goToPage} picks the tab by.
- *
- * @example
- * originOf('http://localhost:3457/cart') // => 'http://localhost:3457'
- * originOf(undefined)                    // => null
- */
-function originOf(address: string | undefined): string | null {
-  return address !== undefined && URL.canParse(address) ? new URL(address).origin : null
 }
 
 /**

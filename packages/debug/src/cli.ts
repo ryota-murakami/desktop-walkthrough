@@ -24,10 +24,8 @@ import {
   type SessionStatus,
   type SourcePosition,
 } from './backend'
-import { BridgeBackend, refuseSecondBridgeSession } from './bridge'
-import { browserSocket, firstFreePort, goToPage, isPortFree, setCookie, waitForBrowser } from './cdp'
+import { setCookie } from './cdp'
 import {
-  bridgeEndpoint,
   ideBrowserProfileName,
   jetbrainsEndpoint,
   IDE_BACKENDS,
@@ -39,10 +37,6 @@ import {
   type IdeName,
 } from './configs'
 import {
-  BROWSER_FIRST_PORT,
-  BROWSER_LAST_PORT,
-  BROWSER_START_WAIT_MS,
-  DEFAULT_CHROME_APP,
   END_BUDGET_MS,
   FAILED_START_OUTPUT_LINES,
   IDE_BROWSER_OWN_CLOSE_WAIT_MS,
@@ -153,15 +147,12 @@ async function connectedBackend(
   target: Pick<SessionRecord, 'ide' | 'project' | 'endpoint'>,
   env: Context['env'],
 ): Promise<DebuggerBackend> {
-  const backend: DebuggerBackend =
-    IDE_BACKENDS[target.ide] === 'jetbrains'
-      ? new JetBrainsBackend({
-          ...target,
-          // The headers file is for the address this environment names: a session recorded on another
-          // address is reconnected without them
-          headers: target.endpoint === endpointOf(target.ide, env) ? mcpHeaders(env) : {},
-        })
-      : new BridgeBackend(target)
+  const backend: DebuggerBackend = new JetBrainsBackend({
+    ...target,
+    // The headers file is for the address this environment names: a session recorded on another
+    // address is reconnected without them
+    headers: target.endpoint === endpointOf(target.ide, env) ? mcpHeaders(env) : {},
+  })
   // Before connect: an IDE that fails the check after it opened the session is let go of too
   openedAtIde.push(backend)
   await backend.connect()
@@ -172,7 +163,7 @@ async function connectedBackend(
 const openedAtIde: { close(): Promise<void> }[] = []
 
 function endpointOf(ide: IdeName, env: Context['env']): string {
-  return ide === 'phpstorm' || ide === 'webstorm' ? jetbrainsEndpoint(ide, env) : bridgeEndpoint(env)
+  return jetbrainsEndpoint(ide, env)
 }
 
 /** A file as the commands print it: relative to the project where it lies inside it. */
@@ -200,131 +191,29 @@ function runningBrowser(context: Context): BrowserRecord | null {
   return browser !== null && isProcessAlive(browser.pid) ? browser : null
 }
 
-async function browserPlan(context: Context, args: string[]): Promise<number> {
-  const { values } = parsed('browser', args, {
-    url: { type: 'string' },
-    port: { type: 'string' },
-    chrome: { type: 'string' },
-  })
-  const url = requiredOption('browser', values, 'url')
-  if (!isWebAddress(url)) {
-    throw new UsageError(
-      `debug browser: ${url} is no http(s) address (write it whole: http://localhost:3000/)`,
-    )
-  }
-  const recorded = runningBrowser(context)
-  if (recorded !== null && recorded.owner === 'ide') {
-    // A second browser would take the record: show would picture it, the cookie would go into it,
-    // and the IDE would go on debugging the first
-    throw new DebugError(
-      'DEBUG_BROWSER',
-      `the Debug browser is the Chrome an IDE opened for a session (port ${recorded.port}): dw debug browser is for Cursor and VS Code`,
-    )
-  }
-  // A Debug browser dw opened that still answers is used again: nothing is started
-  if (recorded !== null && recorded.owner === 'dw' && (await browserSocket(recorded.port)) !== null) {
-    if (URL.canParse(recorded.url) && new URL(recorded.url).origin !== new URL(url).origin) {
-      // Named again as if it had opened the new address, it would leave the session on the old one
-      // The origins alone: an address may carry a token in its query
-      throw new DebugError(
-        'DEBUG_BROWSER',
-        `the Debug browser runs on ${new URL(recorded.url).origin} (port ${recorded.port}): dw debug end first, then open the page of ${new URL(url).origin}`,
-      )
-    }
-    context.print(JSON.stringify({ reuse: true, ...recorded }))
-    return EXIT_DONE
-  }
-  const askedPort = textOption(values, 'port')
-  let port: number | null
-  if (askedPort === undefined) {
-    port = await firstFreePort(BROWSER_FIRST_PORT, BROWSER_LAST_PORT)
-    if (port === null) {
-      throw new DebugError(
-        'DEBUG_BROWSER',
-        `every port from ${BROWSER_FIRST_PORT} to ${BROWSER_LAST_PORT} is in use: name a free one with --port`,
-      )
-    }
-  } else {
-    port = numberOption('browser', values, 'port', { least: 1024, most: 65535 })
-    if (!(await isPortFree(port))) {
-      throw new DebugError(
-        'DEBUG_BROWSER',
-        `port ${port} is in use: name another with --port, or leave --port out`,
-      )
-    }
-  }
-  const app = textOption(values, 'chrome') ?? DEFAULT_CHROME_APP
-  if (!fs.existsSync(app))
-    throw new DebugError('DEBUG_BROWSER', `no Chrome at ${app}: name one with --chrome <path to .app>`)
-  context.print(JSON.stringify({ reuse: false, port, profile: context.state.profileDir, url, app }))
-  return EXIT_DONE
-}
-
 async function browserRecord(context: Context, args: string[]): Promise<number> {
   const { values } = parsed('browser', args, {
     pid: { type: 'string' },
     port: { type: 'string' },
     url: { type: 'string' },
-    owner: { type: 'string' },
     profile: { type: 'string' },
     session: { type: 'string' },
   })
   const browser: BrowserRecord = {
     pid: numberOption('browser', values, 'pid', { least: 1, most: Number.MAX_SAFE_INTEGER }),
     port: numberOption('browser', values, 'port', { least: 1, most: 65535 }),
-    // A Chrome an IDE opened has a profile of the IDE's; the one dw opens has dw's
-    profile: textOption(values, 'profile') ?? context.state.profileDir,
+    profile: requiredOption('browser', values, 'profile'),
     url: requiredOption('browser', values, 'url'),
-    owner: textOption(values, 'owner') === 'ide' ? 'ide' : 'dw',
   }
-  const session = textOption(values, 'session')
-  if (browser.owner === 'ide' && session === undefined)
-    throw new UsageError('debug browser-record: --owner ide needs --session <name>')
+  const session = requiredOption('browser', values, 'session')
   context.state.locked(() => {
-    if (session !== undefined) {
-      // The Chrome an IDE opened belongs to its session: a cookie for that session's page goes there
-      const stored = context.state.storedSession(session)
-      const { pid, port, profile } = browser
-      context.state.updateSession(session, () => ({ ...stored, ideBrowser: { pid, port, profile } }))
-    }
+    // The Chrome an IDE opened belongs to its session: a cookie for that session's page goes there
+    const stored = context.state.storedSession(session)
+    const { pid, port, profile } = browser
+    context.state.updateSession(session, () => ({ ...stored, ideBrowser: { pid, port, profile } }))
     // browser.json stays the Debug browser: the one recorded last
     context.state.saveBrowser(browser)
   })
-  return EXIT_DONE
-}
-
-/**
- * `browser-go --port <port> --url <url>`: takes the Debug browser dw opened, which `dw debug browser`
- * uses again for another page of its origin, to that page, and records the page's address. `scripts/dw`
- * (`debug_browser`) runs it after it checked that the recorded process still owns that port. The
- * browser's own tabs say where it is: a tab already on that page is left as it is (going there again
- * would reload it), and the recorded address only picks the tab dw opened among several of the origin.
- *
- * @example
- * ```sh
- * node debug.mjs browser-go --port 9222 --url http://localhost:3457/cart
- * ```
- */
-async function browserGo(context: Context, args: string[]): Promise<number> {
-  const { values } = parsed('browser', args, { port: { type: 'string' }, url: { type: 'string' } })
-  const port = numberOption('browser', values, 'port', { least: 1, most: 65535 })
-  const url = requiredOption('browser', values, 'url')
-  const recorded = context.state.browser()
-  await goToPage(port, url, recorded?.port === port ? recorded.url : undefined)
-  context.state.locked(() => {
-    const current = context.state.browser()
-    // Recorded with its new address while the record still names this browser
-    if (current?.port === port) context.state.saveBrowser({ ...current, url })
-  })
-  return EXIT_DONE
-}
-
-async function browserWait(_context: Context, args: string[]): Promise<number> {
-  const { values } = parsed('browser', args, { port: { type: 'string' } })
-  await waitForBrowser(
-    numberOption('browser', values, 'port', { least: 1, most: 65535 }),
-    BROWSER_START_WAIT_MS,
-  )
   return EXIT_DONE
 }
 
@@ -350,11 +239,11 @@ async function cookieTarget(context: Context, args: string[]): Promise<number> {
 }
 
 /**
- * A browser a cookie can go to: the Chrome a session's IDE opened, or the Debug browser dw opened
- * (`name: null`). `browser: null`: the session's IDE opened a Chrome and `dw debug attach` did not find it.
+ * A browser a cookie can go to: the Chrome a session's IDE opened. `browser: null`: `dw debug attach`
+ * did not find it.
  */
 type CookieCandidate = {
-  name: string | null
+  name: string
   origin: string | null
   browser: Pick<BrowserRecord, 'pid' | 'port' | 'profile'> | null
 }
@@ -385,52 +274,42 @@ function cookieBrowser(
   sessionName: string | undefined,
 ): Pick<BrowserRecord, 'pid' | 'port' | 'profile'> {
   const recorded = context.state.browser()
-  const dwBrowser = recorded?.owner === 'dw' ? recorded : null
   if (sessionName !== undefined) {
     const session = context.state.attachedSession(sessionName)
     const ideBrowser = ideBrowserOf(session, recorded)
     if (ideBrowser !== null) return ideBrowser
     if (session.ideBrowserProfile !== null) throw chromeNotFound(sessionName)
-    // Cursor and VS Code debug their page in the Debug browser dw opened
-    if (session.backend === 'vscode-bridge' && session.pageUrl !== null && dwBrowser !== null)
-      return dwBrowser
     throw new DebugError(
       'DEBUG_BROWSER',
       `session "${sessionName}" has no browser dw knows of: name the session of the page the cookie is for`,
     )
   }
-  const candidates: CookieCandidate[] = [
-    // Every record of a session whose IDE opens a Chrome of its own, also one whose Chrome dw debug
-    // attach did not find and one whose attach did not finish (no debugger session): left out, the
-    // cookie for its page would go to the only other browser
-    ...Object.entries(context.state.records()).flatMap(([name, session]) =>
-      session.ideBrowser === null && session.ideBrowserProfile === null
-        ? []
-        : [{ name, origin: webOrigin(session.pageUrl), browser: ideBrowserOf(session, recorded) }],
-    ),
-    ...(dwBrowser === null ? [] : [{ name: null, origin: webOrigin(dwBrowser.url), browser: dwBrowser }]),
-  ]
+  // Every record of a session whose IDE opens a Chrome of its own, also one whose Chrome dw debug
+  // attach did not find and one whose attach did not finish (no debugger session): left out, the
+  // cookie for its page would go to the only other browser
+  const candidates: CookieCandidate[] = Object.entries(context.state.records()).flatMap(([name, session]) =>
+    session.ideBrowser === null && session.ideBrowserProfile === null
+      ? []
+      : [{ name, origin: webOrigin(session.pageUrl), browser: ideBrowserOf(session, recorded) }],
+  )
   const asked = webOrigin(url)
   const matching = candidates.filter((candidate) => candidate.origin !== null && candidate.origin === asked)
   // The browser of the app the address belongs to; else the one browser there is
   const chosen = matching.length === 1 ? matching[0] : candidates.length === 1 ? candidates[0] : undefined
   if (chosen !== undefined) {
     // Its session's Chrome was not found: the cookie waits for it, and goes to no other browser
-    if (chosen.browser === null) throw chromeNotFound(chosen.name ?? '')
+    if (chosen.browser === null) throw chromeNotFound(chosen.name)
     return chosen.browser
   }
   if (candidates.length === 0) {
     throw new DebugError(
       'DEBUG_BROWSER',
-      'no Debug browser runs: dw debug browser <url> first (for PhpStorm, dw debug attach a page session: the Chrome it opens is one)',
+      'no Debug browser runs: dw debug attach a page session first (the Chrome the IDE opens for it is the Debug browser)',
     )
   }
   // The origins alone: an address may carry a token in its query
   const listed = candidates
-    .map(
-      (candidate) =>
-        `${candidate.name ?? 'the Debug browser dw opened'} (${candidate.origin ?? 'no web address'})`,
-    )
+    .map((candidate) => `${candidate.name} (${candidate.origin ?? 'no web address'})`)
     .join(', ')
   throw new DebugError(
     'DEBUG_BROWSER',
@@ -457,7 +336,7 @@ function ideBrowserOf(
   recorded: BrowserRecord | null,
 ): Pick<BrowserRecord, 'pid' | 'port' | 'profile'> | null {
   if (session.ideBrowser !== null) return session.ideBrowser
-  return recorded?.owner === 'ide' && isIdeBrowserOf(session, recorded) ? recorded : null
+  return recorded !== null && isIdeBrowserOf(session, recorded) ? recorded : null
 }
 
 /**
@@ -584,7 +463,7 @@ async function layout(context: Context, args: string[]): Promise<number> {
 
 async function attach(context: Context, args: string[]): Promise<number> {
   const usage =
-    'usage: dw debug attach <name> --ide phpstorm|webstorm|cursor|code --project <dir> --config <name>|@chrome [--url <url>] [--break <file>:<line>]... [--hold-limit SECONDS]'
+    'usage: dw debug attach <name> --ide phpstorm|webstorm --project <dir> --config <name>|@chrome [--url <url>] [--break <file>:<line>]... [--hold-limit SECONDS]'
   const { values, positionals } = parsed('attach', args, {
     ide: { type: 'string' },
     project: { type: 'string' },
@@ -606,15 +485,14 @@ async function attach(context: Context, args: string[]): Promise<number> {
     textOption(values, 'hold-limit') === undefined
       ? null
       : numberOption('attach', values, 'hold-limit', { least: 1, most: 86_400 })
-  const isJetBrains = IDE_BACKENDS[ide] === 'jetbrains'
-  const page = config === '@chrome' ? pageOf(context, textOption(values, 'url'), isJetBrains) : null
+  const page = config === '@chrome' ? pageOf(context, textOption(values, 'url')) : null
   // Checked before the IDE hears of anything: one bad point starts no session
   const asked = values['break']
   const points = (Array.isArray(asked) ? asked : []).map((typed) => pointOf(project, String(typed)))
   const target = { ide, project, endpoint: endpointOf(ide, context.env) }
   // PhpStorm runs a page in dw's run configuration of the page's origin, written to one file per project,
   // in a Chrome on that configuration's profile: named in the record at once, so cleanup finds them
-  const pageRuns = isJetBrains && page !== null ? pageConfigName(new URL(page.url).origin) : null
+  const pageRuns = page !== null ? pageConfigName(new URL(page.url).origin) : null
   const claimed: StoredSession = {
     ...target,
     backend: IDE_BACKENDS[ide],
@@ -662,12 +540,10 @@ async function attach(context: Context, args: string[]): Promise<number> {
       ...(stored ?? claimed),
       breakpoints: placed.set.map(asOwnBreakpoint),
     }))
-    if (isJetBrains) {
-      // The tool call waits for a person when the IDE asks: said before the wait, so the agent can say it on
-      context.warn(
-        'debug attach: the IDE may ask in a dialog ("Confirm Command Execution") to allow this run configuration: press Allow there (brave mode in Settings | Tools | MCP Server stops the question)',
-      )
-    }
+    // The tool call waits for a person when the IDE asks: said before the wait, so the agent can say it on
+    context.warn(
+      'debug attach: the IDE may ask in a dialog ("Confirm Command Execution") to allow this run configuration: press Allow there (brave mode in Settings | Tools | MCP Server stops the question)',
+    )
     const started = await (
       page === null
         ? backend
@@ -743,38 +619,32 @@ function claimSession(context: Context, name: string, claimed: StoredSession): v
     if (sessions[name] !== undefined) {
       throw new DebugError('DEBUG_STATE', `a session named "${name}" exists: dw debug end ${name} first`)
     }
-    if (claimed.backend !== 'jetbrains') refuseSecondBridgeSession(sessions)
-    else {
-      // The IDE has one session per run configuration, and one Chrome per page origin: a second
-      // session of dw's on either would be handed the first one's, and would end it
-      const runs = claimed.config
-      const sharing = Object.entries(sessions).find(
-        ([, other]) =>
-          other.backend === 'jetbrains' &&
-          (isPage
-            ? other.ideBrowserProfile === claimed.ideBrowserProfile
-            : other.ide === ide && other.project === project && other.config === runs),
+    // The IDE has one session per run configuration, and one Chrome per page origin: a second
+    // session of dw's on either would be handed the first one's, and would end it
+    const runs = claimed.config
+    const sharing = Object.entries(sessions).find(([, other]) =>
+      isPage
+        ? other.ideBrowserProfile === claimed.ideBrowserProfile
+        : other.ide === ide && other.project === project && other.config === runs,
+    )
+    if (sharing !== undefined) {
+      throw new DebugError(
+        'DEBUG_STATE',
+        `session "${sharing[0]}" already runs "${runs}": use it, or dw debug end ${sharing[0]} first`,
       )
-      if (sharing !== undefined) {
-        throw new DebugError(
-          'DEBUG_STATE',
-          `session "${sharing[0]}" already runs "${runs}": use it, or dw debug end ${sharing[0]} first`,
+    }
+    // dw keeps one page run configuration file per project: a second page session there would write
+    // over the first one's, whatever IDE has the project open and whatever link names its folder
+    const onProjectPage = isPage
+      ? Object.entries(sessions).find(
+          ([, other]) => other.pageUrl !== null && isSameFile(other.project, project),
         )
-      }
-      // dw keeps one page run configuration file per project: a second page session there would write
-      // over the first one's, whatever IDE has the project open and whatever link names its folder
-      const onProjectPage = isPage
-        ? Object.entries(sessions).find(
-            ([, other]) =>
-              other.backend === 'jetbrains' && other.pageUrl !== null && isSameFile(other.project, project),
-          )
-        : undefined
-      if (onProjectPage !== undefined) {
-        throw new DebugError(
-          'DEBUG_STATE',
-          `session "${onProjectPage[0]}" already debugs a page of this project, and dw keeps one page run configuration per project: dw debug end ${onProjectPage[0]} first`,
-        )
-      }
+      : undefined
+    if (onProjectPage !== undefined) {
+      throw new DebugError(
+        'DEBUG_STATE',
+        `session "${onProjectPage[0]}" already debugs a page of this project, and dw keeps one page run configuration per project: dw debug end ${onProjectPage[0]} first`,
+      )
     }
     context.state.updateSession(name, () => claimed)
   })
@@ -814,41 +684,18 @@ function ideBrowserHost(env: Context['env']): IdeBrowserHost {
 }
 
 /**
- * The page a `--config @chrome` session debugs. PhpStorm opens a Chrome of its own on the address, so
- * it needs the address alone; the bridge's editor attaches to the Debug browser dw opened, by its port.
+ * The page a `--config @chrome` session debugs. The IDE opens a Chrome of its own on the address, so
+ * it needs the address alone.
  */
-function pageOf(context: Context, url: string | undefined, opensOwnBrowser: boolean): BrowserTarget {
+function pageOf(context: Context, url: string | undefined): BrowserTarget {
   const browser = runningBrowser(context)
   const address = url ?? browser?.url
   if (address === undefined) {
-    throw new DebugError(
-      'DEBUG_BROWSER',
-      opensOwnBrowser
-        ? "no address to debug: give --url <the page's address>"
-        : 'no Debug browser runs: dw debug browser <url> first',
-    )
+    throw new DebugError('DEBUG_BROWSER', "no address to debug: give --url <the page's address>")
   }
   if (!isWebAddress(address)) {
     throw new UsageError(
       `debug attach: ${address} is no http(s) address (write it whole: http://localhost:3000/)`,
-    )
-  }
-  if (!opensOwnBrowser) {
-    if (browser !== null && browser.owner !== 'dw') {
-      // A second debugger on the page an IDE already debugs in its own Chrome
-      throw new DebugError(
-        'DEBUG_BROWSER',
-        `the Debug browser is the Chrome an IDE opened for a session (port ${browser.port}): dw debug end first, then dw debug browser <url>`,
-      )
-    }
-    return { url: address, ...(browser === null ? {} : { port: browser.port }) }
-  }
-  if (browser?.owner === 'dw') {
-    // The IDE's Chrome becomes the Debug browser, and dw's record of the one it opened would go with
-    // that: it would run on, its debugging port open, with nothing left that quits it
-    throw new DebugError(
-      'DEBUG_BROWSER',
-      `the Debug browser dw opened runs on port ${browser.port}, and this IDE debugs a page in a Chrome it opens itself: dw debug end first (dw debug browser is for Cursor and VS Code)`,
     )
   }
   return { url: address }
@@ -933,7 +780,7 @@ async function breakpoints(context: Context, args: string[]): Promise<number> {
         },
   )
   printPlaced(context, points, placed.users)
-  if (session.backend === 'jetbrains' && session.pageUrl !== null && placed.set.length > 0) {
+  if (session.pageUrl !== null && placed.set.length > 0) {
     // Seen on PhpStorm 2026.3.1 (issue 52): a breakpoint added to a page session that runs did not always
     // pause in code the page had loaded already, while one named at attach always did
     context.warn(
@@ -1755,10 +1602,10 @@ async function endSession(
     // The Chrome an IDE opened for this session closes with it: it is no longer the Debug browser, and
     // another session's Chrome that still runs is
     const browser = context.state.browser()
-    if (browser?.owner === 'ide' && isIdeBrowserOf(session, browser)) {
+    if (browser !== null && isIdeBrowserOf(session, browser)) {
       const next = Object.entries(context.state.sessions()).flatMap(([other, record]) =>
         other !== name && record.ideBrowser !== null && isProcessAlive(record.ideBrowser.pid)
-          ? [{ ...record.ideBrowser, url: record.pageUrl ?? 'about:blank', owner: 'ide' as const }]
+          ? [{ ...record.ideBrowser, url: record.pageUrl ?? 'about:blank' }]
           : [],
       )[0]
       if (next === undefined) context.state.forgetBrowser()
@@ -1835,18 +1682,6 @@ async function doctor(context: Context, args: string[]): Promise<number> {
         : '• PhpStorm debugger: not reachable (start PhpStorm; Settings | Tools | MCP Server)',
     )
   }
-  const bridge = bridgeEndpoint(context.env)
-  try {
-    const response = await fetch(`${bridge}/health`, { signal: AbortSignal.timeout(DOCTOR_TIMEOUT_MS) })
-    const health: unknown = await response.json()
-    if (!response.ok || !isRecord(health) || readString(health, 'status') !== 'ok')
-      throw new Error('not the bridge')
-    context.print(
-      `• Debug MCP Bridge (Cursor, VS Code): ok ${(isRecord(health) && readString(health, 'version')) || ''}`.trimEnd(),
-    )
-  } catch {
-    context.print(`• Debug MCP Bridge (Cursor, VS Code): no answer on ${bridge.replace('http://', '')}`)
-  }
   return EXIT_DONE
 }
 
@@ -1906,9 +1741,6 @@ async function ideAction(context: Context, args: string[]): Promise<number> {
 // ---- entry -----------------------------------------------------------------------------------
 
 const COMMANDS: Record<string, (context: Context, args: string[]) => Promise<number>> = {
-  'browser-plan': browserPlan,
-  'browser-go': browserGo,
-  'browser-wait': browserWait,
   'browser-record': browserRecord,
   'cookie-target': cookieTarget,
   cookie,

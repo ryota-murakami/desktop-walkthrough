@@ -1,6 +1,6 @@
 /**
  * A scratch folder for one test of a backend: the scene file a stand-in server is driven by and the
- * file it logs its requests to. Used by the specs of `mcp.ts`, `jetbrains.ts` and `bridge.ts`.
+ * file it logs its requests to. Used by the specs of `mcp.ts` and `jetbrains.ts`.
  */
 import fs from 'node:fs'
 import os from 'node:os'

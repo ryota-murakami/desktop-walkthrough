@@ -91,7 +91,7 @@ One halt of a Debug session at a breakpoint, shown at once on three surfaces: th
 _Avoid_: stop (that is the stop button), scene, tour stop
 
 **Debug browser**:
-The Chrome window the debugged page is in: the one `dw debug browser` opens with a profile of its own and a debugging port, for Cursor or VS Code to attach to, or the one PhpStorm opens itself for its session.
+The Chrome window the debugged page is in: the one PhpStorm opens itself for its page session, on a profile of the IDE's and with a debugging port.
 _Avoid_: the user's browser (it is never theirs)
 
 **Hold limit**:
