@@ -11,7 +11,7 @@
 # them.
 # It builds for about 25 s (measured in the macOS VM), then shows a second status bar for about 105 s
 # (measured there on 2026-12-14, with 88 cases) and the screen border for part of that time; towards the end come
-# twenty-four short launches of a HUD of its own (the first-launch cases), a bar for about a second each. It never touches the HUD the
+# twenty-five short launches of a HUD of its own (the first-launch cases), a bar for about a second each. It never touches the HUD the
 # user is watching: its state folder is a scratch one, it registers no system-wide shortcut and it
 # says nothing to VoiceOver. references/developing.md, "Checks for the acting UI" and "Checks for the layouts", says what each
 # id covers and what each S and N asks of whoever reads it.
@@ -101,7 +101,7 @@ cat > "$scratch/settings.json" <<'JSON'
 }
 JSON
 
-echo "hud-acting-check: shows a second status bar for about 105 s, the screen border for part of that time, and towards the end twenty-four short launches of a HUD of its own; the Mac stays usable"
+echo "hud-acting-check: shows a second status bar for about 105 s, the screen border for part of that time, and towards the end twenty-five short launches of a HUD of its own; the Mac stays usable"
 # This script becomes the program (exec): ending this process ends the HUD under test, and nothing
 # is left on screen. The state folder is always the first argument: without one the HUD would fall
 # back to the real state folder. The owner and chat window of a live walkthrough are not handed on

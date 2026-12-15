@@ -11,7 +11,7 @@
 # HUD with code previews for about a minute; it is not run by scripts/check --screen. Run it only
 # while hands are off the Mac, or inside a macOS VM. The user's clipboard items and pointer position
 # are saved before the run and restored afterwards.
-# references/developing.md, "Checks for the code preview", says what P1 to P4 and S0 to S5 / N0 to N4 cover.
+# references/developing.md, "Checks for the code preview", says what P1 to P4, P15 and S0 to S5 / N0 to N4 cover.
 #
 # Usage: scripts/hud-preview-pointer-check [--captures] [--keep]
 #          --captures    also save pictures of the preview's own window (screencapture -l <id>, only

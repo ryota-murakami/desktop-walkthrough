@@ -1,4 +1,5 @@
-// Real-pointer assertions (P1 to P4) for the Code preview (issue #17).
+// Real-pointer assertions (P1 to P4) for the Code preview (issue #17), and P15 for the cursor of the HUD's edges
+// while another app is active (issue 84).
 //
 // Unlike hud-tests/preview/, none of the HUD's seams are replaced: CodePreviews reads the real
 // pointer (NSEvent.mouseLocation), real system clock and real mouse buttons, copyHotKey is the real
@@ -40,7 +41,7 @@ private enum PointerFixture {
     static let row296 = "export const row296 = (card: Card): string => card.title.slice(0, 296)"
 }
 
-/// Runs the real-pointer scenarios P1 to P4 against the live scratch HUD over the inert backdrop.
+/// Runs the real-pointer scenarios P1 to P4 and P15 against the live scratch HUD over the inert backdrop.
 ///
 /// Why it exists: verifies window-server event delivery, move-then-release pinning (issue #12),
 /// left-edge drag autoscroll, Command-C hot key handling and real copy-button clicks (issue #13).
@@ -66,18 +67,21 @@ final class PointerPreviewCheck {
         self.wantsCaptures = wantsCaptures
     }
 
-    /// Run P1 through P4 in order.
+    /// Run P1 through P4 in order, then P15.
     func run() {
         guard let opened = opensPreviewWithRealPointer() else {
             // Without an open preview on screen, P2 to P4 cannot run meaningful drags or clicks
             report.notChecked("P2", "a selection dragged out of the preview and let go while moving pins it and Command-C copies the selection")
             report.notChecked("P3", "a selection dragged right then back onto the row numbers scrolls to the left edge and Command-C starts at the row's first character")
             report.notChecked("P4", "a real click on the copy button puts the linked rows on the clipboard")
+            // P15 needs no preview: the Explainer's edge is enough
+            showsTheResizeCursorInTheBackground()
             return
         }
         dragsOutWhileMovingAndCopies(initialPanel: opened)
         dragsRightThenToRowNumbersAndCopies()
         clicksCopyButtonWithRealPointer()
+        showsTheResizeCursorInTheBackground()
         resetState()
     }
 
@@ -411,6 +415,68 @@ final class PointerPreviewCheck {
             expect.isTrue(changed, found: "clipboard stayed on sentinel after clicking copy button at \(buttonCenter)", expected: "linked rows written to clipboard")
             expect.equal(copied, PointerFixture.boardRows289To307, "clipboard text after clicking the copy button")
             expect.equal(feedbackSymbol, "checkmark", "copy button symbol right after a real click")
+        }
+    }
+
+    /// What tells one cursor shape from another whatever its scale: where its hot spot lies in its image, and the
+    /// image's proportions.
+    ///
+    /// @param cursor - The cursor.
+    /// @returns The hot spot's x and y as parts of the image's width and height, and the width over the height.
+    private func shapeKey(_ cursor: NSCursor) -> [Double] {
+        let size = cursor.image.size
+        guard size.width > 0, size.height > 0 else { return [] }
+        return [Double(cursor.hotSpot.x / size.width), Double(cursor.hotSpot.y / size.height), Double(size.width / size.height)]
+    }
+
+    /// True when two shape keys ({@link shapeKey}) agree within 0.08 in each part.
+    private func sameShape(_ one: [Double], _ other: [Double]) -> Bool {
+        one.count == 3 && other.count == 3 && zip(one, other).allSatisfy { abs($0 - $1) <= 0.08 }
+    }
+
+    /// P15 (issue 84): the real pointer resting on the Explainer's left edge shows the resize cursor while another app is active.
+    private func showsTheResizeCursorInTheBackground() {
+        // Value: protects=issue 84, the pointer stayed an arrow over the edges and grips of the HUD's panels: the window
+        //   server takes a cursor change only from the active app, and the HUD stays in the background. With another app
+        //   active, the real pointer resting on the Explainer's left edge makes the system show the edge's resize cursor;
+        //   fails_when=the HUD no longer allows itself to set the cursor in the background at launch
+        //   (allowCursorInBackground), or the edge's tracking area stops setting it;
+        //   why_new=W55 of the acting check reads the HUD's own NSCursor.current, which changes even when the screen keeps
+        //   the arrow (its no_claim);
+        //   seam=the real pointer moved with posted mouse-moved events (CGEvent at the HID event tap) over the inert
+        //   backdrop; NSCursor.currentSystem, the shape the window server shows, compared by its hot spot and proportions
+        //   (the system's cursor image comes at the display's scale);
+        //   no_claim=the other edges and grips (W50 of the preview check holds their tracking areas), and a capture of
+        //   the cursor on screen
+        report.test("P15", "the real pointer resting on the Explainer's left edge shows the resize cursor while another app is active") { expect in
+            // Arrange: no preview, the pointer on the inert backdrop, the Explainer in front at its level
+            resetState()
+            explainer.bringToFront()
+            guard let root = explainer.panel.contentView,
+                  let edge = views(EdgeResizeHandle.self, in: root).first(where: { $0.edges == [.left] }) else {
+                expect.isTrue(false, found: "no left edge handle in the Explainer", expected: "the Explainer's left edge handle")
+                return
+            }
+            root.layoutSubtreeIfNeeded()
+            let box = explainer.panel.convertToScreen(edge.convert(edge.bounds, to: nil))
+            let onEdge = NSPoint(x: box.midX, y: box.midY)
+            let wanted = shapeKey(edge.hoverCursor), arrow = shapeKey(NSCursor.arrow)
+            // Act: the real pointer comes to rest on the edge
+            pointer.move(to: onEdge, steps: 8, stepDelay: 0.015)
+            spin(0.4)
+            let hudActive = NSApp.isActive
+            let system = NSCursor.currentSystem
+            let shown = system.map { shapeKey($0) } ?? []
+            log("P15: edge=\(box) point=\(onEdge) active=\(hudActive) shown=\(shown) wanted=\(wanted) arrow=\(arrow)")
+            // The pointer back on the backdrop, where the arrow is
+            pointer.move(to: neutralBackdropPoint(), steps: 4, stepDelay: 0.01)
+            spin(0.2)
+            // Assert
+            expect.equal(hudActive, false, "the HUD the active app while the pointer rests on the edge (the case needs another app in front)")
+            expect.isTrue(!sameShape(wanted, arrow), found: "the edge's resize cursor \(wanted) and the arrow \(arrow) alike",
+                          expected: "two shapes the case can tell apart")
+            expect.isTrue(sameShape(shown, wanted), found: "the system's cursor \(shown) on the Explainer's left edge",
+                          expected: "the edge's resize cursor \(wanted), not the arrow \(arrow)")
         }
     }
 }

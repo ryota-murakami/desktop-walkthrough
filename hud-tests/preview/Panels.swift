@@ -1,0 +1,406 @@
+// The preview check's cases of the reading panels around the code previews (issue 84): every edge and grip
+// sets its cursor from an always-active tracking area (W50), one outline width for every surface (W51), a click
+// in the Explainer sends a Prompt card behind it (W52), Command-C in an Explainer page and in a Note (W53), the
+// book button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
+// and a number in a table cell kept on one line (W55). Read from the HUD's own objects and pages.
+import AppKit
+import WebKit
+
+/// Run as the third form of the program: one plain window of another process over a frame, so that the
+/// Explainer counts as covered by an app's window (W54); then the process waits until it is ended.
+///
+/// Why it exists: `Explainer.isCovered` counts only windows of other processes, and no app of the user's may be
+/// used for it. The window takes no click and no keyboard, never activates its process, and ends by itself
+/// after 30 s or when the check's process is gone. It touches no state folder. Called by main.swift when the
+/// check starts this program with `--cover <x> <y> <width> <height> <parent pid>`.
+///
+/// @param numbers - The frame on screen (bottom-left origin) and the pid of the check's process, as text.
+func runCoverMode(_ numbers: [String]) -> Never {
+    let values = numbers.compactMap { Double($0) }
+    guard values.count == 5 else { exit(2) }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    // Ends at once when it is asked to, and by itself after 30 s whatever happens
+    signal(SIGTERM) { _ in _exit(0) }
+    signal(SIGALRM) { _ in _exit(0) }
+    alarm(30)
+    let window = NSWindow(contentRect: NSRect(x: values[0], y: values[1], width: values[2], height: values[3]),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.level = .normal
+    window.backgroundColor = NSColor(srgbRed: 0.35, green: 0.35, blue: 0.38, alpha: 1)
+    window.isOpaque = true
+    window.hasShadow = false
+    window.ignoresMouseEvents = true
+    window.orderFrontRegardless()
+    print("cover-ready \(window.windowNumber)")
+    fflush(stdout)
+    // Gone with the check's process
+    let parent = pid_t(values[4])
+    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+        if parent > 1, kill(parent, 0) != 0 { exit(0) }
+    }
+    app.run()
+    exit(0)
+}
+
+extension PreviewCheck {
+    // MARK: the reading panels
+
+    /// W50 to W55, in order.
+    func readingPanels() {
+        showsCursorsFromAlwaysActiveAreas()
+        drawsOneOutlineWidth()
+        sendsTheCardBehindAtAClick()
+        copiesFromAPageAndANote()
+        litsTheBookButtonOnlyInSight()
+        keepsANumberInATableOnOneLine()
+    }
+
+    /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
+    private func pageAnswer(_ script: String) -> String {
+        guard let web = views(WKWebView.self, in: explainer.panel.contentView).first else { return "" }
+        var value: Any?
+        var answered = false
+        web.evaluateJavaScript(script) { result, _ in
+            value = result
+            answered = true
+        }
+        reach { answered }
+        if let number = value as? NSNumber { return number.stringValue }
+        return value as? String ?? ""
+    }
+
+    /// What a script gives in the open Note's page, as text ("" when it gave nothing within 3 s).
+    private func noteAnswer(_ script: String) -> String {
+        var value: Any?
+        var answered = false
+        hud.notePopup.evaluate(script) { result in
+            value = result
+            answered = true
+        }
+        reach { answered }
+        if let number = value as? NSNumber { return number.stringValue }
+        return value as? String ?? ""
+    }
+
+    /// Show a Note as `dw note` does: its page from `explainer/note.html` with the Markdown in its data, then its file.
+    ///
+    /// @param id - The Note's id.
+    /// @param markdown - Its text.
+    /// @returns Whether the Note panel showed that Note within 10 s.
+    @discardableResult
+    private func showNote(_ id: String, markdown: String) -> Bool {
+        let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let template = (try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)) ?? ""
+        try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
+            .write(toFile: notePagePath, atomically: true, encoding: .utf8)
+        try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
+            .write(toFile: notePath, atomically: true, encoding: .utf8)
+        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+    }
+
+    /// Take the Note away, as `dw note --clear` removes its file.
+    private func clearNote() {
+        try? FileManager.default.removeItem(atPath: notePath)
+        reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+    }
+
+    /// The window numbers the window server lists in front of a window.
+    private func numbersAbove(_ window: NSWindow) -> [Int] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(window.windowNumber)) as? [[String: Any]] else { return [] }
+        return list.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
+    }
+
+    private func showsCursorsFromAlwaysActiveAreas() {
+        // Value: protects=issue 84, an edge of a panel could be dragged but the pointer never showed it: cursor rects work
+        //   only in the key window of the active app, which a HUD panel never is. Every resize handle and grip of the bar,
+        //   the Explainer, the Mirror and a code preview sets its cursor from a tracking area that is always active and
+        //   hears the pointer's moves;
+        //   fails_when=HoverCursorView's tracking area loses .activeAlways (active in the key window only), a handle sets
+        //   its cursor from cursor rects again, or a surface has no handles;
+        //   why_new=W55 of the acting check hands the bar's handle its events, which an area of any kind would take;
+        //   seam=the views' own trackingAreas, each view asked to set them up as AppKit asks it (a hidden Mirror is never
+        //   asked otherwise);
+        //   no_claim=the cursor the window server shows while another app is active (P15)
+        report.test("W50", "every edge and grip of the bar, the Explainer, the Mirror and a code preview shows its cursor from a tracking area that works while another app is active") { expect in
+            // Arrange: a code preview made, so its grips exist
+            startOver()
+            _ = hover(Fixture.board)
+            let surfaces: [(String, NSView?)] = [("the bar", hud.panel.contentView), ("the Explainer", explainer.panel.contentView), ("the Mirror", hud.mirror.contentView)]
+                + previews.panels.prefix(1).map { ("a code preview", $0.panel.contentView) }
+            var counted: [String: Int] = [:]
+            // Act & Assert: each handle's own tracking area
+            for (name, root) in surfaces {
+                for view in views(HoverCursorView.self, in: root) {
+                    view.updateTrackingAreas()
+                    let always = view.trackingAreas.contains { $0.owner === view && $0.options.contains(.activeAlways) && $0.options.contains(.mouseMoved) }
+                    expect.isTrue(always, found: "\(name): a \(type(of: view)) with tracking areas \(view.trackingAreas.map { $0.options.rawValue })",
+                                  expected: "one that is always active and hears moves")
+                    counted[name, default: 0] += 1
+                }
+            }
+            startOver()
+            // Assert: the handles were there to ask (eight edges and a grip on a panel; two edges, a corner and a grip on the bar)
+            let least: [(String, Int)] = [("the bar", 4), ("the Explainer", 9), ("the Mirror", 9), ("a code preview", 2)]
+            for (name, count) in least {
+                expect.isTrue((counted[name] ?? 0) >= count, found: "\(counted[name] ?? 0) handles read on \(name)", expected: "\(count) or more")
+            }
+        }
+    }
+
+    private func drawsOneOutlineWidth() {
+        // Value: protects=issue 84, the outlines of the panels were two or three points thick and each one different: the
+        //   bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code preview draw their
+        //   outline one point wide, two with Increase contrast;
+        //   fails_when=a surface sets a width of its own instead of surfaceBorderWidth, or surfaceBorderWidth changes;
+        //   why_new=no case read an outline's width;
+        //   seam=the layers of the surfaces' own root views, as their applyLook set them;
+        //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (an outline with Increase
+        //   contrast only)
+        report.test("W51", "every surface draws its outline one point wide, two with Increase contrast") { expect in
+            // Arrange: a code preview made, so its panel exists
+            startOver()
+            _ = hover(Fixture.board)
+            let wanted: CGFloat = DisplayOptions.increaseContrast ? 2 : 1
+            let layers: [(String, CALayer?)] = [("the bar", hud.box.layer), ("the Explainer", explainer.panel.contentView?.layer),
+                                                ("the Note panel", hud.notePopup.panel.contentView?.layer), ("the Mirror", hud.mirrorRoot.layer),
+                                                ("the Prompt card", hud.askPanel.contentView?.layer),
+                                                ("the settings card", hud.settingsCard.list?.window?.contentView?.layer)]
+                + previews.panels.prefix(1).map { ("a code preview", $0.panel.contentView?.layer) }
+            // Act
+            let widths = layers.map { ($0.0, $0.1?.borderWidth) }
+            startOver()
+            // Assert
+            expect.equal(widths.count, 7, "surfaces read")
+            for (name, width) in widths {
+                expect.equal(width, wanted, "the width of \(name)'s outline (Increase contrast is \(DisplayOptions.increaseContrast ? "on" : "off"))")
+            }
+        }
+    }
+
+    private func sendsTheCardBehindAtAClick() {
+        // Value: protects=issue 84, the prompt card stayed over the page being read: a click in the Explainer sends a card
+        //   that covers the page behind it (the Explainer's level, ordered under it), and it stays there at the next
+        //   refresh; a new question puts the card above every window again;
+        //   fails_when=the Explainer's panel does not call onMouseDown (HUD.tuckAsk) at a click, tuckAsk leaves the card at
+        //   the status bar's level, or a new question leaves it behind;
+        //   why_new=U264 holds the hand button's press on a card behind the page, not the click that sends it there;
+        //   seam=a mouse-down handed to the Explainer's panel (ReadingPanel.sendEvent, the path of every click in it) at a
+        //   point of its window no view lies under; ask.json and ask-position written as dw ask and a drag leave them; the
+        //   order read from the window server;
+        //   no_claim=the other ways back on top (the card or the hand button clicked, the Explainer closed, moved off or
+        //   covered), and a click by the real pointer
+        report.test("W52", "a click in the Explainer sends a Prompt card that covers the page behind it, and a new question puts the card on top again") { expect in
+            // Arrange: page 1 in front, and a question whose card the user dropped over the page
+            startOver()
+            _ = showPage(1)
+            explainer.bringToFront()
+            let page = explainer.panel.frame
+            try? "\((page.midX - 150).rounded()),\(page.midY.rounded())".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
+            try? "{\"id\": \"tuck-1\", \"text\": \"確認の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
+            let opened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "tuck-1" && self.hud.askPanel.frame.intersects(self.explainer.panel.frame) }
+            let levelBefore = hud.askPanel.level
+            // Act: a click in the Explainer, through its panel's own event path
+            if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: -20, y: -20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: explainer.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                explainer.panel.sendEvent(down)
+            }
+            let levelBehind = hud.askPanel.level
+            let pageOverCard = numbersAbove(hud.askPanel).contains(explainer.panel.windowNumber)
+            spin(0.3)
+            let stillBehind = hud.askTucked
+            // Act: a new question
+            try? "{\"id\": \"tuck-2\", \"text\": \"次の確認\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
+            let raised = reach(within: 5) { self.hud.askID == "tuck-2" && !self.hud.askTucked }
+            let levelAfter = hud.askPanel.level
+            let pageOverCardAfter = numbersAbove(hud.askPanel).contains(explainer.panel.windowNumber)
+            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: askPositionPath)
+            hud.resetAskPosition()
+            reach { !self.hud.askPanel.isVisible }
+            // Assert
+            expect.equal(opened, true, "the card on screen over the page")
+            expect.equal(levelBefore, .statusBar, "the card's level before the click")
+            expect.equal(levelBehind, explainer.panel.level, "the card's level after a click in the Explainer")
+            expect.equal(pageOverCard, true, "the Explainer listed in front of the card after the click")
+            expect.equal(stillBehind, true, "the card behind the page at the next refresh")
+            expect.equal(raised, true, "the card on top for the next question")
+            expect.equal(levelAfter, .statusBar, "the card's level for the next question")
+            expect.equal(pageOverCardAfter, false, "the Explainer listed in front of the card for the next question")
+        }
+    }
+
+    private func copiesFromAPageAndANote() {
+        // Value: protects=issue 84, text selected in the Explainer could be copied from its context menu but Command-C did
+        //   nothing (a reading panel never takes the keyboard): with text selected in an Explainer page, the reader's
+        //   last click in it and the pointer on it, the HUD takes Command-C and copies the selection; the same in a Note;
+        //   and it gives the key back once nothing is selected;
+        //   fails_when=the Explainer's or the Note's selection is left out of the surfaces Command-C copies from
+        //   (HUD.pageSelections), its page's reports do not reach it, or canCopy no longer asks the pointer;
+        //   why_new=W33, W36, W47 and P2 copy from a code preview, never from a page or a Note, the surface of the incident;
+        //   seam=a selection made by the page's own Range API; the panel's PageSelection told the click was inside (the
+        //   watcher of clicks is off in this check) and given a pointer on the panel and the check's own pasteboard; the
+        //   hot key's own action, as Command-C runs it;
+        //   no_claim=a real Command-C (P2 sends one to a code preview) and a selection dragged with the pointer
+        report.test("W53", "with text selected in an Explainer page or a Note and the pointer on it, the HUD takes Command-C and copies the selection") { expect in
+            // Arrange: page 1 in front, nothing else over it
+            startOver()
+            _ = showPage(1)
+            explainer.bringToFront()
+            let selectScript = """
+            (() => {
+              const p = document.querySelector('#content p') || document.querySelector('p');
+              if (!p) return '';
+              const range = document.createRange();
+              range.selectNodeContents(p);
+              const selection = getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+              return String(selection);
+            })()
+            """
+            let pageSelection = explainer.selection
+            let onPage = NSPoint(x: explainer.panel.frame.midX, y: explainer.panel.frame.maxY - 120)
+            pageSelection.pointer = { onPage }
+            pageSelection.pasteboard = { [unowned self] in self.previews.pasteboard }
+            pageSelection.clicked(inside: true)
+            previews.pasteboard.clearContents()
+            // Act: text selected in the page
+            let pageText = pageAnswer(selectScript)
+            let pageTakesKey = reach { self.hud.updateCopyHotKey(); return self.hud.copyHotKey.isEnabled }
+            hud.copyHotKey.onPress?()
+            let pageCopied = clipboard
+            _ = pageAnswer("getSelection().removeAllRanges(), ''")
+            let pageGivesKey = reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
+            pageSelection.pointer = { NSEvent.mouseLocation }
+            // Arrange: a Note with a paragraph
+            let shown = showNote("copy-note", markdown: "Command-C でこの段落を写せます。")
+            let rendered = shown && reach(within: 5) { !self.noteAnswer("(document.querySelector('p') || {}).textContent || ''").isEmpty }
+            let noteSelection = hud.notePopup.selection
+            let onNote = NSPoint(x: hud.notePopup.panel.frame.midX, y: hud.notePopup.panel.frame.midY)
+            noteSelection.pointer = { onNote }
+            noteSelection.pasteboard = { [unowned self] in self.previews.pasteboard }
+            noteSelection.clicked(inside: true)
+            previews.pasteboard.clearContents()
+            // Act: text selected in the Note
+            let noteText = noteAnswer(selectScript)
+            let noteTakesKey = reach { self.hud.updateCopyHotKey(); return self.hud.copyHotKey.isEnabled }
+            hud.copyHotKey.onPress?()
+            let noteCopied = clipboard
+            _ = noteAnswer("getSelection().removeAllRanges(), ''")
+            reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
+            noteSelection.pointer = { NSEvent.mouseLocation }
+            clearNote()
+            // Assert
+            expect.isTrue(!pageText.isEmpty, found: "no text selected in page 1", expected: "a paragraph of page 1 selected")
+            expect.equal(pageTakesKey, true, "the HUD takes Command-C with text selected in the page and the pointer on it")
+            expect.equal(pageCopied, pageText, "what Command-C put on the pasteboard from the page")
+            expect.equal(pageGivesKey, true, "the HUD gives Command-C back once nothing is selected in the page")
+            expect.equal([shown, rendered], [true, true], "the Note shown with its paragraph")
+            expect.equal(noteText, "Command-C でこの段落を写せます。", "the text selected in the Note")
+            expect.equal(noteTakesKey, true, "the HUD takes Command-C with text selected in the Note and the pointer on it")
+            expect.equal(noteCopied, "Command-C でこの段落を写せます。", "what Command-C put on the pasteboard from the Note")
+        }
+    }
+
+    private func litsTheBookButtonOnlyInSight() {
+        // Value: protects=issue 84, the book button stayed lit while the Explainer was out of sight behind an app's window:
+        //   it is lit while the page is before the reader, unlit once a window of another process lies over the panel
+        //   (explain.visible still on), and a press brings the covered panel forward, lit again, without closing it;
+        //   fails_when=HUD.refresh lights the button from the switch (explain.visible) again, or a press on the unlit
+        //   button closes the covered panel instead of bringing it forward (HUD.toggleExplainer);
+        //   why_new=no case read the book button;
+        //   seam=a plain window of another process (this program in its --cover form, Explainer.isCovered counts other
+        //   processes only) over the panel; the button's own action (performClick);
+        //   no_claim=another desktop (no case switches desktops), and the chat button's rule for a Mirror on another desktop
+        report.test("W54", "the book button is lit while the Explainer is in sight, unlit while another app's window covers it, and a press brings the panel forward lit") { expect in
+            // Arrange: page 1 in front and in sight
+            startOver()
+            _ = showPage(1)
+            explainer.bringToFront()
+            let inSight = reach { self.explainer.isInSight && self.hud.explainButton.isActive }
+            // Act: a window of another process over the panel
+            let frame = explainer.panel.frame
+            let cover = Process()
+            let output = Pipe()
+            cover.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+            cover.arguments = [scratch, "--cover", "\(frame.minX)", "\(frame.minY)", "\(frame.width)", "\(frame.height)", "\(ProcessInfo.processInfo.processIdentifier)"]
+            cover.standardOutput = output
+            let started = (try? cover.run()) != nil
+            let coveredSeen = started && reach(within: 10) { !self.explainer.isInSight }
+            let unlit = reach { !self.hud.explainButton.isActive }
+            let switchedOn = settings.isOn("explain.visible")
+            // Act: the unlit button pressed
+            hud.explainButton.performClick(nil)
+            let forward = reach { self.explainer.isInSight && self.hud.explainButton.isActive }
+            let stillOn = settings.isOn("explain.visible") && explainer.panel.isVisible
+            if cover.isRunning { cover.terminate() }
+            reach { !cover.isRunning }
+            // Assert
+            expect.equal(inSight, true, "the button lit with page 1 in sight")
+            expect.equal([started, coveredSeen], [true, true], "the cover window started and lay over the Explainer")
+            expect.equal([unlit, switchedOn], [true, true], "the button unlit, and explain.visible still on, while the window covers the panel")
+            expect.equal(forward, true, "the panel in sight and the button lit after a press")
+            expect.equal(stillOn, true, "the Explainer still on screen after the press")
+        }
+    }
+
+    private func keepsANumberInATableOnOneLine() {
+        // Value: protects=issue 84, a line number in a table of a Note was split over two lines (10 over 5): in an Explainer
+        //   page and in a Note a cell that holds 105 beside a long identifier keeps it on one line, while the identifier's
+        //   cell wraps or scrolls; the same table with cells that break anywhere splits 105, so the table is narrow enough
+        //   to show the incident;
+        //   fails_when=th, td lose overflow-wrap: break-word in explainer/page.html or explainer/note.html, and the page's
+        //   overflow-wrap: anywhere lets the column shrink to a character or two;
+        //   why_new=the HUD golden compares #content and block counts, not layout;
+        //   seam=the HUD's own web views with the templates as dw builds them: a table put into page 1's #content as the
+        //   page wraps one (.table-wrap), and a Note from explainer/note.html with a Markdown table; line boxes counted by
+        //   the page's Range API;
+        //   no_claim=a Handout (its own render), and how wide the column is
+        report.test("W55", "a number in a table cell of an Explainer page or a Note stays on one line beside a long identifier") { expect in
+            // Arrange: page 1 in front
+            startOver()
+            _ = showPage(1)
+            let identifier = String(repeating: "veryLongIdentifier", count: 20)
+            /// Line boxes of the cell holding 105 as the page lays it out, then with its table's cells breaking anywhere.
+            let measure = """
+            (() => {
+              const cell = [...document.querySelectorAll('td')].find(c => c.textContent.trim() === '105');
+              if (!cell) return '';
+              const lines = () => { const range = document.createRange(); range.selectNodeContents(cell); return range.getClientRects().length; };
+              const asLaidOut = lines();
+              for (const c of cell.closest('table').querySelectorAll('th, td')) c.style.overflowWrap = 'anywhere';
+              const anywhere = lines();
+              for (const c of cell.closest('table').querySelectorAll('th, td')) c.style.overflowWrap = '';
+              return asLaidOut + ',' + anywhere;
+            })()
+            """
+            // Act: the table in the page
+            _ = pageAnswer("""
+            (() => {
+              const wrap = document.createElement('div');
+              wrap.className = 'table-wrap';
+              wrap.id = 'dw-check-table';
+              wrap.innerHTML = '<table><thead><tr><th>行</th><th>名前</th></tr></thead><tbody><tr><td>105</td><td>\(identifier)</td></tr></tbody></table>';
+              document.getElementById('content').appendChild(wrap);
+              return '';
+            })()
+            """)
+            let inPage = pageAnswer(measure).split(separator: ",").compactMap { Int($0) }
+            _ = pageAnswer("(document.getElementById('dw-check-table') || { remove() {} }).remove(), ''")
+            // Act: the table in a Note
+            let shown = showNote("table-note", markdown: "| 行 | 名前 |\n| --- | --- |\n| 105 | \(identifier) |\n")
+            let rendered = shown && reach(within: 5) { !self.noteAnswer(measure).isEmpty }
+            let inNote = noteAnswer(measure).split(separator: ",").compactMap { Int($0) }
+            clearNote()
+            // Assert
+            expect.equal(inPage.first, 1, "line boxes of 105 in the page's table")
+            expect.isTrue((inPage.last ?? 0) >= 2, found: "\(inPage.last ?? 0) line boxes with the cells breaking anywhere in the page",
+                          expected: "two or more: the table is narrow enough for the case to show a split")
+            expect.equal([shown, rendered], [true, true], "the Note shown with its table")
+            expect.equal(inNote.first, 1, "line boxes of 105 in the Note's table")
+            expect.isTrue((inNote.last ?? 0) >= 2, found: "\(inNote.last ?? 0) line boxes with the cells breaking anywhere in the Note",
+                          expected: "two or more: the table is narrow enough for the case to show a split")
+        }
+    }
+}
