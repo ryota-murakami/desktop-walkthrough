@@ -2017,16 +2017,23 @@ function isStopActiveForPreTool(p, runningTurn) {
 *
 * @param records - The unread records of `inbox.jsonl`, in order.
 * @param stopOn - True while `bridge/stop` is `"on"`.
-* @returns The trimmed texts to deliver; empty texts are left out too.
+* @returns The trimmed texts to deliver (empty texts are left out too), and whether a typed Prompt is among them:
+*   only that lifts Stop. A press on the card delivered while Stop was off leaves `bridge/stop` as it is, so a Stop
+*   the user presses while the delivery is on its way stays set.
 */
 function deliverableTexts(records, stopOn) {
 	const texts = [];
+	let typed = false;
 	for (const record of records) {
 		const text = typeof record.text === "string" ? record.text.trim() : "";
 		if (text === "" || stopOn && record.card === true) continue;
 		texts.push(text);
+		if (record.card !== true) typed = true;
 	}
-	return texts;
+	return {
+		texts,
+		typed
+	};
 }
 /**
 * Step 3 of deterministic batch precedence: peek unread `inbox.jsonl` lines without committing
@@ -2046,14 +2053,15 @@ function peekInboxPrompts(p) {
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
 	}
-	const texts = deliverableTexts(batch.records, isStopOn(p));
+	const { texts, typed } = deliverableTexts(batch.records, isStopOn(p));
 	if (texts.length === 0) {
 		commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
 	}
 	return {
 		texts,
-		nextOffset: batch.nextOffset
+		nextOffset: batch.nextOffset,
+		typed
 	};
 }
 /** Best-effort Mirror transcript sync that logs errors without replacing a prepared hook response. */
@@ -2088,7 +2096,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	} catch (err) {
 		logBridgeError(p, `${event} commitOffset`, err);
 	}
-	try {
+	if (pending.typed) try {
 		atomicWrite(p.stop, "off");
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
@@ -2106,7 +2114,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	tryWriteBridgeState(p, event, {
 		busy: true,
 		turnId,
-		stopped: false,
+		stopped: pending.typed ? false : isStopOn(p),
 		sessionId: sid,
 		at: now(),
 		...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
@@ -2463,7 +2471,7 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return { exitCode: 11 };
 	}
-	const texts = deliverableTexts(batch.records, isStopOn(p));
+	const { texts, typed } = deliverableTexts(batch.records, isStopOn(p));
 	if (texts.length === 0) {
 		commitOffset(p.inboxOffset, batch.nextOffset);
 		return { exitCode: 11 };
@@ -2479,7 +2487,7 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 	}
 	commitOffset(p.inboxOffset, batch.nextOffset);
 	const warnings = [];
-	try {
+	if (typed) try {
 		atomicWrite(p.stop, "off");
 	} catch (err) {
 		warnings.push(`watch-inbox: stop write failed: ${String(err)}`);

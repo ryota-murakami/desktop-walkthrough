@@ -128,7 +128,7 @@ jobs:
           done
 
   # The Mirror's Input box under real clicks and keys, on the committed page (issue 77): a click with another app in
-  # front, a chord posted the way agent-desktop posts it without and with StatusHUD --release-modifiers, Esc, a draft
+  # front, a key posted with a modifier's flag alone without and with StatusHUD --release-modifiers, the HUD's own release, Esc, a draft
   # left, and a drag of the bar that rests before the release (#75). It posts events to the whole screen session, so
   # it runs on runners, never in scripts/check. macOS 27 is the runner label xcode-27
   mirror-pointer:

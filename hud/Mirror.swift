@@ -685,8 +685,10 @@ extension HUD {
         let hasKeyboard = forceEditing || (paged ? mirrorIsKey() && mirrorPage.isFocused : fieldEditing)
         let hasDraft = paged ? mirrorPage.hasDraft : !input.stringValue.isEmpty
         let unfocusedFor = draftClock.step(hasKeyboard: hasKeyboard, hasDraft: hasDraft, now: actingClock())
+        // A Mirror the user closed is out of sight like a concealed one: its draft holds nothing back, and keeps its
+        // mark on the bar's button once it was left for the limit
         draftHold = MirrorFocusRule.draftHold(hasKeyboard: hasKeyboard, hasDraft: hasDraft, unfocusedFor: unfocusedFor,
-                                              concealed: isMirrorConcealed())
+                                              concealed: isMirrorConcealed() || !mirror.isVisible)
         let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
@@ -719,7 +721,7 @@ extension HUD {
         // Capture send time before publishing so an immediate ack from watch-inbox or a hook is not rejected as stale
         let sentAt = Date()
         // The first Prompt after a Playground press on the open card carries the reminder to check the state
-        let playgroundSince = askID.isEmpty ? nil : playgroundMark(for: askID).map { AskNotificationRule.clock($0) }
+        let playgroundSince = playgroundMarkForPrompt().map { AskNotificationRule.clock($0) }
         let prompt = AskNotificationRule.promptCarryingPlayground(text.trimmingCharacters(in: .whitespacesAndNewlines), since: playgroundSince)
         guard appendLine(inboxPath, ["text": prompt]) else {
             noteNotSent("メッセージ")

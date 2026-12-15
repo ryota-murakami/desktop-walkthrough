@@ -93,6 +93,15 @@ extension HUD {
         refresh()
     }
 
+    /// The status of an input that never left the HUD, for the 6 s its line shows; nil otherwise.
+    ///
+    /// Called by {@link pendingStatus}, and by {@link HUD.refresh} ahead of the typing line: a press on a card
+    /// takes no keyboard from the Mirror's Input box, so `typing` is still on when the press fails.
+    func notSentStatus() -> (symbol: String?, tint: NSColor, text: String)? {
+        guard let pending = pendingInput, pending.notSent else { return nil }
+        return ("exclamationmark.triangle.fill", .systemOrange, notSentLine(pending.label))
+    }
+
     /// The bar's line for an input that never left the HUD.
     private func notSentLine(_ label: String) -> String {
         "「\(label)」を送れませんでした。\(agentIdentity.app) には届いていません"
@@ -110,7 +119,7 @@ extension HUD {
     /// that goes before it (nil = nothing pending, or a stop: the stopped bar says it all).
     func pendingStatus() -> (symbol: String?, tint: NSColor, text: String)? {
         guard let pending = pendingInput, pending.done == nil, pending.route != .stop else { return nil }
-        if pending.notSent { return ("exclamationmark.triangle.fill", .systemOrange, notSentLine(pending.label)) }
+        if let notSent = notSentStatus() { return notSent }
         if pending.delivered != nil {
             return ("tray.and.arrow.down.fill", .labelColor, "「\(pending.label)」が \(agentIdentity.app) に届きました。応答を待っています…")
         }

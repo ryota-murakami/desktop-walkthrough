@@ -383,6 +383,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     lazy var mirrorIsKey: () -> Bool = { [unowned self] in self.mirror.isKeyWindow }
     /// When the draft in the Mirror's input lost the keyboard, on {@link HUD.actingClock} (issue 77).
     var draftClock = DraftClock()
+    /// When a modifier was first seen set with no key down ({@link healStuckModifiers}); nil while none is.
+    var stuckModifiersSince: TimeInterval?
+    /// False switches the watch for a modifier left set off: the Mirror's pointer check leaves one set on purpose.
+    var healsStuckModifiers = true
+    /// True while Sticky Keys is on (read at launch): a modifier latched there is set with no key down on purpose.
+    let stickyKeysOn = UserDefaults(suiteName: "com.apple.universalaccess")?.bool(forKey: "stickyKey") ?? false
     /// What that draft does now: `typing`, the bar's line and the Mirror button's dot follow it. Set by
     /// {@link HUD.updateTypingFlag}.
     var draftHold: DraftHold = .none
@@ -1068,9 +1074,30 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
     }
 
+    /// Release a modifier that stayed set with no key down for a second (issue 77), and write down that it was.
+    ///
+    /// Why it exists: an event some program posted with a modifier's flag alone leaves Shift or Command set for the
+    /// whole Mac: a click on the Mirror's Input box then selects text or does not reach the HUD, and the user cannot
+    /// write. The HUD puts it right whichever program did it, and the line in its log and in the journal says when,
+    /// so the program can be found. Called by {@link refresh}. Not while Sticky Keys is on.
+    func healStuckModifiers() {
+        guard healsStuckModifiers, !stickyKeysOn else { return }
+        let flags = CGEventSource.flagsState(.hidSystemState).rawValue
+        let look = ModifierReleaseRule.watch(flags: flags, since: stuckModifiersSince, now: ProcessInfo.processInfo.systemUptime)
+        stuckModifiersSince = look.since
+        guard look.release else { return }
+        let result = releaseStuckModifiers()
+        let names = result.released.map(\.name).joined(separator: ", ")
+        let line = "desktop-walkthrough HUD: \(names) was set with no key down for \(ModifierReleaseRule.stuckSeconds) s (flags 0x\(String(flags, radix: 16))): "
+            + (result.status == 0 ? "released" : "its release did not take") + "\n"
+        FileHandle.standardError.write(Data(line.utf8))
+        appendJournal("⌨️ 押されたままになっていた \(names) を解除しました")
+    }
+
     func refresh() {
         // First: an answer whose dw is gone goes out as a late answer, and its line is on the bar below
         followAskAnswer()
+        healStuckModifiers()
         // While the surfaces move a place request waits for a tick after the move: the move's last step would
         // overwrite the frames it asks for
         if !isMovingSurfaces { applyPlaceRequest() }
@@ -1081,7 +1108,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let status: (symbol: String?, tint: NSColor, text: String)
         switch m {
         case "stopped": status = ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
-        case "typing": status = ("keyboard", .labelColor, typingStatusText())
+        // What a press of the user's just did is said ahead of the typing line: a card or the settings card takes no
+        // keyboard from the Mirror's Input box, so `typing` is still on then
+        case "typing": status = notSentStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) }
+            ?? ("keyboard", .labelColor, typingStatusText())
         // An input on its way to the session is said first; the agent's next line takes over when it reacts.
         // At the first launch with layouts, the line says for a moment that Default Layout was applied
         default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)

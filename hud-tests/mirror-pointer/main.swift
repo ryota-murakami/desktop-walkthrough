@@ -5,7 +5,7 @@
 //   The folder is always the first argument: the HUD takes its state folder from it. HUD_MIRROR_POINTER_CHECK_RUN
 //   names this run, and the folder must hold a marker with the same name; HUD_MIRROR_POINTER_STATUSHUD is the
 //   StatusHUD the script built as dw builds it.
-// Lines: S3, S4, P5 to P13, then the last line (hud-tests/support/Report.swift).
+// Lines: S3, S4, P5 to P14, then the last line (hud-tests/support/Report.swift).
 // Exit: 0 passed; 1 a case or a setup step failed; 3 not checked (N0, N4) and nothing failed.
 import AppKit
 import ApplicationServices

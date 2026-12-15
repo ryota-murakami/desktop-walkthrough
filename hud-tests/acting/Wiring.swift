@@ -527,7 +527,7 @@ final class ActingCheck {
         // W11, in between. Assert: typing takes the Mac away in the mode's own line; when it ends
         // while the agent acts, the takeover is said first, in one line with the status
         // A draft left in the box without its keyboard is a draft that waits (issue 77): its line says so
-        handoffSpoken.equal(saidWhenTypingBegan, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）"], "lines spoken when the user left a draft")
+        handoffSpoken.equal(saidWhenTypingBegan, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"], "lines spoken when the user left a draft")
         handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
                             "lines spoken when the user stopped typing while the agent acts")
     }

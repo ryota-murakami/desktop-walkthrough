@@ -708,18 +708,32 @@ extension HUD {
         return AskNotificationRule.playgroundMark(contents: contents, cardID: cardID)
     }
 
+    /// The Playground press the next Prompt tells the agent about: the open card's, or, with no card on screen
+    /// (a Stop took it away, and its mark stayed), the one the mark itself names.
+    ///
+    /// Called by `HUD.submitPrompt` (Mirror.swift).
+    ///
+    /// @returns When the press was; nil without a mark, or for the mark of another card than the open one.
+    func playgroundMarkForPrompt() -> Date? {
+        if !askID.isEmpty { return playgroundMark(for: askID) }
+        let contents = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? ""
+        guard let card = contents.split(separator: " ").first else { return nil }
+        return AskNotificationRule.playgroundMark(contents: contents, cardID: String(card))
+    }
+
     /// Note a press on the reading card's Playground button: the time on the button, and the mark that the
     /// answer or the Prompt after it carries as a reminder (issue 74).
     ///
     /// The press compares the card on screen with `ask.json` first: a card `dw` has just replaced gets no
     /// mark. A mark already there for the card keeps the time of its press.
     ///
+    /// @param cardID - The card whose button was pressed.
     /// @param now - The time of the press.
-    private func notePlaygroundPress(at now: Date) {
-        guard AskHandover.id(at: askPath) == askID else { return }
+    private func notePlaygroundPress(on cardID: String, at now: Date) {
+        guard cardID == askID, AskHandover.id(at: askPath) == cardID else { return }
         if askPlaygroundSince == nil { askPlaygroundSince = now }
-        guard playgroundMark(for: askID) == nil else { return }
-        try? "\(askID) \(Int(now.timeIntervalSince1970))".write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
+        guard playgroundMark(for: cardID) == nil else { return }
+        try? "\(cardID) \(Int(now.timeIntervalSince1970))".write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
     }
 
     /// A feedback button: tells the agent what the user is doing without answering the question.
@@ -740,9 +754,14 @@ extension HUD {
             return
         }
         appendJournal("💬 フィードバック「\(label)」")
+        // The mark is for the card that was pressed, and notePending below reads ask.json again: a card dw put there
+        // a moment ago would be on screen by then, and would get the mark of a press it never had
+        let pressedCard = askID
+        if isPlaygroundButton(label) { notePlaygroundPress(on: pressedCard, at: sentAt) }
         notePending(label, route: .message, at: sentAt)
+        // Another card took its place meanwhile: its buttons show nothing of this press
+        guard askID == pressedCard else { return }
         feedbackPressed(sender)
-        if isPlaygroundButton(label) { notePlaygroundPress(at: sentAt) }
         // Show that it was sent, then let it be pressed again later ("still reading"); Playground keeps its time
         (sender as? CapsuleButton)?.label = isPlaygroundButton(label) && askPlaygroundSince != nil ? feedbackTitle(label) : "✓ " + label
         sender.isEnabled = false

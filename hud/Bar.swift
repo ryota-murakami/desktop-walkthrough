@@ -677,7 +677,7 @@ extension HUD {
     /// The status line while `typing` is on file: the user types, or a draft left in the Mirror waits
     /// ({@link MirrorFocusRule.typingLine}). Called by {@link HUD.refresh}.
     func typingStatusText() -> String {
-        MirrorFocusRule.typingLine(for: draftHold)
+        MirrorFocusRule.typingLine(for: draftHold, summon: Shortcut(packed: settings.value("mirror.summonKey"))?.display)
     }
 
     /// The Mirror's button carries the dot of a waiting card while a draft left over 30 s waits in the Mirror

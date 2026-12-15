@@ -66,8 +66,7 @@
 #   windows [App]                  list windows: id, app, focused, visible, title
 #   front <w-ID|App> [App]         bring a window/app to the front (Dock click across desktops) and verify
 #   press <combo> --in <w-ID|App>  press keys only if that window/app is focused; the HUD shows the keys large at the
-#                                  bottom-left of the screen (DW_KEYCAST=0 dw press … sends them unshown); the modifiers
-#                                  of a chord are released after it (dw ad press too), so no Shift or Command stays set
+#                                  bottom-left of the screen (DW_KEYCAST=0 dw press … sends them unshown)
 #   keycast "<combo>"              show a combination on that key display without pressing anything (for keys sent
 #                                  by another route)
 #   click-xy <X,Y> --in <w-ID|App> physical click only if focused; hides the mirror and the explainer for the click
@@ -1228,8 +1227,20 @@ playground_reminder() {
 # a card after this one wrote its own line there, and the HUD counts that dw as the waiter of its card
 release_ask_waiter() {
   [ -n "${ASK_WAITER_LINE:-}" ] || return 0
+  # Under the lock a dw publishes its card and its line under: looked at without it, the line could be another dw's by
+  # the time it is removed, and that dw's answer would go to the session as one nobody waited for. A lock that cannot
+  # be had leaves the line: the HUD takes a line whose process is gone for nobody waiting
+  hold_lock "$DW_HOME/.ask-lock" 4 2 2>/dev/null || return 0
   [ "$(cat "$DW_HOME/ask-waiter" 2>/dev/null)" = "$ASK_WAITER_LINE" ] && rm -f "$DW_HOME/ask-waiter"
+  release_lock 4
   return 0
+}
+
+# Say that this dw waits for card ID: `<pid> <card id>` in ask-waiter, written under a name of its own and renamed
+# into place, so the HUD never reads half a line. Called under the lock of the Prompt card's files (.ask-lock)
+publish_ask_waiter() {
+  printf '%s %s' "$$" "$1" > "$DW_HOME/ask-waiter.$$" && mv -f "$DW_HOME/ask-waiter.$$" "$DW_HOME/ask-waiter"
+  ASK_WAITER_LINE="$$ $1"
 }
 
 # A yes/no approval answered with one click on the HUD. The wait is bounded like gate(): exit 75 leaves
@@ -1291,9 +1302,17 @@ cmd_ask() {
       rm -f "$DW_HOME/ask.json.$$"
       die "the question could not be written to $DW_HOME/ask.json"
     fi
+    # The card and the line that says who waits for it go out together, one dw at a time: two dw that open a card at
+    # once would else leave the card of one with the line of the other, and that card's answer would find nobody waiting
+    if ! hold_lock "$DW_HOME/.ask-lock" 4 5; then
+      rm -f "$DW_HOME/ask.json.$$"
+      return 1
+    fi
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     # A Playground press of the card before is no news for this one
     rm -f "$DW_HOME/ask-playground"
+    publish_ask_waiter "$id"
+    release_lock 4
     if [ "$kind" = ask ]; then
       printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
     else
@@ -1304,9 +1323,13 @@ cmd_ask() {
   fi
   hidden_note "the question"
   # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.
-  # Another dw may write its own line over it: a dw removes ask-waiter only while it holds its own
-  printf '%s %s' "$$" "$id" > "$DW_HOME/ask-waiter"
-  ASK_WAITER_LINE="$$ $id"
+  # A new card's line went out with the card. --wait takes the line for a card that is still the one open: another dw
+  # may have opened its own since, and writes its own line over this one
+  if [ "$text" = "--wait" ]; then
+    hold_lock "$DW_HOME/.ask-lock" 4 5 || return 1
+    [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
+    release_lock 4
+  fi
   trap release_ask_waiter EXIT
   start_ms=$(now_ms)
   while :; do
@@ -1596,58 +1619,55 @@ cmd_keycast() {
   keycast "$combo"
 }
 
-# Release the modifiers a key combination left set.
-# Why: `agent-desktop press <chord>` posts the key with the modifier's flag and never the modifier's own release, so the
-# flag stays in the system's modifier state and every later click and key on the Mac carries it: a Shift click selects
-# from the caret instead of putting it there, a Command click leaves the HUD behind (issue 77). The HUD's program
-# releases each modifier whose flag is set while neither of its keys is down: one the user holds stays.
-# With words, only when one of them is a combination with a modifier, spelt as agent-desktop takes it (shift+down,
-# cmd+c, lcmd+v, Ctrl+Option+X); without words, always. Called by cmd_press and cmd_ad after the key (also when it
-# failed: the key may have gone out), by cmd_start, and by dw code after its last key. Returns 1 when nothing could be
-# released or a modifier stayed set, said on standard error (by the program itself in the second case); 0 otherwise.
+# Release the modifiers an agent-desktop action left set.
+# Why: a mouse action with --modifiers (mouse-click, click, drag) posts its events with the modifier's flag and never the
+# modifier's own release, so the flag stays in the system's modifier state and every later click and key on the Mac
+# carries it: a Shift click selects from the caret instead of putting it there, a Command click leaves the HUD behind
+# (issue 77; measured with agent-desktop 1.4.0 on macOS 26.7 and 27.0). `press` leaves nothing: it posts the key to the
+# app's own process. The HUD's program releases each modifier whose flag is set while neither of its keys is down: one
+# the user holds stays. The running HUD looks for such a flag too, a second later, whichever program left it.
+# Called by cmd_ad after an action that names modifiers. Returns 1 when nothing could be released or a modifier stayed
+# set, said on standard error (by the program itself in the second case); 0 otherwise.
 release_modifiers() {
-  local word lower chord="" re='(^|[+])[lr]?(meta|cmd|command|super|win|ctrl|control|alt|option|opt|shift)([+]|$)'
-  if [ $# -gt 0 ]; then
-    for word in "$@"; do
-      lower=$(printf '%s' "$word" | tr '[:upper:]' '[:lower:]')
-      if [[ "$lower" =~ $re ]]; then chord=1; break; fi
-    done
-    [ -n "$chord" ] || return 0
-  fi
   # A program built before the flag existed takes any argument that starts with -- as no state folder and starts a
   # second HUD on the real one: it is never run with it
   if ! grep -qF -- '--release-modifiers' "$HUD_BIN" 2>/dev/null; then
     local why="was built before --release-modifiers"
     [ -f "$HUD_BIN" ] || why="is missing"
-    echo "dw: the modifiers of the keys just sent were not released: $HUD_BIN $why (dw start builds it anew); a Shift or Command they left set changes every click and key until then" >&2
+    echo "dw: the modifiers of the action just sent were not released: $HUD_BIN $why (dw start builds it anew); a Shift or Command it left set changes every click and key until then" >&2
     return 1
   fi
   "$HUD_BIN" --release-modifiers
 }
 
 cmd_press() {
-  local combo="${1:?usage: dw press <combo> --in <w-ID|App>}" status=0; shift
+  local combo="${1:?usage: dw press <combo> --in <w-ID|App>}"; shift
   gate; require_focus "$@"
   # Give way after the focus check so an unsent key is never drawn on keycast or sent
   yield_to_user
   mark_action
   # Shown as the key goes out: the focus check has passed, so the key is about to be delivered
   keycast "$combo"
-  { if [[ "$2" == w-* ]]; then ad press "$combo" --window-id "$2"; else ad press "$combo" --app "$2"; fi | jq -c '{ok, error: .error.code}'; } || status=$?
-  # The answer stays the press's: a modifier that stays set is said on standard error
-  release_modifiers "$combo"
-  return "$status"
+  if [[ "$2" == w-* ]]; then ad press "$combo" --window-id "$2"; else ad press "$combo" --app "$2"; fi | jq -c '{ok, error: .error.code}'
 }
 
 # agent-desktop bound to the walkthrough session, after the gate. A key sent through it directly is shown like one sent
-# with `dw press`, and the modifiers of a chord are released after it (release_modifiers). Returns agent-desktop's status
+# with `dw press`, and the modifiers an action names are released after it (release_modifiers). Returns agent-desktop's
+# status
 cmd_ad() {
-  local status=0
+  local status=0 word
   gate; note_owner; ensure_hud; mark_action
   if [ "${1:-}" = press ] && [ -n "${2:-}" ] && [[ "$2" != -* ]]; then keycast "$2"; fi
   ad "$@" || status=$?
-  # The combination may follow agent-desktop's options: every word after press is looked at
-  if [ "${1:-}" = press ] && [ $# -ge 2 ]; then release_modifiers "${@:2}"; fi
+  # An action that names modifiers leaves them set (also when it failed: the events may have gone out), and a batch may
+  # hold such an action
+  if [ "${1:-}" = batch ]; then
+    release_modifiers
+  else
+    for word in "$@"; do
+      case "$word" in --modifiers|--modifiers=*) release_modifiers; break ;; esac
+    done
+  fi
   return "$status"
 }
 
@@ -3265,8 +3285,15 @@ note_kept_files() {
   done | sort -n | cut -f2-
 }
 
+# Whether ID is one dw note made (<epoch>-<pid>-<random>): it becomes part of a path, and "../../settings" would
+# name a file of somebody else's
+note_is_id() { [[ "$1" =~ ^[0-9]+(-[0-9]+)+$ ]]; }
+
 # Remove the kept Note ID: its page, its file and the frame the HUD reported
-note_remove_kept() { rm -f "$NOTE_KEPT/$1.json" "$NOTE_KEPT/$1.html" "$NOTE_KEPT/$1-shown.json"; }
+note_remove_kept() {
+  note_is_id "$1" || return 1
+  rm -f "$NOTE_KEPT/$1.json" "$NOTE_KEPT/$1.html" "$NOTE_KEPT/$1-shown.json"
+}
 
 # dw note --clear [ID]: every Note, or the one with that id (a kept one or the one without --keep). An id that is no
 # Note fails and removes nothing: the agent named another Note than the one it meant
@@ -3278,7 +3305,7 @@ note_clear() {
     echo "note: cleared"
     return 0
   fi
-  if [ -f "$NOTE_KEPT/$id.json" ]; then
+  if note_is_id "$id" && [ -f "$NOTE_KEPT/$id.json" ]; then
     note_remove_kept "$id"
   elif [ -f "$EXPLAIN/note.json" ] && [ "$(jq -r '.id // ""' "$EXPLAIN/note.json" 2>/dev/null)" = "$id" ]; then
     note_clear_unkept
@@ -3335,17 +3362,19 @@ cmd_note() {
   note_owner; ensure_hud; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"
-  # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so
-  # neither waits in vain for a frame while the other's Note is shown
-  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
   if [ -n "$code" ]; then
-    # The lines first: a Note about code never shows without its code marked
+    # The lines first: a Note about code never shows without its code marked. Before the Notes' lock is taken:
+    # agent-desktop may start a process that outlives this command (its cursor), and that process would hold the lock
+    # with it, so that no later dw note could take it
     mark_action
     code_mark
     anchor="$CODE_RECT"
     lines="L$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
     echo "marked: $CODE_FILE $lines at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
   fi
+  # One lock from here up to the frame the HUD reports: two dw note at once take turns, so neither waits in vain
+  # for a frame while the other's Note is shown
+  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
   md="$EXPLAIN/note.md"
   # The text itself, a file holding it, or standard input
   if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi
@@ -3361,8 +3390,9 @@ cmd_note() {
     if [ "$(note_kept_files | wc -l | tr -d ' ')" -ge "$NOTE_KEPT_LIMIT" ]; then
       oldest=$(note_kept_files | head -1)
       closed=$(jq -r '.title // ""' "$oldest"); [ -n "$closed" ] || closed="メモ"
-      echo "note: closed the oldest kept Note ($closed, id=$(jq -r '.id' "$oldest")): five are kept at most"
-      note_remove_kept "$(jq -r '.id' "$oldest")"
+      oldest=$(basename "$oldest" .json)
+      echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
+      note_remove_kept "$oldest"
     fi
   else
     page="$EXPLAIN/note.html"; json="$EXPLAIN/note.json"; shown="$EXPLAIN/note-shown.json"
@@ -3453,11 +3483,15 @@ code_launch() {
 }
 
 # Whether a window's TITLE shows FILE: its absolute path, its path from the home folder (~/…), or, in a title
-# that shows no path at all, its name
+# that shows no path at all, its name. The path or name must end there and begin there: Rule.php.bak and
+# NotRule.php are other files
 code_title_shows() {
-  case "$1" in *"$2"*|*"~${2#"$HOME"}"*) return 0 ;; esac
-  case "$1" in */*) return 1 ;; esac
-  case "$1" in *"$(basename "$2")"*) return 0 ;; esac
+  local title=" $1 " shown
+  for shown in "$2" "~${2#"$HOME"}" "$(basename "$2")"; do
+    # A name alone counts only in a title without a path: another folder may hold a file of that name
+    case "$shown" in */*) ;; *) case "$1" in */*) return 1 ;; esac ;; esac
+    case "$title" in *[[:space:]\[\(]"$shown"[[:space:]\]\)]*) return 0 ;; esac
+  done
   return 1
 }
 
@@ -3531,7 +3565,9 @@ code_prepare() {
     file="$target"
   else
     file="${target%:*}"; lines="${target##*:}"
-    [ "$file" != "$target" ] && printf '%s' "$lines" | grep -Eq '^[0-9]+(-[0-9]+)?$' \
+    # The whole text, never one line of it (grep looks line by line): bash runs commands it finds in a number it
+    # computes with
+    [ "$file" != "$target" ] && [[ "$lines" =~ ^[0-9]{1,7}(-[0-9]{1,7})?$ ]] \
       || die "dw code takes <file>:<from>[-<to>] (like app/Foo.php:53-59), or <file> --match <text file>: not \"$target\""
   fi
   [ -f "$file" ] || die "no such file: $file (a path from the current folder, or an absolute one)"
@@ -3566,10 +3602,13 @@ code_prepare() {
 }
 
 # The rectangle of the lines dw code selected, from one look at the editor: "X,Y,W,H" from the text area whose
-# selection is those lines (STATE is StatusHUD --editor-state's answer, WANT the file holding the lines)
+# selection is those lines (STATE is StatusHUD --editor-state's answer, WANT the file holding the lines). With
+# "focused" only the text area that has the keyboard counts: in a split editor the other pane may still hold the
+# same lines from before, while the keys went into this one
 code_rect_of() {
-  jq -r --rawfile want "$2" --argjson from "$CODE_FROM" '
-    [.areas[]? | select(((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; "")) and .line == $from and (.bounds | length) == 4)][0].bounds
+  jq -r --rawfile want "$2" --argjson from "$CODE_FROM" --arg only "${3:-}" '
+    [.areas[]? | select(((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; "")) and .line == $from and (.bounds | length) == 4
+      and ($only == "" or .focused == true))][0].bounds
     // empty | map(round | tostring) | join(",")' <<< "$1"
 }
 
@@ -3579,10 +3618,13 @@ code_selected_lines() {
   jq -r 'if .answered == true then ([.areas[]? | select(.focused == true)][0].text // "" | [scan("\n")] | length) else empty end' <<< "$1" 2>/dev/null
 }
 
-# Whether the focused element in STATE is the text area whose selection is the lines (the keyboard is still there)
-code_focus_in_editor() {
-  jq -e --rawfile want "$2" '[.areas[]? | select(.focused == true and (((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; ""))))] | length > 0' <<< "$1" >/dev/null
-}
+# Whether a text area has the keyboard in STATE, whatever is selected in it: any editor of the IDE takes the
+# user's next key as text
+code_focus_in_editor() { jq -e '.focusedRole == "AXTextArea" or ([.areas[]? | select(.focused == true)] | length > 0)' <<< "$1" >/dev/null 2>&1; }
+
+# What the IDE's text areas have selected, for a message: the line, how many characters, and whether it has the
+# keyboard. Never the text: another pane may have a secret selected
+code_selections() { jq -c '[.areas[]? | {line, characters: ((.text // "") | length), focused}]' <<< "$1" 2>/dev/null; }
 
 # Two rectangles "X,Y,W,H" within CODE_MOVED points of each other in every number
 code_rect_same() {
@@ -3601,28 +3643,40 @@ code_band() {
 }
 
 # Move the keyboard out of the editor: the IDE's own ActivateProjectToolWindow over its MCP server (PhpStorm
-# and WebStorm), else a click on the header of the Project tool window, where accessibility shows it (STATE).
-# Status 1 when neither could be done
+# and WebStorm), else the focus of the Project tool window's tree set through accessibility (StatusHUD
+# --focus-project). Both are addressed to the IDE: a click could land on a surface of the HUD that lies over the
+# tool window, a Prompt card's answer among them. Status 1 when neither could be done
 code_focus_out() {
-  local hud="$1" state="$2" ide="" root header
+  local hud="$1" ide="" root
   case "$CODE_IDE" in com.jetbrains.PhpStorm) ide=phpstorm ;; com.jetbrains.WebStorm) ide=webstorm ;; esac
   root=$(code_project_root "$CODE_FILE")
   if [ -n "$ide" ] && [ -n "$root" ] && debug_run ide-action --ide "$ide" --project "$root" ActivateProjectToolWindow >/dev/null 2>&1; then
     return 0
   fi
-  header=$(jq -r '.projectHeader // empty | if length == 4 then "\((.[0] + .[2] / 2) | round),\((.[1] + .[3] / 2) | round)" else empty end' <<< "$state")
-  [ -n "$header" ] || return 1
-  yield_to_user
-  require_focus --in "$CODE_WID"
-  ad --headed mouse-click --xy "$header" 2>/dev/null | jq -e '.ok == true' >/dev/null
+  "$hud" --focus-project "$CODE_PID" 2>/dev/null
+}
+
+# What a dw code that ends early leaves behind: lines selected in an editor that may still have the keyboard, where the
+# user's next key would replace them. The EXIT trap of code_mark from its first key until the keyboard is known to be out
+# of the editor. It moves the keyboard out (no key, no click) unless the user stopped or began to type (their keyboard is
+# not taken from them), and says on standard error what the agent has to tell the user
+code_abandoned() {
+  local status=$?
+  [ -n "${CODE_KEYS_OUT:-}" ] || return 0
+  CODE_KEYS_OUT=""
+  if [ "$status" != 75 ] && [ "$status" != 130 ] && code_focus_out "$CODE_HUD"; then
+    echo "dw: dw code ended before it was done: lines may still be selected in $CODE_WID; the keyboard was moved out of the editor" >&2
+  else
+    echo "dw: dw code ended before it was done, with lines selected in $CODE_WID and the keyboard maybe in its editor: a key typed there replaces them. Say so on the bar (dw say), and run dw code again once the user is ready" >&2
+  fi
 }
 
 # Mark the lines code_prepare checked: after the gate and a second with no key, open the file at the first line,
 # select the lines key by key, read them back, move the keyboard out of the editor, and read the rectangle
 # twice. Sets CODE_RECT ("X,Y,W,H", the IDE's floating toolbar included) and CODE_CHECKED (1 when the IDE read
-# the selection back). Dies with what did not hold; the modifier keys are let go on every way out
+# the selection back). Dies with what did not hold; a way out after the first key says what it leaves (code_abandoned)
 code_mark() {
-  local hud title i n answer state want rect first second gave tries stuck=""
+  local hud title i n answer state want rect first second gave tries
   # No key for a second after the gate: keys sent right after the user typed once went into a source file
   sleep 1
   yield_to_user
@@ -3649,8 +3703,14 @@ code_mark() {
     yield_to_user
     sleep 0.4
   done
-  # From the first key on, every way out lets go of Shift (release_modifiers: the key leaves it set for the whole Mac)
-  trap release_modifiers EXIT
+  # An IDE that answers and still has the keyboard elsewhere (a search field, a dialog) gets no key
+  case "$(jq -r '.focusedRole // "none"' <<< "$state" 2>/dev/null)" in
+    AXTextArea|none|'') ;;
+    *) rm -f "$want"; die "the editor of $CODE_FILE did not take the keyboard within 8 s (it is in a $(jq -r '.focusedRole' <<< "$state")): no key was sent; close what is open over the editor, then run the command again" ;;
+  esac
+  # From the first key until the keyboard is known to be out of the editor, a way out says what it leaves behind
+  CODE_HUD="$hud"; CODE_KEYS_OUT=1
+  trap code_abandoned EXIT
   n=$((CODE_TO - CODE_FROM + 1))
   for ((i = 1; i <= n; i++)); do
     tries=0
@@ -3659,15 +3719,14 @@ code_mark() {
       require_focus --in "$CODE_WID"
       keycast shift+down
       answer=$(ad press shift+down --window-id "$CODE_WID" 2>/dev/null)
-      # Let go of Shift after each key, not once at the end: the user may click or type between two of them
-      [ -n "$stuck" ] || release_modifiers || stuck=1
       # A key counts only when agent-desktop says it was sent
       [ "$(jq -r '.ok // false' <<< "$answer" 2>/dev/null)" = true ] && break
       # One that was not sent is sent again, twice at most, and only when the IDE shows that the selection still
       # holds the lines before it: a key that may have gone out is never sent twice
       tries=$((tries + 1))
+      # agent-desktop may give up on a key that is already on its way: the selection is read once the IDE had time for it
+      sleep 0.5
       if [ "$tries" -le 2 ] && [ "$(code_selected_lines "$("$hud" --editor-state "$CODE_PID" 2>/dev/null)")" = "$((i - 1))" ]; then
-        sleep 0.5
         continue
       fi
       rm -f "$want"
@@ -3679,20 +3738,28 @@ code_mark() {
   state=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
   CODE_CHECKED=0
   if [ "$(jq -r '.answered // false' <<< "$state" 2>/dev/null)" = true ]; then
-    # The IDE answers: the selected text must be the file's lines, starting on the first line
-    [ -n "$(code_rect_of "$state" "$want")" ] || { rm -f "$want"; die "the selection in $CODE_WID reads back as $(jq -c '[.areas[]? | {line, text: (.text | .[0:60])}]' <<< "$state"), not lines $CODE_FROM-$CODE_TO of $CODE_FILE: look at the editor, then run the command again"; }
+    # The IDE answers: the text selected in the editor that has the keyboard must be the file's lines, starting on the
+    # first line
+    [ -n "$(code_rect_of "$state" "$want" focused)" ] || { rm -f "$want"; die "the selection in $CODE_WID reads back as $(code_selections "$state"), not lines $CODE_FROM-$CODE_TO of $CODE_FILE: look at the editor, then run the command again"; }
     CODE_CHECKED=1
   fi
   yield_to_user
-  code_focus_out "$hud" "$state" || { rm -f "$want"; die "the keyboard could not be moved out of the editor (no MCP server answered ActivateProjectToolWindow, and no header of the Project tool window was found): a key the user types would replace the selected lines of $CODE_FILE; open the Project tool window, then run the command again"; }
+  code_focus_out "$hud" || { rm -f "$want"; die "the keyboard could not be moved out of the editor (no MCP server answered ActivateProjectToolWindow, and the Project tool window did not take the keyboard): a key the user types would replace the selected lines of $CODE_FILE; open the Project tool window, then run the command again"; }
   sleep 0.3
   first=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
   if [ "$CODE_CHECKED" = 1 ]; then
-    ! code_focus_in_editor "$first" "$want" || { rm -f "$want"; die "the keyboard is still in the editor of $CODE_FILE: a key the user types would replace the selected lines; nothing more was done"; }
     sleep 0.6
     second=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+    # Looked at twice: the IDE may give the keyboard back to the editor a moment later
+    if code_focus_in_editor "$first" || code_focus_in_editor "$second"; then
+      rm -f "$want"
+      die "the keyboard is still in an editor of $CODE_WID: a key the user types would replace the selected lines of $CODE_FILE; nothing more was done"
+    fi
+    CODE_KEYS_OUT=""
     rect=$(code_rect_of "$first" "$want"); gave=$(code_rect_of "$second" "$want")
   else
+    # An IDE that answers nothing cannot say where its keyboard is: that the move out was done is all there is
+    CODE_KEYS_OUT=""
     rect=$(code_band "$hud"); sleep 0.6; gave=$(code_band "$hud")
   fi
   rm -f "$want"
@@ -4569,8 +4636,6 @@ cmd_start() {
   printf '%s' "$agent_label" > "$DW_HOME/agent_label"
   printf '%s' "$agent_app" > "$DW_HOME/agent_app"
   if launch_hud; then hud_started=1; fi
-  # A modifier that keys of an earlier walkthrough left set would turn the user's next click into a selection
-  release_modifiers
   # Every walkthrough is recorded; without a name the folder is named after the time it started
   record="$RECORDS/${name:-$(date +%Y-%m-%d-%H%M)}"
   record_init "$record"

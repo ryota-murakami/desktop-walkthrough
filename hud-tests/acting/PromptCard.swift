@@ -1,7 +1,8 @@
 // The acting check's Prompt card and the files it shares with `dw` (issue 71): presses and a Prompt that
 // could not be written to the inbox (W92); a press on a card whose `ask.json` is missing or empty (W93); an answer whose `dw` ended before taking it, one `dw` took, and a
 // waiter of another card (W94); presses while Stop is set, the card going at Stop, and the mark of a card's
-// record (W95). The reading card's Playground button (issue 74): its press (W96) and the reminder that the
+// record (W95). The reading card's Playground button (issue 74): its press (W96, and W113 on a card dw has just replaced),
+// the reminder after a Stop (W114), and the reminder that the
 // answer or the Prompt after it carries (W97), and the card of two rows it makes (W98). Read from the HUD's own
 // files and views. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
@@ -463,6 +464,66 @@ extension ActingCheck {
             expect.equal(promptTexts, ["この関数は何を返しますか\n" + reminder(secondSince), "ありがとう、続けて", "[HUD] 🙋 解説 9 を読んでください → 「次へ」を押しました"],
                          "inbox lines of the two Prompts and the 次へ after Playground")
             expect.equal(markAfterPrompt, false, "ask-playground after the first Prompt")
+        }
+
+        // Value: protects=issue 74: Playground pressed on a reading card that dw replaced a moment before (ask.json holds
+        //   the next card, the HUD still shows this one) names the card that was pressed in its message and leaves no mark:
+        //   the next card's answer carries no reminder of a press it never had;
+        //   fails_when=the mark is written after the press read ask.json again (the next card is on screen by then and
+        //   gets it), or the next card's button shows the press;
+        //   seam=ask.json written for the next card and the button pressed in the same turn of the run loop, before any
+        //   refresh; inbox.jsonl, ask-playground and the next card's button read back;
+        //   no_claim=the card dw replaced in place under one id (W90)
+        report.test("W113", "Playground pressed on a card dw has just replaced leaves no mark for the next card") { expect in
+            // Arrange: no dw process waits; the first card is up
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let opened = openCard(readingCard("w113-1", 10), id: "w113-1")
+            let playground = hud.askExtras.arrangedSubviews.last as? NSButton
+            let before = inboxRecords().count
+            // Act: dw's next card lands, and the press comes before the HUD has looked
+            try? readingCard("w113-2", 11).write(toFile: askPath, atomically: true, encoding: .utf8)
+            playground?.performClick(nil)
+            let texts = Array(inboxRecords().dropFirst(before)).map { (($0["text"] as? String) ?? "").components(separatedBy: "\n").first ?? "" }
+            let mark = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? "(none)"
+            let nextShown = reach { self.hud.askID == "w113-2" && self.hud.askPanel.isVisible }
+            let nextTitle = (hud.askExtras.arrangedSubviews.last as? CapsuleButton)?.label ?? "(none)"
+            // Assert
+            expect.equal(opened, true, "the first reading card came up")
+            expect.equal(texts, ["[HUD] フィードバック「Playground」（確認「🙋 解説 10 を読んでください」は開いたままです）"], "the first line of the press's message")
+            expect.equal(mark, "(none)", "ask-playground after a press on the card that was replaced")
+            expect.equal(nextShown, true, "the next card on screen")
+            expect.equal(nextTitle, "Playground", "the next card's Playground button")
+        }
+
+        // Value: protects=issue 74: Stop takes a reading card away with its ask.json, and the Playground mark stays; the
+        //   Prompt the user writes when they come back carries the reminder and removes the mark;
+        //   fails_when=submitPrompt looks for the mark of the card on screen only: with no card there, the reminder is lost;
+        //   seam=bridge/stop set by the check, HUD.submitPrompt; inbox.jsonl and ask-playground read back;
+        //   no_claim=what lifts Stop (the Bridge, when it delivers the typed Prompt)
+        report.test("W114", "after Stop took the card away, the first Prompt still carries the Playground reminder") { expect in
+            // Arrange: Playground pressed on an open reading card
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let opened = openCard(readingCard("w114-1", 12), id: "w114-1")
+            (hud.askExtras.arrangedSubviews.last as? NSButton)?.performClick(nil)
+            let since = playgroundSinceOnDisk("w114-1")
+            // Act: Stop, the card goes; then a Prompt
+            Session.stop(true)
+            let cardGone = reach { self.hud.askID.isEmpty && !FileManager.default.fileExists(atPath: askPath) }
+            let markAfterStop = FileManager.default.fileExists(atPath: askPlaygroundPath)
+            let before = inboxRecords().count
+            hud.submitPrompt("戻りました。続けてください")
+            let texts = Array(inboxRecords().dropFirst(before)).map { ($0["text"] as? String) ?? "" }
+            let markAfterPrompt = FileManager.default.fileExists(atPath: askPlaygroundPath)
+            Session.stop(false)
+            // Assert
+            expect.equal([opened, cardGone], [true, true], "the card came up, and went at Stop")
+            expect.equal(markAfterStop, true, "ask-playground after Stop took the card away")
+            expect.equal(texts, ["戻りました。続けてください\n" + reminder(since)], "the Prompt written after the Stop")
+            expect.equal(markAfterPrompt, false, "ask-playground after that Prompt")
         }
 
         // Value: protects=issue 74: a reading card with its two answers and two feedback buttons takes two rows for a

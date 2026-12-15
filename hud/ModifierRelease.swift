@@ -1,9 +1,13 @@
-// The modifiers a chord leaves set, and their release (issue 77): `agent-desktop press <chord>` (v1.4.0) posts the
-// key with the modifier's flag and never the modifier's own press or release, so the flag stays in the system's
-// modifier state (`hidSystemState` too) and every later click and key on the Mac carries it: a Shift click selects
-// from the caret to the click, a Command click leaves the HUD behind. `scripts/dw` runs
-// `StatusHUD --release-modifiers` after such a chord and at `dw start` (`release_modifiers`).
-// The rule is a plain function over the raw flags (tested by scripts/hud-unit, hud-tests/unit);
+// A modifier left set with no key down, and its release (issue 77). An event posted at the HID event tap with a
+// modifier's flag, and no press or release of the modifier's own key, leaves that flag in the system's modifier state
+// (`hidSystemState` too). Every later click and key on the Mac then carries it: a Shift click selects from the caret
+// to the click, a Command click leaves the HUD behind and the next key does not arrive.
+// Measured with agent-desktop 1.4.0 on macOS 26.7 and 27.0 (2026-12-15): its mouse actions with `--modifiers` leave
+// the flag; its `press` does not (it posts the key to the app's own process). Which program left a flag on the
+// user's Mac when issue 77 was reported is not known.
+// The HUD looks for such a flag while it runs and releases it (`HUD.healStuckModifiers`); `scripts/dw` runs
+// `StatusHUD --release-modifiers` right after an agent-desktop action that names modifiers (`release_modifiers`).
+// The rules are plain functions over the raw flags (tested by scripts/hud-unit, hud-tests/unit);
 // the posting is the last function.
 import CoreGraphics
 import Foundation
@@ -11,8 +15,7 @@ import Foundation
 /// One modifier a chord can leave set.
 ///
 /// Why it exists: each of the four has a flag of its own, two bits that say which of its two keys is down, and
-/// those two keys' codes; the rule and the posting read all of them from here. Caps Lock and Fn are no chord
-/// modifiers of agent-desktop's and are never released.
+/// those two keys' codes; the rule and the posting read all of them from here. Caps Lock and Fn are never released.
 enum ChordModifier: CaseIterable {
     case shift, control, option, command
 
@@ -80,9 +83,9 @@ enum ModifierReleaseRule {
     /// The releases for the system's flags.
     ///
     /// A key that is down sets the bit that names it beside its modifier's flag (a keyboard's events carry it); a
-    /// chord's flag alone sets no such bit. `CGEventSource.keyState` cannot tell the two apart: it says a modifier's
+    /// flag an event left behind sets no such bit. `CGEventSource.keyState` cannot tell the two apart: it says a modifier's
     /// left key is down whenever the flag is set (measured in CI on macOS 26 and 27: flags 0x20020000, key 56 down).
-    /// Called by {@link releaseStuckModifiers}.
+    /// Called by {@link releaseStuckModifiers} and {@link watch}.
     ///
     /// @param flags - The system's modifier flags (`CGEventSource.flagsState(.hidSystemState)`, raw).
     /// @returns The modifiers to release and their releases. Each release carries the flags without the released
@@ -95,6 +98,32 @@ enum ModifierReleaseRule {
         let kept = released.reduce(flags) { $0 & ~($1.flag | $1.deviceBits) }
         let events = released.flatMap { modifier in modifier.keys.map { ModifierKeyRelease(key: $0, flags: kept) } }
         return ModifierReleasePlan(released: released, events: events)
+    }
+
+    /// Seconds a modifier must stay set with no key down before the HUD releases it: a program that posts a
+    /// chord of several events with the flag alone is done long before.
+    static let stuckSeconds: TimeInterval = 1
+
+    /// One look of the HUD's watch for a modifier left set.
+    ///
+    /// Called by `HUD.healStuckModifiers` at every refresh, with the time it first saw the modifiers set.
+    ///
+    /// @param flags - The system's modifier flags (raw).
+    /// @param since - When a modifier was first seen set with no key down; nil when none was at the last look.
+    /// @param now - The time of this look, on the same clock.
+    /// @returns `since` for the next look (nil once nothing is set, or after a release), and whether to release now:
+    ///   true once the modifiers stayed set for {@link stuckSeconds}.
+    ///
+    /// @example
+    /// ```swift
+    /// ModifierReleaseRule.watch(flags: 0x2_0000, since: nil, now: 10)  // (since: 10, release: false)
+    /// ModifierReleaseRule.watch(flags: 0x2_0000, since: 10, now: 11.2) // (since: nil, release: true)
+    /// ModifierReleaseRule.watch(flags: 0x2_0002, since: 10, now: 11.2) // (since: nil, release: false): the left Shift is down
+    /// ```
+    static func watch(flags: UInt64, since: TimeInterval?, now: TimeInterval) -> (since: TimeInterval?, release: Bool) {
+        guard !plan(flags: flags).released.isEmpty else { return (nil, false) }
+        guard let since else { return (now, false) }
+        return now - since >= stuckSeconds ? (nil, true) : (since, false)
     }
 
     /// How `--release-modifiers` ends, once the system had time to take the releases.
@@ -116,17 +145,19 @@ enum ModifierReleaseRule {
     }
 }
 
-/// Release the modifiers a chord left set, and say whether the system took the releases.
+/// Release the modifiers left set with no key down, and say whether the system took the releases.
 ///
 /// Why it exists: see the head of this file. No window, no state folder and no HUD: hud/main.swift calls it before
-/// anything else for `StatusHUD --release-modifiers`, which `scripts/dw` runs (`release_modifiers`).
+/// anything else for `StatusHUD --release-modifiers`, which `scripts/dw` runs (`release_modifiers`), and the HUD calls
+/// it from its own watch (`HUD.healStuckModifiers`).
 ///
-/// @returns The exit status: 0 when nothing was set or every released modifier cleared; 1 when one stayed set, said
-///   on standard error.
-func releaseStuckModifiers() -> Int32 {
+/// @returns The exit status (0 when nothing was set or every released modifier cleared; 1 when one stayed set, said
+///   on standard error), and the modifiers whose release was posted.
+@discardableResult
+func releaseStuckModifiers() -> (status: Int32, released: [ChordModifier]) {
     let source = CGEventSource(stateID: .hidSystemState)
     let plan = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue)
-    guard !plan.released.isEmpty else { return 0 }
+    guard !plan.released.isEmpty else { return (0, []) }
     for release in plan.events {
         let event = CGEvent(keyboardEventSource: source, virtualKey: release.key, keyDown: false)
         // Said on purpose: an event made from this source would take its flags, the very ones being released
@@ -146,5 +177,5 @@ func releaseStuckModifiers() -> Int32 {
         if !CGPreflightPostEventAccess() { line += " (this process may not post events: allow Accessibility for the app dw runs in)" }
         FileHandle.standardError.write(Data((line + "\n").utf8))
     }
-    return outcome.status
+    return (outcome.status, plan.released)
 }

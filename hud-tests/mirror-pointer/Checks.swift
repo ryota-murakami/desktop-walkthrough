@@ -1,6 +1,7 @@
 // The cases of the Mirror's pointer check (issue 77): a click on the Input box that holds text, with another app in
-// front, under real clicks and keys (P5 to P7); a chord posted the way agent-desktop posts it, without and with
-// `StatusHUD --release-modifiers` (P8, P9), which leaves a modifier the hand holds alone (P10); Esc on the box (P11);
+// front, under real clicks and keys (P5 to P7); a key posted with a modifier's flag alone, without and with
+// `StatusHUD --release-modifiers` (P8, P9), which leaves a modifier the hand holds alone (P10), and the running HUD
+// releasing one by itself (P14); Esc on the box (P11);
 // a draft the user left, on the bar (P12); and a drag of the bar that rests before the release (P13, #75).
 import AppKit
 import Carbon.HIToolbox
@@ -48,6 +49,7 @@ final class MirrorPointerCheck {
         clicksWithAnotherAppInFront()
         chordsWithoutAndWithTheRelease()
         heldModifierStays()
+        watchReleases()
         escOnTheBox()
         draftOnTheBar()
         // Last: it moves the bar to the top of the screen
@@ -199,16 +201,17 @@ final class MirrorPointerCheck {
         return (ended ? task.terminationStatus : -1, text, madeState)
     }
 
-    /// P8 and P9: a chord posted the way agent-desktop posts it leaves its modifier set, and the click on the box
+    /// P8 and P9: a key posted with a modifier's flag alone leaves the modifier set, and the click on the box
     /// misbehaves (Shift: a selection; Command: the HUD left behind); `StatusHUD --release-modifiers` clears it, and
-    /// the same click works.
+    /// the same click works. The HUD's own watch is off from here to P10: it would release the flag these cases set.
     func chordsWithoutAndWithTheRelease() {
+        hud.healsStuckModifiers = false
         var p8 = Expectation()
         var p9 = Expectation()
-        // Shift, after `dw press shift+down` seven times
+        // Shift, after seven keys that carry its flag alone
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
-        for _ in 1...7 { hands.agentDesktopChord(CGKeyCode(kVK_DownArrow), .maskShift) }
+        for _ in 1...7 { hands.flagOnlyKey(CGKeyCode(kVK_DownArrow), .maskShift) }
         spin(1)
         p8.isTrue(systemHolds(.maskShift), found: "flags \(systemFlags())", expected: "Shift set in the system's state after shift+down x7")
         hands.click(at: point(atCharacter: 8))
@@ -222,10 +225,10 @@ final class MirrorPointerCheck {
         p9.equal(systemHolds(.maskShift), false, "Shift set after the release (flags \(systemFlags()))")
         expectWorkingClick(clickAndType(), into: &p9, "after shift+down and the release")
 
-        // Command, after `dw press cmd+c`
+        // Command, after one key that carries its flag alone
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
-        hands.agentDesktopChord(CGKeyCode(kVK_ANSI_C), .maskCommand)
+        hands.flagOnlyKey(CGKeyCode(kVK_ANSI_C), .maskCommand)
         spin(1)
         p8.isTrue(systemHolds(.maskCommand), found: "flags \(systemFlags())", expected: "Command set in the system's state after cmd+c")
         hands.click(at: point(atCharacter: 8))
@@ -239,15 +242,16 @@ final class MirrorPointerCheck {
         p9.equal(systemHolds(.maskCommand), false, "Command set after the release (flags \(systemFlags()))")
         expectWorkingClick(clickAndType(), into: &p9, "after cmd+c and the release")
 
-        // Value: protects=issue 77, the cause: what the release is for. A chord posted as agent-desktop 1.4.0 posts it
-        //   leaves Shift or Command in the system's state, and the click on the box then selects from the caret to the
-        //   click, or leaves the HUD behind; fails_when=the fault is no longer reproduced (agent-desktop changed, or this
-        //   check posts the chord another way), so P9 would prove nothing; no_claim=agent-desktop's own posting
-        report.record("P8", "a chord posted as agent-desktop posts it leaves its modifier set: the click selects (Shift) or leaves the HUD behind (Command)", p8)
-        // Value: protects=issue 77, the fix: after the same chords `StatusHUD --release-modifiers` exits 0, starts no HUD
+        // Value: protects=issue 77, what a modifier left set does, and what the release is for: a key posted at the HID
+        //   event tap with Shift's or Command's flag alone leaves it in the system's state, and the click on the box then
+        //   selects from the caret to the click, or leaves the HUD behind; fails_when=the fault is no longer reproduced
+        //   (macOS no longer keeps such a flag), so P9 and P14 would prove nothing; no_claim=which program left a flag on
+        //   the reporter's Mac (agent-desktop 1.4.0's press does not: measured in CI on 2026-12-15, references/developing.md)
+        report.record("P8", "a key posted with a modifier's flag alone leaves the modifier set: the click selects (Shift) or leaves the HUD behind (Command)", p8)
+        // Value: protects=issue 77: after the same keys `StatusHUD --release-modifiers` exits 0, starts no HUD
         //   and makes no state folder, clears the flag, and the click puts the caret and the key goes in;
         //   fails_when=the release does not take, or the program starts a HUD; no_claim=dw's own call (scripts/dw-check)
-        report.record("P9", "after the same chords StatusHUD --release-modifiers clears the modifier without a HUD or a state folder, and the click works", p9)
+        report.record("P9", "after the same keys StatusHUD --release-modifiers clears the modifier without a HUD or a state folder, and the click works", p9)
     }
 
     // MARK: P10
@@ -267,6 +271,27 @@ final class MirrorPointerCheck {
         hands.modifierKey(CGKeyCode(kVK_Shift), down: false, flags: [])
         p10.equal(systemHolds(.maskShift), false, "Shift set once its key went up (flags \(systemFlags()))")
         report.record("P10", "StatusHUD --release-modifiers leaves a Shift whose key is held, and exits 0", p10)
+    }
+
+    // MARK: P14
+
+    /// P14: the running HUD releases a modifier left set by itself.
+    func watchReleases() {
+        // Value: protects=issue 77, the fix on the user's Mac: whichever program left Shift set with no key down, the
+        //   running HUD releases it once it stayed for a second, and the next click on the box puts the caret and the
+        //   key goes in, with nothing run by hand or by dw; fails_when=the HUD does not look (the flag stays until some
+        //   dw command), or releases at the first look; no_claim=a HUD that is not running, and Sticky Keys (the watch
+        //   is off then)
+        var p14 = Expectation()
+        leaveDraft(caret: draftText.count, focused: true)
+        other.bringToFront()
+        hud.healsStuckModifiers = true
+        hands.flagOnlyKey(CGKeyCode(kVK_DownArrow), .maskShift)
+        p14.isTrue(systemHolds(.maskShift), found: "flags \(systemFlags())", expected: "Shift set in the system's state right after the key")
+        let released = reach(within: 3) { !systemHolds(.maskShift) }
+        p14.isTrue(released, found: "flags \(systemFlags()) 3 s later", expected: "Shift released by the HUD within 3 s")
+        expectWorkingClick(clickAndType(), into: &p14, "after the HUD released Shift")
+        report.record("P14", "the running HUD releases a Shift left set with no key down within 3 s, and the click works", p14)
     }
 
     // MARK: P11
@@ -313,7 +338,7 @@ final class MirrorPointerCheck {
         p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == "入力中のため、エージェントの画面操作は待機しています" },
                    found: "typing \(exists(typingPath)), line \(hud.label.stringValue)", expected: "typing and the typing line while the box has the keyboard")
         other.bringToFront()
-        let notice = "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）"
+        let notice = "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"
         p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == notice },
                    found: "typing \(exists(typingPath)), line \(hud.label.stringValue)", expected: "typing and the draft's notice once TextEdit is in front")
         if wantsCaptures { capture(hud.panel, as: "bar-draft-notice", in: scratch) }

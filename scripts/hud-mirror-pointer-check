@@ -9,7 +9,7 @@
 # It moves the pointer, types into the scratch HUD and TextEdit, and holds Shift and Command for moments: it is not run
 # by scripts/check --screen. Run it only in CI (the job mirror-pointer, on macOS 26 and 27), in a macOS VM, or with
 # hands off a Mac nobody uses.
-# references/developing.md, "Checks for the acting UI", says what P5 to P13, S0 to S4, N0, N2 and N4 cover.
+# references/developing.md, "Checks for the acting UI", says what P5 to P14, S0 to S4, N0, N2 and N4 cover.
 #
 # Usage: scripts/hud-mirror-pointer-check [--captures] [--keep]
 #          --captures    also save pictures of the bar and the Mirror at three moments into the scratch folder

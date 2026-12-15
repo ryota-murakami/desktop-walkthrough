@@ -85,4 +85,25 @@ func modifierReleaseTests(_ report: TestReport) {
         expect.equal([cleared.status, heldStays.status, nothing.status], [0, 0, 0], "exit status when cleared, when a held Command stays, when nothing was set")
         expect.equal([cleared.message, heldStays.message, nothing.message], [nil, nil, nil], "message when cleared, when a held Command stays, when nothing was set")
     }
+
+    // Value: protects=issue 77: the HUD releases a modifier only once it stayed set with no key down for a second (a
+    //   program's own chord of flag-only events is over long before), counts from the first look that saw it, starts
+    //   over once nothing is set, and never counts a modifier whose key is down;
+    //   fails_when=a flag seen once is released at that look (it could cut another program's chord), a stuck flag is
+    //   never released, or a held key is;
+    //   no_claim=the posting, and that the HUD looks at every refresh (P14 of the Mirror's pointer check)
+    report.test("U318", "the HUD's watch releases a modifier set with no key down once it stayed so for a second, and never a held one") { expect in
+        // Arrange & Act
+        let first = ModifierReleaseRule.watch(flags: 0x2_0000, since: nil, now: 10)
+        let soon = ModifierReleaseRule.watch(flags: 0x2_0000, since: 10, now: 10.6)
+        let later = ModifierReleaseRule.watch(flags: 0x2_0000, since: 10, now: 11)
+        let gone = ModifierReleaseRule.watch(flags: 0x2000_0000, since: 10, now: 12)
+        let held = ModifierReleaseRule.watch(flags: 0x2_0002, since: 10, now: 12)
+        // Assert
+        expect.equal("\(first.since.map { "\($0)" } ?? "nil") \(first.release)", "10.0 false", "the first look that sees Shift set")
+        expect.equal("\(soon.since.map { "\($0)" } ?? "nil") \(soon.release)", "10.0 false", "0.6 s later")
+        expect.equal("\(later.since.map { "\($0)" } ?? "nil") \(later.release)", "nil true", "1 s later")
+        expect.equal("\(gone.since.map { "\($0)" } ?? "nil") \(gone.release)", "nil false", "once nothing is set")
+        expect.equal("\(held.since.map { "\($0)" } ?? "nil") \(held.release)", "nil false", "with the left Shift's key down")
+    }
 }

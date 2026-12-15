@@ -226,10 +226,11 @@ extension MirrorFocusRule {
     /// waiting draft are fixed: a countdown in them would be read by VoiceOver every second.
     ///
     /// @param hold - What the draft does now.
+    /// @param summon - The shortcut that summons the Mirror as the settings show it (`⌃⌥⌘M`), or nil without one.
     /// @returns The waiting draft's line for {@link DraftHold.waiting}, the typing line otherwise.
-    static func typingLine(for hold: DraftHold) -> String {
-        hold == .waiting
-            ? "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）"
-            : "入力中のため、エージェントの画面操作は待機しています"
+    static func typingLine(for hold: DraftHold, summon: String?) -> String {
+        guard hold == .waiting else { return "入力中のため、エージェントの画面操作は待機しています" }
+        // The way back is named only while a shortcut summons the Mirror
+        return "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます" + (summon.map { "（\($0) で戻る）" } ?? "")
     }
 }

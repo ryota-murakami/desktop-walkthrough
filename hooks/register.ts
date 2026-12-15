@@ -702,7 +702,8 @@ async function pollInbox($: EngineInterface) {
     const text = typeof item.parsed.text === 'string' ? item.parsed.text.trim() : ''
     // A press on the Prompt card answers a question asked before the Stop and may be a stray click: while
     // stopped it is dropped, and only a typed Prompt goes on (issue 71). Stop is read for card lines alone
-    if (text === '' || (item.parsed.card === true && (await isStopOn($)))) {
+    const isCard = item.parsed.card === true
+    if (text === '' || (isCard && (await isStopOn($)))) {
       if (S.inboxAnchoredKey !== ownerKey) return
       S.inboxOffset = item.endOffset
       S.inboxFailedOffset = -1
@@ -710,6 +711,7 @@ async function pollInbox($: EngineInterface) {
       continue
     }
     let submittedViaPrompt = false
+    let droppedCard = false
     let stopBoundary: StopBoundary = { controlSize: -1, stopSeq: S.stopSeq }
     try {
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
@@ -720,6 +722,9 @@ async function pollInbox($: EngineInterface) {
         if (result?.deny !== undefined) {
           throw new Error(`session.append denied: ${result.deny}`)
         }
+      } else if (isCard && (await isStopOn($))) {
+        // Stop came since the look above: the card's press is dropped here too, never submitted as a Prompt
+        droppedCard = true
       } else {
         // Idle (or stopped): snapshot Stop boundary before submit so a Stop pressed while pending is preserved
         stopBoundary = await captureStopBoundary($, p.control)
@@ -759,12 +764,14 @@ async function pollInbox($: EngineInterface) {
     S.inboxOffset = item.endOffset
     S.inboxFailedOffset = -1
     S.inboxFailures = 0
+    if (droppedCard) continue
     // Discard shared-file completion effects if another session took ownership while delivery was pending
     if (!(await isSameActiveOwner($, p, ownerKey))) {
       await deactivateIfSameGeneration($, ownerKey)
       return
     }
-    if (submittedViaPrompt) {
+    // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays, whichever way it was set
+    if (submittedViaPrompt && !isCard) {
       await liftStopIfSuperseded($, p, stopBoundary, ownerKey, true)
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return

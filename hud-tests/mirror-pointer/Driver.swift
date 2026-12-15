@@ -1,6 +1,6 @@
 // What the Mirror's pointer check uses to drive the real HUD and its real page with real clicks and keys (issue 77):
 // taking the app's events while it waits, the page's own answers, clicks and keys posted at the HID event tap, the
-// way agent-desktop posts a chord, another app in front, and pictures of the HUD's own windows.
+// way a key with a modifier's flag alone is posted, another app in front, and pictures of the HUD's own windows.
 // Compiled with every hud/*.swift but hud/main.swift, hud-tests/support/Report.swift and hud-tests/mirror-pointer/*.swift.
 import AppKit
 import Carbon.HIToolbox
@@ -107,12 +107,13 @@ final class HardwareInput {
         spin(0.3)
     }
 
-    /// A chord as agent-desktop 1.4.0 posts it (`keyboard_event.rs`): the key down and up with the modifier's flag,
-    /// and no press or release of the modifier's own key.
+    /// A key with a modifier's flag and no press or release of the modifier's own key, at the HID event tap: the way
+    /// agent-desktop 1.4.0 posts a mouse action with `--modifiers` (its `press` goes to the app's process, and leaves
+    /// nothing in the system's state).
     ///
     /// @param code - The key's virtual key code.
     /// @param flags - The modifier's flag.
-    func agentDesktopChord(_ code: CGKeyCode, _ flags: CGEventFlags) {
+    func flagOnlyKey(_ code: CGKeyCode, _ flags: CGEventFlags) {
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
             event?.flags = flags

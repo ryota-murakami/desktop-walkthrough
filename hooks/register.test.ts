@@ -596,6 +596,46 @@ test("a card's press queued while Stop is set does not reach the session and doe
   expect(h.submitted).toEqual(['[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）'])
 })
 
+// Value: protects=issue 71: a Stop that comes while a card's press is on its way stays set: pressed after the Bridge
+//   looked at Stop for the line, the press is dropped at the second look; pressed while the Prompt is being submitted
+//   (bridge/stop alone, as when the control line could not be written), the delivery does not lift it;
+//   fails_when=pollInbox looks at Stop once for a card's line, or lifts Stop after any submit (liftStopIfSuperseded);
+//   no_claim=a typed Prompt (it lifts Stop: the cases around this one)
+test("a Stop that comes while a card's press is on its way stays set", async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  h.writeFile(`${h.bridge}/control.jsonl`, '')
+  await h.clock.advance(600)
+  const pressed = '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n'
+
+  // Act: Stop is set between the Bridge's two looks at it for the line
+  let stopReads = 0
+  h.readBlocker.set(async path => {
+    if (path === `${h.bridge}/stop` && ++stopReads === 2) h.writeFile(`${h.bridge}/stop`, 'on')
+  })
+  h.appendFile(`${h.bridge}/inbox.jsonl`, pressed)
+  await h.clock.advance(100)
+  h.readBlocker.set(undefined)
+  const submittedAfterTheLooks = [...h.submitted]
+  const stopAfterTheLooks = h.readFile(`${h.bridge}/stop`)
+  // Act: Stop is set while the press is being submitted
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  h.submitBehavior.set(async () => {
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    return undefined
+  })
+  h.appendFile(`${h.bridge}/inbox.jsonl`, pressed)
+  await h.clock.advance(100)
+  h.submitBehavior.set(undefined)
+
+  // Assert
+  expect(submittedAfterTheLooks).toEqual([])
+  expect(stopAfterTheLooks).toBe('on')
+  expect(h.submitted).toEqual(['[HUD] ❓ このファイルを消しますか → 「続ける」を押しました'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
+})
+
 // Value: protects=issue 71: in one batch read while Stop is set, a card's press is dropped and a typed Prompt after it is
 //   delivered and lifts Stop, as a typed Prompt always does;
 //   fails_when=the drop of card lines takes the typed Prompt with it, or the typed Prompt no longer lifts Stop;

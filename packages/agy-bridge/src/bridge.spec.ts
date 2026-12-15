@@ -598,6 +598,37 @@ describe('A press on the Prompt card while Stop is set (issue 71)', () => {
     expect(Number(readTrimmed(paths.inboxOffset))).toBe(fs.statSync(paths.inbox).size)
   })
 
+  it('keeps a Stop that is set while a card press is on its way, in a hook and on watch-claim', () => {
+    // Value: protects=a card press read while Stop was off is delivered, and a ⏹ Stop the user presses while that delivery is on its way (set here as the response is written) stays set: only a typed Prompt lifts Stop; fails_when=the delivery writes bridge/stop off whatever it delivered; no_claim=a card press and a typed Prompt in one batch (the typed Prompt lifts Stop, as before)
+    // Arrange
+    const now = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'off')
+    commitOffset(paths.controlOffset, 0)
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, CARD_LINE, 'utf8')
+
+    // Act: the hook writes its response, and Stop is pressed at that moment
+    const hook = handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+      now: () => now,
+      writeStdout: () => atomicWrite(paths.stop, 'on'),
+    })
+    const stopAfterHook = readTrimmed(paths.stop)
+    // Act: the same on an idle watch-claim
+    atomicWrite(paths.stop, 'off')
+    writeBridgeState(paths, { busy: false, stopped: false, sessionId: 'conv-owner', at: now })
+    fs.appendFileSync(paths.inbox, CARD_LINE, 'utf8')
+    const claim = handleWatchClaim(paths, 'conv-owner', 'gen-1', () => atomicWrite(paths.stop, 'on'), () => now + 50)
+
+    // Assert
+    expect(hook.exitCode).toBe(0)
+    expect(stopAfterHook).toBe('on')
+    expect(claim.exitCode).toBe(0)
+    expect(readTrimmed(paths.stop)).toBe('on')
+    expect(Number(readTrimmed(paths.inboxOffset))).toBe(fs.statSync(paths.inbox).size)
+  })
+
   it('drops a card press on idle watch-claim while stopped, and delivers one once stop is off', () => {
     // Value: protects=dw watch-inbox (Reactive Wakeup) never wakes the session for a card press while ⏹ Stop is set, moves past it, and delivers a card press as before once stop is off; fails_when=watch-claim prints every text while stopped (stop lifted by a press) or drops card presses whatever stop says; no_claim=the watcher's polling loop in scripts/dw
     // Arrange

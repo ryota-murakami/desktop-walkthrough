@@ -10,9 +10,11 @@ import ApplicationServices
 /// - `StatusHUD --editor-state <pid>`: one line of JSON about the front window of that app: the role
 ///   of the focused element, and every text area with a selection, whatever has the focus, with its
 ///   selected text, the line the selection starts on (1-based), its bounds on screen (points from the
-///   top-left corner) and whether it has the focus; and the frame of the Project tool window's header
-///   (`projectHeader`) when one is shown. `answered` is false when the app shows accessibility no text
-///   area at all. Exit 0; 2 without the Accessibility permission (`trusted: false`).
+///   top-left corner) and whether it has the focus. `answered` is false when the app shows accessibility no
+///   text area at all. Exit 0; 2 without the Accessibility permission (`trusted: false`).
+/// - `StatusHUD --focus-project <pid>`: give the keyboard to the tree of the Project tool window in the front
+///   window of that app, through accessibility: no click, which a surface of the HUD over the window would
+///   take. Exit 0 once the focused element is no text area, else 1.
 /// - `StatusHUD --selection-band <png> <x> <y> <width>`: `X,Y,W,H` of the selection's blue band in a
 ///   capture of a window whose top-left corner is at x, y and which is `width` points wide
 ///   ({@link SelectionBandRule}). Exit 0, or 1 when no band is found.
@@ -27,6 +29,9 @@ func runEditorModeIfAsked() {
     case "--editor-state":
         guard arguments.count == 3, let pid = pid_t(arguments[2]) else { editorModeUsage() }
         exit(printEditorState(pid: pid))
+    case "--focus-project":
+        guard arguments.count == 3, let pid = pid_t(arguments[2]) else { editorModeUsage() }
+        exit(focusProjectTree(pid: pid))
     case "--selection-band":
         guard arguments.count == 6, let x = Double(arguments[3]), let y = Double(arguments[4]), let width = Double(arguments[5]) else { editorModeUsage() }
         exit(printSelectionBand(png: arguments[2], origin: CGPoint(x: x, y: y), windowWidth: width))
@@ -36,7 +41,7 @@ func runEditorModeIfAsked() {
 }
 
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --editor-state <pid> | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --editor-state <pid> | StatusHUD --focus-project <pid> | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -66,34 +71,46 @@ private func axRect(_ value: AnyObject?) -> CGRect? {
     return AXValueGetValue(value as! AXValue, .cgRect, &rect) ? rect : nil
 }
 
-/// An element's frame on screen, in points from the top-left corner (its position and size), or nil.
-private func axFrame(_ element: AXUIElement) -> CGRect? {
-    guard let position = axValue(element, kAXPositionAttribute), let size = axValue(element, kAXSizeAttribute),
-          CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
-    var point = CGPoint.zero, extent = CGSize.zero
-    guard AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
-    return CGRect(origin: point, size: extent)
-}
-
-/// The empty part of the Project tool window's header, between its title and its toolbar, in points from
-/// the top-left corner: a click there moves the keyboard to the tool window, where a click on the title
-/// would open its menu of views.
+/// Give the keyboard to the tree of the Project tool window, for `--focus-project`.
 ///
-/// What the IDE shows (IntelliJ IDEA 2025.2, CI on 2026-12-15): a group described "Project Tool Window"
-/// whose children are a label of no size, the title as a button described "Project" (76 × 41 pt), and a
-/// group described "Action Toolbar" further right while the tool window is active (at 0, 0 otherwise).
-private func projectHeader(of toolWindow: AXUIElement) -> CGRect? {
-    let children = (axValue(toolWindow, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-    func described(_ role: String, _ text: String) -> CGRect? {
-        children.lazy.filter { (axValue($0, kAXRoleAttribute) as? String) == role && (axValue($0, kAXDescriptionAttribute) as? String) == text }
-            .compactMap { axFrame($0) }.first { $0.width > 0 && $0.height > 0 }
+/// Why it exists: after `dw code` selected lines, the next key the user types would replace them. Its first way
+/// out of the editor is the IDE's own action over MCP; this is the other one. A click on the tool window did the
+/// same until a Prompt card lay over it.
+///
+/// What the IDE shows (IntelliJ IDEA 2025.2, CI on 2026-12-15): a group described "Project Tool Window" that
+/// holds the tree as an outline.
+///
+/// @param pid - The IDE's process.
+/// @returns The exit status: 0 once the app's focused element is something other than a text area; 1 without a
+///   Project tool window on screen, or when the keyboard stayed where it was for a second.
+private func focusProjectTree(pid: pid_t) -> Int32 {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 3)
+    guard let window = (axValue(app, kAXFocusedWindowAttribute) ?? axValue(app, kAXMainWindowAttribute)).map({ $0 as! AXUIElement }) else { return 1 }
+    var queue: [(element: AXUIElement, inProject: Bool)] = [(window, false)], visited = 0, tree: AXUIElement?
+    // Breadth first, 20000 elements at most, as --editor-state walks it
+    while tree == nil, !queue.isEmpty, visited < 20000 {
+        let (element, inProject) = queue.removeFirst()
+        visited += 1
+        let role = axValue(element, kAXRoleAttribute) as? String ?? ""
+        if inProject, role == kAXOutlineRole as String {
+            tree = element
+            break
+        }
+        // No tree lies in an editor or a list
+        if [kAXTextAreaRole, kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole].contains(where: { $0 as String == role }) { continue }
+        let isProject = inProject || (role == kAXGroupRole as String && (axValue(element, kAXDescriptionAttribute) as? String) == "Project Tool Window")
+        for child in (axValue(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { queue.append((child, isProject)) }
     }
-    guard let title = described(kAXButtonRole as String, "Project"), let window = axFrame(toolWindow) else { return nil }
-    // The toolbar shows only while the tool window is active: hidden, it is reported at the screen's corner
-    let toolbar = described(kAXGroupRole as String, "Action Toolbar").flatMap { $0.minX > title.maxX && $0.midY > title.minY && $0.midY < title.maxY ? $0 : nil }
-    let end = toolbar?.minX ?? window.maxX
-    guard end - title.maxX >= 8 else { return nil }
-    return CGRect(x: title.maxX, y: title.minY, width: end - title.maxX, height: title.height)
+    guard let tree else { return 1 }
+    AXUIElementSetAttributeValue(tree, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    // The IDE moves its focus on its own thread: look for a second
+    for _ in 0..<20 {
+        usleep(50_000)
+        if let focused = axValue(app, kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }),
+           (axValue(focused, kAXRoleAttribute) as? String) != kAXTextAreaRole as String { return 0 }
+    }
+    return 1
 }
 
 /// The bounds of a selection on screen: the union of the bounds of each of its lines, so that a range
@@ -136,7 +153,7 @@ private func printEditorState(pid: pid_t) -> Int32 {
     AXUIElementSetMessagingTimeout(app, 3)
     let focused = axValue(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
     let window = (axValue(app, kAXFocusedWindowAttribute) ?? axValue(app, kAXMainWindowAttribute)).map { $0 as! AXUIElement }
-    var areas: [[String: Any]] = [], textAreas = 0, visited = 0, header: CGRect?
+    var areas: [[String: Any]] = [], textAreas = 0, visited = 0
     var queue: [AXUIElement] = window.map { [$0] } ?? []
     // The window's tree, breadth first; the rows of trees, tables and lists are not walked (a project tree
     // has thousands of them), and 20000 elements at most
@@ -158,17 +175,12 @@ private func printEditorState(pid: pid_t) -> Int32 {
             }
             continue
         }
-        // The header of the Project tool window: dw code clicks it to move the keyboard out of the editor
-        if header == nil, role == kAXGroupRole as String, (axValue(element, kAXDescriptionAttribute) as? String) == "Project Tool Window" {
-            header = projectHeader(of: element)
-        }
         if [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole].contains(where: { $0 as String == role }) { continue }
         for child in (axValue(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { queue.append(child) }
     }
     var object: [String: Any] = ["trusted": true, "answered": textAreas > 0, "areas": areas]
     if let focused { object["focusedRole"] = axValue(focused, kAXRoleAttribute) as? String ?? "" }
     if let window { object["window"] = axValue(window, kAXTitleAttribute) as? String ?? "" }
-    if let header { object["projectHeader"] = [header.minX, header.minY, header.width, header.height].map { Double($0) } }
     emit(object)
     return 0
 }

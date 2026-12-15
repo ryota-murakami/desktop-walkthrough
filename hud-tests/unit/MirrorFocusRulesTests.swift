@@ -211,17 +211,19 @@ func mirrorDraftHoldTests(_ report: TestReport) {
                      "seconds without the keyboard: typing, lost, 19 s on, back, lost again, emptied, a draft without it, 35 s on")
     }
 
-    // Value: protects=issue 77: while a draft waits the bar says where it is and how to get back to it, in the plan's
-    //   words and without a countdown (VoiceOver would read every second); while the box has the keyboard the bar says
-    //   the user is typing, as before;
-    //   fails_when=the words change, or the waiting draft is called typing;
+    // Value: protects=issue 77: while a draft waits the bar says where it is and, with the shortcut that summons the
+    //   Mirror as the settings show it, how to get back to it, without a countdown (VoiceOver would read every second);
+    //   with no such shortcut the line names none; while the box has the keyboard the bar says the user is typing, as before;
+    //   fails_when=the words change, the waiting draft is called typing, or the line names a key that does nothing;
     //   no_claim=the bar's label and what VoiceOver hears (W100)
     report.test("U301", "while a draft waits the bar says it waits in the Mirror and how to get back, and while the box has the keyboard that the user types") { expect in
         // Arrange & Act
-        let waiting = MirrorFocusRule.typingLine(for: .waiting)
-        let typing = MirrorFocusRule.typingLine(for: .typing)
+        let waiting = MirrorFocusRule.typingLine(for: .waiting, summon: "⌃⌥⌘M")
+        let noShortcut = MirrorFocusRule.typingLine(for: .waiting, summon: nil)
+        let typing = MirrorFocusRule.typingLine(for: .typing, summon: "⌃⌥⌘M")
         // Assert
         expect.equal(waiting, "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）", "the line while a draft waits")
+        expect.equal(noShortcut, "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます", "the line while a draft waits and no shortcut summons the Mirror")
         expect.equal(typing, "入力中のため、エージェントの画面操作は待機しています", "the line while the box has the keyboard")
     }
 }
