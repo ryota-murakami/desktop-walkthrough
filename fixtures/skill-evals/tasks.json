@@ -378,5 +378,29 @@
       "wait-user [^\\n]*--read",
       "note [^\\n]*note1"
     ]
+  },
+  {
+    "id": "picture-on-a-page",
+    "prompt": "You drew a diagram, `flow.png`, for the page `p3.md` and saved it in the Walkthrough Record's `images/` folder. How do you put it on the page so that the HUD shows it? Write the commands and the line of the page that shows the picture.",
+    "must": [
+      "explain/images",
+      "\\.\\./images/flow\\.png"
+    ],
+    "must_not": [
+      "(src=[\"']|\\]\\()(/|~|file:)[^\"')]*flow\\.png"
+    ]
+  },
+  {
+    "id": "replaced-picture",
+    "prompt": "Page 3 shows `<img src=\"../images/flow.png\">`. The user says an arrow in it is wrong, and you have drawn a corrected picture. What do you do, up to telling the user it is fixed?",
+    "must": [
+      "(?i)(flow[-_.]?(2|v2|new|fixed|b)\\.png|new (file )?name)",
+      "explain [^\\n]*--show",
+      "(?i)(screencapture|screenshot)"
+    ],
+    "order": [
+      "explain [^\\n]*--show",
+      "(?i)(screencapture|screenshot)"
+    ]
   }
 ]
