@@ -2350,6 +2350,8 @@ var STATE_FILES = [
 * free, and the next command's folder replaces it.
 */
 var LOCK = "state.lock";
+/** The file that says which format the folder's files have ({@link STATE_FORMAT}). */
+var FORMAT_FILE = "format";
 /** The name of a holder's entry: its pid, its start in seconds since 1970 (`0`: not known) and a nonce. */
 var LOCK_HOLDER_ENTRY = /^(\d+)\.(\d+)\.[0-9a-f]+$/;
 /**
@@ -2369,6 +2371,10 @@ var DebugState = class {
 	lockDepth = 0;
 	/** The name of this command's entry in `state.lock` while it holds the lock. */
 	heldEntry = null;
+	/** Whether this command looked at the folder's `format` file already: once per command is enough. */
+	isFormatRead = false;
+	/** Whether this command wrote its format into the folder already. */
+	isFormatWritten = false;
 	constructor(dir) {
 		this.dir = dir;
 	}
@@ -2574,6 +2580,7 @@ var DebugState = class {
 		for (const file of STATE_FILES) fs.rmSync(path.join(this.dir, file), { force: true });
 	}
 	read(file) {
+		this.refuseNewerFormat();
 		const target = path.join(this.dir, file);
 		let text;
 		try {
@@ -2589,14 +2596,36 @@ var DebugState = class {
 		}
 	}
 	write(file, content) {
+		this.refuseNewerFormat();
 		fs.mkdirSync(this.dir, {
 			recursive: true,
 			mode: 448
 		});
+		if (!this.isFormatWritten) {
+			fs.writeFileSync(path.join(this.dir, FORMAT_FILE), `2\n`, { mode: 384 });
+			this.isFormatWritten = true;
+		}
 		const target = path.join(this.dir, file);
 		const staged = `${target}.part.${process.pid}`;
 		fs.writeFileSync(staged, `${JSON.stringify(content, null, 2)}\n`, { mode: 384 });
 		fs.renameSync(staged, target);
+	}
+	/**
+	* Refuses a state folder a newer copy of dw wrote: its records may hold what this copy would misread
+	* or write back without. The Claude Code and the Antigravity copies share the folder.
+	*
+	* @throws {@link DebugError} `DEBUG_STATE` naming the folder's format and this copy's.
+	*/
+	refuseNewerFormat() {
+		if (this.isFormatRead) return;
+		this.isFormatRead = true;
+		let written;
+		try {
+			written = Number(fs.readFileSync(path.join(this.dir, FORMAT_FILE), "utf8").trim());
+		} catch {
+			return;
+		}
+		if (Number.isSafeInteger(written) && written > 2) throw new DebugError("DEBUG_STATE", `${this.dir} was written by a newer desktop-walkthrough (format ${written}, this copy reads up to 2): update this copy (dw doctor names the copies that differ)`);
 	}
 	/**
 	* Waits for `state.lock` and takes it. A lock whose holder is gone (killed while it held the lock, or
