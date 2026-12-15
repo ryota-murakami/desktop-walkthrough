@@ -91,6 +91,11 @@ let askHeldPath = "\(stateDir)/.ask-pressed.json"
 /// @param cardID - The id of the card answered, as `ask.json` holds it.
 /// @returns `ask-answer.<id>` in the state folder.
 func askAnswerPath(for cardID: String) -> String { "\(stateDir)/ask-answer.\(cardID)" }
+/// `<card id> <epoch>` of the first press of a reading card's Playground button, written by the HUD when
+/// `ask.json` holds that card (issue 74). The answer that follows on that card carries the reminder to check
+/// the state, from `dw` or as a late answer, and so does the first Prompt; the one that carried it removes
+/// the file. `dw` removes it when it opens a new card, at `dw start` and at `dw end`.
+let askPlaygroundPath = "\(stateDir)/ask-playground"
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
 let askPositionPath = "\(stateDir)/ask-position"
 /// `<pid> <card id>` of the `dw` process waiting for the answer to that card (absent, dead, or another card's =
@@ -458,6 +463,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Feedback buttons of the current question (`--button`): a press sends its label to the agent and leaves the question open.
     let askExtras = NSStackView()
     var askExtraLabels: [String] = []
+    /// Tags of the feedback buttons pressed less than 4 s ago: they stay disabled until their own timer
+    /// re-enables them, whatever the card's parking does meanwhile.
+    var askFeedbackCooling = Set<Int>()
+    /// When Playground was first pressed on the open card: its button reads `✓ Playground HH:MM` until the
+    /// card closes (issue 74). Read from `ask-playground` when a card arrives; nil while there was no press.
+    var askPlaygroundSince: Date?
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
     let askGrip = AskGrip()
     let askGripMark = NSTextField(labelWithString: "⠿")

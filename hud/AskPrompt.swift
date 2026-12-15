@@ -112,6 +112,8 @@ struct AskAnswerOut {
     let lateMessage: String
     /// The journal line of that late answer.
     let journalLine: String
+    /// True when the late answer carries the Playground reminder: `ask-playground` goes once it is sent.
+    let carriesPlayground: Bool
 }
 
 extension HUD {
@@ -213,6 +215,7 @@ extension HUD {
             if askPanel.isVisible { askPanel.orderOut(nil) }
             askID = ""; askStamp = nil
             askIsReadingCard = false
+            askPlaygroundSince = nil
             askSummoned = false
             askPutAway = false
             // Keep askUnparkedOrigin across question dismissal (dw removes ask.json after each answer) so a
@@ -238,6 +241,8 @@ extension HUD {
             // no longer on the desktop the last one was called to
             if id != askID {
                 if !askID.isEmpty { askNotifier.cancel(askID: askID) }
+                // A Playground press the HUD noted for this card before (a HUD started again) keeps its time
+                askPlaygroundSince = playgroundMark(for: id)
                 raiseAsk()
                 askPutAway = false
                 askPinnedOpen = false
@@ -634,9 +639,11 @@ extension HUD {
         }
         // A strip must not answer by accident: the buttons work only when the whole card is shown
         let usable = ParkedPromptRule.isShownInFull(parked: parked, hoverRevealed: askRevealed, pinnedOpen: askPinnedOpen)
-        for button in [askOK, askNo] + askExtras.arrangedSubviews.compactMap({ $0 as? NSButton }) where button.isEnabled != usable {
-            // A feedback button that was just pressed stays disabled until its own timer re-enables it
-            if usable, button.title.hasPrefix("✓ ") { continue }
+        for button in [askOK, askNo] where button.isEnabled != usable { button.isEnabled = usable }
+        for case let button as NSButton in askExtras.arrangedSubviews where button.isEnabled != usable {
+            // A feedback button that was just pressed stays disabled until its own timer re-enables it. Asked by tag:
+            // Playground keeps its ✓ title after that timer, until the card closes
+            if usable, askFeedbackCooling.contains(button.tag) { continue }
             button.isEnabled = usable
         }
         // Whole points: a frame the window server would round could be mistaken for a drag
@@ -657,19 +664,57 @@ extension HUD {
             view.removeFromSuperview()
         }
         askExtraLabels = labels
+        askFeedbackCooling = []
         for (index, label) in labels.enumerated() {
             let button = CapsuleButton(style: .secondary)
             button.target = self
             button.action = #selector(askExtraTapped(_:))
-            button.label = "✓ " + label
             button.tag = index
-            button.toolTip = "押すとエージェントに伝わります（確認は開いたままです）"
-            // Sized for the pressed title ("✓ …"), so pressing it does not shift its neighbours
-            button.widthAnchor.constraint(equalToConstant: button.intrinsicContentSize.width).isActive = true
+            // Sized for the pressed title ("✓ …"), so pressing it does not shift its neighbours. Playground's
+            // pressed title holds the time of the press: sized for the widest a time can be
+            let pressedTitles = isPlaygroundButton(label) ? (0...9).map { AskNotificationRule.playgroundPressedTitle(since: "\($0)\($0):\($0)\($0)") } : ["✓ " + label]
+            let width = pressedTitles.map { title -> CGFloat in
+                button.label = title
+                return button.intrinsicContentSize.width
+            }.max() ?? 0
+            button.widthAnchor.constraint(equalToConstant: width).isActive = true
             button.heightAnchor.constraint(equalToConstant: CapsuleButton.height).isActive = true
-            button.label = label
+            button.toolTip = isPlaygroundButton(label) ? AskNotificationRule.playgroundToolTip : "押すとエージェントに伝わります（確認は開いたままです）"
+            button.label = feedbackTitle(label)
             askExtras.addArrangedSubview(button)
         }
+    }
+
+    /// True for the reading card's own Playground button; a `--button "Playground"` on another card is a plain label.
+    private func isPlaygroundButton(_ label: String) -> Bool {
+        askIsReadingCard && label == AskNotificationRule.playgroundLabel
+    }
+
+    /// The title a feedback button shows at rest: its label, or `✓ Playground HH:MM` once Playground was
+    /// pressed on the open card, until the card closes.
+    private func feedbackTitle(_ label: String) -> String {
+        guard isPlaygroundButton(label), let since = askPlaygroundSince else { return label }
+        return AskNotificationRule.playgroundPressedTitle(since: AskNotificationRule.clock(since))
+    }
+
+    /// The time of a Playground press on a card, from `ask-playground`; nil without a mark for that card.
+    func playgroundMark(for cardID: String) -> Date? {
+        let contents = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? ""
+        return AskNotificationRule.playgroundMark(contents: contents, cardID: cardID)
+    }
+
+    /// Note a press on the reading card's Playground button: the time on the button, and the mark that the
+    /// answer or the Prompt after it carries as a reminder (issue 74).
+    ///
+    /// The press compares the card on screen with `ask.json` first: a card `dw` has just replaced gets no
+    /// mark. A mark already there for the card keeps the time of its press.
+    ///
+    /// @param now - The time of the press.
+    private func notePlaygroundPress(at now: Date) {
+        guard AskHandover.id(at: askPath) == askID else { return }
+        if askPlaygroundSince == nil { askPlaygroundSince = now }
+        guard playgroundMark(for: askID) == nil else { return }
+        try? "\(askID) \(Int(now.timeIntervalSince1970))".write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
     }
 
     /// A feedback button: tells the agent what the user is doing without answering the question.
@@ -684,20 +729,24 @@ extension HUD {
         // Capture send time before publishing so an immediate ack is not rejected as stale
         let sentAt = Date()
         // Not written: the button stays as it was, so the user can press it again, and the bar says why
-        guard appendLine(inboxPath, ["text": "[HUD] フィードバック「\(label)」（確認「\(askQuestion)」は開いたままです）", "card": true]) else {
+        let text = AskNotificationRule.feedbackMessage(question: askQuestion, label: label, readingCard: askIsReadingCard)
+        guard appendLine(inboxPath, ["text": text, "card": true]) else {
             noteNotSent(label)
             return
         }
         appendJournal("💬 フィードバック「\(label)」")
         notePending(label, route: .message, at: sentAt)
         feedbackPressed(sender)
-        // Show that it was sent, then let it be pressed again later ("still reading")
-        (sender as? CapsuleButton)?.label = "✓ " + label
+        if isPlaygroundButton(label) { notePlaygroundPress(at: sentAt) }
+        // Show that it was sent, then let it be pressed again later ("still reading"); Playground keeps its time
+        (sender as? CapsuleButton)?.label = isPlaygroundButton(label) && askPlaygroundSince != nil ? feedbackTitle(label) : "✓ " + label
         sender.isEnabled = false
+        askFeedbackCooling.insert(sender.tag)
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak sender] in
             guard let self, let sender, self.askExtraLabels.indices.contains(sender.tag),
                   self.askExtraLabels[sender.tag] == label else { return }
-            (sender as? CapsuleButton)?.label = label
+            self.askFeedbackCooling.remove(sender.tag)
+            (sender as? CapsuleButton)?.label = self.feedbackTitle(label)
             sender.isEnabled = true
         }
     }
@@ -739,9 +788,11 @@ extension HUD {
         // The card that opens in a replaced card's place is under the pointer whether this press went or not
         askReplacedCardPressedAt = route == .lateAnswerToReplacedCard ? pressedAt : nil
         // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
-        // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
-        let lateMessage = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
-                                                                secondAnswer: answer != "ok", readingCard: askIsReadingCard)
+        // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter. After a
+        // Playground press on this card, its last line reminds the agent to check the state first
+        let playgroundSince = playgroundMark(for: cardID).map { AskNotificationRule.clock($0) }
+        let lateMessage = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label, secondAnswer: answer != "ok",
+                                                                readingCard: askIsReadingCard, playgroundSince: playgroundSince)
         let sent: Bool
         switch route {
         case .answer:
@@ -751,7 +802,8 @@ extension HUD {
             if sent {
                 askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
                                             journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
-                                                                                                   route: .lateAnswer, replacedByAnotherCard: false))
+                                                                                                   route: .lateAnswer, replacedByAnotherCard: false),
+                                            carriesPlayground: playgroundSince != nil)
             }
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
@@ -761,6 +813,8 @@ extension HUD {
             if sent {
                 appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
                                                                         replacedByAnotherCard: held != nil))
+                // The reminder is used up once the line that carries it is written
+                if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
             }
         }
         // Not written: the card stays as it was, its ask.json back in place, and the bar says the press did not go
@@ -779,6 +833,7 @@ extension HUD {
         askPanel.orderOut(nil)
         askID = ""
         askIsReadingCard = false
+        askPlaygroundSince = nil
         askParked = false
         askPinnedOpen = false
         askRevealed = false
@@ -819,6 +874,7 @@ extension HUD {
                 return
             }
             appendJournal(out.journalLine)
+            if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
             notePending(out.label, route: .message, at: sentAt)
         }
     }

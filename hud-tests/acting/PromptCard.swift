@@ -1,7 +1,8 @@
 // The acting check's Prompt card and the files it shares with `dw` (issue 71): presses and a Prompt that
 // could not be written to the inbox (W92); a press on a card whose `ask.json` is missing or empty (W93); an answer whose `dw` ended before taking it, one `dw` took, and a
 // waiter of another card (W94); presses while Stop is set, the card going at Stop, and the mark of a card's
-// record (W95). Read from the HUD's own files. It runs after the late answers
+// record (W95). The reading card's Playground button (issue 74): its press (W96) and the reminder that the
+// answer or the Prompt after it carries (W97). Read from the HUD's own files. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
 import AppKit
 
@@ -64,6 +65,12 @@ extension ActingCheck {
         }
     }
 
+    /// The time of the Playground press `ask-playground` holds for a card, as the HUD shows it, or "(none)".
+    private func playgroundSinceOnDisk(_ cardID: String) -> String {
+        let contents = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? ""
+        return AskNotificationRule.playgroundMark(contents: contents, cardID: cardID).map { AskNotificationRule.clock($0) } ?? "(none)"
+    }
+
     /// Open a card from `ask.json` and wait until both of its answers can be pressed.
     ///
     /// @param json - The card's `ask.json`, as `cmd_ask` in scripts/dw writes it.
@@ -76,7 +83,7 @@ extension ActingCheck {
         }
     }
 
-    /// W92 to W95: presses on Prompt cards and the files they share with `dw`.
+    /// W92 to W97: presses on Prompt cards, the files they share with `dw`, and the Playground button.
     func phasePromptCard() {
         defer {
             // Leave no card, waiter, answer or pending press for the layouts
@@ -84,6 +91,7 @@ extension ActingCheck {
             removeAnswerFiles()
             hud.askAnswerOut = nil
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
+            for path in [askPlaygroundPath, recordDirPath] { try? FileManager.default.removeItem(atPath: path) }
             hud.pendingInput = nil
             hud.pendingBar.removeFromSuperlayer()
             hud.refresh()
@@ -318,6 +326,117 @@ extension ActingCheck {
                          "inbox lines after Stop was lifted")
             expect.equal(records.map { ($0["card"] as? Bool).map(String.init) ?? "(none)" }, ["true", "(none)"],
                          "the card mark of the answer's record and of the Prompt's")
+        }
+
+        // The reminder of a Playground press at a time, as the HUD sends it
+        let reminder = { (since: String) in
+            "↩ \(since) から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。"
+        }
+        let readingCard = { (id: String, page: Int) in
+            "{\"buttons\":[\"読んでいます\",\"Playground\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 \(page) を読んでください\"}"
+        }
+
+        // Value: protects=issue 74: a press on Playground on a reading card leaves the card open, sends the two-line message
+        //   to the inbox, writes 💬 フィードバック「Playground」 to the journal, and keeps the time of the first press in
+        //   ask-playground and on its button (✓ Playground HH:MM, with its tooltip), also after its 4 s and a second press;
+        //   a --button "Playground" on another card sends the plain line and leaves no mark;
+        //   fails_when=askExtraTapped sends the plain line for Playground, writes no mark or a new one at every press, the
+        //   button goes back to Playground after 4 s, or a Playground on another card is taken for the reading card's;
+        //   seam=a scratch record folder in record_dir for the journal; the card's own button pressed, and pressed again
+        //   once its timer enabled it; inbox.jsonl, journal.md and ask-playground read back;
+        //   no_claim=what the agent does with the message (the manual's questions playground-press and playground-return)
+        report.test("W96", "Playground on a reading card leaves the card open, sends its two lines and a journal line, and keeps the time of the first press") { expect in
+            // Arrange: no dw process waits; the walkthrough records into a scratch folder
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            let record = "\(scratch)/record-w96"
+            try? FileManager.default.createDirectory(atPath: record, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: "\(record)/journal.md", contents: Data())
+            try? record.write(toFile: recordDirPath, atomically: true, encoding: .utf8)
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let opened = openCard(readingCard("w96-1", 7), id: "w96-1")
+            let buttons = hud.askExtras.arrangedSubviews.compactMap { $0 as? CapsuleButton }
+            let playground = buttons.count == 2 ? buttons[1] : nil
+            let before = inboxRecords().count
+            // Act: the first press
+            playground?.performClick(nil)
+            let records = Array(inboxRecords().dropFirst(before))
+            let mark = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? "(none)"
+            let markParts = mark.split(separator: " ")
+            let pressedAt = markParts.count == 2 ? Double(markParts[1]).map { Date(timeIntervalSince1970: $0) } : nil
+            let since = pressedAt.map { AskNotificationRule.clock($0) } ?? "(none)"
+            let titleAfterPress = playground?.label ?? "(none)"
+            let cardAfterPress = "\(hud.askID) \(hud.askPanel.isVisible) \(FileManager.default.fileExists(atPath: askPath))"
+            // Act: its timer enables it again, and a second press
+            let enabledAgain = reach(within: 6) { playground?.isEnabled == true }
+            let titleAfterTimer = playground?.label ?? "(none)"
+            playground?.performClick(nil)
+            let markAfterSecond = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? "(none)"
+            let journal = (try? String(contentsOfFile: "\(record)/journal.md", encoding: .utf8)) ?? ""
+            // Act: a --button "Playground" on a card that is not a reading card
+            try? FileManager.default.removeItem(atPath: askPlaygroundPath)
+            let other = "{\"buttons\":[\"Playground\"],\"icon\":\"🙋\",\"id\":\"w96-2\",\"no\":\"できない・中断\",\"ok\":\"完了しました\",\"text\":\"設定を開いてください\"}"
+            let otherOpened = openCard(other, id: "w96-2")
+            let beforeOther = inboxRecords().count
+            (hud.askExtras.arrangedSubviews.first as? NSButton)?.performClick(nil)
+            let otherTexts = Array(inboxRecords().dropFirst(beforeOther)).map { ($0["text"] as? String) ?? "" }
+            let otherMark = FileManager.default.fileExists(atPath: askPlaygroundPath)
+            try? FileManager.default.removeItem(atPath: recordDirPath)
+            // Assert
+            expect.equal([opened, otherOpened], [true, true], "both cards came up with both answers enabled")
+            expect.equal(buttons.map(\.label), ["読んでいます", "Playground"], "the reading card's feedback buttons, in order")
+            expect.equal(playground?.toolTip, "自分のエディタで試してきます。Claude は何も触らずに待ちます。戻ったら「次へ」", "Playground's tooltip")
+            expect.equal(records.map { ($0["text"] as? String) ?? "" },
+                         ["[HUD] フィードバック「Playground」（確認「🙋 解説 7 を読んでください」は開いたままです）\n利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。"],
+                         "inbox lines after the press on Playground")
+            expect.equal(cardAfterPress, "w96-1 true true", "the card's id, the card on screen and ask.json there, after the press")
+            expect.equal(markParts.first.map(String.init), "w96-1", "the card ask-playground names")
+            expect.isTrue(pressedAt.map { abs($0.timeIntervalSinceNow) < 30 } ?? false, found: mark, expected: "ask-playground with the time of the press")
+            expect.equal([titleAfterPress, titleAfterTimer], ["✓ Playground \(since)", "✓ Playground \(since)"], "the button's title after the press, and once its timer enabled it")
+            expect.equal(enabledAgain, true, "the button enabled again within 6 s")
+            expect.equal(markAfterSecond, mark, "ask-playground after a second press")
+            expect.equal(journal.components(separatedBy: "\n").filter { $0.hasSuffix("💬 フィードバック「Playground」") }.count, 2, "journal lines of the two presses")
+            expect.equal(otherTexts, ["[HUD] フィードバック「Playground」（確認「🙋 設定を開いてください」は開いたままです）"], "inbox lines after a --button Playground on another card")
+            expect.equal(otherMark, false, "ask-playground after a --button Playground on another card")
+        }
+
+        // Value: protects=issue 74: after a Playground press, the late 次へ on that card carries the reminder as its last
+        //   line and removes ask-playground; when the reader comes back by writing in the Mirror instead, the first Prompt
+        //   carries it and removes ask-playground, and neither the second Prompt nor the 次へ after it carries it again;
+        //   fails_when=answerAsk or submitPrompt do not read the mark, carry the reminder without one, or leave the mark
+        //   (every later answer and Prompt would carry it);
+        //   seam=the card's own buttons and HUD.submitPrompt, the path of the Mirror's page and message box; inbox.jsonl and
+        //   ask-playground read back;
+        //   no_claim=dw's reminder for an answer a waiting dw takes (scripts/dw-check)
+        report.test("W97", "a late 次へ after Playground carries the reminder and removes the mark, and so does the first Prompt, once") { expect in
+            // Arrange: no dw process waits
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            // Act: Playground, then 次へ on the same card
+            let firstOpened = openCard(readingCard("w97-1", 8), id: "w97-1")
+            (hud.askExtras.arrangedSubviews.last as? NSButton)?.performClick(nil)
+            let firstSince = playgroundSinceOnDisk("w97-1")
+            let beforeNext = inboxRecords().count
+            hud.askOK.performClick(nil)
+            let nextTexts = Array(inboxRecords().dropFirst(beforeNext)).map { ($0["text"] as? String) ?? "" }
+            let markAfterNext = FileManager.default.fileExists(atPath: askPlaygroundPath)
+            // Act: Playground, then two Prompts and 次へ
+            let secondOpened = openCard(readingCard("w97-2", 9), id: "w97-2")
+            (hud.askExtras.arrangedSubviews.last as? NSButton)?.performClick(nil)
+            let secondSince = playgroundSinceOnDisk("w97-2")
+            let beforePrompts = inboxRecords().count
+            hud.submitPrompt("この関数は何を返しますか")
+            let markAfterPrompt = FileManager.default.fileExists(atPath: askPlaygroundPath)
+            hud.submitPrompt("ありがとう、続けて")
+            hud.askOK.performClick(nil)
+            let promptTexts = Array(inboxRecords().dropFirst(beforePrompts)).map { ($0["text"] as? String) ?? "" }
+            // Assert
+            expect.equal([firstOpened, secondOpened], [true, true], "both reading cards came up with both answers enabled")
+            expect.equal(nextTexts, ["[HUD] 🙋 解説 8 を読んでください → 「次へ」を押しました\n" + reminder(firstSince)], "inbox lines after 次へ that follows Playground")
+            expect.equal(markAfterNext, false, "ask-playground after that 次へ")
+            expect.equal(promptTexts, ["この関数は何を返しますか\n" + reminder(secondSince), "ありがとう、続けて", "[HUD] 🙋 解説 9 を読んでください → 「次へ」を押しました"],
+                         "inbox lines of the two Prompts and the 次へ after Playground")
+            expect.equal(markAfterPrompt, false, "ask-playground after the first Prompt")
         }
     }
 }

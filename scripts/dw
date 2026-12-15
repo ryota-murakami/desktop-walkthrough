@@ -42,7 +42,9 @@
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
 #   wait-user --read "<what to read>"             the user reads: 次へ (exit 0) / 中断 (1: a pause, ask nothing) and the
-#                                  feedback button 読んでいます; a question comes from the mirror (76)
+#                                  feedback buttons 読んでいます and Playground (the user went to try things in their own
+#                                  editor: ask and touch nothing; the answer after it prints "↩ Playground since HH:MM",
+#                                  check the state first); a question comes from the mirror (76)
 #     both take: --ok "<label>" --no "<label>"   other words on the two answers
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
@@ -1181,6 +1183,7 @@ take_ask_answer() {
   [ "${ans%% *}" = "$id" ] || return 1
   if [ "${ans##* }" = ok ]; then
     journal "  → 「${ok_label}」"; echo "✅ ${ok_label}: the user answered yes / finished"
+    playground_reminder "$id"
     # After a hand-over the agent learns how much of the page was marked as read
     [ "$kind" = wait-user ] && reading_brief
     exit 0
@@ -1192,7 +1195,20 @@ take_ask_answer() {
   else
     echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
   fi
+  playground_reminder "$id"
   exit 1
+}
+
+# After the answer to card ID, the line that reminds the agent of a Playground press on that card, used up once
+# printed. The HUD writes ask-playground ("<card id> <epoch>") at the first press of a reading card's Playground
+# button: the user went to try things in their own editor, and what the walkthrough set up may be gone
+playground_reminder() {
+  local mark_id="" since=""
+  { read -r mark_id since < "$DW_HOME/ask-playground"; } 2>/dev/null
+  # A mark of another card, or one of another shape, carries no reminder for this answer
+  [ "$mark_id" = "$1" ] && [[ "$since" =~ ^[0-9]+$ ]] || return 0
+  echo "↩ Playground since $(date -r "$since" +%H:%M): check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step"
+  rm -f "$DW_HOME/ask-playground"
 }
 
 # Remove ask-waiter if it still holds this dw's own line (ASK_WAITER_LINE, set by cmd_ask): a dw that opened
@@ -1221,11 +1237,12 @@ cmd_ask() {
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
-  # The reading card (wait-user only): 次へ / 中断 and 読んでいます first. Applied once every flag is read,
-  # so --ok and --no win and each --button comes after 読んでいます, whatever their order
+  # The reading card (wait-user only): 次へ / 中断, then 読んでいます and Playground (the user goes to try things in
+  # their own editor). Applied once every flag is read, so --ok and --no win and each --button comes after them,
+  # whatever their order
   if [ "$reading" = true ]; then
     [ "$kind" = wait-user ] || die "dw $kind takes no --read"
-    ok_label="次へ"; no_label="中断"; buttons="読んでいます"$'\n'"$buttons"
+    ok_label="次へ"; no_label="中断"; buttons="読んでいます"$'\n'"Playground"$'\n'"$buttons"
   fi
   ok_label="${ok_given:-$ok_label}"; no_label="${no_given:-$no_label}"
   [ -n "$text" ] || die "usage: dw $kind \"<text>\" | dw $kind --wait"
@@ -1262,6 +1279,8 @@ cmd_ask() {
       die "the question could not be written to $DW_HOME/ask.json"
     fi
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
+    # A Playground press of the card before is no news for this one
+    rm -f "$DW_HOME/ask-playground"
     if [ "$kind" = ask ]; then
       printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
     else
@@ -4023,8 +4042,8 @@ cmd_start() {
   # A previous HUD must not keep running beside the new one
   if hud_alive; then touch "$DW_HOME/quit"; sleep 1.5; hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null; fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
-  # No card, waiter or answer of an earlier walkthrough is read by this one
-  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.*
+  # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
@@ -4251,7 +4270,7 @@ cmd_end() {
     for i in 1 2 3 4 5 6; do sleep 0.5; hud_alive || break; done
     hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
   fi
-  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" \
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \

@@ -7009,7 +7009,7 @@ printf '%s\n' "$$" > "$read_home/hud.pid"
 printf '%s\n' "$(date +%s)" > "$read_home/hud.alive"
 
 # Value: protects=dw wait-user --read opens the reading card: ask.json holds the question's words, ok 次へ, no 中断,
-#   buttons ["読んでいます"] and read true, and 次へ ends the wait with exit 0;
+#   buttons ["読んでいます", "Playground"] (issue 74) and read true, and 次へ ends the wait with exit 0;
 #   fails_when=--read is taken as words of the question, a preset label is missing, a button for questions
 #   (もっと詳しく) is added, or read is absent;
 #   no_claim=how the HUD draws the card (ask.json is read back; no HUD runs, hud.pid is this check's own pid)
@@ -7020,8 +7020,8 @@ for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.
 open_card=$(jq -c '[.text, .ok, .no, .buttons, .read]' "$read_home/ask.json" 2>/dev/null)
 answer_card "$read_home" ok
 wait "$open_pid"; open_rc=$?
-if [ "$open_card" = '["ページ 3 を読んでください","次へ","中断",["読んでいます"],true]' ] && [ "$open_rc" = 0 ]; then
-  pass "dw wait-user --read opens the reading card: 次へ / 中断 and the one feedback button 読んでいます"
+if [ "$open_card" = '["ページ 3 を読んでください","次へ","中断",["読んでいます","Playground"],true]' ] && [ "$open_rc" = 0 ]; then
+  pass "dw wait-user --read opens the reading card: 次へ / 中断 and the feedback buttons 読んでいます and Playground"
 else
   fail "reading card: ask.json=$open_card rc=$open_rc out=$(cat "$read_home/open.out") err=$(cat "$read_home/open.err")"
 fi
@@ -7063,28 +7063,31 @@ else
   fail "--wait on a reading card: first rc=$left_rc then rc=$again_rc out=$(cat "$read_home/again.out") err=$(cat "$read_home/again.err")"
 fi
 
-# Value: protects=a wait-user card for the user's own step (no --read) has no read key in ask.json, and its
-#   second answer (できない・中断) still exits 1 with the line that sends the agent to ask in the chat;
-#   fails_when=every wait-user card becomes a pause, or ask.json carries read for a card opened without --read;
+# Value: protects=a wait-user card for the user's own step (no --read) has no read key and no feedback button in
+#   ask.json (no 読んでいます and no Playground, issue 74), and its second answer (できない・中断) still exits 1 with the line
+#   that sends the agent to ask in the chat;
+#   fails_when=every wait-user card becomes a pause, or ask.json carries read or the reading card's buttons for a card
+#   opened without --read;
 #   no_claim=none beyond protects
 rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user "ログインしてください" > "$read_home/step.out" 2> "$read_home/step.err" &
 step_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
 step_has_read=$(jq -r 'has("read")' "$read_home/ask.json" 2>/dev/null)
+step_buttons=$(jq -c '.buttons' "$read_home/ask.json" 2>/dev/null)
 answer_card "$read_home" no
 wait "$step_pid"; step_rc=$?
-if [ "$step_has_read" = false ] && [ "$step_rc" = 1 ] \
+if [ "$step_has_read" = false ] && [ "$step_buttons" = '[]' ] && [ "$step_rc" = 1 ] \
   && grep -qF "❌ できない・中断: the user declined / could not do it: ask in the chat what happened" "$read_home/step.out" \
   && ! grep -qF "⏸" "$read_home/step.out"; then
   pass "できない・中断 on a card for the user's own step still asks what happened"
 else
-  fail "card for the user's own step: has read=$step_has_read rc=$step_rc out=$(cat "$read_home/step.out") err=$(cat "$read_home/step.err")"
+  fail "card for the user's own step: has read=$step_has_read buttons=$step_buttons rc=$step_rc out=$(cat "$read_home/step.out") err=$(cat "$read_home/step.err")"
 fi
 
 # Value: protects=--ok, --no and --button beside --read, before it and after it, rename the answers and add a
-#   button after 読んでいます (the preset is applied once every flag is read);
-#   fails_when=the preset overwrites a label given before --read, or a --button lands before 読んでいます;
+#   button after 読んでいます and Playground (the preset is applied once every flag is read);
+#   fails_when=the preset overwrites a label given before --read, or a --button lands before 読んでいます or Playground;
 #   no_claim=none beyond protects
 # Open one reading card with dw wait-user ARGS, print [text, ok, no, buttons, read] of its ask.json, answer 次へ
 read_card_with() {
@@ -7101,10 +7104,10 @@ flags_ok_after=$(read_card_with --read "X" --ok "読みました" --button "あ�
 flags_ok_before=$(read_card_with --ok "読みました" --button "あとで" --read "X")
 flags_no_after=$(read_card_with --read "X" --no "今日はここまで")
 flags_no_before=$(read_card_with --no "今日はここまで" --read "X")
-if [ "$flags_ok_after" = '["X","読みました","中断",["読んでいます","あとで"],true]' ] \
-  && [ "$flags_ok_before" = '["X","読みました","中断",["読んでいます","あとで"],true]' ] \
-  && [ "$flags_no_after" = '["X","次へ","今日はここまで",["読んでいます"],true]' ] \
-  && [ "$flags_no_before" = '["X","次へ","今日はここまで",["読んでいます"],true]' ]; then
+if [ "$flags_ok_after" = '["X","読みました","中断",["読んでいます","Playground","あとで"],true]' ] \
+  && [ "$flags_ok_before" = '["X","読みました","中断",["読んでいます","Playground","あとで"],true]' ] \
+  && [ "$flags_no_after" = '["X","次へ","今日はここまで",["読んでいます","Playground"],true]' ] \
+  && [ "$flags_no_before" = '["X","次へ","今日はここまで",["読んでいます","Playground"],true]' ]; then
   pass "--ok, --no and --button beside --read, before it and after it, rename the answers and add a button"
 else
   fail "flags beside --read: ok after=$flags_ok_after ok before=$flags_ok_before no after=$flags_no_after no before=$flags_no_before"
@@ -7139,6 +7142,93 @@ if [ "$askread_rc" = 1 ] && [ "$(cat "$read_home/askread.err")" = "dw: dw ask ta
   pass "dw ask takes no --read"
 else
   fail "dw ask --read: rc=$askread_rc err=$(cat "$read_home/askread.err") ask.json=$([ -e "$read_home/ask.json" ] && echo yes || echo no)"
+fi
+
+echo "== dw wait-user --read: the Playground button and its reminder (issue 74)"
+play_home="$scratch/ask-playground"
+mkdir -p "$play_home/bridge"
+printf '%s\n' "$$" > "$play_home/hud.pid"
+printf '%s\n' "$(date +%s)" > "$play_home/hud.alive"
+# The time of a press, and its reminder as dw prints it
+play_epoch=1765775100
+play_line="↩ Playground since $(date -r "$play_epoch" +%H:%M): check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step"
+# Open a reading card with dw wait-user ARGS in the background; PLAY_PID and PLAY_ID say which
+open_play_card() {
+  rm -f "$play_home/ask.json" "$play_home/ask-waiter" "$play_home"/ask-answer.* "$play_home/bridge/inbox.jsonl"
+  DW_HOME="$play_home" DW_ASK_WAIT=5 scripts/dw wait-user "$@" > "$play_home/play.out" 2> "$play_home/play.err" &
+  PLAY_PID=$!
+  for _ in $(seq 1 100); do [ -f "$play_home/ask-waiter" ] && [ -f "$play_home/ask.json" ] && break; sleep 0.02; done
+  PLAY_ID=$(jq -r '.id' "$play_home/ask.json" 2>/dev/null)
+}
+
+# Value: protects=issue 74: the answer that follows a Playground press on that card prints the reminder on the line
+#   right after its ✅ (次へ) or ⏸ (中断) line, with the time of the press, and uses the mark up;
+#   fails_when=take_ask_answer does not read ask-playground, prints the reminder somewhere else, or leaves the mark for
+#   the next answer;
+#   seam=the mark written as the HUD writes it (<card id> <epoch>); the answer written as the HUD writes it (answer_card);
+#   no_claim=the HUD's writing of the mark (W96 in hud-acting-check)
+open_play_card --read "ページ 4 を読んでください"
+printf '%s %s' "$PLAY_ID" "$play_epoch" > "$play_home/ask-playground"
+answer_card "$play_home" ok
+wait "$PLAY_PID"; play_next_rc=$?
+play_next_lines=$(head -n 2 "$play_home/play.out")
+play_next_mark=$([ -e "$play_home/ask-playground" ] && echo left || echo used)
+open_play_card --read "ページ 5 を読んでください"
+printf '%s %s' "$PLAY_ID" "$play_epoch" > "$play_home/ask-playground"
+answer_card "$play_home" no
+wait "$PLAY_PID"; play_pause_rc=$?
+play_pause_lines=$(head -n 2 "$play_home/play.out")
+if [ "$play_next_rc" = 0 ] && [ "$play_next_lines" = "✅ 次へ: the user answered yes / finished
+$play_line" ] && [ "$play_next_mark" = used ] \
+  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "⏸ 中断: the user paused the reading: ask nothing. Say it on the bar and wait for their message
+$play_line" ] && [ ! -e "$play_home/ask-playground" ]; then
+  pass "after a Playground press, 次へ and 中断 print the reminder on the line after ✅ and ⏸, and use the mark up"
+else
+  fail "Playground reminder: next rc=$play_next_rc lines='$play_next_lines' mark $play_next_mark / pause rc=$play_pause_rc lines='$play_pause_lines'"
+fi
+
+# Value: protects=issue 74: dw wait-user --wait, taking the wait up again on a reading card left open (exit 75), prints
+#   the reminder of a Playground press made meanwhile;
+#   fails_when=the --wait path reads no mark, or reads it under another id than the card's;
+#   seam=as above;
+#   no_claim=none beyond protects
+rm -f "$play_home/ask.json" "$play_home/ask-waiter" "$play_home"/ask-answer.*
+DW_HOME="$play_home" DW_ASK_WAIT=1 scripts/dw wait-user --read "ページ 6 を読んでください" > /dev/null 2>&1
+play_left_rc=$?
+play_left_id=$(jq -r '.id' "$play_home/ask.json" 2>/dev/null)
+printf '%s %s' "$play_left_id" "$play_epoch" > "$play_home/ask-playground"
+DW_HOME="$play_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$play_home/again.out" 2> "$play_home/again.err" &
+play_again_pid=$!
+for _ in $(seq 1 100); do [ -f "$play_home/ask-waiter" ] && break; sleep 0.02; done
+answer_card "$play_home" ok
+wait "$play_again_pid"; play_again_rc=$?
+if [ "$play_left_rc" = 75 ] && [ "$play_again_rc" = 0 ] && [ "$(sed -n 2p "$play_home/again.out")" = "$play_line" ]; then
+  pass "dw wait-user --wait on a reading card left open prints the reminder of a Playground press"
+else
+  fail "Playground reminder after --wait: left rc=$play_left_rc rc=$play_again_rc out=$(cat "$play_home/again.out") err=$(cat "$play_home/again.err")"
+fi
+
+# Value: protects=issue 74: a card on which Playground was not pressed prints what it printed before, also when
+#   ask-playground holds the mark of another card, which stays as it is; a new card removes the mark of the card before;
+#   fails_when=take_ask_answer prints a reminder for any mark, removes a mark that is not its card's, or cmd_ask leaves the
+#   mark of an earlier card for the next one;
+#   seam=as above;
+#   no_claim=what the HUD does with a mark of another card (U286)
+open_play_card --read "ページ 7 を読んでください"
+printf 'some-other-card %s' "$play_epoch" > "$play_home/ask-playground"
+answer_card "$play_home" ok
+wait "$PLAY_PID"; play_other_rc=$?
+play_other_out=$(cat "$play_home/play.out")
+play_other_mark=$(cat "$play_home/ask-playground" 2>/dev/null)
+open_play_card --read "ページ 8 を読んでください"
+play_new_mark=$([ -e "$play_home/ask-playground" ] && echo left || echo removed)
+answer_card "$play_home" ok
+wait "$PLAY_PID"
+if [ "$play_other_rc" = 0 ] && ! printf '%s' "$play_other_out" | grep -q '↩' && [ "$play_other_mark" = "some-other-card $play_epoch" ] \
+  && [ "$play_new_mark" = removed ]; then
+  pass "a card without a Playground press prints no reminder, a mark of another card stays, and a new card removes the mark"
+else
+  fail "Playground mark of another card: rc=$play_other_rc out='$play_other_out' mark='$play_other_mark' after a new card: $play_new_mark"
 fi
 
 echo "== The Prompt card's files: ask.json by rename, answers named by card (issue 71)"
@@ -7269,9 +7359,10 @@ else
 fi
 
 # Value: protects=issue 71: dw start and dw end remove the Prompt card's files (ask.json, ask-waiter, every
-#   ask-answer.<id>), so a card, a waiter or an answer of an earlier walkthrough is never read by the next one;
-#   fails_when=cmd_start leaves ask.json (the new HUD would show the old card), or cmd_end leaves ask-waiter or an
-#   ask-answer.<id>;
+#   ask-answer.<id>, and ask-playground of issue 74), so a card, a waiter, an answer or a Playground mark of an earlier
+#   walkthrough is never read by the next one;
+#   fails_when=cmd_start leaves ask.json (the new HUD would show the old card), or cmd_end leaves ask-waiter, an
+#   ask-answer.<id> or ask-playground;
 #   seam=dw's functions sourced with the stand-ins of the cmd_start and cmd_end cases above; the files planted first;
 #   no_claim=the HUD's own reading of those files at launch
 plant_card_files() {
@@ -7279,10 +7370,11 @@ plant_card_files() {
   printf '99999 old-1' > "$1/ask-waiter"
   printf 'old-1 ok\n' > "$1/ask-answer.old-1"
   printf 'old-2 no\n' > "$1/ask-answer.old-2"
+  printf 'old-1 1765775100' > "$1/ask-playground"
 }
 card_files_left() {
   local left=""
-  for f in "$1/ask.json" "$1/ask-waiter" "$1"/ask-answer.*; do [ -e "$f" ] && left="$left ${f##*/}"; done
+  for f in "$1/ask.json" "$1/ask-waiter" "$1"/ask-answer.* "$1/ask-playground"; do [ -e "$f" ] && left="$left ${f##*/}"; done
   printf '%s' "${left# }"
 }
 card_start_home="$scratch/ask-card-start"
@@ -7307,7 +7399,7 @@ DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" bash -c '
 ' _ "$scratch/dwlib" >/dev/null 2>&1
 end_left=$(card_files_left "$card_start_home")
 if [ -z "$start_left" ] && [ -z "$end_left" ]; then
-  pass "dw start and dw end remove ask.json, ask-waiter and every ask-answer.<id>"
+  pass "dw start and dw end remove ask.json, ask-waiter, every ask-answer.<id> and ask-playground"
 else
   fail "the Prompt card's files left: after dw start '$start_left', after dw end '$end_left'"
 fi

@@ -304,9 +304,16 @@ enum AskHandover {
     static func take(_ path: String, holdingAt held: String) -> HeldCard? {
         // One rename: dw's next card, written by its own rename, can only land beside what is held here
         guard rename(path, held) == 0 else { return nil }
-        let data = FileManager.default.contents(atPath: held) ?? Data()
-        let id = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
-        return HeldCard(path: held, id: id)
+        return HeldCard(path: held, id: id(at: held))
+    }
+
+    /// The id of the card in a file, without taking it.
+    ///
+    /// @param path - `ask.json`, or the name a card is held under.
+    /// @returns The string `id`, or nil when the file is missing or is no JSON object with one.
+    static func id(at path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
     }
 
     /// Put a held card back at `ask.json`, unless a card stands there now: that one is newer and wins.
@@ -440,6 +447,8 @@ enum AskNotificationRule {
     /// @param label - The words on the pressed answer.
     /// @param secondAnswer - True for the second answer (`--no`, 中断 on a reading card), false for the first.
     /// @param readingCard - True when the card's `ask.json` holds `"read": true` ({@link isReadingCard}).
+    /// @param playgroundSince - The time of a Playground press on the card ({@link clock}), whose reminder this
+    ///   answer carries as its last line (issue 74); nil when there is none.
     /// @returns The `text` of the inbox line.
     ///
     /// @example
@@ -447,10 +456,104 @@ enum AskNotificationRule {
     /// lateAnswerMessage(question: "🙋 解説 2 を読む", label: "中断", secondAnswer: true, readingCard: true)
     /// // "[HUD] 🙋 解説 2 を読む → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"
     /// ```
-    static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, readingCard: Bool) -> String {
+    static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, readingCard: Bool,
+                                  playgroundSince: String? = nil) -> String {
         let pressed = "[HUD] \(question) → 「\(label)」を押しました"
         // Only a reading card's second answer is a pause; every other press keeps the plain message
-        return secondAnswer && readingCard ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
+        let answered = secondAnswer && readingCard ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
+        // After a Playground press, the last line reminds the agent to check what the walkthrough set up
+        return playgroundSince.map { answered + "\n" + playgroundReminder(since: $0) } ?? answered
+    }
+
+    /// The reading card's second feedback button, after 読んでいます: the user leaves the pages to try things in
+    /// their own editor and local environment (issue 74). `dw wait-user --read` puts it on every reading card.
+    static let playgroundLabel = "Playground"
+
+    /// The Playground button's tooltip.
+    static let playgroundToolTip = "自分のエディタで試してきます。Claude は何も触らずに待ちます。戻ったら「次へ」"
+
+    /// The second line of a Playground press on a reading card: what the press means for the agent.
+    static let playgroundPressLine = "利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。"
+
+    /// The message a feedback button sends to the agent.
+    ///
+    /// Why it exists: a Playground press says three things the label alone does not (the user tries things
+    /// themselves, may be away long, and may change what the walkthrough set up), so that the agent acts on
+    /// it without the manual in view, as the reply to 中断 does (issue 74). Called by `HUD.askExtraTapped`.
+    ///
+    /// @param question - The question as the session is told about it: its icon as text, then the words.
+    /// @param label - The words on the pressed button.
+    /// @param readingCard - True on a reading card ({@link isReadingCard}): only there is Playground the built-in button.
+    /// @returns The `text` of the inbox line: one line, and a second for Playground on a reading card.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます", readingCard: true)
+    /// // "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）"
+    /// ```
+    static func feedbackMessage(question: String, label: String, readingCard: Bool) -> String {
+        let pressed = "[HUD] フィードバック「\(label)」（確認「\(question)」は開いたままです）"
+        // A --button "Playground" an agent puts on another card stays a plain label
+        guard readingCard, label == playgroundLabel else { return pressed }
+        return pressed + "\n" + playgroundPressLine
+    }
+
+    /// The time of a Playground press on a card, from `ask-playground`.
+    ///
+    /// Why it exists: the HUD writes `<card id> <epoch>` at the first press, and the answer that follows on
+    /// that card, by `dw` or as a late answer, or the first Prompt, carries a reminder with its time
+    /// (issue 74). A mark of another card makes no reminder. Called by `HUD.updateAsk`, `HUD.answerAsk` and
+    /// `HUD.submitPrompt`.
+    ///
+    /// @param contents - The text of `ask-playground`.
+    /// @param cardID - The card asked about.
+    /// @returns When the press was, or nil for a mark of another card or a line of any other shape.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100", cardID: "1765780800-4242") // 2025-12-15 06:45 UTC
+    /// ```
+    static func playgroundMark(contents: String, cardID: String) -> Date? {
+        let parts = contents.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+        guard parts.count == 2, String(parts[0]) == cardID, let epoch = Int(parts[1]), epoch > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(epoch))
+    }
+
+    /// A time as `HH:MM`, the way the button and the reminder show the time of a press.
+    ///
+    /// @param date - The time.
+    /// @param timeZone - The clock it is read on: the Mac's own, or a fixed one in a test.
+    static func clock(_ date: Date, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// The Playground button after the press, until the card closes: `✓ Playground 14:05`.
+    ///
+    /// @param since - The time of the first press, as {@link clock} writes it.
+    static func playgroundPressedTitle(since: String) -> String { "✓ \(playgroundLabel) \(since)" }
+
+    /// The last line of what reaches the agent after a Playground press: the late answer on that card, or
+    /// the first Prompt from the Mirror.
+    ///
+    /// @param since - The time of the press, as {@link clock} writes it.
+    static func playgroundReminder(since: String) -> String {
+        "↩ \(since) から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。"
+    }
+
+    /// A Prompt from the Mirror, with the Playground reminder after the user's words when a press is not
+    /// yet followed by anything that carried it.
+    ///
+    /// Why it exists: the reader may come back by writing in the Mirror instead of pressing 次へ, and the
+    /// agent must check the state before it answers (issue 74). Called by `HUD.submitPrompt`.
+    ///
+    /// @param text - The Prompt as typed.
+    /// @param since - The time of the press, or nil when there is no reminder to carry.
+    static func promptCarryingPlayground(_ text: String, since: String?) -> String {
+        since.map { text + "\n" + playgroundReminder(since: $0) } ?? text
     }
 
     /// Where a press on a Prompt card goes, and whether the card's `ask.json` goes with it.

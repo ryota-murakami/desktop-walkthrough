@@ -10,6 +10,7 @@
 // - One line appended to a file dw and the Bridges write too: whole, never through a link or into a pipe (U278 to U280)
 // - ask.json taken by rename at a press, a card not pressed put back, a newer card left in place (U281)
 // - Which dw waits for which card, and an answer whose dw is gone taken back (U282 and U283)
+// - The reading card's Playground button: its message, its mark, its button and its reminder (U284 to U287)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -796,5 +797,97 @@ func askWaiterTests(_ report: TestReport) {
         expect.equal(takenWhileWaiting, .taken, "an answer file gone, its dw still alive")
         expect.equal(waiting, .waiting, "an answer file there, its dw waiting")
         expect.equal(left, .takeBack, "an answer file there, no dw waiting for its card")
+    }
+}
+
+/// U284 to U287: the reading card's Playground button and the reminder that follows a press on it (issue 74).
+func playgroundTests(_ report: TestReport) {
+    // Value: protects=issue 74: a press on Playground on a reading card tells the agent, in a second line, that the user
+    //   left to try things in their own editor, may be away long, and has probably changed what the walkthrough set up;
+    //   読んでいます keeps its one line, and a --button "Playground" on another card is a plain label;
+    //   fails_when=feedbackMessage drops or rewords the second line, adds it to every feedback press, or adds it on a card
+    //   that is not a reading card;
+    //   seam=none;
+    //   no_claim=that askExtraTapped sends this text (W96 in hud-acting-check)
+    report.test("U284", "Playground on a reading card sends a second line that says the user went to try things themselves; other presses send one") { expect in
+        // Arrange
+        let question = "🙋 ページ 4 を読んでください"
+        // Act
+        let playground = AskNotificationRule.feedbackMessage(question: question, label: "Playground", readingCard: true)
+        let reading = AskNotificationRule.feedbackMessage(question: question, label: "読んでいます", readingCard: true)
+        let elsewhere = AskNotificationRule.feedbackMessage(question: "🙋 設定を開いてください", label: "Playground", readingCard: false)
+        // Assert
+        expect.equal(playground, "[HUD] フィードバック「Playground」（確認「🙋 ページ 4 を読んでください」は開いたままです）\n利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。",
+                     "message of Playground on a reading card")
+        expect.equal(reading, "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）", "message of 読んでいます on a reading card")
+        expect.equal(elsewhere, "[HUD] フィードバック「Playground」（確認「🙋 設定を開いてください」は開いたままです）",
+                     "message of a --button Playground on a card that is not a reading card")
+    }
+
+    // Value: protects=issue 74: an answer that reaches the agent as a late answer after a Playground press ends with the
+    //   reminder to check the state, after the pause hint on 中断; an answer with no press is the message it always was;
+    //   fails_when=lateAnswerMessage drops the reminder, puts it before the pause hint, or adds it without a press;
+    //   seam=none;
+    //   no_claim=that answerAsk reads the mark of the card pressed and removes it (W97 in hud-acting-check)
+    report.test("U285", "a late answer after a Playground press ends with the reminder to check what the walkthrough set up") { expect in
+        // Arrange
+        let question = "🙋 ページ 4 を読んでください"
+        // Act
+        let next = AskNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, readingCard: true, playgroundSince: "14:05")
+        let paused = AskNotificationRule.lateAnswerMessage(question: question, label: "中断", secondAnswer: true, readingCard: true, playgroundSince: "14:05")
+        let noPress = AskNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, readingCard: true, playgroundSince: nil)
+        // Assert
+        expect.equal(next, "[HUD] 🙋 ページ 4 を読んでください → 「次へ」を押しました\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。",
+                     "late 次へ after a Playground press at 14:05")
+        expect.equal(paused, "[HUD] 🙋 ページ 4 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。",
+                     "late 中断 after a Playground press at 14:05")
+        expect.equal(noPress, "[HUD] 🙋 ページ 4 を読んでください → 「次へ」を押しました", "late 次へ with no Playground press")
+    }
+
+    // Value: protects=issue 74: ask-playground counts for the card it names: "<card id> <epoch>" gives the time of the
+    //   press; a mark of another card, a mark without a time or with one that is no whole number, more than two parts,
+    //   and an empty file give none, so no reminder is made up for a card that was not pressed;
+    //   fails_when=playgroundMark ignores the card id, reads a time that is no number, or reads a part of the line;
+    //   seam=none;
+    //   no_claim=dw's reading of the same file (scripts/dw-check)
+    report.test("U286", "the Playground mark gives the time of the press for its own card, and nothing for another card or a malformed line") { expect in
+        // Act
+        let own = AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100\n", cardID: "1765780800-4242")
+        let other = AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100", cardID: "1765780900-4343")
+        let noTime = AskNotificationRule.playgroundMark(contents: "1765780800-4242", cardID: "1765780800-4242")
+        let notANumber = AskNotificationRule.playgroundMark(contents: "1765780800-4242 14:05", cardID: "1765780800-4242")
+        let threeParts = AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100 9", cardID: "1765780800-4242")
+        let empty = AskNotificationRule.playgroundMark(contents: "", cardID: "1765780800-4242")
+        // Assert
+        expect.equal(own, Date(timeIntervalSince1970: 1_765_781_100), "the mark of the card itself")
+        expect.equal(other, nil, "the mark of another card")
+        expect.equal(noTime, nil, "a mark without a time")
+        expect.equal(notANumber, nil, "a mark whose time is no whole number")
+        expect.equal(threeParts, nil, "a mark of three parts")
+        expect.equal(empty, nil, "an empty mark")
+    }
+
+    // Value: protects=issue 74: the time of the press reads HH:MM on the reader's clock, the pressed button reads
+    //   ✓ Playground 14:05, and the first Prompt after the press carries the same reminder line as a late answer, after
+    //   the user's own words;
+    //   fails_when=the clock takes another time zone or format, the button's words change, or the Prompt's reminder
+    //   differs from the late answer's or comes before the user's words;
+    //   seam=a fixed time zone (Asia/Tokyo) instead of the Mac's own;
+    //   no_claim=that the HUD sends the Prompt with it once (W97 in hud-acting-check)
+    report.test("U287", "a Playground press at 14:05 reads ✓ Playground 14:05 on its button, and the first Prompt after it carries the reminder") { expect in
+        // Arrange
+        let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+        let pressedAt = Date(timeIntervalSince1970: 1_765_775_100)
+        // Act
+        let since = AskNotificationRule.clock(pressedAt, timeZone: tokyo)
+        let title = AskNotificationRule.playgroundPressedTitle(since: since)
+        let prompt = AskNotificationRule.promptCarryingPlayground("この関数は何を返しますか", since: since)
+        let promptNoPress = AskNotificationRule.promptCarryingPlayground("この関数は何を返しますか", since: nil)
+        // Assert
+        expect.equal(since, "14:05", "the clock of the press in Tokyo")
+        expect.equal(title, "✓ Playground 14:05", "the button's title after the press")
+        expect.equal(prompt, "この関数は何を返しますか\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。",
+                     "the first Prompt after the press")
+        expect.equal(promptNoPress, "この関数は何を返しますか", "a Prompt with no press before it")
     }
 }

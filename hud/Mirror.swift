@@ -709,10 +709,15 @@ extension HUD {
     func submitPrompt(_ text: String) -> Bool {
         // Capture send time before publishing so an immediate ack from watch-inbox or a hook is not rejected as stale
         let sentAt = Date()
-        guard appendLine(inboxPath, ["text": text.trimmingCharacters(in: .whitespacesAndNewlines)]) else {
+        // The first Prompt after a Playground press on the open card carries the reminder to check the state
+        let playgroundSince = askID.isEmpty ? nil : playgroundMark(for: askID).map { AskNotificationRule.clock($0) }
+        let prompt = AskNotificationRule.promptCarryingPlayground(text.trimmingCharacters(in: .whitespacesAndNewlines), since: playgroundSince)
+        guard appendLine(inboxPath, ["text": prompt]) else {
             noteNotSent("メッセージ")
             return false
         }
+        // Used up once the line that carries it is written
+        if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         notePending("メッセージ", route: .message, at: sentAt)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
         return true
