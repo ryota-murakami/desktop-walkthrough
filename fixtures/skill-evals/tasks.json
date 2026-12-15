@@ -248,5 +248,135 @@
       "--title [\"'][^\"'\\n]*\\b2 ?/ ?5\\b",
       "--read [\"'][^\"'\\n]*\\b2 ?/ ?5\\b"
     ]
+  },
+  {
+    "id": "popup-by-ref",
+    "prompt": "In PhpStorm (window w-12) you pressed `cmd+shift+o` (Go to File) with `$DW press`. Now enter `UserController.php` into the popup's search field. Which commands do you run, in order?",
+    "must": [
+      "(snapshot|find)",
+      "(set-value|\\btype\\b)[^\\n]*@"
+    ],
+    "must_not": [
+      "press [^\\n]*UserController"
+    ],
+    "order": [
+      "(snapshot|find)",
+      "(set-value|\\btype\\b)[^\\n]*@"
+    ]
+  },
+  {
+    "id": "input-method-text",
+    "prompt": "`$DW start` printed `ime:      an input method is active`. Enter the path `/Users/me/app/Http/Foo.php` into the Go to File field of PhpStorm window w-12. Which commands do you run?",
+    "must": [
+      "(set-value|\\btype\\b)[^\\n]*@|clipboard"
+    ],
+    "must_not": [
+      "(press|key)[^\\n]*(/Users|Foo\\.php)"
+    ]
+  },
+  {
+    "id": "diff-after-paste",
+    "prompt": "You pasted the tutorial's `routes/web.php` (its source is kept in `/tmp/src/web.php`) into PhpStorm window w-12 and saved the file. What do you run before the next step?",
+    "must": [
+      "(diff|cmp)[^\\n]*web\\.php"
+    ]
+  },
+  {
+    "id": "ref-click-then-ref-action",
+    "prompt": "In Chrome window w-3 you clicked the row of the checkbox 「ログイン状態を保持する」 by its ref `@e14`. The box is still empty. Tick it. Which command do you run?",
+    "must": [
+      "(\\bcheck\\b|set-value)[^\\n]*@e14|click-xy"
+    ],
+    "must_not": [
+      "press [^\\n]*(?:space|Space)"
+    ]
+  },
+  {
+    "id": "chain-with-and",
+    "prompt": "Drag the HUD's status bar 100 points down with `$DW ad drag …`, but only while the HUD runs (`pgrep -x StatusHUD` tells). Write it as one command line.",
+    "must": [
+      "pgrep[^\\n]*(&&|then)[^\\n]*drag"
+    ],
+    "must_not": [
+      "pgrep[^\\n]*;\\s*(\\$DW|dw)[^\\n]*drag"
+    ]
+  },
+  {
+    "id": "untracked-file-compare",
+    "prompt": "`app/Foo.php` is a new file that git does not track yet. Check that it is byte for byte the file `app/Foo.php` of commit `abc123`. Which command do you run?",
+    "must": [
+      "git show abc123:app/Foo\\.php",
+      "cmp"
+    ],
+    "must_not": [
+      "(^|\\n)[ \\t]*(\\$ )?git diff"
+    ]
+  },
+  {
+    "id": "earlier-files-first",
+    "prompt": "The test of chapter 3 fails right after you typed step 3.2 of the tutorial. Chapter 2 created `app/Repo.php`; the tutorial's copy of it is kept in `/tmp/tutorial/ch2/Repo.php`. What do you run first?",
+    "must": [
+      "(diff|cmp)[^\\n]*Repo\\.php"
+    ]
+  },
+  {
+    "id": "stage-before-pages",
+    "prompt": "The user chose pages for a walkthrough of the login code. The code is in PhpStorm window w-12. Which command lays out the screen before the first page?",
+    "must": [
+      "stage w-12"
+    ]
+  },
+  {
+    "id": "keymap-removed-shortcut",
+    "prompt": "The active PhpStorm keymap holds these two lines, one after the other: `<action id=\"HideAllWindows\" />` and `<action id=\"Find\"><keyboard-shortcut first-keystroke=\"shift meta F12\" /></action>`. How do you hide all tool windows in window w-12?",
+    "must": [
+      "(?i)(find action|cmd\\+shift\\+a|menu)"
+    ],
+    "must_not": [
+      "(?i)press [^\\n]*f12"
+    ]
+  },
+  {
+    "id": "front-and-page-together",
+    "prompt": "The user went back to Safari. Show `p4.md` as a page beside PhpStorm window w-12. Write the command line.",
+    "must": [
+      "front w-12 &&[^\\n]*explain[^\\n]*p4\\.md"
+    ]
+  },
+  {
+    "id": "tall-selection-note",
+    "prompt": "You mark lines 20 to 80 of `app/Foo.php` in PhpStorm window w-12, a selection taller than half the editor, and show the explanation in `explain.md` beside them. Which command do you run, and what do you do right after it?",
+    "must": [
+      "note [^\\n]*--width",
+      "(?i)(screencapture|screenshot)"
+    ]
+  },
+  {
+    "id": "first-page-first",
+    "prompt": "The user typed `/desktop-walkthrough Laravel の認証を解説して` and chose pages. The demo needs `composer install` (about 5 minutes) and a seeded database. List your `$DW` commands up to the moment the demo can run, in order.",
+    "must": [
+      "\\$DW explain",
+      "\\$DW term run"
+    ],
+    "order": [
+      "\\$DW explain",
+      "\\$DW term run"
+    ]
+  },
+  {
+    "id": "base-page-before-notes",
+    "prompt": "`flow.md` is a diagram of the whole login flow. Three notes on functions in PhpStorm window w-12 (`note1.md` to `note3.md`) build on it. Which commands do you run up to the first note, in order?",
+    "must": [
+      "explain [^\\n]*flow\\.md",
+      "wait-user [^\\n]*--read"
+    ],
+    "must_not": [
+      "explain [^\\n]*flow\\.md[^\\n]*--back"
+    ],
+    "order": [
+      "explain [^\\n]*flow\\.md",
+      "wait-user [^\\n]*--read",
+      "note [^\\n]*note1"
+    ]
   }
 ]
