@@ -9735,6 +9735,31 @@ else
   fail "dw debug break after its breakpoint was removed in the IDE (exit $code): $out | sent $(debug_calls xdebug_set_breakpoints) | record $(jq -c '.s.breakpoints' "$debug_home/debug/sessions.json")"
 fi
 
+# Value: protects=#59 row 27: when two breakpoints of dw's are recorded at one place, and one is gone from the IDE
+#   while the other moved with its code and is still there, asking for that place again drops the record of the one
+#   that is gone alone: the one the IDE still has stays dw's, so dw debug end takes it back;
+#   fails_when=the record is filtered by the place: both ids leave it, and the breakpoint that moved stays in the IDE
+#   after dw debug end with no record of dw's;
+#   seam=sessions.json is given the two records by hand; the stand-in IDE lists the moved one at its new line;
+#   no_claim=how an IDE comes to give two ids at one place (the record holds where dw set them)
+# Arrange: bp-gone and bp-moved recorded at a.ts:3; the IDE has bp-moved alone, at line 5 by now
+debug_attached
+jq --arg file "$debug_web/a.ts" '.s.breakpoints = [{id: "bp-gone", file: $file, line: 3}, {id: "bp-moved", file: $file, line: 3}]' \
+  "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_scene_change ide --arg file "file://$debug_web/a.ts" '.breakpoints = [{id: "bp-moved", file: $file, line: 5, owner: "agent"}]'
+# Act
+debug_dw break s a.ts:3
+# Assert
+recorded=$(jq -c '[.s.breakpoints[].id] | sort' "$debug_home/debug/sessions.json" 2>&1)
+new_id=$(jq -r '.s.breakpoints[] | select(.id != "bp-moved") | .id' "$debug_home/debug/sessions.json" 2>/dev/null)
+if [ "$code" = 0 ] && [ "$out" = "break: a.ts:3 set" ] && [ -n "$new_id" ] && [ "$new_id" != bp-gone ] \
+  && [ "$(jq -c '[.s.breakpoints[].id | select(. == "bp-moved" or . == "bp-gone")]' "$debug_home/debug/sessions.json")" = '["bp-moved"]' ] \
+  && [ "$(jq -r '.s.breakpoints | length' "$debug_home/debug/sessions.json")" = 2 ]; then
+  pass "dw debug break at a place two of its records share drops the one that is gone and keeps the one the IDE still has"
+else
+  fail "dw debug break at a place two records share (exit $code): $out | record $recorded"
+fi
+
 # Value: protects=a second PhpStorm session on a page origin that a session of dw's debugs already is refused before the
 #   IDE hears of it: the first session keeps its Chrome and its session;
 #   fails_when=the second attach closes the first session's live Chrome as a leftover, or is handed the first session's

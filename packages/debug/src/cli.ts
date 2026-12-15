@@ -771,10 +771,9 @@ async function breakpoints(context: Context, args: string[]): Promise<number> {
       : {
           ...stored,
           breakpoints: [
-            ...stored.breakpoints.filter(
-              (ownOne) =>
-                !placed.stale.some((gone) => gone.file === ownOne.file && gone.line === ownOne.line),
-            ),
+            // By its id: another recorded breakpoint that once stood at the same place, and moved with its
+            // code since, is still in the IDE and stays dw's
+            ...stored.breakpoints.filter((ownOne) => !placed.stale.some((gone) => gone.id === ownOne.id)),
             ...placed.set.map(asOwnBreakpoint),
           ],
         },
@@ -893,19 +892,9 @@ async function recordPause(
   const top = (await backend.stack(session.sessionId))[0]
   const file = status.position?.filePath ?? top?.file ?? ''
   const line = status.position?.line ?? top?.line ?? 0
-  // The same Pause seen again keeps its number and its start; a Pause at another place is a new one
-  // (the user resumed in the IDE, and the program went on to the next breakpoint)
-  const earlier =
-    session.pause !== null && session.pause.file === file && session.pause.line === line
-      ? session.pause
-      : null
-  const pause: PauseRecord = {
-    n: earlier?.n ?? context.state.nextPauseNumber(),
-    since: earlier?.since ?? nowSeconds(),
-    file,
-    line,
-  }
-  context.state.updateSession(name, (stored) => (stored === undefined ? null : { ...stored, pause }))
+  // Numbered against the record as it is now, in one locked step: another command may have seen this Pause since
+  // this one read the session
+  const pause = context.state.notePause(name, { file, line }, nowSeconds())
   return { pause, top }
 }
 

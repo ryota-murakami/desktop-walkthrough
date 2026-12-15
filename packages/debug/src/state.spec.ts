@@ -290,6 +290,43 @@ test('two commands that count Pauses at once give every number once', async () =
   expect(JSON.parse(fs.readFileSync(path.join(dir, 'counter.json'), 'utf8'))).toEqual({ pauses: 100 })
 })
 
+// Value: protects=#59 row 8: one Pause gets one number, also when two commands (a `wait` and a `show`) see it for the
+//   first time at the same moment, and it keeps its number and its start while the session stays at that place; a
+//   Pause at another place is the next one;
+//   fails_when=each command compares against the record it read before the other wrote: one Pause is counted twice,
+//   and its page and its Note carry two numbers;
+//   no_claim=that the IDE names the same place for both commands (it is asked by each)
+test('a Pause two commands see at once gets one number, and the next place the next', async () => {
+  // Arrange: a session that is recorded and not paused yet
+  const state = new DebugState(dir)
+  state.updateSession('fe', () => ({
+    ide: 'phpstorm',
+    backend: 'jetbrains',
+    project: '/web',
+    endpoint: 'http://127.0.0.1:64442/stream',
+    sessionId: 'sess-1',
+    config: 'X',
+    wroteConfig: null,
+    ideBrowserProfile: null,
+    ideBrowser: null,
+    pageUrl: null,
+    holdLimit: null,
+    breakpoints: [],
+    pause: null,
+  }))
+
+  // Act: two commands see the Pause at /web/a.ts:3, twenty times each; then the session pauses elsewhere
+  const ended = await Promise.all([runChild(['pause', 'fe', '20']), runChild(['pause', 'fe', '20'])])
+  const next = state.notePause('fe', { file: '/web/a.ts', line: 8 }, 1_797_340_100)
+
+  // Assert
+  const given = ended.flatMap((one) => JSON.parse(one.stdout) as number[])
+  expect(ended.map((one) => one.code)).toEqual([0, 0])
+  expect(new Set(given)).toEqual(new Set([1]))
+  expect(next).toEqual({ n: 2, since: 1_797_340_100, file: '/web/a.ts', line: 8 })
+  expect(state.storedSession('fe').pause).toEqual(next)
+})
+
 // Value: protects=two dw debug commands that each write a session's record at the same moment both keep their
 //   record: sessions.json is read, changed and written under one lock;
 //   fails_when=the later write is made from what it read before the other's write: a session's record is gone, and

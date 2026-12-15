@@ -2347,6 +2347,39 @@ var DebugState = class {
 			return pauses;
 		});
 	}
+	/**
+	* Records the Pause a session is at and returns it: a Pause at the place the record already names
+	* keeps its number and its start, one at another place gets the next number.
+	*
+	* Why it exists: a `wait` and a `show` can see one Pause for the first time at the same moment. The
+	* look at the record, the count and the write are one locked step here, so the Pause gets one number.
+	* `recordPause` in `cli.ts` calls it once the IDE said where the session is paused.
+	*
+	* @param name - The session.
+	* @param place - The paused file and line.
+	* @param now - Unix seconds, the start of a Pause that is new.
+	* @returns The Pause as recorded; a session whose record is gone by now gets a number and no record.
+	* @example
+	* state.notePause('fe', { file: '/web/a.ts', line: 3 }, 1797340000) // { n: 1, since: 1797340000, file: '/web/a.ts', line: 3 }
+	* state.notePause('fe', { file: '/web/a.ts', line: 3 }, 1797340060) // the same Pause: n 1, since 1797340000
+	*/
+	notePause(name, place, now) {
+		return this.locked(() => {
+			const known = this.records()[name]?.pause ?? null;
+			const earlier = known !== null && known.file === place.file && known.line === place.line ? known : null;
+			const pause = {
+				n: earlier?.n ?? this.nextPauseNumber(),
+				since: earlier?.since ?? now,
+				file: place.file,
+				line: place.line
+			};
+			this.updateSession(name, (stored) => stored === void 0 ? null : {
+				...stored,
+				pause
+			});
+			return pause;
+		});
+	}
 	layout() {
 		const stored = this.read("layout.json");
 		if (!isRecord(stored)) return null;
@@ -3371,7 +3404,7 @@ async function breakpoints(context, args) {
 	const placed = await placeBreakpoints(await connectedBackend(session, context.env), session.breakpoints, points);
 	context.state.updateSession(name, (stored) => stored === void 0 ? null : {
 		...stored,
-		breakpoints: [...stored.breakpoints.filter((ownOne) => !placed.stale.some((gone) => gone.file === ownOne.file && gone.line === ownOne.line)), ...placed.set.map(asOwnBreakpoint)]
+		breakpoints: [...stored.breakpoints.filter((ownOne) => !placed.stale.some((gone) => gone.id === ownOne.id)), ...placed.set.map(asOwnBreakpoint)]
 	});
 	printPlaced(context, points, placed.users);
 	if (session.pageUrl !== null && placed.set.length > 0) context.warn(`debug break: ${name} debugs a page, and a breakpoint added while it runs may not pause in code the page has loaded already: dw debug end ${name}, then dw debug attach ${name} … --break <file>:<line>, is the sure way`);
@@ -3458,19 +3491,11 @@ async function recordPause(context, name, session, backend, status) {
 	const top = (await backend.stack(session.sessionId))[0];
 	const file = status.position?.filePath ?? top?.file ?? "";
 	const line = status.position?.line ?? top?.line ?? 0;
-	const earlier = session.pause !== null && session.pause.file === file && session.pause.line === line ? session.pause : null;
-	const pause = {
-		n: earlier?.n ?? context.state.nextPauseNumber(),
-		since: earlier?.since ?? nowSeconds(),
-		file,
-		line
-	};
-	context.state.updateSession(name, (stored) => stored === void 0 ? null : {
-		...stored,
-		pause
-	});
 	return {
-		pause,
+		pause: context.state.notePause(name, {
+			file,
+			line
+		}, nowSeconds()),
 		top
 	};
 }

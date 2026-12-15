@@ -281,6 +281,39 @@ export class DebugState {
     })
   }
 
+  /**
+   * Records the Pause a session is at and returns it: a Pause at the place the record already names
+   * keeps its number and its start, one at another place gets the next number.
+   *
+   * Why it exists: a `wait` and a `show` can see one Pause for the first time at the same moment. The
+   * look at the record, the count and the write are one locked step here, so the Pause gets one number.
+   * `recordPause` in `cli.ts` calls it once the IDE said where the session is paused.
+   *
+   * @param name - The session.
+   * @param place - The paused file and line.
+   * @param now - Unix seconds, the start of a Pause that is new.
+   * @returns The Pause as recorded; a session whose record is gone by now gets a number and no record.
+   * @example
+   * state.notePause('fe', { file: '/web/a.ts', line: 3 }, 1797340000) // { n: 1, since: 1797340000, file: '/web/a.ts', line: 3 }
+   * state.notePause('fe', { file: '/web/a.ts', line: 3 }, 1797340060) // the same Pause: n 1, since 1797340000
+   */
+  notePause(name: string, place: Pick<PauseRecord, 'file' | 'line'>, now: number): PauseRecord {
+    return this.locked(() => {
+      const known = this.records()[name]?.pause ?? null
+      // The same Pause seen again (by this command or by another one meanwhile) keeps its number and its start;
+      // a Pause at another place is a new one (the user resumed in the IDE, and the program went on)
+      const earlier = known !== null && known.file === place.file && known.line === place.line ? known : null
+      const pause: PauseRecord = {
+        n: earlier?.n ?? this.nextPauseNumber(),
+        since: earlier?.since ?? now,
+        file: place.file,
+        line: place.line,
+      }
+      this.updateSession(name, (stored) => (stored === undefined ? null : { ...stored, pause }))
+      return pause
+    })
+  }
+
   layout(): DebugLayout | null {
     const stored = this.read('layout.json')
     if (!isRecord(stored)) return null
