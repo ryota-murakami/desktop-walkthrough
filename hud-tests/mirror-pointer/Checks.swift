@@ -114,6 +114,9 @@ final class MirrorPointerCheck {
     /// @returns What the box said after the click and after the key, and who was in front after the click.
     func clickAndType() -> (click: BoxState, key: BoxState, front: String, mirrorIsKey: Bool) {
         leaveDraft(caret: draftText.count, focused: true)
+        // A page that loaded again since (the Mirror's page loads once more shortly after the HUD starts) has an
+        // empty box: the draft is left once more, so the click meets a box with text
+        if !reach(within: 2, { self.box().text == draftText }) { leaveDraft(caret: draftText.count, focused: true) }
         other.bringToFront()
         hands.click(at: point(atCharacter: 8))
         let click = box(), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
@@ -138,6 +141,10 @@ final class MirrorPointerCheck {
         //   fixture's live document is busy); fails_when=the click selects, leaves the HUD behind, or the key goes
         //   elsewhere, with no modifier left set; no_claim=a modifier left set (P8)
         var p5 = Expectation()
+        // TextEdit's first launch goes on after it says it is in front (its first window comes a moment later): it is
+        // started and left to settle before the first click, which else races it
+        other.bringToFront()
+        spin(1.5)
         p5.equal(systemHoldsAModifier(), false, "a modifier held by the system before the click (flags \(systemFlags()))")
         expectWorkingClick(clickAndType(), into: &p5, "a turn runs")
         report.record("P5", "with text in the Input box and TextEdit in front, while a turn runs, one click puts the caret at the click and the next key goes in", p5)
@@ -287,7 +294,8 @@ final class MirrorPointerCheck {
         other.bringToFront()
         hud.healsStuckModifiers = true
         hands.flagOnlyKey(CGKeyCode(kVK_DownArrow), .maskShift)
-        p14.isTrue(systemHolds(.maskShift), found: "flags \(systemFlags())", expected: "Shift set in the system's state right after the key")
+        // The system takes a posted key in its own time
+        p14.isTrue(reach(within: 0.6) { systemHolds(.maskShift) }, found: "flags \(systemFlags())", expected: "Shift set in the system's state right after the key")
         let released = reach(within: 3) { !systemHolds(.maskShift) }
         p14.isTrue(released, found: "flags \(systemFlags()) 3 s later", expected: "Shift released by the HUD within 3 s")
         expectWorkingClick(clickAndType(), into: &p14, "after the HUD released Shift")

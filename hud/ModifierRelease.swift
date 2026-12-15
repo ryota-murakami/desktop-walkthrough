@@ -88,12 +88,13 @@ enum ModifierReleaseRule {
     /// Called by {@link releaseStuckModifiers} and {@link watch}.
     ///
     /// @param flags - The system's modifier flags (`CGEventSource.flagsState(.hidSystemState)`, raw).
+    /// @param only - When given, the modifiers that may be released: the others stay as they are.
     /// @returns The modifiers to release and their releases. Each release carries the flags without the released
     ///   modifiers' bits, so a held modifier, Caps Lock, Fn and the system's own bits stay as they are.
-    static func plan(flags: UInt64) -> ModifierReleasePlan {
+    static func plan(flags: UInt64, only: [ChordModifier]? = nil) -> ModifierReleasePlan {
         // Set, and the bit of neither of its keys: an event's flags set it, no key that is down
         let released = ChordModifier.allCases.filter { modifier in
-            flags & modifier.flag != 0 && flags & modifier.deviceBits == 0
+            flags & modifier.flag != 0 && flags & modifier.deviceBits == 0 && (only?.contains(modifier) ?? true)
         }
         let kept = released.reduce(flags) { $0 & ~($1.flag | $1.deviceBits) }
         let events = released.flatMap { modifier in modifier.keys.map { ModifierKeyRelease(key: $0, flags: kept) } }
@@ -104,26 +105,33 @@ enum ModifierReleaseRule {
     /// chord of several events with the flag alone is done long before.
     static let stuckSeconds: TimeInterval = 1
 
-    /// One look of the HUD's watch for a modifier left set.
+    /// One look of the HUD's watch for modifiers left set.
     ///
-    /// Called by `HUD.healStuckModifiers` at every refresh, with the time it first saw the modifiers set.
+    /// Each modifier has a time of its own: a Command that a program has just set must not be released because a
+    /// Shift was seen set a second ago. Called by `HUD.healStuckModifiers` at every refresh.
     ///
     /// @param flags - The system's modifier flags (raw).
-    /// @param since - When a modifier was first seen set with no key down; nil when none was at the last look.
+    /// @param since - For each modifier seen set with no key down at the last look, when it was first seen so.
     /// @param now - The time of this look, on the same clock.
-    /// @returns `since` for the next look (nil once nothing is set, or after a release), and whether to release now:
-    ///   true once the modifiers stayed set for {@link stuckSeconds}.
+    /// @returns `since` for the next look (a modifier that is no longer set, or whose key is down, or that is
+    ///   released now, is no longer in it), and the modifiers to release now: those that stayed set for
+    ///   {@link stuckSeconds}.
     ///
     /// @example
     /// ```swift
-    /// ModifierReleaseRule.watch(flags: 0x2_0000, since: nil, now: 10)  // (since: 10, release: false)
-    /// ModifierReleaseRule.watch(flags: 0x2_0000, since: 10, now: 11.2) // (since: nil, release: true)
-    /// ModifierReleaseRule.watch(flags: 0x2_0002, since: 10, now: 11.2) // (since: nil, release: false): the left Shift is down
+    /// ModifierReleaseRule.watch(flags: 0x2_0000, since: [:], now: 10)            // (since: [.shift: 10], release: [])
+    /// ModifierReleaseRule.watch(flags: 0x2_0000, since: [.shift: 10], now: 11.2) // (since: [:], release: [.shift])
+    /// ModifierReleaseRule.watch(flags: 0x2_0002, since: [.shift: 10], now: 11.2) // (since: [:], release: []): the left Shift is down
     /// ```
-    static func watch(flags: UInt64, since: TimeInterval?, now: TimeInterval) -> (since: TimeInterval?, release: Bool) {
-        guard !plan(flags: flags).released.isEmpty else { return (nil, false) }
-        guard let since else { return (now, false) }
-        return now - since >= stuckSeconds ? (nil, true) : (since, false)
+    static func watch(flags: UInt64, since: [ChordModifier: TimeInterval], now: TimeInterval)
+        -> (since: [ChordModifier: TimeInterval], release: [ChordModifier]) {
+        var next: [ChordModifier: TimeInterval] = [:]
+        var release: [ChordModifier] = []
+        for modifier in plan(flags: flags).released {
+            let first = since[modifier] ?? now
+            if now - first >= stuckSeconds { release.append(modifier) } else { next[modifier] = first }
+        }
+        return (next, release)
     }
 
     /// How `--release-modifiers` ends, once the system had time to take the releases.
@@ -145,18 +153,30 @@ enum ModifierReleaseRule {
     }
 }
 
+/// True while Sticky Keys is on: a modifier latched there is set with no key down on purpose.
+///
+/// Read from the system's settings at each call (the user can switch it at any time).
+func stickyKeysAreOn() -> Bool {
+    let domain = "com.apple.universalaccess" as CFString
+    CFPreferencesAppSynchronize(domain)
+    return CFPreferencesGetAppBooleanValue("stickyKey" as CFString, domain, nil)
+}
+
 /// Release the modifiers left set with no key down, and say whether the system took the releases.
 ///
 /// Why it exists: see the head of this file. No window, no state folder and no HUD: hud/main.swift calls it before
 /// anything else for `StatusHUD --release-modifiers`, which `scripts/dw` runs (`release_modifiers`), and the HUD calls
-/// it from its own watch (`HUD.healStuckModifiers`).
+/// it from its own watch (`HUD.healStuckModifiers`). Nothing is released while Sticky Keys is on.
 ///
+/// @param only - When given, the modifiers that may be released (the watch names those that stayed set for its
+///   second); a modifier whose key went down since is left alone either way.
 /// @returns The exit status (0 when nothing was set or every released modifier cleared; 1 when one stayed set, said
 ///   on standard error), and the modifiers whose release was posted.
 @discardableResult
-func releaseStuckModifiers() -> (status: Int32, released: [ChordModifier]) {
+func releaseStuckModifiers(only: [ChordModifier]? = nil) -> (status: Int32, released: [ChordModifier]) {
+    guard !stickyKeysAreOn() else { return (0, []) }
     let source = CGEventSource(stateID: .hidSystemState)
-    let plan = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue)
+    let plan = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue, only: only)
     guard !plan.released.isEmpty else { return (0, []) }
     for release in plan.events {
         let event = CGEvent(keyboardEventSource: source, virtualKey: release.key, keyDown: false)

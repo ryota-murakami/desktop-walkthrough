@@ -1239,7 +1239,7 @@ release_ask_waiter() {
 # Say that this dw waits for card ID: `<pid> <card id>` in ask-waiter, written under a name of its own and renamed
 # into place, so the HUD never reads half a line. Called under the lock of the Prompt card's files (.ask-lock)
 publish_ask_waiter() {
-  printf '%s %s' "$$" "$1" > "$DW_HOME/ask-waiter.$$" && mv -f "$DW_HOME/ask-waiter.$$" "$DW_HOME/ask-waiter"
+  printf '%s %s' "$$" "$1" > "$DW_HOME/ask-waiter.$$" && mv -f "$DW_HOME/ask-waiter.$$" "$DW_HOME/ask-waiter" || return 1
   ASK_WAITER_LINE="$$ $1"
 }
 
@@ -1308,10 +1308,16 @@ cmd_ask() {
       rm -f "$DW_HOME/ask.json.$$"
       return 1
     fi
+    # The line first: the HUD reads without the lock, and a card it showed before its line was there would find
+    # nobody waiting for its answer
+    if ! publish_ask_waiter "$id"; then
+      rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter.$$"
+      release_lock 4
+      die "the question could not be written to $DW_HOME/ask-waiter"
+    fi
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     # A Playground press of the card before is no news for this one
     rm -f "$DW_HOME/ask-playground"
-    publish_ask_waiter "$id"
     release_lock 4
     if [ "$kind" = ask ]; then
       printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
@@ -3362,19 +3368,19 @@ cmd_note() {
   note_owner; ensure_hud; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"
+  # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so neither
+  # sends its keys into the file the other opened, nor waits in vain for a frame while the other's Note is shown
+  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
   if [ -n "$code" ]; then
-    # The lines first: a Note about code never shows without its code marked. Before the Notes' lock is taken:
-    # agent-desktop may start a process that outlives this command (its cursor), and that process would hold the lock
-    # with it, so that no later dw note could take it
+    # The lines first: a Note about code never shows without its code marked. The lock's descriptor is closed for
+    # what code_mark starts: agent-desktop may start a process that outlives this command (its cursor), and that
+    # process would hold the lock with it, so that no later dw note could take it. This shell keeps the lock
     mark_action
-    code_mark
+    code_mark 5>&-
     anchor="$CODE_RECT"
     lines="L$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
     echo "marked: $CODE_FILE $lines at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
   fi
-  # One lock from here up to the frame the HUD reports: two dw note at once take turns, so neither waits in vain
-  # for a frame while the other's Note is shown
-  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
   md="$EXPLAIN/note.md"
   # The text itself, a file holding it, or standard input
   if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi
@@ -3618,9 +3624,17 @@ code_selected_lines() {
   jq -r 'if .answered == true then ([.areas[]? | select(.focused == true)][0].text // "" | [scan("\n")] | length) else empty end' <<< "$1" 2>/dev/null
 }
 
-# Whether a text area has the keyboard in STATE, whatever is selected in it: any editor of the IDE takes the
-# user's next key as text
-code_focus_in_editor() { jq -e '.focusedRole == "AXTextArea" or ([.areas[]? | select(.focused == true)] | length > 0)' <<< "$1" >/dev/null 2>&1; }
+# Whether STATE says that the keyboard is out of every editor: the focused element is named and is no text area, and
+# no text area with a selection has the focus. A state that names no focused element proves nothing
+code_keyboard_out() {
+  jq -e '(.focusedRole // "") != "" and .focusedRole != "AXTextArea" and ([.areas[]? | select(.focused == true)] | length == 0)' <<< "$1" >/dev/null 2>&1
+}
+
+# How many text areas in STATE hold the lines as their selection: with the keyboard out, two of them (a split with the
+# same lines selected in both) cannot be told apart
+code_matches() {
+  jq -r --rawfile want "$2" --argjson from "$CODE_FROM" '[.areas[]? | select(((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; "")) and .line == $from)] | length' <<< "$1" 2>/dev/null
+}
 
 # What the IDE's text areas have selected, for a message: the line, how many characters, and whether it has the
 # keyboard. Never the text: another pane may have a secret selected
@@ -3653,18 +3667,19 @@ code_focus_out() {
   if [ -n "$ide" ] && [ -n "$root" ] && debug_run ide-action --ide "$ide" --project "$root" ActivateProjectToolWindow >/dev/null 2>&1; then
     return 0
   fi
-  "$hud" --focus-project "$CODE_PID" 2>/dev/null
+  "$hud" --focus-project "$CODE_PID" "$CODE_TITLE" 2>/dev/null
 }
 
 # What a dw code that ends early leaves behind: lines selected in an editor that may still have the keyboard, where the
 # user's next key would replace them. The EXIT trap of code_mark from its first key until the keyboard is known to be out
-# of the editor. It moves the keyboard out (no key, no click) unless the user stopped or began to type (their keyboard is
-# not taken from them), and says on standard error what the agent has to tell the user
+# of the editor. It moves the keyboard out (no key, no click) unless the user stopped, began to type or has another
+# window in front (their keyboard is not taken from them), and says on standard error what the agent has to tell the user
 code_abandoned() {
   local status=$?
   [ -n "${CODE_KEYS_OUT:-}" ] || return 0
   CODE_KEYS_OUT=""
-  if [ "$status" != 75 ] && [ "$status" != 130 ] && code_focus_out "$CODE_HUD"; then
+  if [ "$status" != 75 ] && [ "$status" != 130 ] && ! stop_on && [ ! -f "$DW_HOME/typing" ] && is_focused "$CODE_WID" \
+    && code_focus_out "$CODE_HUD"; then
     echo "dw: dw code ended before it was done: lines may still be selected in $CODE_WID; the keyboard was moved out of the editor" >&2
   else
     echo "dw: dw code ended before it was done, with lines selected in $CODE_WID and the keyboard maybe in its editor: a key typed there replaces them. Say so on the bar (dw say), and run dw code again once the user is ready" >&2
@@ -3694,11 +3709,14 @@ code_mark() {
     sleep 0.2
   done
   code_title_shows "$title" "$CODE_FILE" || { rm -f "$want"; die "the IDE opened another file: its window's title is \"$title\", not $CODE_FILE: nothing was selected"; }
+  # From here the IDE is asked about this window by its title: another window of the same IDE (another project) may
+  # come to the front meanwhile
+  CODE_TITLE="$title"
   sleep 0.4
   # The editor has the keyboard once the file is open in it: an IDE that has just opened its first editor
   # answers slowly, and a key sent meanwhile timed out (CI, 2026-12-15). An IDE that answers nothing is not waited for
   for ((i = 0; i < 20; i++)); do
-    state=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+    state=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
     case "$(jq -r '.focusedRole // "none"' <<< "$state" 2>/dev/null)" in AXTextArea|none) break ;; esac
     yield_to_user
     sleep 0.4
@@ -3726,7 +3744,7 @@ code_mark() {
       tries=$((tries + 1))
       # agent-desktop may give up on a key that is already on its way: the selection is read once the IDE had time for it
       sleep 0.5
-      if [ "$tries" -le 2 ] && [ "$(code_selected_lines "$("$hud" --editor-state "$CODE_PID" 2>/dev/null)")" = "$((i - 1))" ]; then
+      if [ "$tries" -le 2 ] && [ "$(code_selected_lines "$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)")" = "$((i - 1))" ]; then
         continue
       fi
       rm -f "$want"
@@ -3735,7 +3753,12 @@ code_mark() {
   done
   # The editor scrolls with an animation when the selection runs past its view
   sleep 1.5
-  state=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+  state=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
+  # An IDE that lists its windows and not this one: its title changed under the keys (another file came up)
+  if [ "$(jq -r '(.windows // 0) > 0 and (has("window") | not)' <<< "$state" 2>/dev/null)" = true ]; then
+    rm -f "$want"
+    die "the window \"$CODE_TITLE\" of $CODE_WID is gone or shows another file now: look at the editor, then run the command again"
+  fi
   CODE_CHECKED=0
   if [ "$(jq -r '.answered // false' <<< "$state" 2>/dev/null)" = true ]; then
     # The IDE answers: the text selected in the editor that has the keyboard must be the file's lines, starting on the
@@ -3746,16 +3769,20 @@ code_mark() {
   yield_to_user
   code_focus_out "$hud" || { rm -f "$want"; die "the keyboard could not be moved out of the editor (no MCP server answered ActivateProjectToolWindow, and the Project tool window did not take the keyboard): a key the user types would replace the selected lines of $CODE_FILE; open the Project tool window, then run the command again"; }
   sleep 0.3
-  first=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+  first=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
   if [ "$CODE_CHECKED" = 1 ]; then
     sleep 0.6
-    second=$("$hud" --editor-state "$CODE_PID" 2>/dev/null)
+    second=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
     # Looked at twice: the IDE may give the keyboard back to the editor a moment later
-    if code_focus_in_editor "$first" || code_focus_in_editor "$second"; then
+    if ! code_keyboard_out "$first" || ! code_keyboard_out "$second"; then
       rm -f "$want"
-      die "the keyboard is still in an editor of $CODE_WID: a key the user types would replace the selected lines of $CODE_FILE; nothing more was done"
+      die "the keyboard is still in an editor of $CODE_WID, or the IDE does not say where it is: a key the user types would replace the selected lines of $CODE_FILE; nothing more was done"
     fi
     CODE_KEYS_OUT=""
+    if [ "$(code_matches "$second" "$want")" != 1 ]; then
+      rm -f "$want"
+      die "the same lines are selected in more than one editor of $CODE_WID (a split?): which one the Note belongs beside is not known; close the other editor, then run the command again"
+    fi
     rect=$(code_rect_of "$first" "$want"); gave=$(code_rect_of "$second" "$want")
   else
     # An IDE that answers nothing cannot say where its keyboard is: that the move out was done is all there is

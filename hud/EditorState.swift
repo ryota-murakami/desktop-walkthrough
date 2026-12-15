@@ -7,14 +7,16 @@ import ApplicationServices
 
 /// Run a windowless mode when the first argument asks for one, and end the process.
 ///
-/// - `StatusHUD --editor-state <pid>`: one line of JSON about the front window of that app: the role
+/// - `StatusHUD --editor-state <pid> [<title>]`: one line of JSON about the front window of that app, or about its
+///   window with that title when one is given (another window of the app may be in front by now): the role
 ///   of the focused element, and every text area with a selection, whatever has the focus, with its
 ///   selected text, the line the selection starts on (1-based), its bounds on screen (points from the
 ///   top-left corner) and whether it has the focus. `answered` is false when the app shows accessibility no
-///   text area at all. Exit 0; 2 without the Accessibility permission (`trusted: false`).
-/// - `StatusHUD --focus-project <pid>`: give the keyboard to the tree of the Project tool window in the front
-///   window of that app, through accessibility: no click, which a surface of the HUD over the window would
-///   take. Exit 0 once the focused element is no text area, else 1.
+///   text area at all; `windows` is how many windows the app lists, and `window` the title of the one read (absent
+///   when it is not there). Exit 0; 2 without the Accessibility permission (`trusted: false`).
+/// - `StatusHUD --focus-project <pid> [<title>]`: give the keyboard to the tree of the Project tool window in that
+///   window, through accessibility: no click, which a surface of the HUD over the window would take. Exit 0
+///   once the app says that the tree has the keyboard, else 1 (also when it cannot be asked).
 /// - `StatusHUD --selection-band <png> <x> <y> <width>`: `X,Y,W,H` of the selection's blue band in a
 ///   capture of a window whose top-left corner is at x, y and which is `width` points wide
 ///   ({@link SelectionBandRule}). Exit 0, or 1 when no band is found.
@@ -27,11 +29,11 @@ func runEditorModeIfAsked() {
     guard arguments.count > 1 else { return }
     switch arguments[1] {
     case "--editor-state":
-        guard arguments.count == 3, let pid = pid_t(arguments[2]) else { editorModeUsage() }
-        exit(printEditorState(pid: pid))
+        guard arguments.count == 3 || arguments.count == 4, let pid = pid_t(arguments[2]) else { editorModeUsage() }
+        exit(printEditorState(pid: pid, title: arguments.count == 4 ? arguments[3] : nil))
     case "--focus-project":
-        guard arguments.count == 3, let pid = pid_t(arguments[2]) else { editorModeUsage() }
-        exit(focusProjectTree(pid: pid))
+        guard arguments.count == 3 || arguments.count == 4, let pid = pid_t(arguments[2]) else { editorModeUsage() }
+        exit(focusProjectTree(pid: pid, title: arguments.count == 4 ? arguments[3] : nil))
     case "--selection-band":
         guard arguments.count == 6, let x = Double(arguments[3]), let y = Double(arguments[4]), let width = Double(arguments[5]) else { editorModeUsage() }
         exit(printSelectionBand(png: arguments[2], origin: CGPoint(x: x, y: y), windowWidth: width))
@@ -41,7 +43,7 @@ func runEditorModeIfAsked() {
 }
 
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --editor-state <pid> | StatusHUD --focus-project <pid> | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -71,6 +73,22 @@ private func axRect(_ value: AnyObject?) -> CGRect? {
     return AXValueGetValue(value as! AXValue, .cgRect, &rect) ? rect : nil
 }
 
+/// The window of an app that `dw code` works in.
+///
+/// Why it exists: `dw code` names its window, and the user may bring another window of the same IDE (another
+/// project) to the front while it runs: reading or moving the keyboard there would be the wrong project.
+///
+/// @param app - The app's accessibility element.
+/// @param title - The window's title as `dw` read it; nil for the app's focused (else main) window.
+/// @returns The window; nil when no window has that title, or two have.
+private func editorWindow(of app: AXUIElement, title: String?) -> AXUIElement? {
+    guard let title else {
+        return (axValue(app, kAXFocusedWindowAttribute) ?? axValue(app, kAXMainWindowAttribute)).map { $0 as! AXUIElement }
+    }
+    let titled = ((axValue(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).filter { (axValue($0, kAXTitleAttribute) as? String) == title }
+    return titled.count == 1 ? titled[0] : nil
+}
+
 /// Give the keyboard to the tree of the Project tool window, for `--focus-project`.
 ///
 /// Why it exists: after `dw code` selected lines, the next key the user types would replace them. Its first way
@@ -81,12 +99,14 @@ private func axRect(_ value: AnyObject?) -> CGRect? {
 /// holds the tree as an outline.
 ///
 /// @param pid - The IDE's process.
-/// @returns The exit status: 0 once the app's focused element is something other than a text area; 1 without a
-///   Project tool window on screen, or when the keyboard stayed where it was for a second.
-private func focusProjectTree(pid: pid_t) -> Int32 {
+/// @param title - The title of the window to work in; nil for the app's front window.
+/// @returns The exit status: 0 once the app says that the tree (or another outline) has the keyboard; 1 without
+///   that window or a Project tool window in it, when the keyboard stayed where it was for a second, or when the
+///   app does not say where it is.
+private func focusProjectTree(pid: pid_t, title: String?) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 3)
-    guard let window = (axValue(app, kAXFocusedWindowAttribute) ?? axValue(app, kAXMainWindowAttribute)).map({ $0 as! AXUIElement }) else { return 1 }
+    guard let window = editorWindow(of: app, title: title) else { return 1 }
     var queue: [(element: AXUIElement, inProject: Bool)] = [(window, false)], visited = 0, tree: AXUIElement?
     // Breadth first, 20000 elements at most, as --editor-state walks it
     while tree == nil, !queue.isEmpty, visited < 20000 {
@@ -104,11 +124,12 @@ private func focusProjectTree(pid: pid_t) -> Int32 {
     }
     guard let tree else { return 1 }
     AXUIElementSetAttributeValue(tree, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    // The IDE moves its focus on its own thread: look for a second
+    // The IDE moves its focus on its own thread: look for a second. Only its own word that an outline has the
+    // keyboard counts: a focused element that cannot be read is no proof that the editor let go
     for _ in 0..<20 {
         usleep(50_000)
-        if let focused = axValue(app, kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }),
-           (axValue(focused, kAXRoleAttribute) as? String) != kAXTextAreaRole as String { return 0 }
+        guard let focused = axValue(app, kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }) else { continue }
+        if CFEqual(focused, tree) || (axValue(focused, kAXRoleAttribute) as? String) == kAXOutlineRole as String { return 0 }
     }
     return 1
 }
@@ -140,7 +161,7 @@ private func selectionBounds(_ area: AXUIElement, range: CFRange, firstLine: Int
 /// Print `--editor-state` for app `pid`.
 ///
 /// @returns The exit status: 0, or 2 without the Accessibility permission.
-private func printEditorState(pid: pid_t) -> Int32 {
+private func printEditorState(pid: pid_t, title: String?) -> Int32 {
     func emit(_ object: [String: Any]) {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
         FileHandle.standardOutput.write(data + Data("\n".utf8))
@@ -152,7 +173,7 @@ private func printEditorState(pid: pid_t) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 3)
     let focused = axValue(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
-    let window = (axValue(app, kAXFocusedWindowAttribute) ?? axValue(app, kAXMainWindowAttribute)).map { $0 as! AXUIElement }
+    let window = editorWindow(of: app, title: title)
     var areas: [[String: Any]] = [], textAreas = 0, visited = 0
     var queue: [AXUIElement] = window.map { [$0] } ?? []
     // The window's tree, breadth first; the rows of trees, tables and lists are not walked (a project tree
@@ -181,6 +202,8 @@ private func printEditorState(pid: pid_t) -> Int32 {
     var object: [String: Any] = ["trusted": true, "answered": textAreas > 0, "areas": areas]
     if let focused { object["focusedRole"] = axValue(focused, kAXRoleAttribute) as? String ?? "" }
     if let window { object["window"] = axValue(window, kAXTitleAttribute) as? String ?? "" }
+    // How many windows the app lists: none means it answers nothing, some without `window` that the one asked for is gone
+    object["windows"] = ((axValue(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).count
     emit(object)
     return 0
 }

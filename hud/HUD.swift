@@ -383,15 +383,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     lazy var mirrorIsKey: () -> Bool = { [unowned self] in self.mirror.isKeyWindow }
     /// When the draft in the Mirror's input lost the keyboard, on {@link HUD.actingClock} (issue 77).
     var draftClock = DraftClock()
-    /// When a modifier was first seen set with no key down ({@link healStuckModifiers}); nil while none is.
-    var stuckModifiersSince: TimeInterval?
+    /// When each modifier now set with no key down was first seen so ({@link healStuckModifiers}).
+    var stuckModifiersSince: [ChordModifier: TimeInterval] = [:]
     /// False switches the watch for a modifier left set off: the Mirror's pointer check leaves one set on purpose.
     var healsStuckModifiers = true
     /// When a release of the watch did not take (uptime): the watch rests for a minute after it, so that a Mac that
     /// lets this process post no events does not fill the log.
     var stuckReleaseFailedAt: TimeInterval?
-    /// True while Sticky Keys is on (read at launch): a modifier latched there is set with no key down on purpose.
-    let stickyKeysOn = UserDefaults(suiteName: "com.apple.universalaccess")?.bool(forKey: "stickyKey") ?? false
     /// What that draft does now: `typing`, the bar's line and the Mirror button's dot follow it. Set by
     /// {@link HUD.updateTypingFlag}.
     var draftHold: DraftHold = .none
@@ -1082,16 +1080,19 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Why it exists: an event some program posted with a modifier's flag alone leaves Shift or Command set for the
     /// whole Mac: a click on the Mirror's Input box then selects text or does not reach the HUD, and the user cannot
     /// write. The HUD puts it right whichever program did it, and the line in its log and in the journal says when,
-    /// so the program can be found. Called by {@link refresh}. Not while Sticky Keys is on.
+    /// so the program can be found. Called by {@link refresh}. Each modifier is timed by itself, and nothing is
+    /// released while Sticky Keys is on.
     func healStuckModifiers() {
-        guard healsStuckModifiers, !stickyKeysOn else { return }
+        guard healsStuckModifiers else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let failed = stuckReleaseFailedAt, now - failed < 60 { return }
         let flags = CGEventSource.flagsState(.hidSystemState).rawValue
         let look = ModifierReleaseRule.watch(flags: flags, since: stuckModifiersSince, now: now)
         stuckModifiersSince = look.since
-        guard look.release else { return }
-        let result = releaseStuckModifiers()
+        guard !look.release.isEmpty else { return }
+        // Only those that stayed set for the second, and none while Sticky Keys is on (releaseStuckModifiers reads it)
+        let result = releaseStuckModifiers(only: look.release)
+        guard !result.released.isEmpty else { return }
         let names = result.released.map(\.name).joined(separator: ", ")
         let took = result.status == 0
         stuckReleaseFailedAt = took ? nil : now

@@ -5133,7 +5133,9 @@ d="$DW_CHECK_IDE"
 scenario=$(cat "$d/scenario" 2>/dev/null)
 case "$1" in
   --editor-state)
-    [ "$scenario" = silent ] && { echo '{"trusted":true,"answered":false,"areas":[]}'; exit 0; }
+    [ "$scenario" = silent ] && { echo '{"trusted":true,"answered":false,"areas":[],"windows":0}'; exit 0; }
+    # The window dw named by its title is the one read
+    printf '%s\n' "${3:-}" >> "$d/titles-asked"
     focus=$(cat "$d/focus"); caret=$(cat "$d/caret"); keys=$(cat "$d/keys")
     x=100
     # moves: the second reading after the keyboard left the editor is 4 pt further right (a tool window opened)
@@ -5149,9 +5151,15 @@ case "$1" in
     # split: the pane that has the keyboard holds other text; the one beside it still holds the lines asked for
     other="[]"; [ "$scenario" = split ] && [ "$keys" -gt 0 ] && other=$(jq -nc --arg text "$text" --argjson line "$caret" \
       '[{text: $text, line: $line, bounds: [700, 200, 600, 60], focused: false}]') && text="SECRET-in-another-pane"
+    # both-panes: the pane beside the one with the keyboard holds the same lines at the same place
+    [ "$scenario" = both-panes ] && [ "$keys" -gt 0 ] && other=$(jq -nc --arg text "$text" --argjson line "$caret" \
+      '[{text: $text, line: $line, bounds: [700, 200, 600, 60], focused: false}]')
+    # no-role: the IDE names no focused element once the keyboard was moved
+    [ "$scenario" = no-role ] && [ "$focus" = tool ] && role=""
     jq -nc --arg text "$text" --argjson line "$caret" --argjson x "$x" --argjson h "$((keys * 20))" --arg focus "$focus" --arg role "$role" --argjson other "$other" \
-      '{trusted: true, answered: true, focusedRole: $role,
-        areas: ($other + (if $text == "" then [] else [{text: $text, line: $line, bounds: [$x, 200.4, 600, $h], focused: ($focus == "editor")}] end))}' ;;
+      '{trusted: true, answered: true, window: "the window dw named", windows: 1}
+        + (if $role == "" then {} else {focusedRole: $role} end)
+        + {areas: ($other + (if $text == "" then [] else [{text: $text, line: $line, bounds: [$x, 200.4, 600, $h], focused: ($focus == "editor")}] end))}' ;;
   --focus-project)
     echo "$2" >> "$d/focused-project"
     [ "$scenario" = no-way-out ] && exit 1
@@ -5217,7 +5225,7 @@ code_stand_ins() {
 }
 # A fresh stand-in IDE for a case: the file, the window FRONT in front, no key sent, scenario SCENARIO
 code_fresh() {
-  rm -f "$ide"/{launches,clicks,mcp,releases,gates,read-once,keys,file,caret,focus,scenario,timed-out,focused-project} "$DW_HOME/typing"
+  rm -f "$ide"/{launches,clicks,mcp,releases,gates,read-once,keys,file,caret,focus,scenario,timed-out,focused-project,titles-asked} "$DW_HOME/typing"
   printf '<?php\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n        ->whereNull('"'deleted_at'"')\n    )->validate($userId);\n\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n}\n' > "$ide/project/app/Rule.php"
   printf 'project – %s' "$ide/project/app/Start.php" > "$ide/title"
   printf '%s' "${1:-w-21}" > "$ide/front"
@@ -5243,7 +5251,8 @@ in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
 # Assert
 if [ "$code" = 0 ] && grep -qx "marked: $(cd "$ide/project/app" && pwd -P)/Rule.php L3-5 at 100,200,600,106" <<< "$out" \
   && grep -q " 3 $(cd "$ide/project/app" && pwd -P)/Rule.php$" "$ide/launches" && [ "$(cat "$ide/keys")" = 3 ] \
-  && grep -qx 4242 "$ide/focused-project" && [ ! -e "$ide/clicks" ] && [ "$(lines_of "$ide/gates")" = 1 ] && [ ! -e "$ide/releases" ] \
+  && grep -qx 4242 "$ide/focused-project" && [ ! -e "$ide/clicks" ] \
+  && [ "$(sort -u "$ide/titles-asked")" = "project – $(cd "$ide/project/app" && pwd -P)/Rule.php" ] && [ "$(lines_of "$ide/gates")" = 1 ] && [ ! -e "$ide/releases" ] \
   && [ "$(shasum -a 256 "$rule")" = "$before" ]; then
   pass "dw code opens the file at the line, selects the lines key by key, reads them back, moves the keyboard out and prints their rectangle"
 else
@@ -5305,23 +5314,35 @@ else
   fail "dw code with a file that changed (exit $code): $out"
 fi
 
-# Value: protects=issue 76: when the keyboard is still in the editor after dw code moved it out, or no way out of the
-#   editor worked, dw code fails and says so: a key the user types would replace the selected lines;
-#   fails_when=the command reports the lines marked while the next key would change the file;
-#   seam=StatusHUD's stand-in leaves the focus where it was, or says that it could not move it;
+# Value: protects=issue 76: when the keyboard is still in the editor after dw code moved it out, no way out of the
+#   editor worked, or the IDE names no focused element afterwards, dw code fails and says so: a key the user types
+#   would replace the selected lines; and when two editors hold the same lines as their selection (a split) it fails
+#   too: the Note's place would be a guess;
+#   fails_when=the command reports the lines marked while the next key would change the file, takes a state that names
+#   no focused element for proof, or anchors the Note beside the other editor;
+#   seam=StatusHUD's stand-in leaves the focus where it was, says that it could not move it, names no focused
+#   element, or reports a second editor with the same selection;
 #   no_claim=what the IDE does with --focus-project (tried in CI)
 # Act
 code_fresh w-21 no-way-out
 in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
 stuck="$code:$out"
+code_fresh w-21 no-role
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+unnamed="$code:$out"
+code_fresh w-21 both-panes
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+both="$code:$out"
 code_fresh w-21 focus-stays
 in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
 # Assert
 if [ "$code" = 1 ] && grep -q 'the keyboard is still in an editor of w-21.*Rule.php' <<< "$out" \
-  && [ "${stuck%%:*}" = 1 ] && grep -q 'the keyboard could not be moved out of the editor' <<< "$stuck"; then
-  pass "dw code fails when the keyboard is still in the editor after it moved it out, or could not be moved out"
+  && [ "${stuck%%:*}" = 1 ] && grep -q 'the keyboard could not be moved out of the editor' <<< "$stuck" \
+  && [ "${unnamed%%:*}" = 1 ] && grep -q 'or the IDE does not say where it is' <<< "$unnamed" \
+  && [ "${both%%:*}" = 1 ] && grep -q 'the same lines are selected in more than one editor of w-21' <<< "$both"; then
+  pass "dw code fails when the keyboard is still in the editor, could not be moved out, is not named by the IDE, or two editors hold the lines"
 else
-  fail "dw code with the keyboard still in the editor (exit $code): $out | no way out: $stuck"
+  fail "dw code with the keyboard still in the editor (exit $code): $out | no way out: $stuck | no role: $unnamed | both panes: $both"
 fi
 
 # Value: protects=no command runs from the text of a line range: one line of it looks like a range, another holds a

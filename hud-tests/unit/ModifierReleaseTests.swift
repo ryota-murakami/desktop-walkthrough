@@ -87,23 +87,35 @@ func modifierReleaseTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 77: the HUD releases a modifier only once it stayed set with no key down for a second (a
-    //   program's own chord of flag-only events is over long before), counts from the first look that saw it, starts
-    //   over once nothing is set, and never counts a modifier whose key is down;
-    //   fails_when=a flag seen once is released at that look (it could cut another program's chord), a stuck flag is
-    //   never released, or a held key is;
+    //   program's own chord of flag-only events is over long before), counted for each modifier from the first look
+    //   that saw it: a Command set just now is not released because a Shift was seen a second ago, nor with a Shift
+    //   that is due; the count starts over once the modifier is no longer set, and a modifier whose key is down never counts;
+    //   fails_when=a flag seen once is released at that look (it could cut another program's chord), one modifier's
+    //   time counts for another, a stuck flag is never released, or a held key is;
     //   no_claim=the posting, and that the HUD looks at every refresh (P14 of the Mirror's pointer check)
-    report.test("U318", "the HUD's watch releases a modifier set with no key down once it stayed so for a second, and never a held one") { expect in
-        // Arrange & Act
-        let first = ModifierReleaseRule.watch(flags: 0x2_0000, since: nil, now: 10)
-        let soon = ModifierReleaseRule.watch(flags: 0x2_0000, since: 10, now: 10.6)
-        let later = ModifierReleaseRule.watch(flags: 0x2_0000, since: 10, now: 11)
-        let gone = ModifierReleaseRule.watch(flags: 0x2000_0000, since: 10, now: 12)
-        let held = ModifierReleaseRule.watch(flags: 0x2_0002, since: 10, now: 12)
+    report.test("U318", "the HUD's watch releases a modifier set with no key down once it stayed so for a second, each modifier by its own time, and never a held one") { expect in
+        // Arrange
+        func said(_ look: (since: [ChordModifier: TimeInterval], release: [ChordModifier])) -> String {
+            let since = look.since.sorted { $0.value < $1.value || ($0.value == $1.value && $0.key.name < $1.key.name) }.map { "\($0.key.name) \($0.value)" }
+            return "since [\(since.joined(separator: ", "))] release [\(look.release.map(\.name).joined(separator: ", "))]"
+        }
+        // Act
+        let first = ModifierReleaseRule.watch(flags: 0x2_0000, since: [:], now: 10)
+        let soon = ModifierReleaseRule.watch(flags: 0x2_0000, since: [.shift: 10], now: 10.6)
+        let later = ModifierReleaseRule.watch(flags: 0x2_0000, since: [.shift: 10], now: 11)
+        let gone = ModifierReleaseRule.watch(flags: 0x2000_0000, since: [.shift: 10], now: 12)
+        let held = ModifierReleaseRule.watch(flags: 0x2_0002, since: [.shift: 10], now: 12)
+        // Shift went and Command came between two looks; and Command joins a Shift that is due
+        let replaced = ModifierReleaseRule.watch(flags: 0x10_0000, since: [.shift: 10], now: 11)
+        let joined = ModifierReleaseRule.watch(flags: 0x12_0000, since: [.shift: 10], now: 11)
         // Assert
-        expect.equal("\(first.since.map { "\($0)" } ?? "nil") \(first.release)", "10.0 false", "the first look that sees Shift set")
-        expect.equal("\(soon.since.map { "\($0)" } ?? "nil") \(soon.release)", "10.0 false", "0.6 s later")
-        expect.equal("\(later.since.map { "\($0)" } ?? "nil") \(later.release)", "nil true", "1 s later")
-        expect.equal("\(gone.since.map { "\($0)" } ?? "nil") \(gone.release)", "nil false", "once nothing is set")
-        expect.equal("\(held.since.map { "\($0)" } ?? "nil") \(held.release)", "nil false", "with the left Shift's key down")
+        expect.equal(said(first), "since [Shift 10.0] release []", "the first look that sees Shift set")
+        expect.equal(said(soon), "since [Shift 10.0] release []", "0.6 s later")
+        expect.equal(said(later), "since [] release [Shift]", "1 s later")
+        expect.equal(said(gone), "since [] release []", "once nothing is set")
+        expect.equal(said(held), "since [] release []", "with the left Shift's key down")
+        expect.equal(said(replaced), "since [Command 11.0] release []", "Command set at the look where Shift was due, Shift gone")
+        expect.equal(said(joined), "since [Command 11.0] release [Shift]", "Command set at the look where Shift is due")
+        expect.equal(ModifierReleaseRule.plan(flags: 0x12_0000, only: [.shift]).released, [.shift], "what is released of Shift and Command when Shift alone is due")
     }
 }
