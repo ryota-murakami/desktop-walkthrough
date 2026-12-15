@@ -1042,3 +1042,124 @@ func promptCardLayoutTests(_ report: TestReport) {
         expect.equal(answersOnly, 96 + 8 + 84, "the width of a row without feedback buttons")
     }
 }
+
+/// U325 to U327: where the Prompt card of an open question shows, and the hand button's look (`AskStageRule`).
+func askStageRuleTests(_ report: TestReport) {
+    // Value: protects=issue 84, the card over the user's chat on one desktop while its page was on another: a question
+    //   belongs with its open Note first, then with the Explainer's page, and stands alone only with neither open;
+    //   fails_when=the stage is the active desktop again (nil with a page open), or the page wins over the Note beside it;
+    //   why_new=HUD.askStage read the panels itself and no case had a card with a Note or a page open on another desktop;
+    //   seam=whether each panel is on screen, as HUD.askStage hands it over;
+    //   no_claim=which desktop a window is on (the window server's), and the card's frame
+    report.test("U325", "an open question's card belongs with the open Note before the Explainer's page, and stands alone with neither") { expect in
+        // Arrange & Act & Assert
+        expect.equal(AskStageRule.stage(noteOpen: true, pageOpen: true), .note, "the stage with a Note and a page open")
+        expect.equal(AskStageRule.stage(noteOpen: false, pageOpen: true), .page, "the stage with a page open")
+        expect.equal(AskStageRule.stage(noteOpen: true, pageOpen: false), .note, "the stage with a Note open")
+        expect.equal(AskStageRule.stage(noteOpen: false, pageOpen: false), nil, "the stage with neither open")
+    }
+
+    // Value: protects=issue 84, the same incident: a card whose Note or page is open on another desktop waits there and
+    //   leaves the desktop the user is on clear, unless the hand button called it here; a card put away shows nowhere;
+    //   a card with its stage here or with no stage shows here;
+    //   fails_when=updateAsk orders the card in on the active desktop while its page is on another (the incident), or a
+    //   card the user called with the hand button goes back to waiting;
+    //   seam=the three flags HUD.updateAsk hands over;
+    //   no_claim=the orderOut and orderFrontRegardless calls themselves
+    report.test("U326", "a card whose Note or page is open on another desktop waits there unless the hand button called it, and a card put away shows nowhere") { expect in
+        // Arrange & Act & Assert
+        expect.equal(AskStageRule.showing(putAway: false, summoned: false, stageOnAnotherSpace: true), .waitsWithStage, "its page on another desktop")
+        expect.equal(AskStageRule.showing(putAway: false, summoned: true, stageOnAnotherSpace: true), .shown, "its page on another desktop, called here with the hand button")
+        expect.equal(AskStageRule.showing(putAway: false, summoned: false, stageOnAnotherSpace: false), .shown, "its page here, or no page")
+        expect.equal(AskStageRule.showing(putAway: true, summoned: true, stageOnAnotherSpace: true), .putAway, "put away with the hand button")
+        expect.equal(AskStageRule.showing(putAway: true, summoned: false, stageOnAnotherSpace: false), .putAway, "put away with its page here")
+    }
+
+    // Value: protects=issue 84, the hand button orange where the card was not and grey where it was: the button is lit
+    //   only while the card is before the user in full, and carries the dot while the question waits on another desktop,
+    //   behind the Explainer, collapsed to its parked strip, hidden with the HUD or put away;
+    //   fails_when=the look is inverted again (lit while out of sight), or a card on another desktop counts as in sight;
+    //   seam=the flags HUD.askInSight hands over;
+    //   no_claim=the button's drawing (W125 reads the running bar's button)
+    report.test("U327", "the hand button is lit only while the card is before the user in full, and carries a dot while the question waits out of sight") { expect in
+        // Arrange
+        func inSight(hidden: Bool = false, visible: Bool = true, here: Bool = true, tucked: Bool = false, full: Bool = true) -> Bool {
+            AskStageRule.inSight(questionOpen: true, hudHidden: hidden, cardVisible: visible, cardOnActiveSpace: here, tucked: tucked, shownInFull: full)
+        }
+        // Act
+        let before = inSight()
+        let elsewhere = inSight(here: false)
+        // Assert
+        expect.equal(before, true, "a card on this desktop in full")
+        expect.equal(elsewhere, false, "a card on another desktop")
+        expect.equal(inSight(tucked: true), false, "a card behind the Explainer")
+        expect.equal(inSight(full: false), false, "a parked card showing its strip")
+        expect.equal(inSight(hidden: true), false, "a card while the HUD is hidden")
+        expect.equal(inSight(visible: false, here: false), false, "a card put away")
+        expect.equal(AskStageRule.inSight(questionOpen: false, hudHidden: false, cardVisible: true, cardOnActiveSpace: true, tucked: false, shownInFull: true),
+                     false, "no question open")
+        let lit = AskStageRule.handButton(inSight: before), waiting = AskStageRule.handButton(inSight: elsewhere)
+        expect.equal("\(lit.lit) \(lit.dot)", "true false", "lit and dot of the hand button with the card before the user")
+        expect.equal("\(waiting.lit) \(waiting.dot)", "false true", "lit and dot of the hand button with the card on another desktop")
+    }
+}
+
+/// U328: what the Status bar plays when its line changes (`BarChangeEffectRule`).
+func barChangeEffectTests(_ report: TestReport) {
+    // Value: protects=issue 84, the bar moving at the edge of the user's vision many times a minute: a new line only
+    //   fades in (0.2 s); the bar flashes (0.3 s) only when the mode changes, with bar.flash on; with Reduce motion the
+    //   fade is shorter and nothing flashes;
+    //   fails_when=every new line plays a flash (or a slide or a sweep added to the rule), a flash plays under Reduce
+    //   motion or with bar.flash off, or the fade goes;
+    //   why_new=the choice lived in HUD.playChangeEffect, which no case ran;
+    //   seam=the three inputs HUD.playChangeEffect hands over; it plays exactly the list returned;
+    //   no_claim=Core Animation's drawing of the fade and the flash
+    report.test("U328", "a new line on the bar only fades in, the bar flashes only when the mode changes, and nothing flashes under Reduce motion or with bar.flash off") { expect in
+        // Arrange & Act & Assert
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, flashSettingOn: true, reduceMotion: false), [.fade(seconds: 0.2)],
+                     "a new line in the same mode")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, flashSettingOn: true, reduceMotion: false), [.fade(seconds: 0.2), .flash(seconds: 0.3)],
+                     "a change of mode")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, flashSettingOn: true, reduceMotion: true), [.fade(seconds: 0.15)],
+                     "a change of mode with Reduce motion")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, flashSettingOn: false, reduceMotion: false), [.fade(seconds: 0.2)],
+                     "a change of mode with bar.flash off")
+    }
+}
+
+/// U329: a shortcut of modifier keys alone, as the recorder takes it (`ShortcutCaptureRule`).
+func shortcutCaptureTests(_ report: TestReport) {
+    // Value: protects=issue 84, Right Option by itself could not be recorded as the shortcut that hides the HUD (the
+    //   recorder showed 右⌥… and went back to waiting): one modifier pressed and let go alone is taken as a shortcut,
+    //   two together are taken as one, and modifiers that served a key press are not;
+    //   fails_when=the recorder asks for two modifiers or more again, takes a modifier before it is let go, or records
+    //   the modifiers of a key press as a shortcut of their own;
+    //   why_new=U250 validates a chord of modifiers alone, but nothing ran the recorder's capture of one;
+    //   seam=ModifierKeys bits as numbers (right Option 0x40, right Command 0x10, left Command 0x8), as
+    //   ShortcutRecorder.flagsChanged hands them over;
+    //   no_claim=how the chord is shown (ModifierKeys.display: 右⌥) and the events AppKit delivers
+    report.test("U329", "Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together are recorded as one, and modifiers of a key press are not") { expect in
+        // Arrange
+        let rightOption = 0x40, rightCommand = 0x10, leftCommand = 0x8
+        // Act: Right Option down, then up
+        let optionDown = ShortcutCaptureRule.flagsChanged(held: rightOption, capture: ModifierCapture())
+        let optionUp = ShortcutCaptureRule.flagsChanged(held: 0, capture: optionDown.capture)
+        // Act: Right Option, then Right Command with it, Right Option up first, then Right Command
+        let first = ShortcutCaptureRule.flagsChanged(held: rightOption, capture: ModifierCapture())
+        let both = ShortcutCaptureRule.flagsChanged(held: rightOption | rightCommand, capture: first.capture)
+        let oneLeft = ShortcutCaptureRule.flagsChanged(held: rightCommand, capture: both.capture)
+        let allUp = ShortcutCaptureRule.flagsChanged(held: 0, capture: oneLeft.capture)
+        // Act: Left Command held for a key press (the recorder marks the hold spent), then let go
+        let commandDown = ShortcutCaptureRule.flagsChanged(held: leftCommand, capture: ModifierCapture())
+        var spent = commandDown.capture
+        spent.spent = true
+        let afterKey = ShortcutCaptureRule.flagsChanged(held: 0, capture: spent)
+        // Assert
+        expect.equal(optionDown.chord, nil, "a shortcut while Right Option is still down")
+        expect.equal(optionUp.chord, rightOption, "the shortcut after Right Option was let go by itself")
+        expect.equal([first.chord, both.chord, oneLeft.chord], [nil, nil, nil], "a shortcut while a key of the chord is still down")
+        expect.equal(allUp.chord, rightOption | rightCommand, "the shortcut after Right Option and Right Command were let go")
+        expect.equal(afterKey.chord, nil, "a shortcut after Left Command served a key press")
+        expect.equal(afterKey.capture, ModifierCapture(), "what the recorder holds once every modifier is up")
+    }
+}
