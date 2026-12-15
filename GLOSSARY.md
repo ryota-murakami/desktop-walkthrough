@@ -38,8 +38,8 @@ _Avoid_: toolbar
 The panel of numbered pages that carry the reasoning.
 
 **Note**:
-A short explanation shown beside the thing it explains.
-_Avoid_: popup, tooltip
+A short explanation shown beside the thing it explains. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
+_Avoid_: popup, tooltip, banner
 
 **Code preview**:
 The code a link on an Explainer page points at, in a panel of its own beside the Explainer: shown while the pointer rests on the link, kept once pinned. A button in its header copies that code.

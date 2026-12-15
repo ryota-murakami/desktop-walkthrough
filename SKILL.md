@@ -69,7 +69,9 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 3. Put the explanation beside it: `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"`. The anchor is the selection's rectangle on screen in points from the top-left corner (an element's bounds, or read from a screenshot); the popup takes the side with room, so the selection stays readable. A note is a few sentences, a short list or a snippet, in Markdown.
 4. The bar only says where to look.
 
-One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note; `$DW note --clear` removes it.
+One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note.
+
+**A question from the mirror** gets its answer in a note shown with `--keep`, titled with the question it answers: the next question often builds on it, so it stays (five at most) until the user closes it. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
 
 Nothing secret goes on a page or in a note.
 
