@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: shellcheck
-        run: shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check
+        run: shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check
 
   hud:
     name: HUD (Swift) and bash 3.2
@@ -78,6 +78,10 @@ jobs:
       - name: The preview pointer check type-checks
         run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/Report.swift hud-tests/preview-pointer/*.swift
 
+      # The Mirror's real-pointer check's own sources build against the HUD too (it runs in the job mirror-pointer)
+      - name: The Mirror pointer check type-checks
+        run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/Report.swift hud-tests/mirror-pointer/*.swift
+
       # The rules of the screen border, the acting label and the code preview, and the label drawn off
       # screen (the U and V tests)
       - name: The HUD's unit and render tests
@@ -88,7 +92,7 @@ jobs:
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
-        run: for script in dw agy-hook dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check hud-preview-pointer-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        run: for script in dw agy-hook dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check; do /bin/bash -n "scripts/$script" || exit 1; done
 
       # dw's plumbing, function by function (BSD stat and date: macOS). --strict exits 3 if any case
       # could not be set up, so a missing prerequisite fails CI instead of passing quietly
@@ -122,3 +126,41 @@ jobs:
           for log in "$tmp_root"/tmp.*/acting.log; do
             if [ -f "$log" ]; then echo "== $log"; cat "$log"; fi
           done
+
+  # The Mirror's Input box under real clicks and keys, on the committed page (issue 77): a click with another app in
+  # front, a chord posted the way agent-desktop posts it without and with StatusHUD --release-modifiers, Esc, a draft
+  # left, and a drag of the bar that rests before the release (#75). It posts events to the whole screen session, so
+  # it runs on runners, never in scripts/check. macOS 27 is the runner label xcode-27
+  mirror-pointer:
+    name: The Mirror under a real pointer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The Mirror's pointer check
+        run: scripts/hud-mirror-pointer-check --captures
+
+      # The check keeps its scratch folder with --captures and names it: its log and pictures go with the runner
+      - name: The Mirror pointer check's log and pictures
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/mirror-pointer"
+          for folder in "$(dirname "$(mktemp -u)")"/tmp.*; do
+            if [ -f "$folder/pointer.log" ]; then
+              echo "== $folder/pointer.log"; cat "$folder/pointer.log"
+              cp "$folder/pointer.log" "$RUNNER_TEMP/mirror-pointer/"
+              for picture in "$folder"/*.png; do if [ -f "$picture" ]; then cp "$picture" "$RUNNER_TEMP/mirror-pointer/"; fi; done
+            fi
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mirror-pointer-${{ matrix.os }}
+          path: ${{ runner.temp }}/mirror-pointer
+          if-no-files-found: warn
