@@ -1085,9 +1085,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     func healStuckModifiers() {
         guard healsStuckModifiers else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if let failed = stuckReleaseFailedAt, now - failed < 60 { return }
+        // After a release that did not take, the watch rests a minute and forgets what it had timed
+        let resting = stuckReleaseFailedAt.map { now - $0 < ModifierReleaseRule.restSeconds } ?? false
         let flags = CGEventSource.flagsState(.hidSystemState).rawValue
-        let look = ModifierReleaseRule.watch(flags: flags, since: stuckModifiersSince, now: now)
+        let look = ModifierReleaseRule.watch(flags: flags, since: stuckModifiersSince, now: now, resting: resting)
         stuckModifiersSince = look.since
         guard !look.release.isEmpty else { return }
         // Only those that stayed set for the second, and none while Sticky Keys is on (releaseStuckModifiers reads it)

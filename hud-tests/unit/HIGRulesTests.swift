@@ -705,6 +705,40 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(intoJournal, false, "the line written into the missing journal")
         expect.equal(FileManager.default.fileExists(atPath: journal), false, "a journal made by the HUD")
     }
+
+    // Value: protects=a press pressed again after a write that stored only a part of its line (a full disk) reaches the
+    //   Bridge: the part is ended first, so the new line is a line of its own, and a file that ends with a newline (or
+    //   is empty) gets no empty line;
+    //   fails_when=SharedFile.append writes the line right after the part: both Bridges then read one line they cannot
+    //   parse and skip it, while the HUD says the press was sent and closes the card;
+    //   seam=an inbox whose last line has no newline, as a short write leaves it; the file's bytes read back;
+    //   no_claim=that a short write happens (a full disk is not made here), and the Bridges' reading of the lines
+    //   (hooks/register.test.ts)
+    report.test("U319", "a line appended after a part of a line starts on a line of its own") { expect in
+        // Arrange
+        let folder = scratchFolder("u319")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let cut = "\(folder)/cut.jsonl"
+        let whole = "\(folder)/whole.jsonl"
+        let empty = "\(folder)/empty.jsonl"
+        FileManager.default.createFile(atPath: cut, contents: Data("{\"text\":\"読んでいます\"}\n{\"text\":\"次".utf8))
+        FileManager.default.createFile(atPath: whole, contents: Data("{\"text\":\"読んでいます\"}\n".utf8))
+        FileManager.default.createFile(atPath: empty, contents: Data())
+        // Act
+        let afterCut = SharedFile.append("{\"text\":\"次へ\"}\n", to: cut, create: true)
+        let afterWhole = SharedFile.append("{\"text\":\"次へ\"}\n", to: whole, create: true)
+        let intoEmpty = SharedFile.append("{\"text\":\"次へ\"}\n", to: empty, create: true)
+        // Assert
+        expect.equal(afterCut, true, "the line written after a part of a line")
+        expect.equal(String(decoding: FileManager.default.contents(atPath: cut) ?? Data(), as: UTF8.self),
+                     "{\"text\":\"読んでいます\"}\n{\"text\":\"次\n{\"text\":\"次へ\"}\n", "the file that ended with a part of a line")
+        expect.equal(afterWhole, true, "the line written after a whole line")
+        expect.equal(String(decoding: FileManager.default.contents(atPath: whole) ?? Data(), as: UTF8.self),
+                     "{\"text\":\"読んでいます\"}\n{\"text\":\"次へ\"}\n", "the file that ended with a newline")
+        expect.equal(intoEmpty, true, "the line written into an empty file")
+        expect.equal(String(decoding: FileManager.default.contents(atPath: empty) ?? Data(), as: UTF8.self),
+                     "{\"text\":\"次へ\"}\n", "the file that was empty")
+    }
 }
 
 /// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).

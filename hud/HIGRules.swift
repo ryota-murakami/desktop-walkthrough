@@ -34,20 +34,30 @@ enum SharedFile {
     ///   `dw` makes with the record and which the HUD never makes.
     /// @returns True only when every byte of the line went into a regular file at `path`.
     ///
+    /// A write that stored only a part of a line (a full disk) returns false and leaves that part in the file.
+    /// The next line must not be glued to it, or both are lost: every reader would see one line it cannot read.
+    /// So a file that does not end with a newline gets one first, and the part is a line of its own.
+    ///
     /// @example
     /// ```swift
     /// SharedFile.append("{\"text\":\"次へ\"}\n", to: inboxPath, create: true) // false when the inbox is a link
     /// ```
     static func append(_ line: String, to path: String, create: Bool) -> Bool {
         // O_NOFOLLOW: a link at the path fails the open; O_NONBLOCK: a pipe with no reader fails it at once
-        let flags = O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0)
+        // O_RDWR, not O_WRONLY: the file's last byte is read before the line is written
+        let flags = O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0)
         let fd = open(path, flags, 0o600)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         // A pipe with a reader, a device or a socket opens all the same: only a regular file takes the line
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
-        let bytes = Array(line.utf8)
+        var bytes = Array(line.utf8)
+        // What an earlier write left without its newline is ended first, in the same write as the line
+        var last: UInt8 = 0
+        if st.st_size > 0, pread(fd, &last, 1, st.st_size - 1) == 1, last != UInt8(ascii: "\n") {
+            bytes.insert(UInt8(ascii: "\n"), at: 0)
+        }
         let count = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
         // A part of the line is no line: the caller handles it as not written
         return count == bytes.count

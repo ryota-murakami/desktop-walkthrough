@@ -1646,6 +1646,21 @@ release_modifiers() {
   "$HUD_BIN" --release-modifiers
 }
 
+# The text on standard input with its secret-shaped values masked, on standard output.
+#
+# Why it exists: a Note's title and text are the agent's words, and they go to the Note panel, VoiceOver, the bar
+# (when a sixth kept Note closes the oldest), and the record. The manual says nothing secret goes into a Note; this
+# is the net under that rule. dw has no masker of its own: the HUD's program has the Bridge's patterns
+# (StatusHUD --mask-secrets, hud/CodePreviewRules.swift). Called by cmd_note. Status 1 with nothing printed when
+# the program cannot be built or run: the caller then shows nothing.
+mask_secrets() {
+  local tool
+  tool=$(hud_binary) || return 1
+  # A program built before the flag existed takes it for a state folder and starts a second HUD: it is never run so
+  grep -qF -- '--mask-secrets' "$tool" 2>/dev/null || return 1
+  "$tool" --mask-secrets
+}
+
 cmd_press() {
   local combo="${1:?usage: dw press <combo> --in <w-ID|App>}"; shift
   gate; require_focus "$@"
@@ -3354,6 +3369,9 @@ cmd_note() {
   fi
   [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep] | dw note --clear [<id>]'
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
+  # Before anything is marked in the IDE: a Note whose text cannot be checked for secrets is not shown
+  mask_secrets < /dev/null > /dev/null \
+    || die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets did not run; see $DW_HOME/hud-build.log, or run dw start, which builds the HUD's program anew)"
   if [ -n "$anchor" ]; then
     printf '%s' "$anchor" | grep -Eq '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$' || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
   fi
@@ -3384,6 +3402,11 @@ cmd_note() {
   md="$EXPLAIN/note.md"
   # The text itself, a file holding it, or standard input
   if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi
+  # The title and the text as every reader gets them: the panel, VoiceOver, the bar, the record
+  if ! mask_secrets < "$md" > "$md.masked" || ! mv -f "$md.masked" "$md" || ! title=$(printf '%s' "$title" | mask_secrets); then
+    rm -f "$md" "$md.masked"
+    die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets failed)"
+  fi
   id="$(date +%s)-$$-$RANDOM"
   # One count for every Note, kept or not: the panel opens the newest one left after a close
   seq=$( { jq -r '.seq // 0' "$EXPLAIN/note.json" 2>/dev/null; note_kept_files | while IFS= read -r json; do jq -r '.seq // 0' "$json"; done; } \

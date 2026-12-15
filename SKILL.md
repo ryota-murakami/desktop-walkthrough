@@ -73,7 +73,7 @@ One selection and one note per idea: move both as the explanation moves. A new n
 
 **A question from the mirror** gets its answer in a note shown with `--keep`, titled with the question it answers: the next question often builds on it, so it stays (five at most) until the user closes it. A question about code marks that code too: save the pasted lines to a file, say on the bar which file opens, then `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`; the editor changes to that file. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
 
-Nothing secret goes on a page or in a note.
+Nothing secret goes on a page or in a note (`dw note` masks secret-shaped values: a net, not permission).
 
 Never coin analogies or rewordings on the bar, pages, or notes (e.g. calling a shared callee 「合流」). Use exact names from code and official docs, and state inputs, outputs, and behavior.
 

@@ -251,6 +251,8 @@ in_dw_body() {
   ensure_hud() { :; }
   # It posts key events to the whole Mac: the cases that look at it define their own
   release_modifiers() { :; }
+  # It runs the HUD's program, which no case builds: a Note's text passes as it is, unless a case brings a masker
+  mask_secrets() { cat; }
   explain_vendor() { :; }
   handout_renderer() { :; }
   sleep() { :; }
@@ -5108,6 +5110,58 @@ else
   fail "release_ask_waiter and a dw that publishes meanwhile (exit $code): $out | other published: $(ls "$scratch/other-dw-published" 2>&1) | ask-waiter: $(cat "$DW_HOME/ask-waiter" 2>&1)"
 fi
 rm -f "$scratch/other-dw-published" "$DW_HOME/ask-waiter" "$DW_HOME/.ask-lock"
+
+echo "== dw note: a Note's title and text are masked before they are shown or kept"
+
+# The masker's stand-in: the word HIMITSU and what follows it is masked, as the HUD's program masks a token. Then "$@"
+note_masker() { mask_secrets() { sed 's/HIMITSU[A-Za-z0-9]*/•••/g'; }; "$@"; }
+# A masker that answers for the empty text dw note tries it with, and fails for a Note's text. Then "$@"
+masker_fails_on_text() { mask_secrets() { local text; text=$(cat); [ -z "$text" ]; }; "$@"; }
+# No masker at all: the HUD's program could not be built or is older than the flag. Then "$@"
+no_masker() { mask_secrets() { return 1; }; "$@"; }
+
+# Value: protects=a Note's title and text pass the masker before anything is written: the page the panel loads, the
+#   Note's file (its title is the panel's header, is said by VoiceOver, and is on the bar when a sixth Note closes it),
+#   the record's copy, the journal's line and the command's own output hold the masked words;
+#   fails_when=dw note writes the title or the text as it was given to any of them (as it did before the first review
+#   of pull request 82 said so);
+#   seam=mask_secrets replaced by note_masker (U320 holds the HUD's program to masking a token); the HUD's frame
+#   reported by hud_shows_notes;
+#   no_claim=which shapes are secrets (U210), and that the HUD's program is built and run by dw (tried in the VM)
+# Arrange
+notes_fresh
+# Act
+in_dw note_masker hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --keep --title "HIMITSUxyz の説明"
+# Assert
+kept=$(kept_ids | tr -d ' ')
+if [ "$code" = 0 ] && ! printf '%s' "$out" | grep -q HIMITSU && ! grep -rq HIMITSU "$DW_HOME/explain" "$RECORDS/notes" \
+  && [ "$(jq -r .title "$DW_HOME/explain/kept/$kept.json" 2>/dev/null)" = "••• の説明" ] \
+  && grep -q '鍵は ••• です' "$DW_HOME/explain/kept/$kept.html" \
+  && grep -rq '鍵は ••• です' "$RECORDS/notes/notes" && grep -q '💡 メモ「••• の説明」' "$RECORDS/notes/journal.md"; then
+  pass "dw note masks its title and its text before the page, the Note's file, the record, the journal and its own output"
+else
+  fail "dw note and a secret-shaped title and text (exit $code): $out | $(grep -rl HIMITSU "$DW_HOME/explain" "$RECORDS/notes" 2>&1 | tr '\n' ' ') | kept '$kept' $(cat "$DW_HOME/explain/kept/$kept.json" 2>&1) | $(cat "$RECORDS/notes/journal.md" 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=a Note whose text cannot be checked for secrets is not shown: with no masker dw note ends before it
+#   writes anything, and with one that fails on the text it leaves no copy of the text behind;
+#   fails_when=dw note shows the Note unmasked when the HUD's program is missing, or leaves the unmasked text in
+#   explain/note.md;
+#   seam=mask_secrets replaced by one that fails; no_claim=why the real program would fail (a failed build, an old build)
+# Arrange
+notes_fresh
+# Act
+in_dw no_masker hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --title "題"
+without="$code:$(printf '%s' "$out" | grep -c 'could not be checked for secrets'):$(find "$DW_HOME/explain" -type f | wc -l | tr -d ' ')"
+in_dw masker_fails_on_text hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --title "題"
+failed="$code:$(printf '%s' "$out" | grep -c 'could not be checked for secrets')"
+# Assert
+if [ "$without" = "1:1:0" ] && [ "$failed" = "1:1" ] && [ ! -e "$DW_HOME/explain/note.json" ] \
+  && ! grep -rq HIMITSU "$DW_HOME/explain" "$RECORDS/notes"; then
+  pass "dw note shows no Note whose text cannot be checked for secrets, and leaves no copy of the text"
+else
+  fail "dw note without a working masker: none $without | fails on text $failed | $(find "$DW_HOME/explain" -type f 2>&1 | tr '\n' ' ') | $(grep -rl HIMITSU "$DW_HOME/explain" "$RECORDS/notes" 2>&1 | tr '\n' ' ')"
+fi
 
 echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
 # A stand-in IDE: three app bundles (a JetBrains IDE of its own, PhpStorm and a text editor that is no IDE), a

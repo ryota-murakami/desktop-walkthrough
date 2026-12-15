@@ -105,6 +105,9 @@ enum ModifierReleaseRule {
     /// chord of several events with the flag alone is done long before.
     static let stuckSeconds: TimeInterval = 1
 
+    /// Seconds the watch rests after a release that did not take, before it tries again.
+    static let restSeconds: TimeInterval = 60
+
     /// One look of the HUD's watch for modifiers left set.
     ///
     /// Each modifier has a time of its own: a Command that a program has just set must not be released because a
@@ -113,6 +116,8 @@ enum ModifierReleaseRule {
     /// @param flags - The system's modifier flags (raw).
     /// @param since - For each modifier seen set with no key down at the last look, when it was first seen so.
     /// @param now - The time of this look, on the same clock.
+    /// @param resting - True while the watch rests after a release that did not take ({@link restSeconds}): nothing
+    ///   is timed and nothing released, so a modifier seen before the rest does not count as set all through it.
     /// @returns `since` for the next look (a modifier that is no longer set, or whose key is down, or that is
     ///   released now, is no longer in it), and the modifiers to release now: those that stayed set for
     ///   {@link stuckSeconds}.
@@ -122,9 +127,12 @@ enum ModifierReleaseRule {
     /// ModifierReleaseRule.watch(flags: 0x2_0000, since: [:], now: 10)            // (since: [.shift: 10], release: [])
     /// ModifierReleaseRule.watch(flags: 0x2_0000, since: [.shift: 10], now: 11.2) // (since: [:], release: [.shift])
     /// ModifierReleaseRule.watch(flags: 0x2_0002, since: [.shift: 10], now: 11.2) // (since: [:], release: []): the left Shift is down
+    /// ModifierReleaseRule.watch(flags: 0x2_0000, since: [.shift: 10], now: 11.2, resting: true) // (since: [:], release: [])
     /// ```
-    static func watch(flags: UInt64, since: [ChordModifier: TimeInterval], now: TimeInterval)
+    static func watch(flags: UInt64, since: [ChordModifier: TimeInterval], now: TimeInterval, resting: Bool = false)
         -> (since: [ChordModifier: TimeInterval], release: [ChordModifier]) {
+        // No look was taken during the rest: what was timed before it is forgotten, and timing starts anew after it
+        guard !resting else { return ([:], []) }
         var next: [ChordModifier: TimeInterval] = [:]
         var release: [ChordModifier] = []
         for modifier in plan(flags: flags).released {

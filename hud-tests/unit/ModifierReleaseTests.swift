@@ -108,6 +108,10 @@ func modifierReleaseTests(_ report: TestReport) {
         // Shift went and Command came between two looks; and Command joins a Shift that is due
         let replaced = ModifierReleaseRule.watch(flags: 0x10_0000, since: [.shift: 10], now: 11)
         let joined = ModifierReleaseRule.watch(flags: 0x12_0000, since: [.shift: 10], now: 11)
+        // The watch rests after a release that did not take: Command, first seen 0.25 s before the rest, is still set
+        // at a look in the rest, and is set again right after it
+        let inRest = ModifierReleaseRule.watch(flags: 0x10_0000, since: [.command: 10.75], now: 30, resting: true)
+        let afterRest = ModifierReleaseRule.watch(flags: 0x10_0000, since: inRest.since, now: 71)
         // Assert
         expect.equal(said(first), "since [Shift 10.0] release []", "the first look that sees Shift set")
         expect.equal(said(soon), "since [Shift 10.0] release []", "0.6 s later")
@@ -116,6 +120,9 @@ func modifierReleaseTests(_ report: TestReport) {
         expect.equal(said(held), "since [] release []", "with the left Shift's key down")
         expect.equal(said(replaced), "since [Command 11.0] release []", "Command set at the look where Shift was due, Shift gone")
         expect.equal(said(joined), "since [Command 11.0] release [Shift]", "Command set at the look where Shift is due")
+        expect.equal(said(inRest), "since [] release []", "a look while the watch rests")
+        expect.equal(said(afterRest), "since [Command 71.0] release []", "the first look after the rest, Command set: its second starts there")
+        expect.equal(ModifierReleaseRule.restSeconds, 60, "the seconds the watch rests")
         expect.equal(ModifierReleaseRule.plan(flags: 0x12_0000, only: [.shift]).released, [.shift], "what is released of Shift and Command when Shift alone is due")
     }
 }
