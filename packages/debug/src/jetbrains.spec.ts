@@ -603,27 +603,24 @@ test('a run configuration file left after a failed start is undeletable or chang
   await backend.connect()
   const file = path.join(project, '.idea', 'runConfigurations', 'dw_debug_page.xml')
   const config = 'dw debug: http://localhost:3000'
-  /** Waits until the start wrote its file; a start that ended without one fails the test at once. */
-  const untilWritten = async (starting: Promise<unknown>): Promise<void> => {
-    let isOver = false
-    const markOver = (): void => {
-      isOver = true
-    }
-    starting.then(markOver, markOver)
-    while (!fs.existsSync(file) && !isOver) await new Promise((resolve) => setTimeout(resolve, 10))
+  /** Waits until the start wrote its file: the moment the test has the file to itself while the IDE holds the start. */
+  const untilWritten = async (): Promise<void> => {
+    const deadline = Date.now() + 5_000
+    while (!fs.existsSync(file) && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
     expect(fs.existsSync(file)).toBe(true)
   }
 
   // Act: a start that fails while the folder takes no delete
   const firstStart = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
-  await untilWritten(firstStart)
+  await untilWritten()
   fs.chmodSync(path.dirname(file), 0o555)
   const undeletable = await firstStart.finally(() => fs.chmodSync(path.dirname(file), 0o755))
   // The end of a session finds the file as dw wrote it
   const removedAtEnd = await backend.removeConfig(file, config, undeletable.wroteConfigDigest)
   // The same start again, with the file's address changed by hand while it waits
   const secondStart = backend.startBrowserDebug({ url: 'http://localhost:3000/' }, project)
-  await untilWritten(secondStart)
+  await untilWritten()
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('localhost:3000/', 'localhost:3000/by-hand'))
   const changed = await secondStart
   // The end of a session finds the address typed by hand

@@ -64,8 +64,10 @@ import {
   type StoredSession,
 } from './state'
 import { isProcessAlive } from './utils/isProcessAlive'
+import { isSameProcessAlive } from './utils/isSameProcessAlive'
 import { isRecord } from './utils/isRecord'
 import { isSameFile } from './utils/isSameFile'
+import { processStartedAt } from './utils/processStartedAt'
 import { readNumber } from './utils/readNumber'
 import { readString } from './utils/readString'
 import { waitRequestTimeout } from './utils/waitRequestTimeout'
@@ -493,12 +495,15 @@ async function attach(context: Context, args: string[]): Promise<number> {
   // PhpStorm runs a page in dw's run configuration of the page's origin, written to one file per project,
   // in a Chrome on that configuration's profile: named in the record at once, so cleanup finds them
   const pageRuns = page !== null ? pageConfigName(new URL(page.url).origin) : null
+  // The claim names this process by pid and start: the pid alone can be another program's after a kill
+  const ownStart = processStartedAt(process.pid)
   const claimed: StoredSession = {
     ...target,
     backend: IDE_BACKENDS[ide],
     sessionId: null,
     // The record is this attach's own until its session is in it: dw debug end leaves it while this process runs
     attachPid: process.pid,
+    ...(ownStart === null ? {} : { attachStartedAt: ownStart }),
     config: pageRuns ?? config,
     wroteConfig: pageRuns === null ? null : pageRunConfigFile(project),
     // Known once the start wrote the file: until then a file that keeps dw's shape counts as dw's
@@ -596,6 +601,7 @@ async function attach(context: Context, args: string[]): Promise<number> {
       }
       // The session is in the record: no attach owns it any more
       delete attached.attachPid
+      delete attached.attachStartedAt
       return attached
     })
     context.print(`debug attach: ${name} ${started.state} (${ide}, ${started.config})`)
@@ -1470,7 +1476,11 @@ async function endSession(
   const { sessionId, attachPid } = session
   // The record of an attach that still runs is that attach's own: its breakpoints and its run
   // configuration file are in use, and it writes its session into the record once the IDE started it
-  if (sessionId === null && attachPid !== undefined && isProcessAlive(attachPid)) {
+  if (
+    sessionId === null &&
+    attachPid !== undefined &&
+    isSameProcessAlive(attachPid, session.attachStartedAt)
+  ) {
     failures.push(
       `DEBUG_STATE ${name}: its dw debug attach still runs (pid ${attachPid}), at the IDE's dialog or on its way there: wait for it, or stop that command, then run dw debug end ${name} again`,
     )
@@ -1614,6 +1624,7 @@ async function endSession(
       }
       // No attach owns what is left: the next end needs no IDE for it
       delete leftover.attachPid
+      delete leftover.attachStartedAt
       return leftover
     })
     // The Chrome is closed and only the file is left: browser.json no longer names a browser that is gone

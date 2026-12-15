@@ -10445,6 +10445,44 @@ else
   fail "dw debug end beside an attach that still runs: end $beside | --forget $forgetting | the attach $attached | end after it (exit $code): $out"
 fi
 
+# Value: protects=#59 row 1: the record of a killed attach whose pid another program has by now is cleaned up by
+#   dw debug end: the record names the attach by pid and start, and a process with that pid and another start is not
+#   the attach; a record without a start (written by an earlier dw) keeps the pid's rule, and is left;
+#   fails_when=dw debug end waits for a process that is not dw's, for as long as that program runs: the record, its
+#   breakpoints and its run configuration file can then only go with --forget, which drops nothing either;
+#   seam=an attach killed at the IDE's dialog; its record is then given this shell's pid, with the start of another
+#   process (1 s after 1970) or with none; no_claim=a pid given out again on this Mac (it takes a long uptime)
+# Arrange
+debug_killed_attach_record() {
+  local killed_attach waited=0
+  debug_fresh
+  debug_scene ide '{"holdTools":{"xdebug_start_debugger_session":4000}}'
+  DW_DEBUG_STATE_DIR="$debug_home/debug" DW_DEBUG_MCP_URL="$debug_ide_url" node packages/debug/dist/debug.mjs \
+    attach fe --ide phpstorm --project "$debug_web" --config @chrome --url http://localhost:3457/ > /dev/null 2>&1 &
+  killed_attach=$!
+  until [ -n "$(debug_calls xdebug_start_debugger_session)" ] || [ "$waited" -ge 200 ]; do sleep 0.05; waited=$((waited + 1)); done
+  recorded_start=$(jq -r '.fe.attachStartedAt' "$debug_home/debug/sessions.json")
+  kill -9 "$killed_attach" 2>/dev/null
+  { wait "$killed_attach"; } 2>/dev/null
+  jq --argjson pid "$$" "$1" "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+    && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+  debug_dw end fe
+}
+# Act
+debug_killed_attach_record '.fe.attachPid = $pid | .fe.attachStartedAt = 1'
+another_program="$code:$(printf '%s\n' "$out" | grep -c '^debug end: fe cleaned up (it had no debugger session to stop)$'):$([ -e "$debug_home/debug/sessions.json" ] && echo record):$([ -e "$debug_page_config" ] && echo file)"
+case "$recorded_start" in ''|*[!0-9]*) start_kind="no start ($recorded_start)" ;; *) start_kind=recorded ;; esac
+debug_killed_attach_record '.fe.attachPid = $pid | del(.fe.attachStartedAt)'
+without_start="$code:$(printf '%s\n' "$out" | grep -c "^dw: DEBUG_STATE fe: its dw debug attach still runs (pid $$), at the IDE's dialog or on its way there")"
+# Assert
+if [ "$start_kind" = recorded ] && [ "$another_program" = '0:1::' ] && [ "$without_start" = '1:1' ]; then
+  pass "dw debug end cleans up the record of a killed attach whose pid another program has by now"
+else
+  fail "dw debug end of a killed attach's record with this shell's pid: start $start_kind | another start $another_program | no start $without_start ($out)"
+fi
+rm -f "$debug_home/debug/sessions.json"
+rm -rf "$debug_web/.idea"
+
 # Value: protects=when dw debug end stopped the session and removed its breakpoints but could not delete the run
 #   configuration file, the record stays with what is left (no debugger session, no breakpoints, the file) and the
 #   command fails; a second end deletes the file alone (no STOP, no breakpoint removal) and drops the record; with

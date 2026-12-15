@@ -296,6 +296,8 @@ var UNREADABLE_VALUE = "(not readable here)";
 var NOTE_MEANING_MAX_BYTES = 1200;
 /** How long a command waits for `state.lock` while another holds it (held around file reads and writes only). */
 var STATE_LOCK_WAIT_MS = 5e3;
+/** How long one look at a process's start (`ps`) may take before it counts as unreadable. */
+var PROCESS_LOOK_TIMEOUT_MS = 2e3;
 // src/utils/isRecord.ts
 /**
 * Tells a JSON object from every other JSON value; the backends and the state files call it before
@@ -941,7 +943,7 @@ async function closeLeftoverIdeBrowser(profile, options = {}) {
 	const folders = "dir" in profile ? [profile.dir].filter(isFolder) : profileDirs(profile, host.cachesRoot);
 	let outcome = "nothing";
 	for (const profileDir of folders) {
-		const pid = lockOwner$1(profileDir);
+		const pid = lockOwner(profileDir);
 		const runs = () => pid !== null && host.isAlive(pid) && host.usesProfile(pid, profileDir);
 		if (pid !== null && runs() && !await isGoneWithin(runs, options.graceMs ?? 0, host)) {
 			const port = debuggingPort(profileDir);
@@ -989,7 +991,7 @@ function entriesOf(dir) {
 	}
 }
 /** The process the profile's lock names (`SingletonLock` is a link to `<host>-<pid>`), or `null` without a lock. */
-function lockOwner$1(profileDir) {
+function lockOwner(profileDir) {
 	try {
 		const pid = /-(\d+)$/.exec(fs.readlinkSync(path.join(profileDir, "SingletonLock")));
 		return pid === null ? null : Number(pid[1]);
@@ -2200,6 +2202,67 @@ function fenceFor(code) {
 	for (const run of code.matchAll(/`+/g)) longestRun = Math.max(longestRun, run[0].length);
 	return "`".repeat(Math.max(3, longestRun + 1));
 }
+// src/utils/processStartedAt.ts
+/**
+* Reads when a process started, so that a pid kept in a file can be told from the same number given to
+* another program later. {@link isSameProcessAlive} asks it, and so does a command that writes its own
+* pid into `state.lock` or a session's record.
+*
+* @param pid - The process's id.
+* @returns
+* - The start as seconds since 1970, as `ps` reports it (its `lstart` column alone: no command line is read)
+* - `null` when no process has that id, or `ps` could not be asked
+* @example
+* processStartedAt(process.pid) // => 1797340000
+* processStartedAt(999_999_999) // => null
+*/
+function processStartedAt(pid) {
+	let printed;
+	try {
+		printed = execFileSync("/bin/ps", [
+			"-o",
+			"lstart=",
+			"-p",
+			String(pid)
+		], {
+			encoding: "utf8",
+			env: {
+				LC_ALL: "C",
+				TZ: "UTC"
+			},
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			],
+			timeout: PROCESS_LOOK_TIMEOUT_MS
+		});
+	} catch {
+		return null;
+	}
+	const started = Date.parse(`${printed.trim()} UTC`);
+	return Number.isNaN(started) ? null : Math.round(started / 1e3);
+}
+// src/utils/isSameProcessAlive.ts
+/**
+* Tells whether the process that wrote its pid and start into a file still runs: a pid alone can be
+* another program's by now. `state.ts` asks it of a lock's holder, `cli.ts` of a session's attach.
+*
+* @param pid - The recorded process id.
+* @param startedAt - Its recorded start ({@link processStartedAt}); `null` or `undefined` when none was recorded.
+* @returns
+* - `false` when no process has that id, or the one that has it started at another time
+* - `true` otherwise, also when no start was recorded or the start cannot be read now (the pid alone decides)
+* @example
+* isSameProcessAlive(process.pid, processStartedAt(process.pid)) // => true
+* isSameProcessAlive(process.pid, 1)                             // => false
+*/
+function isSameProcessAlive(pid, startedAt) {
+	if (!isProcessAlive(pid)) return false;
+	if (startedAt === null || startedAt === void 0) return true;
+	const startedNow = processStartedAt(pid);
+	return startedNow === null || startedNow === startedAt;
+}
 // src/state.ts
 /**
 * What `dw debug` keeps between two commands, under `$DW_HOME/debug` (folder 0700, files 0600):
@@ -2217,12 +2280,14 @@ var STATE_FILES = [
 	"counter.json",
 	"layout.json"
 ];
-/** The lock folder: held by one command at a time, around a read, change and write of the state files. */
+/**
+* The lock folder: held by one command at a time, around a read, change and write of the state files.
+* It is held while it has its holder's entry in it, a file named `<pid>.<start>.<nonce>`; empty, it is
+* free, and the next command's folder replaces it.
+*/
 var LOCK = "state.lock";
-/** Held for an instant by the one command that takes over a lock whose owner is gone. */
-var LOCK_BREAKER = "state.lock.break";
-/** The file in a lock folder that names its owner's pid. */
-var LOCK_OWNER_FILE = "pid";
+/** The name of a holder's entry: its pid, its start in seconds since 1970 (`0`: not known) and a nonce. */
+var LOCK_HOLDER_ENTRY = /^(\d+)\.(\d+)\.[0-9a-f]+$/;
 /**
 * The state folder of `dw debug`.
 *
@@ -2238,6 +2303,8 @@ var DebugState = class {
 	dir;
 	/** How many {@link DebugState.locked} steps of this process run now: a step inside a step does not take the lock again. */
 	lockDepth = 0;
+	/** The name of this command's entry in `state.lock` while it holds the lock. */
+	heldEntry = null;
 	constructor(dir) {
 		this.dir = dir;
 	}
@@ -2268,7 +2335,7 @@ var DebugState = class {
 			return step();
 		} finally {
 			this.lockDepth -= 1;
-			if (isOutermost) removeLockFolder(path.join(this.dir, LOCK));
+			if (isOutermost) this.releaseLock();
 		}
 	}
 	browser() {
@@ -2467,7 +2534,11 @@ var DebugState = class {
 		fs.writeFileSync(staged, `${JSON.stringify(content, null, 2)}\n`, { mode: 384 });
 		fs.renameSync(staged, target);
 	}
-	/** Waits for `state.lock` and takes it; a lock whose owner is gone is taken over. */
+	/**
+	* Waits for `state.lock` and takes it. A lock whose holder is gone (killed while it held the lock, or
+	* its pid is another program's by now) is taken over: the holder's entry is removed by its own name,
+	* so two commands that found the same dead holder never remove the lock a third took meanwhile.
+	*/
 	takeLock() {
 		fs.mkdirSync(this.dir, {
 			recursive: true,
@@ -2475,87 +2546,90 @@ var DebugState = class {
 		});
 		const lock = path.join(this.dir, LOCK);
 		const deadline = Date.now() + STATE_LOCK_WAIT_MS;
+		const sameProcess = /* @__PURE__ */ new Set();
 		for (;;) {
-			if (placeLockFolder(lock)) return;
-			const owner = lockOwner(lock);
-			if (owner !== null && !isProcessAlive(owner) && this.breakLock(lock)) continue;
+			const entry = placeLockFolder(lock);
+			if (entry !== null) {
+				this.heldEntry = entry;
+				return;
+			}
+			const holder = lockHolder(lock);
+			if (holder !== null) {
+				if (sameProcess.has(holder.entry) ? !isProcessAlive(holder.pid) : !isSameProcessAlive(holder.pid, holder.startedAt)) {
+					removeLockEntry(lock, holder.entry);
+					continue;
+				}
+				sameProcess.add(holder.entry);
+			}
 			if (Date.now() >= deadline) throw this.lockTimeout(lock);
 			sleepFor(10);
 		}
 	}
-	/**
-	* Removes a lock whose owner is gone, while this command holds the breaker. Under the breaker the
-	* lock cannot change (its owner is gone, and no other command breaks it), so two commands that saw
-	* the same dead owner never both take the lock.
-	*
-	* @returns `false` when another command holds the breaker right now.
-	*/
-	breakLock(lock) {
-		const breaker = path.join(this.dir, LOCK_BREAKER);
-		if (!placeLockFolder(breaker)) return false;
+	/** Lets the lock go: this command's entry is removed by its name, then the folder when nobody replaced it yet. */
+	releaseLock() {
+		const lock = path.join(this.dir, LOCK);
+		if (this.heldEntry !== null) removeLockEntry(lock, this.heldEntry);
+		this.heldEntry = null;
 		try {
-			const owner = lockOwner(lock);
-			if (owner !== null && !isProcessAlive(owner)) removeLockFolder(lock);
-		} finally {
-			removeLockFolder(breaker);
-		}
-		return true;
+			fs.rmdirSync(lock);
+		} catch {}
 	}
-	/** The failure of a command that waited for the lock in vain, naming the folder in its way and that folder's owner. */
+	/** The failure of a command that waited for the lock in vain, naming the folder and its holder. */
 	lockTimeout(lock) {
-		const breaker = path.join(this.dir, LOCK_BREAKER);
-		const breakerOwner = lockOwner(breaker);
-		const isBreakerLeft = breakerOwner !== null && !isProcessAlive(breakerOwner);
-		const folder = isBreakerLeft ? breaker : lock;
-		return new DebugError("DEBUG_STATE", `${folder} is held by pid ${(isBreakerLeft ? breakerOwner : lockOwner(lock)) ?? "(none named)"} and was not let go within ${STATE_LOCK_WAIT_MS / 1e3} s: run this command again once that dw debug command is done (if no dw debug command runs, remove ${folder})`);
+		return new DebugError("DEBUG_STATE", `${lock} is held by pid ${lockHolder(lock)?.pid ?? "(none named)"} and was not let go within ${STATE_LOCK_WAIT_MS / 1e3} s: run this command again once that dw debug command is done (if no dw debug command runs, remove ${lock})`);
 	}
 };
+/** This process's start, read once: the part of its lock entry that tells it from a later process with its pid. */
+var ownStart;
 /**
-* Makes the lock folder `target` holding this process's pid, unless it exists. The folder is made
-* whole under another name and renamed into place, so no command ever sees it without its owner.
+* Makes the lock folder `target` holding this process's entry, unless a command holds it. The folder
+* is made whole under another name and renamed into place: a rename replaces an empty folder (a lock
+* that was let go, or whose dead holder's entry was removed) and never one with an entry in it.
 *
-* @returns `false` when the folder exists (another command holds it).
+* @returns The name of this process's entry, or `null` when another command holds the lock.
 */
 function placeLockFolder(target) {
+	if (ownStart === void 0) ownStart = processStartedAt(process.pid);
+	const entry = `${process.pid}.${ownStart ?? 0}.${randomUUID().replaceAll("-", "")}`;
 	const staged = fs.mkdtempSync(`${target}.new-`);
-	fs.writeFileSync(path.join(staged, LOCK_OWNER_FILE), `${process.pid}\n`, { mode: 384 });
+	fs.writeFileSync(path.join(staged, entry), "", { mode: 384 });
 	try {
 		fs.renameSync(staged, target);
-		return true;
+		return entry;
 	} catch (error) {
 		fs.rmSync(staged, {
 			recursive: true,
 			force: true
 		});
-		if (isRecord(error) && (error["code"] === "ENOTEMPTY" || error["code"] === "EEXIST")) return false;
+		if (isRecord(error) && (error["code"] === "ENOTEMPTY" || error["code"] === "EEXIST")) return null;
 		throw error;
 	}
 }
-/** The pid a lock folder names; `null` when the folder is gone or names none that can be read. */
-function lockOwner(folder) {
+/** The holder a lock folder names; `null` when the folder is gone, empty, or names none that can be read. */
+function lockHolder(folder) {
+	let entries;
 	try {
-		const pid = Number(fs.readFileSync(path.join(folder, LOCK_OWNER_FILE), "utf8").trim());
-		return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+		entries = fs.readdirSync(folder);
 	} catch {
 		return null;
 	}
-}
-/**
-* Removes a lock folder. It is moved away in one step first: removed in place, it would be an empty
-* folder for a moment, and a rename by another command could replace it and then lose its own.
-*/
-function removeLockFolder(folder) {
-	const away = `${folder}.gone-${randomUUID()}`;
-	try {
-		fs.renameSync(folder, away);
-	} catch (error) {
-		if (isRecord(error) && error["code"] === "ENOENT") return;
-		throw error;
+	for (const entry of entries) {
+		const named = LOCK_HOLDER_ENTRY.exec(entry);
+		if (named === null) continue;
+		const pid = Number(named[1]);
+		const startedAt = Number(named[2]);
+		if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+		return {
+			entry,
+			pid,
+			startedAt: Number.isSafeInteger(startedAt) && startedAt > 0 ? startedAt : null
+		};
 	}
-	fs.rmSync(away, {
-		recursive: true,
-		force: true
-	});
+	return null;
+}
+/** Removes one holder's entry from a lock folder by its name; one that is gone already is no error. */
+function removeLockEntry(folder, entry) {
+	fs.rmSync(path.join(folder, entry), { force: true });
 }
 /** Blocks this process for `milliseconds`: the state's methods are synchronous, and so is their wait for the lock. */
 function sleepFor(milliseconds) {
@@ -2588,6 +2662,7 @@ function readStoredSession(entry) {
 	if (project === void 0 || endpoint === void 0 || sessionId === void 0 || config === void 0) return null;
 	const pause = entry["pause"];
 	const attachPid = readNumber(entry, "attachPid");
+	const attachStartedAt = readNumber(entry, "attachStartedAt");
 	return {
 		ide,
 		backend: IDE_BACKENDS[ide],
@@ -2595,6 +2670,7 @@ function readStoredSession(entry) {
 		endpoint,
 		sessionId,
 		...attachPid === void 0 || sessionId !== null ? {} : { attachPid },
+		...attachPid === void 0 || sessionId !== null || attachStartedAt === void 0 ? {} : { attachStartedAt },
 		config,
 		wroteConfig: readString(entry, "wroteConfig") ?? null,
 		wroteConfigDigest: readString(entry, "wroteConfigDigest") ?? null,
@@ -3283,11 +3359,13 @@ async function attach(context, args) {
 		endpoint: endpointOf(ide, context.env)
 	};
 	const pageRuns = page !== null ? pageConfigName(new URL(page.url).origin) : null;
+	const ownStart = processStartedAt(process.pid);
 	const claimed = {
 		...target,
 		backend: IDE_BACKENDS[ide],
 		sessionId: null,
 		attachPid: process.pid,
+		...ownStart === null ? {} : { attachStartedAt: ownStart },
 		config: pageRuns ?? config,
 		wroteConfig: pageRuns === null ? null : pageRunConfigFile(project),
 		wroteConfigDigest: null,
@@ -3341,6 +3419,7 @@ async function attach(context, args) {
 				ideBrowserProfile: started.ideBrowserProfile
 			};
 			delete attached.attachPid;
+			delete attached.attachStartedAt;
 			return attached;
 		});
 		context.print(`debug attach: ${name} ${started.state} (${ide}, ${started.config})`);
@@ -4030,7 +4109,7 @@ async function endSession(context, name, session, forgets, budget) {
 		return null;
 	};
 	const { sessionId, attachPid } = session;
-	if (sessionId === null && attachPid !== void 0 && isProcessAlive(attachPid)) {
+	if (sessionId === null && attachPid !== void 0 && isSameProcessAlive(attachPid, session.attachStartedAt)) {
 		failures.push(`DEBUG_STATE ${name}: its dw debug attach still runs (pid ${attachPid}), at the IDE's dialog or on its way there: wait for it, or stop that command, then run dw debug end ${name} again`);
 		return {
 			lines,
@@ -4112,6 +4191,7 @@ async function endSession(context, name, session, forgets, budget) {
 				wroteConfig: isConfigLeft ? stored.wroteConfig : null
 			};
 			delete leftover.attachPid;
+			delete leftover.attachStartedAt;
 			return leftover;
 		});
 		if (!isChromeLeft) passDebugBrowserOn(context, name, session);

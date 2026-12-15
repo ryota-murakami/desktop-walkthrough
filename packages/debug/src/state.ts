@@ -17,6 +17,8 @@ import { DebugError } from './backend'
 import { STATE_DIR_MODE, STATE_FILE_MODE, STATE_LOCK_POLL_MS, STATE_LOCK_WAIT_MS } from './constants'
 import type { DebugLayout, Frame4 } from './layout'
 import { isProcessAlive } from './utils/isProcessAlive'
+import { isSameProcessAlive } from './utils/isSameProcessAlive'
+import { processStartedAt } from './utils/processStartedAt'
 import { isRecord } from './utils/isRecord'
 import { readNumber } from './utils/readNumber'
 import { readRecords } from './utils/readRecords'
@@ -77,6 +79,8 @@ export type SessionRecord = {
 export type StoredSession = Omit<SessionRecord, 'sessionId'> & {
   sessionId: string | null
   attachPid?: number
+  /** When that attach started ({@link processStartedAt}): tells it from another program that has its pid later. */
+  attachStartedAt?: number
 }
 export type Sessions = Record<string, SessionRecord>
 export type StoredSessions = Record<string, StoredSession>
@@ -84,12 +88,17 @@ export type StoredSessions = Record<string, StoredSession>
 const STATE_FILES = ['browser.json', 'sessions.json', 'counter.json', 'layout.json'] as const
 type StateFile = (typeof STATE_FILES)[number]
 
-/** The lock folder: held by one command at a time, around a read, change and write of the state files. */
+/**
+ * The lock folder: held by one command at a time, around a read, change and write of the state files.
+ * It is held while it has its holder's entry in it, a file named `<pid>.<start>.<nonce>`; empty, it is
+ * free, and the next command's folder replaces it.
+ */
 const LOCK = 'state.lock'
-/** Held for an instant by the one command that takes over a lock whose owner is gone. */
-const LOCK_BREAKER = 'state.lock.break'
-/** The file in a lock folder that names its owner's pid. */
-const LOCK_OWNER_FILE = 'pid'
+/** The name of a holder's entry: its pid, its start in seconds since 1970 (`0`: not known) and a nonce. */
+const LOCK_HOLDER_ENTRY = /^(\d+)\.(\d+)\.[0-9a-f]+$/
+
+/** The command a lock folder names as its holder, with the name of the entry that says so. */
+type LockHolder = { entry: string; pid: number; startedAt: number | null }
 
 /**
  * The state folder of `dw debug`.
@@ -105,6 +114,8 @@ const LOCK_OWNER_FILE = 'pid'
 export class DebugState {
   /** How many {@link DebugState.locked} steps of this process run now: a step inside a step does not take the lock again. */
   private lockDepth = 0
+  /** The name of this command's entry in `state.lock` while it holds the lock. */
+  private heldEntry: string | null = null
 
   constructor(readonly dir: string) {}
 
@@ -135,7 +146,7 @@ export class DebugState {
       return step()
     } finally {
       this.lockDepth -= 1
-      if (isOutermost) removeLockFolder(path.join(this.dir, LOCK))
+      if (isOutermost) this.releaseLock()
     }
   }
 
@@ -369,99 +380,109 @@ export class DebugState {
     fs.renameSync(staged, target)
   }
 
-  /** Waits for `state.lock` and takes it; a lock whose owner is gone is taken over. */
+  /**
+   * Waits for `state.lock` and takes it. A lock whose holder is gone (killed while it held the lock, or
+   * its pid is another program's by now) is taken over: the holder's entry is removed by its own name,
+   * so two commands that found the same dead holder never remove the lock a third took meanwhile.
+   */
   private takeLock(): void {
     fs.mkdirSync(this.dir, { recursive: true, mode: STATE_DIR_MODE })
     const lock = path.join(this.dir, LOCK)
     const deadline = Date.now() + STATE_LOCK_WAIT_MS
+    // Holders whose start was compared once: a later look asks only whether the pid still runs
+    const sameProcess = new Set<string>()
     for (;;) {
-      if (placeLockFolder(lock)) return
-      const owner = lockOwner(lock)
-      // Its owner is gone (a command that was killed while it held it): taken over, by one command at a time
-      if (owner !== null && !isProcessAlive(owner) && this.breakLock(lock)) continue
+      const entry = placeLockFolder(lock)
+      if (entry !== null) {
+        this.heldEntry = entry
+        return
+      }
+      const holder = lockHolder(lock)
+      if (holder !== null) {
+        const isGone = sameProcess.has(holder.entry)
+          ? !isProcessAlive(holder.pid)
+          : !isSameProcessAlive(holder.pid, holder.startedAt)
+        if (isGone) {
+          removeLockEntry(lock, holder.entry)
+          continue
+        }
+        sameProcess.add(holder.entry)
+      }
       if (Date.now() >= deadline) throw this.lockTimeout(lock)
       sleepFor(STATE_LOCK_POLL_MS)
     }
   }
 
-  /**
-   * Removes a lock whose owner is gone, while this command holds the breaker. Under the breaker the
-   * lock cannot change (its owner is gone, and no other command breaks it), so two commands that saw
-   * the same dead owner never both take the lock.
-   *
-   * @returns `false` when another command holds the breaker right now.
-   */
-  private breakLock(lock: string): boolean {
-    const breaker = path.join(this.dir, LOCK_BREAKER)
-    if (!placeLockFolder(breaker)) return false
+  /** Lets the lock go: this command's entry is removed by its name, then the folder when nobody replaced it yet. */
+  private releaseLock(): void {
+    const lock = path.join(this.dir, LOCK)
+    if (this.heldEntry !== null) removeLockEntry(lock, this.heldEntry)
+    this.heldEntry = null
     try {
-      const owner = lockOwner(lock)
-      if (owner !== null && !isProcessAlive(owner)) removeLockFolder(lock)
-    } finally {
-      removeLockFolder(breaker)
+      fs.rmdirSync(lock)
+    } catch {
+      // The next command's folder is in its place already (not empty), or it is gone: both are fine
     }
-    return true
   }
 
-  /** The failure of a command that waited for the lock in vain, naming the folder in its way and that folder's owner. */
+  /** The failure of a command that waited for the lock in vain, naming the folder and its holder. */
   private lockTimeout(lock: string): DebugError {
-    const breaker = path.join(this.dir, LOCK_BREAKER)
-    const breakerOwner = lockOwner(breaker)
-    // A command that died while it took over a lock left the breaker: nothing frees that one but a person
-    const isBreakerLeft = breakerOwner !== null && !isProcessAlive(breakerOwner)
-    const folder = isBreakerLeft ? breaker : lock
-    const owner = isBreakerLeft ? breakerOwner : lockOwner(lock)
+    const holder = lockHolder(lock)
     return new DebugError(
       'DEBUG_STATE',
-      `${folder} is held by pid ${owner ?? '(none named)'} and was not let go within ${STATE_LOCK_WAIT_MS / 1000} s: run this command again once that dw debug command is done (if no dw debug command runs, remove ${folder})`,
+      `${lock} is held by pid ${holder?.pid ?? '(none named)'} and was not let go within ${STATE_LOCK_WAIT_MS / 1000} s: run this command again once that dw debug command is done (if no dw debug command runs, remove ${lock})`,
     )
   }
 }
 
+/** This process's start, read once: the part of its lock entry that tells it from a later process with its pid. */
+let ownStart: number | null | undefined
+
 /**
- * Makes the lock folder `target` holding this process's pid, unless it exists. The folder is made
- * whole under another name and renamed into place, so no command ever sees it without its owner.
+ * Makes the lock folder `target` holding this process's entry, unless a command holds it. The folder
+ * is made whole under another name and renamed into place: a rename replaces an empty folder (a lock
+ * that was let go, or whose dead holder's entry was removed) and never one with an entry in it.
  *
- * @returns `false` when the folder exists (another command holds it).
+ * @returns The name of this process's entry, or `null` when another command holds the lock.
  */
-function placeLockFolder(target: string): boolean {
+function placeLockFolder(target: string): string | null {
+  if (ownStart === undefined) ownStart = processStartedAt(process.pid)
+  const entry = `${process.pid}.${ownStart ?? 0}.${randomUUID().replaceAll('-', '')}`
   const staged = fs.mkdtempSync(`${target}.new-`)
-  fs.writeFileSync(path.join(staged, LOCK_OWNER_FILE), `${process.pid}\n`, { mode: STATE_FILE_MODE })
+  fs.writeFileSync(path.join(staged, entry), '', { mode: STATE_FILE_MODE })
   try {
     fs.renameSync(staged, target)
-    return true
+    return entry
   } catch (error) {
     fs.rmSync(staged, { recursive: true, force: true })
     // A folder with something in it is never replaced by a rename
-    if (isRecord(error) && (error['code'] === 'ENOTEMPTY' || error['code'] === 'EEXIST')) return false
+    if (isRecord(error) && (error['code'] === 'ENOTEMPTY' || error['code'] === 'EEXIST')) return null
     throw error
   }
 }
 
-/** The pid a lock folder names; `null` when the folder is gone or names none that can be read. */
-function lockOwner(folder: string): number | null {
+/** The holder a lock folder names; `null` when the folder is gone, empty, or names none that can be read. */
+function lockHolder(folder: string): LockHolder | null {
+  let entries: string[]
   try {
-    const pid = Number(fs.readFileSync(path.join(folder, LOCK_OWNER_FILE), 'utf8').trim())
-    return Number.isSafeInteger(pid) && pid > 0 ? pid : null
+    entries = fs.readdirSync(folder)
   } catch {
     return null
   }
+  for (const entry of entries) {
+    const named = LOCK_HOLDER_ENTRY.exec(entry)
+    if (named === null) continue
+    const pid = Number(named[1])
+    const startedAt = Number(named[2])
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue
+    return { entry, pid, startedAt: Number.isSafeInteger(startedAt) && startedAt > 0 ? startedAt : null }
+  }
+  return null
 }
 
-/**
- * Removes a lock folder. It is moved away in one step first: removed in place, it would be an empty
- * folder for a moment, and a rename by another command could replace it and then lose its own.
- */
-function removeLockFolder(folder: string): void {
-  const away = `${folder}.gone-${randomUUID()}`
-  try {
-    fs.renameSync(folder, away)
-  } catch (error) {
-    // Gone already: nothing to remove
-    if (isRecord(error) && error['code'] === 'ENOENT') return
-    throw error
-  }
-  fs.rmSync(away, { recursive: true, force: true })
+/** Removes one holder's entry from a lock folder by its name; one that is gone already is no error. */
+function removeLockEntry(folder: string, entry: string): void {
+  fs.rmSync(path.join(folder, entry), { force: true })
 }
 
 /** Blocks this process for `milliseconds`: the state's methods are synchronous, and so is their wait for the lock. */
@@ -496,6 +517,7 @@ function readStoredSession(entry: Record<string, unknown>): StoredSession | null
     return null
   const pause = entry['pause']
   const attachPid = readNumber(entry, 'attachPid')
+  const attachStartedAt = readNumber(entry, 'attachStartedAt')
   return {
     ide,
     backend: IDE_BACKENDS[ide],
@@ -504,6 +526,9 @@ function readStoredSession(entry: Record<string, unknown>): StoredSession | null
     sessionId,
     // Kept only while no debugger session is recorded: the attach that claimed the name
     ...(attachPid === undefined || sessionId !== null ? {} : { attachPid }),
+    ...(attachPid === undefined || sessionId !== null || attachStartedAt === undefined
+      ? {}
+      : { attachStartedAt }),
     config,
     wroteConfig: readString(entry, 'wroteConfig') ?? null,
     wroteConfigDigest: readString(entry, 'wroteConfigDigest') ?? null,
