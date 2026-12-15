@@ -3565,7 +3565,7 @@ code_prepare() {
   window=$(code_window "$wid")
   [ -n "$window" ] || die "there is no window $wid (dw windows lists them; ids change when an app starts again)"
   CODE_WID="$wid"; CODE_PID=$(jq -r '.pid // empty' <<< "$window")
-  launcher=$(code_launcher "$CODE_PID") || die "$wid is a window of $(jq -r '.app_name // "another app"' <<< "$window"), not of a JetBrains IDE: dw code marks lines in PhpStorm or WebStorm"
+  launcher=$(code_launcher "$CODE_PID") || die "$wid is a window of $(jq -r '.app_name // "another app"' <<< "$window"), not of a JetBrains IDE: dw code marks lines in a JetBrains IDE (PhpStorm, WebStorm)"
   CODE_LAUNCHER="${launcher%%$'\t'*}"; CODE_IDE="${launcher#*$'\t'}"
   CODE_HASH=$(shasum -a 256 "$CODE_FILE" | cut -d' ' -f1)
 }
