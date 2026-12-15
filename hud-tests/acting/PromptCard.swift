@@ -3,7 +3,8 @@
 // waiter of another card (W94); presses while Stop is set, the card going at Stop, and the mark of a card's
 // record (W95). The reading card's Playground button (issue 74): its press (W96, and W113 on a card dw has just replaced),
 // the reminder after a Stop (W114), and the reminder that the
-// answer or the Prompt after it carries (W97), and the card of two rows it makes (W98). Read from the HUD's own
+// answer or the Prompt after it carries (W97), and the card of two rows it makes (W98). A press on its way and
+// arrived (W122), and the hand button's look (W125, issue 84). Read from the HUD's own
 // files and views. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
 import AppKit
@@ -561,6 +562,78 @@ extension ActingCheck {
             expect.near(Double(extras.midY), Double(ok.midY), within: 0.01, "the middle of the feedback buttons, against 次へ's")
             expect.near(Double(no.midY), Double(ok.midY), within: 0.01, "the middle of 中断, against 次へ's")
             expect.equal(shortHeight, 58, "the height of a short card without feedback buttons")
+        }
+
+        // Value: protects=issue 84, the user could not tell whether a press had registered (nothing changed for three to
+        //   five seconds): right after 次へ on a reading card with no dw waiting, the bar says 「次へ」を送信中…; once the
+        //   session took it (bridge/ack), that it arrived and the HUD waits for the agent; at the agent's first reaction
+        //   (bridge/tool-at) the line goes and the bar says the agent's own line again;
+        //   fails_when=pendingStatus says nothing for a press of an answer or a message, keeps saying 送信中 after the
+        //   ack, or keeps its line after the agent reacted;
+        //   why_new=only Stop's delivery was read (W70, W71);
+        //   seam=bridge/ack and bridge/tool-at written as the Bridge writes them; the card's own button; the bar's line read back;
+        //   no_claim=the progress line's width and colour, and Antigravity's ack of a matching kind (U141)
+        report.test("W122", "after 次へ the bar says the press is on its way, then that it arrived, and the line goes at the agent's first reaction") { expect in
+            // Arrange: no dw waits for the card
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let opened = openCard(readingCard("w122-1", 21), id: "w122-1")
+            // Act: 次へ
+            hud.askOK.performClick(nil)
+            let way = pendingWay()
+            let sending = hud.label.stringValue
+            // Act: the Bridge handed it to the session
+            spin(0.05)
+            Session.ack("inbox")
+            reach { self.hud.pendingInput?.delivered != nil && self.hud.label.stringValue != sending }
+            let arrived = hud.label.stringValue
+            // Act: the agent's first tool call
+            spin(0.05)
+            try? "\(Int(Date().timeIntervalSince1970 * 1000))\n".write(toFile: toolAtPath, atomically: true, encoding: .utf8)
+            let gone = reach { self.hud.pendingInput == nil }
+            let after = hud.label.stringValue
+            try? FileManager.default.removeItem(atPath: toolAtPath)
+            // Assert
+            expect.equal(opened, true, "the reading card came up with both answers enabled")
+            expect.equal(way, "message", "how 次へ travels with no dw waiting")
+            expect.equal(sending, "「次へ」を送信中…", "the bar's line right after 次へ")
+            expect.equal(arrived, "「次へ」が \(hud.agentIdentity.app) に届きました。応答を待っています…", "the bar's line once the session took the press")
+            expect.equal(gone, true, "the press is done once the agent called a tool")
+            expect.isTrue(!after.hasPrefix("「次へ」"), found: "the bar's line after the agent's first tool call: \(after)", expected: "the agent's own line again")
+        }
+
+        // Value: protects=issue 84, the hand button orange on the desktop where the card was not, grey where it was: the
+        //   running bar's hand button is lit with no dot while the card is on screen; once a press put the card away it is
+        //   unlit and carries the dot of a question that waits; pressed again, the card comes back and the button is lit;
+        //   fails_when=updateAsk sets the button's look from anything but the card being before the user (the look
+        //   inverted, or lit while the card is out of sight);
+        //   why_new=U262 and U264 hold the parked strip and the button's action, not its look;
+        //   seam=the hand button's own action (performClick), as a click on it; the button's isActive and badgeColor;
+        //   no_claim=another desktop (no case switches desktops: U327 holds that rule) and the dot's drawing
+        report.test("W125", "the hand button is lit while its card is on screen, carries a dot once the card is put away, and a press brings the card back lit") { expect in
+            // Arrange
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let opened = openCard("{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w125-1\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"この設定で続けますか\"}", id: "w125-1")
+            reach { self.hud.askButton.isActive }
+            let shown = (lit: hud.askButton.isActive, dot: hud.askButton.badgeColor != nil)
+            // Act: the lit button pressed puts the card away
+            hud.askButton.performClick(nil)
+            let away = reach { !self.hud.askPanel.isVisible && !self.hud.askButton.isActive }
+            let putAway = (lit: hud.askButton.isActive, dot: hud.askButton.badgeColor != nil)
+            // Act: pressed again, the card comes back
+            hud.askButton.performClick(nil)
+            let back = reach { self.hud.askPanel.isVisible && self.hud.askButton.isActive }
+            let again = (lit: hud.askButton.isActive, dot: hud.askButton.badgeColor != nil)
+            try? FileManager.default.removeItem(atPath: askPath)
+            reach { !self.hud.askPanel.isVisible }
+            // Assert
+            expect.equal([opened, away, back], [true, true, true], "the card came up, went with the first press and came back with the second")
+            expect.equal("\(shown.lit) \(shown.dot)", "true false", "lit and dot of the hand button with the card on screen")
+            expect.equal("\(putAway.lit) \(putAway.dot)", "false true", "lit and dot of the hand button with the card put away")
+            expect.equal("\(again.lit) \(again.dot)", "true false", "lit and dot of the hand button with the card back on screen")
         }
     }
 }

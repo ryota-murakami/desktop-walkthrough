@@ -90,7 +90,7 @@ extension ActingCheck {
         spin(0.05)
     }
 
-    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W80, W81, turning it off
+    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W119, W121, W80, W81, turning it off
     /// (W72 to W79), then the first launches (W41 to W43, W51, W52, W46 to W49, W56, W82 to W84).
     func phaseLayout() {
         symbolsExist()
@@ -104,6 +104,8 @@ extension ActingCheck {
         noteLeavesTheStrip()
         placedCardStaysUnderTheBar()
         placedCardStaysUnderTheBarAcrossDismissal()
+        draggedCardStays()
+        settingsCardOnTheScreen()
         clearSurfacesMirrorAndPromptCard()
         surfacesAndDragsUnderTheBar()
         turningTheLayoutOff()
@@ -666,6 +668,115 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: askPath)
             try? FileManager.default.removeItem(atPath: askPositionPath)
             reach { !self.hud.askPanel.isVisible }
+        }
+    }
+
+    private func draggedCardStays() {
+        // Value: protects=issue 84, the approval prompt covered the title of the page being read: it followed the bar and
+        //   could not be moved. Its left part is the card's drag handle; a card moved there is kept in ask-position at the
+        //   HUD's next refresh, stays where it was put, and the next question opens there;
+        //   fails_when=the left part of the card is no drag handle (a label or a button takes the press), updateAsk takes
+        //   the moved card back to the bar, or writes no ask-position, or a new question opens by the bar again;
+        //   why_new=W53 writes ask-position itself (its no_claim: the drag);
+        //   seam=the card's own hitTest 10 pt from its left edge; the window's origin set as a drag of the window server
+        //   leaves it (AskGrip calls performDrag, which returns at once); ask.json written as dw ask writes it;
+        //   no_claim=the drag by the real pointer, and the reset in the settings (W80 and W81 rewrite ask-position)
+        report.test("W119", "a Prompt card dragged by its left part stays where it was put, and the next question opens there") { expect in
+            // Arrange: no saved place, a question by the bar
+            try? FileManager.default.removeItem(atPath: askPositionPath)
+            hud.resetAskPosition()
+            try? "{\"id\": \"drag-1\", \"text\": \"確認の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
+            let opened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "drag-1" }
+            let card = hud.askPanel.frame
+            let usable = hud.usableFrame(of: hud.askPanel.screen ?? NSScreen.main ?? NSScreen.screens[0])
+            // Act: what a press 10 pt from the card's left edge reaches
+            let root = hud.askPanel.contentView
+            root?.layoutSubtreeIfNeeded()
+            let press = NSPoint(x: 10, y: card.height / 2)
+            let pressed = root.flatMap { $0.hitTest($0.superview?.convert(press, from: nil) ?? press) }
+            // Act: the card moved to the middle of the screen, as the window server's drag leaves it
+            let target = NSPoint(x: (usable.midX - card.width / 2).rounded(), y: (usable.midY - card.height / 2).rounded())
+            hud.askPanel.setFrameOrigin(target)
+            let kept = reach { self.hud.savedAskOrigin().map { abs($0.x - target.x) <= 1 && abs($0.y - target.y) <= 1 } ?? false }
+            spin(0.3)
+            let stayed = hud.askPanel.frame.origin
+            // Act: the question answered, and the next one
+            try? FileManager.default.removeItem(atPath: askPath)
+            reach { !self.hud.askPanel.isVisible }
+            try? "{\"id\": \"drag-2\", \"text\": \"次の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
+            let reopened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "drag-2" }
+            let next = hud.askPanel.frame.origin
+            // Assert
+            expect.equal(opened, true, "the first question's card came up")
+            expect.isTrue(pressed.map { $0 === hud.askGrip || $0.isDescendant(of: hud.askGrip) } ?? false,
+                          found: "\(String(describing: pressed.map { type(of: $0) })) 10 pt from the card's left edge", expected: "the card's drag handle (AskGrip)")
+            expect.equal(kept, true, "ask-position holds the place the card was moved to")
+            expect.isTrue(abs(stayed.x - target.x) <= 1 && abs(stayed.y - target.y) <= 1, found: "the card at \(stayed) after a refresh",
+                          expected: "where it was put, \(target)")
+            expect.equal(reopened, true, "the next question's card came up")
+            expect.isTrue(abs(next.x - target.x) <= 1 && abs(next.y - target.y) <= 1, found: "the next card at \(next)", expected: "where the last one was put, \(target)")
+            // The card follows the bar again
+            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: askPositionPath)
+            hud.resetAskPosition()
+            reach { !self.hud.askPanel.isVisible }
+        }
+    }
+
+    private func settingsCardOnTheScreen() {
+        // Value: protects=issue 84, the settings card opened outside the screen: it always opened above the bar, and the
+        //   bar sat at the top. With the bar at the top of the screen the card opens under it, whole inside the usable
+        //   frame; with the bar low on the screen, above it;
+        //   fails_when=SettingsCard.place puts the card above the bar whatever room there is (off the screen's top), or
+        //   lets it out of the usable frame;
+        //   why_new=U62 runs popupFrame through a code preview's frame, not the settings card's own call;
+        //   seam=the card opened and closed by its toggle, as the settings button calls it; its window found through its
+        //   list of rows; the bar placed by dw stage's place request;
+        //   no_claim=a bar on a second display, and the card's height (it shrinks to the room it has)
+        report.test("W121", "the settings card opens under a bar at the top of the screen and above a bar low on it, whole on the screen") { expect in
+            /// Open the card, read its frame and the bar's, and close it.
+            func cardBesideTheBar() -> (card: NSRect, bar: NSRect, usable: NSRect)? {
+                hud.settingsCard.toggle()
+                guard reach(within: 2, { self.hud.settingsCard.isOpen }), let window = hud.settingsCard.list?.window else { return nil }
+                spin(0.3)
+                let screen = hud.panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
+                let read = (window.frame, hud.panel.frame, hud.usableFrame(of: screen))
+                hud.settingsCard.toggle()
+                reach(within: 2) { !self.hud.settingsCard.isOpen }
+                return read
+            }
+            /// True when a frame lies whole inside another, within half a point.
+            func inside(_ frame: NSRect, _ area: NSRect) -> Bool {
+                frame.minX >= area.minX - 0.5 && frame.maxX <= area.maxX + 0.5 && frame.minY >= area.minY - 0.5 && frame.maxY <= area.maxY + 0.5
+            }
+            // Arrange & Act: the bar in Default Layout, at the top of the screen
+            if !hud.isInDefaultLayout {
+                settings.perform("layout.name")
+                reachLayout()
+            }
+            let atTheTop = cardBesideTheBar()
+            // Arrange & Act: the bar low on the screen
+            placeBar(x: home.minX, y: home.minY, width: home.width)
+            let low = cardBesideTheBar()
+            // Assert
+            if let atTheTop {
+                expect.isTrue(inside(atTheTop.card, atTheTop.usable), found: "the card at \(atTheTop.card) with the bar at the top",
+                              expected: "inside the usable frame \(atTheTop.usable)")
+                expect.isTrue(atTheTop.card.maxY <= atTheTop.bar.minY + 0.5, found: "the card's upper edge at \(atTheTop.card.maxY), the bar's lower edge at \(atTheTop.bar.minY)",
+                              expected: "under the bar")
+            } else {
+                expect.isTrue(false, found: "no settings card with the bar at the top", expected: "the card open")
+            }
+            if let low {
+                expect.isTrue(inside(low.card, low.usable), found: "the card at \(low.card) with the bar low", expected: "inside the usable frame \(low.usable)")
+                expect.isTrue(low.card.minY >= low.bar.maxY - 0.5, found: "the card's lower edge at \(low.card.minY), the bar's upper edge at \(low.bar.maxY)",
+                              expected: "above the bar")
+            } else {
+                expect.isTrue(false, found: "no settings card with the bar low", expected: "the card open")
+            }
+            // The bar back in the layout, as the next cases expect it
+            settings.perform("layout.name")
+            reachLayout()
         }
     }
 
