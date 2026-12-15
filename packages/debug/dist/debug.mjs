@@ -1261,6 +1261,7 @@ var McpClient = class {
 					...this.extraHeaders,
 					"content-type": "application/json",
 					accept: "application/json, text/event-stream",
+					connection: "close",
 					...this.sessionId === null ? {} : { "mcp-session-id": this.sessionId },
 					...this.protocolVersion === null ? {} : { "mcp-protocol-version": this.protocolVersion }
 				},

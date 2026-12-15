@@ -275,6 +275,11 @@ export class McpClient {
           ...this.extraHeaders,
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
+          // One connection per request: a command can sit still for seconds between two requests (it waits for
+          // `state.lock`, or for a person at the IDE's dialog), and an IDE lets an idle connection go meanwhile.
+          // The next request on it then fails although the IDE is fine (seen with Node 22: the first request after
+          // a 5 s wait). The address is this Mac's own, so a new connection costs nothing
+          connection: 'close',
           ...(this.sessionId === null ? {} : { 'mcp-session-id': this.sessionId }),
           ...(this.protocolVersion === null ? {} : { 'mcp-protocol-version': this.protocolVersion }),
         },
