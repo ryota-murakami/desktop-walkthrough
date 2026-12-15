@@ -231,5 +231,20 @@
     "must_not": [
       "note [^\\n]*--anchor"
     ]
+  },
+  {
+    "id": "call-stack-steps",
+    "prompt": "You explain a Call Stack of five frames in a JetBrains IDE (window w-12), one frame after the other, in the order the code runs. Each frame gets a short explanation beside its lines (files frame1.md to frame5.md), and the user reads each before you go on. Which commands show the second frame and wait for the user, and how does the user see that this is the second of five?",
+    "must": [
+      "note [^\\n]*--step",
+      "wait-user [^\\n]*--read"
+    ],
+    "order": [
+      "note [^\\n]*--step",
+      "wait-user [^\\n]*--read"
+    ],
+    "must_not": [
+      "--title [\"'][^\"'\\n]*\\b2 ?/ ?5\\b"
+    ]
   }
 ]

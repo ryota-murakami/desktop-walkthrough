@@ -2545,7 +2545,9 @@ function excerpt(source, line) {
 * @param page.snapshot - What was read at the Pause.
 * @param page.source - The paused file's text, or `null` when the local file could not be read.
 * @param page.picture - The picture's file name under `images/`, or `null` when there is none.
+* @param page.steps - The run this Pause is a step of, or `null`/absent when it is none (`--no-step`).
 * @returns
+* - With steps: first the count and the list of steps ({@link stepsBlock})
 * - The meaning (a secret-shaped text in it masked), the paused position, the code around the line, a
 *   `values` fence on the line's row, the picture
 * - Without values: no `values` fence. Without a picture: no image line
@@ -2555,7 +2557,11 @@ function excerpt(source, line) {
 */
 function pageMarkdown(page) {
 	const { snapshot } = page;
-	const blocks = [maskSecrets(page.meaning).trim(), `**止まった位置** ${inlineCode(maskSecrets(`${snapshot.shownFile}:${snapshot.line}`))}（${snapshot.label === "" ? "" : `${inlineCode(maskSecrets(snapshot.label))}・`}${escapeHtml(snapshot.session)}）`];
+	const blocks = [
+		page.steps === void 0 || page.steps === null ? "" : stepsBlock(page.steps),
+		maskSecrets(page.meaning).trim(),
+		`**止まった位置** ${inlineCode(maskSecrets(`${snapshot.shownFile}:${snapshot.line}`))}（${snapshot.label === "" ? "" : `${inlineCode(maskSecrets(snapshot.label))}・`}${escapeHtml(snapshot.session)}）`
+	];
 	const around = page.source === null ? null : excerpt(page.source, snapshot.line);
 	if (around === null) {
 		if (snapshot.valueLines.length > 0) blocks.push(valueList(snapshot.valueLines));
@@ -2591,6 +2597,33 @@ function noteMarkdown(note) {
 	const blocks = [maskSecrets(note.meaning).trim()];
 	if (note.valueLines.length > 0) blocks.push("**値**", valueList(note.valueLines));
 	return `${blocks.filter((block) => block !== "").join("\n\n")}\n`;
+}
+/**
+* The steps of a run as the first block of a Pause's page: where this Pause is among what was explained.
+*
+* Why it exists: at the fifth Pause of a chapter the reader could not tell where the explanation was
+* (issue 81). The Note draws the same run as its Stepper; `scripts/dw` hands both the same run.
+* Called by {@link pageMarkdown}.
+*
+* @param run - The run with this Pause's step in it.
+* @returns `**ステップ 2/5**` (the total only for a planned run that still fits its plan), then an HTML
+*   ordered list: each explained step's name and place, the current one bold with `（現在）`, each
+*   planned step that is to come with `（これから）`. Names and places are escaped, and masked like
+*   the page's other text.
+* @example
+* stepsBlock({ current: 2, steps: [{ n: 1, name: '送信', place: 'Cart.tsx:42' }, { n: 2, name: '検証', place: null }], planned: [] })
+* // => '**ステップ 2**\n\n<ol>\n<li>送信 <code>Cart.tsx:42</code></li>\n<li><strong>検証</strong>（現在）</li>\n</ol>'
+*/
+function stepsBlock(run) {
+	const done = run.steps.length;
+	const fitsPlan = run.planned.length > 0 && run.planned.length >= done;
+	const items = run.steps.map((step) => {
+		const name = escapeHtml(maskSecrets(step.name));
+		const place = step.place === null ? "" : ` <code>${escapeHtml(maskSecrets(step.place))}</code>`;
+		return step.n === run.current ? `<li><strong>${name}</strong>${place}（現在）</li>` : `<li>${name}${place}</li>`;
+	});
+	for (const name of fitsPlan ? run.planned.slice(done) : []) items.push(`<li>${escapeHtml(maskSecrets(name))}（これから）</li>`);
+	return `${`**ステップ ${run.current}${fitsPlan ? `/${run.planned.length}` : ""}**`}\n\n<ol>\n${items.join("\n")}\n</ol>`;
 }
 function valueList(valueLines) {
 	return valueLines.map((valueLine) => `- ${inlineCode(valueLine)}`).join("\n");
@@ -4215,7 +4248,8 @@ async function show(context, args) {
 		line: pause.line,
 		label: top?.label ?? "",
 		valueLines: chosen.map(valueLine),
-		holdUntil: session.holdLimit === null ? null : pause.since + session.holdLimit
+		holdUntil: session.holdLimit === null ? null : pause.since + session.holdLimit,
+		since: pause.since
 	};
 	const kept = {
 		...shown,
@@ -4282,15 +4316,54 @@ function shownPause(scratch) {
 		source: readString(record, "source") ?? null
 	};
 }
+/**
+* The run of steps `scripts/dw` worked out for a Pause (`dw debug show`), read from the file it wrote.
+*
+* @param file - A JSON file: `{current, steps: [{n, name, place?}], planned: [name]}`.
+* @returns The run, or `null` when the file does not hold one (the page then shows no step list:
+*   a Pause is shown all the same).
+*/
+function pauseSteps(file) {
+	let stored;
+	try {
+		stored = JSON.parse(fs.readFileSync(file, "utf8"));
+	} catch {
+		return null;
+	}
+	if (!isRecord(stored)) return null;
+	const current = readNumber(stored, "current");
+	const listed = stored["steps"];
+	const planned = stored["planned"];
+	if (current === void 0 || !Array.isArray(listed)) return null;
+	const steps = [];
+	for (const entry of listed) {
+		if (!isRecord(entry)) return null;
+		const n = readNumber(entry, "n");
+		const name = readString(entry, "name");
+		if (n === void 0 || name === void 0) return null;
+		steps.push({
+			n,
+			name,
+			place: readString(entry, "place") ?? null
+		});
+	}
+	return {
+		current,
+		steps,
+		planned: Array.isArray(planned) ? planned.filter((name) => typeof name === "string") : []
+	};
+}
 async function showMarkdown(context, args) {
 	const { values } = parsed("show", args, {
 		scratch: { type: "string" },
 		title: { type: "string" },
 		meaning: { type: "string" },
-		picture: { type: "string" }
+		picture: { type: "string" },
+		steps: { type: "string" }
 	});
 	const scratch = requiredOption("show", values, "scratch");
 	const meaningFile = requiredOption("show", values, "meaning");
+	const stepsFile = textOption(values, "steps");
 	const { source, ...snapshot } = shownPause(scratch);
 	const meaning = fs.readFileSync(meaningFile, "utf8");
 	const page = path.join(scratch, "page.md");
@@ -4300,7 +4373,8 @@ async function showMarkdown(context, args) {
 		title: requiredOption("show", values, "title"),
 		snapshot,
 		source,
-		picture: textOption(values, "picture") ?? null
+		picture: textOption(values, "picture") ?? null,
+		steps: stepsFile === void 0 ? null : pauseSteps(stepsFile)
 	}));
 	fs.writeFileSync(note, noteMarkdown({
 		meaning,

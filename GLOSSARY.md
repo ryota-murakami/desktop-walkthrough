@@ -41,6 +41,14 @@ The panel of numbered pages that carry the reasoning.
 A short explanation shown beside the thing it explains. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
 _Avoid_: popup, tooltip, banner
 
+**Stepper**:
+The list at the top of a Note that is one step of a run: the steps explained so far in the order the code runs, the current one highlighted, the planned ones still to come. A press on an earlier step shows that step's text again.
+_Avoid_: breadcrumb, progress bar, timeline
+
+**Run** (of steps):
+The steps of one section, explained in the order the code runs (a Call Stack, a debugger chapter). `dw note --step` adds a step; `dw step` starts a new run.
+_Avoid_: sequence, flow, chain
+
 **Code preview**:
 The code a link on an Explainer page points at, in a panel of its own beside the Explainer: shown while the pointer rests on the link, kept once pinned. A button in its header copies that code.
 _Avoid_: popup, tooltip, peek, hover card

@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   Template of the note popup. `dw note` copies it to <state>/explain/note.html with the note's data
-  (id, Markdown source) in place of the DW_DATA line; the HUD's note popup loads the result and sizes
+  (id, Markdown source, and for a Note shown with --step the steps of its run) in place of the DW_DATA line; the HUD's note popup loads the result and sizes
   itself to the height this page reports. Libraries come from <state>/explain/vendor, like the pages.
 -->
 <html lang="ja">
@@ -11,7 +11,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'unsafe-inline'; style-src file: 'unsafe-inline'; img-src file: data:; font-src file: data:">
 <link rel="stylesheet" href="vendor/highlight.css">
 <style>
-  :root { color-scheme: light dark; --accent: #ffc74d; }
+  :root { color-scheme: light dark; --accent: #ffc74d; --secondary: #b8b8b8; }
   html { background: transparent; }
   body {
     margin: 0; padding: 4px 14px 12px; color: #ececec;
@@ -44,6 +44,50 @@
   th, td { border: 1px solid rgba(255, 255, 255, .2); padding: .28em .55em; text-align: left; vertical-align: top; overflow-wrap: break-word; }
   th { background: rgba(255, 199, 77, .14); white-space: nowrap; }
   blockquote { margin: .6em 0; padding: .3em .8em; border-left: 3px solid var(--accent); background: rgba(255, 199, 77, .07); }
+  /* The Stepper (issue 81): the steps of the run this Note is one step of, above its text. A state is never told by
+     colour alone: the current step is bold with a filled number and a bar at its left, a step to come has a dashed
+     number and is no button, the step whose text shows has a dotted outline, and a row a press does something on
+     ends with ›. No :hover: the Note's panel never takes the keyboard, so the page hears of the pointer only at a
+     press, and a row would stay lit after it */
+  #stepper { margin: 2px 0 9px; padding-bottom: 7px; border-bottom: 1px solid rgba(255, 199, 77, .4); font-size: 12.5px; line-height: 1.5; }
+  #stepper[hidden], #viewing[hidden], #viewing-back[hidden], #stepper-fold[hidden] { display: none; }
+  #stepper-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--secondary); margin-bottom: 2px; }
+  #stepper-count { flex: 1 1 auto; min-width: 0; }
+  #stepper-fold { flex: none; border: 0; background: none; padding: 2px 4px; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; -webkit-appearance: none; }
+  #stepper ol { list-style: none; margin: 0; padding: 0; }
+  #stepper li { margin: 0; }
+  .step {
+    display: flex; align-items: baseline; gap: 6px; box-sizing: border-box; width: 100%; min-height: 24px; margin: 0;
+    padding: 2px 6px 2px 8px; border: 0; border-radius: 4px; background: none;
+    color: inherit; font: inherit; text-align: left;
+  }
+  button.step { cursor: pointer; -webkit-appearance: none; }
+  .step .go { flex: none; margin-left: auto; padding-left: 6px; color: var(--secondary); }
+  .step .n { flex: none; box-sizing: border-box; min-width: 1.7em; padding: 0 .3em; border-radius: 9px; text-align: center; font-variant-numeric: tabular-nums; }
+  .step .name { flex: 0 1 auto; min-width: 3em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .step .place { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: .88em/1.5 "SF Mono", Menlo, monospace; color: var(--secondary); }
+  /* The bar is a shadow inside the row, not a border: WebKit drew a left border's ends at the row's right corners too */
+  .step.current { font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+  .step.current .n { background: var(--accent); color: #2a1d00; }
+  .step.planned, .step.gap { color: var(--secondary); }
+  .step.planned .n { outline: 1px dashed currentColor; outline-offset: -1px; }
+  .step.shown { outline: 1px dotted currentColor; outline-offset: -1px; }
+  /* A narrow Note: the place goes under the name */
+  @media (max-width: 359px) {
+    .step { flex-wrap: wrap; }
+    .step .place { flex-basis: 100%; padding-left: calc(1.7em + 6px); }
+  }
+  /* An earlier step's text is on screen: which one, and the way back */
+  #viewing {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 9px; padding: 5px 9px;
+    border-radius: 6px; background: rgba(255, 199, 77, .1); font-size: 12.5px; line-height: 1.5;
+  }
+  #viewing button {
+    box-sizing: border-box; min-height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid rgba(255, 199, 77, .6);
+    background: none; color: inherit; font: 600 12px/1 -apple-system, "Hiragino Sans", sans-serif; cursor: pointer; -webkit-appearance: none;
+  }
+  /* Read by VoiceOver, not drawn */
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* "理解した": the reader says the note is understood. At least 28px high: the system's size for a control */
   #understood { display: flex; justify-content: flex-end; margin-top: 10px; }
   #understood[hidden] { display: none; }
@@ -56,6 +100,7 @@
   #understood.done button { background: var(--accent); border-color: var(--accent); color: #2a1d00; cursor: default; }
   /* System setting "Increase contrast": full-strength text, visible lines, links told apart by more than colour */
   @media (prefers-contrast: more) {
+    :root { --secondary: #fff; }
     body { color: #fff; }
     th, td { border-color: rgba(255, 255, 255, .55); }
     code { background: rgba(255, 255, 255, .18); }
@@ -65,7 +110,12 @@
   }
   /* Follow system Light Mode */
   @media (prefers-color-scheme: light) {
-    :root { --accent: #b07800; }
+    :root { --accent: #b07800; --secondary: #5a5a5a; }
+    #stepper { border-bottom-color: rgba(176, 120, 0, .45); }
+    /* White on the accent itself is 3.8:1: the number sits on a darker amber (6.9:1) */
+    .step.current .n { background: #7a5200; color: #fff; }
+    #viewing { background: rgba(212, 167, 44, .14); }
+    #viewing button { border-color: rgba(176, 120, 0, .55); }
     body { color: #1f2328; }
     strong { color: #111827; }
     a { color: #0969da; }
@@ -100,7 +150,7 @@
     .hljs-deletion { color: #b31d28; background-color: #ffeef0; }
   }
   @media (prefers-color-scheme: light) and (prefers-contrast: more) {
-    :root { --accent: #7a5200; }
+    :root { --accent: #7a5200; --secondary: #000; }
     body { color: #000; }
     th, td { border-color: rgba(0, 0, 0, .5); }
     code { background: rgba(0, 0, 0, .12); }
@@ -111,6 +161,12 @@
 </style>
 </head>
 <body>
+<nav id="stepper" aria-label="ステップ" hidden>
+  <div id="stepper-head"><span id="stepper-count"></span><button type="button" id="stepper-fold" aria-expanded="true" hidden>たたむ</button></div>
+  <ol id="stepper-rows"></ol>
+</nav>
+<div id="viewing" hidden><span id="viewing-text"></span><button type="button" id="viewing-back"></button></div>
+<div id="stepper-live" class="sr" aria-live="polite"></div>
 <div id="content"></div>
 <div id="understood"><button type="button" aria-pressed="false"><span class="ic">○</span><span class="tx">理解した</span></button></div>
 <script id="dw-data" type="application/json">
@@ -124,27 +180,192 @@
   // The HUD listens on this channel; opened in a plain browser the note still renders
   const post = message => { try { window.webkit.messageHandlers.dw.postMessage(message); } catch (_) { /* no HUD */ } };
   const content = document.getElementById('content');
-  if (window.marked) {
-    content.innerHTML = marked.parse(data.markdown, { gfm: true });
-  } else {
-    content.style.whiteSpace = 'pre-wrap';
-    content.textContent = data.markdown;
-  }
-  if (window.hljs) {
-    for (const code of content.querySelectorAll('pre > code')) {
-      try { hljs.highlightElement(code); } catch (_) { /* unknown language: leave as is */ }
+  /** Put a text into the Note: the Note's own, or an earlier step's when the reader presses that step. */
+  function showText(markdown) {
+    if (window.marked) {
+      content.innerHTML = marked.parse(markdown, { gfm: true });
+    } else {
+      content.style.whiteSpace = 'pre-wrap';
+      content.textContent = markdown;
     }
+    if (window.hljs) {
+      for (const code of content.querySelectorAll('pre > code')) {
+        try { hljs.highlightElement(code); } catch (_) { /* unknown language: leave as is */ }
+      }
+    }
+  }
+
+  // ---- The Stepper (issue 81) -------------------------------------------------------------------------------
+  // Why it exists: at the fifth Note of a Call Stack the reader could not tell where the explanation was. A Note
+  // shown with `dw note --step` carries its run in data.steps: {current, view, selection, total, rows}; a row is
+  // {n, name, place, checked, state: "current" | "explained" | "planned", markdown}. The rows are drawn above the
+  // text. A press on an explained step shows that step's text. view is the step this Note was written for (its
+  // own step: after `dw note --replace` not the current one), selection the step whose lines the editor shows
+  const steps = data.steps && Array.isArray(data.steps.rows) && data.steps.rows.length ? data.steps : null;
+  const FOLD_OVER = 7;
+  // The Note's own step: the one it was written for, whose text is data.markdown. 理解した is for that text alone
+  const own = steps ? steps.view : null;
+  // The step whose text is on screen, and whether a long list shows every row
+  let view = own;
+  let unfolded = false;
+  // What the settings say of 理解した (dwNote.restore); it also hides while another step's text shows
+  let understoodEnabled = true;
+  const rowOf = n => steps.rows.find(row => row.n === n);
+
+  /**
+   * The rows to draw: all of them, or for a long list the first, the last, the current step with its neighbours,
+   * the step whose text shows and the Note's own step; each left-out range becomes one entry that names its numbers.
+   *
+   * @returns Entries {row} and {gap: [from, to]}, in order.
+   */
+  function stepperEntries() {
+    if (unfolded || steps.rows.length <= FOLD_OVER) return steps.rows.map(row => ({ row }));
+    const last = steps.rows[steps.rows.length - 1].n;
+    // The Note's own step stays too: after the way back it is the row that brings the Note's text again
+    const keep = new Set([steps.rows[0].n, last, steps.current - 1, steps.current, steps.current + 1, view, own]);
+    const entries = [];
+    let left = [];
+    // One left-out row is drawn as it is: an entry for it would take the same line
+    const close = () => {
+      if (left.length === 1) entries.push({ row: left[0] });
+      else if (left.length > 1) entries.push({ gap: [left[0].n, left[left.length - 1].n] });
+      left = [];
+    };
+    for (const row of steps.rows) {
+      if (keep.has(row.n)) { close(); entries.push({ row }); } else left.push(row);
+    }
+    close();
+    return entries;
+  }
+
+  /** A span with a class and a text. Names and places are the agent's words: set as text, never as HTML. */
+  function span(className, text) {
+    const element = document.createElement('span');
+    element.className = className;
+    element.textContent = text;
+    return element;
+  }
+
+  /** One step's row: a button when a press shows something else than what is on screen. */
+  function stepRow(row) {
+    const pressable = row.state !== 'planned' && row.n !== view;
+    const element = document.createElement(pressable ? 'button' : 'div');
+    if (pressable) element.type = 'button';
+    // A row that is no button can still be given the focus: after a press the list is drawn anew, and VoiceOver
+    // would else be left on the page's start
+    else element.tabIndex = -1;
+    element.className = 'step ' + row.state + (row.n === view && view !== steps.current ? ' shown' : '');
+    element.dataset.step = String(row.n);
+    const place = row.place ? row.place + (row.checked ? '' : ' 未確認') : '';
+    element.title = row.name + (place ? '  ' + place : '');
+    element.append(span('n', String(row.n)), span('name', row.name));
+    if (place) element.append(span('place', place));
+    // What VoiceOver says of the row beyond its number, name and place
+    const said = row.state === 'planned' ? 'これから'
+      : row.n === view && row.n === steps.current ? '現在のステップ、表示中'
+      : row.n === view ? '表示中'
+      : row.state === 'current' ? '現在のステップ、押すと戻る'
+      : '説明済み、押すともう一度表示';
+    element.append(span('sr', '（' + said + '）'));
+    // A press does something here: the row says so by a mark, since the page cannot light it under the pointer
+    if (pressable) {
+      const go = span('go', '›');
+      go.setAttribute('aria-hidden', 'true');
+      element.append(go);
+    }
+    if (row.state === 'current') element.setAttribute('aria-current', 'step');
+    if (pressable) element.addEventListener('click', () => showStep(row.n));
+    return element;
+  }
+
+  /** Draw the Stepper for the step on screen: the count, the rows, and the line that says an earlier step shows. */
+  function drawStepper() {
+    const count = document.getElementById('stepper-count');
+    const list = document.getElementById('stepper-rows');
+    const fold = document.getElementById('stepper-fold');
+    const current = rowOf(steps.current);
+    count.textContent = 'ステップ ' + steps.current + (steps.total ? '/' + steps.total : '');
+    list.textContent = '';
+    // A run of one step with nothing planned: the count is enough (the Note's title is the step's name)
+    const alone = steps.rows.length === 1;
+    list.hidden = alone;
+    if (alone && current && current.place) count.textContent += ' ・ ' + current.place + (current.checked ? '' : ' 未確認');
+    for (const entry of alone ? [] : stepperEntries()) {
+      const item = document.createElement('li');
+      if (entry.row) {
+        item.append(stepRow(entry.row));
+      } else {
+        const gap = document.createElement('button');
+        gap.type = 'button';
+        gap.className = 'step gap';
+        gap.setAttribute('aria-expanded', 'false');
+        gap.setAttribute('aria-label', 'ステップ ' + entry.gap[0] + ' から ' + entry.gap[1] + ' を表示');
+        gap.append(span('n', '…'), span('name', entry.gap[0] + '〜' + entry.gap[1] + ' を表示'));
+        gap.addEventListener('click', () => { unfolded = true; drawStepper(); });
+        item.append(gap);
+      }
+      list.append(item);
+    }
+    fold.hidden = !(unfolded && steps.rows.length > FOLD_OVER);
+    // The line under the Stepper: which step's text shows when it is not the current one, with the way back; and
+    // whose lines the editor still shows when they are not this step's (dw marked them for another step), so that
+    // they are not taken for this step's. Hidden when the text is the current step's and the editor shows nothing else
+    const viewing = document.getElementById('viewing');
+    const back = document.getElementById('viewing-back');
+    const elsewhere = steps.selection && steps.selection !== view
+      ? 'エディタの選択はステップ ' + steps.selection + ' のまま' : '';
+    viewing.hidden = view === steps.current && !elsewhere;
+    back.hidden = view === steps.current;
+    document.getElementById('viewing-text').textContent = view === steps.current
+      ? elsewhere
+      : 'ステップ ' + view + ' を表示中' + (elsewhere ? '（' + elsewhere + '）' : '');
+    back.textContent = '現在のステップ ' + steps.current + ' に戻る';
+    document.getElementById('stepper').hidden = false;
+  }
+
+  /** Show step n's text: an earlier step's at a press on its row, the current one's on the way back. */
+  function showStep(n) {
+    const row = rowOf(n);
+    if (!row || row.state === 'planned') return;
+    view = n;
+    showText(typeof row.markdown === 'string' ? row.markdown : data.markdown);
+    drawStepper();
+    showUnderstood();
+    document.getElementById('stepper-live').textContent = n === steps.current
+      ? '現在のステップ ' + n + '「' + row.name + '」に戻りました'
+      : 'ステップ ' + n + '「' + row.name + '」を表示中';
+    // A long list: the text that was asked for is brought into view
+    if (content.scrollIntoView) content.scrollIntoView({ block: 'nearest' });
+    // The list was drawn anew: the focus goes to the way back, or to the current step's row once back
+    const next = n === steps.current
+      ? document.querySelector('#stepper-rows [data-step="' + n + '"]')
+      : document.getElementById('viewing-back');
+    if (next && next.focus) next.focus({ preventScroll: true });
+  }
+
+  showText(data.markdown);
+  if (steps) {
+    document.getElementById('stepper-fold').addEventListener('click', () => { unfolded = false; drawStepper(); });
+    document.getElementById('viewing-back').addEventListener('click', () => showStep(steps.current));
+    drawStepper();
   }
   // "理解した": pressed once, it stays pressed. The HUD keeps the fact, answers with sound and
   // light, and gives it back through `dwNote.restore` when the same note is shown again
   const understood = document.getElementById('understood');
   const button = understood.querySelector('button');
+  /** 理解した shows when the settings have it on and the text on screen is the Note's own, not another step's. */
+  function showUnderstood() {
+    understood.hidden = !understoodEnabled || (steps !== null && view !== own);
+  }
+  showUnderstood();
   function showDone() {
     understood.classList.add('done');
     button.setAttribute('aria-pressed', 'true');
     button.querySelector('.ic').textContent = '✓';
   }
   button.addEventListener('click', () => {
+    // Another step's text is on screen: the press would say this Note's own text is understood
+    if (steps !== null && view !== own) return;
     if (understood.classList.contains('done')) return;
     showDone();
     post({ type: 'understood', id: data.id });
@@ -152,7 +373,8 @@
   window.dwNote = {
     /** What the HUD kept for this note, and whether the button shows at all (the settings decide). */
     restore({ done = false, enabled = true } = {}) {
-      understood.hidden = enabled === false;
+      understoodEnabled = enabled !== false;
+      showUnderstood();
       if (done) showDone();
     },
   };
