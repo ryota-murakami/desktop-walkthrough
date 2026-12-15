@@ -384,8 +384,16 @@ front_with_stand_ins() {
     front_user
   }
   ad() {
+    local may_take_focus=""
+    # agent-desktop 1.4.0 takes the focus only with --headed: the stand-in refuses the same calls without it
+    if [ "${1:-}" = --headed ]; then may_take_focus=1; shift; fi
     case "$1" in
-      focus-window|launch) front_call "act $*"; echo '{"ok":true}' ;;
+      focus-window|launch)
+        if [ -z "$may_take_focus" ] && { [ "$1" = focus-window ] || [[ " $* " == *" --activate "* ]]; }; then
+          echo '{"ok":false,"error":{"code":"POLICY_DENIED"}}'
+          return 1
+        fi
+        front_call "act $*"; echo '{"ok":true}' ;;
       click) front_call "act $*"; echo '{"ok":true}'; [ -z "${DW_CHECK_FRONT_NO_CLICK:-}" ] ;;
       snapshot)
         front_call snapshot
@@ -8096,7 +8104,7 @@ printf '27916' > "$fc_home/chat_window"
 fc_ok=$(
   DW_HOME="$fc_home" env -u CLAUDE_PID bash -c '
     source "$1"
-    ad() { [ "$1" = "focus-window" ] && [ "$3" = "w-27916" ]; }
+    ad() { [ "$1" = "--headed" ] && [ "$2" = "focus-window" ] && [ "$4" = "w-27916" ]; }
     cmd_focus_chat
   ' _ "$scratch/dwlib" 2>&1
 )
