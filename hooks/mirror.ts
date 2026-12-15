@@ -2,6 +2,7 @@ import type { EngineInterface, Register, RenderPropsOf, TurnStepChunk } from 'cl
 
 import type { LiveDocument, Row, Text, ToolCall, TranscriptDocument } from '../packages/protocol/src/index'
 import { maskSecrets } from './secrets'
+import { noteTimingReplyText } from './timing'
 
 /**
  * What the Bridge writes for the Mirror: the Session's conversation as Rows, and the live state the
@@ -797,6 +798,8 @@ export function registerMirror(on: On, isWatched: () => boolean) {
           gapStart = undefined
           gapEnd = undefined
         }
+        // For dw timing: the reply's first text (timing.ts keeps the time, never the text)
+        if (chunk.kind === 'text') noteTimingReplyText($, chunk.text)
         const chars = chunkChars(chunk)
         arrived += chars
         M.arrivingLength += chars

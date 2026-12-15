@@ -49,12 +49,12 @@ bash_syntax() {
   /bin/bash -n scripts/dw && /bin/bash -n scripts/agy-hook && /bin/bash -n scripts/check && /bin/bash -n scripts/typecheck-hooks && /bin/bash -n scripts/hud-golden \
     && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check && /bin/bash -n scripts/hud-unit \
     && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check \
-    && /bin/bash -n scripts/hud-mirror-pointer-check
+    && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench
 }
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
-  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/agy-hook scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check
+  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/agy-hook scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
 }
 
 # The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
@@ -374,7 +374,7 @@ PY
 
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 if command -v shellcheck >/dev/null 2>&1; then
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
@@ -385,6 +385,8 @@ run "HUD acting check: swiftc -typecheck" acting_check_types
 run "HUD preview check: swiftc -typecheck" preview_check_types
 run "HUD preview pointer check: swiftc -typecheck" preview_pointer_check_types
 run "HUD Mirror pointer check: swiftc -typecheck" mirror_pointer_check_types
+# The bench's hand (it clicks 次へ on the real HUD): it must build, though the bench itself runs only in the VM
+run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/press.swift
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases

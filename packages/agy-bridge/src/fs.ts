@@ -509,6 +509,38 @@ export function writeAck(p: BridgePaths, kind: 'inbox' | 'control', offset?: num
   atomicWrite(p.ack, JSON.stringify(payload))
 }
 
+/** What the Antigravity bridge writes into the walkthrough's timing log (issue 80): a closed list. */
+export type TimingEvent = 'turn.start' | 'turn.end' | 'tool.start' | 'tool.end'
+
+/**
+ * Appends one line to the walkthrough's timing log: `<state>/timing/agy.tsv`, `<ms>\t<event>\t<detail>`.
+ *
+ * Why it exists: `dw timing` splits a stretch of a walkthrough into the time a tool call ran and the
+ * rest, and only the bridge sees when a tool call began and ended. Called by `handleHookEvent` for
+ * the walkthrough's owner. Each hook is a process of its own, so the line is appended (the kernel
+ * puts a short line in whole). The folder is `dw start`'s: without it nothing is written, and the
+ * bridge never makes it. A tool's name, its arguments and its output are never written.
+ *
+ * @param p - The bridge's paths.
+ * @param event - What happened.
+ * @param at - When, in milliseconds since 1970.
+ * @example
+ * appendTiming(paths, 'tool.start', Date.now())
+ */
+export function appendTiming(p: BridgePaths, event: TimingEvent, at: number): void {
+  const folder = path.join(p.home, 'timing')
+  try {
+    if (!fs.statSync(folder).isDirectory()) return
+    // Every tool call of Antigravity is "other" for the log: its class is not known here
+    const detail = event === 'tool.start' || event === 'tool.end' ? 'other' : ''
+    fs.appendFileSync(path.join(folder, 'agy.tsv'), `${Math.round(at)}\t${event}\t${detail}\n`, {
+      mode: 0o600,
+    })
+  } catch {
+    // No folder (no walkthrough keeps a log), or a write that failed: timing never costs a hook
+  }
+}
+
 /** Append one session-load line to `bridge/mod.log` (keeping the newest 50 lines). */
 export function appendModLog(p: BridgePaths, conversationId: string, now = new Date()): void {
   let lines: string[] = []

@@ -724,6 +724,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// @param f - The panel's frame, the one a fold that runs ends at.
     private func reportShown(_ f: NSRect) {
         guard let open = openID, let held = note(open), lastShown[open] != f || !exists(held.shownPath) else { return }
+        // The first frame of a Note is the moment it is on screen; a later one says it was measured or moved again
+        timingMark(lastShown[open] == nil ? .noteShown : .noteReframed, held.row.kept ? "keep" : "")
         lastShown[open] = f
         let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height]]
         if let data = try? JSONSerialization.data(withJSONObject: report) {

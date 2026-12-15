@@ -446,6 +446,29 @@ function writeAck(p, kind, offset, now = Date.now()) {
 	};
 	atomicWrite(p.ack, JSON.stringify(payload));
 }
+/**
+* Appends one line to the walkthrough's timing log: `<state>/timing/agy.tsv`, `<ms>\t<event>\t<detail>`.
+*
+* Why it exists: `dw timing` splits a stretch of a walkthrough into the time a tool call ran and the
+* rest, and only the bridge sees when a tool call began and ended. Called by `handleHookEvent` for
+* the walkthrough's owner. Each hook is a process of its own, so the line is appended (the kernel
+* puts a short line in whole). The folder is `dw start`'s: without it nothing is written, and the
+* bridge never makes it. A tool's name, its arguments and its output are never written.
+*
+* @param p - The bridge's paths.
+* @param event - What happened.
+* @param at - When, in milliseconds since 1970.
+* @example
+* appendTiming(paths, 'tool.start', Date.now())
+*/
+function appendTiming(p, event, at) {
+	const folder = path.join(p.home, "timing");
+	try {
+		if (!fs.statSync(folder).isDirectory()) return;
+		const detail = event === "tool.start" || event === "tool.end" ? "other" : "";
+		fs.appendFileSync(path.join(folder, "agy.tsv"), `${Math.round(at)}\t${event}\t${detail}\n`, { mode: 384 });
+	} catch {}
+}
 /** Append one session-load line to `bridge/mod.log` (keeping the newest 50 lines). */
 function appendModLog(p, conversationId, now = /* @__PURE__ */ new Date()) {
 	let lines = [];
@@ -2179,6 +2202,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const sid = conversationId;
 	const hudUp = isHudAlive(p, now());
 	if (event === "PreToolUse") {
+		appendTiming(p, "tool.start", now());
 		const initialGen = readTrimmed(p.watchGen);
 		const started = now();
 		const remainingLockTimeoutSec = () => {
@@ -2307,6 +2331,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		};
 	}
 	if (event === "PostToolUse") {
+		appendTiming(p, "tool.end", now());
 		try {
 			finishRunningTool(p, payload.toolCall?.id);
 		} catch (err) {
@@ -2319,6 +2344,8 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		};
 	}
 	if (event === "PreInvocation") {
+		appendTiming(p, "turn.end", now());
+		appendTiming(p, "turn.start", now());
 		clearToolRunning(p);
 		const existing = readBridgeState(p);
 		const prevSeq = existing?.sessionId === sid ? existing.syncSeq : void 0;

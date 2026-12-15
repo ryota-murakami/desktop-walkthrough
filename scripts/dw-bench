@@ -1,0 +1,207 @@
+#!/bin/bash
+# dw-bench — the scripted command-latency benchmark of a walkthrough (issue 80).
+#
+# Why it exists: issue 80 sets limits for how long the user waits (the HUD on screen in 5 s, the first page in
+# 20 s, the next Note 3 s after 次へ). A wait has two parts: the commands, and the model that reads and writes
+# between them. This script measures the first part, the same way every time: it runs one short walkthrough with
+# no model in it (the commands follow each other at once), on the real HUD, and reads the result with the
+# walkthrough's own tool, dw timing. What it prints is the floor a walkthrough with a model cannot get under,
+# and it is the number that must not grow when dw or the HUD changes.
+#
+# What it is not: a measure of a walkthrough as the user meets it. The model's share is measured where a model
+# runs: `dw timing` on a real walkthrough. The rows that need a model ("not prepared", "a Mirror question") are
+# not measured here and print as "-".
+#
+# One run: dw start → dw explain (one page) → dw note --step → dw wait-user --read --step with the next Note
+# chained behind it (the prepared step) → a press of 次へ → the next Note on screen → dw end. A warm-up run comes
+# first and is printed apart: it builds the HUD's program and fetches the page's libraries when they are missing.
+#
+# It starts a real HUD (a bar, an Explainer panel, a Note and a Prompt card show for the time it runs), on a
+# state folder and a records folder of its own: run it in the Cua VM or in CI, never on the screen the user works
+# at. It refuses while a walkthrough's HUD runs.
+#
+# Usage: scripts/dw-bench [--runs N] [--out DIR] [--press click|file]
+#   --runs N     measured runs (default 10)
+#   --out DIR    where bench.tsv (every sample) and the runs' logs go (default: a folder under $TMPDIR, printed)
+#   --press      how 次へ is pressed: click (default: a real click on the button, so the HUD writes the press
+#                itself) or file (the answer written as the HUD writes it; the press's time is then the bench's
+#                own, and the table says so)
+#
+# Exit: 0 every measured row within its limit at the 95th percentile
+#       1 a limit was missed, a run failed, or a row has fewer samples than runs
+#       2 not run: a walkthrough's HUD is running, a tool is missing, or there is no screen session
+set -u
+cd "$(dirname "$0")/.." || exit 2
+repo=$PWD
+BENCH_STARTED=$(date +%s)
+
+runs=10
+out=""
+press=click
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --runs)  runs="${2:?--runs needs a number}"; shift 2 ;;
+    --out)   out="${2:?--out needs a folder}"; shift 2 ;;
+    --press) press="${2:?--press needs click or file}"; shift 2 ;;
+    *)       echo "usage: scripts/dw-bench [--runs N] [--out DIR] [--press click|file]" >&2; exit 2 ;;
+  esac
+done
+[[ "$runs" =~ ^[1-9][0-9]?$ ]] || { echo "dw-bench: --runs takes a number from 1 to 99" >&2; exit 2; }
+case "$press" in click|file) ;; *) echo "dw-bench: --press takes click or file" >&2; exit 2 ;; esac
+
+not_run() { echo "dw-bench: not run: $1" >&2; exit 2; }
+
+# The live-HUD guard, before any path is changed: the user's walkthrough is never disturbed
+real_state="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
+if [ -f "$real_state/hud.pid" ] && kill -0 "$(cat "$real_state/hud.pid" 2>/dev/null)" 2>/dev/null; then
+  not_run "a walkthrough's HUD runs (pid $(cat "$real_state/hud.pid")): end it first (scripts/dw end)"
+fi
+pgrep -x StatusHUD > /dev/null 2>&1 && not_run "a StatusHUD process runs: end it first"
+for tool in jq perl swiftc; do command -v "$tool" > /dev/null 2>&1 || not_run "$tool is not installed"; done
+launchctl managername 2> /dev/null | grep -q Aqua || not_run "no screen session (as over ssh): the HUD draws nothing here"
+
+scratch=$(mktemp -d) || not_run "no scratch folder could be made"
+[ -n "$out" ] || out="$scratch/out"
+mkdir -p "$out" || not_run "$out could not be made"
+# A state folder and a records folder of the bench's own; nothing of the session that started it is inherited
+export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config"
+unset CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_AGENT CLAUDECODE
+mkdir -p "$DW_HOME" "$DW_CONFIG"
+# The HUD's program and the pages' libraries are the machine's own when they are there: a run then measures the
+# walkthrough, not a build or a download (the warm-up run makes what is missing)
+state_of_machine="$HOME/.local/state/desktop-walkthrough"
+if [ -x "$state_of_machine/bin/StatusHUD" ] && [ -z "$(find hud -name '*.swift' -newer "$state_of_machine/bin/StatusHUD" 2> /dev/null | head -1)" ]; then
+  mkdir -p "$DW_HOME/bin" && cp -p "$state_of_machine/bin/StatusHUD" "$DW_HOME/bin/StatusHUD"
+fi
+[ ! -d "$state_of_machine/explain/vendor" ] || { mkdir -p "$DW_HOME/explain" && cp -Rp "$state_of_machine/explain/vendor" "$DW_HOME/explain/vendor"; }
+
+DW="$repo/scripts/dw"
+# The bench's hand: a real click on a button of the HUD, found by its label (fixtures/bench/press.swift)
+if [ "$press" = click ]; then
+  swiftc -O -swift-version 5 "$repo/fixtures/bench/press.swift" -o "$scratch/press" 2> "$out/press-build.log" \
+    || not_run "the bench's press helper did not build (see $out/press-build.log); --press file runs without it"
+fi
+now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
+
+# The lines the Bridge would write for the run: the prompt that ran the command, and when each tool call began
+# and ended. Kept in a file of the bench's own until dw start has made the timing folder
+bridge_lines=""
+bridge_mark() { printf '%s\t%s\t%s\n' "$(now_ms)" "$1" "${2:-}" >> "$bridge_lines"; }
+# Run one command as one tool call of the agent: "$@" between a tool.start and a tool.end
+as_tool_call() {
+  local status
+  bridge_mark tool.start other
+  "$@"; status=$?
+  bridge_mark tool.end other
+  return "$status"
+}
+
+# Press 次へ on the open reading card. click: a real click on the button, found through accessibility (the HUD
+# then writes the press with its own time); the card is drawn a moment after its file is there, so the button is
+# looked for up to 3 s. file: the answer as the HUD writes it, and the press's line written here
+press_next() {
+  local id tries=0
+  id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2> /dev/null)
+  [ -n "$id" ] || return 1
+  if [ "$press" = click ]; then
+    until "$scratch/press" "$(cat "$DW_HOME/hud.pid")" "次へ"; do
+      tries=$((tries + 1)); [ "$tries" -lt 15 ] || return 1
+      sleep 0.2
+    done
+  else
+    printf '%s\tcard.press\tok read\n' "$(now_ms)" >> "$DW_HOME/timing/hud.tsv"
+    printf '%s ok\n' "$id" > "$DW_HOME/.bench-answer" && mv -f "$DW_HOME/.bench-answer" "$DW_HOME/ask-answer.$id"
+  fi
+}
+
+# One walkthrough; its measurements (dw timing --tsv) on standard output. Status 1 when a step failed
+one_run() {
+  local name="$1" log="$out/$1.log" waited=0 chain measured
+  bridge_lines="$scratch/bridge-$name.tsv"; : > "$bridge_lines"
+  {
+    bridge_mark prompt skill
+    bridge_mark turn.start
+    as_tool_call "$DW" start --name "$name" || return 1
+    as_tool_call "$DW" step "bench" || return 1
+    as_tool_call "$DW" explain "$repo/fixtures/bench/page.md" --title "bench" || return 1
+    as_tool_call "$DW" note "$repo/fixtures/bench/step-1.md" --step "first" --planned "$repo/fixtures/bench/planned.txt" || return 1
+    # The prepared step: one tool call that waits for the press and shows the next Note behind it
+    bridge_mark tool.start waiting
+    ( DW_ASK_WAIT=30 "$DW" wait-user --read --step && "$DW" note "$repo/fixtures/bench/step-2.md" --step "second" ) &
+    chain=$!
+    while [ ! -f "$DW_HOME/ask.json" ] && [ "$waited" -lt 100 ]; do sleep 0.05; waited=$((waited + 1)); done
+    press_next || { kill "$chain" 2> /dev/null; return 1; }
+    wait "$chain" || return 1
+    bridge_mark tool.end waiting
+    bridge_mark turn.end
+  } > "$log" 2>&1
+  cp "$bridge_lines" "$DW_HOME/timing/turn-bench.tsv" || return 1
+  measured=$("$DW" timing --tsv 2>> "$log") || return 1
+  cp -R "$DW_HOME/timing" "$out/$name-timing" 2> /dev/null
+  "$DW" end >> "$log" 2>&1
+  printf '%s\n' "$measured"
+}
+
+cleanup() {
+  "$DW" end > /dev/null 2>&1
+  [ ! -f "$DW_HOME/hud.pid" ] || kill "$(cat "$DW_HOME/hud.pid" 2> /dev/null)" 2> /dev/null
+  case "$out" in "$scratch"/*) ;; *) rm -rf "$scratch" ;; esac
+}
+trap cleanup EXIT
+
+echo "dw-bench: $runs runs after a warm-up, 次へ pressed by ${press}; logs and samples in $out"
+failed=0
+: > "$out/bench.tsv"
+if warm=$(one_run warm-up); then
+  printf '%s\n' "$warm" | sed 's/^/warm-up\t/' >> "$out/bench.tsv"
+else
+  echo "  ✗ the warm-up run failed: $(tail -n 3 "$out/warm-up.log" | tr '\n' ' ')"; failed=1
+fi
+i=1
+while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
+  if measured=$(one_run "run-$i"); then
+    printf '%s\n' "$measured" | sed "s/^/run-$i\t/" >> "$out/bench.tsv"
+  else
+    echo "  ✗ run $i failed: $(tail -n 3 "$out/run-$i.log" | tr '\n' ' ')"; failed=1
+  fi
+  i=$((i + 1))
+done
+
+# The table: every sample, the median and the 95th percentile (nearest rank: of ten samples, the largest) against
+# the limit of issue 80. Rows the bench cannot measure print "-"
+RUNS="$runs" PRESS="$press" perl -CS -e '
+  use strict; use warnings; use utf8;
+  my %limit = (hud => 5000, "first-page" => 20000, "next-prepared" => 3000);
+  my @rows = (["hud", "/desktop-walkthrough → the HUD on screen"], ["first-page", "/desktop-walkthrough → the first page or Note"],
+              ["next-prepared", "次へ → the next Note or page, prepared"]);
+  my (%samples, %warm);
+  while (my $line = <STDIN>) {
+    chomp $line; my ($run, $row, $total) = split /\t/, $line;
+    next unless defined $total;
+    if ($run eq "warm-up") { $warm{$row} = $total } else { push @{ $samples{$row} }, $total }
+  }
+  my $s = sub { sprintf "%.2f s", $_[0] / 1000 };
+  my $missed = 0;
+  printf "%3s %9s %9s %9s %6s      %s\n", "n", "median", "p95", "warm-up", "limit", "commands alone, no model: from → to";
+  for my $row (@rows) {
+    my ($id, $words) = @$row;
+    my @m = sort { $a <=> $b } @{ $samples{$id} || [] };
+    if (@m < $ENV{RUNS}) { printf "%3d %9s %9s %9s %4d s  ✗   %s (%d of %d runs measured it)\n", scalar @m, "-", "-", "-", $limit{$id} / 1000, $words, scalar @m, $ENV{RUNS}; $missed = 1; next }
+    my $median = $m[int(@m / 2)];
+    my $rank = int(0.95 * @m); $rank++ if $rank < 0.95 * @m; my $p95 = $m[$rank - 1];
+    my $ok = $p95 <= $limit{$id};
+    $missed = 1 unless $ok;
+    printf "%3d %9s %9s %9s %4d s  %-2s  %s\n", scalar @m, $s->($median), $s->($p95), defined $warm{$id} ? $s->($warm{$id}) : "-", $limit{$id} / 1000, $ok ? "ok" : "✗", $words;
+    printf "    samples: %s\n", join(" ", map { sprintf "%.2f", $_ / 1000 } @m);
+  }
+  printf "%3s %9s %9s %9s %4d s      %s\n", "-", "-", "-", "-", 10, "次へ → the next Note or page, not prepared (needs a model: dw timing on a real walkthrough)";
+  printf "%3s %9s %9s %9s %4d s      %s\n", "-", "-", "-", "-", 5, "a Mirror question → the first line of the answer (needs a model: dw timing on a real walkthrough)";
+  print "    次へ was written as a file, not pressed: its time is the bench'"'"'s own, a few ms before the HUD would write it\n" if $ENV{PRESS} eq "file";
+  exit $missed;
+' < "$out/bench.tsv"
+table=$?
+if [ "$failed" != 0 ] || [ "$table" != 0 ]; then
+  echo "dw-bench: FAILED in $(($(date +%s) - BENCH_STARTED)) s"
+  exit 1
+fi
+echo "dw-bench: every measured row within its limit, in $(($(date +%s) - BENCH_STARTED)) s"

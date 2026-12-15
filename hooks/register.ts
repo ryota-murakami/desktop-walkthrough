@@ -2,6 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { maskSecrets } from './secrets'
+import { noteTimingPrompt, noteTimingTool, noteTimingTurnEnd, noteTimingTurnStart } from './timing'
 
 export { maskSecrets } from './secrets'
 
@@ -912,6 +913,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       S.runningTurn = e.turnId
       noteTurnStart(e.turnId)
+      // For dw timing: the turn's lines begin (timing.ts)
+      noteTimingTurnStart($)
       if (await isActive($)) {
         // A new turn starts as "other work" until a tool call or `dw` says more
         await $.fs.write((await paths($)).toolClass, 'other').catch(() => undefined)
@@ -927,6 +930,7 @@ export const register: Register = on => {
       S.runningTurn = undefined
       S.runningTools = []
       noteTurnComplete()
+      await noteTimingTurnEnd($)
       if (await isActive($)) {
         await syncToolRunning($, await paths($))
         await writeState($)
@@ -942,8 +946,11 @@ export const register: Register = on => {
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
     const boundary = ownedBefore ? await captureStopBoundary($, p.control) : undefined
+    const submittedAt = Date.now()
     const result = await next(e)
     const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
+    // For dw timing: a prompt that was taken is the first line of the turn it starts (timing.ts)
+    if (!dropped) noteTimingPrompt(submittedAt, e.command)
     if (!dropped && ownerKey !== undefined && boundary !== undefined && (await isStopOn($))) {
       await liftStopIfSuperseded($, p, boundary, ownerKey, false)
     }
@@ -996,9 +1003,12 @@ export const register: Register = on => {
     }
     S.runningTools.push(entry)
     if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)
+    // For dw timing: when the call began and ended, with its class and nothing else (timing.ts)
+    noteTimingTool($, 'tool.start', entry.toolClass)
     try {
       return await next(e)
     } finally {
+      noteTimingTool($, 'tool.end', entry.toolClass)
       const idx = S.runningTools.findIndex(item => item.id === entry.id)
       if (idx >= 0) S.runningTools.splice(idx, 1)
       if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)

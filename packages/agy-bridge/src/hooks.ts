@@ -13,6 +13,7 @@ import { classifyAntigravityTool, describeAntigravityTool, isGuiToolCall, showsT
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   appendModLog,
+  appendTiming,
   atomicWrite,
   clearToolRunning,
   commitPreToolHudState,
@@ -438,6 +439,8 @@ export function handleHookEvent(
   const hudUp = isHudAlive(p, now())
 
   if (event === 'PreToolUse') {
+    // For dw timing: a tool call of the walkthrough's owner begins (its end: PostToolUse)
+    appendTiming(p, 'tool.start', now())
     const initialGen = readTrimmed(p.watchGen)
     const started = now()
     // Remaining lock wait budget keeps the total PreToolUse hook well under the 120 s hook timeout.
@@ -570,6 +573,7 @@ export function handleHookEvent(
   }
 
   if (event === 'PostToolUse') {
+    appendTiming(p, 'tool.end', now())
     try {
       finishRunningTool(p, payload.toolCall?.id)
     } catch (err) {
@@ -582,6 +586,9 @@ export function handleHookEvent(
   }
 
   if (event === 'PreInvocation') {
+    // For dw timing: a new invocation ends whatever tool call was still counted as running
+    appendTiming(p, 'turn.end', now())
+    appendTiming(p, 'turn.start', now())
     // No foreground tool from a prior step runs when a new LLM invocation starts: clear any
     // leftover tool-running marker (for example after a denied/aborted PreToolUse without PostToolUse).
     clearToolRunning(p)

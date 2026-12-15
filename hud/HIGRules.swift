@@ -64,6 +64,51 @@ enum SharedFile {
     }
 }
 
+// MARK: - The walkthrough's timing log
+
+/// What the HUD writes into the walkthrough's timing log (issue 80): a closed list.
+///
+/// Why it exists: the log goes into the Walkthrough Record, and it must hold times and names only. An event is one
+/// of these, never a text.
+enum TimingEvent: String {
+    /// The bar was drawn for the first time after launch.
+    case hudShown = "hud.shown"
+    /// A page of the Explainer said that it rendered.
+    case pageRendered = "page.rendered"
+    /// A Note's frame was reported for the first time: the Note is on screen.
+    case noteShown = "note.shown"
+    /// A Note that was on screen got another frame (its page measured again, or it was moved).
+    case noteReframed = "note.reframed"
+    /// A button of a Prompt card was pressed and its answer written.
+    case cardPress = "card.press"
+    /// A message left the Mirror's Input box or the message box.
+    case mirrorSent = "mirror.sent"
+}
+
+/// One line of the timing log, as every writer of it writes one.
+enum TimingRule {
+    /// The line for an event: `<milliseconds since 1970>\t<event>\t<detail>\n`.
+    ///
+    /// Called by `timingMark` in hud/HUD.swift.
+    ///
+    /// @param event - What happened.
+    /// @param detail - Words of the HUD's own that say more (`ok read`, `no card`): lower-case letters, digits, a
+    ///   space and a hyphen. Anything else is left out whole, so that no tab, line end or text of the user's
+    ///   can get into the log.
+    /// @param at - When it happened.
+    /// @returns The line, its newline included.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingRule.line(.cardPress, detail: "ok read", at: Date(timeIntervalSince1970: 1797340000.123))
+    /// // "1797340000123\tcard.press\tok read\n"
+    /// ```
+    static func line(_ event: TimingEvent, detail: String, at: Date) -> String {
+        let plain = detail.unicodeScalars.allSatisfy { ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) || $0 == " " || $0 == "-" }
+        return "\(Int64((at.timeIntervalSince1970 * 1000).rounded()))\t\(event.rawValue)\t\(plain ? detail : "")\n"
+    }
+}
+
 // MARK: - Menu Bar Status Item
 
 /// Compact presentation for the menu bar `NSStatusItem` and its pull-down menu.

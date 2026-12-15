@@ -74,6 +74,71 @@ afterEach(() => {
   }
 })
 
+describe("the walkthrough's timing log (issue 80)", () => {
+  it('writes when a tool call of the owner began and ended, and nothing of the call itself', () => {
+    // Value: protects=dw timing can split a stretch of an Antigravity walkthrough into the time a tool call ran and the rest: the owner's PreToolUse and PostToolUse leave "tool.start" and "tool.end" with their times, and no name, argument or token of the call reaches the log (it goes into the Walkthrough Record); fails_when=a line is missing, or the command line of the call is written; no_claim=the prompt's time (Antigravity gives the bridge no event for it: dw timing starts those rows at dw start), and how dw timing reads the file
+    // Arrange: the owner's walkthrough keeps a timing log (dw start made the folder); the value is put together here
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    fs.mkdirSync(path.join(home, 'timing'))
+    const shaped = ['ghp', 'y'.repeat(36)].join('_')
+    const toolCall = {
+      id: 'call-1',
+      name: 'run_command',
+      args: { CommandLine: `curl -H 'Authorization: Bearer ${shaped}' https://api.test` },
+    }
+
+    // Act
+    handleHookEvent(
+      'PreToolUse',
+      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall },
+      paths,
+      { now: () => now },
+    )
+    handleHookEvent(
+      'PostToolUse',
+      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall },
+      paths,
+      { now: () => now + 2500 },
+    )
+
+    // Assert
+    const written = fs.readFileSync(path.join(home, 'timing', 'agy.tsv'), 'utf8')
+    expect(written).toBe('1700000000000\ttool.start\tother\n1700000002500\ttool.end\tother\n')
+    expect(fs.statSync(path.join(home, 'timing', 'agy.tsv')).mode & 0o777).toBe(0o600)
+  })
+
+  it('writes nothing without the timing folder, nor for a session that does not own the walkthrough', () => {
+    // Value: protects=the log is the walkthrough's: with no folder (no walkthrough keeps a log, or dw end moved it into the record) the bridge makes none, and another conversation's tool calls stay out of the owner's log; fails_when=a line written after dw end makes the folder again, or a session beside the walkthrough adds its calls; no_claim=dw making and moving the folder (scripts/dw-check)
+    // Arrange
+    const now = 1_700_000_000_000
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
+
+    // Act: the owner without a folder; then, with the folder, another conversation
+    handleHookEvent(
+      'PreToolUse',
+      { conversationId: 'conv-owner', rootConversationId: 'conv-owner', toolCall },
+      paths,
+      { now: () => now },
+    )
+    const madeFolder = fs.existsSync(path.join(home, 'timing'))
+    fs.mkdirSync(path.join(home, 'timing'))
+    handleHookEvent(
+      'PreToolUse',
+      { conversationId: 'conv-other', rootConversationId: 'conv-other', toolCall },
+      paths,
+      { now: () => now },
+    )
+
+    // Assert
+    expect(madeFolder).toBe(false)
+    expect(fs.readdirSync(path.join(home, 'timing'))).toEqual([])
+  })
+})
+
 describe('PreToolUse hook gate and tool classification', () => {
   it('passes through with empty stdout and leaves state untouched for non-owner sessions', () => {
     // Value: protects=non-owner Antigravity sessions are never blocked or mutated by a walkthrough; fails_when=PreToolUse emits JSON ({} denies tools in Antigravity) or writes status.txt for another session; no_claim=shell wrapper fast-path (tested separately via scripts/agy-hook)

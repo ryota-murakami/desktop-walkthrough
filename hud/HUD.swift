@@ -174,6 +174,23 @@ let recordDirPath = "\(stateDir)/record_dir"
 /// (a feedback button, an answer nobody was waiting for). `dw` writes the other lines.
 ///
 /// Written as `dw`'s `journal_to` writes: appended in one write, never through a link at
+/// Write one line into the walkthrough's timing log (`<state>/timing/hud.tsv`, issue 80).
+///
+/// Why it exists: `dw timing` measures to the moment the user sees a thing, and `dw` only learns of that moment a
+/// poll later. The HUD writes it when it happens. The folder is `dw start`'s: with none (no walkthrough keeps a
+/// log) nothing is written, and the HUD never makes it. Called where the bar is first drawn, a page says it
+/// rendered, a Note's frame is reported, a card's button is pressed and a message leaves the Mirror.
+///
+/// @param event - What happened.
+/// @param detail - Words of the HUD's own (see {@link TimingRule.line}); never a title, a question or a message.
+/// @param at - When it happened (now, unless the caller took the time before it wrote).
+func timingMark(_ event: TimingEvent, _ detail: String = "", at: Date = Date()) {
+    let folder = "\(stateDir)/timing"
+    var isFolder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { return }
+    _ = SharedFile.append(TimingRule.line(event, detail: detail, at: at), to: "\(folder)/hud.tsv", create: true)
+}
+
 /// `journal.md`, and never into a journal the record does not have ({@link SharedFile.append}).
 ///
 /// @param text - The line after its time.
@@ -727,6 +744,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.housekeeping() }
         housekeeping()
         refresh()
+        // The bar says what happens from here on: the moment "the HUD is on screen" is measured to (issue 80)
+        timingMark(.hudShown)
         reloadFeed(force: true)
     }
 

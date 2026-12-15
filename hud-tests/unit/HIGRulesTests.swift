@@ -739,6 +739,32 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(String(decoding: FileManager.default.contents(atPath: empty) ?? Data(), as: UTF8.self),
                      "{\"text\":\"次へ\"}\n", "the file that was empty")
     }
+
+    // Value: protects=issue 80: a line the HUD writes into the walkthrough's timing log is a time, an event of a
+    //   closed list and a detail of the HUD's own words; anything else given as a detail (a title, a question, a tab
+    //   or a line end) is left out whole, so that the log, which goes into the Walkthrough Record, holds no text;
+    //   fails_when=the time is in seconds or not rounded (dw timing sorts by milliseconds), or a detail with a tab, a
+    //   line end, a capital or Japanese text is written as it is;
+    //   seam=the rule alone; no_claim=that the HUD calls it where the user sees a thing (the bench in the VM), and
+    //   dw's and the Bridge's own lines (scripts/dw-check, hooks/register.test.ts)
+    report.test("U321", "a line of the timing log is a time in milliseconds, an event and a plain detail, and no text gets in") { expect in
+        // Arrange
+        let at = Date(timeIntervalSince1970: 1_797_340_000.1234)
+        // Act
+        let press = TimingRule.line(.cardPress, detail: "ok read", at: at)
+        let shown = TimingRule.line(.hudShown, detail: "", at: at)
+        let withTab = TimingRule.line(.noteShown, detail: "keep\tmore", at: at)
+        let withLineEnd = TimingRule.line(.noteShown, detail: "keep\nprompt\tskill", at: at)
+        let withText = TimingRule.line(.mirrorSent, detail: "質問の本文 Secret", at: at)
+        // Assert
+        expect.equal(press, "1797340000123\tcard.press\tok read\n", "a press of 次へ on a reading card")
+        expect.equal(shown, "1797340000123\thud.shown\t\n", "the bar's first drawing")
+        expect.equal(withTab, "1797340000123\tnote.shown\t\n", "a detail with a tab in it")
+        expect.equal(withLineEnd, "1797340000123\tnote.shown\t\n", "a detail with a line end in it")
+        expect.equal(withText, "1797340000123\tmirror.sent\t\n", "a detail that is a text")
+        expect.equal([TimingEvent.hudShown, .pageRendered, .noteShown, .noteReframed, .cardPress, .mirrorSent].map(\.rawValue),
+                     ["hud.shown", "page.rendered", "note.shown", "note.reframed", "card.press", "mirror.sent"], "the events the HUD writes")
+    }
 }
 
 /// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).
