@@ -7929,6 +7929,88 @@ else
   fail "indexed_cases on calls that are no cases: '$not_a_case_index'"
 fi
 
+echo "== scripts/check: every row of references/pitfalls.md names the check that holds it"
+# pitfalls_held_by, the check of scripts/check that each row of the tables of references/pitfalls.md names in its Held by
+# cell a check that exists, cut out of scripts/check and run on the table file $1 of a case, in this repository (the
+# suites, scripts/dw-check, the specs and the questions it looks names up in are this repository's). Prints what the
+# check printed, then "exit" and its status
+pitfalls_held_by_lint() {
+  # shellcheck source=/dev/null
+  (source "$scratch/pitfalls-held-by.sh" && pitfalls_held_by "$1" 2>&1; printf 'exit %s' "$?")
+}
+
+# Value: protects=issue 84: scripts/check fails when a row of references/pitfalls.md does not name what holds it: an
+#   empty Held by cell, one still pending, a name that is no check (a test id no suite has, a sentence no case of
+#   scripts/dw-check passes with, a title no spec has, a question tasks.json does not ask), each said with its row; a
+#   table whose every row names real checks of each kind (a sentence of a pass line with a variable among them), or
+#   says why none can, passes;
+#   fails_when=pitfalls_held_by passes an empty or pending cell, or looks a name up nowhere (every name passes), or
+#   reads a "\|" inside a cell as the end of the cell;
+#   seam=pitfalls_held_by cut out of scripts/check by sed and run on tables of the case's own, with this repository's
+#   suites, scripts/dw-check, specs and questions to look names up in; no_claim=that a check named for a row fails when
+#   its incident comes back (shown once for each when it was written)
+# Arrange
+sed -n '/^pitfalls_held_by() {$/,/^}$/p' scripts/check > "$scratch/pitfalls-held-by.sh"
+held_hint="name in the Held by cell of each row the check that fails when its incident comes back, or none: and why no check can"
+mkdir -p "$scratch/pitfalls"
+cat > "$scratch/pitfalls/held.md" <<'EOF'
+# Pitfalls
+
+## Held
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A modifier stayed set | An event with the flag alone | `dw ad` releases it | U318; P14; dw-check: "dw ad releases the modifiers after an action that names them and after a batch, also when it failed, and not after another action" |
+| dw front took another window | A window on this desktop | `git show <c>:<p> \| cmp - <p>` | dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait |
+| The bar showed Read for minutes | Every tool call replaced the line | `showsToolOnBar` | spec: "the bar keeps the narration while the agent only reads a file" |
+| A label was cut | One line of 360 pt | Narration on the HUD | none: dw writes no label, so no check of dw can see it |
+EOF
+cat > "$scratch/pitfalls/empty.md" <<'EOF'
+## Empty
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A row that names nothing | Nobody wrote it | Write it |  |
+EOF
+cat > "$scratch/pitfalls/unknown.md" <<'EOF'
+## Unknown
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A row with a lost name | A case was renamed | Name the new one | U318; W99999; dw-check: "no case passes with this"; spec: "no test has this title"; skill-eval: no-such-question |
+EOF
+cat > "$scratch/pitfalls/pending.md" <<'EOF'
+## Pending
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A row still waiting | Its check is to come | Write the check | pending: (a) |
+EOF
+# Act
+held_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/held.md")
+empty_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/empty.md")
+unknown_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/unknown.md")
+pending_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/pending.md")
+# Assert
+unknown_row="$scratch/pitfalls/unknown.md, \"Unknown\", the row \"A row with a lost name\""
+if [ -s "$scratch/pitfalls-held-by.sh" ] && [ "$held_lint" = "exit 0" ] \
+  && [ "$empty_lint" = "$scratch/pitfalls/empty.md, \"Empty\", the row \"A row that names nothing\": its Held by cell is empty
+$held_hint
+exit 1" ] \
+  && [ "$unknown_lint" = "$unknown_row: no case of hud-tests/ has the id W99999
+$unknown_row: no pass line of scripts/dw-check prints \"no case passes with this\"
+$unknown_row: no test of hooks/ or packages/ has the title \"no test has this title\"
+$unknown_row: fixtures/skill-evals/tasks.json has no question no-such-question
+$held_hint
+exit 1" ] \
+  && [ "$pending_lint" = "$scratch/pitfalls/pending.md, \"Pending\", the row \"A row still waiting\": its Held by cell is still pending: (a)
+$held_hint
+exit 1" ]; then
+  pass "scripts/check's Held by check passes rows that name real checks and fails an empty cell, a pending one and a name no check has, each with its row"
+else
+  fail "pitfalls_held_by: held '$held_lint' | empty '$empty_lint' | unknown '$unknown_lint' | pending '$pending_lint'"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and
