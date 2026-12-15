@@ -199,7 +199,7 @@ The Mirror's Input box and the keys `dw` sends (issue 77). A click on a box that
 | P10 | `--release-modifiers` leaves a Shift whose key is held (its own key-down posted as a keyboard posts it, with the left key's bit) set, and exits 0 | the same |
 | P11 | Esc on a box with text selects all of it and the hint row says `Esc again to clear`; Esc again empties it; Command-Z brings the text back | the same |
 | P12 | a draft left when TextEdit comes to the front keeps `typing` with the bar's notice; 31 s later on the HUD's clock (moved ahead by the check) `typing` goes and the Mirror's button has its dot; a click back in the box takes the dot away | the same |
-| P13 | a drag of the bar's grip from Default Layout that rests 0.5 s before the release leaves no `hud-layout`, and `hud-position` where it was let go (#75). Switched off until the layout lane's fix is merged: `dragEndFixMerged` in `hud-tests/mirror-pointer/Checks.swift`; until then it prints what it found as not checked | switched on: the drag's end is taken when `performDrag` returns |
+| P13 | a drag of the bar's grip from Default Layout that rests 0.5 s before the release leaves no `hud-layout`, and `hud-position` where it was let go (#75). | the drag's end is taken when `performDrag` returns, not at the button's release |
 | S0 | a walkthrough's HUD runs (`hud.pid` of the state folder, or a `StatusHUD` process) | end it (`scripts/dw end`) first |
 | S4 | the scratch HUD shows its bar and the Mirror's page within 20 s, holds no shortcut, and the system holds no modifier | read `pointer.log` |
 

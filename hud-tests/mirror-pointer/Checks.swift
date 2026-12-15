@@ -5,10 +5,6 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Off until the layout lane's fix of #75 is merged (DragHandle ends a drag when the button goes up, not when
-/// `performDrag` returns): until then P13 runs and says what it found, as not checked. Switch it on at that merge.
-let dragEndFixMerged = false
-
 /// The text a case leaves in the Input box: one line of code, as in the report of issue 77 (28 characters).
 private let draftText = "'required_without:order_ids'"
 
@@ -349,16 +345,13 @@ final class MirrorPointerCheck {
         let grip = hud.panel.convertToScreen(hud.grip.convert(hud.grip.bounds, to: nil))
         let from = NSPoint(x: grip.midX, y: grip.midY)
         hands.drag(from: from, to: NSPoint(x: from.x + 120, y: from.y - 200), rest: 0.5)
+        // The grip asks for the button every 50 ms, so the drag's end comes a moment after the release
+        reach { !exists(barLayoutPath) }
         let frame = hud.panel.frame
         let saved = (try? String(contentsOfFile: positionPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "none"
         p13.equal(exists(barLayoutPath), false, "hud-layout after the drag (bar at \(frame))")
         p13.equal(saved, "\(frame.origin.x),\(frame.origin.y)", "hud-position after the drag")
         let name = "a drag of the bar's grip that rests 0.5 s before the release leaves no hud-layout, and hud-position where it was let go"
-        if dragEndFixMerged {
-            report.record("P13", name, p13)
-        } else {
-            let found = p13.failure.map { "\($0.found), expected \($0.expected)" } ?? "it held"
-            report.notChecked("P13", "\(name) (switched off until the layout lane's fix of #75: dragEndFixMerged; found: \(found))")
-        }
+        report.record("P13", name, p13)
     }
 }
