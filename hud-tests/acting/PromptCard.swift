@@ -382,6 +382,7 @@ extension ActingCheck {
             let opened = openCard(readingCard("w96-1", 7), id: "w96-1")
             let buttons = hud.askExtras.arrangedSubviews.compactMap { $0 as? CapsuleButton }
             let playground = buttons.count == 2 ? buttons[1] : nil
+            let labelsBefore = buttons.map(\.label)
             let before = inboxRecords().count
             // Act: the first press
             playground?.performClick(nil)
@@ -409,7 +410,7 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: recordDirPath)
             // Assert
             expect.equal([opened, otherOpened], [true, true], "both cards came up with both answers enabled")
-            expect.equal(buttons.map(\.label), ["読んでいます", "Playground"], "the reading card's feedback buttons, in order")
+            expect.equal(labelsBefore, ["読んでいます", "Playground"], "the reading card's feedback buttons, in order, before any press")
             expect.equal(playground?.toolTip, "自分のエディタで試してきます。Claude は何も触らずに待ちます。戻ったら「次へ」", "Playground's tooltip")
             expect.equal(records.map { ($0["text"] as? String) ?? "" },
                          ["[HUD] フィードバック「Playground」（確認「🙋 解説 7 を読んでください」は開いたままです）\n利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。"],
