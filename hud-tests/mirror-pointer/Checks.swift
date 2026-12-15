@@ -180,6 +180,10 @@ final class MirrorPointerCheck {
     /// @returns Its exit status (-1 when it did not end within 5 s and was ended), what it wrote to standard error,
     ///   and whether it made the state folder under its home.
     func runRelease() -> (status: Int32, stderr: String, madeState: Bool) {
+        // What the program's rule will see: the system's flags and the modifier keys' states
+        let keys = ChordModifier.allCases.flatMap(\.keys).map { "\($0):\(CGEventSource.keyState(.hidSystemState, key: $0) ? "down" : "up")" }
+        let seen = ModifierReleaseRule.plan(flags: CGEventSource.flagsState(.hidSystemState).rawValue) { CGEventSource.keyState(.hidSystemState, key: $0) }
+        FileHandle.standardError.write(Data("before --release-modifiers: flags \(systemFlags()), keys \(keys.joined(separator: " ")), plan \(seen.released)\n".utf8))
         let home = "\(scratch)/release-home-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
         let task = Process()
@@ -258,7 +262,8 @@ final class MirrorPointerCheck {
         //   the release, which exits 0; fails_when=the release lets go of a key under a finger, or calls it a failure;
         //   no_claim=a real finger (the key's own press stands in)
         var p10 = Expectation()
-        hands.modifierKey(CGKeyCode(kVK_Shift), down: true, flags: .maskShift)
+        // As a keyboard presses it: Shift's flag with the bit that names the left key (NX_DEVICELSHIFTKEYMASK)
+        hands.modifierKey(CGKeyCode(kVK_Shift), down: true, flags: CGEventFlags(rawValue: CGEventFlags.maskShift.rawValue | 0x2))
         p10.equal(CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_Shift)), true, "the left Shift down in the system's state (flags \(systemFlags()))")
         let held = runRelease()
         p10.equal(held.status, 0, "exit status of StatusHUD --release-modifiers with Shift held (\(held.stderr))")
