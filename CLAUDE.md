@@ -75,7 +75,7 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 
 ## Default Layout
 
-The first launch of a HUD with layouts applies Default Layout once and saves earlier frame files (`hud-position`, `hud-width`, `hud-height`, `explain-frame`, `mirror-frame`, `ask-position`) into `~/.local/state/desktop-walkthrough/layout-before/` (marked by `.kept`). To restore pre-layout frames while no HUD is running (`scripts/dw end`), run:
+The first launch of a HUD with layouts applies Default Layout once and saves earlier frame files (`hud-position`, `hud-width`, `hud-height`, `explain-frame`, `mirror-frame`, `ask-position`) into `~/.local/state/desktop-walkthrough/layout-before/` (marked by `.kept`). Choosing Default Layout in the settings card's `Layout` menu with the bar out of it saves the same files into `layout-last/` (with its own `.kept`). While a HUD runs, `解除（前の配置に戻す）` in that menu turns the layout off and puts the frames back, from `layout-last/`, else `layout-before/`. To restore pre-layout frames from `layout-before/` while no HUD is running (`scripts/dw end`), as for a HUD that does not start, run:
 
 ```sh
 cd ~/.local/state/desktop-walkthrough && test -e layout-before/.kept && sh -c 'for f in hud-position hud-width hud-height explain-frame mirror-frame ask-position; do [ -e "layout-before/$f" ] && { cp -p "layout-before/$f" "$f" || exit 1; }; done; for f in hud-position hud-width hud-height explain-frame mirror-frame ask-position; do [ -e "layout-before/$f" ] || rm -f "$f"; done; rm -f hud-layout'

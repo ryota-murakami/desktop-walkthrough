@@ -96,7 +96,7 @@ A named arrangement of the HUD's surfaces on the screen, chosen in the settings 
 _Avoid_: preset, レイアウト; `dw layout` is an older command that puts two app windows side by side, not a Layout
 
 **Default Layout**:
-The Layout with the Status bar directly under the macOS menu bar, across the whole screen and about as high as the menu bar (24 to 44 pt), and every other surface clear of it. A HUD applies it once by itself at its first launch, and whenever it is chosen.
+The Layout with the Status bar directly under the macOS menu bar, across the whole screen and about as high as the menu bar (24 to 44 pt), and every other surface clear of it. A HUD applies it once by itself at its first launch, and whenever it is chosen. `解除（前の配置に戻す）`, under it in the same menu, turns it off: the surfaces go back where they were before it was applied.
 _Avoid_: top bar, menu bar mode
 
 ### Inside the Mirror

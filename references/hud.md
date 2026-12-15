@@ -6,7 +6,7 @@ Read this when the user asks about the HUD, when something on it is missing or o
 
 | Surface | It says | You drive it with | The user can |
 | --- | --- | --- | --- |
-| Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; un-narrated tool calls show their description | drag it, resize it, put it under the menu bar with Default Layout (settings → Layout) |
+| Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; un-narrated tool calls show their description | drag it, resize it, put it under the menu bar with Default Layout (settings → Layout) and take it out again with `解除（前の配置に戻す）` in the same menu |
 | End of the bar and screen border | whose turn the Mac is (see below) | nothing: it is derived from what you do | press stop |
 | Explainer panel | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` | page back, zoom, copy selection (Command-C), mark blocks read, raise via book button |
 | Note popup | a few sentences beside the thing they explain | `$DW note` | drag, copy, press 理解した (dismisses note), close |
@@ -35,3 +35,5 @@ Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the op
 ## Layouts
 
 In Default Layout on the primary display (the line `$DW start` prints ends with `status bar under the menu bar`), the bar stays under the menu bar and both `$DW stage` and `$DW layout` start windows below it down to the Dock (on another display, windows place as before and the bar stays there).
+
+The user turns Default Layout off with settings → Layout → `解除（前の配置に戻す）`: the bar, the Explainer, the Mirror and a Prompt card they placed go back where they were before the layout was applied, the bar says `Default Layout を解除しました（設定 → Layout）`, and `$DW stage` and `$DW layout` use the whole screen again.
