@@ -12,7 +12,7 @@ On ryotamurakami's Mac, Claude Code loads this repository through a symlink ("Lo
 
 - **Start**: run `/desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
-- **Default Layout**: applied on first launch (pins Status bar under the menu bar and clears other surfaces); re-apply in **Settings → Layout** (`Layout を適用`) or reset in **Settings → ステータスバー**.
+- **Default Layout**: applied on first launch (pins Status bar under the menu bar and clears other surfaces); apply it again or turn it off (`解除（前の配置に戻す）`: the surfaces go back where they were before) in **Settings → Layout**, or reset the bar into it in **Settings → ステータスバー**.
 - **Acting cues & HUD settings**: while acting, a glowing blue Screen border, `<Agent> using Mac` plate (compact blue mark on narrow/notched bars), and VoiceOver handoffs signal control (`<Agent> preparing` shows between stretches without border or Stop); all options live in **Settings** (`~/.local/state/desktop-walkthrough/settings.json`).
 
 ## Features

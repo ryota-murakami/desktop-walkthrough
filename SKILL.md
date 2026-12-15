@@ -65,13 +65,15 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 **Something in the app is the thing to read (code in an editor, a row in a table): a selection and a note.**
 
 1. Add the long page behind the app, for when the user wants the depth: `$DW explain <file.md> --back`.
-2. Bring the app's window to the front (`$DW front <window>`) and select what the explanation is about.
-3. Put the explanation beside it: `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"`. The anchor is the selection's rectangle on screen in points from the top-left corner (an element's bounds, or read from a screenshot); the popup takes the side with room, so the selection stays readable. A note is a few sentences, a short list or a snippet, in Markdown.
+2. Bring the app's window to the front (`$DW front <window>`).
+3. Mark what the explanation is about and put the explanation beside it. Code in a JetBrains IDE: `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` opens the file there, selects the lines, moves the keyboard out of the editor and anchors the note to them; the note shows the lines `dw` marked (never a count of yours). Anything else: select it, then `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"`, the selection's rectangle on screen in points from the top-left corner (an element's bounds, or read from a screenshot). The popup takes the side with room, so the selection stays readable. A note is a few sentences, a short list or a snippet, in Markdown.
 4. The bar only says where to look.
 
-One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note; `$DW note --clear` removes it.
+One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note.
 
-Nothing secret goes on a page or in a note.
+**A question from the mirror** gets its answer in a note shown with `--keep`, titled with the question it answers: the next question often builds on it, so it stays (five at most) until the user closes it. A question about code marks that code too: save the pasted lines to a file, say on the bar which file opens, then `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`; the editor changes to that file. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
+
+Nothing secret goes on a page or in a note (`dw note` masks secret-shaped values: a net, not permission).
 
 Never coin analogies or rewordings on the bar, pages, or notes (e.g. calling a shared callee 「合流」). Use exact names from code and official docs, and state inputs, outputs, and behavior.
 
@@ -81,12 +83,14 @@ Reading takes longer than acting, and the user answers where they are looking: o
 
 | You need | Command | Answers |
 | --- | --- | --- |
-| The user to read | `$DW wait-user --read "<what to read, one line>"` | 次へ / 中断, and the feedback button 読んでいます |
+| The user to read | `$DW wait-user --read "<what to read, one line>"` | 次へ / 中断, and the feedback buttons 読んでいます and Playground |
 | The user to do a step themselves (log in, authorize, type a password, change DNS) | `$DW wait-user "<what to do, one line>"` (say in chat what to do first) | 完了しました / できない・中断 |
 | A yes or no | `$DW ask "<one-line question with the key facts, e.g. the price>"` | 続ける / キャンセル |
 | An answer that needs explanation or choices | `$DW focus-chat`, then ask in the chat (AskUserQuestion) | |
 
 Both commands take your own words: `--ok "<label>"` and `--no "<label>"` rename the two answers (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button. A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open: acknowledge it on the bar (`$DW say`). Add no button for a question or for more detail: the user writes those in the mirror, the wait ends with 76, and the card stays open while you answer.
+
+Playground (`[HUD] フィードバック「Playground」`) means the user went to try things in their own editor and local environment, maybe for long, and what the walkthrough set up may change or go. `$DW say` that it arrived; ask nothing, send no key or click, bring no window forward, leave a paused Debug session paused; write the resume point into the record's `README.md`, as for a paused walkthrough; end the turn with the card open. When they come back (the answer prints `↩ Playground since HH:MM`; so does a late answer or their next message, in Japanese), compare branch, `git status`, services, Debug sessions, data and window ids with what the next step needs, rebuild what is missing, and say on the bar what changed.
 
 The exit status is the answer, of these commands and of every `dw` command that honours stop:
 

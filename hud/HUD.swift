@@ -79,15 +79,41 @@ let layoutKeptMark = "\(layoutBeforeDir)/.kept"
 /// Present in `layout-before/` once Default Layout was applied by itself: a later launch applies
 /// nothing, whatever `settings.json` says (a file deleted or broken starts without `layout.applied`).
 let layoutAppliedMark = "\(layoutBeforeDir)/.applied"
+/// Copies of the saved frames as they were when Default Layout was last chosen in the `Layout` menu with
+/// the bar out of it, under the same names as in `layout-before/`. Turning the layout off reads this set
+/// first, then `layout-before/` ({@link LayoutRule.offPlan}). Written by {@link HUD.keepFramesBeforeChoice}.
+let layoutLastDir = "\(stateDir)/layout-last"
+/// Present in `layout-last/` once every copy of its set was made: removed before the copies start.
+let layoutLastKeptMark = "\(layoutLastDir)/.kept"
+/// The frame files a layout moves, in the order `layout-before/` and `layout-last/` keep them.
+let layoutFrameFiles = [positionPath, widthPath, heightPath, explainFramePath, mirrorFramePath, askPositionPath]
 /// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read"]} here; the answer goes to askAnswerPath ("<id> ok|no").
+/// `dw` writes it under a name of its own and renames it into place, so it is never seen half written.
 let askPath = "\(stateDir)/ask.json"
-let askAnswerPath = "\(stateDir)/ask-answer"
+/// Where a press holds the card it took from `ask.json` by rename, for the length of that one call:
+/// removed when the press answered it, put back when it was another card ({@link AskHandover}).
+let askHeldPath = "\(stateDir)/.ask-pressed.json"
+/// The answer to one card, `"<id> ok|no"`, written by the HUD while a `dw` waits for that card. `dw` takes
+/// it by rename; the HUD takes it back by removing it once no `dw` waits for that card (`HUD.followAskAnswer`).
+///
+/// @param cardID - The id of the card answered, as `ask.json` holds it.
+/// @returns `ask-answer.<id>` in the state folder.
+func askAnswerPath(for cardID: String) -> String { "\(stateDir)/ask-answer.\(cardID)" }
+/// `<card id> <epoch>` of the first press of a reading card's Playground button, written by the HUD when
+/// `ask.json` holds that card (issue 74). The answer that follows on that card carries the reminder to check
+/// the state, from `dw` or as a late answer, and so does the first Prompt; the one that carried it removes
+/// the file. `dw` removes it when it opens a new card, at `dw start` and at `dw end`.
+let askPlaygroundPath = "\(stateDir)/ask-playground"
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
 let askPositionPath = "\(stateDir)/ask-position"
-/// Pid of the `dw` process currently waiting for the answer (absent or dead = nobody waiting).
+/// `<pid> <card id>` of the `dw` process waiting for the answer to that card (absent, dead, or another card's =
+/// nobody waits for the card on screen). The `dw` that wrote it last is the one there; it removes its own line only.
 let askWaiterPath = "\(stateDir)/ask-waiter"
 let feedPath = "\(bridgeDir)/feed.jsonl"
 let statePath = "\(bridgeDir)/state.json"
+/// One Prompt per line, `{"text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
+/// button) adds `"card": true`, which the Bridges drop while Stop is set: a press may be a stray click on a
+/// question asked before the Stop, and only a typed Prompt lifts Stop.
 let inboxPath = "\(bridgeDir)/inbox.jsonl"
 let controlPath = "\(bridgeDir)/control.jsonl"
 /// Stop switch shared with the hud-bridge mod and the agent's shell helpers: "on" / "off"
@@ -146,39 +172,64 @@ let recordDirPath = "\(stateDir)/record_dir"
 
 /// Add a line to the journal of the walkthrough being recorded, for events only the HUD sees
 /// (a feedback button, an answer nobody was waiting for). `dw` writes the other lines.
-func appendJournal(_ text: String) {
+///
+/// Written as `dw`'s `journal_to` writes: appended in one write, never through a link at
+/// `journal.md`, and never into a journal the record does not have ({@link SharedFile.append}).
+///
+/// @param text - The line after its time.
+/// @returns False when no walkthrough is recorded or the line could not be written.
+@discardableResult
+func appendJournal(_ text: String) -> Bool {
     guard let dir = (try? String(contentsOfFile: recordDirPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !dir.isEmpty, let handle = FileHandle(forWritingAtPath: "\(dir)/journal.md") else { return }
+          !dir.isEmpty else { return false }
     let formatter = DateFormatter()
     formatter.dateFormat = "HH:mm:ss"
-    handle.seekToEndOfFile()
-    handle.write("- \(formatter.string(from: Date())) \(text)\n".data(using: .utf8)!)
-    handle.closeFile()
+    return SharedFile.append("- \(formatter.string(from: Date())) \(text)\n", to: "\(dir)/journal.md", create: false)
 }
 
 /// Append one JSON object as a line to a bridge file the mod polls.
-func appendLine(_ path: String, _ object: [String: String]) {
+///
+/// @param path - `inboxPath` or `controlPath`; made (0600) when missing.
+/// @param object - The record, written with sorted keys: strings, and `"card": true` on an inbox line
+///   that comes from the Prompt card (the Bridges drop such a line while Stop is set).
+/// @returns False when the line could not be written: the caller says so, since the Bridge never sees it.
+@discardableResult
+func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-          var line = String(data: data, encoding: .utf8) else { return }
-    line += "\n"
-    if !exists(path) { FileManager.default.createFile(atPath: path, contents: nil) }
-    if let handle = FileHandle(forWritingAtPath: path) {
-        handle.seekToEndOfFile()
-        handle.write(line.data(using: .utf8)!)
-        handle.closeFile()
-    }
+          let line = String(data: data, encoding: .utf8) else { return false }
+    return SharedFile.append(line + "\n", to: path, create: true)
 }
 
 /// Drag handle: dragging it moves the window it sits in (the grip of the bar and of each panel),
 /// and the pointer shows an open hand over it.
 final class DragHandle: HoverCursorView {
     override var hoverCursor: NSCursor { .openHand }
-    /// Called once `performDrag` returns (the user released the mouse button).
+    /// Called once the drag is over: when the primary button is up after the window server took the drag.
     var onDragEnd: (() -> Void)?
+    /// Hands the drag of the window to the window server.
+    ///
+    /// Why it is a property: the acting check replaces it and moves the window itself, as the window
+    /// server's drag moves it, so that no drag starts on the screen of the Mac it runs on.
+    var dragWindow: (NSWindow, NSEvent) -> Void = { window, event in window.performDrag(with: event) }
+    /// Asks for the primary button every 50 ms from the drag's start until it is up; nil between drags.
+    private var releaseWatch: Timer?
     override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
-        onDragEnd?()
+        if let window { dragWindow(window, event) }
+        // NSWindow.h of performWindowDragWithEvent: "The method will return right away, and a mouseUp may not
+        // get sent." Its return is the drag's start: the end is the button's release, which the window server
+        // tells nobody, so it is asked for. A move of the window with the button up (HUD.windowDidMove) may end
+        // the drag first; each surface's end of a drag can run twice
+        releaseWatch?.invalidate()
+        let watch = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            timer.invalidate()
+            self?.releaseWatch = nil
+            self?.onDragEnd?()
+        }
+        // In the common modes: a timer of the default mode alone waits while AppKit tracks a mouse or a menu
+        RunLoop.main.add(watch, forMode: .common)
+        releaseWatch = watch
     }
 }
 
@@ -324,6 +375,24 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         NSApp.activate(ignoringOtherApps: true)
         self.mirror.makeKeyAndOrderFront(nil)
     }
+    /// True while the Mirror is the key window: only then can its Input box have the keyboard.
+    ///
+    /// Why it is a property: the acting check replaces it, so that it can give the box the keyboard without
+    /// activating the scratch HUD, which would take the keyboard from the user's app. Read by
+    /// {@link HUD.updateTypingFlag} and {@link HUD.toggleHidden}.
+    lazy var mirrorIsKey: () -> Bool = { [unowned self] in self.mirror.isKeyWindow }
+    /// When the draft in the Mirror's input lost the keyboard, on {@link HUD.actingClock} (issue 77).
+    var draftClock = DraftClock()
+    /// When each modifier now set with no key down was first seen so ({@link healStuckModifiers}).
+    var stuckModifiersSince: [ChordModifier: TimeInterval] = [:]
+    /// False switches the watch for a modifier left set off: the Mirror's pointer check leaves one set on purpose.
+    var healsStuckModifiers = true
+    /// When a release of the watch did not take (uptime): the watch rests for a minute after it, so that a Mac that
+    /// lets this process post no events does not fill the log.
+    var stuckReleaseFailedAt: TimeInterval?
+    /// What that draft does now: `typing`, the bar's line and the Mirror button's dot follow it. Set by
+    /// {@link HUD.updateTypingFlag}.
+    var draftHold: DraftHold = .none
     /// When the walkthrough was last seen acting, since the last wait or stop: the state holds for a
     /// moment after that, and other work after the hold is preparing (see {@link ActivityRule.step}).
     var lastPerformingAt: Date?
@@ -372,14 +441,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// What the last `layout.json` said, with whether the bar was in the layout then: a difference
     /// means the file is written again ({@link HUD.writeLayoutFile}).
     var layoutWritten: LayoutRecord?
-    /// When the status line began to say that Default Layout was applied at this first launch, on the
-    /// HUD's clock, and the time `status.txt` was last written then: a narration written after it
-    /// takes the line back sooner ({@link HUD.layoutNoticeLine}).
-    var layoutNotice: (since: TimeInterval, statusStamp: Date?)?
+    /// When the status line began to say what Default Layout did (applied at this first launch, or turned
+    /// off), on the HUD's clock, the time `status.txt` was last written then, and which of the two: a
+    /// narration written after it takes the line back sooner ({@link HUD.layoutNoticeLine}).
+    var layoutNotice: (since: TimeInterval, statusStamp: Date?, kind: LayoutNotice)?
     /// Active surface-move animation count: > 0 while a chosen layout moves the surfaces so the prompt
     /// card's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
     private var movingSurfacesCount = 0
     var isMovingSurfaces: Bool { movingSurfacesCount > 0 }
+    /// True when the screens changed while the surfaces moved: {@link HUD.screenParametersChanged} runs
+    /// once the move is over, on the frames the move left. Read by the acting check.
+    private(set) var screensChangedDuringMove = false
 
     // Mirror
     // Not .nonactivatingPanel: clicking the mirror must make the HUD the frontmost app, or dictation tools
@@ -440,6 +512,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Feedback buttons of the current question (`--button`): a press sends its label to the agent and leaves the question open.
     let askExtras = NSStackView()
     var askExtraLabels: [String] = []
+    /// Tags of the feedback buttons pressed less than 4 s ago: they stay disabled until their own timer
+    /// re-enables them, whatever the card's parking does meanwhile.
+    var askFeedbackCooling = Set<Int>()
+    /// When Playground was first pressed on the open card: its button reads `✓ Playground HH:MM` until the
+    /// card closes (issue 74). Read from `ask-playground` when a card arrives; nil while there was no press.
+    var askPlaygroundSince: Date?
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
     let askGrip = AskGrip()
     let askGripMark = NSTextField(labelWithString: "⠿")
@@ -479,6 +557,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When a card that `dw` had replaced was last pressed (nil = the last press was on the open card):
     /// presses within one double-click interval of it are passed over ({@link AskNotificationRule.ignoresPress}).
     var askReplacedCardPressedAt: Date?
+    /// An answer written for a waiting `dw` that `dw` has not taken yet, looked at on every refresh
+    /// ({@link HUD.followAskAnswer}); nil once it was taken or taken back.
+    var askAnswerOut: AskAnswerOut?
     /// When the current question was first observed continuously out of sight (nil while in sight).
     var askOutOfSightSince: Date?
     /// Id of the question for which a system notification was already delivered (at most one per question).
@@ -558,8 +639,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         settings.actions["mirror.reset"] = { [weak self] in self?.resetMirrorFrame() }
         settings.actions["bar.reset"] = { [weak self] in self?.resetBarFrame() }
         settings.actions["hud.quit"] = { [weak self] in self?.quitByUser() }
-        // The `Layout` menu: choosing Default Layout applies it, and the row names it while the bar is in it
-        settings.actions["layout.name"] = { [weak self] in self?.applyLayout() }
+        // The `Layout` menu: choosing Default Layout applies it, its last item turns it off, and the row names it
+        // while the bar is in it
+        settings.actions["layout.name"] = { [weak self] in self?.chooseLayout() }
+        settings.actions["layout.name.off"] = { [weak self] in self?.turnOffLayout() }
         settings.current["layout.name"] = { [weak self] in self?.isInDefaultLayout == true ? 0 : nil }
         NotificationCenter.default.addObserver(forName: SettingsStore.changed, object: settings, queue: .main) { [weak self] note in
             if let id = note.userInfo?["id"] as? String { self?.applySetting(id) }
@@ -758,7 +841,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             effects.hide()
             keyCast.hide()
             // A message box left focused would take the user's typing unseen
-            if mirror.isKeyWindow {
+            if mirrorIsKey() {
                 // Whichever input had the keyboard gives it back: the message box, or the page's Input box
                 if mirrorPage.webView.isHidden { input.returnFocus() } else { returnMirrorFocus() }
             }
@@ -812,11 +895,18 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             // so an immediate control ack is never rejected as stale. When re-sending an unacknowledged
             // stop while the turn still runs, re-append with the current turnId and restart delivery tracking.
             let sentAt = Date()
-            appendLine(controlPath, StopControlRule.stopRecord(turnId: modTurnId))
+            if !appendLine(controlPath, StopControlRule.stopRecord(turnId: modTurnId)) {
+                // bridge/stop below still stops dw at once and the agent at its next tool call; only the abort of
+                // the running turn, which the control line asks for, waits for that
+                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the stop goes by bridge/stop alone\n".data(using: .utf8)!)
+            }
             setStop(true)
             notePending("停止", route: .stop, at: sentAt)
         case .resume:
-            appendLine(controlPath, ["cmd": "resume"])
+            if !appendLine(controlPath, ["cmd": "resume"]) {
+                // bridge/stop below is what lifts the stop; the control line only tells the Bridge at once
+                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the resume goes by bridge/stop alone\n".data(using: .utf8)!)
+            }
             setStop(false)
             clearPendingStop()
         case .ignore:
@@ -985,8 +1075,42 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
     }
 
+    /// Release a modifier that stayed set with no key down for a second (issue 77), and write down that it was.
+    ///
+    /// Why it exists: an event some program posted with a modifier's flag alone leaves Shift or Command set for the
+    /// whole Mac: a click on the Mirror's Input box then selects text or does not reach the HUD, and the user cannot
+    /// write. The HUD puts it right whichever program did it, and the line in its log and in the journal says when,
+    /// so the program can be found. Called by {@link refresh}. Each modifier is timed by itself, and nothing is
+    /// released while Sticky Keys is on.
+    func healStuckModifiers() {
+        guard healsStuckModifiers else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // After a release that did not take, the watch rests a minute and forgets what it had timed
+        let resting = stuckReleaseFailedAt.map { now - $0 < ModifierReleaseRule.restSeconds } ?? false
+        let flags = CGEventSource.flagsState(.hidSystemState).rawValue
+        let look = ModifierReleaseRule.watch(flags: flags, since: stuckModifiersSince, now: now, resting: resting)
+        stuckModifiersSince = look.since
+        guard !look.release.isEmpty else { return }
+        // Only those that stayed set for the second, and none while Sticky Keys is on (releaseStuckModifiers reads it)
+        let result = releaseStuckModifiers(only: look.release)
+        guard !result.released.isEmpty else { return }
+        let names = result.released.map(\.name).joined(separator: ", ")
+        let took = result.status == 0
+        stuckReleaseFailedAt = took ? nil : now
+        let line = "desktop-walkthrough HUD: \(names) was set with no key down for \(ModifierReleaseRule.stuckSeconds) s (flags 0x\(String(flags, radix: 16))): "
+            + (took ? "released" : "its release did not take; the next try is in a minute") + "\n"
+        FileHandle.standardError.write(Data(line.utf8))
+        // The journal says what was done: a release that did not take is in the log alone
+        if took { appendJournal("⌨️ 押されたままになっていた \(names) を解除しました") }
+    }
+
     func refresh() {
-        applyPlaceRequest()
+        // First: an answer whose dw is gone goes out as a late answer, and its line is on the bar below
+        followAskAnswer()
+        healStuckModifiers()
+        // While the surfaces move a place request waits for a tick after the move: the move's last step would
+        // overwrite the frames it asks for
+        if !isMovingSurfaces { applyPlaceRequest() }
         syncModState()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let m = mode
@@ -994,10 +1118,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let status: (symbol: String?, tint: NSColor, text: String)
         switch m {
         case "stopped": status = ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
-        case "typing": status = ("keyboard", .labelColor, "入力中のため、エージェントの画面操作は待機しています")
+        // What a press of the user's just did is said ahead of the typing line: a card or the settings card takes no
+        // keyboard from the Mirror's Input box, so `typing` is still on then
+        case "typing": status = notSentStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) }
+            ?? ("keyboard", .labelColor, typingStatusText())
         // An input on its way to the session is said first; the agent's next line takes over when it reacts.
         // At the first launch with layouts, the line says for a moment that Default Layout was applied
-        default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)
+        default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)
         }
         let line = (status.symbol ?? "") + "\u{1F}" + status.text
         // The first line after launch is not a change of mode
@@ -1023,13 +1150,43 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
         explainButton.isActive = explainer.isInSight
         mirrorButton.isActive = settings.isOn("mirror.visible") && !mirror.isOnAnotherSpace
+        showDraftOnMirrorButton()
         updateAsk()
         settingsCard.follow()
-        // A bar dragged, resized or moved by a layout: dw's file and the Layout row say where it is now
-        writeLayoutFile()
+        // A bar dragged, resized or moved by a layout: dw's file and the Layout row say where it is now. Not while
+        // the surfaces move: the bar's frame is then a step of the move, and the move writes the file at its end
+        if !isMovingSurfaces { writeLayoutFile() }
         panel.orderFrontRegardless()
         // Out of sight while the user has hidden the HUD
         panel.setConcealed(false)
+    }
+}
+
+/// What the status line says for 4 s after Default Layout changed, and what VoiceOver hears then.
+///
+/// Why it exists: the first launch applies the layout by itself, and turning it off closes the settings
+/// card before the surfaces move; both times the user is told what happened and where to change it. Shown
+/// by {@link HUD.showLayoutNotice}, read by {@link HUD.layoutNoticeLine}.
+enum LayoutNotice {
+    /// Applied by the first launch of a HUD with layouts.
+    case applied
+    /// Turned off in the `Layout` menu.
+    case turnedOff
+
+    /// The status line's text.
+    var line: String {
+        switch self {
+        case .applied: return "Default Layout を適用しました（設定 → Layout）"
+        case .turnedOff: return "Default Layout を解除しました（設定 → Layout）"
+        }
+    }
+
+    /// What VoiceOver hears.
+    var spoken: String {
+        switch self {
+        case .applied: return "Default Layout を適用しました"
+        case .turnedOff: return "Default Layout を解除しました"
+        }
     }
 }
 
@@ -1102,6 +1259,11 @@ extension HUD {
     /// Layout kept its previous display's frame after a display or scaling change and read as out of
     /// the layout until the next launch.
     func screenParametersChanged() {
+        // During a move of the surfaces the bar's frame is a step of it: the change is taken once the move is over
+        if isMovingSurfaces {
+            screensChangedDuringMove = true
+            return
+        }
         guard positioned, let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         if barInDefaultLayout {
             let target = defaultBarFrame(on: screen)
@@ -1161,6 +1323,153 @@ extension HUD {
             succeeded = surfacesSaved && barSaved
         }
         return succeeded
+    }
+
+    /// Choose Default Layout in the `Layout` menu: keep the frames to come back to, then apply it.
+    ///
+    /// Why it exists: turning the layout off puts the surfaces back where they were before it was chosen
+    /// (issue 75), so the choice keeps their frames first, in `layout-last/`. Only a bar out of the layout
+    /// has frames of its own to keep: choosing the checked item again applies the layout again and keeps
+    /// nothing, or the set would hold the layout's own frames. Called by the setting's action (`layout.name`).
+    func chooseLayout() {
+        if !isInDefaultLayout { keepFramesBeforeChoice() }
+        applyLayout()
+    }
+
+    /// Copy the frame files that exist into `layout-last/`, byte for byte, before Default Layout chosen in
+    /// the menu moves them; `layout-before/` is never written here.
+    ///
+    /// The set's mark `.kept` goes first and comes back once every copy is made: a set left without it (a
+    /// copy failed, or the HUD stopped in the middle) is passed over when the layout is turned off. The copy
+    /// of a file that is gone goes too: the set holds the frames of this moment alone. Called by
+    /// {@link HUD.chooseLayout}.
+    ///
+    /// @returns True when the set is whole; false when a step failed: a line names it on standard error
+    ///   (`hud.log`), and the layout is applied all the same.
+    @discardableResult
+    func keepFramesBeforeChoice() -> Bool {
+        let manager = FileManager.default
+        // The step that failed, named on standard error
+        var step = layoutLastDir
+        do {
+            try manager.createDirectory(atPath: layoutLastDir, withIntermediateDirectories: true)
+            step = layoutLastKeptMark
+            if manager.fileExists(atPath: layoutLastKeptMark) { try manager.removeItem(atPath: layoutLastKeptMark) }
+            for path in layoutFrameFiles {
+                step = path
+                let copy = "\(layoutLastDir)/\((path as NSString).lastPathComponent)"
+                if manager.fileExists(atPath: copy) { try manager.removeItem(atPath: copy) }
+                if manager.fileExists(atPath: path) { try manager.copyItem(atPath: path, toPath: copy) }
+            }
+            step = layoutLastKeptMark
+            try Data().write(to: URL(fileURLWithPath: layoutLastKeptMark))
+            return true
+        } catch {
+            let line = "desktop-walkthrough HUD: \(step) could not be kept in \(layoutLastDir) (\(error.localizedDescription)); "
+                + "Default Layout is applied, and turning it off passes that set over\n"
+            FileHandle.standardError.write(line.data(using: .utf8)!)
+            return false
+        }
+    }
+
+    /// A kept set as {@link LayoutRule.offPlan} reads it: whether its mark `.kept` is there, and the text of
+    /// each frame file in it (a file that is there but holds no text counts as one that cannot be read).
+    ///
+    /// @param folder - `layout-last/` or `layout-before/`.
+    func keptFrames(in folder: String) -> KeptFrames {
+        var files: [String: String] = [:]
+        for path in layoutFrameFiles {
+            let name = (path as NSString).lastPathComponent
+            if exists("\(folder)/\(name)") { files[name] = (try? String(contentsOfFile: "\(folder)/\(name)", encoding: .utf8)) ?? "" }
+        }
+        return KeptFrames(whole: exists("\(folder)/.kept"), files: files)
+    }
+
+    /// Turn Default Layout off: put the surfaces back where they were before it was applied.
+    ///
+    /// Why it exists: the owner leaves the layout from the settings card, where it is applied (issue 75).
+    /// The settings card closes first, as when the layout is applied. Every target is worked out before
+    /// anything moves ({@link LayoutRule.offPlan}, from `layout-last/`, then `layout-before/`); the surfaces
+    /// move in one group ({@link HUD.moveSurfaces}: 0.25 s, at once with Reduce motion); once they are
+    /// there the files are written: the bar's three as its set kept them (a place alone stays a place
+    /// alone), `hud-layout` removed, each other surface's file written back or removed, then the HUD's
+    /// own state, and `layout.json` last. Called by the `Layout` menu's last item (`layout.name.off`),
+    /// which is enabled only while the bar is in the layout.
+    func turnOffLayout() {
+        guard let screen = panel.screen ?? NSScreen.main else { return }
+        settingsCard.dismiss()
+        let sets = [layoutLastDir, layoutBeforeDir]
+        let screens = NSScreen.screens
+        let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen),
+                                      screens: screens.map(\.frame), layouts: screens.map { defaultBarFrame(on: $0) })
+        var moves: [(window: NSWindow, frame: NSRect)] = [(panel, plan.bar)]
+        if case let .kept(_, frame) = plan.explainer { moves.append((explainer.panel, frame)) }
+        if case let .kept(_, frame) = plan.mirror { moves.append((mirror, frame)) }
+        // A card the user placed goes back to its place; one that follows the bar follows it there by itself
+        if case let .kept(_, origin) = plan.promptCard {
+            // Its place is the HUD's, not a drag by the user
+            askPlacedOrigin = origin
+            askUnparkedOrigin = nil
+            if askPanel.isVisible { moves.append((askPanel, NSRect(origin: origin, size: NSSize(width: ceil(askSize.width), height: ceil(askSize.height))))) }
+        }
+        moveSurfaces(moves, animated: true) { [weak self] in
+            guard let self else { return }
+            self.writeFramesBack(plan, from: sets)
+            self.barInDefaultLayout = false
+            self.barShownForSavedFrameOffScreen = false
+            self.layoutBarForHeight()
+            // A surface without a saved frame takes its default frame, which reaches the menu bar again now that
+            // the bar has left the layout: worked out before the move, it would end under the bar's old strip
+            if case .byDefault = plan.explainer { self.explainer.reapplyDefaultFrame() }
+            if case .byDefault = plan.mirror { self.reapplyDefaultMirrorFrame() }
+            self.notePopup.placeAgain()
+            self.showLayoutNotice(.turnedOff)
+            self.announce(LayoutNotice.turnedOff.spoken)
+            self.writeLayoutFile()
+        }
+    }
+
+    /// Write the frame files back as {@link LayoutRule.offPlan} decided: each from the set it names, byte
+    /// for byte, or removed for a surface at its default frame; the bar's three files from its set, or
+    /// saved from the frame a HUD gave it before layouts. `hud-layout` goes. Called by
+    /// {@link HUD.turnOffLayout} once the surfaces are there.
+    private func writeFramesBack(_ plan: LayoutOffPlan, from sets: [String]) {
+        if let set = plan.barSet {
+            for path in [positionPath, widthPath, heightPath] { restoreFrameFile(path, from: sets[set]) }
+            try? FileManager.default.removeItem(atPath: barLayoutPath)
+        } else {
+            // All three files of a bar out of the layout: saveBarFrame removes hud-layout for it
+            saveBarFrame()
+        }
+        for (path, set) in [(explainFramePath, plan.explainer.set), (mirrorFramePath, plan.mirror.set), (askPositionPath, plan.promptCard.set)] {
+            if let set {
+                restoreFrameFile(path, from: sets[set])
+            } else {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
+        // A card with no place follows the bar again
+        if plan.promptCard.set == nil {
+            askPlacedOrigin = nil
+            askUnparkedOrigin = nil
+        }
+    }
+
+    /// Put a frame file back as a kept set holds it, byte for byte, or remove it when the set has none.
+    ///
+    /// @param path - The frame file in the state folder.
+    /// @param folder - The kept set.
+    private func restoreFrameFile(_ path: String, from folder: String) {
+        let copy = "\(folder)/\((path as NSString).lastPathComponent)"
+        guard let data = FileManager.default.contents(atPath: copy) else {
+            try? FileManager.default.removeItem(atPath: path)
+            return
+        }
+        do {
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        } catch {
+            FileHandle.standardError.write("desktop-walkthrough HUD: \(path) could not be written back from \(copy) (\(error.localizedDescription))\n".data(using: .utf8)!)
+        }
     }
 
     /// Move the Explainer, the Mirror and a Prompt card the user placed out from under a bar's strip
@@ -1256,6 +1565,11 @@ extension HUD {
                 }
             }
             done()
+            // A change of the screens during the move, on the frames and the files the move left
+            if let self, !self.isMovingSurfaces, self.screensChangedDuringMove {
+                self.screensChangedDuringMove = false
+                self.screenParametersChanged()
+            }
         })
     }
 
@@ -1297,9 +1611,9 @@ extension HUD {
         }
         // Trust `.applied` without clobbering an unparseable settings.json
         if !settings.unparseableOnLoad { settings.set("layout.applied", 1) }
-        showLayoutNotice()
+        showLayoutNotice(.applied)
         // Said once the app runs: VoiceOver hears nothing of an app that has not started yet
-        DispatchQueue.main.async { [weak self] in self?.announce("Default Layout を適用しました") }
+        DispatchQueue.main.async { [weak self] in self?.announce(LayoutNotice.applied.spoken) }
         return true
     }
 
@@ -1321,7 +1635,7 @@ extension HUD {
         if manager.fileExists(atPath: layoutKeptMark) { return true }
         do {
             try manager.createDirectory(atPath: layoutBeforeDir, withIntermediateDirectories: true)
-            for path in [positionPath, widthPath, heightPath, explainFramePath, mirrorFramePath, askPositionPath] {
+            for path in layoutFrameFiles {
                 let copy = "\(layoutBeforeDir)/\((path as NSString).lastPathComponent)"
                 // A copy of a try that did not finish goes: the set is made again from scratch
                 if manager.fileExists(atPath: copy) { try manager.removeItem(atPath: copy) }
@@ -1338,20 +1652,22 @@ extension HUD {
         }
     }
 
-    /// Have the status line say that Default Layout was applied, from now on the HUD's clock.
+    /// Have the status line say what Default Layout did, from now on the HUD's clock.
     ///
-    /// Called by {@link HUD.applyLayoutAtFirstLaunch}; the acting check calls it to step the 4 s on
-    /// its own clock.
-    func showLayoutNotice() {
-        layoutNotice = (actingClock(), mtime(statusPath))
+    /// Called by {@link HUD.applyLayoutAtFirstLaunch} and {@link HUD.turnOffLayout}; the acting check
+    /// calls it to step the 4 s on its own clock.
+    ///
+    /// @param kind - Applied at the first launch, or turned off.
+    func showLayoutNotice(_ kind: LayoutNotice) {
+        layoutNotice = (actingClock(), mtime(statusPath), kind)
     }
 
-    /// The status line's text while it says that Default Layout was applied at this first launch.
+    /// The status line's text while it says what Default Layout did.
     ///
     /// Called by {@link HUD.refresh} for the line of the running mode.
     ///
-    /// @returns `Default Layout を適用しました（設定 → Layout）` for 4 s on the HUD's clock; nil after
-    ///   that, once a narration rewrote `status.txt`, and on every other launch.
+    /// @returns The notice's line ({@link LayoutNotice.line}) for 4 s on the HUD's clock; nil after
+    ///   that, once a narration rewrote `status.txt`, and while there is none.
     func layoutNoticeLine() -> String? {
         guard let notice = layoutNotice else { return nil }
         // A narration replaces it sooner; the time is up otherwise
@@ -1359,7 +1675,7 @@ extension HUD {
             layoutNotice = nil
             return nil
         }
-        return "Default Layout を適用しました（設定 → Layout）"
+        return notice.kind.line
     }
 
     /// Write `layout.json` ({@link layoutPath}) when what it says changed since it was last written (the

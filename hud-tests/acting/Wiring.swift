@@ -62,7 +62,10 @@ final class ActingCheck {
         phaseGivingBack()
         phasePreparing()
         phaseStopMirrorFocus()
+        phaseMirrorDraft()
         phaseLatePromptAnswer()
+        phasePromptCard()
+        phaseNotes()
         // Last: it moves the bar to the top of the screen
         phaseLayout()
         return notChecked
@@ -497,8 +500,14 @@ final class ActingCheck {
     // MARK: D, typing
 
     private func phaseTyping() {
-        // Arrange
+        // Arrange: the Mirror is open, as it is when the user writes in it (a draft in a closed Mirror holds nothing)
         var w7 = Expectation()
+        settings.set("mirror.visible", 1)
+        reach { self.hud.mirror.isVisible }
+        defer {
+            settings.set("mirror.visible", 0)
+            reach { !self.hud.mirror.isVisible }
+        }
         let spokenBefore = spoken.count
         // Act: a draft in the message box, as a user leaves one
         hud.input.stringValue = "a draft"
@@ -523,7 +532,8 @@ final class ActingCheck {
 
         // W11, in between. Assert: typing takes the Mac away in the mode's own line; when it ends
         // while the agent acts, the takeover is said first, in one line with the status
-        handoffSpoken.equal(saidWhenTypingBegan, ["入力中のため、エージェントの画面操作は待機しています"], "lines spoken when the user began to type")
+        // A draft left in the box without its keyboard is a draft that waits (issue 77): its line says so
+        handoffSpoken.equal(saidWhenTypingBegan, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"], "lines spoken when the user left a draft")
         handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
                             "lines spoken when the user stopped typing while the agent acts")
     }

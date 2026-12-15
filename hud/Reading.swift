@@ -116,7 +116,17 @@ extension HUD {
         explainer.onPageLoaded = { [weak self] page in self?.restoreReading(page) }
         notePopup.onUnderstood = { [weak self] id, title in self?.noteUnderstood(id: id, title: title) }
         notePopup.onLoaded = { [weak self] id in self?.restoreNote(id) }
+        // A Note that arrives is announced, and the bar's line after a sixth kept Note runs on the HUD's clock
+        notePopup.announce = { [weak self] in self?.announce($0) }
+        notePopup.clock = { [unowned self] in self.actingClock() }
     }
+
+    /// The status line's text while it says that a sixth kept Note closed the oldest (issue 78).
+    ///
+    /// Called by {@link HUD.refresh} for the line of the running mode.
+    ///
+    /// @returns `古いメモ「…」を閉じました` for 4 s; nil otherwise ({@link NotePopup.noticeLine}).
+    func noteNoticeLine() -> String? { notePopup.noticeLine() }
 
     /// Give a page that was just loaded what is kept for it: the blocks read, where the frame was,
     /// and the options. A page built before the marks existed has nothing to restore into.
@@ -208,9 +218,9 @@ extension HUD {
         notePopup.showUnderstood(animated: true)
         appendJournal("✓ メモ「\(title)」を理解した")
         if notePopup.panel.isVisible, let screen = notePopup.panel.screen ?? NSScreen.main {
-            // From the button, at the lower right of the note
-            let frame = notePopup.panel.frame
-            let at = effects.point(NSPoint(x: frame.maxX - 60, y: frame.minY + 26), on: screen)
+            // From the button, at the lower right of the open Note's page (folded rows may lie under it)
+            let frame = notePopup.openPageFrame
+            let at = effects.point(NSPoint(x: frame.maxX - 60, y: frame.minY + 24), on: screen)
             effects.play("ring", ["x": at.x, "y": at.y, "color": "#ffc74d", "to": 60, "ms": 520], on: screen)
             effects.play("burst", ["x": at.x, "y": at.y, "count": 8, "colors": ["#ffc74d", "#fff3c4"], "speed": 140, "life": 550, "size": 3.5], on: screen)
         }

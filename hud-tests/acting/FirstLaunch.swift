@@ -2,7 +2,8 @@
 // once more on a scratch folder of its own (`hud-acting-check <folder> --first-launch`), which starts the
 // real HUD as hud/main.swift does, writes what that HUD shows into `first-launch.json` and ends. The
 // HUD of the check itself cannot start a second time: its state folder is fixed for its process.
-// W41 to W43, W46 to W49, W51, W52, W56 and the second half of W39 read those reports and the files the HUD left in the folder.
+// W41 to W43, W46 to W49, W51, W52, W56, W76, W77 and the second half of W39 read those reports and the files the HUD left
+// in the folder.
 import AppKit
 
 /// What one first launch reported: the HUD's own objects a moment after it started.
@@ -13,6 +14,8 @@ struct FirstLaunchReport {
     let layoutBar: NSRect
     /// The Explainer panel's frame.
     let explainer: NSRect
+    /// The Mirror panel's frame.
+    let mirror: NSRect
     /// The frame and the visible frame of the bar's screen.
     let screen: NSRect
     let visible: NSRect
@@ -46,9 +49,11 @@ func runFirstLaunch(folder: String) -> Never {
         }
         // The first refreshes: the status line, and what the launch said
         spin(0.6)
-        // A setting's action the check asked for after the launch (`first-launch-then`), as the card's button calls it
-        if let action = (try? String(contentsOfFile: "\(folder)/first-launch-then", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !action.isEmpty {
+        // The settings' actions the check asked for after the launch (`first-launch-then`, one a line), in their order,
+        // as the card's controls call them
+        let actions = ((try? String(contentsOfFile: "\(folder)/first-launch-then", encoding: .utf8)) ?? "")
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        for action in actions {
             if action == "drag-bar" {
                 let b = hud.panel.frame
                 hud.panel.setFrameOrigin(NSPoint(x: b.minX + 40, y: b.minY - 80))
@@ -63,6 +68,7 @@ func runFirstLaunch(folder: String) -> Never {
             "bar": numbers(hud.panel.frame),
             "layoutBar": numbers(screen.map { hud.defaultBarFrame(on: $0) }),
             "explainer": numbers(hud.explainer.panel.frame),
+            "mirror": numbers(hud.mirror.frame),
             "screen": numbers(screen?.frame),
             "visible": numbers(screen?.visibleFrame),
             "statusLine": hud.label.stringValue,
@@ -117,16 +123,16 @@ extension ActingCheck {
     /// wrote to standard error goes to `hud.log` in the folder, as `dw` sends it there.
     ///
     /// @param folder - A folder made by {@link ActingCheck.firstLaunchFolder}.
-    /// @param action - A setting's action that HUD performs once it has started (`bar.reset`), as the settings
-    ///   card's button calls it; the report is read after it. None without one.
+    /// @param actions - The settings' actions that HUD performs once it has started (`bar.reset`, `layout.name`), in
+    ///   their order, as the settings card's controls call them; the report is read after them. None without one.
     /// @returns The report, or nil when the launch wrote none within 30 s.
-    func firstLaunch(in folder: String, then action: String? = nil) -> FirstLaunchReport? {
+    func firstLaunch(in folder: String, then actions: String...) -> FirstLaunchReport? {
         let run = ProcessInfo.processInfo.environment["HUD_ACTING_CHECK_RUN"] ?? ""
         try? "\(run)\n".write(toFile: "\(folder)/.hud-acting-check", atomically: true, encoding: .utf8)
-        if let action {
-            try? action.write(toFile: "\(folder)/first-launch-then", atomically: true, encoding: .utf8)
-        } else {
+        if actions.isEmpty {
             try? FileManager.default.removeItem(atPath: "\(folder)/first-launch-then")
+        } else {
+            try? actions.joined(separator: "\n").write(toFile: "\(folder)/first-launch-then", atomically: true, encoding: .utf8)
         }
         try? FileManager.default.removeItem(atPath: "\(folder)/first-launch.json")
         FileManager.default.createFile(atPath: "\(folder)/first-launch.out", contents: nil)
@@ -146,7 +152,7 @@ extension ActingCheck {
             let v = (object[key] as? [Double]) ?? []
             return v.count == 4 ? NSRect(x: v[0], y: v[1], width: v[2], height: v[3]) : .zero
         }
-        return FirstLaunchReport(bar: rect("bar"), layoutBar: rect("layoutBar"), explainer: rect("explainer"),
+        return FirstLaunchReport(bar: rect("bar"), layoutBar: rect("layoutBar"), explainer: rect("explainer"), mirror: rect("mirror"),
                                  screen: rect("screen"), visible: rect("visible"),
                                  statusLine: object["statusLine"] as? String ?? "", spoken: object["spoken"] as? [String] ?? [],
                                  pid: object["pid"] as? Int ?? 0)

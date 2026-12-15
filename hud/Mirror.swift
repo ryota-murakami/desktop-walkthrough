@@ -668,17 +668,28 @@ extension HUD {
         return true
     }
 
-    /// While the message box is being edited (focused, or holding a draft), keep the agent's GUI steps waiting.
+    /// Keep the agent's screen steps waiting (`typing`) while the shown input has the keyboard, and for 30 s after a
+    /// draft lost it; not while the Mirror is concealed or the HUD hidden ({@link MirrorFocusRule.draftHold}).
+    ///
+    /// Why it exists: the agent must not click or type while the user writes a Prompt, and a draft the user left must
+    /// not stop it for good: a box that held text once raised `typing` for as long as the text was there, focused or
+    /// not (issue 77). The bar's line and the Mirror button's dot read {@link HUD.draftHold}. Called every 0.2 s, when
+    /// the box's focus or draft changes, on submit and when the HUD hides.
     ///
     /// @param forceEditing - True when called straight from focus-gained callbacks (`MessageField.becomeFirstResponder`,
     ///   `mirrorPage.onFocus(true)`) before AppKit's key-window state finishes updating, closing the 0.2 s timer lag.
     func updateTypingFlag(forceEditing: Bool = false) {
-        let editing = mirror.isKeyWindow && mirror.firstResponder is NSTextView && (mirror.firstResponder as? NSTextView)?.delegate === input
-        // The page's Input box counts the same way: focused in the key Mirror, or holding a draft
-        // A draft in a Mirror that is not on screen is not being typed: it holds nothing back
-        let paging = mirror.isVisible && !mirrorPage.webView.isHidden && ((mirror.isKeyWindow && mirrorPage.isFocused) || mirrorPage.hasDraft)
-        // Not while the HUD is hidden: the user cannot see that a draft keeps the agent waiting
-        let typing = (forceEditing || editing || !input.stringValue.isEmpty || paging) && !hudHidden
+        // Only the input that is shown counts: the page's Input box, or the older message box while the page is not there
+        let paged = !mirrorPage.webView.isHidden
+        let fieldEditing = mirrorIsKey() && (mirror.firstResponder as? NSTextView)?.delegate === input
+        let hasKeyboard = forceEditing || (paged ? mirrorIsKey() && mirrorPage.isFocused : fieldEditing)
+        let hasDraft = paged ? mirrorPage.hasDraft : !input.stringValue.isEmpty
+        let unfocusedFor = draftClock.step(hasKeyboard: hasKeyboard, hasDraft: hasDraft, now: actingClock())
+        // A Mirror the user closed is out of sight like a concealed one: its draft holds nothing back, and keeps its
+        // mark on the bar's button once it was left for the limit
+        draftHold = MirrorFocusRule.draftHold(hasKeyboard: hasKeyboard, hasDraft: hasDraft, unfocusedFor: unfocusedFor,
+                                              concealed: isMirrorConcealed() || !mirror.isVisible)
+        let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
         } else if !typing && exists(typingPath) {
@@ -695,19 +706,32 @@ extension HUD {
     @objc func sendMessage() {
         let text = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        submitPrompt(text)
+        // A Prompt that was not written stays in the box, to be sent again
+        guard submitPrompt(text) else { return }
         input.stringValue = ""
         input.returnFocus()
     }
 
     /// Hand a Prompt to the Bridge through the inbox file; it reaches the Session without any GUI step.
     /// Called for the message box ({@link HUD.sendMessage}) and for the page's Input box.
-    func submitPrompt(_ text: String) {
+    ///
+    /// @returns False when the inbox line could not be written: the bar says so ({@link HUD.noteNotSent}).
+    @discardableResult
+    func submitPrompt(_ text: String) -> Bool {
         // Capture send time before publishing so an immediate ack from watch-inbox or a hook is not rejected as stale
         let sentAt = Date()
-        appendLine(inboxPath, ["text": text.trimmingCharacters(in: .whitespacesAndNewlines)])
+        // The first Prompt after a Playground press on the open card carries the reminder to check the state
+        let playgroundSince = playgroundMarkForPrompt().map { AskNotificationRule.clock($0) }
+        let prompt = AskNotificationRule.promptCarryingPlayground(text.trimmingCharacters(in: .whitespacesAndNewlines), since: playgroundSince)
+        guard appendLine(inboxPath, ["text": prompt]) else {
+            noteNotSent("メッセージ")
+            return false
+        }
+        // Used up once the line that carries it is written
+        if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         notePending("メッセージ", route: .message, at: sentAt)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
+        return true
     }
 }
 

@@ -95,6 +95,27 @@ final class AskGrip: HoverCursorView {
     }
 }
 
+/// An answer the HUD wrote to `ask-answer.<id>` for a waiting `dw`, with what goes out if the HUD has to
+/// take it back.
+///
+/// Why it exists: a `dw` that ends between the HUD's look at the waiter and its write never takes the
+/// answer (issue 71, point 1); the HUD follows the file until it is gone ({@link HUD.followAskAnswer}).
+/// Made by {@link HUD.answerAsk}.
+struct AskAnswerOut {
+    /// The id of the card answered.
+    let cardID: String
+    /// `ask-answer.<id>`.
+    let path: String
+    /// The words on the pressed answer, for the bar.
+    let label: String
+    /// The late answer's message, sent to the inbox if the answer is taken back.
+    let lateMessage: String
+    /// The journal line of that late answer.
+    let journalLine: String
+    /// True when the late answer carries the Playground reminder: `ask-playground` goes once it is sent.
+    let carriesPlayground: Bool
+}
+
 extension HUD {
     // MARK: approval prompt
 
@@ -184,12 +205,17 @@ extension HUD {
 
     /// Show the pending question (if any); hide it once answered or withdrawn.
     func updateAsk() {
-        guard exists(askPath) else {
+        let stopped = isStopOn()
+        // Stop ends the question, as it ends dw's wait for it: the card goes with its ask.json
+        if stopped, !askID.isEmpty { withdrawAskAtStop() }
+        // While stopped no card shows: a press would answer a question asked before the Stop
+        guard exists(askPath), !stopped else {
             let oldID = askID
             if !oldID.isEmpty { askNotifier.cancel(askID: oldID) }
             if askPanel.isVisible { askPanel.orderOut(nil) }
             askID = ""; askStamp = nil
             askIsReadingCard = false
+            askPlaygroundSince = nil
             askSummoned = false
             askPutAway = false
             // Keep askUnparkedOrigin across question dismissal (dw removes ask.json after each answer) so a
@@ -215,6 +241,8 @@ extension HUD {
             // no longer on the desktop the last one was called to
             if id != askID {
                 if !askID.isEmpty { askNotifier.cancel(askID: askID) }
+                // A Playground press the HUD noted for this card before (a HUD started again) keeps its time
+                askPlaygroundSince = playgroundMark(for: id)
                 raiseAsk()
                 askPutAway = false
                 askPinnedOpen = false
@@ -308,6 +336,17 @@ extension HUD {
         updateAskBreathing()
     }
 
+    /// Remove the card on screen and its `ask.json` when the HUD sees Stop.
+    ///
+    /// Why it exists: a card answered after Stop could lift Stop through the Bridge, whichever answer was
+    /// pressed, and its question was asked before the Stop (issue 71, point 2). `dw` removes `ask.json`
+    /// at Stop too, but only while it waits. `ask.json` is taken by rename: a card that is not the one
+    /// shown is put back, for after the Stop. Called by {@link HUD.updateAsk}.
+    private func withdrawAskAtStop() {
+        guard let held = AskHandover.take(askPath, holdingAt: askHeldPath) else { return }
+        if held.id == askID { unlink(held.path) } else { AskHandover.putBack(held, to: askPath) }
+    }
+
     /// Deliver at most one system notification when the open question sits out of sight (another
     /// desktop, behind the Explainer, HUD hidden) or stays unanswered for 30 s.
     private func updateAskNotification() {
@@ -334,7 +373,7 @@ extension HUD {
             question: askLabel.stringValue,
             okLabel: askOK.label,
             noLabel: askNo.label,
-            urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive()),
+            urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive(for: askID)),
             sound: settings.isOn("ask.sound")
         )
         deliverAskNotification(payload)
@@ -454,7 +493,8 @@ extension HUD {
     }
 
     /// Lay the card out for the current question: one row when everything fits in
-    /// {@link HUD.askMaxWidth}, else the question (wrapped) above a row of buttons.
+    /// {@link HUD.askMaxWidth}, else the question (wrapped) above a row of buttons, where the feedback
+    /// buttons stand under the text's left edge and the answers at the right ({@link PromptCardLayoutRule}).
     ///
     /// @returns The size the card needs.
     func layoutAsk() -> NSSize {
@@ -470,19 +510,23 @@ extension HUD {
         let noWidth = max(askNo.intrinsicContentSize.width, 96)
         let okWidth = max(askOK.intrinsicContentSize.width, 84)
         let extras = askExtras.arrangedSubviews.isEmpty ? NSSize.zero : askExtras.fittingSize
-        let buttonsWidth = (extras.width > 0 ? extras.width + gap + 4 : 0) + noWidth + gap + okWidth
+        let rowWidth = { (twoRows: Bool) in
+            CGFloat(PromptCardLayoutRule.buttonRowWidth(feedbackWidth: Double(extras.width), noWidth: Double(noWidth),
+                                                        okWidth: Double(okWidth), gap: Double(gap), twoRows: twoRows))
+        }
 
         let size: NSSize
         let textFrame: NSRect
         let buttonsY: CGFloat
-        let oneRow = textX + lineWidth + 12 + buttonsWidth + pad
-        if oneRow <= Self.askMaxWidth {
+        let oneRow = textX + lineWidth + 12 + rowWidth(false) + pad
+        let fitsOneRow = oneRow <= Self.askMaxWidth
+        if fitsOneRow {
             size = NSSize(width: max(oneRow, 340), height: 58)
             textFrame = NSRect(x: textX, y: (58 - lineHeight) / 2, width: lineWidth, height: lineHeight)
             buttonsY = (58 - buttonHeight) / 2
         } else {
             // As wide as the text or the button row needs, up to the limit; the text wraps in what is left
-            let width = max(min(Self.askMaxWidth, textX + lineWidth + pad), textX + buttonsWidth + pad, 420)
+            let width = max(min(Self.askMaxWidth, textX + lineWidth + pad), textX + rowWidth(true) + pad, 420)
             let textWidth = width - textX - pad
             let wrapped = text.boundingRect(with: NSSize(width: textWidth, height: 400),
                                             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
@@ -496,14 +540,14 @@ extension HUD {
         askGripMark.sizeToFit()
         askGripMark.frame.origin = NSPoint(x: 10, y: textFrame.maxY - lineHeight + (lineHeight - askGripMark.frame.height) / 2)
         askIcon.frame = NSRect(x: iconX, y: textFrame.maxY - lineHeight, width: 20, height: lineHeight)
-        // Buttons from the right: the main answer, the other answer, then the feedback buttons
-        var x = size.width - pad - okWidth
-        askOK.frame = NSRect(x: x, y: buttonsY, width: okWidth, height: buttonHeight)
-        x -= gap + noWidth
-        askNo.frame = NSRect(x: x, y: buttonsY, width: noWidth, height: buttonHeight)
+        // The answers from the right; the feedback buttons before them on one row, under the text on two
+        let xs = PromptCardLayoutRule.buttonXs(cardWidth: Double(size.width), textX: Double(textX), pad: Double(pad), gap: Double(gap),
+                                               feedbackWidth: Double(extras.width), noWidth: Double(noWidth), okWidth: Double(okWidth),
+                                               twoRows: !fitsOneRow)
+        askOK.frame = NSRect(x: CGFloat(xs.ok), y: buttonsY, width: okWidth, height: buttonHeight)
+        askNo.frame = NSRect(x: CGFloat(xs.no), y: buttonsY, width: noWidth, height: buttonHeight)
         if extras.width > 0 {
-            x -= gap + 4 + extras.width
-            askExtras.frame = NSRect(x: x, y: buttonsY + (buttonHeight - extras.height) / 2, width: extras.width, height: extras.height)
+            askExtras.frame = NSRect(x: CGFloat(xs.feedback), y: buttonsY + (buttonHeight - extras.height) / 2, width: extras.width, height: extras.height)
         } else {
             askExtras.frame = .zero
         }
@@ -600,9 +644,11 @@ extension HUD {
         }
         // A strip must not answer by accident: the buttons work only when the whole card is shown
         let usable = ParkedPromptRule.isShownInFull(parked: parked, hoverRevealed: askRevealed, pinnedOpen: askPinnedOpen)
-        for button in [askOK, askNo] + askExtras.arrangedSubviews.compactMap({ $0 as? NSButton }) where button.isEnabled != usable {
-            // A feedback button that was just pressed stays disabled until its own timer re-enables it
-            if usable, button.title.hasPrefix("✓ ") { continue }
+        for button in [askOK, askNo] where button.isEnabled != usable { button.isEnabled = usable }
+        for case let button as NSButton in askExtras.arrangedSubviews where button.isEnabled != usable {
+            // A feedback button that was just pressed stays disabled until its own timer re-enables it. Asked by tag:
+            // Playground keeps its ✓ title after that timer, until the card closes
+            if usable, askFeedbackCooling.contains(button.tag) { continue }
             button.isEnabled = usable
         }
         // Whole points: a frame the window server would round could be mistaken for a drag
@@ -623,19 +669,71 @@ extension HUD {
             view.removeFromSuperview()
         }
         askExtraLabels = labels
+        askFeedbackCooling = []
         for (index, label) in labels.enumerated() {
             let button = CapsuleButton(style: .secondary)
             button.target = self
             button.action = #selector(askExtraTapped(_:))
-            button.label = "✓ " + label
             button.tag = index
-            button.toolTip = "押すとエージェントに伝わります（確認は開いたままです）"
-            // Sized for the pressed title ("✓ …"), so pressing it does not shift its neighbours
-            button.widthAnchor.constraint(equalToConstant: button.intrinsicContentSize.width).isActive = true
+            // Sized for the pressed title ("✓ …"), so pressing it does not shift its neighbours. Playground's
+            // pressed title holds the time of the press: sized for the widest a time can be
+            let pressedTitles = isPlaygroundButton(label) ? (0...9).map { AskNotificationRule.playgroundPressedTitle(since: "\($0)\($0):\($0)\($0)") } : ["✓ " + label]
+            let width = pressedTitles.map { title -> CGFloat in
+                button.label = title
+                return button.intrinsicContentSize.width
+            }.max() ?? 0
+            button.widthAnchor.constraint(equalToConstant: width).isActive = true
             button.heightAnchor.constraint(equalToConstant: CapsuleButton.height).isActive = true
-            button.label = label
+            button.toolTip = isPlaygroundButton(label) ? AskNotificationRule.playgroundToolTip : "押すとエージェントに伝わります（確認は開いたままです）"
+            button.label = feedbackTitle(label)
             askExtras.addArrangedSubview(button)
         }
+    }
+
+    /// True for the reading card's own Playground button; a `--button "Playground"` on another card is a plain label.
+    private func isPlaygroundButton(_ label: String) -> Bool {
+        askIsReadingCard && label == AskNotificationRule.playgroundLabel
+    }
+
+    /// The title a feedback button shows at rest: its label, or `✓ Playground HH:MM` once Playground was
+    /// pressed on the open card, until the card closes.
+    private func feedbackTitle(_ label: String) -> String {
+        guard isPlaygroundButton(label), let since = askPlaygroundSince else { return label }
+        return AskNotificationRule.playgroundPressedTitle(since: AskNotificationRule.clock(since))
+    }
+
+    /// The time of a Playground press on a card, from `ask-playground`; nil without a mark for that card.
+    func playgroundMark(for cardID: String) -> Date? {
+        let contents = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? ""
+        return AskNotificationRule.playgroundMark(contents: contents, cardID: cardID)
+    }
+
+    /// The Playground press the next Prompt tells the agent about: the open card's, or, with no card on screen
+    /// (a Stop took it away, and its mark stayed), the one the mark itself names.
+    ///
+    /// Called by `HUD.submitPrompt` (Mirror.swift).
+    ///
+    /// @returns When the press was; nil without a mark, or for the mark of another card than the open one.
+    func playgroundMarkForPrompt() -> Date? {
+        if !askID.isEmpty { return playgroundMark(for: askID) }
+        let contents = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? ""
+        guard let card = contents.split(separator: " ").first else { return nil }
+        return AskNotificationRule.playgroundMark(contents: contents, cardID: String(card))
+    }
+
+    /// Note a press on the reading card's Playground button: the time on the button, and the mark that the
+    /// answer or the Prompt after it carries as a reminder (issue 74).
+    ///
+    /// The press compares the card on screen with `ask.json` first: a card `dw` has just replaced gets no
+    /// mark. A mark already there for the card keeps the time of its press.
+    ///
+    /// @param cardID - The card whose button was pressed.
+    /// @param now - The time of the press.
+    private func notePlaygroundPress(on cardID: String, at now: Date) {
+        guard cardID == askID, AskHandover.id(at: askPath) == cardID else { return }
+        if askPlaygroundSince == nil { askPlaygroundSince = now }
+        guard playgroundMark(for: cardID) == nil else { return }
+        try? "\(cardID) \(Int(now.timeIntervalSince1970))".write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
     }
 
     /// A feedback button: tells the agent what the user is doing without answering the question.
@@ -644,21 +742,35 @@ extension HUD {
     /// sign of whether they are reading, stuck or away. The label goes to the session as a message (the
     /// path the mirror's message box uses); the question stays open for its real answer.
     @objc func askExtraTapped(_ sender: NSButton) {
-        guard !askID.isEmpty, askExtraLabels.indices.contains(sender.tag) else { return }
+        // While stopped the card's buttons do nothing: the card goes at the next refresh (updateAsk)
+        guard !askID.isEmpty, askExtraLabels.indices.contains(sender.tag), !isStopOn() else { return }
         let label = askExtraLabels[sender.tag]
         // Capture send time before publishing so an immediate ack is not rejected as stale
         let sentAt = Date()
-        appendLine(inboxPath, ["text": "[HUD] フィードバック「\(label)」（確認「\(askQuestion)」は開いたままです）"])
+        // Not written: the button stays as it was, so the user can press it again, and the bar says why
+        let text = AskNotificationRule.feedbackMessage(question: askQuestion, label: label, readingCard: askIsReadingCard)
+        guard appendLine(inboxPath, ["text": text, "card": true]) else {
+            noteNotSent(label)
+            return
+        }
         appendJournal("💬 フィードバック「\(label)」")
+        // The mark is for the card that was pressed, and notePending below reads ask.json again: a card dw put there
+        // a moment ago would be on screen by then, and would get the mark of a press it never had
+        let pressedCard = askID
+        if isPlaygroundButton(label) { notePlaygroundPress(on: pressedCard, at: sentAt) }
         notePending(label, route: .message, at: sentAt)
+        // Another card took its place meanwhile: its buttons show nothing of this press
+        guard askID == pressedCard else { return }
         feedbackPressed(sender)
-        // Show that it was sent, then let it be pressed again later ("still reading")
-        (sender as? CapsuleButton)?.label = "✓ " + label
+        // Show that it was sent, then let it be pressed again later ("still reading"); Playground keeps its time
+        (sender as? CapsuleButton)?.label = isPlaygroundButton(label) && askPlaygroundSince != nil ? feedbackTitle(label) : "✓ " + label
         sender.isEnabled = false
+        askFeedbackCooling.insert(sender.tag)
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak sender] in
             guard let self, let sender, self.askExtraLabels.indices.contains(sender.tag),
                   self.askExtraLabels[sender.tag] == label else { return }
-            (sender as? CapsuleButton)?.label = label
+            self.askFeedbackCooling.remove(sender.tag)
+            (sender as? CapsuleButton)?.label = self.feedbackTitle(label)
             sender.isEnabled = true
         }
     }
@@ -666,14 +778,14 @@ extension HUD {
     /// Answer the card on screen and close it.
     ///
     /// Why it exists: a press must reach the agent exactly once. A waiting `dw ask` / `dw wait-user`
-    /// takes it from `ask-answer`; with none waiting, or when `dw` has replaced the card since the HUD
+    /// takes it from `ask-answer.<id>`; with none waiting, or when `dw` has replaced the card since the HUD
     /// last read `ask.json` (issue 68), it goes to `bridge/inbox.jsonl` as the message
     /// {@link AskNotificationRule.lateAnswerMessage} builds ({@link AskNotificationRule.answerRoute}
     /// decides). Called by the card's two answers and by the actions of its system notification.
     ///
-    /// What stays open: the id is read and `ask.json` removed in two steps of this one call, so a card
-    /// `dw` writes between them is still lost. The window is this call's own time, no longer the 0.25 s
-    /// between two refreshes; closing it would take a lock that `dw` and the HUD share.
+    /// `ask.json` is taken by rename before anything is decided ({@link AskHandover}): the card held is
+    /// the one that was there at that instant, a card that is not the one pressed goes back with an
+    /// exclusive rename, and a card `dw` writes meanwhile lands at `ask.json` beside it (issue 71).
     ///
     /// After a press on a card `dw` had replaced, the new card opens under the pointer at once, so
     /// presses are passed over for one double-click interval: the second click of a double click
@@ -681,7 +793,9 @@ extension HUD {
     ///
     /// @param answer - "ok" for the first answer, "no" for the second.
     func answerAsk(_ answer: String) {
-        guard !askID.isEmpty else { return }
+        // While stopped the card's answers do nothing: only a typed Prompt goes on after a Stop, and the
+        // card goes at the next refresh (updateAsk)
+        guard !askID.isEmpty, !isStopOn() else { return }
         // Taken before any write, so that an ack of the press is never older than the press
         let pressedAt = Date()
         // The card that took a pressed card's place: the rest of a double click is not its answer
@@ -689,34 +803,61 @@ extension HUD {
                                                 doubleClickInterval: NSEvent.doubleClickInterval) else { return }
         let cardID = askID
         let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
-        // dw may have rewritten or removed ask.json since the last refresh: the id it holds now decides
-        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: idInAskJSON(), waiterAlive: askWaiterAlive())
+        // dw may have rewritten or removed ask.json since the last refresh: the card it holds now decides.
+        // Taken whole, so that dw cannot write a card between the read and the removal
+        let held = AskHandover.take(askPath, holdingAt: askHeldPath)
+        // Another card, or one that does not parse, goes back where it was: the press answers the card on screen only
+        if let held, held.id != cardID { AskHandover.putBack(held, to: askPath) }
+        let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: held?.id, waiterAlive: askWaiterAlive(for: cardID))
+        // The card that opens in a replaced card's place is under the pointer whether this press went or not
         askReplacedCardPressedAt = route == .lateAnswerToReplacedCard ? pressedAt : nil
+        // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
+        // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter. After a
+        // Playground press on this card, its last line reminds the agent to check the state first
+        let playgroundSince = playgroundMark(for: cardID).map { AskNotificationRule.clock($0) }
+        let lateMessage = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label, secondAnswer: answer != "ok",
+                                                                readingCard: askIsReadingCard, playgroundSince: playgroundSince)
+        let sent: Bool
+        switch route {
+        case .answer:
+            // Named by the card, and written whole (atomically), so dw's rename takes all of it or none
+            let path = askAnswerPath(for: cardID)
+            sent = (try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)) != nil
+            if sent {
+                askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
+                                            journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
+                                                                                                   route: .lateAnswer, replacedByAnotherCard: false),
+                                            carriesPlayground: playgroundSince != nil)
+            }
+        case .lateAnswer, .lateAnswerToReplacedCard:
+            // Deliver the answer as a message, the same way the mirror's message box does, so the click
+            // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
+            sent = appendLine(inboxPath, ["text": lateMessage, "card": true])
+            // A card that was there held another id, or none: replaced, not withdrawn
+            if sent {
+                appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
+                                                                        replacedByAnotherCard: held != nil))
+                // The reminder is used up once the line that carries it is written
+                if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
+            }
+        }
+        // Not written: the card stays as it was, its ask.json back in place, and the bar says the press did not go
+        guard sent else {
+            if let held, held.id == cardID { AskHandover.putBack(held, to: askPath) }
+            noteNotSent(label)
+            return
+        }
         // While the card and what it was about are still on screen; not for a card dw replaced, whose
         // page may no longer be the one in front
         if AskNotificationRule.celebratesClear(firstAnswer: answer == "ok", route: route) { celebrateClear() }
         askOK.isBreathing = false
-        // One click gets strictly one delivery route: ask-answer or inbox.jsonl, never both
-        switch route {
-        case .answer:
-            try? "\(cardID) \(answer)".write(toFile: askAnswerPath, atomically: true, encoding: .utf8)
-        case .lateAnswer, .lateAnswerToReplacedCard:
-            // Deliver the answer as a message, the same way the mirror's message box does, so the click
-            // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-            // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter
-            let text = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label,
-                                                             secondAnswer: answer != "ok", readingCard: askIsReadingCard)
-            appendLine(inboxPath, ["text": text])
-            // A file that is there holds another card, or is one dw is still writing: replaced, not withdrawn
-            appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
-                                                                    replacedByAnotherCard: FileManager.default.fileExists(atPath: askPath)))
-        }
-        // A card dw put in place of this one keeps its ask.json
-        if route != .lateAnswerToReplacedCard { try? FileManager.default.removeItem(atPath: askPath) }
+        // The card pressed goes with its answer; a card dw put in place of this one was put back above
+        if let held, held.id == cardID { unlink(held.path) }
         askNotifier.cancel(askID: cardID)
         askPanel.orderOut(nil)
         askID = ""
         askIsReadingCard = false
+        askPlaygroundSince = nil
         askParked = false
         askPinnedOpen = false
         askRevealed = false
@@ -726,28 +867,50 @@ extension HUD {
         raiseAsk()
         setAskButton(shown: false)
         // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
-        // because its refresh reads ask.json: a card dw put in place of this one shows at once
+        // because its refresh reads ask.json: a card dw put in place of this one shows at once. That refresh
+        // also looks at the waiter once more, now that the answer is written ({@link HUD.followAskAnswer})
         notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
     }
 
-    /// The id in `ask.json` as it is on disk now; nil when the file is gone, does not parse or holds no id.
+    /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`
+    /// waits for that card any more.
     ///
-    /// Why it exists: the card on screen is the one the HUD read at its last refresh, and `dw` may
-    /// have replaced it since (issue 68). Called by {@link HUD.answerAsk} before it writes anything.
-    /// A file that does not parse is one `dw` is writing (its `>` empties the file before `jq` fills
-    /// it), so the press leaves it for the card to come. A `dw` that dies in between leaves the empty
-    /// file until `dw ask` or `dw wait-user` writes a card over it, or `dw focus-chat` or `dw end` removes it.
-    private func idInAskJSON() -> String? {
-        guard let data = FileManager.default.contents(atPath: askPath),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return obj["id"] as? String
+    /// Why it exists: `answerAsk` looks at the waiter before it writes. A `dw` that ends in between (killed,
+    /// or out of its wait because a message arrived) never takes the answer, and the press was lost (issue
+    /// 71, point 1). `dw` removes `ask-waiter` first and looks for the answer last, so a file still there
+    /// with no waiter is left for good. Only the side that removes the file has the answer: `dw` takes it
+    /// by rename, the HUD by `unlink`, so it goes out once. Called first by every {@link HUD.refresh}.
+    func followAskAnswer() {
+        guard let out = askAnswerOut else { return }
+        switch AskNotificationRule.answerFollowUp(answerFileExists: exists(out.path), waiterAliveForCard: askWaiterAlive(for: out.cardID)) {
+        case .waiting:
+            return
+        case .taken:
+            askAnswerOut = nil
+        case .takeBack:
+            askAnswerOut = nil
+            // dw renamed it first: it has the answer
+            guard unlink(out.path) == 0 else { return }
+            let sentAt = Date()
+            // The card went at the press: all that is left to say is that the answer did not reach the agent
+            guard appendLine(inboxPath, ["text": out.lateMessage, "card": true]) else {
+                noteNotSent(out.label)
+                return
+            }
+            appendJournal(out.journalLine)
+            if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
+            notePending(out.label, route: .message, at: sentAt)
+        }
     }
 
-    /// True while a `dw ask` / `dw wait-user` process is polling for the answer (its pid is in ask-waiter).
-    func askWaiterAlive() -> Bool {
-        let text = ((try? String(contentsOfFile: askWaiterPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let pid = pid_t(text), pid > 0 else { return false }
-        return kill(pid, 0) == 0
+    /// True while a `dw ask` / `dw wait-user` process polls for the answer to this card: `ask-waiter`
+    /// names its pid and the card, and the pid lives ({@link AskNotificationRule.waiter}).
+    ///
+    /// @param cardID - The card whose waiter is asked for.
+    func askWaiterAlive(for cardID: String) -> Bool {
+        let text = (try? String(contentsOfFile: askWaiterPath, encoding: .utf8)) ?? ""
+        guard let waiter = AskNotificationRule.waiter(contents: text), waiter.cardID == cardID else { return false }
+        return kill(waiter.pid, 0) == 0
     }
 
     @objc func askOKTapped() { answerAsk("ok") }

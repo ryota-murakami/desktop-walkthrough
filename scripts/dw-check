@@ -242,25 +242,38 @@ link_while_reading() {
 
 # Run "$@" (a dw function and its arguments) in a subshell with dw's functions loaded; the HUD, the
 # network, the renderer and waiting are stand-ins. Both output streams in $out, the exit status in $code
+# What in_dw gives every case: dw's functions, and stand-ins for what reaches outside the scratch folder. Then "$@"
+in_dw_body() {
+  # shellcheck source=/dev/null
+  source "$scratch/dwlib"
+  gate() { :; }
+  note_owner() { :; }
+  ensure_hud() { :; }
+  # It posts key events to the whole Mac: the cases that look at it define their own
+  release_modifiers() { :; }
+  # It runs the HUD's program, which no case builds: a Note's text passes as it is, unless a case brings a masker
+  mask_secrets() { cat; }
+  explain_vendor() { :; }
+  handout_renderer() { :; }
+  sleep() { :; }
+  # Read by dw's functions sourced above: no library to verify, the renderer's stand-in
+  # shellcheck disable=SC2034
+  EXPLAIN_VENDOR="$vendor_list"
+  # shellcheck disable=SC2034
+  HANDOUT_BIN="$renderer"
+  "$@"
+}
+
 in_dw() {
-  out=$(
-    {
-      # shellcheck source=/dev/null
-      source "$scratch/dwlib"
-      gate() { :; }
-      note_owner() { :; }
-      ensure_hud() { :; }
-      explain_vendor() { :; }
-      handout_renderer() { :; }
-      sleep() { :; }
-      # Read by dw's functions sourced above: no library to verify, the renderer's stand-in
-      # shellcheck disable=SC2034
-      EXPLAIN_VENDOR="$vendor_list"
-      # shellcheck disable=SC2034
-      HANDOUT_BIN="$renderer"
-      "$@"
-    } 2>&1
-  )
+  out=$( { in_dw_body "$@"; } 2>&1 )
+  code=$?
+}
+
+# As in_dw, for a case that reads what an EXIT trap of dw says: the case runs in a shell of its own right inside
+# the capture. A trap of the shell that in_dw runs its case in writes past the capture (bash 3.2), to dw-check's
+# own standard error
+in_dw_with_trap() {
+  out=$( ( in_dw_body "$@" ) 2>&1 )
   code=$?
 }
 
@@ -799,6 +812,119 @@ if [ "$code" = 75 ] && [ ! -e "$DW_HOME/keycast" ] && [ ! -e "$scratch/press-sen
   pass "gate yields after its 0.5 s pause when typing resumes before dw press acts (exit 75)"
 else
   fail "gate post-0.5s yield on dw press (exit $code): $out"
+fi
+
+# The modifiers an agent-desktop action leaves set (issue 77): a mouse action with --modifiers posts its events with
+# the modifier's flag and never the modifier's own release, so dw runs `StatusHUD --release-modifiers` after it; a
+# press leaves nothing (measured with agent-desktop 1.4.0 on macOS 26.7 and 27.0). A stand-in program logs each
+# call; the stand-in agent-desktop logs each action into the same file, so the order shows
+cat > "$scratch/release-hud" <<'EOF'
+#!/bin/bash
+# Stands in for StatusHUD --release-modifiers: logs the call, says what the real one says when a modifier stays set
+printf 'StatusHUD %s\n' "$*" >> "$DW_CHECK_KEYS"
+if [ "${DW_CHECK_RELEASE_STATUS:-0}" != 0 ]; then echo "StatusHUD --release-modifiers: Shift stays set (stand-in)" >&2; fi
+exit "${DW_CHECK_RELEASE_STATUS:-0}"
+EOF
+# A program built before the flag existed: it takes any argument for a state folder and would start a HUD
+cat > "$scratch/old-hud" <<'EOF'
+#!/bin/bash
+printf 'old HUD started with %s\n' "$*" >> "$DW_CHECK_KEYS"
+EOF
+chmod +x "$scratch/release-hud" "$scratch/old-hud"
+# Runs dw's function "$@" with focus granted, the given program as the HUD's, and agent-desktop answering
+# $DW_CHECK_AD_ANSWER (exit $DW_CHECK_AD_STATUS); $out holds what it printed, $keys_sent the log
+press_with_stand_ins() {
+  # The cases above leave the user typing: here nobody types, and nothing is stopped
+  rm -f "$scratch/keys" "$DW_HOME/typing" "$DW_HOME/bridge/stop"
+  out=$(
+    DW_CHECK_KEYS="$scratch/keys" bash -c '
+      source "$1"; shift
+      HUD_BIN="$1"; shift
+      hud_alive() { return 0; }
+      is_focused() { return 0; }
+      gate() { :; }; note_owner() { :; }; ensure_hud() { :; }
+      ad() {
+        local answer="${DW_CHECK_AD_ANSWER:-}"
+        [ -n "$answer" ] || answer="{\"ok\":true}"
+        printf "ad %s\n" "$*" >> "$DW_CHECK_KEYS"; printf "%s\n" "$answer"; return "${DW_CHECK_AD_STATUS:-0}"
+      }
+      "$@"
+    ' _ "$scratch/dwlib" "$@" 2>&1
+  )
+  code=$?
+  keys_sent=""
+  [ ! -f "$scratch/keys" ] || keys_sent=$(tr '\n' ';' < "$scratch/keys")
+}
+
+# Value (issue 77): protects=dw press and dw ad press send the key and start no other program: agent-desktop's press
+#   leaves no modifier set, so a release after it would only cost a process for every key; a failed press keeps its
+#   answer and its status as before;
+#   fails_when=a release runs after presses again (dw code sends one key a line), or the press's answer changes;
+#   why_new=a release ran after every chord until the measurement of 2026-12-15; seam=the HUD's program and
+#   agent-desktop are stand-ins; no_claim=what agent-desktop posts (measured in CI, references/developing.md)
+# Act
+press_with_stand_ins "$scratch/release-hud" cmd_press shift+down --in TextEdit
+pressed="$code $keys_sent $out"
+DW_CHECK_AD_ANSWER='{"ok":false,"error":{"code":"ELEMENT_NOT_FOUND"}}' DW_CHECK_AD_STATUS=1 press_with_stand_ins "$scratch/release-hud" cmd_press cmd+c --in w-42
+failed_press="$code $keys_sent $out"
+DW_CHECK_AD_STATUS=3 press_with_stand_ins "$scratch/release-hud" cmd_ad press cmd+shift+z --app TextEdit
+ad_press="$code $keys_sent"
+# Assert
+if [ "$pressed" = '0 ad press shift+down --app TextEdit; {"ok":true,"error":null}' ] \
+  && [ "$failed_press" = '0 ad press cmd+c --window-id w-42; {"ok":false,"error":"ELEMENT_NOT_FOUND"}' ] \
+  && [ "$ad_press" = "3 ad press cmd+shift+z --app TextEdit;" ]; then
+  pass "dw press and dw ad press send the key and start no other program, and keep the press's answer and status"
+else
+  fail "dw press and dw ad press: $pressed | $failed_press | $ad_press"
+fi
+
+# Value (issue 77): protects=a dw ad action that names modifiers (mouse-click --modifiers shift, --modifiers=cmd) is
+#   followed by the release, also when the action failed (its events may have gone out), and so is a batch, which may
+#   hold such an action; an action without modifiers costs no release; agent-desktop's status stays the command's;
+#   fails_when=Shift or Command stays set for the whole Mac after such a click (the user's next click selects text, or
+#   does not reach the HUD), or every dw ad runs the program;
+#   why_new=dw ad released after press alone, which leaves nothing; seam=as above;
+#   no_claim=that the system takes the releases (hud-mirror-pointer-check, P9)
+# Act
+press_with_stand_ins "$scratch/release-hud" cmd_ad --headed mouse-click --xy 300,300 --modifiers shift
+with_modifiers="$code $keys_sent"
+DW_CHECK_AD_STATUS=2 press_with_stand_ins "$scratch/release-hud" cmd_ad click @e3 --modifiers=cmd
+failed_action="$code $keys_sent"
+press_with_stand_ins "$scratch/release-hud" cmd_ad batch '[{"command":"press","args":{"combo":"return"}}]'
+batch="$code $keys_sent"
+press_with_stand_ins "$scratch/release-hud" cmd_ad click @e3
+plain_click="$code $keys_sent"
+# Assert
+if [ "$with_modifiers" = "0 ad --headed mouse-click --xy 300,300 --modifiers shift;StatusHUD --release-modifiers;" ] \
+  && [ "$failed_action" = "2 ad click @e3 --modifiers=cmd;StatusHUD --release-modifiers;" ] \
+  && [ "$batch" = '0 ad batch [{"command":"press","args":{"combo":"return"}}];StatusHUD --release-modifiers;' ] \
+  && [ "$plain_click" = "0 ad click @e3;" ]; then
+  pass "dw ad releases the modifiers after an action that names them and after a batch, also when it failed, and not after another action"
+else
+  fail "dw ad and the release: $with_modifiers | $failed_action | $batch | $plain_click"
+fi
+
+# Value (issue 77): protects=a release that did not take is said on standard error, in the program's words, and dw ad
+#   keeps agent-desktop's status; a program built before --release-modifiers is never started with it (it would take
+#   the flag for a state folder and start a second HUD on the real one), and dw says so;
+#   fails_when=a failed release passes in silence, or an old StatusHUD is run;
+#   why_new=the cases above release with success; seam=as above; no_claim=the real program's words (U305)
+# Act
+DW_CHECK_RELEASE_STATUS=1 press_with_stand_ins "$scratch/release-hud" cmd_ad click @e3 --modifiers shift
+failed_release="$code $keys_sent $out"
+press_with_stand_ins "$scratch/old-hud" cmd_ad click @e3 --modifiers shift
+old_release="$code $keys_sent $out"
+press_with_stand_ins "$scratch/no-such-hud" release_modifiers
+missing_release="$code $out"
+# Assert
+if [ "$failed_release" = "0 ad click @e3 --modifiers shift;StatusHUD --release-modifiers; {\"ok\":true}
+StatusHUD --release-modifiers: Shift stays set (stand-in)" ] \
+  && [ "$old_release" = "0 ad click @e3 --modifiers shift; {\"ok\":true}
+dw: the modifiers of the action just sent were not released: $scratch/old-hud was built before --release-modifiers (dw start builds it anew); a Shift or Command it left set changes every click and key until then" ] \
+  && [ "$missing_release" = "1 dw: the modifiers of the action just sent were not released: $scratch/no-such-hud is missing (dw start builds it anew); a Shift or Command it left set changes every click and key until then" ]; then
+  pass "a release that did not take is said in the program's words, an old or missing StatusHUD is not run and dw says so"
+else
+  fail "release_modifiers when it cannot release: $failed_release | $old_release | $missing_release"
 fi
 
 # click-xy: yields during the 0.45 s mirror-suspend pause, removes mirror-suspend, does not click
@@ -4732,6 +4858,708 @@ else
   unchecked "the explain_code cases (git is not installed)"
 fi
 
+echo "== dw note: answer Notes stay (issue 78)"
+# The HUD's stand-in for dw note: while dw note waits for the panel (its sleep), it reports a frame for every Note on
+# file, as the Note panel does once a Note is on screen (note-shown.json, kept/<id>-shown.json). Then "$@"
+hud_shows_notes() {
+  sleep() {
+    local f id
+    if [ -f "$EXPLAIN/note.json" ]; then
+      id=$(jq -r .id "$EXPLAIN/note.json")
+      printf '{"id":"%s","frame":[10,20,460,236]}' "$id" > "$EXPLAIN/note-shown.json"
+    fi
+    for f in "$EXPLAIN"/kept/*.json; do
+      case "$f" in *-shown.json) continue ;; esac
+      [ -f "$f" ] || continue
+      id=$(jq -r .id "$f")
+      printf '{"id":"%s","frame":[10,20,460,300]}' "$id" > "$EXPLAIN/kept/$id-shown.json"
+    done
+  }
+  "$@"
+}
+# The ids of the kept Notes on file, oldest first, one line
+kept_ids() { for f in "$DW_HOME"/explain/kept/*.json; do case "$f" in *-shown.json) ;; *) [ -f "$f" ] && jq -r '"\(.seq) \(.id)"' "$f" ;; esac; done | sort -n | cut -d' ' -f2 | tr '\n' ' '; }
+# A fresh explainer and record for a case of this section
+notes_fresh() {
+  rm -rf "$DW_HOME/explain" "$RECORDS/notes"
+  mkdir -p "$RECORDS/notes/notes" "$DW_HOME/explain"
+  printf '# 記録：notes\n' > "$RECORDS/notes/journal.md"
+  printf '%s' "$RECORDS/notes" > "$DW_HOME/record_dir"
+}
+
+# Value: protects=issue 78: two `dw note --keep` leave both Notes on file, each in files of its own (kept/<id>.json and
+#   kept/<id>.html, seq 1 and 2), the Note without --keep untouched; each command prints its id at the end of the shown
+#   line, and the record keeps both Notes;
+#   fails_when=the second Note overwrites the first (one note.json, as before), the id is not printed (dw note --clear
+#   <id> could not name it), or a kept Note skips the record;
+#   seam=dw's own cmd_note under a scratch state, the HUD's frame reported by hud_shows_notes;
+#   no_claim=the HUD folding the first Note (W106)
+# Arrange
+notes_fresh
+printf '{"id":"plain-1","title":"説明","width":460,"anchor":null,"seq":1}' > "$DW_HOME/explain/note.json"
+# Act
+in_dw hud_shows_notes cmd_note "一つ目の答え" --keep --title "最初の質問"
+first="$code:$out"
+in_dw hud_shows_notes cmd_note "二つ目の答え" --keep --title "次の質問"
+second="$code:$out"
+first_id=$(sed -n 's/.* id=\([0-9-]*\)$/\1/p' <<< "$first")
+# Assert
+if [ "${first%%:*}" = 0 ] && [ "$code" = 0 ] && [ -n "$first_id" ] && [ "$(kept_ids)" = "$first_id $(sed -n 's/.* id=\([0-9-]*\)$/\1/p' <<< "$second") " ] \
+  && [ "$(jq -c '[.title, .seq]' "$DW_HOME/explain/kept/$first_id.json")" = '["最初の質問",2]' ] \
+  && grep -q '一つ目の答え' "$DW_HOME/explain/kept/$first_id.html" \
+  && [ "$(jq -r .id "$DW_HOME/explain/note.json")" = plain-1 ] \
+  && grep -q '^note: shown (次の質問) at x=10 y=20 460x300 (bottom-left origin) id=' <<< "$out" \
+  && [ "$(find "$RECORDS/notes/notes" -name '*.md' | wc -l | tr -d ' ')" = 2 ] && grep -q '最初の質問' "$RECORDS/notes/journal.md"; then
+  pass "two dw note --keep leave both Notes on file with their ids, the Note without --keep untouched, and the record keeps both"
+else
+  fail "two dw note --keep: first $first | second $second | kept $(kept_ids) | $(ls "$DW_HOME/explain" "$DW_HOME/explain/kept" 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 78: a kept Note's page loads the libraries from explain/vendor, one folder up (<base href="../">):
+#   without it marked.js and highlight.js are looked for in explain/kept/vendor and the Note is plain text;
+#   fails_when=the kept page is the note template copied as it is;
+#   seam=the page cmd_note wrote in the case above;
+#   no_claim=that WebKit loads them (the HUD loads pages from explain/)
+if grep -q '<base href="../">' "$DW_HOME/explain/kept/$first_id.html" && ! grep -q '<base' "$DW_HOME/explain/note.html" 2>/dev/null; then
+  pass "a kept Note's page takes the explainer's libraries from one folder up"
+else
+  fail "a kept Note's page and its libraries: $(grep -c '<base' "$DW_HOME/explain/kept/$first_id.html" 2>&1)"
+fi
+
+# Value: protects=issue 78: dw note without --keep replaces only the Note without --keep, and the kept Notes stay;
+#   fails_when=the plain Note removes or rewrites kept/;
+#   seam=as above;
+#   no_claim=the panel's rows (W111)
+# Arrange: the two kept Notes of the case above
+kept_before=$(kept_ids)
+# Act
+in_dw hud_shows_notes cmd_note "選んだ行の説明" --title "説明 2"
+# Assert
+if [ "$code" = 0 ] && [ "$(kept_ids)" = "$kept_before" ] && [ "$(jq -c '[.title, .seq]' "$DW_HOME/explain/note.json")" = '["説明 2",4]' ] \
+  && grep -q '^note: shown (説明 2) at x=10 y=20 460x236 (bottom-left origin) id=' <<< "$out"; then
+  pass "dw note without --keep replaces the Note without --keep and leaves the kept Notes"
+else
+  fail "dw note without --keep beside kept Notes (exit $code): $out | kept $(kept_ids) (before $kept_before) | $(cat "$DW_HOME/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=issue 78: dw note --clear <id> removes that Note and its three files alone; an id that is no Note fails
+#   and removes nothing; dw note --clear removes every Note, kept or not;
+#   fails_when=--clear <id> clears everything, an unknown id passes silently, or --clear leaves kept/;
+#   seam=as above;
+#   no_claim=the HUD taking the rows away (it lists kept/ when the folder changes)
+# Arrange
+second_id=$(kept_ids | cut -d' ' -f2)
+# Act
+in_dw cmd_note --clear "$first_id"
+one="$code:$out:$(kept_ids):$(find "$DW_HOME/explain/kept" -name "$first_id*" | wc -l | tr -d ' ')"
+in_dw cmd_note --clear 123-456
+unknown="$code:$(kept_ids)"
+unknown_out="$out"
+in_dw cmd_note --clear
+# Assert
+if [ "$one" = "0:note: cleared $first_id:$second_id :0" ] && [ "$unknown" = "1:$second_id " ] \
+  && grep -q 'there is no Note with id 123-456' <<< "$unknown_out" \
+  && [ "$code" = 0 ] && [ ! -e "$DW_HOME/explain/kept" ] && [ ! -e "$DW_HOME/explain/note.json" ]; then
+  pass "dw note --clear <id> removes that Note alone, an unknown id fails and removes nothing, and --clear removes every Note"
+else
+  fail "dw note --clear: one $one | unknown $unknown ($unknown_out) | all $code:$out $(ls "$DW_HOME/explain" 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=an id given to dw note --clear never leaves the kept Notes' folder: "../../settings" names the HUD's
+#   settings.json from there, and that file stays;
+#   fails_when=the id goes into a path as it is: the file is found, taken for a kept Note and removed;
+#   seam=a settings.json in the scratch state folder, and a kept folder to start the path from;
+#   no_claim=ids dw makes itself (digits and hyphens: the cases above)
+# Arrange
+mkdir -p "$DW_HOME/explain/kept"
+printf '{"kept":"by the check"}\n' > "$DW_HOME/settings.json"
+# Act
+in_dw cmd_note --clear ../../settings
+# Assert
+if [ "$code" = 1 ] && [ -s "$DW_HOME/settings.json" ] && grep -q 'there is no Note with id ../../settings' <<< "$out"; then
+  pass "dw note --clear with a path for an id removes no file outside the kept Notes and says there is no such Note"
+else
+  fail "dw note --clear ../../settings (exit $code): $out | settings.json: $(cat "$DW_HOME/settings.json" 2>&1)"
+fi
+rm -rf "$DW_HOME/settings.json" "$DW_HOME/explain/kept"
+
+# Value: protects=issue 78: a sixth kept Note closes the oldest by seq, and dw note says which; the new Note's file
+#   names the closed one for the bar's line;
+#   fails_when=a sixth Note is refused, a Note other than the oldest goes, or nothing says that one went;
+#   seam=as above;
+#   no_claim=the bar's line (W112)
+# Arrange: five kept Notes
+notes_fresh
+for n in 1 2 3 4 5; do in_dw hud_shows_notes cmd_note "答え $n" --keep --title "質問 $n"; done
+oldest=$(kept_ids | cut -d' ' -f1)
+# Act
+in_dw hud_shows_notes cmd_note "答え 6" --keep --title "質問 6"
+newest=$(kept_ids | cut -d' ' -f5)
+# Assert
+if [ "$code" = 0 ] && [ "$(kept_ids | wc -w | tr -d ' ')" = 5 ] && ! kept_ids | grep -q "$oldest" \
+  && [ ! -e "$DW_HOME/explain/kept/$oldest.html" ] && [ ! -e "$DW_HOME/explain/kept/$oldest-shown.json" ] \
+  && grep -qF "note: closed the oldest kept Note (質問 1, id=$oldest): five are kept at most" <<< "$out" \
+  && [ "$(jq -r .closed "$DW_HOME/explain/kept/$newest.json")" = "質問 1" ]; then
+  pass "a sixth kept Note closes the oldest, dw note names it, and the new Note's file carries its title for the bar"
+else
+  fail "a sixth kept Note (exit $code): $out | kept $(kept_ids) (oldest $oldest)"
+fi
+
+# Value: protects=issue 78: a kept Note whose panel does not answer (no HUD) is written and dw note says so with exit 3,
+#   as for the Note without --keep;
+#   fails_when=dw note --keep waits forever or reports it shown;
+#   seam=no stand-in HUD: nothing writes kept/<id>-shown.json;
+#   no_claim=why the HUD is gone
+# Act
+notes_fresh
+in_dw cmd_note "答え" --keep --title "HUD なし"
+# Assert
+if [ "$code" = 3 ] && grep -q '^note: written, but the popup did not confirm it is on screen (HUD closed?)' <<< "$out" && [ -n "$(kept_ids)" ]; then
+  pass "dw note --keep without a HUD writes the Note and ends with exit 3"
+else
+  fail "dw note --keep without a HUD (exit $code): $out"
+fi
+
+# Value: protects=issue 78, finding 10: two dw note at once take turns: one lock around the whole command, up to the
+#   frame the HUD reports, so neither waits in vain for a frame the other's Note took;
+#   fails_when=dw note writes while another holds explain/.note-lock;
+#   seam=hold_like_another_dw holds the lock; DW_LOCK_WAIT=0 so the case does not wait 10 s;
+#   no_claim=the order the two Notes then show in
+# Arrange
+notes_fresh
+holder=$(hold_like_another_dw "$DW_HOME/explain/.note-lock")
+# Act
+DW_LOCK_WAIT=0 in_dw hud_shows_notes cmd_note "答え" --keep --title "待つ"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+# Assert
+if [ "$code" = 1 ] && grep -q 'is being changed by another dw' <<< "$out" && [ -z "$(kept_ids)" ]; then
+  pass "dw note waits for another dw note: the lock is held for the whole command"
+else
+  fail "two dw note at once (exit $code): $out | kept $(kept_ids)"
+fi
+
+# Value: protects=issue 78: a new Explainer page removes only the Note without --keep, and the kept Notes stay;
+#   fails_when=dw explain removes kept/ with note.json;
+#   seam=dw's own cmd_explain under in_dw (no HUD: the page is not confirmed, exit 3);
+#   no_claim=the HUD
+# Arrange
+notes_fresh
+in_dw hud_shows_notes cmd_note "答え" --keep --title "残る"
+in_dw hud_shows_notes cmd_note "説明" --title "消える"
+kept_before=$(kept_ids)
+printf '# 次のページ\n\n本文\n' > "$scratch/next-page.md"
+# Act
+in_dw cmd_explain "$scratch/next-page.md"
+# Assert
+if [ -n "$kept_before" ] && [ "$(kept_ids)" = "$kept_before" ] && [ ! -e "$DW_HOME/explain/note.json" ] && [ ! -e "$DW_HOME/explain/note-shown.json" ]; then
+  pass "a new Explainer page removes the Note without --keep and leaves the kept Notes"
+else
+  fail "a new page and the Notes (exit $code): $out | kept $(kept_ids) (before $kept_before) | $(ls "$DW_HOME/explain" | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 78: dw end (which dw clear runs) and dw start remove every Note, the kept ones too, so the next
+#   walkthrough starts with none;
+#   fails_when=kept/ outlives the walkthrough and the next HUD shows an old answer;
+#   seam=dw's own cmd_end and cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
+#   no_claim=the HUD quitting
+# Arrange
+in_dw hud_shows_notes cmd_note "答え" --keep --title "終わりまで"
+mkdir -p "$DW_HOME/bridge"
+# Act
+in_dw start_stand_ins cmd_end
+after_end="$code:$([ -e "$DW_HOME/explain/kept" ] && echo left)"
+in_dw hud_shows_notes cmd_note "答え" --keep --title "次の始まりまで"
+in_dw start_stand_ins cmd_start --name notes-start
+# Assert
+if [ "$after_end" = "0:" ] && [ ! -e "$DW_HOME/explain/kept" ]; then
+  pass "dw end and dw start remove the kept Notes"
+else
+  fail "dw end and dw start and the kept Notes: end $after_end | start $code ($(ls "$DW_HOME/explain" 2>&1 | tr '\n' ' '))"
+fi
+rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+
+# Value: protects=issue 71: a dw on its way out looks at ask-waiter and removes its own line under the lock another dw
+#   publishes its card and its line under, so no other dw can publish between the look and the removal (its line would
+#   be the one removed, and its card's answer would find nobody waiting);
+#   fails_when=release_ask_waiter looks and removes without the lock;
+#   seam=cat stands in for the look: right after it, another dw tries to publish as cmd_ask does, taking the lock
+#   only when it is free at once;
+#   no_claim=the HUD's reading of ask-waiter (W94)
+waiter_between_look_and_removal() {
+  cat() {
+    command cat "$@"
+    case "$*" in
+      *ask-waiter*)
+        perl -MFcntl=:flock -e 'open(my $l, "+>>", $ARGV[0]) or exit 1; flock($l, LOCK_EX | LOCK_NB) or exit 1;
+          open(my $w, ">", $ARGV[1]) or exit 1; print $w "4242 the-other-card"; open(my $m, ">", $ARGV[2]);' \
+          "$DW_HOME/.ask-lock" "$DW_HOME/ask-waiter" "$scratch/other-dw-published" ;;
+    esac
+  }
+  publish_ask_waiter my-card
+  release_ask_waiter
+}
+rm -f "$scratch/other-dw-published" "$DW_HOME/ask-waiter"
+# Act
+in_dw waiter_between_look_and_removal
+# Assert
+if [ "$code" = 0 ] && [ ! -e "$scratch/other-dw-published" ] && [ ! -e "$DW_HOME/ask-waiter" ]; then
+  pass "a dw removes its own line from ask-waiter under the lock: no other dw publishes between its look and the removal"
+else
+  fail "release_ask_waiter and a dw that publishes meanwhile (exit $code): $out | other published: $(ls "$scratch/other-dw-published" 2>&1) | ask-waiter: $(cat "$DW_HOME/ask-waiter" 2>&1)"
+fi
+rm -f "$scratch/other-dw-published" "$DW_HOME/ask-waiter" "$DW_HOME/.ask-lock"
+
+echo "== dw note: a Note's title and text are masked before they are shown or kept"
+
+# The masker's stand-in: the word HIMITSU and what follows it is masked, as the HUD's program masks a token. Then "$@"
+note_masker() { mask_secrets() { sed 's/HIMITSU[A-Za-z0-9]*/•••/g'; }; "$@"; }
+# A masker that answers for the empty text dw note tries it with, and fails for a Note's text. Then "$@"
+masker_fails_on_text() { mask_secrets() { local text; text=$(cat); [ -z "$text" ]; }; "$@"; }
+# No masker at all: the HUD's program could not be built or is older than the flag. Then "$@"
+no_masker() { mask_secrets() { return 1; }; "$@"; }
+
+# Value: protects=a Note's title and text pass the masker before anything is written: the page the panel loads, the
+#   Note's file (its title is the panel's header, is said by VoiceOver, and is on the bar when a sixth Note closes it),
+#   the record's copy, the journal's line and the command's own output hold the masked words;
+#   fails_when=dw note writes the title or the text as it was given to any of them (as it did before the first review
+#   of pull request 82 said so);
+#   seam=mask_secrets replaced by note_masker (U320 holds the HUD's program to masking a token); the HUD's frame
+#   reported by hud_shows_notes;
+#   no_claim=which shapes are secrets (U210), and that the HUD's program is built and run by dw (tried in the VM)
+# Arrange
+notes_fresh
+# Act
+in_dw note_masker hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --keep --title "HIMITSUxyz の説明"
+# Assert
+kept=$(kept_ids | tr -d ' ')
+if [ "$code" = 0 ] && ! printf '%s' "$out" | grep -q HIMITSU && ! grep -rq HIMITSU "$DW_HOME/explain" "$RECORDS/notes" \
+  && [ "$(jq -r .title "$DW_HOME/explain/kept/$kept.json" 2>/dev/null)" = "••• の説明" ] \
+  && grep -q '鍵は ••• です' "$DW_HOME/explain/kept/$kept.html" \
+  && grep -rq '鍵は ••• です' "$RECORDS/notes/notes" && grep -q '💡 メモ「••• の説明」' "$RECORDS/notes/journal.md"; then
+  pass "dw note masks its title and its text before the page, the Note's file, the record, the journal and its own output"
+else
+  fail "dw note and a secret-shaped title and text (exit $code): $out | $(grep -rl HIMITSU "$DW_HOME/explain" "$RECORDS/notes" 2>&1 | tr '\n' ' ') | kept '$kept' $(cat "$DW_HOME/explain/kept/$kept.json" 2>&1) | $(cat "$RECORDS/notes/journal.md" 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=a Note whose text cannot be checked for secrets is not shown: with no masker dw note ends before it
+#   writes anything, and with one that fails on the text it leaves no copy of the text behind;
+#   fails_when=dw note shows the Note unmasked when the HUD's program is missing, or leaves the unmasked text in
+#   explain/note.md;
+#   seam=mask_secrets replaced by one that fails; no_claim=why the real program would fail (a failed build, an old build)
+# Arrange
+notes_fresh
+# Act
+in_dw no_masker hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --title "題"
+without="$code:$(printf '%s' "$out" | grep -c 'could not be checked for secrets'):$(find "$DW_HOME/explain" -type f | wc -l | tr -d ' ')"
+in_dw masker_fails_on_text hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --title "題"
+failed="$code:$(printf '%s' "$out" | grep -c 'could not be checked for secrets')"
+# Assert
+if [ "$without" = "1:1:0" ] && [ "$failed" = "1:1" ] && [ ! -e "$DW_HOME/explain/note.json" ] \
+  && ! grep -rq HIMITSU "$DW_HOME/explain" "$RECORDS/notes"; then
+  pass "dw note shows no Note whose text cannot be checked for secrets, and leaves no copy of the text"
+else
+  fail "dw note without a working masker: none $without | fails on text $failed | $(find "$DW_HOME/explain" -type f 2>&1 | tr '\n' ' ') | $(grep -rl HIMITSU "$DW_HOME/explain" "$RECORDS/notes" 2>&1 | tr '\n' ' ')"
+fi
+
+echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
+# A stand-in IDE: three app bundles (a JetBrains IDE of its own, PhpStorm and a text editor that is no IDE), a
+# project, and its state in files: the file the editor shows and its caret line (set by the launcher's stand-in),
+# the shift+down keys sent since, where the keyboard is (editor or tool), the window's title, which window is in
+# front. StatusHUD's stand-in answers --editor-state from them as the IDE's accessibility would, moves the
+# keyboard for --focus-project, and answers --selection-band with a band; a case names its scenario in
+# $DW_CHECK_IDE/scenario
+ide="$scratch/ide"
+export DW_CHECK_IDE="$ide"
+for app in "Stand-in IDE:com.jetbrains.Standin:standin" "PhpStorm:com.jetbrains.PhpStorm:phpstorm" "Text Editor:com.apple.TextEdit:TextEdit"; do
+  IFS=: read -r name bundle_id exe <<< "$app"
+  mkdir -p "$ide/$name.app/Contents/MacOS"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleExecutable</key><string>%s</string></dict></plist>\n' \
+    "$bundle_id" "$exe" > "$ide/$name.app/Contents/Info.plist"
+  printf '#!/bin/sh\n' > "$ide/$name.app/Contents/MacOS/$exe"
+  chmod +x "$ide/$name.app/Contents/MacOS/$exe"
+done
+mkdir -p "$ide/project/app" "$ide/project/.idea"
+cat > "$ide/StatusHUD" <<'STANDIN'
+#!/bin/bash
+d="$DW_CHECK_IDE"
+scenario=$(cat "$d/scenario" 2>/dev/null)
+case "$1" in
+  --editor-state)
+    [ "$scenario" = silent ] && { echo '{"trusted":true,"answered":false,"areas":[],"windows":0}'; exit 0; }
+    # The window dw named by its title is the one read
+    printf '%s\n' "${3:-}" >> "$d/titles-asked"
+    focus=$(cat "$d/focus"); caret=$(cat "$d/caret"); keys=$(cat "$d/keys")
+    x=100
+    # moves: the second reading after the keyboard left the editor is 4 pt further right (a tool window opened)
+    if [ "$scenario" = moves ] && [ "$focus" = tool ]; then
+      if [ -e "$d/read-once" ]; then x=104; else : > "$d/read-once"; fi
+    fi
+    text=""
+    [ "$keys" -gt 0 ] && text="$(sed -n "${caret},$((caret + keys - 1))p" "$(cat "$d/file")" | tr -d '\r')
+"
+    [ "$scenario" = wrong-text ] && text="SECRET-in-another-pane"
+    role=AXTextArea; [ "$focus" = editor ] || role=AXOutline
+    [ "$scenario" = search-field ] && role=AXTextField
+    # split: the pane that has the keyboard holds other text; the one beside it still holds the lines asked for
+    other="[]"; [ "$scenario" = split ] && [ "$keys" -gt 0 ] && other=$(jq -nc --arg text "$text" --argjson line "$caret" \
+      '[{text: $text, line: $line, bounds: [700, 200, 600, 60], focused: false}]') && text="SECRET-in-another-pane"
+    # both-panes: the pane beside the one with the keyboard holds the same lines at the same place
+    [ "$scenario" = both-panes ] && [ "$keys" -gt 0 ] && other=$(jq -nc --arg text "$text" --argjson line "$caret" \
+      '[{text: $text, line: $line, bounds: [700, 200, 600, 60], focused: false}]')
+    # no-role: the IDE names no focused element once the keyboard was moved
+    [ "$scenario" = no-role ] && [ "$focus" = tool ] && role=""
+    jq -nc --arg text "$text" --argjson line "$caret" --argjson x "$x" --argjson h "$((keys * 20))" --arg focus "$focus" --arg role "$role" --argjson other "$other" \
+      '{trusted: true, answered: true, window: "the window dw named", windows: 1}
+        + (if $role == "" then {} else {focusedRole: $role} end)
+        + {areas: ($other + (if $text == "" then [] else [{text: $text, line: $line, bounds: [$x, 200.4, 600, $h], focused: ($focus == "editor")}] end))}' ;;
+  --focus-project)
+    echo "$2" >> "$d/focused-project"
+    [ "$scenario" = no-way-out ] && exit 1
+    # focus-stays: the IDE takes the focus and gives the keyboard back to the editor
+    [ "$scenario" = focus-stays ] || echo tool > "$d/focus" ;;
+  --selection-band) echo "100,200,600,60" ;;
+esac
+STANDIN
+chmod +x "$ide/StatusHUD"
+
+# The stand-ins of dw code's reach: agent-desktop's windows, keys and clicks; the app of a process; the IDE's
+# launcher; StatusHUD; screencapture; PhpStorm's MCP server (debug_run); the gate, counted;
+# and a live HUD (for the typing scenario). Then "$@"
+code_stand_ins() {
+  ad() {
+    local scenario n
+    scenario=$(cat "$DW_CHECK_IDE/scenario" 2>/dev/null)
+    case "$1" in
+      list-windows)
+        jq -nc --arg title "$(cat "$DW_CHECK_IDE/title")" --arg front "$(cat "$DW_CHECK_IDE/front")" \
+          '{data: [{id: "w-21", pid: 4242, app_name: "Stand-in IDE", title: $title, is_focused: ($front == "w-21"), visible: true, bounds: {x: 0, y: 25, width: 1200, height: 800}},
+                   {id: "w-22", pid: 4444, app_name: "PhpStorm", title: $title, is_focused: ($front == "w-22"), visible: true, bounds: {x: 0, y: 25, width: 1200, height: 800}},
+                   {id: "w-30", pid: 4343, app_name: "TextEdit", title: "memo.txt", is_focused: ($front == "w-30"), visible: true, bounds: {x: 0, y: 0, width: 500, height: 400}}]}' ;;
+      press)
+        n=$(( $(cat "$DW_CHECK_IDE/keys") + 1 ))
+        if [ "$scenario" = refuses-2 ] && [ "$n" = 2 ]; then echo '{"ok":false,"error":{"code":"WINDOW_NOT_FOUND"}}'; return 0; fi
+        # The first try of key 1 times out before anything is sent (an IDE that just opened its first editor)
+        if [ "$scenario" = timeout-once-1 ] && [ "$n" = 1 ] && [ ! -e "$DW_CHECK_IDE/timed-out" ]; then
+          : > "$DW_CHECK_IDE/timed-out"; echo '{"ok":false,"error":{"code":"TIMEOUT"}}'; return 0
+        fi
+        # Key 2 goes out, and the answer says it timed out
+        if [ "$scenario" = taken-timeout-2 ] && [ "$n" = 2 ]; then echo 2 > "$DW_CHECK_IDE/keys"; echo '{"ok":false,"error":{"code":"TIMEOUT"}}'; return 0; fi
+        echo "$n" > "$DW_CHECK_IDE/keys"
+        [ "$scenario" = types-at-2 ] && [ "$n" = 2 ] && touch "$DW_HOME/typing"
+        echo '{"ok":true,"data":{}}' ;;
+      --headed)
+        # dw code clicks nothing: a surface of the HUD may lie over the IDE
+        printf '%s\n' "$*" >> "$DW_CHECK_IDE/clicks"; echo '{"ok":true}' ;;
+    esac
+  }
+  code_bundle_of_pid() {
+    case "$1" in 4242) printf '%s' "$DW_CHECK_IDE/Stand-in IDE.app" ;; 4444) printf '%s' "$DW_CHECK_IDE/PhpStorm.app" ;; 4343) printf '%s' "$DW_CHECK_IDE/Text Editor.app" ;; *) return 1 ;; esac
+  }
+  code_launch() {
+    local shown="$3" scenario
+    scenario=$(cat "$DW_CHECK_IDE/scenario" 2>/dev/null)
+    printf '%s\n' "$*" >> "$DW_CHECK_IDE/launches"
+    [ "$scenario" = other-file ] && shown="$DW_CHECK_IDE/project/app/Other.php"
+    [ "$scenario" = longer-name ] && shown="Rule.php.bak"
+    printf 'project – %s' "$shown" > "$DW_CHECK_IDE/title"
+    printf '%s' "$3" > "$DW_CHECK_IDE/file"; printf '%s' "$2" > "$DW_CHECK_IDE/caret"; echo 0 > "$DW_CHECK_IDE/keys"; echo editor > "$DW_CHECK_IDE/focus"
+    [ "$scenario" = changes-file ] && printf '// changed\n' >> "$3"
+    return 0
+  }
+  hud_binary() { printf '%s' "$DW_CHECK_IDE/StatusHUD"; }
+  screencapture() { : > "${*: -1}"; }
+  debug_run() { printf '%s\n' "$*" >> "$DW_CHECK_IDE/mcp"; echo tool > "$DW_CHECK_IDE/focus"; }
+  # dw code starts no program after a key: agent-desktop's press leaves no modifier set
+  release_modifiers() { echo released >> "$DW_CHECK_IDE/releases"; }
+  gate() { echo gate >> "$DW_CHECK_IDE/gates"; }
+  hud_alive() { return 0; }
+  "$@"
+}
+# A fresh stand-in IDE for a case: the file, the window FRONT in front, no key sent, scenario SCENARIO
+code_fresh() {
+  rm -f "$ide"/{launches,clicks,mcp,releases,gates,read-once,keys,file,caret,focus,scenario,timed-out,focused-project,titles-asked} "$DW_HOME/typing"
+  printf '<?php\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n        ->whereNull('"'deleted_at'"')\n    )->validate($userId);\n\n    return Rule::exists('"'users', 'id'"')\n        ->where('"'account_status', 'active'"')\n}\n' > "$ide/project/app/Rule.php"
+  printf 'project – %s' "$ide/project/app/Start.php" > "$ide/title"
+  printf '%s' "${1:-w-21}" > "$ide/front"
+  printf '%s' "${2:-}" > "$ide/scenario"
+  echo 0 > "$ide/keys"; echo editor > "$ide/focus"; printf '%s' 1 > "$ide/caret"
+}
+rule="$ide/project/app/Rule.php"
+lines_of() { awk 'END { print NR }' "$1" 2>/dev/null; }
+
+# Value: protects=issue 76: dw code <file>:3-5 --in <w-ID> opens the file at line 3 with the IDE's launcher, waits
+#   for the title, sends shift+down three times, reads the selection back, gives the keyboard to the
+#   Project tool window without a click, and prints the rectangle with the IDE's 46 pt toolbar added; one gate for the
+#   command; no program runs after a key (a press leaves no modifier set); the file is left as it was;
+#   fails_when=the lines are counted otherwise (the off-by-one of 2026-12-15), the keyboard stays in the editor, the
+#   gate runs per key, or every key costs a release again;
+#   seam=dw's own cmd_code with code_stand_ins (agent-desktop, the app of a process, the launcher, StatusHUD);
+#   no_claim=a real JetBrains IDE (tried in CI, references/developing.md)
+# Arrange
+code_fresh
+before=$(shasum -a 256 "$rule")
+# Act
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "$code" = 0 ] && grep -qx "marked: $(cd "$ide/project/app" && pwd -P)/Rule.php L3-5 at 100,200,600,106" <<< "$out" \
+  && grep -q " 3 $(cd "$ide/project/app" && pwd -P)/Rule.php$" "$ide/launches" && [ "$(cat "$ide/keys")" = 3 ] \
+  && grep -qx 4242 "$ide/focused-project" && [ ! -e "$ide/clicks" ] \
+  && [ "$(sort -u "$ide/titles-asked")" = "project – $(cd "$ide/project/app" && pwd -P)/Rule.php" ] && [ "$(lines_of "$ide/gates")" = 1 ] && [ ! -e "$ide/releases" ] \
+  && [ "$(shasum -a 256 "$rule")" = "$before" ]; then
+  pass "dw code opens the file at the line, selects the lines key by key, reads them back, moves the keyboard out and prints their rectangle"
+else
+  fail "dw code <file>:3-5 (exit $code): $out | launches $(cat "$ide/launches" 2>&1) | keys $(cat "$ide/keys") | clicks $(cat "$ide/clicks" 2>&1) | gates $(lines_of "$ide/gates") | releases $(lines_of "$ide/releases")"
+fi
+
+# Value: protects=issue 76: --match finds pasted lines whatever their line ends, a byte order mark and blank lines at
+#   the ends of the paste, with the first line the end of a line and the last one the start of one;
+#   fails_when=Windows line ends, a BOM or a partial first or last line make pasted code unfound;
+#   seam=as above, with a paste file;
+#   no_claim=what the Mirror's paste holds
+# Arrange
+code_fresh
+printf '\xef\xbb\xbf\r\n  '"'account_status', 'active')"'\r\n->whereNull('"'deleted_at'"')  \r\n)->valid\r\n\r\n\r\n' > "$scratch/paste.txt"
+# Act
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/paste.txt" --in w-21
+# Assert
+if [ "$code" = 0 ] && grep -q "Rule.php L3-5 at 100,200,600,106$" <<< "$out" && [ "$(cat "$ide/keys")" = 3 ]; then
+  pass "dw code --match finds pasted lines with Windows line ends, a BOM, blank lines around them and partial first and last lines"
+else
+  fail "dw code --match found (exit $code): $out"
+fi
+
+# Value: protects=issue 76: --match fails when the text is not in the file, when it is there twice (and lists both
+#   places), and for one line shorter than eight characters; nothing is opened then;
+#   fails_when=the first of two places is marked, or text that is not there marks some other lines;
+#   seam=as above;
+#   no_claim=none
+# Act
+code_fresh
+printf 'nothing like this is here\n' > "$scratch/missing.txt"
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/missing.txt" --in w-21
+missing="$code:$out"
+printf "return Rule::exists('users', 'id')\n->where('account_status', 'active')\n" > "$scratch/twice.txt"
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/twice.txt" --in w-21
+twice="$code:$out"
+printf 'Rule\n' > "$scratch/short.txt"
+in_dw code_stand_ins cmd_code "$rule" --match "$scratch/short.txt" --in w-21
+# Assert
+if [ "${missing%%:*}" = 1 ] && grep -q 'is not in .*Rule.php: nothing was marked' <<< "$missing" \
+  && [ "${twice%%:*}" = 1 ] && grep -q 'more than once (L2-3, L7-8)' <<< "$twice" \
+  && [ "$code" = 1 ] && grep -q 'fewer than 8 characters' <<< "$out" && [ ! -e "$ide/launches" ]; then
+  pass "dw code --match fails for text that is missing, there twice (with both places) or one short line, and opens nothing"
+else
+  fail "dw code --match missing/twice/short: $missing | $twice | $code:$out | launches $(cat "$ide/launches" 2>&1)"
+fi
+
+# Value: protects=issue 76: a file that changes while dw code runs fails the command and names the file;
+#   fails_when=a change made by a key that reached the editor passes unseen;
+#   seam=the launcher's stand-in appends to the file;
+#   no_claim=what changed it
+# Act
+code_fresh w-21 changes-file
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "$code" = 1 ] && grep -q "Rule.php changed while dw code ran" <<< "$out"; then
+  pass "dw code fails when the file changed meanwhile and names it"
+else
+  fail "dw code with a file that changed (exit $code): $out"
+fi
+
+# Value: protects=issue 76: when the keyboard is still in the editor after dw code moved it out, no way out of the
+#   editor worked, or the IDE names no focused element afterwards, dw code fails and says so: a key the user types
+#   would replace the selected lines; and when two editors hold the same lines as their selection (a split) it fails
+#   too: the Note's place would be a guess;
+#   fails_when=the command reports the lines marked while the next key would change the file, takes a state that names
+#   no focused element for proof, or anchors the Note beside the other editor;
+#   seam=StatusHUD's stand-in leaves the focus where it was, says that it could not move it, names no focused
+#   element, or reports a second editor with the same selection;
+#   no_claim=what the IDE does with --focus-project (tried in CI)
+# Act
+code_fresh w-21 no-way-out
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+stuck="$code:$out"
+code_fresh w-21 no-role
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+unnamed="$code:$out"
+code_fresh w-21 both-panes
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+both="$code:$out"
+code_fresh w-21 focus-stays
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "$code" = 1 ] && grep -q 'the keyboard is still in an editor of w-21.*Rule.php' <<< "$out" \
+  && [ "${stuck%%:*}" = 1 ] && grep -q 'the keyboard could not be moved out of the editor' <<< "$stuck" \
+  && [ "${unnamed%%:*}" = 1 ] && grep -q 'or the IDE does not say where it is' <<< "$unnamed" \
+  && [ "${both%%:*}" = 1 ] && grep -q 'the same lines are selected in more than one editor of w-21' <<< "$both"; then
+  pass "dw code fails when the keyboard is still in the editor, could not be moved out, is not named by the IDE, or two editors hold the lines"
+else
+  fail "dw code with the keyboard still in the editor (exit $code): $out | no way out: $stuck | no role: $unnamed | both panes: $both"
+fi
+
+# Value: protects=no command runs from the text of a line range: one line of it looks like a range, another holds a
+#   command bash would run while it computes with it;
+#   fails_when=the range is checked line by line, and the command runs before any gate;
+#   seam=none: cmd_code with the argument an agent would give;
+#   no_claim=other arguments of dw
+# Act
+code_fresh
+in_dw code_stand_ins cmd_code "$rule:3-5"$'\n'"a[\$(touch $scratch/ran-from-a-range)]" --in w-21
+# Assert
+if [ "$code" = 1 ] && [ ! -e "$scratch/ran-from-a-range" ] && grep -q 'dw code takes <file>:<from>\[-<to>\]' <<< "$out" && [ ! -e "$ide/launches" ]; then
+  pass "dw code runs nothing from a line range that holds a command, and opens nothing"
+else
+  fail "dw code with a command in the range (exit $code): $out | ran: $(ls "$scratch/ran-from-a-range" 2>&1)"
+fi
+
+# Value: protects=issue 76: no key goes out while the IDE shows a file whose name only holds this one's, or while the
+#   keyboard is in another control (a search field);
+#   fails_when=shift+down reaches Rule.php.bak or a search field;
+#   seam=the launcher's and StatusHUD's stand-ins;
+#   no_claim=the titles every IDE shows
+# Act
+code_fresh w-21 longer-name
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+longer="$code:$out:keys $(cat "$ide/keys")"
+code_fresh w-21 search-field
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+field="$code:$out:keys $(cat "$ide/keys")"
+# Assert
+if [ "${longer%%:*}" = 1 ] && grep -q 'opened another file: .*Rule.php.bak' <<< "$longer" && grep -q 'keys 0$' <<< "$longer" \
+  && [ "${field%%:*}" = 1 ] && grep -q 'did not take the keyboard within 8 s (it is in a AXTextField)' <<< "$field" && grep -q 'keys 0$' <<< "$field"; then
+  pass "dw code sends no key into a file of a longer name or a search field"
+else
+  fail "dw code longer name / search field: $longer | $field"
+fi
+
+# Value: protects=issue 76: another file opened, a selection that reads back as other text (also while the pane beside
+#   it still holds the right lines), and a rectangle that moves between its two readings each fail the command loudly;
+#   with another file no key is sent; the message never holds what is selected, which may be a secret;
+#   fails_when=dw code selects lines of another file, trusts a selection it did not read back or one of another pane,
+#   prints a selection, or anchors a Note to a rectangle a tool window moved;
+#   seam=the launcher's and StatusHUD's stand-ins;
+#   no_claim=none
+# Act
+code_fresh w-21 other-file
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+other="$code:$out:keys $(cat "$ide/keys")"
+code_fresh w-21 wrong-text
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+wrong="$code:$out"
+code_fresh w-21 split
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+split="$code:$out"
+code_fresh w-21 moves
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "${other%%:*}" = 1 ] && grep -q 'opened another file: its window.s title is .*Other.php' <<< "$other" && grep -q 'keys 0$' <<< "$other" \
+  && [ "${wrong%%:*}" = 1 ] && grep -q 'reads back as .*"characters":22.*not lines 3-5' <<< "$wrong" \
+  && [ "${split%%:*}" = 1 ] && grep -q 'reads back as .*not lines 3-5' <<< "$split" && ! grep -q SECRET <<< "$wrong$split" \
+  && [ "$code" = 1 ] && grep -q 'moved between two readings (100,200,600,60, then 104,200,600,60)' <<< "$out"; then
+  pass "dw code fails when another file opened, the selection reads back otherwise, or the rectangle moved"
+else
+  fail "dw code other file / wrong text / split / moved: $other | $wrong | $split | $code:$out"
+fi
+
+# Value: protects=issue 76, finding 13: a key counts only when agent-desktop says ok: true (a refused key fails the
+#   command), and the user who begins to type meanwhile ends it before the next key (exit 75). Either way lines are
+#   selected by then with the keyboard in the editor: after the refused key the keyboard is moved out and dw says so;
+#   after the user began to type their keyboard is left alone, and dw says what a key in the editor would do;
+#   fails_when=a refused key is taken for sent and the lines are short of one, keys go on while the user types, a way
+#   out after the first key says nothing of the selection it leaves, or the keyboard is taken from a user who types;
+#   seam=agent-desktop's stand-in refuses key 2, or the user starts typing after key 2;
+#   no_claim=agent-desktop's own answers
+# Act
+code_fresh w-21 refuses-2
+in_dw_with_trap code_stand_ins cmd_code "$rule:3-5" --in w-21
+refused="$code:$out:keys $(cat "$ide/keys"):moved out $(lines_of "$ide/focused-project")"
+code_fresh w-21 types-at-2
+in_dw_with_trap code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "${refused%%:*}" = 1 ] && grep -q 'did not take key 2 of 3 (shift+down: WINDOW_NOT_FOUND)' <<< "$refused" && grep -q 'keys 1:moved out 1$' <<< "$refused" \
+  && grep -q 'dw code ended before it was done: lines may still be selected in w-21; the keyboard was moved out of the editor' <<< "$refused" \
+  && [ "$code" = 75 ] && [ "$(cat "$ide/keys")" = 2 ] && [ ! -e "$ide/focused-project" ] \
+  && grep -q 'with lines selected in w-21 and the keyboard maybe in its editor: a key typed there replaces them' <<< "$out"; then
+  pass "dw code counts a key only on ok: true and gives way to the user before every key; a way out after the first key says what it leaves"
+else
+  fail "dw code refused key / typing: $refused | $code:$out keys $(cat "$ide/keys") moved out $(lines_of "$ide/focused-project")"
+fi
+
+# Value: protects=issue 76: a key agent-desktop says it did not send (TIMEOUT: the IDE had just opened its first editor,
+#   seen in CI on 2026-12-15) is sent again when the IDE shows that the selection still holds the lines before it; a
+#   key whose answer timed out but which the selection shows taken is never sent twice: the command fails;
+#   fails_when=a timed-out first key ends the command although nothing went out, or a key that went out is sent again
+#   and one line too many is selected;
+#   seam=agent-desktop's stand-in times out once before sending, or sends and says it timed out;
+#   no_claim=what agent-desktop sends in a real timeout
+# Act
+code_fresh w-21 timeout-once-1
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+again="$code:$out:keys $(cat "$ide/keys")"
+code_fresh w-21 taken-timeout-2
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-21
+# Assert
+if [ "${again%%:*}" = 0 ] && grep -q 'L3-5 at 100,200,600,106:keys 3$' <<< "$again" \
+  && [ "$code" = 1 ] && grep -q 'did not take key 2 of 3 (shift+down: TIMEOUT)' <<< "$out" && [ "$(cat "$ide/keys")" = 2 ]; then
+  pass "dw code sends a key again only when the IDE shows it was not taken, and never sends one that went out twice"
+else
+  fail "dw code and a key that timed out: once $again | taken $code:$out keys $(cat "$ide/keys")"
+fi
+
+# Value: protects=issue 76: a window of an app that is no JetBrains IDE fails before anything is opened;
+#   fails_when=dw code sends keys to a text editor's window;
+#   seam=the app of the process is a bundle whose id is com.apple.TextEdit;
+#   no_claim=none
+# Act
+code_fresh w-30
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-30
+# Assert
+if [ "$code" = 1 ] && grep -q 'w-30 is a window of TextEdit, not of a JetBrains IDE' <<< "$out" && [ ! -e "$ide/launches" ]; then
+  pass "dw code refuses a window of another app before it opens anything"
+else
+  fail "dw code in a window of another app (exit $code): $out"
+fi
+
+# Value: protects=issue 76: where the IDE answers nothing to accessibility, PhpStorm's own ActivateProjectToolWindow
+#   moves the keyboard out over its MCP server (with the project's folder), the rectangle comes from the selection's
+#   colour, and the line says (not read back);
+#   fails_when=an IDE that answers nothing passes as read back, or no way out of the editor is tried;
+#   seam=StatusHUD's stand-in answers nothing; debug_run's stand-in stands in for the MCP server;
+#   no_claim=the real subcommand (dw debug's case "dw code's ide-action") and the real capture
+# Act
+code_fresh w-22 silent
+in_dw code_stand_ins cmd_code "$rule:3-5" --in w-22
+# Assert
+if [ "$code" = 0 ] && grep -q 'Rule.php L3-5 at 100,200,600,106 (not read back)$' <<< "$out" \
+  && grep -qx "ide-action --ide phpstorm --project $(cd "$ide/project" && pwd -P) ActivateProjectToolWindow" "$ide/mcp" && [ ! -e "$ide/clicks" ]; then
+  pass "dw code in a PhpStorm that answers nothing moves the keyboard out over MCP and says the lines were not read back"
+else
+  fail "dw code in a silent PhpStorm (exit $code): $out | mcp $(cat "$ide/mcp" 2>&1) | clicks $(cat "$ide/clicks" 2>&1)"
+fi
+
+# Value: protects=issue 76: dw note --code marks the lines first and shows the Note with their rectangle as its anchor
+#   and the lines in their own label (read back: linesChecked true; not read back: false, shown as 未確認);
+#   fails_when=the Note is shown without its code marked, or its row claims lines the IDE did not read back;
+#   seam=code_stand_ins and hud_shows_notes;
+#   no_claim=the row's drawing (U315 and the captures)
+# Act
+notes_fresh
+code_fresh
+in_dw code_stand_ins hud_shows_notes cmd_note "答え" --keep --title "この 3 行は何？" --code "$rule:3-5" --in w-21
+checked="$code:$(jq -c '[.anchor, .lines, .linesChecked]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
+code_fresh w-22 silent
+in_dw code_stand_ins hud_shows_notes cmd_note "説明" --code "$rule:4" --in w-22
+# Assert
+if [ "$checked" = '0:[[100,200,600,106],"L3-5",true]' ] && [ "$code" = 0 ] \
+  && [ "$(jq -c '[.lines, .linesChecked]' "$DW_HOME/explain/note.json")" = '["L4",false]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
+  pass "dw note --code marks the lines first, anchors the Note to them and labels them, with whether the IDE read them back"
+else
+  fail "dw note --code: kept $checked | plain $code:$out $(cat "$DW_HOME/explain/note.json" 2>&1)"
+fi
+rm -rf "$DW_HOME/explain" "$RECORDS/notes" "$DW_HOME/record_dir" "$DW_HOME/keycast" "$DW_HOME/typing"
+
 echo "== dw stage and dw layout under the Status bar in Default Layout"
 # dw stage and dw layout with the screen's calls replaced: a primary display of 1728 × 1117 pt, a Dock that
 # hides itself, and each move and resize of a window written to $scratch/stage-moves, one line each. The
@@ -5694,6 +6522,53 @@ else
   fail "indexed_cases on rows whose cases are gone: '$gone_index'"
 fi
 
+# Rows whose cases are gone, written two ways a table allows: W8 indented, W9 without outer pipes in a table with its
+# delimiter row; beside them W7 in a line of prose that holds a pipe in code, which no table holds
+mkdir -p "$scratch/index-row-forms/references" "$scratch/index-row-forms/hud-tests/unit" "$scratch/index-row-forms/hud-tests/acting" \
+  "$scratch/index-row-forms/hud-tests/preview"
+cat > "$scratch/index-row-forms/references/developing.md" <<'EOF'
+## Checks for the acting UI
+
+| U1 | a case of the unit suite |
+| W1 | a case of the acting check |
+  | W8 | an indented row whose case is gone |
+
+W7 is named in prose with `a | b` in it.
+
+Id | What
+--- | ---
+W9 | a row without outer pipes whose case is gone
+
+## Checks for the code preview
+
+| W1 | a case of the preview check |
+
+## Checks for the layouts
+EOF
+printf '%s\n' 'report.test("U1", "a") { _ in }' > "$scratch/index-row-forms/hud-tests/unit/Tests.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-row-forms/hud-tests/acting/Cases.swift"
+printf '%s\n' 'report.test("W1", "a") { _ in }' > "$scratch/index-row-forms/hud-tests/preview/Cases.swift"
+
+# Value: protects=issue 71, point 9: a row whose case is gone fails the check also when the row is indented or written
+#   without outer pipes in a table, so the index cannot keep a removed case by the way its row is written; a pipe in a
+#   line of prose makes no row;
+#   fails_when=indexed_cases reads only lines that begin with a pipe, or reads the text before any pipe as a first cell
+#   (W7's prose would then be named as a row whose case is gone);
+#   why_new=every row of the fixtures above starts its line with a pipe (Codex structured review of the pull request for
+#   issues 67 and 68);
+#   seam=indexed_cases cut out of scripts/check by sed and run in a folder holding a guide and the suites to read;
+#   no_claim=a table without its delimiter row and without outer pipes, which Markdown draws as prose
+# Act
+row_forms_index=$(indexed_cases_lint "$scratch/index-row-forms")
+# Assert
+if [ "$row_forms_index" = "references/developing.md, \"## Checks for the acting UI\": no case of its suites has W8 W9
+$gone_hint
+exit 1" ]; then
+  pass "scripts/check's index check names W8, an indented row, and W9, a row without outer pipes, whose cases are gone, and reads no row in prose"
+else
+  fail "indexed_cases on rows written other ways: '$row_forms_index'"
+fi
+
 # Rows for cases that only the other suite has: W2 stands in the preview check's section and only the acting check has it,
 # W3 stands in the acting check's section and only the preview check has it. Every case is named in its own section too
 mkdir -p "$scratch/index-wrong-suite/references" "$scratch/index-wrong-suite/hud-tests/unit" "$scratch/index-wrong-suite/hud-tests/acting" \
@@ -6094,7 +6969,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/HIGRules.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -6149,7 +7024,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/HIGRules.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -6742,25 +7617,31 @@ fi
 
 echo "== fast ask, wait-user exit 76, and gate polling (issue 15)"
 ask_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
+# Answer the card in HOME's ask.json with ANSWER (ok or no) as the HUD does: into ask-answer.<id>, the file named by
+# the card, written under another name and renamed into place
+answer_card() {
+  local home="$1" answer="$2" id
+  id=$(jq -r '.id' "$home/ask.json" 2>/dev/null)
+  printf '%s %s\n' "$id" "$answer" > "$home/.answer.$$" && mv -f "$home/.answer.$$" "$home/ask-answer.$id"
+}
 ask_home="$scratch/ask-fast"
 mkdir -p "$ask_home/bridge"
 printf '%s\n' "$$" > "$ask_home/hud.pid"
 printf '%s\n' "$(date +%s)" > "$ask_home/hud.alive"
 
-# Value: protects=dw ask returns within 0.15 s (+0.05 s tolerance) of ask-answer being written;
+# Value: protects=dw ask returns within 0.15 s (+0.05 s tolerance) of ask-answer.<id> being written;
 #   fails_when=cmd_ask still sleeps 0.5 s between checks;
-#   no_claim=real HUD Prompt card click latency (ask-answer is written directly)
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
+#   no_claim=real HUD Prompt card click latency (ask-answer.<id> is written directly)
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
 DW_HOME="$ask_home" DW_ASK_WAIT=5 scripts/dw ask "高速応答テスト" > "$ask_home/fast.out" 2> "$ask_home/fast.err" &
 fast_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
-fast_id=$(jq -r '.id' "$ask_home/ask.json" 2>/dev/null)
 t_ans_start=$(ask_ms)
-printf '%s ok\n' "$fast_id" > "$ask_home/ask-answer"
+answer_card "$ask_home" ok
 wait "$fast_pid"; fast_rc=$?
 t_ans_elapsed=$(( $(ask_ms) - t_ans_start ))
 if [ "$fast_rc" = 0 ] && [ "$t_ans_elapsed" -le 500 ]; then
-  pass "dw ask returns promptly after ask-answer (${t_ans_elapsed} ms)"
+  pass "dw ask returns promptly after ask-answer.<id> (${t_ans_elapsed} ms)"
 else
   fail "dw ask fast answer: rc=$fast_rc elapsed=${t_ans_elapsed}ms out=$(cat "$ask_home/fast.out") err=$(cat "$ask_home/fast.err")"
 fi
@@ -6768,7 +7649,7 @@ fi
 # Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 after 2 s (±0.2 s) with ask.json kept;
 #   fails_when=tick count for 0.1 s polling drifts past 2.2 s or exits before 1.8 s;
 #   no_claim=how long the model itself takes to respond
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 t_lim_start=$(ask_ms)
 DW_HOME="$ask_home" DW_ASK_WAIT=2 scripts/dw ask "2秒上限テスト" > "$ask_home/lim.out" 2> "$ask_home/lim.err"
 lim_rc=$?
@@ -6782,7 +7663,7 @@ fi
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;
 #   fails_when=dw wait-user ignores inbox growth, waits 2 s despite a valid ack, deletes ask.json, or drops the stderr hint;
 #   no_claim=real Claude Code Bridge delivery latency (stand-in ack is written directly)
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "読んでください" > "$ask_home/m76.out" 2> "$ask_home/m76.err" &
 m76_pid=$!
 # ask-waiter is written only after inbox_size baseline is captured
@@ -6802,8 +7683,7 @@ fi
 # Value: protects=dw wait-user --wait resumes waiting for the same open question after exit 76 (and returns an already-written answer immediately);
 #   fails_when=--wait forgets the question or misses an answer written while no waiter ran;
 #   no_claim=none beyond protects
-m76_id=$(jq -r '.id' "$ask_home/ask.json" 2>/dev/null)
-printf '%s ok\n' "$m76_id" > "$ask_home/ask-answer"
+answer_card "$ask_home" ok
 t_w_start=$(ask_ms)
 DW_HOME="$ask_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$ask_home/wait_again.out" 2> "$ask_home/wait_again.err"
 w_rc=$?
@@ -6817,7 +7697,7 @@ fi
 # Value: protects=an older ack offset (smaller than new inbox size) does not count, so dw wait-user waits 2 s (±0.2 s) before exiting 76 with unconfirmed notice;
 #   fails_when=stale ack from an earlier message ends the wait early before delivery or falsely claims delivery confirmed;
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 printf '{"text":"古いメッセージ"}\n' > "$ask_home/bridge/inbox.jsonl"
 old_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"inbox","at":%s,"startOffset":0,"offset":%s}\n' "$(ask_ms)" "$old_sz" > "$ask_home/bridge/ack"
@@ -6837,7 +7717,7 @@ fi
 # Value: protects=an ack for a later message B (startOffset > base) after message A was skipped does NOT confirm A's delivery;
 #   fails_when=offset>=cur_inbox alone treats a later message's ack as confirmation for a skipped message;
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "スキップ後ackテスト" > "$ask_home/skipack.out" 2> "$ask_home/skipack.err" &
 skip_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
@@ -6859,7 +7739,7 @@ fi
 # Value: protects=a control ack does not satisfy inbox delivery, so dw wait-user waits 2 s (±0.2 s) before exiting 76;
 #   fails_when=kind=="control" ends the inbox-ack wait early;
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "control ackテスト" > "$ask_home/ctrlack.out" 2> "$ask_home/ctrlack.err" &
 ctrl_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
@@ -6875,18 +7755,17 @@ else
   fail "control ack wait: rc=$ctrl_rc elapsed=${t_ctrl_elapsed}ms"
 fi
 
-# Value: protects=an answer written to ask-answer while cmd_ask waits for bridge/ack returns exit 0 promptly before the 2 s ack deadline;
-#   fails_when=cmd_ask ignores ask-answer during the 2 s ack wait (so it either exits 76 or only returns at the 2 s fallback);
+# Value: protects=an answer written to ask-answer.<id> while cmd_ask waits for bridge/ack returns exit 0 promptly before the 2 s ack deadline;
+#   fails_when=cmd_ask ignores ask-answer.<id> during the 2 s ack wait (so it either exits 76 or only returns at the 2 s fallback);
 #   no_claim=none beyond protects
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw ask "ack待ち中の回答テスト" > "$ask_home/during_ack.out" 2> "$ask_home/during_ack.err" &
 dack_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
-dack_id=$(jq -r '.id' "$ask_home/ask.json" 2>/dev/null)
 t_dack_start=$(ask_ms)
 printf '{"text":"メッセージ先行"}\n' >> "$ask_home/bridge/inbox.jsonl"
 sleep 0.25
-printf '%s ok\n' "$dack_id" > "$ask_home/ask-answer"
+answer_card "$ask_home" ok
 wait "$dack_pid"; dack_rc=$?
 t_dack_elapsed=$(( $(ask_ms) - t_dack_start ))
 if [ "$dack_rc" = 0 ] && [ "$t_dack_elapsed" -lt 1200 ]; then
@@ -6896,19 +7775,19 @@ else
 fi
 
 # Value: protects=an answer written right as ask-waiter is removed by a matching ack (not the 10 s timeout) is returned by the final re-check;
-#   fails_when=cmd_ask exits 76 without re-checking ask-answer after removing ask-waiter, or only reaches teardown at the 10 s timeout;
+#   fails_when=cmd_ask exits 76 without re-checking ask-answer.<id> after removing ask-waiter, or only reaches teardown at the 10 s timeout;
 #   no_claim=uses an in_dw stand-in rm hook to deterministically hit the post-waiter-removal race window
-rm -f "$ask_home/ask.json" "$ask_home/ask-answer" "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 DW_HOME="$ask_home" DW_ASK_WAIT=10 bash -c '
   source "$1"
   hud_alive() { return 0; }
   rm() {
     command rm "$@"
     for arg in "$@"; do
-      if [ "$arg" = "$DW_HOME/ask-waiter" ] && [ -f "$DW_HOME/ask.json" ] && [ ! -f "$DW_HOME/ask-answer" ]; then
+      if [ "$arg" = "$DW_HOME/ask-waiter" ] && [ -f "$DW_HOME/ask.json" ]; then
         local qid
         qid=$(jq -r ".id" "$DW_HOME/ask.json")
-        printf "%s ok\n" "$qid" > "$DW_HOME/ask-answer"
+        [ -f "$DW_HOME/ask-answer.$qid" ] || printf "%s ok\n" "$qid" > "$DW_HOME/ask-answer.$qid"
       fi
     done
   }
@@ -6958,19 +7837,19 @@ printf '%s\n' "$$" > "$read_home/hud.pid"
 printf '%s\n' "$(date +%s)" > "$read_home/hud.alive"
 
 # Value: protects=dw wait-user --read opens the reading card: ask.json holds the question's words, ok 次へ, no 中断,
-#   buttons ["読んでいます"] and read true, and 次へ ends the wait with exit 0;
+#   buttons ["読んでいます", "Playground"] (issue 74) and read true, and 次へ ends the wait with exit 0;
 #   fails_when=--read is taken as words of the question, a preset label is missing, a button for questions
 #   (もっと詳しく) is added, or read is absent;
 #   no_claim=how the HUD draws the card (ask.json is read back; no HUD runs, hud.pid is this check's own pid)
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --read "ページ 3 を読んでください" > "$read_home/open.out" 2> "$read_home/open.err" &
 open_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
 open_card=$(jq -c '[.text, .ok, .no, .buttons, .read]' "$read_home/ask.json" 2>/dev/null)
-printf '%s ok\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+answer_card "$read_home" ok
 wait "$open_pid"; open_rc=$?
-if [ "$open_card" = '["ページ 3 を読んでください","次へ","中断",["読んでいます"],true]' ] && [ "$open_rc" = 0 ]; then
-  pass "dw wait-user --read opens the reading card: 次へ / 中断 and the one feedback button 読んでいます"
+if [ "$open_card" = '["ページ 3 を読んでください","次へ","中断",["読んでいます","Playground"],true]' ] && [ "$open_rc" = 0 ]; then
+  pass "dw wait-user --read opens the reading card: 次へ / 中断 and the feedback buttons 読んでいます and Playground"
 else
   fail "reading card: ask.json=$open_card rc=$open_rc out=$(cat "$read_home/open.out") err=$(cat "$read_home/open.err")"
 fi
@@ -6979,12 +7858,12 @@ fi
 #   (⏸ 中断: the user paused the reading: ask nothing), with no order to ask in the chat;
 #   fails_when=the reading card's second answer prints the ❌ line that sends the agent to the chat, or exits 0;
 #   no_claim=what the agent does with the line (the manual's eval question pause-reading asks that); the answer is
-#   written to ask-answer directly, standing in for a click on the HUD
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+#   written to ask-answer.<id> directly, standing in for a click on the HUD
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --read "ページ 3 を読んでください" > "$read_home/pause.out" 2> "$read_home/pause.err" &
 pause_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
-printf '%s no\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+answer_card "$read_home" no
 wait "$pause_pid"; pause_rc=$?
 if [ "$pause_rc" = 1 ] && grep -qF "⏸ 中断: the user paused the reading: ask nothing" "$read_home/pause.out" \
   && ! grep -qF "ask in the chat what happened" "$read_home/pause.out"; then
@@ -6997,13 +7876,13 @@ fi
 #   and answers its 中断 with the pause line and exit 1;
 #   fails_when=--wait forgets that the open card is a reading card and prints the ❌ line;
 #   no_claim=none beyond protects
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=1 scripts/dw wait-user --read "ページ 4 を読んでください" > "$read_home/left.out" 2> "$read_home/left.err"
 left_rc=$?
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$read_home/again.out" 2> "$read_home/again.err" &
 again_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && break; sleep 0.02; done
-printf '%s no\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+answer_card "$read_home" no
 wait "$again_pid"; again_rc=$?
 if [ "$left_rc" = 75 ] && [ "$again_rc" = 1 ] && grep -qF "⏸ 中断: the user paused the reading: ask nothing" "$read_home/again.out" \
   && ! grep -qF "ask in the chat what happened" "$read_home/again.out"; then
@@ -7012,48 +7891,51 @@ else
   fail "--wait on a reading card: first rc=$left_rc then rc=$again_rc out=$(cat "$read_home/again.out") err=$(cat "$read_home/again.err")"
 fi
 
-# Value: protects=a wait-user card for the user's own step (no --read) has no read key in ask.json, and its
-#   second answer (できない・中断) still exits 1 with the line that sends the agent to ask in the chat;
-#   fails_when=every wait-user card becomes a pause, or ask.json carries read for a card opened without --read;
+# Value: protects=a wait-user card for the user's own step (no --read) has no read key and no feedback button in
+#   ask.json (no 読んでいます and no Playground, issue 74), and its second answer (できない・中断) still exits 1 with the line
+#   that sends the agent to ask in the chat;
+#   fails_when=every wait-user card becomes a pause, or ask.json carries read or the reading card's buttons for a card
+#   opened without --read;
 #   no_claim=none beyond protects
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user "ログインしてください" > "$read_home/step.out" 2> "$read_home/step.err" &
 step_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
 step_has_read=$(jq -r 'has("read")' "$read_home/ask.json" 2>/dev/null)
-printf '%s no\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+step_buttons=$(jq -c '.buttons' "$read_home/ask.json" 2>/dev/null)
+answer_card "$read_home" no
 wait "$step_pid"; step_rc=$?
-if [ "$step_has_read" = false ] && [ "$step_rc" = 1 ] \
+if [ "$step_has_read" = false ] && [ "$step_buttons" = '[]' ] && [ "$step_rc" = 1 ] \
   && grep -qF "❌ できない・中断: the user declined / could not do it: ask in the chat what happened" "$read_home/step.out" \
   && ! grep -qF "⏸" "$read_home/step.out"; then
   pass "できない・中断 on a card for the user's own step still asks what happened"
 else
-  fail "card for the user's own step: has read=$step_has_read rc=$step_rc out=$(cat "$read_home/step.out") err=$(cat "$read_home/step.err")"
+  fail "card for the user's own step: has read=$step_has_read buttons=$step_buttons rc=$step_rc out=$(cat "$read_home/step.out") err=$(cat "$read_home/step.err")"
 fi
 
 # Value: protects=--ok, --no and --button beside --read, before it and after it, rename the answers and add a
-#   button after 読んでいます (the preset is applied once every flag is read);
-#   fails_when=the preset overwrites a label given before --read, or a --button lands before 読んでいます;
+#   button after 読んでいます and Playground (the preset is applied once every flag is read);
+#   fails_when=the preset overwrites a label given before --read, or a --button lands before 読んでいます or Playground;
 #   no_claim=none beyond protects
 # Open one reading card with dw wait-user ARGS, print [text, ok, no, buttons, read] of its ask.json, answer 次へ
 read_card_with() {
   local pid
-  rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter"
+  rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter"
   DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user "$@" > "$read_home/flags.out" 2> "$read_home/flags.err" &
   pid=$!
   for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
   jq -c '[.text, .ok, .no, .buttons, .read]' "$read_home/ask.json" 2>/dev/null
-  printf '%s ok\n' "$(jq -r '.id' "$read_home/ask.json" 2>/dev/null)" > "$read_home/ask-answer"
+  answer_card "$read_home" ok
   wait "$pid"
 }
 flags_ok_after=$(read_card_with --read "X" --ok "読みました" --button "あとで")
 flags_ok_before=$(read_card_with --ok "読みました" --button "あとで" --read "X")
 flags_no_after=$(read_card_with --read "X" --no "今日はここまで")
 flags_no_before=$(read_card_with --no "今日はここまで" --read "X")
-if [ "$flags_ok_after" = '["X","読みました","中断",["読んでいます","あとで"],true]' ] \
-  && [ "$flags_ok_before" = '["X","読みました","中断",["読んでいます","あとで"],true]' ] \
-  && [ "$flags_no_after" = '["X","次へ","今日はここまで",["読んでいます"],true]' ] \
-  && [ "$flags_no_before" = '["X","次へ","今日はここまで",["読んでいます"],true]' ]; then
+if [ "$flags_ok_after" = '["X","読みました","中断",["読んでいます","Playground","あとで"],true]' ] \
+  && [ "$flags_ok_before" = '["X","読みました","中断",["読んでいます","Playground","あとで"],true]' ] \
+  && [ "$flags_no_after" = '["X","次へ","今日はここまで",["読んでいます","Playground"],true]' ] \
+  && [ "$flags_no_before" = '["X","次へ","今日はここまで",["読んでいます","Playground"],true]' ]; then
   pass "--ok, --no and --button beside --read, before it and after it, rename the answers and add a button"
 else
   fail "flags beside --read: ok after=$flags_ok_after ok before=$flags_ok_before no after=$flags_no_after no before=$flags_no_before"
@@ -7063,7 +7945,7 @@ fi
 #   stderr hint to answer it first, and leaves the card (ask.json, still a reading card) for dw wait-user --wait;
 #   fails_when=the reading card ignores the message, deletes ask.json, or loses read;
 #   no_claim=real Bridge delivery (the inbox line and the matching bridge/ack are written directly)
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=10 scripts/dw wait-user --read "ページ 5 を読んでください" > "$read_home/question.out" 2> "$read_home/question.err" &
 question_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
@@ -7081,13 +7963,273 @@ fi
 # Value: protects=dw ask refuses --read with exit 1 and "dw: dw ask takes no --read" on stderr, writing no ask.json;
 #   fails_when=dw ask takes --read as words of the question, or opens a card before refusing;
 #   no_claim=none beyond protects
-rm -f "$read_home/ask.json" "$read_home/ask-answer" "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
+rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw ask --read "読んだら押してください" > "$read_home/askread.out" 2> "$read_home/askread.err"
 askread_rc=$?
 if [ "$askread_rc" = 1 ] && [ "$(cat "$read_home/askread.err")" = "dw: dw ask takes no --read" ] && [ ! -e "$read_home/ask.json" ]; then
   pass "dw ask takes no --read"
 else
   fail "dw ask --read: rc=$askread_rc err=$(cat "$read_home/askread.err") ask.json=$([ -e "$read_home/ask.json" ] && echo yes || echo no)"
+fi
+
+echo "== dw wait-user --read: the Playground button and its reminder (issue 74)"
+play_home="$scratch/ask-playground"
+mkdir -p "$play_home/bridge"
+printf '%s\n' "$$" > "$play_home/hud.pid"
+printf '%s\n' "$(date +%s)" > "$play_home/hud.alive"
+# The time of a press, and its reminder as dw prints it
+play_epoch=1765775100
+play_line="↩ Playground since $(date -r "$play_epoch" +%H:%M): check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step"
+# Open a reading card with dw wait-user ARGS in the background; PLAY_PID and PLAY_ID say which
+open_play_card() {
+  rm -f "$play_home/ask.json" "$play_home/ask-waiter" "$play_home"/ask-answer.* "$play_home/bridge/inbox.jsonl"
+  DW_HOME="$play_home" DW_ASK_WAIT=5 scripts/dw wait-user "$@" > "$play_home/play.out" 2> "$play_home/play.err" &
+  PLAY_PID=$!
+  for _ in $(seq 1 100); do [ -f "$play_home/ask-waiter" ] && [ -f "$play_home/ask.json" ] && break; sleep 0.02; done
+  PLAY_ID=$(jq -r '.id' "$play_home/ask.json" 2>/dev/null)
+}
+
+# Value: protects=issue 74: the answer that follows a Playground press on that card prints the reminder on the line
+#   right after its ✅ (次へ) or ⏸ (中断) line, with the time of the press, and uses the mark up;
+#   fails_when=take_ask_answer does not read ask-playground, prints the reminder somewhere else, or leaves the mark for
+#   the next answer;
+#   seam=the mark written as the HUD writes it (<card id> <epoch>); the answer written as the HUD writes it (answer_card);
+#   no_claim=the HUD's writing of the mark (W96 in hud-acting-check)
+open_play_card --read "ページ 4 を読んでください"
+printf '%s %s' "$PLAY_ID" "$play_epoch" > "$play_home/ask-playground"
+answer_card "$play_home" ok
+wait "$PLAY_PID"; play_next_rc=$?
+play_next_lines=$(head -n 2 "$play_home/play.out")
+play_next_mark=$([ -e "$play_home/ask-playground" ] && echo left || echo used)
+open_play_card --read "ページ 5 を読んでください"
+printf '%s %s' "$PLAY_ID" "$play_epoch" > "$play_home/ask-playground"
+answer_card "$play_home" no
+wait "$PLAY_PID"; play_pause_rc=$?
+play_pause_lines=$(head -n 2 "$play_home/play.out")
+if [ "$play_next_rc" = 0 ] && [ "$play_next_lines" = "✅ 次へ: the user answered yes / finished
+$play_line" ] && [ "$play_next_mark" = used ] \
+  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "⏸ 中断: the user paused the reading: ask nothing. Say it on the bar and wait for their message
+$play_line" ] && [ ! -e "$play_home/ask-playground" ]; then
+  pass "after a Playground press, 次へ and 中断 print the reminder on the line after ✅ and ⏸, and use the mark up"
+else
+  fail "Playground reminder: next rc=$play_next_rc lines='$play_next_lines' mark $play_next_mark / pause rc=$play_pause_rc lines='$play_pause_lines'"
+fi
+
+# Value: protects=issue 74: dw wait-user --wait, taking the wait up again on a reading card left open (exit 75), prints
+#   the reminder of a Playground press made meanwhile;
+#   fails_when=the --wait path reads no mark, or reads it under another id than the card's;
+#   seam=as above;
+#   no_claim=none beyond protects
+rm -f "$play_home/ask.json" "$play_home/ask-waiter" "$play_home"/ask-answer.*
+DW_HOME="$play_home" DW_ASK_WAIT=1 scripts/dw wait-user --read "ページ 6 を読んでください" > /dev/null 2>&1
+play_left_rc=$?
+play_left_id=$(jq -r '.id' "$play_home/ask.json" 2>/dev/null)
+printf '%s %s' "$play_left_id" "$play_epoch" > "$play_home/ask-playground"
+DW_HOME="$play_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$play_home/again.out" 2> "$play_home/again.err" &
+play_again_pid=$!
+for _ in $(seq 1 100); do [ -f "$play_home/ask-waiter" ] && break; sleep 0.02; done
+answer_card "$play_home" ok
+wait "$play_again_pid"; play_again_rc=$?
+if [ "$play_left_rc" = 75 ] && [ "$play_again_rc" = 0 ] && [ "$(sed -n 2p "$play_home/again.out")" = "$play_line" ]; then
+  pass "dw wait-user --wait on a reading card left open prints the reminder of a Playground press"
+else
+  fail "Playground reminder after --wait: left rc=$play_left_rc rc=$play_again_rc out=$(cat "$play_home/again.out") err=$(cat "$play_home/again.err")"
+fi
+
+# Value: protects=issue 74: a card on which Playground was not pressed prints what it printed before, also when
+#   ask-playground holds the mark of another card, which stays as it is; a new card removes the mark of the card before;
+#   fails_when=take_ask_answer prints a reminder for any mark, removes a mark that is not its card's, or cmd_ask leaves the
+#   mark of an earlier card for the next one;
+#   seam=as above;
+#   no_claim=what the HUD does with a mark of another card (U286)
+open_play_card --read "ページ 7 を読んでください"
+printf 'some-other-card %s' "$play_epoch" > "$play_home/ask-playground"
+answer_card "$play_home" ok
+wait "$PLAY_PID"; play_other_rc=$?
+play_other_out=$(cat "$play_home/play.out")
+play_other_mark=$(cat "$play_home/ask-playground" 2>/dev/null)
+open_play_card --read "ページ 8 を読んでください"
+play_new_mark=$([ -e "$play_home/ask-playground" ] && echo left || echo removed)
+answer_card "$play_home" ok
+wait "$PLAY_PID"
+if [ "$play_other_rc" = 0 ] && ! printf '%s' "$play_other_out" | grep -q '↩' && [ "$play_other_mark" = "some-other-card $play_epoch" ] \
+  && [ "$play_new_mark" = removed ]; then
+  pass "a card without a Playground press prints no reminder, a mark of another card stays, and a new card removes the mark"
+else
+  fail "Playground mark of another card: rc=$play_other_rc out='$play_other_out' mark='$play_other_mark' after a new card: $play_new_mark"
+fi
+
+echo "== The Prompt card's files: ask.json by rename, answers named by card (issue 71)"
+card_home="$scratch/ask-card"
+mkdir -p "$card_home/bridge" "$card_home/slow-jq"
+printf '%s\n' "$$" > "$card_home/hud.pid"
+printf '%s\n' "$(date +%s)" > "$card_home/hud.alive"
+# A jq that takes 0.3 s before it writes a card (its -n form, cmd_ask's), as on a busy Mac
+card_real_jq=$(command -v jq)
+cat > "$card_home/slow-jq/jq" <<EOF
+#!/bin/bash
+[ "\$1" = -n ] && sleep 0.3
+exec "$card_real_jq" "\$@"
+EOF
+chmod +x "$card_home/slow-jq/jq"
+
+# Value: protects=issue 71: while dw writes a card, ask.json is either the card before it (none here) or the whole new
+#   card, never an empty file: a press then keeps no empty ask.json that the bar and the Antigravity bridge would read as
+#   a question pending, with no card on screen;
+#   fails_when=cmd_ask writes ask.json with > (the shell empties the file before jq writes it) instead of writing a
+#   name of its own and renaming it over ask.json;
+#   seam=a jq on PATH that waits 0.3 s before it writes; ask.json read every 20 ms meanwhile;
+#   no_claim=a dw killed before its rename (it leaves its own ask.json.<pid>, which nothing reads)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter" "$card_home/bridge/inbox.jsonl" "$card_home/bridge/ack"
+PATH="$card_home/slow-jq:$PATH" DW_HOME="$card_home" DW_ASK_WAIT=3 scripts/dw ask "書いている途中のカード" > "$card_home/slow.out" 2> "$card_home/slow.err" &
+slow_pid=$!
+slow_empty_seen=no
+for _ in $(seq 1 100); do
+  if [ -e "$card_home/ask.json" ] && [ ! -s "$card_home/ask.json" ]; then slow_empty_seen=yes; fi
+  [ -s "$card_home/ask.json" ] && break
+  sleep 0.02
+done
+slow_text=$(jq -r '.text' "$card_home/ask.json" 2>/dev/null)
+kill "$slow_pid" 2>/dev/null; wait "$slow_pid" 2>/dev/null
+if [ "$slow_empty_seen" = no ] && [ "$slow_text" = "書いている途中のカード" ]; then
+  pass "while dw writes a card, ask.json is never an empty file: it is written to a name of its own and renamed"
+else
+  fail "ask.json while dw writes it: empty seen=$slow_empty_seen text=$slow_text err=$(cat "$card_home/slow.err")"
+fi
+
+# Value: protects=issue 71: dw ask --wait that finds no ask.json looks again 50 ms later, so a card the HUD holds for
+#   the length of one press (it takes ask.json by rename and puts back a card that is not the one pressed) is waited
+#   for, and not taken for no question at all;
+#   fails_when=cmd_ask --wait reads ask.json once and dies with "no pending question to wait for" when it is not there;
+#   seam=dw's functions sourced; sleep 0.05 puts the card back at ask.json, as the HUD's put-back would;
+#   no_claim=a card the HUD holds longer than 50 ms (one call of answerAsk is far shorter)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter"
+DW_HOME="$card_home" DW_ASK_WAIT=1 bash -c '
+  source "$1"
+  hud_alive() { return 0; }
+  sleep() {
+    if [ "$1" = 0.05 ] && [ ! -e "$DW_HOME/ask.json" ]; then
+      printf "%s" "{\"id\":\"held-1\",\"text\":\"押した直後のカード\",\"ok\":\"続ける\",\"no\":\"キャンセル\"}" > "$DW_HOME/ask.json"
+    fi
+    command sleep "$@"
+  }
+  cmd_ask --wait
+' _ "$scratch/dwlib" > "$card_home/held.out" 2> "$card_home/held.err"
+held_rc=$?
+if [ "$held_rc" = 75 ] && grep -q "no answer after 1s" "$card_home/held.err" && ! grep -q "no pending question" "$card_home/held.err"; then
+  pass "dw ask --wait looks for ask.json a second time after 50 ms, and waits for a card the HUD put back"
+else
+  fail "dw ask --wait while the HUD holds the card: rc=$held_rc err=$(cat "$card_home/held.err")"
+fi
+
+# Value: protects=issue 71: with two dw waiting (the second wrote its card over the first's), the first neither takes
+#   the answer meant for the second nor removes the second's ask-waiter when it ends: ask-waiter holds the pid and the
+#   card of the dw that wrote it last, an answer goes to ask-answer.<id> of its card, and a dw removes ask-waiter only
+#   when it holds its own line;
+#   fails_when=cmd_ask writes the pid alone to ask-waiter, its EXIT trap removes whatever ask-waiter holds, or
+#   take_ask_answer reads one ask-answer for every card;
+#   seam=two dw ask processes on one state folder, the answer written as the HUD writes it (answer_card);
+#   no_claim=which dw the HUD counts as waiting (HUD.askWaiterAlive(for:), W94 in hud-acting-check)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter" "$card_home"/ask-answer.* "$card_home/bridge/inbox.jsonl" "$card_home/bridge/ack"
+DW_HOME="$card_home" DW_ASK_WAIT=1 scripts/dw ask "一つ目のカード" > "$card_home/first.out" 2> "$card_home/first.err" &
+first_pid=$!
+for _ in $(seq 1 100); do grep -q "^$first_pid " "$card_home/ask-waiter" 2>/dev/null && break; sleep 0.02; done
+first_id=$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)
+first_waiter=$(cat "$card_home/ask-waiter" 2>/dev/null)
+DW_HOME="$card_home" DW_ASK_WAIT=6 scripts/dw ask "二つ目のカード" > "$card_home/second.out" 2> "$card_home/second.err" &
+second_pid=$!
+for _ in $(seq 1 100); do grep -q "^$second_pid " "$card_home/ask-waiter" 2>/dev/null && break; sleep 0.02; done
+second_id=$(jq -r '.id' "$card_home/ask.json" 2>/dev/null)
+second_waiter=$(cat "$card_home/ask-waiter" 2>/dev/null)
+# The first dw ends (its wait is 1 s) while the second still waits; then the second card is answered
+wait "$first_pid"; first_rc=$?
+waiter_after_first=$(cat "$card_home/ask-waiter" 2>/dev/null)
+answer_card "$card_home" ok
+wait "$second_pid"; second_rc=$?
+if [ "$first_waiter" = "$first_pid $first_id" ] && [ "$second_waiter" = "$second_pid $second_id" ] \
+  && [ "$first_rc" = 75 ] && [ "$waiter_after_first" = "$second_pid $second_id" ] \
+  && [ "$second_rc" = 0 ] && grep -q "^✅ 続ける" "$card_home/second.out" && [ ! -e "$card_home/ask-answer.$second_id" ]; then
+  pass "two dw waiting: ask-waiter names the card, the first dw neither takes the second's answer nor removes its waiter"
+else
+  fail "two dw waiting: waiters='$first_waiter' / '$second_waiter' (pids $first_pid $second_pid) rc=$first_rc/$second_rc waiter after first='$waiter_after_first' out2=$(cat "$card_home/second.out") err1=$(cat "$card_home/first.err")"
+fi
+
+# Value: protects=issue 71: an answer is delivered once: dw takes ask-answer.<id> by rename, so an answer the HUD took
+#   back in the same instant (its waiter looked gone; the HUD unlinks the file and sends it to the inbox) is not taken
+#   by dw as well, and dw goes on waiting;
+#   fails_when=take_ask_answer reads ask-answer.<id> and then removes it (both the HUD and dw would deliver it);
+#   seam=dw's functions sourced; mv removes its source first, as the HUD's unlink would just before dw's rename;
+#   no_claim=the HUD's side of the race (W94 in hud-acting-check)
+rm -f "$card_home/ask.json" "$card_home/ask-waiter" "$card_home"/ask-answer.* "$card_home/bridge/inbox.jsonl"
+DW_HOME="$card_home" DW_ASK_WAIT=1 bash -c '
+  source "$1"
+  hud_alive() { return 0; }
+  mv() {
+    case "$*" in *ask-answer.*) command rm -f "${@: -2:1}" ;; esac
+    command mv "$@"
+  }
+  answered=0
+  sleep() {
+    if [ "$answered" = 0 ] && [ -f "$DW_HOME/ask.json" ]; then
+      answered=1
+      qid=$(jq -r ".id" "$DW_HOME/ask.json")
+      printf "%s ok\n" "$qid" > "$DW_HOME/ask-answer.$qid"
+    fi
+    command sleep "$@"
+  }
+  cmd_ask "取り戻された回答"
+' _ "$scratch/dwlib" > "$card_home/taken.out" 2> "$card_home/taken.err"
+taken_rc=$?
+if [ "$taken_rc" = 75 ] && ! grep -q "✅" "$card_home/taken.out"; then
+  pass "an answer the HUD took back in the same instant is not taken by dw too: dw takes ask-answer.<id> by rename"
+else
+  fail "answer taken back by the HUD: rc=$taken_rc out=$(cat "$card_home/taken.out") err=$(cat "$card_home/taken.err")"
+fi
+
+# Value: protects=issue 71: dw start and dw end remove the Prompt card's files (ask.json, ask-waiter, every
+#   ask-answer.<id>, and ask-playground of issue 74), so a card, a waiter, an answer or a Playground mark of an earlier
+#   walkthrough is never read by the next one;
+#   fails_when=cmd_start leaves ask.json (the new HUD would show the old card), or cmd_end leaves ask-waiter, an
+#   ask-answer.<id> or ask-playground;
+#   seam=dw's functions sourced with the stand-ins of the cmd_start and cmd_end cases above; the files planted first;
+#   no_claim=the HUD's own reading of those files at launch
+plant_card_files() {
+  printf '{"id":"old-1","text":"前のカード"}' > "$1/ask.json"
+  printf '99999 old-1' > "$1/ask-waiter"
+  printf 'old-1 ok\n' > "$1/ask-answer.old-1"
+  printf 'old-2 no\n' > "$1/ask-answer.old-2"
+  printf 'old-1 1765775100' > "$1/ask-playground"
+}
+card_files_left() {
+  local left=""
+  for f in "$1/ask.json" "$1/ask-waiter" "$1"/ask-answer.* "$1/ask-playground"; do [ -e "$f" ] && left="$left ${f##*/}"; done
+  printf '%s' "${left# }"
+}
+card_start_home="$scratch/ask-card-start"
+mkdir -p "$card_start_home/bridge"
+plant_card_files "$card_start_home"
+DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" \
+  env -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_AGENT CLAUDE_CODE_SESSION_ID="cc-card" CLAUDE_PID=12345 \
+  bash -c '
+    source "$1"
+    need() { :; }; hud_alive() { return 1; }; end_ad_session() { :; }
+    agent-desktop() { return 0; }; owner_pid() { :; }; window_for_tty() { :; }
+    launch_hud() { :; }; focused_brief() { :; }; sleep() { :; }
+    cmd_start --name card-files
+  ' _ "$scratch/dwlib" >/dev/null 2>&1
+start_left=$(card_files_left "$card_start_home")
+plant_card_files "$card_start_home"
+DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" bash -c '
+  source "$1"
+  hud_alive() { return 1; }
+  end_ad_session() { :; }
+  cmd_end
+' _ "$scratch/dwlib" >/dev/null 2>&1
+end_left=$(card_files_left "$card_start_home")
+if [ -z "$start_left" ] && [ -z "$end_left" ]; then
+  pass "dw start and dw end remove ask.json, ask-waiter, every ask-answer.<id> and ask-playground"
+else
+  fail "the Prompt card's files left: after dw start '$start_left', after dw end '$end_left'"
 fi
 
 echo "== The real-pointer preview check's guards (hud-preview-pointer-check)"
@@ -7535,7 +8677,7 @@ if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
     "dw debug attach refused by the IDE" "dw debug attach with a headers file" "dw debug attach @chrome" "dw debug attach @chrome never listed" \
     "dw debug break with a bad point" "dw debug break on the user's breakpoint" "dw debug wait while running" "dw debug wait at a Pause" \
     "dw debug show" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
-    "dw debug resume beside another session's Note" \
+    "dw debug resume beside another session's Note" "dw code's ide-action" \
     "dw debug resume over the Hold limit" "dw debug end" "dw end with a Debug session" "dw debug with the bridge" "dw debug wait after stop" \
     "dw debug browser" "dw debug cookie" "dw doctor's debugger lines" "dw debug break after a removal in the IDE" \
     "dw debug attach on PhpStorm beside dw's Debug browser" "dw debug show ended by the gate" "dw debug end with an IDE that is gone" \
@@ -8916,25 +10058,28 @@ else
 fi
 
 # Value: protects=issue 50, criterion 12: resume lets the session run on without waiting for its next pause (RESUME,
-#   timeout 0) and takes the Note of the Pause that is over off the screen; --keep-note leaves it;
-#   fails_when=the command hangs until the next breakpoint, or the Note of an old Pause stays beside a running program;
-#   seam=the stand-in IDE; a note.json as dw note leaves it; no_claim=the HUD removing the popup: live check L4
+#   timeout 0) and takes the Note of the Pause that is over off the screen; --keep-note leaves it; and (issue 78) a
+#   Note the reader keeps (dw note --keep) stays;
+#   fails_when=the command hangs until the next breakpoint, the Note of an old Pause stays beside a running program, or
+#   resume clears every Note (dw note --clear) and the answer the reader kept goes with the Pause;
+#   seam=the stand-in IDE; a note.json and a kept Note as dw note leaves them; no_claim=the HUD removing the popup: live check L4
 # Arrange
 debug_attached
 debug_pauses
 debug_dw wait
-mkdir -p "$debug_home/explain"
+mkdir -p "$debug_home/explain/kept"
 printf '{"id":"1"}' > "$debug_home/explain/note.json"
+printf '{"id":"9-9","seq":1}' > "$debug_home/explain/kept/9-9.json"
 # Act
 debug_dw resume s --keep-note
 kept="$code:$([ -f "$debug_home/explain/note.json" ] && echo kept):$(jq -r '.sessions["sess-1"].state' "$debug_dir/ide/scene.json"):$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME")' | wc -l | tr -d ' ')"
 debug_pauses
 debug_dw resume s
 # Assert
-if [ "$code" = 0 ] && [ "$kept" = "0:kept:running:1" ] && [ ! -e "$debug_home/explain/note.json" ] \
+if [ "$code" = 0 ] && [ "$kept" = "0:kept:running:1" ] && [ ! -e "$debug_home/explain/note.json" ] && [ -f "$debug_home/explain/kept/9-9.json" ] \
   && [ "$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME") | [.sessionId, .timeout]')" = '["sess-1",0]
 ["sess-1",0]' ]; then
-  pass "dw debug resume sends RESUME with timeout 0 and removes the Note, or keeps it with --keep-note"
+  pass "dw debug resume sends RESUME with timeout 0 and removes the Note, or keeps it with --keep-note, and leaves kept Notes"
 else
   fail "dw debug resume (exit $code): $out | kept: $kept | $(debug_calls xdebug_control_session)"
 fi
@@ -8964,6 +10109,28 @@ if [ "$shown" = t ] && [ "$after_other" = "0:stays" ] && [ "$code" = 0 ] && [ ! 
   pass "dw debug resume leaves the Note of another session's Pause, and removes it when that session runs on"
 else
   fail "dw debug resume beside another session's Note: shown by '$shown' | resume s $after_other | resume t $code:$out | $(ls "$debug_home/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own
+#   ActivateProjectToolWindow: debug.mjs ide-action calls invoke_ide_action with the action and the project's folder,
+#   and a usage without an action is refused before the IDE hears of it;
+#   fails_when=the subcommand is missing from the build (dw code would then fall back to a click), sends no projectPath
+#   (the IDE picks another open project), or calls the IDE with nothing to do;
+#   seam=the built debug.mjs against the stand-in IDE;
+#   no_claim=that PhpStorm moves the focus (tried against a real IDE in CI, references/developing.md)
+# Arrange
+debug_fresh
+debug_scene ide '{}'
+# Act
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_run ide-action --ide phpstorm --project "$debug_web" ActivateProjectToolWindow
+acted="$code:$out"
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_run ide-action --ide phpstorm --project "$debug_web"
+# Assert
+if [ "$acted" = "0:ide-action: ActivateProjectToolWindow" ] && [ "$code" = 1 ] && grep -q 'usage: debug.mjs ide-action' <<< "$out" \
+  && [ "$(debug_calls invoke_ide_action)" = "$(jq -nc --arg p "$debug_web" '{actionId: "ActivateProjectToolWindow", projectPath: $p}')" ]; then
+  pass "dw code's ide-action runs ActivateProjectToolWindow in the project over the IDE's MCP server, and refuses a usage without an action"
+else
+  fail "dw code's ide-action: $acted | without an action $code:$out | calls $(debug_calls invoke_ide_action)"
 fi
 
 # Value: protects=issue 50, criterion 13: a session paused longer than its Hold limit is resumed all the same, with a

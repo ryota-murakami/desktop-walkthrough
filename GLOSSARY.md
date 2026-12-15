@@ -17,6 +17,10 @@ _Avoid_: demo, tour
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
 
+**Playground**:
+The user's own editor and local environment, where they go from a Walkthrough's pages to try things themselves; the reading card's feedback button of that name says they went. What the Walkthrough set up may be changed or gone when they come back.
+_Avoid_: sandbox, try-it mode
+
 **Handout**:
 One file made from a Record's pages, in the Explainer's order and look but without the HUD's controls, for people who did not watch the Walkthrough.
 _Avoid_: exported explainer, shared explainer (the Explainer is the panel on screen)
@@ -34,8 +38,8 @@ _Avoid_: toolbar
 The panel of numbered pages that carry the reasoning.
 
 **Note**:
-A short explanation shown beside the thing it explains.
-_Avoid_: popup, tooltip
+A short explanation shown beside the thing it explains. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
+_Avoid_: popup, tooltip, banner
 
 **Code preview**:
 The code a link on an Explainer page points at, in a panel of its own beside the Explainer: shown while the pointer rests on the link, kept once pinned. A button in its header copies that code.
@@ -92,7 +96,7 @@ A named arrangement of the HUD's surfaces on the screen, chosen in the settings 
 _Avoid_: preset, レイアウト; `dw layout` is an older command that puts two app windows side by side, not a Layout
 
 **Default Layout**:
-The Layout with the Status bar directly under the macOS menu bar, across the whole screen and about as high as the menu bar (24 to 44 pt), and every other surface clear of it. A HUD applies it once by itself at its first launch, and whenever it is chosen.
+The Layout with the Status bar directly under the macOS menu bar, across the whole screen and about as high as the menu bar (24 to 44 pt), and every other surface clear of it. A HUD applies it once by itself at its first launch, and whenever it is chosen. `解除（前の配置に戻す）`, under it in the same menu, turns it off: the surfaces go back where they were before it was applied.
 _Avoid_: top bar, menu bar mode
 
 ### Inside the Mirror
@@ -115,6 +119,10 @@ _Avoid_: message box, text box, prompt box
 **Prompt**:
 What the user sends to the Session to start or steer a turn.
 _Avoid_: message (every Row is a message of some kind)
+
+**Draft**:
+Text in the Input box that has not been sent. While the box has the keyboard, and for 30 s after a Draft lost it, the agent's screen steps wait (`typing`); after that the Mirror's button carries a dot.
+_Avoid_: unsent message, pending input (that is a press on its way to the Session)
 
 ### Machinery
 

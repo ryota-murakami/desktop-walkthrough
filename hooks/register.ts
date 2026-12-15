@@ -20,7 +20,8 @@ export { maskSecrets } from './secrets'
  * - `bridge/owner`         dw → mod   id of the session the walkthrough belongs to
  * - `bridge/mod.log`       mod → dw   one line per load: time and session id
  * - `bridge/state.json`    mod → HUD  `{ busy, turnId, stopped, sessionId, at, tools }`
- * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box
+ * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box, and `{"text": "...", "card": true}`
+ *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
  * - `bridge/control.jsonl` HUD → mod  `{"cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
  * - `bridge/stop`          both       "on" / "off": the one source of truth for stop
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
@@ -699,13 +700,18 @@ async function pollInbox($: EngineInterface) {
       break
     }
     const text = typeof item.parsed.text === 'string' ? item.parsed.text.trim() : ''
-    if (text === '') {
+    // A press on the Prompt card answers a question asked before the Stop and may be a stray click: while
+    // stopped it is dropped, and only a typed Prompt goes on (issue 71). Stop is read for card lines alone
+    const isCard = item.parsed.card === true
+    if (text === '' || (isCard && (await isStopOn($)))) {
+      if (S.inboxAnchoredKey !== ownerKey) return
       S.inboxOffset = item.endOffset
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
       continue
     }
     let submittedViaPrompt = false
+    let droppedCard = false
     let stopBoundary: StopBoundary = { controlSize: -1, stopSeq: S.stopSeq }
     try {
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
@@ -716,6 +722,9 @@ async function pollInbox($: EngineInterface) {
         if (result?.deny !== undefined) {
           throw new Error(`session.append denied: ${result.deny}`)
         }
+      } else if (isCard && (await isStopOn($))) {
+        // Stop came since the look above: the card's press is dropped here too, never submitted as a Prompt
+        droppedCard = true
       } else {
         // Idle (or stopped): snapshot Stop boundary before submit so a Stop pressed while pending is preserved
         stopBoundary = await captureStopBoundary($, p.control)
@@ -755,12 +764,14 @@ async function pollInbox($: EngineInterface) {
     S.inboxOffset = item.endOffset
     S.inboxFailedOffset = -1
     S.inboxFailures = 0
+    if (droppedCard) continue
     // Discard shared-file completion effects if another session took ownership while delivery was pending
     if (!(await isSameActiveOwner($, p, ownerKey))) {
       await deactivateIfSameGeneration($, ownerKey)
       return
     }
-    if (submittedViaPrompt) {
+    // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays, whichever way it was set
+    if (submittedViaPrompt && !isCard) {
       await liftStopIfSuperseded($, p, stopBoundary, ownerKey, true)
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return

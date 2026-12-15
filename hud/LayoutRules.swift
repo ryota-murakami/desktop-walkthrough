@@ -1,7 +1,10 @@
 // The rules of the layouts in the settings card's `Layout` menu, as plain functions: where the Status
 // bar goes in Default Layout, how another surface keeps clear of the bar's strip, the area the other
-// surfaces may take, and how high the bar's controls are. Foundation only: scripts/hud-unit compiles
-// this file without the rest of the HUD (hud-tests/unit/LayoutRulesTests.swift).
+// surfaces may take, where turning the layout off puts them, and how high the bar's controls are.
+// Foundation and CoreGraphics only: scripts/hud-unit compiles this file without the rest of the HUD
+// (hud-tests/unit/LayoutRulesTests.swift). CoreGraphics is named for the Equatable of CGRect and CGPoint
+// inside LayoutReturn, which Foundation alone does not bring into this file.
+import CoreGraphics
 import Foundation
 
 /// Default Layout: the Status bar directly under the macOS menu bar, across the whole screen and about
@@ -20,8 +23,8 @@ enum LayoutRule {
     static let tolerance = 0.5
     /// Seconds the surfaces take to reach their places when a layout is chosen.
     static let moveSeconds = 0.25
-    /// Seconds the status line says that the layout was applied at the first launch, unless a
-    /// narration replaces it sooner.
+    /// Seconds the status line says what Default Layout did (applied at the first launch, or turned
+    /// off), unless a narration replaces it sooner.
     static let noticeSeconds = 4.0
 
     /// Height of the menu bar's strip at the top of a screen, in points.
@@ -394,6 +397,126 @@ extension LayoutRule {
     /// @returns The record, with `top` only while the bar is in the layout ({@link LayoutRule.isIn}).
     static func record(name: String, pid: Int, screen: CGRect, bar: CGRect, primary: Bool, layout: CGRect) -> LayoutRecord {
         LayoutRecord(name: name, pid: pid, screen: screen, bar: bar, primary: primary, top: isIn(bar, layout: layout) ? top(screen: screen, bar: bar) : nil)
+    }
+}
+
+/// One set of kept frame files, as the HUD read it from `layout-last/` or `layout-before/`.
+///
+/// Why it exists: turning Default Layout off puts the surfaces back at frames kept before it was
+/// applied, and which kept frame counts is a rule ({@link LayoutRule.offPlan}) that a test reads
+/// without files. Made by `HUD.turnOffLayout`.
+struct KeptFrames: Equatable {
+    /// True when the set's mark `.kept` is there: every copy of the set was made.
+    let whole: Bool
+    /// The text of each file of the set that is there, by its name (`hud-position`, `hud-width`,
+    /// `hud-height`, `explain-frame`, `mirror-frame`, `ask-position`).
+    let files: [String: String]
+}
+
+/// Where turning Default Layout off puts one surface.
+enum LayoutReturn<Place: Equatable>: Equatable {
+    /// The place a kept set holds: the surface's file is written back as that set keeps it. `set` is
+    /// the set's index in the list {@link LayoutRule.offPlan} was given.
+    case kept(set: Int, place: Place)
+    /// The surface's default frame: its file is removed.
+    case byDefault
+
+    /// The index of the set the surface's file is written back from; nil at its default frame.
+    var set: Int? {
+        if case let .kept(set, _) = self { return set }
+        return nil
+    }
+}
+
+/// Where turning Default Layout off puts every surface ({@link LayoutRule.offPlan}).
+struct LayoutOffPlan: Equatable {
+    /// The Status bar's frame.
+    let bar: CGRect
+    /// The set whose three files of the bar are written back as it keeps them; nil for the frame a HUD
+    /// gave the bar before layouts, which is saved in all three.
+    let barSet: Int?
+    let explainer: LayoutReturn<CGRect>
+    let mirror: LayoutReturn<CGRect>
+    /// A Prompt card the user placed: the card's lower-left corner (`ask-position`).
+    let promptCard: LayoutReturn<CGPoint>
+}
+
+extension LayoutRule {
+    /// The frame a HUD gave the Status bar before layouts: min(1240, screen width − 40) by 60 pt, centred
+    /// on the screen, 22 pt above its lower edge.
+    ///
+    /// @param screen - The frame of the screen the bar is on.
+    static func frameBeforeLayouts(screen: CGRect) -> CGRect {
+        let width = min(widthBeforeLayouts, Double(screen.width) - 40)
+        return CGRect(x: Double(screen.midX) - width / 2, y: Double(screen.minY) + 22, width: width, height: heightBeforeLayouts)
+    }
+
+    /// Where the surfaces go when Default Layout is turned off (issue 75).
+    ///
+    /// Why it exists: the settings card's `Layout` menu turns the layout off, and that puts every
+    /// surface back where it was before the layout was applied, read from the sets kept then.
+    /// Called by `HUD.turnOffLayout` before anything moves.
+    ///
+    /// The bar takes the first set that is whole, whose files give a frame on a connected screen (as
+    /// a launch reads them: {@link LayoutRule.launchFrame}, {@link LayoutRule.isOnScreen}) that is not
+    /// Default Layout itself on any screen ({@link LayoutRule.isIn}); without one, the frame a HUD gave
+    /// it before layouts. Each other surface takes the first whole set: no file there means its default
+    /// frame, and a file that cannot be read or holds a frame on no screen sends it to the next set.
+    ///
+    /// @param sets - The kept sets in their order: `layout-last/`, then `layout-before/`.
+    /// @param screen - The frame of the screen the bar is on.
+    /// @param layout - Default Layout's frame for the bar on that screen.
+    /// @param screens - The frames of the connected screens.
+    /// @param layouts - Default Layout's frame for the bar on each connected screen.
+    /// @returns Where each surface goes, and which set each file is written back from.
+    ///
+    /// @example
+    /// ```swift
+    /// LayoutRule.offPlan(sets: [], screen: CGRect(x: 0, y: 0, width: 1728, height: 1117), layout: CGRect(x: 0, y: 1069, width: 1728, height: 24),
+    ///                    screens: [CGRect(x: 0, y: 0, width: 1728, height: 1117)], layouts: [CGRect(x: 0, y: 1069, width: 1728, height: 24)])
+    /// // bar (244, 22, 1240, 60), barSet nil, every other surface .byDefault
+    /// ```
+    static func offPlan(sets: [KeptFrames], screen: CGRect, layout: CGRect, screens: [CGRect], layouts: [CGRect]) -> LayoutOffPlan {
+        // A set counts only once every copy of it was made
+        let whole = sets.enumerated().filter { $0.element.whole }
+        /// The numbers a file holds, read as the HUD reads its frame files; nil without the file.
+        func numbers(_ text: String?) -> [Double]? {
+            text.map { $0.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+        }
+        func point(_ text: String?) -> CGPoint? { numbers(text).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil } }
+        func number(_ text: String?) -> Double? { numbers(text).flatMap { $0.count == 1 ? $0[0] : nil } }
+        func rect(_ text: String) -> CGRect? { numbers(text).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil } }
+        // The bar: the first whole set whose files give a frame it can take, read as a launch reads them
+        var bar: (frame: CGRect, set: Int)?
+        for (index, set) in whole {
+            let place = point(set.files["hud-position"])
+            let width = number(set.files["hud-width"]), height = number(set.files["hud-height"])
+            // A place takes the width a version before layouts gave it on the screen that holds it, as placeStatusBar does
+            let tentative = launchFrame(screen: screen, layout: layout, place: place, width: width, height: height)
+            let home = place == nil ? screen : (screens.first { isOnScreen(tentative, screens: [$0]) } ?? screen)
+            let frame = launchFrame(screen: home, layout: layout, place: place, width: width, height: height)
+            if isOnScreen(frame, screens: screens), !layouts.contains(where: { isIn(frame, layout: $0) }) {
+                bar = (frame, index)
+                break
+            }
+        }
+        /// Another surface: the first whole set says where it goes.
+        func surface<Place: Equatable>(_ name: String, read: (String) -> Place?, fits: (Place) -> Bool) -> LayoutReturn<Place> {
+            for (index, set) in whole {
+                // No file: the surface followed its default frame when the set was kept
+                guard let text = set.files[name] else { return .byDefault }
+                // A frame it can take; one that cannot be read or lies on no screen sends it to the next set
+                if let place = read(text), fits(place) { return .kept(set: index, place: place) }
+            }
+            return .byDefault
+        }
+        // The Explainer's and the Mirror's own test of a saved frame: a connected screen intersects it
+        let onAScreen: (CGRect) -> Bool = { frame in screens.contains { $0.intersects(frame) } }
+        return LayoutOffPlan(bar: bar?.frame ?? frameBeforeLayouts(screen: screen), barSet: bar?.set,
+                             explainer: surface("explain-frame", read: rect, fits: onAScreen),
+                             mirror: surface("mirror-frame", read: rect, fits: onAScreen),
+                             // A card keeps a strip of itself on screen wherever its place is (HUD.askFrame)
+                             promptCard: surface("ask-position", read: point, fits: { _ in true }))
     }
 }
 

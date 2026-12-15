@@ -48,12 +48,13 @@ run() {
 bash_syntax() {
   /bin/bash -n scripts/dw && /bin/bash -n scripts/agy-hook && /bin/bash -n scripts/check && /bin/bash -n scripts/typecheck-hooks && /bin/bash -n scripts/hud-golden \
     && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check && /bin/bash -n scripts/hud-unit \
-    && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check
+    && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check \
+    && /bin/bash -n scripts/hud-mirror-pointer-check
 }
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
-  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/agy-hook scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check
+  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/agy-hook scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check
 }
 
 # The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
@@ -82,6 +83,15 @@ preview_pointer_check_types() {
     [ "$file" = hud/main.swift ] || sources+=("$file")
   done
   swiftc -typecheck "${sources[@]}" hud-tests/support/Report.swift hud-tests/preview-pointer/*.swift
+}
+
+# The same for the Mirror's real-pointer check (issue 77), which runs in CI only
+mirror_pointer_check_types() {
+  local sources=() file
+  for file in hud/*.swift; do
+    [ "$file" = hud/main.swift ] || sources+=("$file")
+  done
+  swiftc -typecheck "${sources[@]}" hud-tests/support/Report.swift hud-tests/mirror-pointer/*.swift
 }
 
 # Every surface of the HUD is placed and clamped inside HUD.usableFrame(of:), which keeps it clear of the
@@ -189,11 +199,17 @@ indexed_cases() {
     for my $name (grep { exists $section{$_} } @indexing) {
       my %has = map { %{ $cases{$_} } } @{ $folders_of{$name} };
       my %claimed;
-      # The first cell of each line of a table
-      for my $line (split /^/, $section{$name}) {
-        next if $line !~ /^\|([^|]*)\|/;
-        my $cell = $1;
-        $claimed{$_} = 1 for $cell =~ /\b([UVWR]\d+)\b/g;
+      # The first cell of each row of a table. A row may be indented, and in a table that has its delimiter row
+      # (--- | ---) it may go without outer pipes; a pipe in a line of prose makes no row
+      for my $block (split /\n[ \t]*\n/, $section{$name}) {
+        my $delimited = $block =~ /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*(?::?-+:?)?[ \t]*$/m;
+        for my $line (split /\n/, $block) {
+          my $cell;
+          if ($line =~ /^[ \t]*\|([^|]*)\|/) { $cell = $1 }
+          elsif ($delimited && $line =~ /^[ \t]*([^|]*)\|/) { $cell = $1 }
+          next if !defined $cell;
+          $claimed{$_} = 1 for $cell =~ /\b([UVWR]\d+)\b/g;
+        }
       }
       # Both ends of each range with one letter at both ends
       while ($section{$name} =~ /\b([UVWR])(\d+) to ([UVWR])(\d+)\b/g) {
@@ -358,7 +374,7 @@ PY
 
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 if command -v shellcheck >/dev/null 2>&1; then
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
@@ -368,6 +384,7 @@ run "HUD: surfaces keep to HUD.usableFrame, which is the one reader of a screen'
 run "HUD acting check: swiftc -typecheck" acting_check_types
 run "HUD preview check: swiftc -typecheck" preview_check_types
 run "HUD preview pointer check: swiftc -typecheck" preview_pointer_check_types
+run "HUD Mirror pointer check: swiftc -typecheck" mirror_pointer_check_types
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases

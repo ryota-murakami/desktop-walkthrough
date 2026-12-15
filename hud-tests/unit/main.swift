@@ -1,7 +1,8 @@
 // Unit and render tests of the HUD's rules, run by scripts/hud-unit: the plain functions of
-// hud/ActingRules.swift, hud/BorderGlow.swift, hud/PopupFrame.swift, hud/CodePreviewRules.swift and
-// hud/LayoutRules.swift (the U tests), and the acting label drawn off screen (the V tests). No screen
-// and no permission are needed. Exit status: 0 when every test passed, 1 otherwise.
+// hud/ActingRules.swift, hud/BorderGlow.swift, hud/PopupFrame.swift, hud/CodePreviewRules.swift,
+// hud/LayoutRules.swift, hud/MirrorFocusRules.swift and hud/ModifierRelease.swift (the U tests), and the
+// acting label drawn off screen (the V tests). No screen and no permission are needed. Exit status: 0 when
+// every test passed, 1 otherwise.
 import Foundation
 
 let report = TestReport(script: "hud-unit")
@@ -45,8 +46,11 @@ barControlHeightTests(report)
 layoutStateTests(report)
 launchFrameTests(report)
 layoutRecordTests(report)
+layoutOffTests(report)
 mirrorFocusRuleTests(report)
 mirrorPageFocusStateTests(report)
+mirrorDraftHoldTests(report)
+modifierReleaseTests(report)
 barPointerTests(report)
 layoutEdgeTests(report)
 menuBarStateRuleTests(report)
@@ -58,4 +62,12 @@ answerRouteTests(report)
 appearanceRuleTests(report)
 liquidGlassRuleTests(report)
 parkedPromptRuleTests(report)
+sharedFileTests(report)
+askHandoverTests(report)
+askWaiterTests(report)
+playgroundTests(report)
+promptCardLayoutTests(report)
+noteRowTests(report)
+notePanelTests(report)
+selectionBandTests(report)
 exit(report.finish())

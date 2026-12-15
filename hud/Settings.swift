@@ -18,7 +18,8 @@ struct Setting {
         case shortcut
         /// One of named options, stored as its index. The row's pull-down button names the option in
         /// effect ({@link SettingsStore.current}); choosing one, the one in effect too, stores its
-        /// index and runs the setting's action.
+        /// index and runs the setting's action. The setting's `offTitle` adds an item that turns the
+        /// option in effect off.
         case choice(options: [String])
     }
     let id: String
@@ -35,6 +36,10 @@ struct Setting {
     var hasDirectControl = false
     /// Unit written after a slider's value, e.g. "pt" (nil: the value is shown as a percentage).
     var unit: String? = nil
+    /// Title of a `.choice` setting's last item, under a separator: it turns the option in effect off.
+    /// Enabled while an option is in effect ({@link SettingsStore.current}); choosing it stores nothing
+    /// and runs the action `<id>.off` (nil: no such item).
+    var offTitle: String? = nil
 }
 
 /// A group of settings with a heading.
@@ -66,8 +71,9 @@ final class SettingsStore {
 
     /// Every option, in display order. Adding a line here adds it to the settings card.
     static let registry: [Setting] = [
-        Setting(id: "layout.name", section: "layout", title: "Layout を適用", symbol: "rectangle.topthird.inset.filled",
-                kind: .choice(options: LayoutRule.names), defaultValue: 0, short: "Layout"),
+        // Its menu applies a layout, the one in effect too, and its last item turns the layout off (issue 75)
+        Setting(id: "layout.name", section: "layout", title: "Layout", symbol: "rectangle.topthird.inset.filled",
+                kind: .choice(options: LayoutRule.names), defaultValue: 0, short: "Layout", offTitle: "解除（前の配置に戻す）"),
         Setting(id: "explain.visible", section: "explain", title: "解説を表示", symbol: "book",
                 kind: .toggle, defaultValue: 1, short: "解説", hasDirectControl: true),
         Setting(id: "explain.floating", section: "explain", title: "常にほかのウィンドウの手前に表示", symbol: "pin",
@@ -139,8 +145,8 @@ final class SettingsStore {
     /// True when `settings.json` existed at load time but did not parse as a JSON object: kept aside
     /// before the first save so the user's values are never silently overwritten with `{"layout.applied": 1}`.
     private(set) var unparseableOnLoad = false
-    /// Handlers of `.action` settings and of `.choice` settings (run when an option is chosen),
-    /// registered by the HUD at launch.
+    /// Handlers of `.action` settings and of `.choice` settings (run when an option is chosen, and under
+    /// `<id>.off` when the item of their `offTitle` is chosen), registered by the HUD at launch.
     var actions: [String: () -> Void] = [:]
     /// Which option of a `.choice` setting is in effect now, by setting id; nil when none is.
     ///

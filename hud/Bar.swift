@@ -674,6 +674,19 @@ extension HUD {
 
     func screenRect(of view: NSView) -> NSRect { panel.convertToScreen(view.convert(view.bounds, to: nil)) }
 
+    /// The status line while `typing` is on file: the user types, or a draft left in the Mirror waits
+    /// ({@link MirrorFocusRule.typingLine}). Called by {@link HUD.refresh}.
+    func typingStatusText() -> String {
+        MirrorFocusRule.typingLine(for: draftHold, summon: Shortcut(packed: settings.value("mirror.summonKey"))?.display)
+    }
+
+    /// The Mirror's button carries the dot of a waiting card while a draft left over 30 s waits in the Mirror
+    /// ({@link DraftHold.left}): the agent no longer waits for it, and the user sees where it is. Called by
+    /// {@link HUD.refresh}.
+    func showDraftOnMirrorButton() {
+        mirrorButton.badgeColor = draftHold == .left ? .systemOrange : nil
+    }
+
     /// Show the prompt's button on the bar while a question is open, and take it away afterwards.
     /// Called by {@link HUD.updateAsk} on every refresh tick.
     func setAskButton(shown: Bool) {

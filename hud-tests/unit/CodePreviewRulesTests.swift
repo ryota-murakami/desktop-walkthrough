@@ -1939,6 +1939,37 @@ func codePreviewFollowupTests(_ report: TestReport) {
                      "oversized, symlink, directory, FIFO, and missing files all return nil")
     }
 
+    // Value: protects=what dw note hands StatusHUD --mask-secrets-stdin comes back with its secret-shaped values masked and
+    //   every other byte as it was (Japanese text, Markdown, the last newline), so a Note's title and text reach the
+    //   panel, VoiceOver, the bar and the record masked;
+    //   fails_when=the mode writes its input through unmasked, drops or adds a byte of ordinary text, or answers 0 for
+    //   input that is no text;
+    //   seam=pipes in place of standard input and output; no_claim=that hud/main.swift calls it for --mask-secrets-stdin and
+    //   that dw note calls the program (scripts/dw-check holds dw note to its masker), and which shapes are secrets (U210)
+    report.test("U320", "StatusHUD --mask-secrets-stdin masks a token in a Note and leaves the rest of the text as it was") { expect in
+        // Arrange: the token is put together at run time, so that no scanner takes this file for a leak
+        let token = ["ghp", "1234567890abcdefghijklmnop"].joined(separator: "_")
+        func masked(_ input: Data) -> (status: Int32, text: String) {
+            let into = Pipe(), out = Pipe()
+            into.fileHandleForWriting.write(input)
+            into.fileHandleForWriting.closeFile()
+            let status = maskSecretsOfInput(from: into.fileHandleForReading, to: out.fileHandleForWriting)
+            out.fileHandleForWriting.closeFile()
+            return (status, String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+        }
+        // Act
+        let note = masked(Data("`Rule::exists` は **Boolean** を返さない。\n\nトークンは \(token) です。\n".utf8))
+        let nothing = masked(Data())
+        let noText = masked(Data([0xFF, 0xFE, 0xFD]))
+        // Assert
+        expect.equal(note.status, 0, "the exit status for a Note's text")
+        expect.equal(note.text, "`Rule::exists` は **Boolean** を返さない。\n\nトークンは ghp_••• です。\n", "the Note's text, masked")
+        expect.equal(nothing.status, 0, "the exit status for no input")
+        expect.equal(nothing.text, "", "what is written for no input")
+        expect.equal(noText.status, 1, "the exit status for input that is no UTF-8 text")
+        expect.equal(noText.text, "", "what is written for input that is no text")
+    }
+
     // Value: protects=Code previews mask literal secret shapes (aligned with hooks/secrets.ts) while keeping exact
     //   line counts so linked line numbers never shift and normal code/placeholders remain untouched;
     //   fails_when=any major secret family leaks unmasked, a multi-line private key collapses lines, or normal

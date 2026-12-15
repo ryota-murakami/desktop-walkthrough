@@ -5,9 +5,64 @@
 // - Light and dark system appearance resolution, surface palettes, and Mermaid theme choice
 // - Optional Liquid Glass gating and dimming alpha on macOS 26+
 // - Parked prompt card strip click and hand-button reveal state machine
+// - One line appended to a file that dw and the Bridges write too (the journal, the inbox, the control file)
+// - The Prompt card's ask.json taken by rename at a press, and a card that was not pressed put back
+// - The Prompt card's row of buttons: on two rows the feedback buttons under the text, the answers at the right
 //
 // Foundation only: scripts/hud-unit compiles this file alongside ActingRules.swift without AppKit or Carbon.
 import Foundation
+
+// MARK: - One Line Appended to a Shared File
+
+/// Appends a whole line to a file that other writers share: the journal of a Walkthrough Record, which
+/// `dw` appends to with `>>`, and the Bridge's `inbox.jsonl` and `control.jsonl`.
+///
+/// Why it exists: the HUD opened those files with `FileHandle(forWritingAtPath:)`, which follows a
+/// symbolic link (`dw` refuses a linked journal), sought to the end and wrote, so a line `dw` appended in
+/// between could be overwritten; and it returned without a word when a file could not be opened, so a
+/// press was counted as sent that never was (issue 71). Called by `appendJournal` and `appendLine` in
+/// hud/HUD.swift, the only two writers of those files in the HUD.
+enum SharedFile {
+    /// Append one line in one `write`, to a regular file only.
+    ///
+    /// The file is opened for appending, so the kernel puts the line at the end as it is when the line
+    /// is written; a link at `path` is not followed, and a pipe is not waited on.
+    ///
+    /// @param line - The whole line, its newline included.
+    /// @param path - The file to append to.
+    /// @param create - True for the Bridge's files, made 0600 when missing; false for the journal, which
+    ///   `dw` makes with the record and which the HUD never makes.
+    /// @returns True only when every byte of the line went into a regular file at `path`.
+    ///
+    /// A write that stored only a part of a line (a full disk) returns false and leaves that part in the file.
+    /// The next line must not be glued to it, or both are lost: every reader would see one line it cannot read.
+    /// So a file that does not end with a newline gets one first, and the part is a line of its own.
+    ///
+    /// @example
+    /// ```swift
+    /// SharedFile.append("{\"text\":\"次へ\"}\n", to: inboxPath, create: true) // false when the inbox is a link
+    /// ```
+    static func append(_ line: String, to path: String, create: Bool) -> Bool {
+        // O_NOFOLLOW: a link at the path fails the open; O_NONBLOCK: a pipe with no reader fails it at once
+        // O_RDWR, not O_WRONLY: the file's last byte is read before the line is written
+        let flags = O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0)
+        let fd = open(path, flags, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        // A pipe with a reader, a device or a socket opens all the same: only a regular file takes the line
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
+        var bytes = Array(line.utf8)
+        // What an earlier write left without its newline is ended first, in the same write as the line
+        var last: UInt8 = 0
+        if st.st_size > 0, pread(fd, &last, 1, st.st_size - 1) == 1, last != UInt8(ascii: "\n") {
+            bytes.insert(UInt8(ascii: "\n"), at: 0)
+        }
+        let count = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+        // A part of the line is no line: the caller handles it as not written
+        return count == bytes.count
+    }
+}
 
 // MARK: - Menu Bar Status Item
 
@@ -230,6 +285,109 @@ enum ShortcutConflictRule {
     }
 }
 
+// MARK: - The Prompt Card's ask.json Taken at a Press
+
+/// A card a press took from `ask.json`, held under a name only the HUD uses until it is removed or put back.
+struct HeldCard: Equatable {
+    /// Where the card is held.
+    let path: String
+    /// The id it holds; nil when the file is no JSON object with a string id (empty, or cut short).
+    let id: String?
+}
+
+/// How a press hands `ask.json` over between `dw` and the HUD, without a lock they share.
+///
+/// Why it exists: a press read the id in `ask.json` and removed the file in two steps, so a card `dw`
+/// wrote between them was lost (issue 71, point 6). A rename takes the file whole: what the HUD holds is
+/// the card that was there at that instant, and a card `dw` writes afterwards lands at `ask.json` beside
+/// it. Called by `HUD.answerAsk` and by the HUD's look at Stop.
+enum AskHandover {
+    /// Take `ask.json` by rename.
+    ///
+    /// @param path - `ask.json`.
+    /// @param held - The name the card is held under.
+    /// @returns The held card, or nil when there was none to take.
+    ///
+    /// @example
+    /// ```swift
+    /// AskHandover.take(askPath, holdingAt: askHeldPath)?.id // "1765780800-4242"
+    /// ```
+    static func take(_ path: String, holdingAt held: String) -> HeldCard? {
+        // One rename: dw's next card, written by its own rename, can only land beside what is held here
+        guard rename(path, held) == 0 else { return nil }
+        return HeldCard(path: held, id: id(at: held))
+    }
+
+    /// The id of the card in a file, without taking it.
+    ///
+    /// @param path - `ask.json`, or the name a card is held under.
+    /// @returns The string `id`, or nil when the file is missing or is no JSON object with one.
+    static func id(at path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
+    }
+
+    /// Put a held card back at `ask.json`, unless a card stands there now: that one is newer and wins.
+    ///
+    /// @param card - The card {@link take} held.
+    /// @param path - `ask.json`.
+    /// @returns True when the held card is back at `path`; false when a newer card was there, and the held one is gone.
+    @discardableResult
+    static func putBack(_ card: HeldCard, to path: String) -> Bool {
+        // RENAME_EXCL: the rename fails instead of replacing a card dw wrote while this one was held
+        if renamex_np(card.path, path, UInt32(RENAME_EXCL)) == 0 { return true }
+        unlink(card.path)
+        return false
+    }
+}
+
+// MARK: - The Prompt Card's Row of Buttons
+
+/// Where the buttons of a Prompt card go along their row.
+///
+/// Why it exists: a reading card carries two answers and two feedback buttons (読んでいます and Playground),
+/// about 434 pt in one row, so most reading cards take two rows; there the feedback buttons stood right
+/// beside the answers. On two rows they stand at the left edge of the text and the answers at the right,
+/// at least {@link twoRowGap} apart, so a press meant for one does not land on the other (issue 74). One
+/// row keeps today's order: the feedback buttons right before the answers. Called by `HUD.layoutAsk`.
+enum PromptCardLayoutRule {
+    /// Least space between the feedback buttons and the answers on a card of two rows.
+    static let twoRowGap: Double = 20
+
+    /// The width the row of buttons needs, from its first button to its last.
+    ///
+    /// @param feedbackWidth - The width of the feedback buttons together; 0 for a card without any.
+    /// @param noWidth - The width of the second answer.
+    /// @param okWidth - The width of the first answer.
+    /// @param gap - The space between the two answers.
+    /// @param twoRows - True when the buttons have a row of their own under the question.
+    static func buttonRowWidth(feedbackWidth: Double, noWidth: Double, okWidth: Double, gap: Double, twoRows: Bool) -> Double {
+        let answers = noWidth + gap + okWidth
+        guard feedbackWidth > 0 else { return answers }
+        return feedbackWidth + (twoRows ? twoRowGap : gap + 4) + answers
+    }
+
+    /// The left edges of the feedback buttons, the second answer and the first answer.
+    ///
+    /// @param cardWidth - The card's width.
+    /// @param textX - Where the question's text starts.
+    /// @param pad - The card's padding at its right edge.
+    /// @returns The answers from the right edge; the feedback buttons right before them on one row, under the
+    ///   text's left edge on two.
+    ///
+    /// @example
+    /// ```swift
+    /// PromptCardLayoutRule.buttonXs(cardWidth: 620, textX: 58, pad: 14, gap: 8, feedbackWidth: 222,
+    ///                               noWidth: 96, okWidth: 84, twoRows: true) // (58, 418, 522)
+    /// ```
+    static func buttonXs(cardWidth: Double, textX: Double, pad: Double, gap: Double, feedbackWidth: Double,
+                         noWidth: Double, okWidth: Double, twoRows: Bool) -> (feedback: Double, no: Double, ok: Double) {
+        let ok = cardWidth - pad - okWidth
+        let no = ok - gap - noWidth
+        return (twoRows ? textX : no - gap - 4 - feedbackWidth, no, ok)
+    }
+}
+
 // MARK: - System Notifications for Prompt Card
 
 /// Pure rules for sending a system notification when a prompt card waits out of sight or unanswered,
@@ -347,6 +505,8 @@ enum AskNotificationRule {
     /// @param label - The words on the pressed answer.
     /// @param secondAnswer - True for the second answer (`--no`, 中断 on a reading card), false for the first.
     /// @param readingCard - True when the card's `ask.json` holds `"read": true` ({@link isReadingCard}).
+    /// @param playgroundSince - The time of a Playground press on the card ({@link clock}), whose reminder this
+    ///   answer carries as its last line (issue 74); nil when there is none.
     /// @returns The `text` of the inbox line.
     ///
     /// @example
@@ -354,16 +514,110 @@ enum AskNotificationRule {
     /// lateAnswerMessage(question: "🙋 解説 2 を読む", label: "中断", secondAnswer: true, readingCard: true)
     /// // "[HUD] 🙋 解説 2 を読む → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"
     /// ```
-    static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, readingCard: Bool) -> String {
+    static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, readingCard: Bool,
+                                  playgroundSince: String? = nil) -> String {
         let pressed = "[HUD] \(question) → 「\(label)」を押しました"
         // Only a reading card's second answer is a pause; every other press keeps the plain message
-        return secondAnswer && readingCard ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
+        let answered = secondAnswer && readingCard ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
+        // After a Playground press, the last line reminds the agent to check what the walkthrough set up
+        return playgroundSince.map { answered + "\n" + playgroundReminder(since: $0) } ?? answered
+    }
+
+    /// The reading card's second feedback button, after 読んでいます: the user leaves the pages to try things in
+    /// their own editor and local environment (issue 74). `dw wait-user --read` puts it on every reading card.
+    static let playgroundLabel = "Playground"
+
+    /// The Playground button's tooltip.
+    static let playgroundToolTip = "自分のエディタで試してきます。Claude は何も触らずに待ちます。戻ったら「次へ」"
+
+    /// The second line of a Playground press on a reading card: what the press means for the agent.
+    static let playgroundPressLine = "利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。"
+
+    /// The message a feedback button sends to the agent.
+    ///
+    /// Why it exists: a Playground press says three things the label alone does not (the user tries things
+    /// themselves, may be away long, and may change what the walkthrough set up), so that the agent acts on
+    /// it without the manual in view, as the reply to 中断 does (issue 74). Called by `HUD.askExtraTapped`.
+    ///
+    /// @param question - The question as the session is told about it: its icon as text, then the words.
+    /// @param label - The words on the pressed button.
+    /// @param readingCard - True on a reading card ({@link isReadingCard}): only there is Playground the built-in button.
+    /// @returns The `text` of the inbox line: one line, and a second for Playground on a reading card.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます", readingCard: true)
+    /// // "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）"
+    /// ```
+    static func feedbackMessage(question: String, label: String, readingCard: Bool) -> String {
+        let pressed = "[HUD] フィードバック「\(label)」（確認「\(question)」は開いたままです）"
+        // A --button "Playground" an agent puts on another card stays a plain label
+        guard readingCard, label == playgroundLabel else { return pressed }
+        return pressed + "\n" + playgroundPressLine
+    }
+
+    /// The time of a Playground press on a card, from `ask-playground`.
+    ///
+    /// Why it exists: the HUD writes `<card id> <epoch>` at the first press, and the answer that follows on
+    /// that card, by `dw` or as a late answer, or the first Prompt, carries a reminder with its time
+    /// (issue 74). A mark of another card makes no reminder. Called by `HUD.updateAsk`, `HUD.answerAsk` and
+    /// `HUD.submitPrompt`.
+    ///
+    /// @param contents - The text of `ask-playground`.
+    /// @param cardID - The card asked about.
+    /// @returns When the press was, or nil for a mark of another card or a line of any other shape.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100", cardID: "1765780800-4242") // 2025-12-15 06:45 UTC
+    /// ```
+    static func playgroundMark(contents: String, cardID: String) -> Date? {
+        let parts = contents.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+        guard parts.count == 2, String(parts[0]) == cardID, let epoch = Int(parts[1]), epoch > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(epoch))
+    }
+
+    /// A time as `HH:MM`, the way the button and the reminder show the time of a press.
+    ///
+    /// @param date - The time.
+    /// @param timeZone - The clock it is read on: the Mac's own, or a fixed one in a test.
+    static func clock(_ date: Date, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// The Playground button after the press, until the card closes: `✓ Playground 14:05`.
+    ///
+    /// @param since - The time of the first press, as {@link clock} writes it.
+    static func playgroundPressedTitle(since: String) -> String { "✓ \(playgroundLabel) \(since)" }
+
+    /// The last line of what reaches the agent after a Playground press: the late answer on that card, or
+    /// the first Prompt from the Mirror.
+    ///
+    /// @param since - The time of the press, as {@link clock} writes it.
+    static func playgroundReminder(since: String) -> String {
+        "↩ \(since) から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。"
+    }
+
+    /// A Prompt from the Mirror, with the Playground reminder after the user's words when a press is not
+    /// yet followed by anything that carried it.
+    ///
+    /// Why it exists: the reader may come back by writing in the Mirror instead of pressing 次へ, and the
+    /// agent must check the state before it answers (issue 74). Called by `HUD.submitPrompt`.
+    ///
+    /// @param text - The Prompt as typed.
+    /// @param since - The time of the press, or nil when there is no reminder to carry.
+    static func promptCarryingPlayground(_ text: String, since: String?) -> String {
+        since.map { text + "\n" + playgroundReminder(since: $0) } ?? text
     }
 
     /// Where a press on a Prompt card goes, and whether the card's `ask.json` goes with it.
     enum AnswerRoute: Equatable {
         /// A `dw ask` / `dw wait-user` process waits for this card: `"<id> <answer>"` goes to
-        /// `ask-answer`, and `ask.json` is removed.
+        /// `ask-answer.<id>`, and `ask.json` is removed.
         case answer
         /// No process waits: the late answer goes to `bridge/inbox.jsonl`, and `ask.json` is removed.
         case lateAnswer
@@ -436,16 +690,69 @@ enum AskNotificationRule {
         firstAnswer && route != .lateAnswerToReplacedCard
     }
 
+    /// The `dw` process `ask-waiter` names, and the card it waits for.
+    ///
+    /// Why it exists: two `dw` may wait at once, the second having written its card over the first's;
+    /// a waiter counts only for its own card, so the HUD never hands one card's answer to the `dw` of
+    /// another, nor takes the second's answer back when the first ends (issue 71). Called by
+    /// `HUD.askWaiterAlive(for:)`.
+    ///
+    /// @param contents - The text of `ask-waiter`, as `cmd_ask` writes it: `<pid> <card id>`.
+    /// @returns The pid and the card id, or nil for anything else (a pid alone, a pid that is no number).
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.waiter(contents: "4242 1765780800-4242") // (pid: 4242, cardID: "1765780800-4242")
+    /// ```
+    static func waiter(contents: String) -> (pid: Int32, cardID: String)? {
+        let parts = contents.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", maxSplits: 1)
+        // A pid alone names no card: it waits for none the HUD could answer
+        guard parts.count == 2, let pid = Int32(parts[0]), pid > 0 else { return nil }
+        return (pid, String(parts[1]))
+    }
+
+    /// What the HUD does, at a refresh, about an answer it wrote to `ask-answer.<id>` for a waiting `dw`.
+    enum AnswerFollowUp: Equatable {
+        /// The file is gone: `dw` took it. Nothing more to do.
+        case taken
+        /// The file is there and its `dw` still waits: look again at the next refresh.
+        case waiting
+        /// The file is there and no `dw` waits for that card any more: remove the file, and, if that
+        /// worked, send the answer as a late one.
+        case takeBack
+    }
+
+    /// Decide what becomes of an answer the HUD wrote for a waiting `dw`.
+    ///
+    /// Why it exists: a `dw` that was killed, or that ended its wait because a message arrived, between
+    /// the HUD's look at the waiter and its write, never takes the answer, and the press was lost (issue
+    /// 71, point 1). The HUD looks again at every refresh until the file is gone. Called by
+    /// `HUD.followAskAnswer`.
+    ///
+    /// @param answerFileExists - True while `ask-answer.<id>` is there.
+    /// @param waiterAliveForCard - True while the pid in `ask-waiter` lives and names this card.
+    /// @returns `.taken`, `.waiting` or `.takeBack`.
+    ///
+    /// @example
+    /// ```swift
+    /// AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: false) // .takeBack
+    /// ```
+    static func answerFollowUp(answerFileExists: Bool, waiterAliveForCard: Bool) -> AnswerFollowUp {
+        // dw removes ask-waiter before its last look for the answer, so a file still there with no waiter is left for good
+        guard answerFileExists else { return .taken }
+        return waiterAliveForCard ? .waiting : .takeBack
+    }
+
     /// Decide where a press on a Prompt card goes.
     ///
     /// Why it exists: the HUD reads `ask.json` every 0.25 s, so `dw` may have put another card in its
-    /// place by the time the user presses the card on screen. Writing the old id to `ask-answer` then
+    /// place by the time the user presses the card on screen. Writing the old id's answer then
     /// leaves the new card's waiter without an answer, and removing `ask.json` takes the new card away
     /// before the user saw it (issue 68). Called by `HUD.answerAsk` on every press.
     ///
     /// @param cardID - The id of the card pressed, as the HUD last read it.
     /// @param idInAskJSON - The id `ask.json` holds at the press; nil when the file is gone or holds no id.
-    /// @param waiterAlive - True while the pid in `ask-waiter` lives.
+    /// @param waiterAlive - True while the pid in `ask-waiter` lives and names the card pressed.
     /// @returns `.answer` only for the card `ask.json` still holds and a live waiter.
     ///
     /// @example

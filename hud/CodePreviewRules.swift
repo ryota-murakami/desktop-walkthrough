@@ -1240,6 +1240,27 @@ private enum CodeSecretMasker {
     }()
 }
 
+/// `StatusHUD --mask-secrets-stdin`: the text read from `input`, its secret-shaped values masked, written to `output`.
+///
+/// Why it exists: `dw note` shows a title and a text the agent wrote. They reach the Note panel, VoiceOver, the
+/// bar (when a sixth kept Note closes the oldest), the record, and for a step the later Notes of its run. `dw` is
+/// a shell script with no masker of its own; the HUD's program has the Bridge's patterns ({@link maskCodeSecrets}).
+/// Called first by hud/main.swift, with standard input and output.
+///
+/// @param input - Where the text is read from, to its end.
+/// @param output - Where the masked text is written.
+/// @returns The exit status: 0, or 1 with nothing written when the input is not UTF-8 text.
+///
+/// @example
+/// ```swift
+/// exit(maskSecretsOfInput(from: .standardInput, to: .standardOutput))
+/// ```
+func maskSecretsOfInput(from input: FileHandle, to output: FileHandle) -> Int32 {
+    guard let text = String(data: input.readDataToEndOfFile(), encoding: .utf8) else { return 1 }
+    output.write(Data(maskCodeSecrets(text).utf8))
+    return 0
+}
+
 /// Mask literal secret shapes in Code preview text using the Bridge's patterns (`hooks/secrets.ts`),
 /// preserving line count so linked line numbers never shift.
 func maskCodeSecrets(_ text: String) -> String {

@@ -7,6 +7,11 @@
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
 // - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
 // - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
+// - One line appended to a file dw and the Bridges write too: whole, never through a link or into a pipe (U278 to U280)
+// - ask.json taken by rename at a press, a card not pressed put back, a newer card left in place (U281)
+// - Which dw waits for which card, and an answer whose dw is gone taken back (U282 and U283)
+// - The reading card's Playground button: its message, its mark, its button and its reminder (U284 to U287)
+// - The Prompt card's row of buttons on one row and on two (U288 and U289)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -570,5 +575,400 @@ func parkedPromptRuleTests(_ report: TestReport) {
         expect.equal(pointerLeft.revealArmed, true, "arms hover once pointer leaves strip")
         expect.equal(pointerReturned.hoverRevealed, true, "armed hover reveals card on strip entry")
         expect.equal(unpinnedLeft.hoverRevealed, false, "unpinned hover collapses when pointer leaves expanded card")
+    }
+}
+
+/// A scratch folder of the run's own, removed by the caller.
+///
+/// @param tag - What the folder is for, in its name.
+/// @returns The folder's path.
+private func scratchFolder(_ tag: String) -> String {
+    let folder = NSTemporaryDirectory() + "dw-\(tag)-\(UUID().uuidString)"
+    try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+/// The lines of a file, without their newlines; none for a file that is missing.
+private func lines(of path: String) -> [String] {
+    ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+}
+
+/// U278 to U280: one line appended to a file that `dw` and the Bridges write too (issue 71).
+func sharedFileTests(_ report: TestReport) {
+    // Value: protects=issue 71: a journal line the HUD writes while dw appends its own lines with >> overwrites none of
+    //   them: 100 lines from each writer, all 200 are in the file;
+    //   fails_when=SharedFile.append seeks to the end and writes without O_APPEND, so a line dw appended between the seek
+    //   and the write is written over;
+    //   seam=a /bin/sh loop appends with >> as journal_to in scripts/dw does, started first and running while the HUD's
+    //   lines go out; the file read back;
+    //   no_claim=a journal on a network volume, where O_APPEND may not hold; that every round makes the writers meet (the
+    //   HUD's lines are spread over dw's, and five rounds run, to make it likely)
+    report.test("U278", "a journal line the HUD writes while dw appends its own is never overwritten: 100 lines each, all 200 found") { expect in
+        // Arrange
+        let folder = scratchFolder("u278")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        // Five rounds: the writers meet in most rounds, so a lost line shows in nearly every run
+        var rounds: [(written: Int, found: [String])] = []
+        // Act
+        for round in 0..<5 {
+            let journal = "\(folder)/journal-\(round).md"
+            FileManager.default.createFile(atPath: journal, contents: nil)
+            let dw = Process()
+            dw.executableURL = URL(fileURLWithPath: "/bin/sh")
+            dw.arguments = ["-c", "i=0; while [ \"$i\" -lt 100 ]; do printf -- '- dw %s\\n' \"$i\" >> \"$1\"; i=$((i + 1)); done", "sh", journal]
+            try? dw.run()
+            // dw's first line is there before the HUD's: the two writers run at the same time
+            let started = Date()
+            while lines(of: journal).isEmpty, Date().timeIntervalSince(started) < 5 { usleep(200) }
+            var written = 0
+            for index in 0..<100 {
+                if SharedFile.append("- hud \(index)\n", to: journal, create: false) { written += 1 }
+                usleep(50)
+            }
+            dw.waitUntilExit()
+            rounds.append((written, lines(of: journal)))
+        }
+        // Assert
+        for (round, result) in rounds.enumerated() {
+            expect.equal(result.written, 100, "round \(round + 1): lines the HUD's appends said they wrote")
+            expect.equal(result.found.count, 200, "round \(round + 1): lines in the journal")
+            expect.equal(Set(result.found.filter { $0.hasPrefix("- dw ") }), Set((0..<100).map { "- dw \($0)" }), "round \(round + 1): dw's 100 lines")
+            expect.equal(Set(result.found.filter { $0.hasPrefix("- hud ") }), Set((0..<100).map { "- hud \($0)" }), "round \(round + 1): the HUD's 100 lines")
+        }
+    }
+
+    // Value: protects=issue 71: the HUD writes nothing through a link at journal.md, as dw refuses one (journal_writable);
+    //   a pipe at a Bridge file is not waited on, a pipe that has a reader and a folder take nothing; each says it was
+    //   not written;
+    //   fails_when=SharedFile.append follows a link, opens a pipe without O_NONBLOCK (it waits for a reader for good),
+    //   writes into whatever opens without asking fstat for a regular file, or reports a line it could not write as
+    //   written;
+    //   seam=a link, a pipe and a folder made in a scratch folder; the link's target read back;
+    //   no_claim=a link in a folder above the file (only the last part of the path is not followed, as dw's test reads it)
+    report.test("U279", "the HUD writes nothing through a link at journal.md, waits on no pipe and writes into no folder, and says so") { expect in
+        // Arrange
+        let folder = scratchFolder("u279")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let elsewhere = "\(folder)/elsewhere.md"
+        try? "kept\n".write(toFile: elsewhere, atomically: true, encoding: .utf8)
+        try? FileManager.default.createSymbolicLink(atPath: "\(folder)/journal.md", withDestinationPath: elsewhere)
+        _ = mkfifo("\(folder)/inbox.jsonl", 0o600)
+        try? FileManager.default.createDirectory(atPath: "\(folder)/control.jsonl", withIntermediateDirectories: false)
+        // Act
+        let throughLink = SharedFile.append("- 09:00:00 💬 フィードバック「読んでいます」\n", to: "\(folder)/journal.md", create: false)
+        // On a thread of its own: an append that waits for a reader of the pipe would hold the test for good
+        var intoPipe: Bool?
+        let pipeDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            intoPipe = SharedFile.append("{\"text\":\"次へ\"}\n", to: "\(folder)/inbox.jsonl", create: true)
+            pipeDone.signal()
+        }
+        let pipeAnswered = pipeDone.wait(timeout: .now() + 2) == .success
+        // The same pipe with a reader: it opens, and only fstat tells it from a file
+        let reader = open("\(folder)/inbox.jsonl", O_RDONLY | O_NONBLOCK)
+        let intoReadPipe = SharedFile.append("{\"text\":\"次へ\"}\n", to: "\(folder)/inbox.jsonl", create: true)
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let bytesInPipe = read(reader, &buffer, buffer.count)
+        close(reader)
+        let intoFolder = SharedFile.append("{\"cmd\":\"stop\"}\n", to: "\(folder)/control.jsonl", create: true)
+        // Assert
+        expect.equal(throughLink, false, "written through the link at journal.md")
+        expect.equal(lines(of: elsewhere), ["kept"], "the lines of the file the link points to")
+        expect.equal(pipeAnswered, true, "the append to a pipe nobody reads came back within 2 s")
+        expect.equal(intoPipe, false, "written into the pipe")
+        expect.equal(intoReadPipe, false, "written into the pipe that has a reader")
+        expect.equal(max(bytesInPipe, 0), 0, "bytes the reader of the pipe got")
+        expect.equal(intoFolder, false, "written into the folder")
+    }
+
+    // Value: protects=issue 71: the first press of a walkthrough finds no inbox.jsonl and makes it, readable by its owner
+    //   only; a journal that is missing is not made by the HUD (dw makes it with the record), and the line says it was
+    //   not written;
+    //   fails_when=SharedFile.append opens without O_CREAT for the Bridge's files (the first press is lost), with O_CREAT
+    //   for the journal (a record dw never made gets a journal), or with a mode others can read;
+    //   seam=missing files in a scratch folder; the file, its bytes and its mode read back;
+    //   no_claim=the umask of the HUD's process (0600 holds under every umask, which only removes bits)
+    report.test("U280", "the HUD makes a missing inbox readable by its owner only, and makes no journal that is missing") { expect in
+        // Arrange
+        let folder = scratchFolder("u280")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let inbox = "\(folder)/inbox.jsonl"
+        let journal = "\(folder)/journal.md"
+        // Act
+        let intoInbox = SharedFile.append("{\"text\":\"次へ\"}\n", to: inbox, create: true)
+        let intoJournal = SharedFile.append("- 09:00:00 💬 フィードバック「読んでいます」\n", to: journal, create: false)
+        let mode = ((try? FileManager.default.attributesOfItem(atPath: inbox))?[.posixPermissions] as? NSNumber)?.intValue ?? -1
+        // Assert
+        expect.equal(intoInbox, true, "the line written into the missing inbox")
+        expect.equal(lines(of: inbox), ["{\"text\":\"次へ\"}"], "the lines of the inbox")
+        expect.equal(String(mode, radix: 8), "600", "the inbox's mode")
+        expect.equal(intoJournal, false, "the line written into the missing journal")
+        expect.equal(FileManager.default.fileExists(atPath: journal), false, "a journal made by the HUD")
+    }
+
+    // Value: protects=a press pressed again after a write that stored only a part of its line (a full disk) reaches the
+    //   Bridge: the part is ended first, so the new line is a line of its own, and a file that ends with a newline (or
+    //   is empty) gets no empty line;
+    //   fails_when=SharedFile.append writes the line right after the part: both Bridges then read one line they cannot
+    //   parse and skip it, while the HUD says the press was sent and closes the card;
+    //   seam=an inbox whose last line has no newline, as a short write leaves it; the file's bytes read back;
+    //   no_claim=that a short write happens (a full disk is not made here), and the Bridges' reading of the lines
+    //   (hooks/register.test.ts)
+    report.test("U319", "a line appended after a part of a line starts on a line of its own") { expect in
+        // Arrange
+        let folder = scratchFolder("u319")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let cut = "\(folder)/cut.jsonl"
+        let whole = "\(folder)/whole.jsonl"
+        let empty = "\(folder)/empty.jsonl"
+        FileManager.default.createFile(atPath: cut, contents: Data("{\"text\":\"読んでいます\"}\n{\"text\":\"次".utf8))
+        FileManager.default.createFile(atPath: whole, contents: Data("{\"text\":\"読んでいます\"}\n".utf8))
+        FileManager.default.createFile(atPath: empty, contents: Data())
+        // Act
+        let afterCut = SharedFile.append("{\"text\":\"次へ\"}\n", to: cut, create: true)
+        let afterWhole = SharedFile.append("{\"text\":\"次へ\"}\n", to: whole, create: true)
+        let intoEmpty = SharedFile.append("{\"text\":\"次へ\"}\n", to: empty, create: true)
+        // Assert
+        expect.equal(afterCut, true, "the line written after a part of a line")
+        expect.equal(String(decoding: FileManager.default.contents(atPath: cut) ?? Data(), as: UTF8.self),
+                     "{\"text\":\"読んでいます\"}\n{\"text\":\"次\n{\"text\":\"次へ\"}\n", "the file that ended with a part of a line")
+        expect.equal(afterWhole, true, "the line written after a whole line")
+        expect.equal(String(decoding: FileManager.default.contents(atPath: whole) ?? Data(), as: UTF8.self),
+                     "{\"text\":\"読んでいます\"}\n{\"text\":\"次へ\"}\n", "the file that ended with a newline")
+        expect.equal(intoEmpty, true, "the line written into an empty file")
+        expect.equal(String(decoding: FileManager.default.contents(atPath: empty) ?? Data(), as: UTF8.self),
+                     "{\"text\":\"次へ\"}\n", "the file that was empty")
+    }
+}
+
+/// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).
+func askHandoverTests(_ report: TestReport) {
+    // Value: protects=issue 71, point 6: a press takes ask.json whole by rename, so a card dw writes after it lands
+    //   beside what the HUD holds instead of being read and then removed; a card that was not pressed goes back byte for
+    //   byte; when a newer card already stands at ask.json, the held one is dropped and the newer one stays;
+    //   fails_when=take reads ask.json and leaves it in place (a card written next is removed with it), take reports a
+    //   card when none was there, putBack overwrites a newer card (a plain rename) or leaves the held file behind;
+    //   seam=ask.json and the held name in a scratch folder, read back after each step;
+    //   no_claim=that answerAsk takes ask.json before it decides the route (W90 and W93 in hud-acting-check); a card dw
+    //   writes in the instant between take and putBack (the newer-card case stands in for it)
+    report.test("U281", "a press takes ask.json whole, puts back a card it did not press byte for byte, and lets a newer card win") { expect in
+        // Arrange
+        let folder = scratchFolder("u281")
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let ask = "\(folder)/ask.json"
+        let held = "\(folder)/.ask-pressed.json"
+        let older = #"{"id":"1-1","text":"このファイルを消しますか"}"#
+        let newer = #"{"id":"2-2","text":"この変更を送りますか"}"#
+        // Act: nothing to take
+        let none = AskHandover.take(ask, holdingAt: held)
+        // Act: a card taken and put back
+        try? older.write(toFile: ask, atomically: true, encoding: .utf8)
+        let taken = AskHandover.take(ask, holdingAt: held)
+        let askWhileHeld = FileManager.default.fileExists(atPath: ask)
+        let backAlone = taken.map { AskHandover.putBack($0, to: ask) }
+        let askAfterPutBack = try? String(contentsOfFile: ask, encoding: .utf8)
+        let heldAfterPutBack = FileManager.default.fileExists(atPath: held)
+        // Act: a card taken while a newer one is written at ask.json
+        let takenAgain = AskHandover.take(ask, holdingAt: held)
+        try? newer.write(toFile: ask, atomically: true, encoding: .utf8)
+        let backOverNewer = takenAgain.map { AskHandover.putBack($0, to: ask) }
+        let askAfterNewer = try? String(contentsOfFile: ask, encoding: .utf8)
+        let heldAfterNewer = FileManager.default.fileExists(atPath: held)
+        // Act: an empty ask.json, as a writer cut short leaves it
+        try? "".write(toFile: ask, atomically: true, encoding: .utf8)
+        let empty = AskHandover.take(ask, holdingAt: held)
+        // Assert
+        expect.equal(none, nil, "the card taken when there is no ask.json")
+        expect.equal(taken, HeldCard(path: held, id: "1-1"), "the card taken from ask.json")
+        expect.equal(askWhileHeld, false, "ask.json there while the card is held")
+        expect.equal(backAlone, true, "put back with no card at ask.json")
+        expect.equal(askAfterPutBack, older, "ask.json after the card was put back")
+        expect.equal(heldAfterPutBack, false, "the held file after the card was put back")
+        expect.equal(backOverNewer, false, "put back with a newer card at ask.json")
+        expect.equal(askAfterNewer, newer, "ask.json after a put-back met a newer card")
+        expect.equal(heldAfterNewer, false, "the held file after a put-back met a newer card")
+        expect.equal(empty, HeldCard(path: held, id: nil), "the card taken from an empty ask.json")
+    }
+}
+
+/// U282 and U283: which `dw` waits for which card, and what becomes of an answer written for one (issue 71).
+func askWaiterTests(_ report: TestReport) {
+    // Value: protects=issue 71: ask-waiter counts for the card it names only: "<pid> <card id>" gives both, and a pid
+    //   alone (as dw wrote it before), a pid that is no number, a line without a card or an empty file give no waiter,
+    //   so the HUD never hands one card's answer to the dw of another;
+    //   fails_when=waiter reads a pid alone as a waiter of any card, or drops the card id;
+    //   seam=none;
+    //   no_claim=that the pid lives (HUD.askWaiterAlive(for:) asks kill(pid, 0)); dw's side (scripts/dw-check)
+    report.test("U282", "ask-waiter names the dw and the card it waits for, and anything else is no waiter") { expect in
+        // Act
+        let named = AskNotificationRule.waiter(contents: "4242 1765780800-4242")
+        let withNewline = AskNotificationRule.waiter(contents: "4242 1765780800-4242\n")
+        let pidAlone = AskNotificationRule.waiter(contents: "4242")
+        let notANumber = AskNotificationRule.waiter(contents: "abc 1765780800-4242")
+        let empty = AskNotificationRule.waiter(contents: "")
+        // Assert
+        expect.equal(named.map { "\($0.pid) \($0.cardID)" }, "4242 1765780800-4242", "the waiter of \"4242 1765780800-4242\"")
+        expect.equal(withNewline.map { "\($0.pid) \($0.cardID)" }, "4242 1765780800-4242", "the waiter of the same line with a newline")
+        expect.equal(pidAlone.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of a pid alone")
+        expect.equal(notANumber.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of a pid that is no number")
+        expect.equal(empty.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of an empty file")
+    }
+
+    // Value: protects=issue 71, point 1: an answer the HUD wrote for a waiting dw is delivered once: gone means dw took
+    //   it; there with its dw still waiting means look again; there with no dw waiting for that card means the HUD takes
+    //   it back and sends it as a late answer;
+    //   fails_when=answerFollowUp waits for good on an answer whose dw is gone (the press is lost), or takes back an
+    //   answer dw already took or still waits for (it would be delivered twice);
+    //   seam=none;
+    //   no_claim=the race between the HUD's removal and dw's rename (W94 in hud-acting-check, and scripts/dw-check)
+    report.test("U283", "an answer whose dw is gone is taken back, one dw took is done, and one dw still waits for stays") { expect in
+        // Act
+        let taken = AskNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForCard: false)
+        let takenWhileWaiting = AskNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForCard: true)
+        let waiting = AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: true)
+        let left = AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: false)
+        // Assert
+        expect.equal(taken, .taken, "an answer file gone, no waiter")
+        expect.equal(takenWhileWaiting, .taken, "an answer file gone, its dw still alive")
+        expect.equal(waiting, .waiting, "an answer file there, its dw waiting")
+        expect.equal(left, .takeBack, "an answer file there, no dw waiting for its card")
+    }
+}
+
+/// U284 to U287: the reading card's Playground button and the reminder that follows a press on it (issue 74).
+func playgroundTests(_ report: TestReport) {
+    // Value: protects=issue 74: a press on Playground on a reading card tells the agent, in a second line, that the user
+    //   left to try things in their own editor, may be away long, and has probably changed what the walkthrough set up;
+    //   読んでいます keeps its one line, and a --button "Playground" on another card is a plain label;
+    //   fails_when=feedbackMessage drops or rewords the second line, adds it to every feedback press, or adds it on a card
+    //   that is not a reading card;
+    //   seam=none;
+    //   no_claim=that askExtraTapped sends this text (W96 in hud-acting-check)
+    report.test("U284", "Playground on a reading card sends a second line that says the user went to try things themselves; other presses send one") { expect in
+        // Arrange
+        let question = "🙋 ページ 4 を読んでください"
+        // Act
+        let playground = AskNotificationRule.feedbackMessage(question: question, label: "Playground", readingCard: true)
+        let reading = AskNotificationRule.feedbackMessage(question: question, label: "読んでいます", readingCard: true)
+        let elsewhere = AskNotificationRule.feedbackMessage(question: "🙋 設定を開いてください", label: "Playground", readingCard: false)
+        // Assert
+        expect.equal(playground, "[HUD] フィードバック「Playground」（確認「🙋 ページ 4 を読んでください」は開いたままです）\n利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。",
+                     "message of Playground on a reading card")
+        expect.equal(reading, "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）", "message of 読んでいます on a reading card")
+        expect.equal(elsewhere, "[HUD] フィードバック「Playground」（確認「🙋 設定を開いてください」は開いたままです）",
+                     "message of a --button Playground on a card that is not a reading card")
+    }
+
+    // Value: protects=issue 74: an answer that reaches the agent as a late answer after a Playground press ends with the
+    //   reminder to check the state, after the pause hint on 中断; an answer with no press is the message it always was;
+    //   fails_when=lateAnswerMessage drops the reminder, puts it before the pause hint, or adds it without a press;
+    //   seam=none;
+    //   no_claim=that answerAsk reads the mark of the card pressed and removes it (W97 in hud-acting-check)
+    report.test("U285", "a late answer after a Playground press ends with the reminder to check what the walkthrough set up") { expect in
+        // Arrange
+        let question = "🙋 ページ 4 を読んでください"
+        // Act
+        let next = AskNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, readingCard: true, playgroundSince: "14:05")
+        let paused = AskNotificationRule.lateAnswerMessage(question: question, label: "中断", secondAnswer: true, readingCard: true, playgroundSince: "14:05")
+        let noPress = AskNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, readingCard: true, playgroundSince: nil)
+        // Assert
+        expect.equal(next, "[HUD] 🙋 ページ 4 を読んでください → 「次へ」を押しました\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。",
+                     "late 次へ after a Playground press at 14:05")
+        expect.equal(paused, "[HUD] 🙋 ページ 4 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。",
+                     "late 中断 after a Playground press at 14:05")
+        expect.equal(noPress, "[HUD] 🙋 ページ 4 を読んでください → 「次へ」を押しました", "late 次へ with no Playground press")
+    }
+
+    // Value: protects=issue 74: ask-playground counts for the card it names: "<card id> <epoch>" gives the time of the
+    //   press; a mark of another card, a mark without a time or with one that is no whole number, more than two parts,
+    //   and an empty file give none, so no reminder is made up for a card that was not pressed;
+    //   fails_when=playgroundMark ignores the card id, reads a time that is no number, or reads a part of the line;
+    //   seam=none;
+    //   no_claim=dw's reading of the same file (scripts/dw-check)
+    report.test("U286", "the Playground mark gives the time of the press for its own card, and nothing for another card or a malformed line") { expect in
+        // Act
+        let own = AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100\n", cardID: "1765780800-4242")
+        let other = AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100", cardID: "1765780900-4343")
+        let noTime = AskNotificationRule.playgroundMark(contents: "1765780800-4242", cardID: "1765780800-4242")
+        let notANumber = AskNotificationRule.playgroundMark(contents: "1765780800-4242 14:05", cardID: "1765780800-4242")
+        let threeParts = AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100 9", cardID: "1765780800-4242")
+        let empty = AskNotificationRule.playgroundMark(contents: "", cardID: "1765780800-4242")
+        // Assert
+        expect.equal(own, Date(timeIntervalSince1970: 1_765_781_100), "the mark of the card itself")
+        expect.equal(other, nil, "the mark of another card")
+        expect.equal(noTime, nil, "a mark without a time")
+        expect.equal(notANumber, nil, "a mark whose time is no whole number")
+        expect.equal(threeParts, nil, "a mark of three parts")
+        expect.equal(empty, nil, "an empty mark")
+    }
+
+    // Value: protects=issue 74: the time of the press reads HH:MM on the reader's clock, the pressed button reads
+    //   ✓ Playground 14:05, and the first Prompt after the press carries the same reminder line as a late answer, after
+    //   the user's own words;
+    //   fails_when=the clock takes another time zone or format, the button's words change, or the Prompt's reminder
+    //   differs from the late answer's or comes before the user's words;
+    //   seam=a fixed time zone (Asia/Tokyo) instead of the Mac's own;
+    //   no_claim=that the HUD sends the Prompt with it once (W97 in hud-acting-check)
+    report.test("U287", "a Playground press at 14:05 reads ✓ Playground 14:05 on its button, and the first Prompt after it carries the reminder") { expect in
+        // Arrange
+        let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+        let pressedAt = Date(timeIntervalSince1970: 1_765_775_100)
+        // Act
+        let since = AskNotificationRule.clock(pressedAt, timeZone: tokyo)
+        let title = AskNotificationRule.playgroundPressedTitle(since: since)
+        let prompt = AskNotificationRule.promptCarryingPlayground("この関数は何を返しますか", since: since)
+        let promptNoPress = AskNotificationRule.promptCarryingPlayground("この関数は何を返しますか", since: nil)
+        // Assert
+        expect.equal(since, "14:05", "the clock of the press in Tokyo")
+        expect.equal(title, "✓ Playground 14:05", "the button's title after the press")
+        expect.equal(prompt, "この関数は何を返しますか\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。",
+                     "the first Prompt after the press")
+        expect.equal(promptNoPress, "この関数は何を返しますか", "a Prompt with no press before it")
+    }
+}
+
+/// U288 and U289: where the buttons of a Prompt card go along their row (issue 74).
+func promptCardLayoutTests(_ report: TestReport) {
+    // Value: protects=issue 74: on a card of two rows the feedback buttons stand at the left edge of the text and the
+    //   answers at the right edge, at least 20 pt apart, and the row asks for that much width; a card made wider by its
+    //   question keeps the answers at the right and the gap grows;
+    //   fails_when=buttonXs keeps the feedback buttons beside the answers on two rows, or buttonRowWidth leaves less than
+    //   20 pt between them;
+    //   seam=widths of the reading card's buttons as numbers (読んでいます 112, Playground 104 with its time, 中断 96, 次へ 84);
+    //   no_claim=the widths AppKit gives the real buttons, and the picture (W98 in hud-acting-check, and its capture)
+    report.test("U288", "on two rows the feedback buttons stand under the text's left edge and the answers at the right, at least 20 pt apart") { expect in
+        // Arrange
+        let feedback = 112.0 + 6 + 104, no = 96.0, ok = 84.0, gap = 8.0, textX = 58.0, pad = 14.0
+        // Act
+        let rowWidth = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
+        let tight = PromptCardLayoutRule.buttonXs(cardWidth: textX + rowWidth + pad, textX: textX, pad: pad, gap: gap,
+                                                  feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: true)
+        let wide = PromptCardLayoutRule.buttonXs(cardWidth: 620, textX: textX, pad: pad, gap: gap,
+                                                 feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: true)
+        // Assert
+        expect.equal(rowWidth, 222 + 20 + 96 + 8 + 84, "the width of the row of two-row buttons")
+        expect.equal("\(tight.feedback) \(tight.no) \(tight.ok)", "58.0 300.0 404.0", "x of the feedback buttons, 中断 and 次へ on the narrowest card")
+        expect.equal(tight.no - (tight.feedback + feedback), 20, "space between the feedback buttons and 中断 on the narrowest card")
+        expect.equal("\(wide.feedback) \(wide.no) \(wide.ok)", "58.0 418.0 522.0", "x of the feedback buttons, 中断 and 次へ on a card 620 pt wide")
+    }
+
+    // Value: protects=issue 74: a card of one row keeps the order it had: the feedback buttons right before the answers,
+    //   12 pt from them, all at the right; a card without feedback buttons has its answers alone;
+    //   fails_when=the rule moves the feedback buttons of a one-row card to the left, or counts a gap for buttons it does
+    //   not have;
+    //   seam=widths as numbers;
+    //   no_claim=when a card takes one row (HUD.layoutAsk compares the row with the widest card, 620 pt)
+    report.test("U289", "on one row the feedback buttons stay right before the answers, and a card without them has its answers alone") { expect in
+        // Arrange
+        let feedback = 112.0, no = 96.0, ok = 84.0, gap = 8.0
+        // Act
+        let rowWidth = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: false)
+        let oneRow = PromptCardLayoutRule.buttonXs(cardWidth: 500, textX: 58, pad: 14, gap: gap,
+                                                   feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: false)
+        let answersOnly = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: 0, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
+        // Assert
+        expect.equal(rowWidth, 112 + 12 + 96 + 8 + 84, "the width of a one-row card's buttons")
+        expect.equal("\(oneRow.feedback) \(oneRow.no) \(oneRow.ok)", "174.0 298.0 402.0", "x of the feedback buttons, the second and the first answer on one row")
+        expect.equal(answersOnly, 96 + 8 + 84, "the width of a row without feedback buttons")
     }
 }

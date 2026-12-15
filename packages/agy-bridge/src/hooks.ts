@@ -190,10 +190,41 @@ function isStopActiveForPreTool(p: BridgePaths, runningTurn: string | undefined)
   return stopOn
 }
 
+/**
+ * The texts of a batch of HUD inbox records that reach the session.
+ *
+ * Why it exists: a press on the Prompt card (a record marked `"card": true`) answers a question asked
+ * before ⏹ Stop and may be a stray click; delivered, it would lift Stop, which only a typed Prompt
+ * should (issue 71). While Stop is set such records are left out and the cursor moves past them, as
+ * `hooks/register.ts` does. Called by {@link peekInboxPrompts} and {@link handleWatchClaim}.
+ *
+ * @param records - The unread records of `inbox.jsonl`, in order.
+ * @param stopOn - True while `bridge/stop` is `"on"`.
+ * @returns The trimmed texts to deliver (empty texts are left out too), and whether a typed Prompt is among them:
+ *   only that lifts Stop. A press on the card delivered while Stop was off leaves `bridge/stop` as it is, so a Stop
+ *   the user presses while the delivery is on its way stays set.
+ */
+function deliverableTexts(
+  records: readonly Record<string, unknown>[],
+  stopOn: boolean,
+): { texts: string[]; typed: boolean } {
+  const texts: string[] = []
+  let typed = false
+  for (const record of records) {
+    const text = typeof record.text === 'string' ? record.text.trim() : ''
+    if (text === '' || (stopOn && record.card === true)) continue
+    texts.push(text)
+    if (record.card !== true) typed = true
+  }
+  return { texts, typed }
+}
+
 /** Peeked unread inbox prompts ready to inject, pending stdout flush before committing cursor/ack. */
 interface PendingInboxBatch {
   texts: string[]
   nextOffset: number
+  /** True when a typed Prompt is among the texts: only that lifts Stop ({@link deliverableTexts}). */
+  typed: boolean
 }
 
 /**
@@ -216,17 +247,13 @@ function peekInboxPrompts(p: BridgePaths): PendingInboxBatch | undefined {
     }
     return undefined
   }
-  const texts: string[] = []
-  for (const record of batch.records) {
-    const text = typeof record.text === 'string' ? record.text.trim() : ''
-    if (text !== '') texts.push(text)
-  }
+  const { texts, typed } = deliverableTexts(batch.records, isStopOn(p))
   if (texts.length === 0) {
-    // Advance past valid JSON objects with empty text so they do not spin forever (no ack).
+    // Advance past valid JSON objects with empty text, and card presses while stopped, so they do not spin forever (no ack).
     commitOffset(p.inboxOffset, batch.nextOffset)
     return undefined
   }
-  return { texts, nextOffset: batch.nextOffset }
+  return { texts, nextOffset: batch.nextOffset, typed }
 }
 
 /** Best-effort Mirror transcript sync that logs errors without replacing a prepared hook response. */
@@ -292,11 +319,14 @@ function publishInboxDelivery(
   } catch (err) {
     logBridgeError(p, `${event} commitOffset`, err)
   }
-  try {
-    // Speaking lifts a stop, matching `hooks/register.ts`.
-    atomicWrite(p.stop, 'off')
-  } catch (err) {
-    logBridgeError(p, `${event} clearStop`, err)
+  if (pending.typed) {
+    try {
+      // Speaking lifts a stop, matching `hooks/register.ts`. A press on the Prompt card is not speaking: a Stop set
+      // while its delivery was on the way stays
+      atomicWrite(p.stop, 'off')
+    } catch (err) {
+      logBridgeError(p, `${event} clearStop`, err)
+    }
   }
   if (offsetCommitted) {
     try {
@@ -315,7 +345,7 @@ function publishInboxDelivery(
   tryWriteBridgeState(p, event, {
     busy: true,
     turnId,
-    stopped: false,
+    stopped: pending.typed ? false : isStopOn(p),
     sessionId: sid,
     at: now(),
     ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
@@ -795,13 +825,9 @@ export function handleWatchClaim(
     return { exitCode: 11 }
   }
 
-  const texts: string[] = []
-  for (const record of batch.records) {
-    const text = typeof record.text === 'string' ? record.text.trim() : ''
-    if (text !== '') texts.push(text)
-  }
+  const { texts, typed } = deliverableTexts(batch.records, isStopOn(p))
   if (texts.length === 0) {
-    // Advance past blank/empty-text lines so they do not spin forever (no ack).
+    // Advance past blank/empty-text lines, and card presses while stopped, so they do not spin forever (no ack).
     commitOffset(p.inboxOffset, batch.nextOffset)
     return { exitCode: 11 }
   }
@@ -818,10 +844,13 @@ export function handleWatchClaim(
   // Once stdout succeeded and the offset is committed, post-commit stop/ack write failures
   // must not turn a delivered prompt into a failed-output status.
   const warnings: string[] = []
-  try {
-    atomicWrite(p.stop, 'off')
-  } catch (err) {
-    warnings.push(`watch-inbox: stop write failed: ${String(err)}`)
+  if (typed) {
+    // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays
+    try {
+      atomicWrite(p.stop, 'off')
+    } catch (err) {
+      warnings.push(`watch-inbox: stop write failed: ${String(err)}`)
+    }
   }
   try {
     writeAck(p, 'inbox', batch.nextOffset, now())

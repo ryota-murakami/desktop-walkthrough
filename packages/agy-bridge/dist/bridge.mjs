@@ -2008,6 +2008,34 @@ function isStopActiveForPreTool(p, runningTurn) {
 	return stopOn;
 }
 /**
+* The texts of a batch of HUD inbox records that reach the session.
+*
+* Why it exists: a press on the Prompt card (a record marked `"card": true`) answers a question asked
+* before ⏹ Stop and may be a stray click; delivered, it would lift Stop, which only a typed Prompt
+* should (issue 71). While Stop is set such records are left out and the cursor moves past them, as
+* `hooks/register.ts` does. Called by {@link peekInboxPrompts} and {@link handleWatchClaim}.
+*
+* @param records - The unread records of `inbox.jsonl`, in order.
+* @param stopOn - True while `bridge/stop` is `"on"`.
+* @returns The trimmed texts to deliver (empty texts are left out too), and whether a typed Prompt is among them:
+*   only that lifts Stop. A press on the card delivered while Stop was off leaves `bridge/stop` as it is, so a Stop
+*   the user presses while the delivery is on its way stays set.
+*/
+function deliverableTexts(records, stopOn) {
+	const texts = [];
+	let typed = false;
+	for (const record of records) {
+		const text = typeof record.text === "string" ? record.text.trim() : "";
+		if (text === "" || stopOn && record.card === true) continue;
+		texts.push(text);
+		if (record.card !== true) typed = true;
+	}
+	return {
+		texts,
+		typed
+	};
+}
+/**
 * Step 3 of deterministic batch precedence: peek unread `inbox.jsonl` lines without committing
 * deliverable prompts yet.
 *
@@ -2025,18 +2053,15 @@ function peekInboxPrompts(p) {
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
 	}
-	const texts = [];
-	for (const record of batch.records) {
-		const text = typeof record.text === "string" ? record.text.trim() : "";
-		if (text !== "") texts.push(text);
-	}
+	const { texts, typed } = deliverableTexts(batch.records, isStopOn(p));
 	if (texts.length === 0) {
 		commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
 	}
 	return {
 		texts,
-		nextOffset: batch.nextOffset
+		nextOffset: batch.nextOffset,
+		typed
 	};
 }
 /** Best-effort Mirror transcript sync that logs errors without replacing a prepared hook response. */
@@ -2071,7 +2096,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	} catch (err) {
 		logBridgeError(p, `${event} commitOffset`, err);
 	}
-	try {
+	if (pending.typed) try {
 		atomicWrite(p.stop, "off");
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
@@ -2089,7 +2114,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	tryWriteBridgeState(p, event, {
 		busy: true,
 		turnId,
-		stopped: false,
+		stopped: pending.typed ? false : isStopOn(p),
 		sessionId: sid,
 		at: now(),
 		...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
@@ -2446,11 +2471,7 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return { exitCode: 11 };
 	}
-	const texts = [];
-	for (const record of batch.records) {
-		const text = typeof record.text === "string" ? record.text.trim() : "";
-		if (text !== "") texts.push(text);
-	}
+	const { texts, typed } = deliverableTexts(batch.records, isStopOn(p));
 	if (texts.length === 0) {
 		commitOffset(p.inboxOffset, batch.nextOffset);
 		return { exitCode: 11 };
@@ -2466,7 +2487,7 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 	}
 	commitOffset(p.inboxOffset, batch.nextOffset);
 	const warnings = [];
-	try {
+	if (typed) try {
 		atomicWrite(p.stop, "off");
 	} catch (err) {
 		warnings.push(`watch-inbox: stop write failed: ${String(err)}`);

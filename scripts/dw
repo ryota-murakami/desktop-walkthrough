@@ -32,17 +32,31 @@
 #   explain --clear-code           remove only the Code preview cache (explain/code/), keeping every page
 #   explain --progress             what the reader marked as read: blocks of each page, notes understood, achievements
 #   explain --rebuild              build every page again from its Markdown (after the page template changed)
-#   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N]
+#   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] [--keep]
 #                                  show a short explanation in a popup beside what it explains: the anchor is that
 #                                  thing's screen rectangle (points from the top-left corner, as element bounds and
-#                                  screenshots give them); the popup takes the side with room. One note at a time
-#   note --clear                   remove the popup (a new explainer page removes it too)
+#                                  screenshots give them); the popup takes the side with room. The next note without
+#                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
+#                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
+#   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
+#                                  remove only the note without --keep; dw start and dw end remove all)
+#   note … --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]
+#                                  mark the lines first (dw code) and anchor the note to them; the note's row shows
+#                                  the lines, with 未確認 when the IDE did not read them back
+#   code <file>:<from>[-<to>] --in <w-ID> | code <file> --match <text file> --in <w-ID>
+#                                  open the file in that JetBrains IDE window with those lines selected (--match: the
+#                                  lines that hold the pasted text), move the keyboard out of the editor, and print
+#                                  "marked: <file> L<from>-<to> at X,Y,W,H" for dw note --anchor. Fails when another
+#                                  file opened, the selection reads back otherwise, the keyboard stays in the editor,
+#                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
 #   wait-user --read "<what to read>"             the user reads: 次へ (exit 0) / 中断 (1: a pause, ask nothing) and the
-#                                  feedback button 読んでいます; a question comes from the mirror (76)
+#                                  feedback buttons 読んでいます and Playground (the user went to try things in their own
+#                                  editor: ask and touch nothing; the answer after it prints "↩ Playground since HH:MM",
+#                                  check the state first); a question comes from the mirror (76)
 #     both take: --ok "<label>" --no "<label>"   other words on the two answers
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
@@ -1166,18 +1180,22 @@ cmd_step() {
 
 # ---- questions to the user ----------------------------------------------------------------------
 
-# Consume an answer for open question ID from ask-answer if present, exiting 0 (ok) or 1 (no).
+# Consume an answer for open question ID from ask-answer.ID if present, exiting 0 (ok) or 1 (no).
 # READING is true for a reading card (dw wait-user --read), whose second answer is a pause.
 # Returns 1 without exiting when no matching answer is present yet.
+# The file is taken by rename: the HUD takes back an answer whose waiter looks gone by removing the file,
+# so exactly one of the two has it, and an answer is never delivered twice
 take_ask_answer() {
-  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans=""
-  [ -f "$DW_HOME/ask-answer" ] || return 1
-  { IFS= read -r ans < "$DW_HOME/ask-answer"; } 2>/dev/null || true
+  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" taken="$DW_HOME/.ask-answer.$1.$$"
+  [ -f "$DW_HOME/ask-answer.$id" ] || return 1
+  mv -f "$DW_HOME/ask-answer.$id" "$taken" 2>/dev/null || return 1
+  { IFS= read -r ans < "$taken"; } 2>/dev/null || true
+  rm -f "$taken"
   ans="${ans%$'\r'}"
   [ "${ans%% *}" = "$id" ] || return 1
-  rm -f "$DW_HOME/ask-answer"
   if [ "${ans##* }" = ok ]; then
     journal "  → 「${ok_label}」"; echo "✅ ${ok_label}: the user answered yes / finished"
+    playground_reminder "$id"
     # After a hand-over the agent learns how much of the page was marked as read
     [ "$kind" = wait-user ] && reading_brief
     exit 0
@@ -1189,14 +1207,47 @@ take_ask_answer() {
   else
     echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
   fi
+  playground_reminder "$id"
   exit 1
+}
+
+# After the answer to card ID, the line that reminds the agent of a Playground press on that card, used up once
+# printed. The HUD writes ask-playground ("<card id> <epoch>") at the first press of a reading card's Playground
+# button: the user went to try things in their own editor, and what the walkthrough set up may be gone
+playground_reminder() {
+  local mark_id="" since=""
+  { read -r mark_id since < "$DW_HOME/ask-playground"; } 2>/dev/null
+  # A mark of another card, or one of another shape, carries no reminder for this answer
+  [ "$mark_id" = "$1" ] && [[ "$since" =~ ^[0-9]+$ ]] || return 0
+  echo "↩ Playground since $(date -r "$since" +%H:%M): check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step"
+  rm -f "$DW_HOME/ask-playground"
+}
+
+# Remove ask-waiter if it still holds this dw's own line (ASK_WAITER_LINE, set by cmd_ask): a dw that opened
+# a card after this one wrote its own line there, and the HUD counts that dw as the waiter of its card
+release_ask_waiter() {
+  [ -n "${ASK_WAITER_LINE:-}" ] || return 0
+  # Under the lock a dw publishes its card and its line under: looked at without it, the line could be another dw's by
+  # the time it is removed, and that dw's answer would go to the session as one nobody waited for. A lock that cannot
+  # be had leaves the line: the HUD takes a line whose process is gone for nobody waiting
+  hold_lock "$DW_HOME/.ask-lock" 4 2 2>/dev/null || return 0
+  [ "$(cat "$DW_HOME/ask-waiter" 2>/dev/null)" = "$ASK_WAITER_LINE" ] && rm -f "$DW_HOME/ask-waiter"
+  release_lock 4
+  return 0
+}
+
+# Say that this dw waits for card ID: `<pid> <card id>` in ask-waiter, written under a name of its own and renamed
+# into place, so the HUD never reads half a line. Called under the lock of the Prompt card's files (.ask-lock)
+publish_ask_waiter() {
+  printf '%s %s' "$$" "$1" > "$DW_HOME/ask-waiter.$$" && mv -f "$DW_HOME/ask-waiter.$$" "$DW_HOME/ask-waiter" || return 1
+  ASK_WAITER_LINE="$$ $1"
 }
 
 # A yes/no approval answered with one click on the HUD. The wait is bounded like gate(): exit 75 leaves
 # the question on screen, exit 76 means the user sent a message from the HUD while waiting, and
 # "dw ask --wait" keeps waiting for the same question.
 cmd_ask() {
-  local text="" id waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given=""
+  local text="" id card waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
@@ -1210,11 +1261,12 @@ cmd_ask() {
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
-  # The reading card (wait-user only): 次へ / 中断 and 読んでいます first. Applied once every flag is read,
-  # so --ok and --no win and each --button comes after 読んでいます, whatever their order
+  # The reading card (wait-user only): 次へ / 中断, then 読んでいます and Playground (the user goes to try things in
+  # their own editor). Applied once every flag is read, so --ok and --no win and each --button comes after them,
+  # whatever their order
   if [ "$reading" = true ]; then
     [ "$kind" = wait-user ] || die "dw $kind takes no --read"
-    ok_label="次へ"; no_label="中断"; buttons="読んでいます"$'\n'"$buttons"
+    ok_label="次へ"; no_label="中断"; buttons="読んでいます"$'\n'"Playground"$'\n'"$buttons"
   fi
   ok_label="${ok_given:-$ok_label}"; no_label="${no_given:-$no_label}"
   [ -n "$text" ] || die "usage: dw $kind \"<text>\" | dw $kind --wait"
@@ -1224,20 +1276,50 @@ cmd_ask() {
   # as the card appears is detected (and tests waiting on ask-waiter can append safely).
   inbox_size=$(file_size "$BRIDGE/inbox.jsonl")
   if [ "$text" = "--wait" ]; then
-    id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)
+    card=$(cat "$DW_HOME/ask.json" 2>/dev/null)
+    id=$(printf '%s' "$card" | jq -r '.id // empty' 2>/dev/null)
+    # A press takes ask.json by rename for the length of one call and puts back a card it did not answer:
+    # a card that is not there now may be there again 50 ms later
+    if [ -z "$id" ]; then
+      sleep 0.05
+      card=$(cat "$DW_HOME/ask.json" 2>/dev/null)
+      id=$(printf '%s' "$card" | jq -r '.id // empty' 2>/dev/null)
+    fi
     [ -n "$id" ] || die "no pending question to wait for"
     # The words on the two answers, and whether it is a reading card, belong to the question still open
-    ok_label=$(jq -r '.ok // "続ける"' "$DW_HOME/ask.json"); no_label=$(jq -r '.no // "キャンセル"' "$DW_HOME/ask.json")
-    reading=$(jq -r '.read == true' "$DW_HOME/ask.json")
+    ok_label=$(printf '%s' "$card" | jq -r '.ok // "続ける"'); no_label=$(printf '%s' "$card" | jq -r '.no // "キャンセル"')
+    reading=$(printf '%s' "$card" | jq -r '.read == true')
     # Return an answer already written for this open question before waiting again
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
-    rm -f "$DW_HOME/ask-answer"
-    # "read" is there only for a reading card
-    jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
+    # "read" is there only for a reading card. Written under a name of its own and renamed over ask.json:
+    # a > would empty ask.json before jq writes it, and a press or a dw that died then would leave it empty
+    if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
       --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
-      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons} + (if $reading then {read: true} else {} end)' > "$DW_HOME/ask.json"
+      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons} + (if $reading then {read: true} else {} end)' \
+      > "$DW_HOME/ask.json.$$"; then
+      rm -f "$DW_HOME/ask.json.$$"
+      die "the question could not be written to $DW_HOME/ask.json"
+    fi
+    # The card and the line that says who waits for it go out together, one dw at a time: two dw that open a card at
+    # once would else leave the card of one with the line of the other, and that card's answer would find nobody waiting
+    if ! hold_lock "$DW_HOME/.ask-lock" 4 5; then
+      rm -f "$DW_HOME/ask.json.$$"
+      return 1
+    fi
+    # The line first: the HUD reads without the lock, and a card it showed before its line was there would find
+    # nobody waiting for its answer
+    if ! publish_ask_waiter "$id"; then
+      rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter.$$"
+      release_lock 4
+      die "the question could not be written to $DW_HOME/ask-waiter"
+    fi
+    # A Playground press of the card before is no news for this one. Removed before the card is there: once it
+    # shows, a press on it writes the mark anew, and removing it then would lose that press
+    rm -f "$DW_HOME/ask-playground"
+    mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
+    release_lock 4
     if [ "$kind" = ask ]; then
       printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
     else
@@ -1247,9 +1329,15 @@ cmd_ask() {
     journal "${icon} ${text}（${ok_label}／${no_label}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
   fi
   hidden_note "the question"
-  # Tell the HUD someone is waiting; once this process is gone, a click is delivered as a chat message
-  printf '%s' "$$" > "$DW_HOME/ask-waiter"
-  trap 'rm -f "$DW_HOME/ask-waiter"' EXIT
+  # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.
+  # A new card's line went out with the card. --wait takes the line for a card that is still the one open: another dw
+  # may have opened its own since, and writes its own line over this one
+  if [ "$text" = "--wait" ]; then
+    hold_lock "$DW_HOME/.ask-lock" 4 5 || return 1
+    [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
+    release_lock 4
+  fi
+  trap release_ask_waiter EXIT
   start_ms=$(now_ms)
   while :; do
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
@@ -1284,8 +1372,8 @@ cmd_ask() {
         if [ "$ack_waited" -ge 12 ] && [ $(($(now_ms) - ack_start_ms)) -ge 2000 ]; then break; fi
         sleep 0.1; ack_waited=$((ack_waited + 1))
       done
-      # Remove ask-waiter first, then check ask-answer once more so a click written while ask-waiter existed is never lost
-      rm -f "$DW_HOME/ask-waiter"
+      # Remove ask-waiter first, then check the answer once more so a click written while ask-waiter existed is never lost
+      release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       if [ "$ack_confirmed" = 1 ]; then
         echo "✉️ the user sent a message from the HUD while the question was open: read it and answer it first. The question stays on the HUD: run 'dw $kind --wait' afterwards to wait for it again" >&2
@@ -1297,9 +1385,15 @@ cmd_ask() {
     # A HUD replaced by a new build is back within seconds, with the question still open: only a HUD
     # that stays gone ends the wait (15 s = 150 ticks at 0.1 s)
     if hud_alive; then gone=0; else gone=$((gone + 1)); fi
-    [ "$gone" -ge 150 ] && { echo "❓ the HUD closed before an answer: ask in the chat instead" >&2; exit 3; }
+    if [ "$gone" -ge 150 ]; then
+      # As on every way out but Stop: ask-waiter goes first, the answer is looked for last
+      release_ask_waiter
+      take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
+      echo "❓ the HUD closed before an answer: ask in the chat instead" >&2
+      exit 3
+    fi
     if [ "$waited" -ge $((limit * 10)) ] || { [ "$waited" -ge $((limit * 6)) ] && [ $(($(now_ms) - start_ms)) -ge $((limit * 1000)) ]; }; then
-      rm -f "$DW_HOME/ask-waiter"
+      release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
       exit 75
@@ -1532,6 +1626,44 @@ cmd_keycast() {
   keycast "$combo"
 }
 
+# Release the modifiers an agent-desktop action left set.
+# Why: a mouse action with --modifiers (mouse-click, click, drag) posts its events with the modifier's flag and never the
+# modifier's own release, so the flag stays in the system's modifier state and every later click and key on the Mac
+# carries it: a Shift click selects from the caret instead of putting it there, a Command click leaves the HUD behind
+# (issue 77; measured with agent-desktop 1.4.0 on macOS 26.7 and 27.0). `press` leaves nothing: it posts the key to the
+# app's own process. The HUD's program releases each modifier whose flag is set while neither of its keys is down: one
+# the user holds stays. The running HUD looks for such a flag too, a second later, whichever program left it.
+# Called by cmd_ad after an action that names modifiers. Returns 1 when nothing could be released or a modifier stayed
+# set, said on standard error (by the program itself in the second case); 0 otherwise.
+release_modifiers() {
+  # A program built before the flag existed takes any argument that starts with -- as no state folder and starts a
+  # second HUD on the real one: it is never run with it
+  if ! grep -qF -- '--release-modifiers' "$HUD_BIN" 2>/dev/null; then
+    local why="was built before --release-modifiers"
+    [ -f "$HUD_BIN" ] || why="is missing"
+    echo "dw: the modifiers of the action just sent were not released: $HUD_BIN $why (dw start builds it anew); a Shift or Command it left set changes every click and key until then" >&2
+    return 1
+  fi
+  "$HUD_BIN" --release-modifiers
+}
+
+# The text on standard input with its secret-shaped values masked, on standard output.
+#
+# Why it exists: a Note's title and text are the agent's words, and they go to the Note panel, VoiceOver, the bar
+# (when a sixth kept Note closes the oldest), and the record. The manual says nothing secret goes into a Note; this
+# is the net under that rule. dw has no masker of its own: the HUD's program has the Bridge's patterns
+# (StatusHUD --mask-secrets-stdin, hud/CodePreviewRules.swift). Called by cmd_note. Status 1 with nothing printed when
+# the program cannot be built or run: the caller then shows nothing.
+mask_secrets() {
+  local tool
+  tool=$(hud_binary) || return 1
+  # A program built before the flag existed takes it for a state folder and starts a second HUD: it is never run so.
+  # The flag's text is looked for in the program, which holds it only because it is longer than 15 bytes: Swift keeps
+  # a shorter text inside the code, where grep does not find it (--mask-secrets was not found in a program that had it)
+  grep -qF -- '--mask-secrets-stdin' "$tool" 2>/dev/null || return 1
+  "$tool" --mask-secrets-stdin
+}
+
 cmd_press() {
   local combo="${1:?usage: dw press <combo> --in <w-ID|App>}"; shift
   gate; require_focus "$@"
@@ -1541,6 +1673,26 @@ cmd_press() {
   # Shown as the key goes out: the focus check has passed, so the key is about to be delivered
   keycast "$combo"
   if [[ "$2" == w-* ]]; then ad press "$combo" --window-id "$2"; else ad press "$combo" --app "$2"; fi | jq -c '{ok, error: .error.code}'
+}
+
+# agent-desktop bound to the walkthrough session, after the gate. A key sent through it directly is shown like one sent
+# with `dw press`, and the modifiers an action names are released after it (release_modifiers). Returns agent-desktop's
+# status
+cmd_ad() {
+  local status=0 word
+  gate; note_owner; ensure_hud; mark_action
+  if [ "${1:-}" = press ] && [ -n "${2:-}" ] && [[ "$2" != -* ]]; then keycast "$2"; fi
+  ad "$@" || status=$?
+  # An action that names modifiers leaves them set (also when it failed: the events may have gone out), and a batch may
+  # hold such an action
+  if [ "${1:-}" = batch ]; then
+    release_modifiers
+  else
+    for word in "$@"; do
+      case "$word" in --modifiers|--modifiers=*) release_modifiers; break ;; esac
+    done
+  fi
+  return "$status"
 }
 
 cmd_click_xy() {
@@ -3066,8 +3218,9 @@ cmd_explain() {
   rendered_report="$EXPLAIN/rendered/$build_id.json"
   DW_EXPLAIN_RENDERED="$rendered_report"
   mark_narration
-  # A note belongs to what the page before was about: a new page takes its place
-  [ -n "$page" ] || rm -f "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
+  # A note belongs to what the page before was about: a new page takes its place. A kept Note answers a
+  # question and stays (issue 78)
+  [ -n "$page" ] || note_clear_unkept
   # --back with a page: the request is in place before the page is listed, so the panel takes the new
   # page and steps behind the app in the same moment
   [ "$request" = back ] && printf 'back' > "$EXPLAIN/visibility-request"
@@ -3136,43 +3289,162 @@ cmd_explain() {
   explain_code_print
 }
 
+# Kept Notes (dw note --keep, issue 78): each one has files of its own in this folder, so dw and the HUD never
+# write the same file. dw writes <id>.json (id, title, width, anchor, seq; closed: the title of the oldest Note a
+# sixth one closed) and <id>.html (the page); the HUD writes <id>-shown.json (the frame it shows them at) and removes
+# all three when the reader closes the Note. The HUD lists the folder when its modification time changes
+NOTE_KEPT="$EXPLAIN/kept"
+NOTE_KEPT_LIMIT=5
+
+# Remove the Note shown without --keep, and leave the kept ones. Called by a new explainer page and by dw debug
+# resume: both are about what the Note without --keep explained, and an answer the reader keeps outlives them
+note_clear_unkept() { rm -f "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"; }
+
+# The kept Notes' files (<id>.json), one path per line, oldest first by seq
+note_kept_files() {
+  local f
+  for f in "$NOTE_KEPT"/*.json; do
+    case "$f" in *-shown.json) continue ;; esac
+    [ -f "$f" ] && printf '%s\t%s\n' "$(jq -r '.seq // 0' "$f" 2>/dev/null)" "$f"
+  done | sort -n | cut -f2-
+}
+
+# Whether ID is one dw note made (<epoch>-<pid>-<random>): it becomes part of a path, and "../../settings" would
+# name a file of somebody else's
+note_is_id() { [[ "$1" =~ ^[0-9]+(-[0-9]+)+$ ]]; }
+
+# Remove the kept Note ID: its page, its file and the frame the HUD reported
+note_remove_kept() {
+  note_is_id "$1" || return 1
+  rm -f "$NOTE_KEPT/$1.json" "$NOTE_KEPT/$1.html" "$NOTE_KEPT/$1-shown.json"
+}
+
+# dw note --clear [ID]: every Note, or the one with that id (a kept one or the one without --keep). An id that is no
+# Note fails and removes nothing: the agent named another Note than the one it meant
+note_clear() {
+  local id="${1:-}"
+  if [ -z "$id" ]; then
+    note_clear_unkept
+    rm -rf "$NOTE_KEPT"
+    echo "note: cleared"
+    return 0
+  fi
+  if note_is_id "$id" && [ -f "$NOTE_KEPT/$id.json" ]; then
+    note_remove_kept "$id"
+  elif [ -f "$EXPLAIN/note.json" ] && [ "$(jq -r '.id // ""' "$EXPLAIN/note.json" 2>/dev/null)" = "$id" ]; then
+    note_clear_unkept
+  else
+    echo "dw: there is no Note with id $id (dw note prints the id of each Note it shows): nothing was removed" >&2
+    return 1
+  fi
+  echo "note: cleared $id"
+}
+
 # Show a short explanation in a popup beside the thing it explains (selected code, a button, a row).
 # The bar holds a line and the explainer page sits behind the app while the app is read; a note puts
-# a few sentences where the reader is already looking. One note at a time: the next one replaces it.
+# a few sentences where the reader is already looking. A Note without --keep is replaced by the next one;
+# a Note shown with --keep (an answer to a question) stays until the reader closes it, five at most.
 cmd_note() {
-  local src="" title="" anchor="" width=460 md id i dir n slug
+  local src="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
+  local code="" code_in="" code_match="" lines=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)  title="${2:?--title needs a value}"; shift 2 ;;
       --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
       --width)  width="${2:?--width needs a number}"; shift 2 ;;
-      --clear)  rm -f "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"; echo "note: cleared"; return 0 ;;
+      --keep)   keep=1; shift ;;
+      # --code marks the lines in the IDE first (dw code), and the Note takes their rectangle as its anchor
+      --code)   code="${2:?--code needs <file>[:<from>[-<to>]]}"; shift 2 ;;
+      --in)     code_in="${2:?--in needs a w-ID}"; shift 2 ;;
+      --match)  code_match="${2:?--match needs a text file}"; shift 2 ;;
+      # --clear alone removes every Note; --clear <id> the one dw note printed that id for
+      --clear)  clear=1; shift; if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then clear_id="$1"; shift; fi ;;
       *)        src="$1"; shift ;;
     esac
   done
-  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] | dw note --clear'
+  if [ -n "$clear" ]; then
+    mkdir -p "$EXPLAIN"
+    # Under the Notes' lock: a dw note that waits for its frame is not left waiting for a Note removed meanwhile
+    hold_lock "$EXPLAIN/.note-lock" 5 || return 1
+    note_clear "$clear_id"; i=$?
+    release_lock 5
+    return "$i"
+  fi
+  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep] | dw note --clear [<id>]'
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
+  # Before anything is marked in the IDE: a Note whose text cannot be checked for secrets is not shown
+  mask_secrets < /dev/null > /dev/null \
+    || die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin did not run; see $DW_HOME/hud-build.log, or run dw start, which builds the HUD's program anew)"
   if [ -n "$anchor" ]; then
     printf '%s' "$anchor" | grep -Eq '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$' || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
   fi
   printf '%s' "$width" | grep -Eq '^[0-9]+$' || die "--width takes a number of points"
+  if [ -n "$code" ]; then
+    [ -z "$anchor" ] || die "--code gives the Note its anchor (the marked lines' rectangle): leave out --anchor"
+    code_prepare "$code" "$code_in" "$code_match"
+  elif [ -n "$code_in$code_match" ]; then
+    die "--in and --match go with --code <file>[:<from>[-<to>]]"
+  fi
   gate
   note_owner; ensure_hud; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"
+  # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so neither
+  # sends its keys into the file the other opened, nor waits in vain for a frame while the other's Note is shown
+  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
+  if [ -n "$code" ]; then
+    # The lines first: a Note about code never shows without its code marked. The lock's descriptor is closed for
+    # what code_mark starts: agent-desktop may start a process that outlives this command (its cursor), and that
+    # process would hold the lock with it, so that no later dw note could take it. This shell keeps the lock
+    mark_action
+    code_mark 5>&-
+    anchor="$CODE_RECT"
+    lines="L$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
+    echo "marked: $CODE_FILE $lines at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
+  fi
   md="$EXPLAIN/note.md"
   # The text itself, a file holding it, or standard input
   if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi
-  id="$(date +%s)-$$"
+  # The title and the text as every reader gets them: the panel, VoiceOver, the bar, the record
+  if ! mask_secrets < "$md" > "$md.masked" || ! mv -f "$md.masked" "$md" || ! title=$(printf '%s' "$title" | mask_secrets); then
+    rm -f "$md" "$md.masked"
+    die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin failed)"
+  fi
+  id="$(date +%s)-$$-$RANDOM"
+  # One count for every Note, kept or not: the panel opens the newest one left after a close
+  seq=$( { jq -r '.seq // 0' "$EXPLAIN/note.json" 2>/dev/null; note_kept_files | while IFS= read -r json; do jq -r '.seq // 0' "$json"; done; } \
+    | sort -n | tail -1)
+  seq=$(( ${seq:-0} + 1 ))
+  if [ -n "$keep" ]; then
+    mkdir -p "$NOTE_KEPT"
+    page="$NOTE_KEPT/$id.html"; json="$NOTE_KEPT/$id.json"; shown="$NOTE_KEPT/$id-shown.json"
+    # Five kept Notes at most: the oldest goes for a sixth, and the command says which
+    if [ "$(note_kept_files | wc -l | tr -d ' ')" -ge "$NOTE_KEPT_LIMIT" ]; then
+      oldest=$(note_kept_files | head -1)
+      closed=$(jq -r '.title // ""' "$oldest"); [ -n "$closed" ] || closed="メモ"
+      oldest=$(basename "$oldest" .json)
+      echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
+      note_remove_kept "$oldest"
+    fi
+  else
+    page="$EXPLAIN/note.html"; json="$EXPLAIN/note.json"; shown="$EXPLAIN/note-shown.json"
+  fi
   # Like a page, the note carries its text as JSON inside a <script>: "<" is escaped so no text can end that element
   jq -cn --rawfile markdown "$md" --arg id "$id" '{id: $id, markdown: $markdown}' | sed 's/</\\u003c/g' > "$EXPLAIN/.note-data.$$"
-  awk -v data="$EXPLAIN/.note-data.$$" '/<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next } { print }' \
-    "$SKILL_DIR/explainer/note.html" > "$EXPLAIN/note.html.part" && mv "$EXPLAIN/note.html.part" "$EXPLAIN/note.html"
-  rm -f "$EXPLAIN/.note-data.$$" "$EXPLAIN/note-shown.json"
+  # A kept Note's page lies one folder down: <base> points its libraries (vendor/) at explain/vendor
+  awk -v data="$EXPLAIN/.note-data.$$" -v base="$([ -n "$keep" ] && printf 1)" '
+    /<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next }
+    { print }
+    base && /<meta charset="utf-8">/ { print "<base href=\"../\">" }' \
+    "$SKILL_DIR/explainer/note.html" > "$page.part" && mv "$page.part" "$page"
+  rm -f "$EXPLAIN/.note-data.$$" "$shown"
   # The HUD loads the page when this file changes, so it is written last
-  jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" \
-    '{id: $id, title: $title, width: $width, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}' \
-    > "$EXPLAIN/note.json.part" && mv "$EXPLAIN/note.json.part" "$EXPLAIN/note.json"
+  jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" --argjson seq "$seq" --arg closed "$closed" \
+    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" \
+    '{id: $id, title: $title, width: $width, seq: $seq, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}
+     + (if $closed == "" then {} else {closed: $closed} end)
+     + (if $lines == "" then {} else {lines: $lines, linesChecked: ($checked == "1")} end)' \
+    > "$json.part" && mv "$json.part" "$json"
   printf '%s %s\n' "$(date +%H:%M:%S)" "note: ${title:-$(head -1 "$md")}" >> "$DW_HOME/narration.log"
   # Kept in the record, in the order shown, so a repeat can show the same notes
   dir=$(record_dir)
@@ -3189,14 +3461,382 @@ cmd_note() {
   fi
   # The popup reports back once it is on screen
   for ((i = 0; i < 16; i++)); do
-    [ "$(jq -r '.id // ""' "$EXPLAIN/note-shown.json" 2>/dev/null)" = "$id" ] && break
+    [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" = "$id" ] && break
     sleep 0.25
   done
-  if [ "$(jq -r '.id // ""' "$EXPLAIN/note-shown.json" 2>/dev/null)" != "$id" ]; then
+  if [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" != "$id" ]; then
+    release_lock 5
     echo "note: written, but the popup did not confirm it is on screen (HUD closed?)"; return 3
   fi
+  release_lock 5
   hidden_note "the note"
-  echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$EXPLAIN/note-shown.json") (bottom-left origin)"
+  echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
+}
+
+# ---- dw code: mark the lines a Note is about, in a JetBrains IDE (issue 76) -----------------------
+#
+# Why it exists: an answer named lines the reader could not find in the editor, and line numbers counted
+# from a printed copy were off by one. dw code opens the file at the first line with the IDE's launcher,
+# selects the lines with shift+down through dw press's own focus check, reads the selection back from the
+# IDE, moves the keyboard out of the editor (so the user's next key cannot change the file) and prints the
+# rectangle dw note --anchor takes. Every step is read back; one that does not hold fails the command.
+
+# Points the IDE's floating toolbar (Ask AI, Extract, Surround) takes under a selection: the anchor covers it
+CODE_TOOLBAR=46
+# Points the rectangle may move between its two readings: more means a tool window that opened shifted the editor
+CODE_MOVED=2
+
+# The window w-ID as agent-desktop lists it (every window, not only the large ones): one JSON object, or nothing
+code_window() { ad list-windows 2>/dev/null | jq -c --arg id "$1" '[.data[]? | select(.id == $id)][0] // empty'; }
+
+# The app bundle (the folder that ends in .app) of process PID, from the path of its program
+code_bundle_of_pid() {
+  local exe
+  exe=$(ps -o comm= -p "$1" 2>/dev/null) || return 1
+  case "$exe" in */*.app/Contents/MacOS/*) printf '%s.app' "${exe%%.app/Contents/MacOS/*}" ;; *) return 1 ;; esac
+}
+
+# The launcher and the bundle id of the JetBrains IDE whose process is PID ("<path>\t<id>"): its own program,
+# which opens a file at a line in the running IDE (--line N --column 0 <file>). Status 1 for another app
+code_launcher() {
+  local bundle id exe
+  bundle=$(code_bundle_of_pid "$1") || return 1
+  id=$(/usr/bin/defaults read "$bundle/Contents/Info" CFBundleIdentifier 2>/dev/null)
+  case "$id" in com.jetbrains.*) ;; *) return 1 ;; esac
+  exe=$(/usr/bin/defaults read "$bundle/Contents/Info" CFBundleExecutable 2>/dev/null)
+  [ -n "$exe" ] && [ -x "$bundle/Contents/MacOS/$exe" ] || return 1
+  printf '%s\t%s' "$bundle/Contents/MacOS/$exe" "$id"
+}
+
+# Open FILE at line LINE in the running IDE through LAUNCHER, and wait for the launcher to hand it over (15 s
+# at most): the caret is at the start of that line once the window's title shows the file
+code_launch() {
+  perl -e 'alarm shift; exec @ARGV' 15 /usr/bin/open -W -g -n -a "$1" --args --line "$2" --column 0 "$3" >/dev/null 2>&1
+}
+
+# Whether a window's TITLE shows FILE: its absolute path, its path from the home folder (~/…), or, in a title
+# that shows no path at all, its name. The path or name must end there and begin there: Rule.php.bak and
+# NotRule.php are other files
+code_title_shows() {
+  local title=" $1 " shown
+  for shown in "$2" "~${2#"$HOME"}" "$(basename "$2")"; do
+    # A name alone counts only in a title without a path: another folder may hold a file of that name
+    case "$shown" in */*) ;; *) case "$1" in */*) return 1 ;; esac ;; esac
+    case "$title" in *[[:space:]\[\(]"$shown"[[:space:]\]\)]*) return 0 ;; esac
+  done
+  return 1
+}
+
+# The HUD's program, built first when it is missing or older than a source: dw code runs its windowless modes
+# (StatusHUD --editor-state, --selection-band). An older build would take the mode for no state folder and
+# start a HUD on the real one
+hud_binary() {
+  if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
+    need swiftc
+    swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || return 1
+  fi
+  printf '%s' "$HUD_BIN"
+}
+
+# The lines of FILE that the pasted text in PASTE is, one "<from> <to>" per place it is found. Line ends and a
+# byte order mark are made the same, both ends of every line are trimmed, and blank lines at the ends of the
+# paste are dropped; the first pasted line may be the end of a line and the last one the start of one. One
+# pasted line is found in any part of a line, from eight characters up. Status 3: nothing is left of the
+# paste; 4: one line shorter than eight characters
+code_find() {
+  perl -CSD -e '
+    sub lines { my ($t) = @_; $t = "" unless defined $t; $t =~ s/^\x{FEFF}//; $t =~ s/\r\n?/\n/g; my @l = split /\n/, $t, -1; pop @l if @l && $l[-1] eq ""; return @l }
+    sub trim { my ($s) = @_; $s =~ s/^\s+|\s+$//g; return $s }
+    local $/;
+    open(my $f, "<", $ARGV[0]) or exit 2; my @file = map { trim($_) } lines(scalar <$f>);
+    open(my $p, "<", $ARGV[1]) or exit 2; my @paste = map { trim($_) } lines(scalar <$p>);
+    shift @paste while @paste && $paste[0] eq "";
+    pop @paste while @paste && $paste[-1] eq "";
+    exit 3 unless @paste;
+    if (@paste == 1) {
+      exit 4 if length($paste[0]) < 8;
+      for my $i (0 .. $#file) { print $i + 1, " ", $i + 1, "\n" if index($file[$i], $paste[0]) >= 0 }
+      exit 0;
+    }
+    my $n = @paste;
+    LINE: for my $i (0 .. @file - $n) {
+      my ($head, $tail) = ($paste[0], $paste[-1]);
+      next unless length($file[$i]) >= length($head) && substr($file[$i], -length($head)) eq $head;
+      next unless substr($file[$i + $n - 1], 0, length($tail)) eq $tail;
+      for my $k (1 .. $n - 2) { next LINE if $file[$i + $k] ne $paste[$k] }
+      print $i + 1, " ", $i + $n, "\n";
+    }' "$1" "$2"
+}
+
+# Lines FROM to TO of FILE as an editor holds them: line ends made "\n", without a byte order mark and
+# without the line end after the last one
+code_lines_text() {
+  perl -CSD -e 'local $/; open(my $f, "<", $ARGV[0]) or exit 2; my $t = <$f>; $t = "" unless defined $t; $t =~ s/^\x{FEFF}//; $t =~ s/\r\n?/\n/g;
+    my @l = split /\n/, $t, -1; print join("\n", @l[$ARGV[1] - 1 .. $ARGV[2] - 1])' "$1" "$2" "$3"
+}
+
+# The folder of FILE's project: the nearest folder above it that holds .idea (nothing when there is none)
+code_project_root() {
+  local dir
+  dir=$(dirname "$1")
+  while [ "$dir" != / ] && [ -n "$dir" ]; do
+    [ -d "$dir/.idea" ] && { printf '%s' "$dir"; return 0; }
+    dir=$(dirname "$dir")
+  done
+  return 1
+}
+
+# Check what dw code was asked for before anything is done: <file>:<from>[-<to>] (or <file> with --match), a
+# file that exists, lines inside it, and a window of a JetBrains IDE. Sets CODE_FILE (absolute), CODE_FROM,
+# CODE_TO, CODE_WID, CODE_PID, CODE_LAUNCHER, CODE_IDE, CODE_HASH. Dies with what is wrong
+code_prepare() {
+  local target="$1" wid="$2" match="$3" file="" lines="" found count window launcher
+  [ -n "$target" ] || die 'usage: dw code <file>:<from>[-<to>] --in <w-ID> | dw code <file> --match <text file> --in <w-ID>'
+  [[ "$wid" == w-* ]] || die "dw code needs --in <w-ID>: the window of the JetBrains IDE to mark the lines in (dw windows lists them)"
+  if [ -n "$match" ]; then
+    file="$target"
+  else
+    file="${target%:*}"; lines="${target##*:}"
+    # The whole text, never one line of it (grep looks line by line): bash runs commands it finds in a number it
+    # computes with
+    [ "$file" != "$target" ] && [[ "$lines" =~ ^[0-9]{1,7}(-[0-9]{1,7})?$ ]] \
+      || die "dw code takes <file>:<from>[-<to>] (like app/Foo.php:53-59), or <file> --match <text file>: not \"$target\""
+  fi
+  [ -f "$file" ] || die "no such file: $file (a path from the current folder, or an absolute one)"
+  CODE_FILE="$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")"
+  count=$(awk 'END { print NR }' "$CODE_FILE")
+  if [ -n "$match" ]; then
+    [ -f "$match" ] || die "no such file: $match (--match takes a file that holds the pasted lines)"
+    found=$(code_find "$CODE_FILE" "$match")
+    case $? in
+      0) ;;
+      3) die "the text in $match is empty: nothing to find in $CODE_FILE" ;;
+      4) die "one pasted line of fewer than 8 characters matches too much: paste more of $CODE_FILE, or give the lines as <file>:<from>-<to>" ;;
+      *) die "$CODE_FILE or $match could not be read" ;;
+    esac
+    [ -n "$found" ] || die "the text in $match is not in $CODE_FILE: nothing was marked"
+    if [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" != 1 ]; then
+      die "the text in $match is in $CODE_FILE more than once ($(printf '%s\n' "$found" | awk '{ printf "%sL%s-%s", (NR > 1 ? ", " : ""), $1, $2 }')): give the lines as <file>:<from>-<to>"
+    fi
+    CODE_FROM="${found% *}"; CODE_TO="${found#* }"
+  else
+    CODE_FROM="${lines%-*}"; CODE_TO="${lines#*-}"
+  fi
+  CODE_FROM=$((10#$CODE_FROM)); CODE_TO=$((10#$CODE_TO))
+  [ "$CODE_FROM" -ge 1 ] && [ "$CODE_FROM" -le "$CODE_TO" ] && [ "$CODE_TO" -le "$count" ] \
+    || die "lines $CODE_FROM-$CODE_TO are not in $CODE_FILE, which has $count line(s)"
+  window=$(code_window "$wid")
+  [ -n "$window" ] || die "there is no window $wid (dw windows lists them; ids change when an app starts again)"
+  CODE_WID="$wid"; CODE_PID=$(jq -r '.pid // empty' <<< "$window")
+  launcher=$(code_launcher "$CODE_PID") || die "$wid is a window of $(jq -r '.app_name // "another app"' <<< "$window"), not of a JetBrains IDE: dw code marks lines in a JetBrains IDE (PhpStorm, WebStorm)"
+  CODE_LAUNCHER="${launcher%%$'\t'*}"; CODE_IDE="${launcher#*$'\t'}"
+  CODE_HASH=$(shasum -a 256 "$CODE_FILE" | cut -d' ' -f1)
+}
+
+# The rectangle of the lines dw code selected, from one look at the editor: "X,Y,W,H" from the text area whose
+# selection is those lines (STATE is StatusHUD --editor-state's answer, WANT the file holding the lines). With
+# "focused" only the text area that has the keyboard counts: in a split editor the other pane may still hold the
+# same lines from before, while the keys went into this one
+code_rect_of() {
+  jq -r --rawfile want "$2" --argjson from "$CODE_FROM" --arg only "${3:-}" '
+    [.areas[]? | select(((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; "")) and .line == $from and (.bounds | length) == 4
+      and ($only == "" or .focused == true))][0].bounds
+    // empty | map(round | tostring) | join(",")' <<< "$1"
+}
+
+# How many lines the focused text area's selection holds in STATE (its line ends; 0 without a selection), or nothing
+# when the IDE does not answer
+code_selected_lines() {
+  jq -r 'if .answered == true then ([.areas[]? | select(.focused == true)][0].text // "" | [scan("\n")] | length) else empty end' <<< "$1" 2>/dev/null
+}
+
+# Whether STATE says that the keyboard is out of every editor: the focused element is named and is no text area, and
+# no text area with a selection has the focus. A state that names no focused element proves nothing
+code_keyboard_out() {
+  jq -e '(.focusedRole // "") != "" and .focusedRole != "AXTextArea" and ([.areas[]? | select(.focused == true)] | length == 0)' <<< "$1" >/dev/null 2>&1
+}
+
+# How many text areas in STATE hold the lines as their selection: with the keyboard out, two of them (a split with the
+# same lines selected in both) cannot be told apart
+code_matches() {
+  jq -r --rawfile want "$2" --argjson from "$CODE_FROM" '[.areas[]? | select(((.text // "") | sub("\n+$"; "")) == ($want | sub("\n+$"; "")) and .line == $from)] | length' <<< "$1" 2>/dev/null
+}
+
+# What the IDE's text areas have selected, for a message: the line, how many characters, and whether it has the
+# keyboard. Never the text: another pane may have a secret selected
+code_selections() { jq -c '[.areas[]? | {line, characters: ((.text // "") | length), focused}]' <<< "$1" 2>/dev/null; }
+
+# Two rectangles "X,Y,W,H" within CODE_MOVED points of each other in every number
+code_rect_same() {
+  awk -v a="$1" -v b="$2" -v d="$CODE_MOVED" 'BEGIN { n = split(a, x, ","); split(b, y, ","); if (n != 4) exit 1; for (i = 1; i <= 4; i++) { v = x[i] - y[i]; if (v < 0) v = -v; if (v > d) exit 1 } }'
+}
+
+# The rectangle of the selection's blue band in a capture of the window, for an IDE that answers nothing
+code_band() {
+  local png bounds rect
+  png=$(mktemp "${TMPDIR:-/tmp}/dw-code.XXXXXX") || return 1
+  bounds=$(code_window "$CODE_WID" | jq -r '.bounds | "\(.x) \(.y) \(.width)"')
+  # shellcheck disable=SC2086
+  screencapture -x -o -l "${CODE_WID#w-}" "$png.png" 2>/dev/null && rect=$("$1" --selection-band "$png.png" $bounds 2>/dev/null)
+  rm -f "$png" "$png.png"
+  [ -n "${rect:-}" ] && printf '%s' "$rect"
+}
+
+# Move the keyboard out of the editor: the IDE's own ActivateProjectToolWindow over its MCP server (PhpStorm
+# and WebStorm), else the focus of the Project tool window's tree set through accessibility (StatusHUD
+# --focus-project). Both are addressed to the IDE: a click could land on a surface of the HUD that lies over the
+# tool window, a Prompt card's answer among them. Status 1 when neither could be done
+code_focus_out() {
+  local hud="$1" ide="" root
+  case "$CODE_IDE" in com.jetbrains.PhpStorm) ide=phpstorm ;; com.jetbrains.WebStorm) ide=webstorm ;; esac
+  root=$(code_project_root "$CODE_FILE")
+  if [ -n "$ide" ] && [ -n "$root" ] && debug_run ide-action --ide "$ide" --project "$root" ActivateProjectToolWindow >/dev/null 2>&1; then
+    return 0
+  fi
+  "$hud" --focus-project "$CODE_PID" "$CODE_TITLE" 2>/dev/null
+}
+
+# What a dw code that ends early leaves behind: lines selected in an editor that may still have the keyboard, where the
+# user's next key would replace them. The EXIT trap of code_mark from its first key until the keyboard is known to be out
+# of the editor. It moves the keyboard out (no key, no click) unless the user stopped, began to type or has another
+# window in front (their keyboard is not taken from them), and says on standard error what the agent has to tell the user
+code_abandoned() {
+  local status=$?
+  [ -n "${CODE_KEYS_OUT:-}" ] || return 0
+  CODE_KEYS_OUT=""
+  if [ "$status" != 75 ] && [ "$status" != 130 ] && ! stop_on && [ ! -f "$DW_HOME/typing" ] && is_focused "$CODE_WID" \
+    && code_focus_out "$CODE_HUD"; then
+    echo "dw: dw code ended before it was done: lines may still be selected in $CODE_WID; the keyboard was moved out of the editor" >&2
+  else
+    echo "dw: dw code ended before it was done, with lines selected in $CODE_WID and the keyboard maybe in its editor: a key typed there replaces them. Say so on the bar (dw say), and run dw code again once the user is ready" >&2
+  fi
+}
+
+# Mark the lines code_prepare checked: after the gate and a second with no key, open the file at the first line,
+# select the lines key by key, read them back, move the keyboard out of the editor, and read the rectangle
+# twice. Sets CODE_RECT ("X,Y,W,H", the IDE's floating toolbar included) and CODE_CHECKED (1 when the IDE read
+# the selection back). Dies with what did not hold; a way out after the first key says what it leaves (code_abandoned)
+code_mark() {
+  local hud title i n answer state want rect first second gave tries
+  # No key for a second after the gate: keys sent right after the user typed once went into a source file
+  sleep 1
+  yield_to_user
+  require_focus --in "$CODE_WID"
+  hud=$(hud_binary) || die "the HUD's program could not be built (see $DW_HOME/hud-build.log): dw code reads the selection back with it"
+  want=$(mktemp "${TMPDIR:-/tmp}/dw-code-lines.XXXXXX") || die "no scratch file could be made (mktemp failed: is the disk full?): nothing changed"
+  code_lines_text "$CODE_FILE" "$CODE_FROM" "$CODE_TO" > "$want"
+  yield_to_user
+  code_launch "$CODE_LAUNCHER" "$CODE_FROM" "$CODE_FILE" || { rm -f "$want"; die "the IDE's launcher ($CODE_LAUNCHER) did not open $CODE_FILE within 15 s: nothing was selected"; }
+  title=""
+  for ((i = 0; i < 40; i++)); do
+    title=$(code_window "$CODE_WID" | jq -r '.title // ""')
+    code_title_shows "$title" "$CODE_FILE" && break
+    yield_to_user
+    sleep 0.2
+  done
+  code_title_shows "$title" "$CODE_FILE" || { rm -f "$want"; die "the IDE opened another file: its window's title is \"$title\", not $CODE_FILE: nothing was selected"; }
+  # From here the IDE is asked about this window by its title: another window of the same IDE (another project) may
+  # come to the front meanwhile
+  CODE_TITLE="$title"
+  sleep 0.4
+  # The editor has the keyboard once the file is open in it: an IDE that has just opened its first editor
+  # answers slowly, and a key sent meanwhile timed out (CI, 2026-12-15). An IDE that answers nothing is not waited for
+  for ((i = 0; i < 20; i++)); do
+    state=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
+    case "$(jq -r '.focusedRole // "none"' <<< "$state" 2>/dev/null)" in AXTextArea|none) break ;; esac
+    yield_to_user
+    sleep 0.4
+  done
+  # An IDE that answers and still has the keyboard elsewhere (a search field, a dialog) gets no key
+  case "$(jq -r '.focusedRole // "none"' <<< "$state" 2>/dev/null)" in
+    AXTextArea|none|'') ;;
+    *) rm -f "$want"; die "the editor of $CODE_FILE did not take the keyboard within 8 s (it is in a $(jq -r '.focusedRole' <<< "$state")): no key was sent; close what is open over the editor, then run the command again" ;;
+  esac
+  # From the first key until the keyboard is known to be out of the editor, a way out says what it leaves behind
+  CODE_HUD="$hud"; CODE_KEYS_OUT=1
+  trap code_abandoned EXIT
+  n=$((CODE_TO - CODE_FROM + 1))
+  for ((i = 1; i <= n; i++)); do
+    tries=0
+    while :; do
+      yield_to_user
+      require_focus --in "$CODE_WID"
+      keycast shift+down
+      answer=$(ad press shift+down --window-id "$CODE_WID" 2>/dev/null)
+      # A key counts only when agent-desktop says it was sent
+      [ "$(jq -r '.ok // false' <<< "$answer" 2>/dev/null)" = true ] && break
+      # One that was not sent is sent again, twice at most, and only when the IDE shows that the selection still
+      # holds the lines before it: a key that may have gone out is never sent twice
+      tries=$((tries + 1))
+      # agent-desktop may give up on a key that is already on its way: the selection is read once the IDE had time for it
+      sleep 0.5
+      if [ "$tries" -le 2 ] && [ "$(code_selected_lines "$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)")" = "$((i - 1))" ]; then
+        continue
+      fi
+      rm -f "$want"
+      die "the IDE did not take key $i of $n (shift+down: $(jq -r '.error.code // .error // "no answer"' <<< "$answer" 2>/dev/null)): the lines are not all selected; run the command again"
+    done
+  done
+  # The editor scrolls with an animation when the selection runs past its view
+  sleep 1.5
+  state=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
+  # An IDE that lists its windows and not this one: its title changed under the keys (another file came up)
+  if [ "$(jq -r '(.windows // 0) > 0 and (has("window") | not)' <<< "$state" 2>/dev/null)" = true ]; then
+    rm -f "$want"
+    die "the window \"$CODE_TITLE\" of $CODE_WID is gone or shows another file now: look at the editor, then run the command again"
+  fi
+  CODE_CHECKED=0
+  if [ "$(jq -r '.answered // false' <<< "$state" 2>/dev/null)" = true ]; then
+    # The IDE answers: the text selected in the editor that has the keyboard must be the file's lines, starting on the
+    # first line
+    [ -n "$(code_rect_of "$state" "$want" focused)" ] || { rm -f "$want"; die "the selection in $CODE_WID reads back as $(code_selections "$state"), not lines $CODE_FROM-$CODE_TO of $CODE_FILE: look at the editor, then run the command again"; }
+    CODE_CHECKED=1
+  fi
+  yield_to_user
+  code_focus_out "$hud" || { rm -f "$want"; die "the keyboard could not be moved out of the editor (no MCP server answered ActivateProjectToolWindow, and the Project tool window did not take the keyboard): a key the user types would replace the selected lines of $CODE_FILE; open the Project tool window, then run the command again"; }
+  sleep 0.3
+  first=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
+  if [ "$CODE_CHECKED" = 1 ]; then
+    sleep 0.6
+    second=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
+    # Looked at twice: the IDE may give the keyboard back to the editor a moment later
+    if ! code_keyboard_out "$first" || ! code_keyboard_out "$second"; then
+      rm -f "$want"
+      die "the keyboard is still in an editor of $CODE_WID, or the IDE does not say where it is: a key the user types would replace the selected lines of $CODE_FILE; nothing more was done"
+    fi
+    CODE_KEYS_OUT=""
+    if [ "$(code_matches "$second" "$want")" != 1 ]; then
+      rm -f "$want"
+      die "the same lines are selected in more than one editor of $CODE_WID (a split?): which one the Note belongs beside is not known; close the other editor, then run the command again"
+    fi
+    rect=$(code_rect_of "$first" "$want"); gave=$(code_rect_of "$second" "$want")
+  else
+    # An IDE that answers nothing cannot say where its keyboard is: that the move out was done is all there is
+    CODE_KEYS_OUT=""
+    rect=$(code_band "$hud"); sleep 0.6; gave=$(code_band "$hud")
+  fi
+  rm -f "$want"
+  [ -n "$rect" ] && [ -n "$gave" ] || die "the selection's rectangle could not be read in $CODE_WID (the IDE did not answer, and no selection's blue was found in a capture of the window)"
+  code_rect_same "$rect" "$gave" || die "the selection's rectangle moved between two readings ($rect, then $gave): a tool window that opened shifted the editor; run the command again"
+  [ "$(shasum -a 256 "$CODE_FILE" | cut -d' ' -f1)" = "$CODE_HASH" ] || die "$CODE_FILE changed while dw code ran: look at it in the IDE (Edit → Undo) before you go on"
+  CODE_RECT=$(awk -v r="$gave" -v t="$CODE_TOOLBAR" 'BEGIN { split(r, v, ","); printf "%d,%d,%d,%d", v[1], v[2], v[3], v[4] + t }')
+}
+
+# dw code <file>:<from>[-<to>] --in <w-ID> | dw code <file> --match <text file> --in <w-ID>
+cmd_code() {
+  local target="" wid="" match=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --in)    wid="${2:?--in needs a w-ID}"; shift 2 ;;
+      --match) match="${2:?--match needs a text file}"; shift 2 ;;
+      *)       target="$1"; shift ;;
+    esac
+  done
+  code_prepare "$target" "$wid" "$match"
+  # One gate for the whole command; each key gives way to the user again
+  gate; note_owner; ensure_hud; mark_action
+  code_mark
+  echo "marked: $CODE_FILE L$CODE_FROM-$CODE_TO at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
 }
 
 # ---- dw debug: the IDE's own debugger, one Pause at a time ----------------------------------------
@@ -3744,7 +4384,8 @@ debug_resume() {
   [ "${#wait_seconds}" -le 5 ] || die "dw debug resume: --wait is $DEBUG_WAIT_MAX s at most"
   gate; note_owner
   debug_run resume "$name" || return 1
-  [ -n "$keep" ] || debug_note_of_another_session "$name" || cmd_note --clear >/dev/null
+  # Only the Note without --keep: an answer the reader keeps (dw note --keep) is not about this Pause
+  [ -n "$keep" ] || debug_note_of_another_session "$name" || note_clear_unkept
   [ -n "$wait_seconds" ] || return 0
   # A stop pressed while the IDE was told to resume ends the command here: no wait is started after it
   ( yield_to_user ) || return $?
@@ -3991,9 +4632,13 @@ cmd_start() {
   # A previous HUD must not keep running beside the new one
   if hud_alive; then touch "$DW_HOME/quit"; sleep 1.5; hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null; fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
+  # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
+  # The kept Notes go with the walkthrough they answered questions of (issue 78)
+  rm -rf "$NOTE_KEPT"
   # What was read for those pages' links goes too (under its own lock: a read may still be keeping one)
   explain_code_clear
   # A resumed walkthrough gets its pages back before the HUD starts: the HUD takes pages that are there
@@ -4217,7 +4862,9 @@ cmd_end() {
     for i in 1 2 3 4 5 6; do sleep 0.5; hud_alive || break; done
     hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
   fi
-  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-answer" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
+  # Kept Notes too (issue 78): dw clear runs this, and the next walkthrough starts with none
+  rm -rf "$NOTE_KEPT"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" \
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \
@@ -4809,11 +5456,9 @@ case "${1:-}" in
                DW_ASK_ICON="${DW_ASK_ICON:-🙋}" DW_ASK_WAIT="${DW_ASK_WAIT:-100}" cmd_ask "$@" ;;
   focus-chat) cmd_focus_chat ;;
   watch-inbox) shift; cmd_watch_inbox "$@" ;;
-  ad)       shift; gate; note_owner; ensure_hud; mark_action
-            # A key sent through agent-desktop directly is shown like one sent with `dw press`
-            if [ "${1:-}" = press ] && [ -n "${2:-}" ] && [[ "$2" != -* ]]; then keycast "$2"; fi
-            ad "$@" ;;
+  ad)       shift; cmd_ad "$@" ;;
   note)     shift; cmd_note "$@" ;;
+  code)     shift; cmd_code "$@" ;;
   windows)  shift; cmd_windows "${1:-}" ;;
   front)    shift; cmd_front "$@" ;;
   press)    shift; cmd_press "$@" ;;

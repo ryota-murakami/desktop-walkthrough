@@ -1,7 +1,7 @@
-// The last part of the acting check: the `Layout` menu and Default Layout (issue 14), W34 to W56, read from
-// the HUD's own objects and files. W41 to W43, W46 to W49, W51, W52, W56 and the second half of W39 start this program once more
-// as a first launch of the HUD on scratch folders of their own (FirstLaunch.swift). The phase moves
-// the bar to the top of the screen, so it runs last.
+// The last part of the acting check: the `Layout` menu and Default Layout (issue 14), W34 to W56 and W80 to W85,
+// and turning it off (issue 75), W72 to W79, read from the HUD's own objects and files. W41 to W43, W46 to W49,
+// W51, W52, W56, W76, W77 and the second half of W39 start this program once more as a first launch of the HUD on
+// scratch folders of their own (FirstLaunch.swift). The phase moves the bar to the top of the screen, so it runs last.
 import AppKit
 
 extension ActingCheck {
@@ -9,6 +9,13 @@ extension ActingCheck {
 
     /// The sentence the status line shows after the first launch applied Default Layout.
     static let noticeLine = "Default Layout を適用しました（設定 → Layout）"
+    /// The sentence the status line shows after Default Layout was turned off, and what VoiceOver hears then.
+    static let offLine = "Default Layout を解除しました（設定 → Layout）"
+    static let offSpoken = "Default Layout を解除しました"
+    /// The item of the `Layout` menu that turns Default Layout off.
+    static let offItem = "解除（前の配置に戻す）"
+    /// The frame files a layout moves, by name, in the order the kept sets hold them.
+    static let frameNames = ["hud-position", "hud-width", "hud-height", "explain-frame", "mirror-frame", "ask-position"]
 
     /// Default Layout's frame for the bar on the screen it is on, worked out by the check from that
     /// screen's own numbers with the HUD's rule ({@link LayoutRule.defaultBarFrame}).
@@ -26,11 +33,20 @@ extension ActingCheck {
     /// The `Layout` row of the settings card.
     var layoutRow: SettingRow? { hud.settingsCard.list?.row("layout.name") }
 
-    /// What the `Layout` row's pull-down shows: its title, and the options of its menu with their checkmarks.
+    /// What the `Layout` row's pull-down shows: its title, and the items of its menu (a separator as `---`)
+    /// with their checkmarks.
     var layoutChoice: (title: String, items: [String], checked: [Bool]) {
         guard let choice = layoutRow?.choice else { return ("no pull-down", [], []) }
         let items = Array(choice.itemArray.dropFirst())
-        return (choice.title, items.map(\.title), items.map { $0.state == .on })
+        return (choice.title, items.map { $0.isSeparatorItem ? "---" : $0.title }, items.map { $0.state == .on })
+    }
+
+    /// The item of the `Layout` menu that turns Default Layout off, nil when the menu has none.
+    var layoutOffItem: NSMenuItem? { layoutRow?.choice?.itemArray.dropFirst().first { $0.title == Self.offItem } }
+
+    /// The text of each frame file a layout moves, in a folder, nil for a file that is not there.
+    func frameFiles(in folder: String) -> [String?] {
+        Self.frameNames.map { try? String(contentsOfFile: "\(folder)/\($0)", encoding: .utf8) }
     }
 
     /// `layout.json` as the HUD wrote it, or nil when it is missing or no JSON object.
@@ -74,7 +90,8 @@ extension ActingCheck {
         spin(0.05)
     }
 
-    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W80, W81, then the first launches (W41 to W43, W51, W52, W46 to W49, W56, W82 to W84).
+    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W80, W81, turning it off
+    /// (W72 to W79), then the first launches (W41 to W43, W51, W52, W46 to W49, W56, W82 to W84).
     func phaseLayout() {
         symbolsExist()
         noticeLasts()
@@ -89,6 +106,7 @@ extension ActingCheck {
         placedCardStaysUnderTheBarAcrossDismissal()
         clearSurfacesMirrorAndPromptCard()
         surfacesAndDragsUnderTheBar()
+        turningTheLayoutOff()
         firstLaunches()
     }
 
@@ -118,14 +136,14 @@ extension ActingCheck {
         //   to change it, for 4 s, unless a narration replaces it sooner;
         //   fails_when=the sentence stays, goes before 4 s, or hides the agent's next narration;
         //   why_new=the status line had no line of the HUD's own about its frames;
-        //   seam=the check's clock (HUD.actingClock) times the 4 s; HUD.showLayoutNotice starts the line as the
+        //   seam=the check's clock (HUD.actingClock) times the 4 s; HUD.showLayoutNotice(.applied) starts the line as the
         //   first launch does (W41 reads it at a real first launch);
         //   no_claim=VoiceOver's own speech (the check holds the voice)
         var w44 = Expectation()
         // Arrange: the turn has ended and the status file holds the fixture's line
         reach { self.hud.lastActivity == .waiting }
         // Act
-        hud.showLayoutNotice()
+        hud.showLayoutNotice(.applied)
         let shown = reach { self.hud.label.stringValue == Self.noticeLine }
         clock.now += 3.9
         spin(0.3)
@@ -137,7 +155,7 @@ extension ActingCheck {
         w44.equal(atAlmostFour, Self.noticeLine, "the status line 3.9 s later")
         w44.isTrue(gone, found: "the status line 4.1 s later: \(hud.label.stringValue)", expected: "the agent's line again, The acting check is running")
         // Act: the sentence again, and a narration 0 s later
-        hud.showLayoutNotice()
+        hud.showLayoutNotice(.applied)
         reach { self.hud.label.stringValue == Self.noticeLine }
         try? "A narration".write(toFile: statusPath, atomically: true, encoding: .utf8)
         let narrated = reach { self.hud.label.stringValue == "A narration" }
@@ -150,13 +168,16 @@ extension ActingCheck {
 
     private func choosingTheLayout() {
         var w34 = Expectation(), w35 = Expectation(), w36 = Expectation(), w37 = Expectation()
-        // W34. Value: protects=issue 14: the settings card's first section is Layout, with one row, Layout を適用, whose
-        //   pull-down (the size and style of the リセット button, named Layout for assistive tools, its title as their
-        //   value) reads 選択… with the bar out of the layout and Default Layout with a checkmark at its one item with
-        //   the bar in it, and follows the bar: 選択… once it is dragged 100 pt down, Default Layout when it is chosen again;
+        // W34. Value: protects=issue 14 and issue 75: the settings card's first section is Layout, with one row, titled
+        //   Layout, whose pull-down (the size and style of the リセット button, named Layout for assistive tools, its
+        //   title as their value) lists Default Layout and, under a separator, 解除（前の配置に戻す）; it reads 選択… with
+        //   the bar out of the layout and Default Layout with a checkmark at that item with the bar in it, and follows the
+        //   bar: 選択… once it is dragged 100 pt down, Default Layout when it is chosen again;
         //   fails_when=the section is not first or has another row, the row shows the stored value instead of where the
-        //   bar is, the checkmark stays after a drag, or the menu lists anything but Default Layout;
-        //   why_new=the card had no Layout section and no kind of row that names an option;
+        //   bar is, the checkmark stays after a drag, or the menu lists anything but Default Layout and the item that
+        //   turns it off under a separator;
+        //   why_new=the card had no Layout section and no kind of row that names an option; issue 75 added the item that
+        //   turns the layout off;
         //   seam=the HUD's own toggleSettings opens the card; the option is chosen with the menu's
         //   performActionForItem, which is what a click on the item calls; the drag is the window's origin set, which
         //   reaches the same delegate calls as a drag by the grip;
@@ -175,13 +196,13 @@ extension ActingCheck {
         w34.equal(heading, "Layout", "the card's first section heading")
         w34.equal(SettingsStore.registry.filter { $0.section == "layout" }.map(\.id), ["layout.name"], "the rows of the section")
         w34.equal(firstRow?.setting.id, "layout.name", "the card's first row")
-        w34.isTrue(titles.contains("Layout を適用"), found: "the row's texts \(titles)", expected: "the title Layout を適用")
+        w34.isTrue(titles.contains("Layout"), found: "the row's texts \(titles)", expected: "the title Layout")
         w34.equal(layoutRow?.choice?.pullsDown, true, "the row's control is a pull-down button")
         w34.equal([layoutRow?.choice?.bezelStyle == resetButton?.bezelStyle, layoutRow?.choice?.controlSize == resetButton?.controlSize], [true, true],
                   "the pull-down's bezel and size are those of the リセット button")
         w34.equal(layoutRow?.choice?.accessibilityLabel(), "Layout", "the pull-down's name for assistive tools")
-        w34.isTrue(layoutChoice == ("選択…", ["Default Layout"], [false]), found: "\(layoutChoice)",
-                   expected: "選択… on the button, Default Layout alone in the menu, no checkmark, with the bar elsewhere")
+        w34.isTrue(layoutChoice == ("選択…", ["Default Layout", "---", Self.offItem], [false, false, false]), found: "\(layoutChoice)",
+                   expected: "選択… on the button, Default Layout, a separator and \(Self.offItem) in the menu, no checkmark, with the bar elsewhere")
         w34.equal(layoutRow?.choice?.accessibilityValue() as? String, "選択…", "the pull-down's value for assistive tools")
 
         // W35. Value: protects=issue 14: choosing Default Layout puts the Status bar directly under the menu bar of the
@@ -266,7 +287,7 @@ extension ActingCheck {
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
         // Assert
-        w34.isTrue(layoutChoice == ("Default Layout", ["Default Layout"], [true]), found: "\(layoutChoice)",
+        w34.isTrue(layoutChoice == ("Default Layout", ["Default Layout", "---", Self.offItem], [true, false, false]), found: "\(layoutChoice)",
                    expected: "Default Layout on the button and a checkmark at Default Layout, with the bar in the layout")
         w34.equal(layoutRow?.choice?.accessibilityValue() as? String, "Default Layout", "the pull-down's value for assistive tools")
         // Act: the bar dragged 100 pt down, as a drag by its grip moves the window
@@ -277,7 +298,7 @@ extension ActingCheck {
         w37.isTrue(untopped, found: "layout.json \(layoutFile ?? [:])", expected: "no top once the bar was dragged 100 pt down")
         w37.equal((layoutFile?["bar"] as? [Double]) ?? [], [bar.minX, bar.minY - 100, bar.width, bar.height].map { Double($0) }, "bar after the drag")
         report.record("W37", "layout.json names the layout, this HUD's pid, the screen, the bar and top while the bar is in Default Layout; dragged 100 pt down, it has no top", w37)
-        w34.isTrue(reads && layoutChoice == ("選択…", ["Default Layout"], [false]), found: "\(layoutChoice)",
+        w34.isTrue(reads && layoutChoice == ("選択…", ["Default Layout", "---", Self.offItem], [false, false, false]), found: "\(layoutChoice)",
                    expected: "選択… and no checkmark once the bar was dragged 100 pt down")
         // Act: Default Layout chosen again
         chooseLayout("Default Layout")
@@ -285,11 +306,11 @@ extension ActingCheck {
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
         // Assert
-        w34.isTrue(back && layoutChoice == ("Default Layout", ["Default Layout"], [true]), found: "the bar at \(hud.panel.frame), \(layoutChoice)",
-                   expected: "the bar in the layout again, Default Layout on the button with its checkmark")
+        w34.isTrue(back && layoutChoice == ("Default Layout", ["Default Layout", "---", Self.offItem], [true, false, false]),
+                   found: "the bar at \(hud.panel.frame), \(layoutChoice)", expected: "the bar in the layout again, Default Layout on the button with its checkmark")
         hud.toggleSettings()
         reach { !self.hud.settingsCard.isOpen }
-        report.record("W34", "the settings card opens on Layout: its one row, Layout を適用, reads 選択… or Default Layout with a checkmark, as the bar is out of or in the layout", w34)
+        report.record("W34", "the settings card opens on Layout: its one row, Layout, lists Default Layout and 解除（前の配置に戻す） under a separator, and reads 選択… or Default Layout with a checkmark, as the bar is out of or in the layout", w34)
     }
 
     // MARK: the surfaces
@@ -772,6 +793,385 @@ extension ActingCheck {
                          "unparseable settings.json kept aside at settings.json.broken before first save")
             // Clean up
             try? FileManager.default.removeItem(atPath: keyCastPath)
+        }
+    }
+
+    // MARK: turning it off (issue 75)
+
+    /// Open the settings card and choose an item of the `Layout` menu, as a click on it does.
+    ///
+    /// @returns False when the card did not open or the item is missing.
+    @discardableResult
+    func chooseInCard(_ name: String) -> Bool {
+        if !hud.settingsCard.isOpen { hud.toggleSettings() }
+        guard reach({ self.hud.settingsCard.isOpen }) else { return false }
+        return chooseLayout(name)
+    }
+
+    /// Choose Default Layout in the card and wait until the bar is in it.
+    @discardableResult
+    func applyFromMenu() -> Bool { chooseInCard("Default Layout") && reachLayout() }
+
+    /// Choose 解除（前の配置に戻す） in the card and wait until the bar has left the layout and nothing moves.
+    @discardableResult
+    func turnOffFromMenu() -> Bool { chooseInCard(Self.offItem) && reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout } }
+
+    /// The frames of the four surfaces a layout moves: the bar, the Explainer, the Mirror and the Prompt card.
+    var surfaceFrames: [NSRect] { [hud.panel.frame, hud.explainer.panel.frame, hud.mirror.frame, hud.askPanel.frame] }
+
+    /// W72 to W79: the item 解除（前の配置に戻す） turns Default Layout off and puts the surfaces back.
+    func turningTheLayoutOff() {
+        turnedOffPutsTheSurfacesBack()
+        checkedItemAppliesAgain()
+        applyAndTurnOffTwice()
+        turnedOffAfterRelaunch()
+        turnedOffAfterFirstLaunch()
+        draggedInWithNoSet()
+        dragRestingBeforeRelease()
+    }
+
+    private func turnedOffPutsTheSurfacesBack() {
+        var w72 = Expectation(), w73 = Expectation()
+        // W72. Value: protects=issue 75: with the bar in Default Layout, 解除（前の配置に戻す） closes the settings card and
+        //   moves the bar, the Explainer, the Mirror and a placed Prompt card back to the frames they had before the layout
+        //   was chosen in the menu, in steps within 0.3 s (at once with Reduce motion); the choice kept the six frame files
+        //   in layout-last/ with its mark .kept first, and the files are written back as they were kept; hud-layout is
+        //   removed and layout.json has no top; the status line says Default Layout を解除しました（設定 → Layout） and
+        //   VoiceOver hears Default Layout を解除しました;
+        //   fails_when=the menu has no such item, the layout keeps no frames to return to, a surface stays where the layout
+        //   put it, a file keeps the layout's frame, hud-layout or top stays (the next launch or dw stage would put things
+        //   under a bar that is no longer there), or nothing tells the user what happened;
+        //   why_new=nothing turned the layout off before: the menu could only apply it;
+        //   seam=the HUD's own toggleSettings opens the card; the items are chosen with the menu's performActionForItem, as a
+        //   click calls it; the frames saved as a drag, a resize and dw ask leave them; the check holds the voice;
+        //   no_claim=the menu drawn and clicked with the real pointer, the ease-out's curve, and the other form of Reduce motion
+        // W73. Value: protects=issue 75: 解除（前の配置に戻す） can be chosen only while the bar is in Default Layout: disabled
+        //   with the bar out of it, enabled once the layout is applied, disabled again once it is turned off;
+        //   fails_when=the item is enabled with nothing to turn off, or stays disabled with the bar in the layout;
+        //   why_new=the item is new;
+        //   seam=the item's own isEnabled, which a click obeys;
+        //   no_claim=how a disabled item is drawn, and what VoiceOver says of it
+        // Arrange: the bar out of the layout, 60 pt high; an Explainer, a Mirror and a placed Prompt card, each with a saved
+        // frame that the layout's strip covers
+        let screen = NSScreen.main?.frame ?? .zero, visible = NSScreen.main?.visibleFrame ?? .zero
+        let target = layoutFrame
+        placeBar(x: home.minX, y: home.minY, width: home.width)
+        hud.resizeBarHeight(to: NSRect(x: home.minX, y: home.minY, width: home.width, height: 60))
+        hud.explainer.place(NSRect(x: visible.maxX - 700, y: visible.minY, width: 700, height: visible.height))
+        hud.suppressMirrorMoveSave = true
+        hud.mirror.setFrame(NSRect(x: screen.minX + 100, y: visible.maxY - 320, width: 600, height: 320), display: true)
+        hud.suppressMirrorMoveSave = false
+        hud.saveMirrorFrame()
+        try? "{\"id\": \"layout-off\", \"text\": \"確認カード\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
+        reach(within: 5) { self.hud.askPanel.isVisible }
+        let cardStart = NSPoint(x: screen.minX + 160, y: target.minY - hud.askPanel.frame.height + 16)
+        try? "\(cardStart.x),\(cardStart.y)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
+        let placed = reach { self.hud.askPanel.frame.origin == cardStart }
+        let before = surfaceFrames
+        let kept = frameFiles(in: stateDir)
+        // Act: the card opened with the bar out of the layout, then Default Layout chosen
+        hud.toggleSettings()
+        reach { self.hud.settingsCard.isOpen }
+        let enabledOut = layoutOffItem?.isEnabled
+        let applied = chooseLayout("Default Layout") && reachLayout()
+        let inLayout = surfaceFrames
+        let keptInLast = frameFiles(in: "\(stateDir)/layout-last")
+        let lastMarked = exists("\(stateDir)/layout-last/.kept")
+        // Act: the card again, and 解除 chosen; where the bar is is read every 10 ms for 0.3 s
+        hud.toggleSettings()
+        reach { self.hud.settingsCard.isOpen }
+        let enabledIn = layoutOffItem?.isEnabled
+        let spokenBefore = spoken.count
+        let chose = chooseLayout(Self.offItem)
+        let closedAtOnce = !hud.settingsCard.isOpen
+        let atOnce = hud.panel.frame
+        var seen: [NSRect] = []
+        let started = Date()
+        while Date().timeIntervalSince(started) < 0.3 {
+            seen.append(hud.panel.frame)
+            spin(0.01)
+        }
+        let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
+        let cardBack = reach { self.hud.askPanel.frame.origin == cardStart }
+        let said = reach { self.hud.label.stringValue == Self.offLine }
+        let after = surfaceFrames
+        let written = frameFiles(in: stateDir)
+        let file = layoutFile ?? [:]
+        // Assert (W72): the frames, the files kept and written back, the line and the voice
+        w72.equal([placed, applied], [true, true], "the card placed under the strip, and the layout applied from the menu")
+        w72.isTrue(!same(inLayout[0], before[0]) && !same(inLayout[1], before[1]) && !same(inLayout[2], before[2]) && inLayout[3].origin != before[3].origin,
+                   found: "the surfaces in the layout at \(inLayout), before at \(before)", expected: "each one moved by the layout (the strip covered it)")
+        w72.equal(keptInLast, kept, "layout-last/'s files after the choice, byte for byte as the frame files were")
+        w72.equal(lastMarked, true, "layout-last/.kept after the choice")
+        w72.isTrue(chose, found: "no item \(Self.offItem) in the Layout menu", expected: "the item")
+        w72.equal(closedAtOnce, true, "the settings card closed when the item was chosen")
+        w72.isTrue(left && same(after[0], before[0]), found: "the bar at \(after[0])", expected: "back at \(before[0])")
+        w72.isTrue(same(after[1], before[1]), found: "the Explainer at \(after[1])", expected: "back at \(before[1])")
+        w72.isTrue(same(after[2], before[2]), found: "the Mirror at \(after[2])", expected: "back at \(before[2])")
+        w72.isTrue(cardBack, found: "the Prompt card at \(after[3].origin)", expected: "back at \(cardStart)")
+        w72.equal(written, kept, "the frame files after 解除, byte for byte as they were kept")
+        w72.equal(exists(barLayoutPath), false, "hud-layout after 解除")
+        w72.isTrue(layoutFile != nil && file["top"] == nil, found: "layout.json \(file)", expected: "no top after 解除")
+        w72.equal(hud.barInDefaultLayout, false, "the HUD's barInDefaultLayout after 解除")
+        w72.isTrue(said, found: "the status line: \(hud.label.stringValue)", expected: Self.offLine)
+        w72.equal(Array(spoken.dropFirst(spokenBefore)).filter { $0 == Self.offSpoken }.count, 1, "times VoiceOver heard \(Self.offSpoken)")
+        if reduceMotion {
+            w72.isTrue(same(atOnce, before[0]), found: "the bar at \(atOnce) right after the choice", expected: "at \(before[0]) at once with Reduce motion")
+        } else {
+            let between = seen.filter { !same($0, inLayout[0]) && !same($0, before[0]) && $0.minY > min(before[0].minY, inLayout[0].minY) && $0.minY < max(before[0].minY, inLayout[0].minY) }
+            w72.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: none between \(inLayout[0]) and \(before[0])",
+                       expected: "one or more frames between the layout and the place before it (Reduce motion is off)")
+        }
+        report.record("W72", "解除（前の配置に戻す） puts the bar, the Explainer, the Mirror and a placed Prompt card back where they were before the layout was chosen, and writes their files back as kept", w72)
+        // Assert (W73): the item follows the bar
+        w73.equal([enabledOut, enabledIn], [false, true], "解除 enabled with the bar out of the layout, then in it")
+        hud.toggleSettings()
+        reach { self.hud.settingsCard.isOpen }
+        w73.equal(layoutOffItem?.isEnabled, false, "解除 enabled once the layout was turned off")
+        w73.equal(layoutChoice.title, "選択…", "the pull-down's title once the layout was turned off")
+        hud.toggleSettings()
+        reach { !self.hud.settingsCard.isOpen }
+        report.record("W73", "解除（前の配置に戻す） is enabled only while the bar is in Default Layout", w73)
+    }
+
+    private func checkedItemAppliesAgain() {
+        // Value: protects=issue 75: choosing the checked Default Layout applies it again, as before, and keeps
+        //   layout-last/ as the first choice left it, so 解除 afterwards still puts the surfaces back where they were
+        //   before the layout, not at the layout's own frames;
+        //   fails_when=the checked item turns the layout off, or applying it again copies the frames of the layout into
+        //   layout-last/: 解除 would then leave the bar at the frame a HUD had before layouts and
+        //   the Explainer and the Mirror where the layout put them;
+        //   why_new=issue 75 keeps frames at a choice in the menu;
+        //   seam=the items chosen with performActionForItem, as a click calls it;
+        //   no_claim=a choice made while the surfaces still move (the card closes for that time)
+        report.test("W74", "choosing the checked Default Layout applies it again and keeps layout-last/, so 解除 still puts the surfaces back where they were") { expect in
+            // Arrange: the surfaces where W72 put them back, and Default Layout chosen once
+            let before = surfaceFrames
+            let applied = applyFromMenu()
+            let keptOnce = frameFiles(in: "\(stateDir)/layout-last")
+            // Act: the checked item chosen again
+            hud.toggleSettings()
+            reach { self.hud.settingsCard.isOpen }
+            let checked = layoutChoice.checked
+            let choseAgain = chooseLayout("Default Layout")
+            let stillIn = reachLayout()
+            let keptTwice = frameFiles(in: "\(stateDir)/layout-last")
+            // Act: 解除
+            let turnedOff = turnOffFromMenu()
+            reach { self.hud.askPanel.frame.origin == before[3].origin }
+            let after = surfaceFrames
+            // Assert
+            expect.equal([applied, choseAgain, stillIn], [true, true, true], "Default Layout applied, chosen again, and the bar still in it")
+            expect.equal(checked, [true, false, false], "the checkmarks of the menu before the second choice")
+            expect.equal(keptTwice, keptOnce, "layout-last/'s files after the second choice, as the first left them")
+            expect.equal(turnedOff, true, "解除 chosen, and the bar out of the layout")
+            expect.isTrue(zip(after, before).allSatisfy { same($0, $1) }, found: "the surfaces at \(after)", expected: "back at \(before)")
+        }
+    }
+
+    private func applyAndTurnOffTwice() {
+        // Value: protects=issue 75: applying and turning off, twice over, gives the same frames each time; while the
+        //   surfaces move, a refresh writes no layout.json (the bar's frame is a step of the move) and leaves a place
+        //   request of dw stage for the next tick, and a change of screens does not pull the bar back into the layout;
+        //   fails_when=a second round puts a surface elsewhere than the first; layout.json names a bar between two places;
+        //   a place request is applied while the move overwrites it; a change of screens during the move puts the bar
+        //   back in the layout;
+        //   why_new=nothing turned the layout off before, and nothing happened during a move of the surfaces;
+        //   seam=the items chosen with performActionForItem; during the move the check calls the HUD's own refresh and
+        //   screenParametersChanged, as a tick and a change of the displays call them, writes place.json as dw stage does,
+        //   and reads the HUD's screensChangedDuringMove;
+        //   no_claim=a real change of the displays (the runner has one), and the moves with Reduce motion on (they are at once:
+        //   nothing can happen during them)
+        report.test("W75", "applying and turning off twice gives the same frames, and during the move layout.json, a place request and a change of screens wait") { expect in
+            // Arrange: the surfaces where W74 put them back
+            let before = surfaceFrames
+            // Act: once
+            let firstRound = applyFromMenu() && turnOffFromMenu()
+            reach { self.hud.askPanel.frame.origin == before[3].origin }
+            let once = surfaceFrames
+            // Act: twice; during the second move, a tick, a place request and a change of screens
+            let applied = applyFromMenu()
+            let layoutBytes = FileManager.default.contents(atPath: layoutPath)
+            let chose = chooseInCard(Self.offItem)
+            var during: (moving: Bool, layoutKept: Bool, placeWaits: Bool, notPulledBack: Bool, deferred: Bool)?
+            if !reduceMotion {
+                // Into the move: the bar is between its two places
+                spin(0.08)
+                let moving = hud.isMovingSurfaces
+                Session.placeBar(x: before[0].minX, y: before[0].minY, width: before[0].width)
+                hud.refresh()
+                let layoutKept = FileManager.default.contents(atPath: layoutPath) == layoutBytes
+                let placeWaits = exists(placeRequestPath)
+                hud.screenParametersChanged()
+                during = (moving, layoutKept, placeWaits, !same(hud.panel.frame, layoutFrame), hud.screensChangedDuringMove)
+            }
+            let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
+            let changeTaken = !hud.screensChangedDuringMove
+            let placeTaken = reach { !exists(placeRequestPath) }
+            reach { self.hud.askPanel.frame.origin == before[3].origin }
+            let twice = surfaceFrames
+            let file = layoutFile ?? [:]
+            // Assert
+            expect.equal([firstRound, applied, chose, left], [true, true, true, true], "the first round, and the second's choices")
+            expect.isTrue(zip(once, before).allSatisfy { same($0, $1) }, found: "after the first round \(once)", expected: "the frames before it, \(before)")
+            expect.isTrue(zip(twice, once).allSatisfy { same($0, $1) }, found: "after the second round \(twice)", expected: "the frames after the first, \(once)")
+            if let during {
+                expect.equal(during.moving, true, "the surfaces moving 0.08 s into the move")
+                expect.equal(during.layoutKept, true, "layout.json as it was before the move, after a refresh during it")
+                expect.equal(during.placeWaits, true, "place.json still there after a refresh during the move")
+                expect.equal(during.notPulledBack, true, "the bar off the layout's frame right after a change of screens during the move")
+                expect.equal(during.deferred, true, "the change of screens kept for the end of the move")
+                expect.equal(changeTaken, true, "the change of screens taken once the move was over")
+            }
+            expect.equal(placeTaken, true, "place.json taken at a tick after the move")
+            expect.isTrue((file["bar"] as? [Double]) == [twice[0].minX, twice[0].minY, twice[0].width, twice[0].height].map { Double($0) } && file["top"] == nil,
+                          found: "layout.json \(file)", expected: "the bar at \(twice[0]), no top")
+            // The card goes, and follows the bar again
+            try? FileManager.default.removeItem(atPath: askPath)
+            reach { !self.hud.askPanel.isVisible }
+        }
+    }
+
+    private func turnedOffAfterRelaunch() {
+        // Value: protects=issue 75: after 解除 the HUD started again shows the bar where 解除 put it, not in Default
+        //   Layout: hud-layout is gone and layout.json has no top, so the launch does not work the layout out again;
+        //   fails_when=解除 leaves hud-layout (the launch then recomputes Default Layout for a bar whose files match it) or
+        //   writes the bar's files from the layout;
+        //   why_new=nothing turned the layout off before;
+        //   seam=a first launch of this program that performs layout.name and layout.name.off as the card's items do
+        //   (`first-launch-then`), then a second launch on the same folder (FirstLaunch.swift);
+        //   no_claim=a launch by dw (the same startHUD, dw's own build)
+        report.test("W76", "after 解除 the HUD started again shows the bar where 解除 put it, with no hud-layout and no top in layout.json") { expect in
+            // Arrange: the layout applied once, and the bar of the user's own frame
+            let screen = NSScreen.main?.frame ?? .zero
+            let own = NSRect(x: screen.minX + 300, y: screen.minY + 200, width: 900, height: 40)
+            let folder = firstLaunchFolder("off-then-launch", appliedBefore: true,
+                                           frames: ["hud-position": "\(own.minX),\(own.minY)", "hud-width": "\(own.width)", "hud-height": "\(own.height)"])
+            // Act: Default Layout chosen and turned off; the HUD ended and started again
+            let turnedOff = firstLaunch(in: folder, then: "layout.name", "layout.name.off")
+            let leftLayoutFile = exists("\(folder)/hud-layout")
+            let file = (try? JSONSerialization.jsonObject(with: FileManager.default.contents(atPath: "\(folder)/layout.json") ?? Data())) as? [String: Any]
+            let again = firstLaunch(in: folder)
+            // Assert
+            guard let turnedOff, let again else { return expect.isTrue(false, found: "a launch wrote no report (see \(folder))", expected: "both reports") }
+            expect.equal(turnedOff.bar, own, "the bar after 解除")
+            expect.equal(leftLayoutFile, false, "hud-layout after 解除")
+            expect.isTrue(file != nil && file?["top"] == nil, found: "layout.json \(file ?? [:])", expected: "no top after 解除")
+            expect.equal(again.bar, own, "the bar at the next launch")
+            expect.equal(savedBarFrame(in: folder), own, "the bar's three files at the next launch")
+        }
+    }
+
+    private func turnedOffAfterFirstLaunch() {
+        // Value: protects=issue 75: the layout a first launch applied by itself is turned off the same way, and the frames
+        //   come from layout-before/: the bar, the Explainer and the Mirror where an earlier version left them, their files
+        //   byte for byte as they were, and layout-before/ as the first launch left it;
+        //   fails_when=解除 looks for layout-last/ alone (a first launch keeps none), or writes the files from the frames
+        //   in the HUD's own form, or writes into layout-before/;
+        //   why_new=nothing turned the layout off before;
+        //   seam=a first launch of this program on the earlier frames that performs layout.name.off as the card's item does;
+        //   no_claim=ask-position (not in the fixture: the card then follows the bar)
+        report.test("W77", "the layout a first launch applied by itself is turned off from layout-before/, the files byte for byte as they were") { expect in
+            // Arrange: the earlier frames and no layout.applied
+            let earlier = earlierFrames()
+            let folder = firstLaunchFolder("first-launch-off", appliedBefore: false, frames: earlier)
+            // Act: the first launch, then 解除
+            let launched = firstLaunch(in: folder, then: "layout.name.off")
+            // Assert
+            guard let launched else { return expect.isTrue(false, found: "no report (see \(folder)/first-launch.out and hud.log)", expected: "the launch's report") }
+            let screen = NSScreen.main?.frame ?? .zero
+            expect.equal(launched.bar, NSRect(x: screen.minX + 20, y: screen.minY + 120, width: 1000, height: 60), "the bar after 解除")
+            let explain = (earlier["explain-frame"] ?? "").split(separator: ",").compactMap { Double($0) }
+            expect.equal([launched.explainer.minX, launched.explainer.minY, launched.explainer.width, launched.explainer.height].map { Double($0) }, explain,
+                         "the Explainer after 解除 (its earlier explain-frame)")
+            expect.equal(launched.mirror, NSRect(x: screen.minX + 40, y: screen.minY + 120, width: 700, height: 400), "the Mirror after 解除 (its earlier mirror-frame)")
+            for name in earlier.keys.sorted() {
+                expect.equal(try? String(contentsOfFile: "\(folder)/\(name)", encoding: .utf8), earlier[name], "\(name) after 解除, byte for byte")
+                expect.equal(try? String(contentsOfFile: "\(folder)/layout-before/\(name)", encoding: .utf8), earlier[name], "layout-before/\(name), byte for byte")
+            }
+            expect.equal(exists("\(folder)/hud-layout"), false, "hud-layout after 解除")
+            expect.equal(exists("\(folder)/layout-last"), false, "layout-last/ (the layout was not chosen in the menu)")
+            expect.equal(launched.statusLine, Self.offLine, "the status line after 解除")
+        }
+    }
+
+    private func draggedInWithNoSet() {
+        // Value: protects=issue 75: a bar dragged into Default Layout by hand, with no kept set and no layout-before/, still
+        //   leaves the layout when it is turned off: it goes where a HUD put it before layouts (min(1240, screen width −
+        //   40) by 60, centred, 22 pt above the screen's lower edge), kept in all three files; the Explainer and the Mirror
+        //   take their default frames, and their files and ask-position are removed;
+        //   fails_when=解除 does nothing without a set, leaves the bar in the layout, or leaves the surfaces' files;
+        //   why_new=nothing turned the layout off before;
+        //   seam=layout-last/ removed by the check (the check's folder has no layout-before/: its settings say the layout was
+        //   applied before); the drag is the window's origin set, which reaches the same delegate calls as a drag by the grip;
+        //   no_claim=a drag by the real pointer
+        report.test("W78", "a bar dragged into Default Layout by hand, with no kept set, leaves it when it is turned off, to the place before layouts") { expect in
+            // Arrange: no kept set, and the bar of the layout's size dragged into it
+            try? FileManager.default.removeItem(atPath: "\(stateDir)/layout-last")
+            let noSet = !exists("\(stateDir)/layout-last") && !exists("\(stateDir)/layout-before")
+            let target = layoutFrame
+            placeBar(x: target.minX, y: target.minY - 100, width: target.width)
+            hud.resizeBarHeight(to: NSRect(x: target.minX, y: target.minY - 100, width: target.width, height: target.height))
+            hud.panel.setFrameOrigin(target.origin)
+            let draggedIn = reach { self.hud.isInDefaultLayout && self.hud.barInDefaultLayout }
+            // Act
+            let turnedOff = turnOffFromMenu()
+            // Assert
+            let screen = hud.panel.screen?.frame ?? .zero, visible = hud.panel.screen?.visibleFrame ?? .zero
+            let width = min(1240, screen.width - 40)
+            let beforeLayouts = NSRect(x: screen.midX - width / 2, y: screen.minY + 22, width: width, height: 60)
+            expect.equal([noSet, draggedIn, turnedOff], [true, true, true], "no kept set, the bar dragged into the layout, and 解除 chosen")
+            expect.isTrue(same(hud.panel.frame, beforeLayouts), found: "the bar at \(hud.panel.frame)", expected: "at \(beforeLayouts), the place before layouts")
+            expect.isTrue(same(savedBarFrame(in: stateDir), beforeLayouts), found: "the bar's files: \(savedBarFrame(in: stateDir))", expected: "\(beforeLayouts) in all three")
+            expect.equal([exists(barLayoutPath), exists(explainFramePath), exists(mirrorFramePath), exists(askPositionPath)], [false, false, false, false],
+                         "hud-layout, explain-frame, mirror-frame and ask-position")
+            expect.near(Double(hud.explainer.panel.frame.maxY), Double(visible.maxY), within: 0.5, "the Explainer's upper edge at its default frame's, the menu bar's lower edge")
+            expect.near(Double(hud.mirror.frame.maxY), Double(min(screen.maxY - 33, visible.maxY)), within: 0.5, "the Mirror's upper edge at its default frame's")
+        }
+    }
+
+    private func dragRestingBeforeRelease() {
+        // Value: protects=issue 75: a drag of the bar by its grip out of Default Layout, whose hand rests before it lets go,
+        //   leaves no hud-layout and takes the bar out of the layout for the HUD, so a change of screens leaves it where it
+        //   was put. NSWindow.h of performWindowDragWithEvent: "The method will return right away, and a mouseUp may not
+        //   get sent": the drag's end is the button's release, not the return;
+        //   fails_when=the grip calls its end when performDrag returns (the drag's start): the bar still in the layout writes
+        //   hud-layout again, the moves with the button down write hud-position alone, and nothing after the release takes
+        //   it out of the layout (the state seen on the reporter's Mac on 2026-12-15);
+        //   why_new=no case held the button through a drag of the bar;
+        //   seam=the grip's mouseDown handed a mouse-down; its window drag replaced by the window's origin set (the window
+        //   server's drag moves the window the same way); NSEvent.pressedMouseButtons held by the check
+        //   (hud-tests/support/HeldButton.swift) through the move, then let go;
+        //   no_claim=the window server's own drag with a real pointer, and when its last move and the release arrive
+        report.test("W79", "a drag of the bar out of Default Layout whose hand rests before the release leaves no hud-layout, and a change of screens leaves the bar where it was put") { expect in
+            // Arrange: the bar in Default Layout
+            let applied = applyFromMenu()
+            let bar = hud.panel.frame
+            let wroteLayoutFile = exists(barLayoutPath)
+            let realDrag = hud.grip.dragWindow
+            hud.grip.dragWindow = { _, _ in }
+            let point = hud.grip.convert(NSPoint(x: hud.grip.bounds.midX, y: hud.grip.bounds.midY), to: nil)
+            guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: hud.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
+                hud.grip.dragWindow = realDrag
+                return expect.isTrue(false, found: "no mouse-down event", expected: "one for the grip")
+            }
+            // Act: the button down on the grip, the bar moved 100 pt down with it held, the hand resting, then the release
+            holdButton(true)
+            hud.grip.mouseDown(with: down)
+            hud.panel.setFrameOrigin(NSPoint(x: bar.minX, y: bar.minY - 100))
+            spin(0.3)
+            holdButton(false)
+            let ended = reach { !exists(barLayoutPath) && !self.hud.barInDefaultLayout }
+            hud.screenParametersChanged()
+            let afterScreens = hud.panel.frame
+            hud.grip.dragWindow = realDrag
+            // Assert
+            expect.equal([applied, wroteLayoutFile], [true, true], "the bar in the layout, and hud-layout written")
+            expect.isTrue(ended, found: "hud-layout \(exists(barLayoutPath) ? "still there" : "gone"), barInDefaultLayout \(hud.barInDefaultLayout)",
+                          expected: "hud-layout gone and the bar out of the layout once the button is up")
+            expect.equal(afterScreens.origin, NSPoint(x: bar.minX, y: bar.minY - 100), "the bar after a change of screens")
+            expect.equal(try? String(contentsOfFile: positionPath, encoding: .utf8), "\(bar.minX),\(bar.minY - 100)", "hud-position after the release")
         }
     }
 

@@ -536,6 +536,150 @@ describe('Deterministic 4-step batch precedence (PreInvocation / PostInvocation 
   })
 })
 
+describe('A press on the Prompt card while Stop is set (issue 71)', () => {
+  const CARD_LINE = '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n'
+
+  it('injects the typed Prompt alone from a batch of a card press and a typed Prompt while stopped, and lifts stop', () => {
+    // Value: protects=a press on the Prompt card queued while ⏹ Stop is set (a line marked "card": true) never reaches the trajectory, while a typed Prompt in the same batch is injected and lifts stop as before; fails_when=PreInvocation injects every inbox text while stopped (the card press lifts stop) or the drop takes the typed Prompt with it; no_claim=which presses the HUD marks (W95 in hud-acting-check)
+    // Arrange
+    const now = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'on')
+    commitOffset(paths.controlOffset, 0)
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, `${CARD_LINE}{"text":"続けてください"}\n`, 'utf8')
+
+    // Act
+    const result = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      {
+        now: () => now,
+      },
+    )
+
+    // Assert
+    expect(result.stdout).toEqual({
+      injectSteps: [
+        { userMessage: 'The user sent this message from the HUD while you were working:\n続けてください' },
+      ],
+    })
+    expect(readTrimmed(paths.stop)).toBe('off')
+    expect(Number(readTrimmed(paths.inboxOffset))).toBe(fs.statSync(paths.inbox).size)
+  })
+
+  it('terminates on a card press alone while stopped, moves the cursor past it, and keeps stop on', () => {
+    // Value: protects=a card press is the only unread line while ⏹ Stop is set: the invocation still terminates, stop stays on, no inbox ack is written, and the cursor moves past the line so it is never delivered later; fails_when=the card press is injected (stop lifted) or left unread for a later delivery; no_claim=Antigravity's handling of terminationBehavior
+    // Arrange
+    const now = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'on')
+    commitOffset(paths.controlOffset, 0)
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, CARD_LINE, 'utf8')
+
+    // Act
+    const result = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      {
+        now: () => now,
+      },
+    )
+
+    // Assert
+    expect(result.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readTrimmed(paths.stop)).toBe('on')
+    expect(fs.existsSync(paths.ack)).toBe(false)
+    expect(Number(readTrimmed(paths.inboxOffset))).toBe(fs.statSync(paths.inbox).size)
+  })
+
+  it('keeps a Stop that is set while a card press is on its way, in a hook and on watch-claim', () => {
+    // Value: protects=a card press read while Stop was off is delivered, and a ⏹ Stop the user presses while that delivery is on its way (set here as the response is written) stays set: only a typed Prompt lifts Stop; fails_when=the delivery writes bridge/stop off whatever it delivered; no_claim=a card press and a typed Prompt in one batch (the typed Prompt lifts Stop, as before)
+    // Arrange
+    const now = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'off')
+    commitOffset(paths.controlOffset, 0)
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, CARD_LINE, 'utf8')
+
+    // Act: the hook writes its response, and Stop is pressed at that moment
+    const hook = handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+      now: () => now,
+      writeStdout: () => atomicWrite(paths.stop, 'on'),
+    })
+    const stopAfterHook = readTrimmed(paths.stop)
+    // Act: the same on an idle watch-claim
+    atomicWrite(paths.stop, 'off')
+    writeBridgeState(paths, { busy: false, stopped: false, sessionId: 'conv-owner', at: now })
+    fs.appendFileSync(paths.inbox, CARD_LINE, 'utf8')
+    const claim = handleWatchClaim(
+      paths,
+      'conv-owner',
+      'gen-1',
+      () => atomicWrite(paths.stop, 'on'),
+      () => now + 50,
+    )
+
+    // Assert
+    expect(hook.exitCode).toBe(0)
+    expect(stopAfterHook).toBe('on')
+    expect(claim.exitCode).toBe(0)
+    expect(readTrimmed(paths.stop)).toBe('on')
+    expect(Number(readTrimmed(paths.inboxOffset))).toBe(fs.statSync(paths.inbox).size)
+  })
+
+  it('drops a card press on idle watch-claim while stopped, and delivers one once stop is off', () => {
+    // Value: protects=dw watch-inbox (Reactive Wakeup) never wakes the session for a card press while ⏹ Stop is set, moves past it, and delivers a card press as before once stop is off; fails_when=watch-claim prints every text while stopped (stop lifted by a press) or drops card presses whatever stop says; no_claim=the watcher's polling loop in scripts/dw
+    // Arrange
+    const now = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'on')
+    writeBridgeState(paths, { busy: false, stopped: true, sessionId: 'conv-owner', at: now })
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, CARD_LINE, 'utf8')
+    let captured = ''
+
+    // Act
+    const whileStopped = handleWatchClaim(
+      paths,
+      'conv-owner',
+      'gen-1',
+      (text) => {
+        captured += text
+      },
+      () => now,
+    )
+    const stopWhileStopped = readTrimmed(paths.stop)
+    const offsetWhileStopped = Number(readTrimmed(paths.inboxOffset))
+    atomicWrite(paths.stop, 'off')
+    fs.appendFileSync(paths.inbox, CARD_LINE, 'utf8')
+    const afterStop = handleWatchClaim(
+      paths,
+      'conv-owner',
+      'gen-1',
+      (text) => {
+        captured += text
+      },
+      () => now + 50,
+    )
+
+    // Assert
+    expect(whileStopped.exitCode).toBe(11)
+    expect(stopWhileStopped).toBe('on')
+    expect(offsetWhileStopped).toBe(Buffer.byteLength(CARD_LINE))
+    expect(afterStop.exitCode).toBe(0)
+    expect(captured).toBe('[HUD] ❓ このファイルを消しますか → 「続ける」を押しました\n')
+  })
+})
+
 describe('Transcript conversion, secret masking, schema validity, and stale-revision protection', () => {
   it('converts representative Antigravity transcript into @dw/protocol-valid documents with ordered GENERIC pairing and masked secrets', () => {
     // Value: protects=Mirror renders Antigravity prompts, replies, parallel tool calls, outputs, and errors without schema mismatch or secret leaks; fails_when=Zod schema rejects output, GENERIC pairing misaligns, JSON-encoded args stay stringified, or secrets survive; no_claim=WebView visual layout

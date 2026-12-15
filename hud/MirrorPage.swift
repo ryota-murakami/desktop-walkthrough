@@ -166,10 +166,12 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         onFocusDispatched?()
     }
 
-    /// Clear focus from the page's Input box (called on submit/release so `typing` clears at once).
+    /// Clear focus from the page's Input box (on submit, release and hide, so `typing` follows at once).
+    ///
+    /// The draft stays: text still in the box after the keyboard was given back still counts (issue 77). A sent
+    /// Prompt empties the box, which `"submit"` says itself.
     func clearFocus() {
         isFocused = false
-        hasDraft = false
         guard isReady else { return }
         webView.evaluateJavaScript("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
     }
@@ -225,7 +227,11 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 dispatchFocusInput()
             }
         case "submit":
-            if let text = body["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { onSubmit?(text) }
+            if let text = body["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // The page empties its box as it sends (InputBox): its own message saying so comes a moment later
+                hasDraft = false
+                onSubmit?(text)
+            }
         case "interrupt": onInterrupt?()
         case "release": onRelease?()
         case "focus":
