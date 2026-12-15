@@ -199,8 +199,13 @@ final class DragHandle: HoverCursorView {
     override var hoverCursor: NSCursor { .openHand }
     /// Called once `performDrag` returns (the user released the mouse button).
     var onDragEnd: (() -> Void)?
+    /// Hands the drag of the window to the window server.
+    ///
+    /// Why it is a property: the acting check replaces it and moves the window itself, as the window
+    /// server's drag moves it, so that no drag starts on the screen of the Mac it runs on.
+    var dragWindow: (NSWindow, NSEvent) -> Void = { window, event in window.performDrag(with: event) }
     override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        if let window { dragWindow(window, event) }
         onDragEnd?()
     }
 }
