@@ -65,6 +65,7 @@ final class ActingCheck {
         phaseMirrorDraft()
         phaseLatePromptAnswer()
         phasePromptCard()
+        phaseNotes()
         // Last: it moves the bar to the top of the screen
         phaseLayout()
         return notChecked

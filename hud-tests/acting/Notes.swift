@@ -1,0 +1,296 @@
+// The acting check's Note panel (issue 78): two kept Notes on the HUD at once, the second open and the
+// first folded to its header in one panel (W106); a press on a folded header opens that Note in its
+// place and leaves the panel where it is (W107); a press that moves under 3 pt opens, one of 3 pt drags
+// (W108); × closes that Note alone and the newest left opens (W109), and so does 理解した (W110); a Note
+// without --keep is replaced under the kept ones (W111); what VoiceOver hears and the bar's line after a
+// sixth kept Note (W112). The pages are the check's own: each reports its height to the HUD as dw's
+// note page does (`{type: "size"}`). With HUD_ACTING_NOTE_CAPTURES set to a folder, it also captures the
+// panel there (one Note, three with the second open, a long title with lines, Light Mode).
+import AppKit
+
+extension ActingCheck {
+    // MARK: the Note panel
+
+    /// A Note page of the check's own: `height` px of text that reports its height, as dw's page does.
+    private func notePage(id: String, height: Int) -> String {
+        """
+        <!doctype html><meta charset="utf-8"><body style="margin:0;background:#222"><div style="height:\(height)px"></div>
+        <script>window.webkit.messageHandlers.dw.postMessage({type: 'size', id: '\(id)', height: \(height)});</script>
+        """
+    }
+
+    /// Write a kept Note as `dw note --keep` writes it: its page first, its file last.
+    private func keepNote(_ id: String, seq: Int, title: String, height: Int = 100, anchor: [Double]? = [200, 200, 300, 40],
+                          closed: String? = nil, page: String? = nil) {
+        try? FileManager.default.createDirectory(atPath: noteKeptDir, withIntermediateDirectories: true)
+        try? (page ?? notePage(id: id, height: height)).write(toFile: "\(noteKeptDir)/\(id).html", atomically: true, encoding: .utf8)
+        var object: [String: Any] = ["id": id, "title": title, "width": 460, "seq": seq, "anchor": anchor.map { $0 as Any } ?? NSNull()]
+        if let closed { object["closed"] = closed }
+        if let data = try? JSONSerialization.data(withJSONObject: object) {
+            try? data.write(to: URL(fileURLWithPath: "\(noteKeptDir)/\(id).json"), options: .atomic)
+        }
+    }
+
+    /// Write the Note without `--keep` as `dw note` writes it.
+    private func plainNote(_ id: String, seq: Int, title: String, height: Int = 90) {
+        try? notePage(id: id, height: height).write(toFile: notePagePath, atomically: true, encoding: .utf8)
+        try? "{\"id\": \"\(id)\", \"title\": \"\(title)\", \"width\": 460, \"seq\": \(seq), \"anchor\": [200, 200, 300, 40]}"
+            .write(toFile: notePath, atomically: true, encoding: .utf8)
+    }
+
+    /// The panel with Note `id` open and its page measured, the panel on screen.
+    @discardableResult
+    private func noteOpen(_ id: String, rows: Int) -> Bool {
+        reach(within: 10) {
+            let popup = self.hud.notePopup
+            return popup.openID == id && popup.rows.count == rows && popup.panel.isVisible && popup.headers[id]?.isOpen == true
+                && !self.isFolding
+        }
+    }
+
+    /// True while a fold runs (its frames are not the final ones yet).
+    private var isFolding: Bool {
+        let popup = hud.notePopup
+        guard let open = popup.openID, let header = popup.headers[open] else { return false }
+        return header.frame.width != popup.panel.frame.width
+    }
+
+    /// Every Note gone: the files removed as dw note --clear removes them, and the panel hidden.
+    private func clearNotes() {
+        try? FileManager.default.removeItem(atPath: noteKeptDir)
+        try? FileManager.default.removeItem(atPath: notePath)
+        reach(within: 5) { !self.hud.notePopup.panel.isVisible && self.hud.notePopup.rows.isEmpty }
+    }
+
+    /// A press on a header with the pointer held at `start`, moved to `end`, and let go there.
+    private func press(_ header: NoteRowHeader, from start: NSPoint, to end: NSPoint) {
+        let event = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: hud.notePopup.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        NoteRowHeader.pointer = { start }
+        header.mouseDown(with: event)
+        NoteRowHeader.pointer = { end }
+        header.mouseDragged(with: event)
+        header.mouseUp(with: event)
+        NoteRowHeader.pointer = { NSEvent.mouseLocation }
+    }
+
+    /// W106 to W112: kept Notes in one panel, the fold, a press against a drag, closing one, the Note
+    /// without --keep under kept ones, and what VoiceOver and the bar say.
+    func phaseNotes() {
+        defer { clearNotes() }
+        let popup = hud.notePopup
+
+        // Value: protects=issue 78: after two dw note --keep both Notes are on the HUD, in one panel: the second open
+        //   (its header and its page), the first folded to its 32 pt header above it, the panel as high as the open
+        //   Note plus the folded header; and the HUD reports the second's frame in its own file;
+        //   fails_when=the second Note replaces the first (one Note at a time, as before), each Note gets a panel of its
+        //   own, or the rows come in another order;
+        //   why_new=one Note at a time was the design;
+        //   seam=kept/<id>.json and kept/<id>.html written as dw note --keep writes them, pages of the check's own;
+        //   no_claim=the look of the rows (the captures)
+        report.test("W106", "after two dw note --keep both Notes are in one panel, the second open and the first folded above it") { expect in
+            // Arrange
+            keepNote("k1", seq: 1, title: "最初の質問", height: 100)
+            let first = noteOpen("k1", rows: 1)
+            // Act
+            keepNote("k2", seq: 2, title: "次の質問", height: 120)
+            let second = noteOpen("k2", rows: 2)
+            spin(0.3)
+            // Assert
+            expect.equal([first, second], [true, true], "the first Note shown, then the second open")
+            expect.equal(popup.rows.map(\.id), ["k1", "k2"], "the rows from top to bottom")
+            expect.equal([popup.headers["k1"]?.isOpen, popup.headers["k2"]?.isOpen], [false, true], "open: the first, the second")
+            expect.equal([popup.headers["k1"]?.frame.minY, popup.headers["k2"]?.frame.minY], [0, 32], "the headers' tops in the panel")
+            expect.equal(popup.panel.frame.height, 188, "the panel's height: 120 of the second's page, 4, and two headers of 32")
+            let shown = (try? String(contentsOfFile: "\(noteKeptDir)/k2-shown.json", encoding: .utf8)) ?? ""
+            expect.isTrue(shown.contains("\"k2\""), found: "kept/k2-shown.json: \(shown)", expected: "the second Note's frame, with its id")
+        }
+
+        // Value: protects=issue 78: a press on the folded header opens the first Note in its own place and folds the
+        //   second, the rows keep their order, and the panel's top-left corner stays where the arrival put it;
+        //   fails_when=the press drags the panel, reorders the rows, or places the panel beside the first Note's old anchor;
+        //   why_new=there was nothing to unfold;
+        //   seam=the header's own mouseDown and mouseUp, with the pointer held still (NoteRowHeader.pointer);
+        //   no_claim=the window server's delivery of a real click (no real pointer here)
+        report.test("W107", "a press on a folded header opens that Note in its place and the panel keeps its top") { expect in
+            // Arrange
+            let before = popup.panel.frame
+            let pointer = NSPoint(x: before.minX + 100, y: before.maxY - 16)
+            // Act
+            if let header = popup.headers["k1"] { press(header, from: pointer, to: pointer) }
+            let opened = noteOpen("k1", rows: 2)
+            spin(0.4)
+            let after = popup.panel.frame
+            // Assert
+            expect.equal(opened, true, "the first Note open")
+            expect.equal(popup.rows.map(\.id), ["k1", "k2"], "the rows from top to bottom")
+            expect.equal([after.minX, after.maxY], [before.minX, before.maxY], "the panel's left and top edges")
+            expect.equal([after.height, popup.headers["k2"]?.frame.minY ?? -1], [168, 32 + 168 - 64 - 2], "the panel's height, the second header's top")
+        }
+
+        // Value: protects=issue 78: a press on a header that moves under 3 pt opens the row on release, and one that
+        //   moves 3 pt drags the panel and opens nothing;
+        //   fails_when=every press drags (the drag of the window server sends no release, so no row could open) or a
+        //   drag of 3 pt opens the row;
+        //   why_new=the header was a drag handle only;
+        //   seam=the header's own mouseDown, mouseDragged and mouseUp with the pointer held (NoteRowHeader.pointer);
+        //   no_claim=a drag by the real pointer
+        report.test("W108", "a press that moves under 3 pt opens the row, and one that moves 3 pt drags the panel instead") { expect in
+            // Arrange
+            let start = NSPoint(x: popup.panel.frame.minX + 100, y: popup.panel.frame.minY + 16)
+            // Act: 2 pt on the second's header, then 3 pt on the first's
+            if let header = popup.headers["k2"] { press(header, from: start, to: NSPoint(x: start.x + 2, y: start.y)) }
+            let opened = noteOpen("k2", rows: 2)
+            spin(0.4)
+            let before = popup.panel.frame
+            let top = NSPoint(x: before.minX + 100, y: before.maxY - 16)
+            if let header = popup.headers["k1"] { press(header, from: top, to: NSPoint(x: top.x, y: top.y - 3)) }
+            spin(0.3)
+            // Assert
+            expect.equal(opened, true, "the second Note open after a press that moved 2 pt")
+            expect.equal(popup.openID, "k2", "the open Note after a press that moved 3 pt")
+            expect.equal([popup.panel.frame.minX, popup.panel.frame.maxY], [before.minX, before.maxY - 3], "the panel's left and top edges after the 3 pt drag")
+        }
+
+        // Value: protects=issue 78: × on the open Note closes that Note alone: its three files go, the newest Note left
+        //   opens and the older one stays folded;
+        //   fails_when=× hides the whole panel (every kept Note goes from the screen), leaves the files (the Note comes
+        //   back at the next read), or opens the first row;
+        //   why_new=× closed the one Note there was;
+        //   seam=the header's own × button (performClick);
+        //   no_claim=dw's own files (scripts/dw-check)
+        report.test("W109", "× on the open Note closes it alone, its files go, and the newest Note left opens") { expect in
+            // Arrange: a third Note, open
+            keepNote("k3", seq: 3, title: "三つ目", height: 80)
+            let third = noteOpen("k3", rows: 3)
+            // Act
+            popup.headers["k3"]?.closeButton.performClick(nil)
+            let reopened = noteOpen("k2", rows: 2)
+            // Assert
+            expect.equal([third, reopened], [true, true], "the third Note open, then the second")
+            expect.equal(popup.rows.map(\.id), ["k1", "k2"], "the rows left")
+            expect.equal(["json", "html", "shown"].map { exists("\(noteKeptDir)/k3\($0 == "shown" ? "-shown.json" : ".\($0)")") }, [false, false, false],
+                         "the third Note's files")
+        }
+
+        // Value: protects=issue 78: 理解した on the open Note closes that Note alone, once its light has played, and the
+        //   newest Note left opens;
+        //   fails_when=the understood Note fades the whole panel out, or the close goes by whatever is open by then;
+        //   why_new=理解した put the one Note away;
+        //   seam=the page posts {type: "understood"} as dw's page does, through the HUD's own handler (Reading.swift);
+        //   no_claim=the sound and the effect
+        report.test("W110", "理解した on the open Note closes it alone and the newest Note left opens") { expect in
+            // Arrange: the reading marks on, which 理解した needs
+            settings.set("reading.marks", 1)
+            // Act
+            popup.evaluate("window.webkit.messageHandlers.dw.postMessage({type: 'understood', id: 'k2'})")
+            let closed = reach(within: 5) { popup.rows.map(\.id) == ["k1"] }
+            let opened = noteOpen("k1", rows: 1)
+            // Assert
+            expect.equal([closed, opened], [true, true], "the second Note closed, the first open")
+            expect.equal(exists("\(noteKeptDir)/k2.json"), false, "the second Note's file")
+        }
+
+        // Value: protects=issue 78: a Note without --keep is the last row under the kept Notes, and the next one replaces
+        //   it while the kept Note stays;
+        //   fails_when=the Note without --keep removes the kept rows, stands above them, or two of them stay;
+        //   why_new=one Note at a time;
+        //   seam=note.json written as dw note writes it;
+        //   no_claim=dw removing note.json (scripts/dw-check)
+        report.test("W111", "a Note without --keep is the last row under kept Notes, and the next one replaces only it") { expect in
+            // Act
+            plainNote("p1", seq: 4, title: "説明 1")
+            let first = noteOpen("p1", rows: 2)
+            let firstRows = popup.rows.map(\.id)
+            plainNote("p2", seq: 5, title: "説明 2")
+            let second = noteOpen("p2", rows: 2)
+            // Assert
+            expect.equal([first, second], [true, true], "the first and the second Note without --keep open")
+            expect.equal([firstRows, popup.rows.map(\.id)], [["k1", "p1"], ["k1", "p2"]], "the rows after each")
+            expect.equal(popup.headers["p2"]?.placeLabel.stringValue, "", "the place of the Note without --keep")
+        }
+
+        // Value: protects=issue 78: VoiceOver hears a Note that arrives (メモ「…」（2 件中 2）), a folded row is a button
+        //   named メモ 1/2、<title> that is not expanded, and after a sixth kept Note the bar says 古いメモ「…」を閉じました
+        //   for 4 s, then the narration again;
+        //   fails_when=the arrival is silent, the row reads as text, or the bar's line stays or never shows;
+        //   why_new=one Note had nothing to announce;
+        //   seam=the check holds the HUD's voice and clock; the new Note's file names the closed one as dw writes it;
+        //   no_claim=VoiceOver itself
+        report.test("W112", "VoiceOver hears an arriving Note, a folded row is a button, and the bar names the oldest Note a sixth one closed") { expect in
+            // Arrange
+            spoken.removeAll()
+            let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // Act
+            keepNote("k6", seq: 6, title: "六つ目", height: 90, closed: "最初の質問")
+            let opened = noteOpen("k6", rows: 3)
+            let line = reach(within: 3) { self.hud.label.stringValue == "古いメモ「最初の質問」を閉じました" }
+            clock.now += 4.1
+            let back = reach(within: 3) { self.hud.label.stringValue == raw }
+            let folded = popup.headers["k1"]
+            // Assert
+            expect.equal([opened, line, back], [true, true, true], "the Note open, the bar's line shown, the narration back after 4 s")
+            expect.equal(spoken.contains("メモ「六つ目」（2 件中 2）"), true, "the arrival in what VoiceOver heard: \(spoken)")
+            expect.equal([folded?.accessibilityRole()?.rawValue, folded?.accessibilityLabel(), folded?.isAccessibilityExpanded().description],
+                         ["AXButton", "メモ 1/2、最初の質問", "false"], "the folded row for VoiceOver")
+        }
+
+        captureNotes()
+    }
+
+    /// With HUD_ACTING_NOTE_CAPTURES set, capture the panel: one Note, three with the second open, a long
+    /// title with lines, and Light Mode. Pages from explainer/note.html, with the libraries of
+    /// HUD_ACTING_NOTE_VENDOR when it names a folder of them.
+    private func captureNotes() {
+        guard let folder = ProcessInfo.processInfo.environment["HUD_ACTING_NOTE_CAPTURES"], !folder.isEmpty,
+              let template = try? String(contentsOfFile: "explainer/note.html", encoding: .utf8) else { return }
+        clearNotes()
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        if let vendor = ProcessInfo.processInfo.environment["HUD_ACTING_NOTE_VENDOR"],
+           let names = try? FileManager.default.contentsOfDirectory(atPath: vendor) {
+            try? FileManager.default.createDirectory(atPath: "\(explainDir)/vendor", withIntermediateDirectories: true)
+            for name in names { try? FileManager.default.copyItem(atPath: "\(vendor)/\(name)", toPath: "\(explainDir)/vendor/\(name)") }
+        }
+        func page(_ id: String, _ markdown: String) -> String {
+            let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            return template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
+                .replacingOccurrences(of: "<meta charset=\"utf-8\">", with: "<meta charset=\"utf-8\">\n<base href=\"../\">")
+        }
+        let body = "`Rule::exists(...)` は、条件を満たすレコードがあれば **true** を返します。\n\n- `validate()` が結果を真偽値にします\n- 無ければ `false`\n\n```php\n$exists = Rule::exists('users', 'id');\n```"
+        func shoot(_ name: String) {
+            spin(0.8)
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            task.arguments = ["-x", "-l", "\(hud.notePopup.panel.windowNumber)", "\(folder)/\(name).png"]
+            try? task.run()
+            task.waitUntilExit()
+        }
+        keepNote("c1", seq: 1, title: "質問の答え：Rule::exists の戻り値", page: page("c1", body))
+        noteOpen("c1", rows: 1)
+        shoot("note-one")
+        keepNote("c2", seq: 2, title: "質問の答え：validate() が返すもの", page: page("c2", body))
+        keepNote("c3", seq: 3, title: "質問の答え：whereNull の意味", page: page("c3", body))
+        noteOpen("c3", rows: 3)
+        if let header = hud.notePopup.headers["c2"] {
+            let point = NSPoint(x: hud.notePopup.panel.frame.minX + 60, y: hud.notePopup.panel.frame.maxY - 48)
+            press(header, from: point, to: point)
+        }
+        noteOpen("c2", rows: 3)
+        shoot("note-three-second-open")
+        clearNotes()
+        keepNote("c4", seq: 4, title: "とても長い質問の題名：UserService の validateUserCanAccessTeam は whereExists の中で何をしているのか", page: page("c4", body))
+        if let data = try? JSONSerialization.data(withJSONObject: ["id": "c4", "title": "とても長い質問の題名：UserService の validateUserCanAccessTeam は whereExists の中で何をしているのか",
+                                                                   "width": 460, "seq": 4, "anchor": [200, 200, 300, 40], "lines": "L53-59", "linesChecked": false]) {
+            try? data.write(to: URL(fileURLWithPath: "\(noteKeptDir)/c4.json"), options: .atomic)
+        }
+        keepNote("c5", seq: 5, title: "短い題名", page: page("c5", body))
+        noteOpen("c5", rows: 2)
+        shoot("note-long-title-lines")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        hud.notePopup.applyLook()
+        spin(0.5)
+        shoot("note-light-mode")
+        NSApp.appearance = nil
+        hud.notePopup.applyLook()
+    }
+}

@@ -1084,7 +1084,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "typing": status = ("keyboard", .labelColor, typingStatusText())
         // An input on its way to the session is said first; the agent's next line takes over when it reacts.
         // At the first launch with layouts, the line says for a moment that Default Layout was applied
-        default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)
+        default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)
         }
         let line = (status.symbol ?? "") + "\u{1F}" + status.text
         // The first line after launch is not a change of mode
