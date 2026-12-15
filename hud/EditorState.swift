@@ -81,15 +81,17 @@ private func axFrame(_ element: AXUIElement) -> CGRect? {
 ///
 /// What the IDE shows (IntelliJ IDEA 2025.2, CI on 2026-12-15): a group described "Project Tool Window"
 /// whose children are a label of no size, the title as a button described "Project" (76 × 41 pt), and a
-/// group described "Action Toolbar" further right.
+/// group described "Action Toolbar" further right while the tool window is active (at 0, 0 otherwise).
 private func projectHeader(of toolWindow: AXUIElement) -> CGRect? {
     let children = (axValue(toolWindow, kAXChildrenAttribute) as? [AXUIElement]) ?? []
     func described(_ role: String, _ text: String) -> CGRect? {
         children.lazy.filter { (axValue($0, kAXRoleAttribute) as? String) == role && (axValue($0, kAXDescriptionAttribute) as? String) == text }
             .compactMap { axFrame($0) }.first { $0.width > 0 && $0.height > 0 }
     }
-    guard let title = described(kAXButtonRole as String, "Project") else { return nil }
-    let end = described(kAXGroupRole as String, "Action Toolbar").map { $0.minX } ?? title.maxX + 60
+    guard let title = described(kAXButtonRole as String, "Project"), let window = axFrame(toolWindow) else { return nil }
+    // The toolbar shows only while the tool window is active: hidden, it is reported at the screen's corner
+    let toolbar = described(kAXGroupRole as String, "Action Toolbar").flatMap { $0.minX > title.maxX && $0.midY > title.minY && $0.midY < title.maxY ? $0 : nil }
+    let end = toolbar?.minX ?? window.maxX
     guard end - title.maxX >= 8 else { return nil }
     return CGRect(x: title.maxX, y: title.minY, width: end - title.maxX, height: title.height)
 }
