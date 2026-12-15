@@ -22,14 +22,15 @@ import { readNumber } from './utils/readNumber'
 import { readRecords } from './utils/readRecords'
 import { readString } from './utils/readString'
 
-/** The Debug browser: the Chrome the page being debugged is in. */
+/**
+ * The Debug browser: the Chrome the page being debugged is in. An IDE opened it for its own debug
+ * session, and dw never quits it.
+ */
 export type BrowserRecord = {
   pid: number
   port: number
   profile: string
   url: string
-  /** Who opened it: `dw debug browser`, or an IDE for its own debug session (dw never quits that one). */
-  owner: 'dw' | 'ide'
 }
 /** The Pause a session is at: its number across all sessions, since when (Unix seconds), and where. */
 export type PauseRecord = { n: number; since: number; file: string; line: number }
@@ -135,11 +136,6 @@ export class DebugState {
     }
   }
 
-  /** The Chrome profile of the Debug browser: it holds the app's login, so `dw debug end` keeps it. */
-  get profileDir(): string {
-    return path.join(this.dir, 'chrome-profile')
-  }
-
   browser(): BrowserRecord | null {
     const stored = this.read('browser.json')
     if (!isRecord(stored)) return null
@@ -148,7 +144,7 @@ export class DebugState {
     const profile = readString(stored, 'profile')
     const url = readString(stored, 'url')
     if (pid === undefined || port === undefined || profile === undefined || url === undefined) return null
-    return { pid, port, profile, url, owner: readString(stored, 'owner') === 'ide' ? 'ide' : 'dw' }
+    return { pid, port, profile, url }
   }
 
   saveBrowser(browser: BrowserRecord): void {

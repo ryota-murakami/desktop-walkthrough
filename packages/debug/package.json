@@ -2,7 +2,7 @@
   "name": "@dw/debug",
   "version": "0.0.0",
   "private": true,
-  "description": "dw debug: drives the debugger an IDE already has (PhpStorm's Debugger MCP Toolset, the Debug MCP Bridge of Cursor and VS Code) and builds the page and the Note of each Pause, as one committed Node ESM bundle",
+  "description": "dw debug: drives the debugger an IDE already has (PhpStorm's Debugger MCP Toolset) and builds the page and the Note of each Pause, as one committed Node ESM bundle",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

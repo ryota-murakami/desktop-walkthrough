@@ -2,9 +2,8 @@
  * The one seam between `dw debug` and an IDE's debugger: {@link DebuggerBackend}, the types it speaks
  * and the error every command of `dw debug` ends with.
  *
- * Two backends implement it: `jetbrains.ts` (PhpStorm's Debugger MCP Toolset) and `bridge.ts` (the
- * Debug MCP Bridge of Cursor and VS Code). `cli.ts` picks one by `--ide` and never names a tool or a
- * route itself.
+ * One backend implements it: `jetbrains.ts` (the Debugger MCP Toolset of PhpStorm and WebStorm).
+ * `cli.ts` never names a tool or a route itself; the specs run it against the stand-in IDE.
  */
 
 /** What `dw: DEBUG_<CODE>` a failed command prints. `DEBUG_NODE` and `DEBUG_HOLD` are raised elsewhere. */
@@ -74,7 +73,7 @@ export type Breakpoint = { id: string; position: SourcePosition }
 export type SessionStatus = { state: SessionState; position?: SourcePosition }
 export type Started = { sessionId: string; state: SessionState; output?: string }
 /** The page a browser session debugs: its address, and the debugging port of the Debug browser dw opened for it (if it opened one). */
-export type BrowserTarget = { url: string; port?: number }
+export type BrowserTarget = { url: string }
 /**
  * A started session on a page: the configuration's name, the file dw had written for it (if any), and
  * for an IDE that opens a Chrome of its own the last folder of that Chrome's profile.
@@ -94,13 +93,13 @@ export type BrowserDebug = Started & {
 export interface DebuggerBackend {
   /** Reach the IDE's API and check it has what this backend sends. */
   connect(): Promise<void>
-  /** Start the run configuration (JetBrains) or launch configuration (bridge) named `config`. */
+  /** Start the run configuration named `config`. */
   start(config: string): Promise<Started>
   /** Whether a session of the configuration named `config` runs or sits paused in the IDE right now. */
   isRunning(config: string): Promise<boolean>
   /**
-   * Start a debugger session on a page in a browser, creating its configuration when none exists:
-   * attached to the Debug browser dw opened (the bridge), or in a Chrome the IDE opens itself (PhpStorm).
+   * Start a debugger session on a page, creating its configuration when none exists: in a Chrome the
+   * IDE opens itself.
    */
   startBrowserDebug(target: BrowserTarget, project: string): Promise<BrowserDebug>
   listBreakpoints(): Promise<Breakpoint[]>

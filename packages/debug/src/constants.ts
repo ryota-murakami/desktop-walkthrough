@@ -28,25 +28,12 @@ export const SESSION_START_TIMEOUT_MS = 60_000
  * there on the owner's Mac on 2026-12-09).
  */
 export const JETBRAINS_DEFAULT_MCP_PORTS = { phpstorm: 64442, webstorm: 64542 } as const
-/** The Debug MCP Bridge's port when `VSCODE_DEBUG_PORT` is not set. */
-export const BRIDGE_DEFAULT_PORT = 7779
-/** How often the bridge backend asks `/state` while it waits for a pause. */
-export const BRIDGE_POLL_INTERVAL_MS = 250
-/** The bridge tracks one debug session per editor window: this is its id. */
-export const BRIDGE_SESSION_ID = 'active'
 
 /** How often `get_run_configurations` is asked for a configuration dw has just written. */
 export const RUN_CONFIG_POLL_INTERVAL_MS = 500
 /** How long the IDE gets to list a configuration dw has just written. */
 export const RUN_CONFIG_WAIT_MS = 10_000
 
-/** The debugging ports `dw debug browser` tries, in order, when none is given. */
-export const BROWSER_FIRST_PORT = 9222
-export const BROWSER_LAST_PORT = 9229
-/** How long Chrome gets to open its debugging port. */
-export const BROWSER_START_WAIT_MS = 15_000
-export const BROWSER_POLL_INTERVAL_MS = 250
-export const DEFAULT_CHROME_APP = '/Applications/Google Chrome.app'
 /** How long a Chrome gets to answer `Browser.close` on its debugging port. */
 export const BROWSER_CLOSE_TIMEOUT_MS = 5_000
 

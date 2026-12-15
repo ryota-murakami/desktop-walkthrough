@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import { startStandInChrome } from '../../../fixtures/debug/stand-in-chrome.mjs'
 import type { StandIn } from '../../../fixtures/debug/stand-in-ide.mjs'
-import { browserSocket, closeBrowser, firstFreePort, goToPage, isPortFree, setCookie } from './cdp'
+import { browserSocket, closeBrowser, setCookie } from './cdp'
 import { makeScratch, type Scratch } from './testing/standInFiles'
 
 let scratch: Scratch
@@ -66,11 +66,11 @@ test('a refused cookie and a missing browser fail with DEBUG_BROWSER', async () 
   expect(missing).toMatchObject({ code: 'DEBUG_BROWSER' })
 })
 
-// Value: protects=a Chrome's debugging port is told from a free port and from a port something else listens on: only a port that answers /json/version with a browser socket is a Debug browser, and a new one is given the first port nothing listens on;
-//   fails_when=a port that is taken is chosen for a new Debug browser (Chrome then starts without its debugging port), or any open port is taken for a Chrome;
+// Value: protects=a Chrome's debugging port is told from a port nothing listens on: only a port that answers /json/version with a browser socket is a Debug browser;
+//   fails_when=a closed port is taken for a Chrome (a cookie would be sent into nothing, and the command would wait), or a Chrome's port is not;
 //   no_claim=ports bound to another address than 127.0.0.1
-test('a debugging port answers as a browser, and a taken port is not offered for a new one', async () => {
-  // Arrange: the stand-in's port is taken; the one after a closed server's is free
+test('a debugging port answers as a browser, and a closed port does not', async () => {
+  // Arrange: the stand-in's port answers; the one of a closed server does not
   const closed = await startStandInChrome({
     sceneFile: scratch.sceneFile,
     requestsFile: scratch.requestsFile,
@@ -80,16 +80,10 @@ test('a debugging port answers as a browser, and a taken port is not offered for
   // Act
   const socket = await browserSocket(chrome.port)
   const nothingThere = await browserSocket(closed.port)
-  const isTakenFree = await isPortFree(chrome.port)
-  const offered = await firstFreePort(chrome.port, chrome.port)
-  const offeredFree = await firstFreePort(closed.port, closed.port)
 
   // Assert
   expect(socket).toBe(`ws://127.0.0.1:${chrome.port}/devtools/browser/stand-in`)
   expect(nothingThere).toBeNull()
-  expect(isTakenFree).toBe(false)
-  expect(offered).toBeNull()
-  expect(offeredFree).toBe(closed.port)
 })
 
 // Value: protects=a Chrome is asked to close itself through its debugging port, with Browser.close on the browser's own WebSocket, and a port nothing answers on is told apart;
@@ -276,227 +270,6 @@ test('a cookie is sent to the browser that is the process dw checked', async () 
       params: { cookies: [{ name: 'SID', value: 's3cr3t', url: 'http://localhost:8080' }] },
     },
   ])
-})
-
-/** What the stand-in answers to list and attach to tabs: a worker, a tab of another site and the app's tab. */
-const TABS = {
-  'Target.getTargets': {
-    targetInfos: [
-      { targetId: 'worker-1', type: 'service_worker', url: 'http://localhost:3457/sw.js' },
-      { targetId: 'tab-docs', type: 'page', url: 'https://example.com/docs' },
-      { targetId: 'tab-app', type: 'page', url: 'http://localhost:3457/' },
-    ],
-  },
-  'Target.attachToTarget': { sessionId: 'S-app' },
-}
-
-// Value: protects=#55 row 20: the Debug browser goes to another page of its origin in its tab of that origin: the tab is attached through the browser's own socket and navigated there, and no tab is added;
-//   fails_when=another tab goes there (the user's tab of another site), a new tab opens beside the page, or the page is not asked for;
-//   no_claim=that Chrome loads the page (the stand-in only answers)
-test("the Debug browser goes to another page of its origin in that origin's tab", async () => {
-  // Arrange
-  scratch.arrange({ answers: TABS })
-
-  // Act
-  await goToPage(chrome.port, 'http://localhost:3457/cart')
-
-  // Assert
-  expect(scratch.requests()).toEqual([
-    { id: 1, method: 'Target.getTargets' },
-    { id: 2, method: 'Target.attachToTarget', params: { targetId: 'tab-app', flatten: true } },
-    { id: 3, method: 'Page.navigate', params: { url: 'http://localhost:3457/cart' }, sessionId: 'S-app' },
-  ])
-})
-
-// Value: protects=a Debug browser whose tabs are all on other origins opens a new tab on the page: a tab of another origin (the user's own, a form half filled in) is never taken there;
-//   fails_when=the first tab goes to the page whatever its origin, and what the user had open in it is gone;
-//   no_claim=that Chrome shows the new tab in front
-test('a Debug browser with tabs of other origins alone opens a new tab on the page', async () => {
-  // Arrange: one tab, on another origin
-  scratch.arrange({
-    answers: {
-      'Target.getTargets': {
-        targetInfos: [{ targetId: 'tab-docs', type: 'page', url: 'https://example.com/docs' }],
-      },
-    },
-  })
-
-  // Act
-  await goToPage(chrome.port, 'http://localhost:3457/cart')
-
-  // Assert
-  expect(scratch.requests()).toEqual([
-    { id: 1, method: 'Target.getTargets' },
-    { id: 2, method: 'Target.createTarget', params: { url: 'about:blank' } },
-    { id: 3, method: 'Target.attachToTarget', params: { targetId: 'tab-new', flatten: true } },
-    { id: 4, method: 'Page.navigate', params: { url: 'http://localhost:3457/cart' }, sessionId: 'S-new' },
-  ])
-})
-
-// Value: protects=a Debug browser with no tab open (Chrome on macOS runs on without a window) opens one on the page;
-//   fails_when=the command fails, or goes nowhere, when the browser lists no tab;
-//   no_claim=that Chrome opens a window for Target.createTarget
-test('a Debug browser with no tab open opens one on the page', async () => {
-  // Arrange: the stand-in lists no tab
-
-  // Act
-  await goToPage(chrome.port, 'http://localhost:3457/cart')
-
-  // Assert
-  expect(scratch.requests()).toEqual([
-    { id: 1, method: 'Target.getTargets' },
-    { id: 2, method: 'Target.createTarget', params: { url: 'about:blank' } },
-    { id: 3, method: 'Target.attachToTarget', params: { targetId: 'tab-new', flatten: true } },
-    { id: 4, method: 'Page.navigate', params: { url: 'http://localhost:3457/cart' }, sessionId: 'S-new' },
-  ])
-})
-
-// Value: protects=a page the Debug browser refuses to go to ends the command with DEBUG_BROWSER, and the failure names the page's origin, never its address (it may carry a token in its query);
-//   fails_when=a refused navigation is reported as done, or the address with its query is printed;
-//   no_claim=Chrome's own wording
-test('a refused page fails with DEBUG_BROWSER and names its origin alone', async () => {
-  // Arrange
-  scratch.arrange({ answers: TABS, refuses: { 'Page.navigate': 'Cannot navigate to invalid URL' } })
-
-  // Act
-  const failure: unknown = await goToPage(chrome.port, 'http://localhost:3457/cart?token=s3cr3t').catch(
-    (error: unknown) => error,
-  )
-
-  // Assert
-  expect(failure).toMatchObject({ code: 'DEBUG_BROWSER' })
-  expect(String(failure)).toContain('refused to go to http://localhost:3457: Cannot navigate to invalid URL')
-  expect(String(failure)).not.toContain('s3cr3t')
-})
-
-// Value: protects=a page Chrome could not load (the dev server is down) ends the command with DEBUG_BROWSER and Chrome's reason: `dw debug browser` then records no address for it, and asking again tries again;
-//   fails_when=a Page.navigate answer that carries errorText is read as done, the address is recorded, and the same request is then passed over as "there already";
-//   no_claim=which errors Chrome reports this way (the stand-in answers what the scene says; net::ERR_CONNECTION_REFUSED was seen against a headless Chrome by hand)
-test('a page the Debug browser could not load fails with DEBUG_BROWSER and names its origin alone', async () => {
-  // Arrange
-  scratch.arrange({
-    answers: { ...TABS, 'Page.navigate': { frameId: 'F-app', errorText: 'net::ERR_CONNECTION_REFUSED' } },
-  })
-
-  // Act
-  const failure: unknown = await goToPage(chrome.port, 'http://localhost:3457/cart?token=s3cr3t').catch(
-    (error: unknown) => error,
-  )
-
-  // Assert
-  expect(failure).toMatchObject({ code: 'DEBUG_BROWSER' })
-  expect(String(failure)).toContain(
-    'the Debug browser could not load http://localhost:3457: net::ERR_CONNECTION_REFUSED',
-  )
-  expect(String(failure)).not.toContain('s3cr3t')
-})
-
-// Value: protects=a Debug browser whose tab is on the asked page already is left as it is: going there again would reload the page and lose what the user typed in it;
-//   fails_when=the page is loaded again, or a second tab opens on it; also when "there already" is decided from dw's own record and not from the browser's tabs (a closed tab is then never opened again);
-//   no_claim=that Chrome reports a tab's address without a fragment or a redirect in the way
-test('a Debug browser whose tab is on the page already is asked for nothing more', async () => {
-  // Arrange: the app's tab is on the origin's first page
-  scratch.arrange({ answers: TABS })
-
-  // Act: the same page, typed without its trailing slash
-  await goToPage(chrome.port, 'http://localhost:3457')
-
-  // Assert
-  expect(scratch.requests()).toEqual([{ id: 1, method: 'Target.getTargets' }])
-})
-
-// Value: protects=with several tabs of the origin open, the tab dw sent there last is the one that goes on to the next page: a tab the user opened on the same app stays where it is;
-//   fails_when=the first tab of the origin the browser lists is taken, whoever opened it;
-//   no_claim=which tab goes when the user moved dw's tab on by hand since (the first of the origin then)
-test('with several tabs of the origin, the tab dw sent there last goes to the next page', async () => {
-  // Arrange: the user's tab of the app is listed before the one dw sent to /cart
-  scratch.arrange({
-    answers: {
-      'Target.getTargets': {
-        targetInfos: [
-          { targetId: 'tab-user', type: 'page', url: 'http://localhost:3457/admin' },
-          { targetId: 'tab-dw', type: 'page', url: 'http://localhost:3457/cart' },
-        ],
-      },
-      'Target.attachToTarget': { sessionId: 'S-dw' },
-    },
-  })
-
-  // Act
-  await goToPage(chrome.port, 'http://localhost:3457/checkout', 'http://localhost:3457/cart')
-
-  // Assert
-  expect(scratch.requests()).toEqual([
-    { id: 1, method: 'Target.getTargets' },
-    { id: 2, method: 'Target.attachToTarget', params: { targetId: 'tab-dw', flatten: true } },
-    { id: 3, method: 'Page.navigate', params: { url: 'http://localhost:3457/checkout' }, sessionId: 'S-dw' },
-  ])
-})
-
-// Value: protects=asking again for the page dw sent the Debug browser to last reloads nothing while a tab of the origin is open: the app may have taken the tab on (a redirect to its login page) with a program paused in it;
-//   fails_when=a repeated `dw debug browser <url>` sends the tab back to the page each time, and the page under the debugger is loaded again;
-//   no_claim=that the tab still shows what the user expects (it is left as it is)
-test('a page dw sent the Debug browser to last is not loaded again while a tab of its origin is open', async () => {
-  // Arrange: the app's tab went on from / to /login
-  scratch.arrange({
-    answers: {
-      'Target.getTargets': {
-        targetInfos: [{ targetId: 'tab-app', type: 'page', url: 'http://localhost:3457/login' }],
-      },
-    },
-  })
-
-  // Act
-  await goToPage(chrome.port, 'http://localhost:3457/', 'http://localhost:3457/')
-
-  // Assert
-  expect(scratch.requests()).toEqual([{ id: 1, method: 'Target.getTargets' }])
-})
-
-// Value: protects=asking again for the page dw sent the Debug browser to last opens it again once its tab was closed: what dw recorded is no proof that the page is still open;
-//   fails_when=the request is passed over because the recorded address matches, and the user is left without the page;
-//   no_claim=that Chrome shows the new tab in front
-test('a page dw sent the Debug browser to last is opened again once no tab of its origin is left', async () => {
-  // Arrange: only a tab of another site is left
-  scratch.arrange({
-    answers: {
-      'Target.getTargets': {
-        targetInfos: [{ targetId: 'tab-docs', type: 'page', url: 'https://example.com/docs' }],
-      },
-    },
-  })
-
-  // Act
-  await goToPage(chrome.port, 'http://localhost:3457/cart', 'http://localhost:3457/cart')
-
-  // Assert
-  expect(scratch.requests()).toEqual([
-    { id: 1, method: 'Target.getTargets' },
-    { id: 2, method: 'Target.createTarget', params: { url: 'about:blank' } },
-    { id: 3, method: 'Target.attachToTarget', params: { targetId: 'tab-new', flatten: true } },
-    { id: 4, method: 'Page.navigate', params: { url: 'http://localhost:3457/cart' }, sessionId: 'S-new' },
-  ])
-})
-
-// Value: protects=a page Chrome could not load fails the command also when the page opens in a new tab (no tab of its origin was left): the new tab is opened blank and sent to the page, so Chrome's answer about the load is read;
-//   fails_when=the new tab is opened on the address itself, whose answer names a tab and says nothing about the load: the command answers as if the page were there while Chrome shows an error;
-//   no_claim=that Chrome reports every failed load in the answer to Page.navigate
-test('a page that cannot load in a new tab fails with DEBUG_BROWSER', async () => {
-  // Arrange: no tab at all, and a page that does not load
-  scratch.arrange({
-    answers: { 'Page.navigate': { frameId: 'F-new', errorText: 'net::ERR_CONNECTION_REFUSED' } },
-  })
-
-  // Act
-  const failure: unknown = await goToPage(chrome.port, 'http://localhost:3457/cart').catch(
-    (error: unknown) => error,
-  )
-
-  // Assert
-  expect(failure).toMatchObject({ code: 'DEBUG_BROWSER' })
-  expect(String(failure)).toContain(
-    'the Debug browser could not load http://localhost:3457: net::ERR_CONNECTION_REFUSED',
-  )
 })
 
 // Value: protects=a browser that does not say which process it is gets no cookie when dw checked a process: the cookie may be a credential, and an unknown recipient is not the checked one;

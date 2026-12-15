@@ -5,8 +5,6 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import {
-  bridgeChromeAttachConfig,
-  bridgeEndpoint,
   ideBrowserProfileName,
   jetbrainsEndpoint,
   mcpHeaders,
@@ -70,27 +68,6 @@ test('the run configuration debugs the page in a Chrome the IDE opens', () => {
   expect(profile).toBe('JavascriptDebugType_dw_debug__http___localhost_3457')
 })
 
-// Value: protects=the attach configuration sent to the bridge names the Debug browser's port, the project as webRoot, and only pages of the browser's own origin;
-//   fails_when=a wrong port is sent, or the filter keeps the page's path and query (js-debug would attach to that one address only);
-//   no_claim=that js-debug needs nothing else for a Turbopack page: live check L6
-test('the bridge attach configuration names the port, the project and the origin', () => {
-  // Arrange
-  const browser = { port: 9223, url: 'https://app.test:8443/cart/checkout?step=2#pay' }
-
-  // Act
-  const config = bridgeChromeAttachConfig(browser, '/abs/web')
-
-  // Assert
-  expect(config).toEqual({
-    type: 'chrome',
-    request: 'attach',
-    name: 'dw debug: Chrome 9223',
-    port: 9223,
-    webRoot: '/abs/web',
-    urlFilter: 'https://app.test:8443/*',
-  })
-})
-
 // Value: protects=the endpoint is the IDE's own setting: the mcpServerPort of the newest version's settings folder of that IDE;
 //   fails_when=an older version's port, another IDE's port, or a folder that is no version (a backup) is taken;
 //   no_claim=that the running IDE is the newest installed one
@@ -129,15 +106,11 @@ test("the endpoint falls back to the IDE's own default port, and the environment
     { DW_DEBUG_MCP_URL: 'http://127.0.0.1:5000/mcp' },
     folder,
   )
-  const bridge = bridgeEndpoint({})
-  const bridgeOnOtherPort = bridgeEndpoint({ VSCODE_DEBUG_PORT: '7800' })
 
   // Assert
   expect(fromDefault).toBe('http://127.0.0.1:64442/stream')
   expect(withoutSettings).toBe('http://127.0.0.1:64542/stream')
   expect(fromEnvironment).toBe('http://127.0.0.1:5000/mcp')
-  expect(bridge).toBe('http://127.0.0.1:7779')
-  expect(bridgeOnOtherPort).toBe('http://127.0.0.1:7800')
 })
 
 // Value: protects=dw tells its own run configuration file from one the user changed and from anything else, by content: only the file exactly as dw writes it is dw's to overwrite and delete;

@@ -4,17 +4,15 @@
  * `--remote-debugging-port`: `GET /json/version` names the browser's WebSocket, and that WebSocket
  * takes Chrome DevTools Protocol requests.
  *
- * Why it exists: `scripts/dw-check` and the unit tests of `packages/debug` run `dw debug browser`
- * and `dw debug cookie` against it, so no Chrome has to start.
+ * Why it exists: `scripts/dw-check` and the unit tests of `packages/debug` run `dw debug cookie` and
+ * the closing of a Chrome an IDE left open against it, so no Chrome has to start.
  *
  * It is driven by one JSON file, the scene, read again for every request:
  *
  *   refuses   { "<method>": "<message>" }: answer that method with an error instead of a result
- *   answers   { "<method>": <result> }: answer that method with this result (the tabs of
- *             Target.getTargets, the sessionId of Target.attachToTarget). Without one it answers {},
+ *   answers   { "<method>": <result> }: answer that method with this result. Without one it answers {},
  *             except where dw's checks rest on what a Chrome says by itself: SystemInfo.getProcessInfo
- *             names its browser process (--browser-pid, else this process), Target.createTarget the
- *             new tab "tab-new", and Target.attachToTarget the session "S-new"
+ *             names its browser process (--browser-pid, else this process)
  *
  * Every protocol request it receives is one line of the requests file: { id, method, params, sessionId }
  *
@@ -47,8 +45,6 @@ export async function startStandInChrome({ sceneFile, requestsFile, port = 0, br
   /** What a Chrome answers by itself, where dw's checks rest on it; a scene's `answers` come first. */
   const ownAnswers = {
     'SystemInfo.getProcessInfo': { processInfo: [{ type: 'browser', id: browserPid, cpuTime: 0 }] },
-    'Target.createTarget': { targetId: 'tab-new' },
-    'Target.attachToTarget': { sessionId: 'S-new' },
   }
   const server = http.createServer((request, response) => {
     if (request.url !== '/json/version') {
