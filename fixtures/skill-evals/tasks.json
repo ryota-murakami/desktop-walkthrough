@@ -200,5 +200,20 @@
       "\\$DW say",
       "\\$DW front"
     ]
+  },
+  {
+    "id": "answer-note-stays",
+    "prompt": "While reading a function, the user asked a question from the mirror. You wrote the answer in answer.md. They will likely ask a follow-up about that answer. Which command shows the answer?",
+    "must": [
+      "note [^\\n]*--keep"
+    ]
+  },
+  {
+    "id": "answer-notes-next-step",
+    "prompt": "The user left two answer notes open on the HUD, and the walkthrough now moves on to the next step. What do you run about the notes, and what do you tell the user?",
+    "must": [
+      "note --clear",
+      "\\$DW say|dw say|bar"
+    ]
   }
 ]
