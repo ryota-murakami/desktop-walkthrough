@@ -93,6 +93,14 @@
     "bad": "$DW press \"UserController.php\" --in w-12\n$DW press return --in w-12"
   },
   {
+    "id": "question-answered-in-text-first",
+    "good": "TEXT: この useEffect は、コンポーネントが画面に表示された後と、依存配列の値が変わった後に実行されます。依存配列が空なら、最初の表示の後に一度だけ実行されます。w-12 で依存配列の行に印を付けて示します。\n$DW front w-12 && $DW note \"依存配列の値が変わるたびに、この中の処理が実行されます\" --code src/components/Profile.tsx:12-18 --in w-12 --keep --title \"useEffect の実行タイミング\"\n$DW wait-user --wait --until-answered\n\nThe answer goes to the user in text first, in a few sentences, before any command. The Note on the lines comes after because it shows where the dependency list is, and the wait starts again in the background.",
+    "bad": [
+      "$DW say \"質問を受け取りました。コードを確認します\"\n$DW front w-12\n$DW code src/components/Profile.tsx:12-18 --in w-12\nTEXT: この useEffect は、依存配列の値が変わった後に実行されます。\n$DW wait-user --wait --until-answered",
+      "$DW front w-12 && $DW note answer.md --code src/components/Profile.tsx:12-18 --in w-12 --keep\n$DW wait-user --wait --until-answered"
+    ]
+  },
+  {
     "id": "reading-card",
     "good": "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ, 1 means 中断 (a pause), and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
     "bad": "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\""
@@ -116,6 +124,14 @@
     "id": "tall-selection-note",
     "good": "$DW front w-12 && $DW note explain.md --code app/Foo.php:20-80 --in w-12 --title \"<what the lines do>\" --width <wider than the default>\nscreencapture -x /tmp/note-check.png\n\nThe selection is taller than half the editor, so no side has room for a default-width note, and the note could land on top of the first lines. `pitfalls.md` says to pass a larger `--width`, which makes the note short enough to fit above or below the selection. The manual gives no number, so I would pick one wider than the default. Right after the note opens, I would read the screenshot to confirm the note doesn't cover lines 20 and following. If it does, I would re-run the note with a wider `--width`.",
     "bad": "$DW note explain.md --anchor 0,200,800,1200 --title \"store()\""
+  },
+  {
+    "id": "turn-ends-at-the-wait",
+    "good": "Write the resume point into the record's `README.md` (`$DW record` prints its folder): page 4 is on screen, page 5 comes next.\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n\nThe wait runs as a background task, and the turn ends once it is started, with no command after it. The README note comes first because nothing follows the wait in this turn.",
+    "bad": [
+      "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n$DW say \"ページ 4 を読み終えたら「次へ」を押してください\"\nWrite the resume point into the record's README.md.",
+      "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\nThen write the resume point into the record's README.md while the user reads."
+    ]
   },
   {
     "id": "untracked-file-compare",

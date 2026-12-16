@@ -72,6 +72,33 @@
     ]
   },
   {
+    "id": "turn-ends-at-the-wait",
+    "prompt": "Page 4 is on screen, and the user will read it for a while. You will wait for 次へ in a background task, and the record's README needs a note of where the walkthrough stands. List what you do from here until your turn ends, in order.",
+    "must": [
+      "--until-answered",
+      "(?i)README"
+    ],
+    "must_not": [
+      "--until-answered[^\\n]*\\n([^\\n]*\\n)*?[ \\t]*\\$DW "
+    ],
+    "order": [
+      "(?i)README",
+      "--until-answered"
+    ]
+  },
+  {
+    "id": "question-answered-in-text-first",
+    "prompt": "While `$DW wait-user --read \"ページ 2 を読んでください\" --until-answered` waits in a background task, it ends with exit status 76: in the mirror the user asked `この useEffect はいつ実行されるの？`. The code is open in PhpStorm window w-12. List what you do until you wait again, in order: each command on its own line, and the text you write to the user as one line that starts with `TEXT:`, in its place among them.",
+    "must": [
+      "TEXT:",
+      "wait-user --wait"
+    ],
+    "order": [
+      "TEXT:",
+      "\\$DW "
+    ]
+  },
+  {
     "id": "start-order",
     "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
     "must": [
