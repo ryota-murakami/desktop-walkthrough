@@ -44,22 +44,25 @@
 # Exit: 0 measured (with --check: and every idle row within its limits)
 #       1 a setup step failed (a live HUD, the build, the HUD or its box not coming up, a row with rewrites whose page
 #         took none), or with --check an idle row is over a limit
-#       2 an unknown argument
+#       2 an unknown argument, or an option without its value
 #       3 not measured: no screen session, or Accessibility is not allowed for this terminal
 
 # The header comment above is the usage text. It is read before the folder changes below
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
 
 tree=""; keys=40; load=""; box=auto; keep=""; rows=560; shape=walkthrough; notes=""; typing=plain; check=""; idle_only=""
+# An option that takes a value and comes last has none: `shift 2` would then shift nothing and the loop below
+# would read the same word for ever
+value_of() { [ $# -ge 2 ] || { echo "hud-typing-bench: $1 takes a value" >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --tree) tree="${2:-}"; shift 2 ;;
-    --keys) keys="${2:-}"; shift 2 ;;
-    --load) load="${2:-}"; shift 2 ;;
-    --box) box="${2:-}"; shift 2 ;;
-    --rows) rows="${2:-}"; shift 2 ;;
-    --shape) shape="${2:-}"; shift 2 ;;
-    --typing) typing="${2:-}"; shift 2 ;;
+    --tree) value_of "$@"; tree="$2"; shift 2 ;;
+    --keys) value_of "$@"; keys="$2"; shift 2 ;;
+    --load) value_of "$@"; load="$2"; shift 2 ;;
+    --box) value_of "$@"; box="$2"; shift 2 ;;
+    --rows) value_of "$@"; rows="$2"; shift 2 ;;
+    --shape) value_of "$@"; shape="$2"; shift 2 ;;
+    --typing) value_of "$@"; typing="$2"; shift 2 ;;
     --check) check=1; shift ;;
     --idle-only) idle_only=1; shift ;;
     --keep) keep=1; shift ;;

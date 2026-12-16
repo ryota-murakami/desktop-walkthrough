@@ -8487,6 +8487,29 @@ else
   fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); dw-check exit $dw_check_help_code, $(head -n 1 "$scratch/arguments/dw-check-help.out") / $(head -n 1 "$scratch/arguments/dw-check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err"); hud-preview-check exit $preview_help_code, $(head -n 1 "$scratch/arguments/preview-help.out") / $(head -n 1 "$scratch/arguments/preview-help.err"); hud-preview-pointer-check --help exit $preview_pointer_help_code / -h exit $preview_pointer_h_code, $(head -n 1 "$scratch/arguments/preview-pointer-help.out") / $(head -n 1 "$scratch/arguments/preview-pointer-help.err")"
 fi
 
+# Written for the review before issue 98's pull request.
+# Value: protects=an option of scripts/hud-typing-bench that takes a value and comes without one stops the bench
+#   with exit 2 and the option's name on standard error;
+#   fails_when=the option's `shift 2` shifts nothing and the script reads the same word for ever: a CI job with a
+#   mistyped call would hang until its time limit;
+#   why_new=the cases above pass a mistyped option, never one whose value is missing;
+#   seam=a copy of the script; a limit of 10 s ends a script that reads on for ever (exit 142);
+#   no_claim=that the bench measures anything (that needs a screen session: CI's HUD job runs it)
+# Arrange
+cp scripts/hud-typing-bench "$scratch/arguments/scripts/"
+# Act: each option that takes a value, as the last word
+bench_lines=""
+for bench_option in --tree --keys --load --box --rows --shape --typing; do
+  perl -e 'alarm 10; exec @ARGV' "$scratch/arguments/scripts/hud-typing-bench" "$bench_option" > /dev/null 2> "$scratch/arguments/bench.err"
+  bench_lines="$bench_lines$bench_option: exit $?, $(head -n 1 "$scratch/arguments/bench.err"); "
+done
+# Assert
+if [ "$bench_lines" = "--tree: exit 2, hud-typing-bench: --tree takes a value; --keys: exit 2, hud-typing-bench: --keys takes a value; --load: exit 2, hud-typing-bench: --load takes a value; --box: exit 2, hud-typing-bench: --box takes a value; --rows: exit 2, hud-typing-bench: --rows takes a value; --shape: exit 2, hud-typing-bench: --shape takes a value; --typing: exit 2, hud-typing-bench: --typing takes a value; " ]; then
+  pass "an option of scripts/hud-typing-bench without its value stops the bench with exit 2, named on standard error"
+else
+  fail "hud-typing-bench options without a value: $bench_lines"
+fi
+
 # Value: protects=issue 5: scripts/dw-check --strict exits 0 when every case ran, exits 3 when a case was not checked
 #   and nothing failed, and keeps exit 1 when a case failed; default mode still exits 0 on not-checked cases;
 #   fails_when=--strict is ignored, exits 0 on a not-checked case, breaks default mode, or masks a failure with exit 3;
