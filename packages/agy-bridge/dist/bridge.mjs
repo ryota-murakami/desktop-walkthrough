@@ -804,9 +804,11 @@ function simpleCommands(command) {
 			if (ch === "\"") inDouble = false;
 			else if (ch === "\\" && i + 1 < command.length) {
 				i += 1;
-				cur += command[i];
-				hasToken = true;
-				curHadOther = true;
+				if (command[i] !== "\n") {
+					cur += command[i];
+					hasToken = true;
+					curHadOther = true;
+				}
 			} else if (ch === "$" && command[i + 1] === "(") {
 				flushCommand();
 				subshellFrames.push({
@@ -836,6 +838,7 @@ function simpleCommands(command) {
 		}
 		if (ch === "\\" && i + 1 < command.length) {
 			i += 1;
+			if (command[i] === "\n") continue;
 			cur += command[i];
 			hasToken = true;
 			curHadOther = true;
@@ -922,8 +925,11 @@ var OPAQUE_PROGRAMS = /* @__PURE__ */ new Set([
 	"bunx",
 	"pnpm"
 ]);
-/** In a command that cannot be read word by word: text that looks like a command that waits. */
-var ACTING_TEXT = /agent-desktop|(?:^|[\s;&|(/"'`])dw\s+(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)/;
+/**
+* In a command that cannot be read word by word: text that looks like a command that waits. `dw` is found by its
+* name or by the manual's `$DW` / `${DW}` (so `command "$DW" front w-42` waits), with the quote that closes it.
+*/
+var ACTING_TEXT = /agent-desktop|(?:(?:^|[\s;&|(/"'`])dw|\$\{?DW\}?)["']?\s+(?:(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)|note\s[^;&|\n]*--code(?:[\s=]|$))/;
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd) {
 	if (isAgentDesktopExecutable(cmd)) return true;

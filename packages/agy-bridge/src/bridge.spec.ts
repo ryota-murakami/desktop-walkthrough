@@ -348,9 +348,10 @@ describe('PreToolUse hook gate and tool classification', () => {
     const { paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', clock)
     atomicWrite(paths.typing, '1')
+    const decisions: Array<string | undefined> = []
     const sleepsOf = (commandLine: string): number => {
       let sleeps = 0
-      handleHookEvent(
+      const response = handleHookEvent(
         'PreToolUse',
         {
           conversationId: 'conv-owner',
@@ -367,6 +368,8 @@ describe('PreToolUse hook gate and tool classification', () => {
           },
         },
       )
+      // A refused call answers with `decision: 'deny'`; an allowed one names no decision
+      decisions.push((response.stdout as { decision?: string } | null)?.decision)
       if (!fs.existsSync(paths.typing)) atomicWrite(paths.typing, '1')
       return sleeps
     }
@@ -381,6 +384,7 @@ describe('PreToolUse hook gate and tool classification', () => {
     // Assert
     expect({ say, explain, note }).toEqual({ say: 0, explain: 0, note: 0 })
     expect({ click, noteWithCode }).toEqual({ click: 3, noteWithCode: 3 })
+    expect(decisions).toEqual([undefined, undefined, undefined, undefined, undefined])
     expect(
       holdsWhileTyping('run_command', { CommandLine: '/opt/homebrew/bin/agent-desktop press Return' }),
     ).toBe(true)

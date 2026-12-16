@@ -96,9 +96,12 @@ export function simpleCommands(command: string): SimpleCommand[] {
         inDouble = false
       } else if (ch === '\\' && i + 1 < command.length) {
         i += 1
-        cur += command[i]!
-        hasToken = true
-        curHadOther = true
+        // A backslash before a newline joins the two lines: the shell drops both
+        if (command[i] !== '\n') {
+          cur += command[i]!
+          hasToken = true
+          curHadOther = true
+        }
       } else if (ch === '$' && command[i + 1] === '(') {
         flushCommand()
         subshellFrames.push({ resumeDouble: true, parenDepth: 1 })
@@ -125,6 +128,9 @@ export function simpleCommands(command: string): SimpleCommand[] {
     }
     if (ch === '\\' && i + 1 < command.length) {
       i += 1
+      // A backslash before a newline joins the two lines: the shell drops both, so the next word is not
+      // a word that starts with a newline (which hid the program after `&& \`)
+      if (command[i] === '\n') continue
       cur += command[i]!
       hasToken = true
       curHadOther = true
@@ -216,9 +222,12 @@ const OPAQUE_PROGRAMS: ReadonlySet<string> = new Set([
   'pnpm',
 ])
 
-/** In a command that cannot be read word by word: text that looks like a command that waits. */
+/**
+ * In a command that cannot be read word by word: text that looks like a command that waits. `dw` is found by its
+ * name or by the manual's `$DW` / `${DW}` (so `command "$DW" front w-42` waits), with the quote that closes it.
+ */
 const ACTING_TEXT =
-  /agent-desktop|(?:^|[\s;&|(/"'`])dw\s+(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)/
+  /agent-desktop|(?:(?:^|[\s;&|(/"'`])dw|\$\{?DW\}?)["']?\s+(?:(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)|note\s[^;&|\n]*--code(?:[\s=]|$))/
 
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd: SimpleCommand): boolean {

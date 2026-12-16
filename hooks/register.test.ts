@@ -1721,6 +1721,13 @@ test('only the commands that act on another app are named as waiting while the p
     'AD="npx -y agent-desktop@1.4.1"; $AD mouse-click --xy 1,2',
     'bash -c "dw front w-42"',
     'echo "$(dw press cmd+return --in w-42)"',
+    // The manual's $DW behind a program that runs its words
+    'command "$DW" front w-42',
+    'time $DW ad click @e1',
+    'env LANG=C "${DW}" note a.md --title t --code src/a.php:12',
+    // A backslash before a newline joins two lines: the program is the word after it
+    'cd /tmp && \\\n  agent-desktop click @e1',
+    'cd /tmp && \\\n  "$DW" press Return --in w-42',
   ]
   const showing = [
     '$DW say "答えを右のページに出しました"',
@@ -1739,6 +1746,8 @@ test('only the commands that act on another app are named as waiting while the p
     '$DW explain /tmp/a.md --title "dw front と agent-desktop の違い"',
     'echo "agent-desktop click @e1"',
     "printf '%s\\n' 'dw ad click @e1'",
+    'command "$DW" say "答えを右のページに出しました"',
+    '$DW say "答えを出しました" \\\n  && $DW step "答えの節"',
   ]
 
   // Act
@@ -1764,20 +1773,29 @@ test('while the person types, a line for the bar runs at once and a click waits 
   let clickDone = false
 
   // Act: three commands start while typing is on; 600 ms pass (more than one look of the wait)
-  const say = $.tool.call({ tool: 'Bash', command: '$DW say "答えを右のページに出しました"' } as never).then(() => (sayDone = true))
+  const say = $.tool.call({ tool: 'Bash', command: '$DW say "答えを右のページに出しました"' } as never).then(result => {
+    sayDone = true
+    return result
+  })
   const write = $.tool
     .call({ tool: 'Bash', command: 'cat >> ~/.config/desktop-walkthrough/walkthroughs/x/README.md' } as never)
-    .then(() => (writeDone = true))
+    .then(result => {
+      writeDone = true
+      return result
+    })
   const click = $.tool.call({ tool: 'Bash', command: '$DW ad click @e1' } as never).then(() => (clickDone = true))
   await h.clock.advance(600)
   const duringTyping = { sayDone, writeDone, clickDone }
   // The typing ends
   h.files.delete(`${h.home}/typing`)
   await h.clock.advance(500)
-  await Promise.all([say, write, click])
+  const [sayResult, writeResult] = await Promise.all([say, write, click])
+  // A call that was refused carries the reason under `deny`
+  const refusals = [sayResult, writeResult].map(result => (result as { deny?: string } | undefined)?.deny)
 
   // Assert
   expect(duringTyping).toEqual({ sayDone: true, writeDone: true, clickDone: false })
+  expect(refusals).toEqual([undefined, undefined])
   expect(clickDone).toBe(true)
 })
 

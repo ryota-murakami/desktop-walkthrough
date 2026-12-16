@@ -44,7 +44,7 @@ Every surface, what the user can do on it, the bar's states and the layouts: `re
 ## Each step
 
 1. **Announce**: `$DW step "<section>"` once per section, then `$DW say "<what you are about to do and why>"` before every visible action, in Japanese, one line. Write tool call descriptions in Japanese too: the bar shows them between `say` lines (tools that only read, and anything run while a question is open, leave the bar as it is). When you investigate or repair, say that: no silent stretches.
-2. **Act** the way a person would: menus, shortcuts, typing, the app's own dialogs. Run agent-desktop as `$DW ad <command>` so stop applies and it waits while the user types a message. What only shows something on the HUD (`say`, `step`, `explain`, `note`) does not wait for a user who types: an answer is shown at once.
+2. **Act** the way a person would: menus, shortcuts, typing, the app's own dialogs. Run agent-desktop as `$DW ad <command>` so stop applies and it waits while the user types a message. What only shows something on the HUD (`say`, `step`, `explain`, `note` without `--code`) does not wait for a user who types: an answer is shown at once.
 3. **Check** the result against what was expected, then say what happened and what it means (the request sent, the code that ran, the rule being taught): one line on the bar, the rest in a page or a note when the user chose pages.
 
 ## Explain
