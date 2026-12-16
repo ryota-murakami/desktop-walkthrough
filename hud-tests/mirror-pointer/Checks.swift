@@ -83,6 +83,27 @@ final class MirrorPointerCheck {
         return box()
     }
 
+    /// The box once the HUD has handled the key that was just posted: a posted key reaches the app when its main
+    /// thread gets to it, as a posted click does ({@link boxAfterClick}). On a CI runner (macOS 26) the letter after
+    /// the click was once not in the box 0.4 s after the key, with the caret, the first responder and the key
+    /// window all right. Waits until the text is no longer `before` or 2 s passed, then reads, and writes a wait of
+    /// more than 0.1 s into the log; a key that never goes in still fails its case.
+    ///
+    /// @param before - The box's text before the key.
+    /// @param what - The case, for the log's line.
+    func boxAfterKey(changedFrom before: String, _ what: String) -> BoxState {
+        let asked = Date()
+        let changed = reach(within: 2) { self.box().text != before }
+        let waited = Date().timeIntervalSince(asked)
+        if waited > 0.1 {
+            let keyWindow = NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none"
+            let line = "\(what): the key showed in the box "
+                + (changed ? String(format: "%.2f s after the keys' own 0.4 s", waited) : "not at all within 2 s (key window \(keyWindow))") + "\n"
+            FileHandle.standardError.write(Data(line.utf8))
+        }
+        return box()
+    }
+
     /// The hint row under the box's text, as it reads.
     func hintRow() -> String { hud.inputBox.hintLabel.stringValue }
 
@@ -142,7 +163,7 @@ final class MirrorPointerCheck {
         hands.click(at: point(atCharacter: 8))
         let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
-        return (click, box(), front, mirrorIsKey)
+        return (click, boxAfterKey(changedFrom: click.text, "the key after a click"), front, mirrorIsKey)
     }
 
     /// Compare one click-and-type with what a working click gives: the caret at the click, the key at the caret.
@@ -195,7 +216,7 @@ final class MirrorPointerCheck {
         hands.click(at: point(atCharacter: 8))
         let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
-        expectWorkingClick((click, box(), front, mirrorIsKey), into: &p7, "after dw click-xy")
+        expectWorkingClick((click, boxAfterKey(changedFrom: click.text, "the key after dw click-xy"), front, mirrorIsKey), into: &p7, "after dw click-xy")
         report.record("P7", "the same right after dw click-xy concealed the Mirror for a click", p7)
     }
 

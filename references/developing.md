@@ -230,7 +230,7 @@ The Input box as the HUD's own text view (issue 98). The box was a `<textarea>` 
 
 | Id | What | When it fails or is not checked |
 | --- | --- | --- |
-| P5 | with text in the Input box, TextEdit in front and a turn running, one click on the box puts the caret at the click (character 8) and the next key goes in there | read `pointer.log` in the kept folder |
+| P5 | with text in the Input box, TextEdit in front and a turn running, one click on the box puts the caret at the click (character 8) and the next key goes in there (the box is read once the key shows, for up to 2 s, as it is read once the click shows; a wait of more than 0.1 s is in `pointer.log`) | read `pointer.log` in the kept folder |
 | P6 | the same with a reading card open | the same |
 | P7 | the same right after the Mirror was concealed for a click (`mirror-suspend`, as `dw click-xy` does) and shown again | the same |
 | P8 | a key posted at the HID event tap with a modifier's flag and no press or release of the modifier (as agent-desktop 1.4.0 posts a mouse action with `--modifiers`; its `press` goes to the app's process and leaves nothing) leaves Shift or Command set: the click selects from the caret to the click (Shift), or leaves the HUD behind (Command). What the release is for: failing, P9 and P14 prove nothing. The HUD's own watch is off for P8 to P10 | the same; macOS no longer keeps such a flag |
