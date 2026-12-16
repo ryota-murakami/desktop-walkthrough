@@ -180,6 +180,17 @@ struct DraftClock: Equatable {
     /// The HUD's clock when the draft was last seen to lose the keyboard; nil while there is none to count for.
     private(set) var unfocusedSince: TimeInterval?
 
+    /// A clock with nothing to count for.
+    init() {}
+
+    /// A clock for a Draft restored when the HUD starts (issue 98): it counts as left for the whole hold already,
+    /// so it keeps the agent waiting for no second and the Mirror's button carries its dot at once.
+    ///
+    /// @param now - The HUD's clock at the start, in seconds.
+    init(leftAt now: TimeInterval) {
+        unfocusedSince = now - MirrorFocusRule.draftHoldSeconds
+    }
+
     /// Look at the box once.
     ///
     /// @param hasKeyboard - True while the box has the keyboard.

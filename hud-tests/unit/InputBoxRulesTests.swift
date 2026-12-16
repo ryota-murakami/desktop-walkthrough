@@ -1,0 +1,350 @@
+// Unit tests of hud/InputBoxRules.swift (issue 98): what the keys of the Mirror's Input box do (U350 to U359),
+// how many lines the box shows and how low the Mirror may get (U360), which hint shows (U361), and when the
+// Draft is written (U363). U362 is the Draft restored at the HUD's start (hud/MirrorFocusRules.swift).
+// Each test is named by observable behavior and compares with hard-coded values.
+import Foundation
+
+/// A box that holds `text` with the caret at its end, no composition open.
+private func box(_ text: String, caret: Int? = nil, selection: Int = 0, composing: Bool = false, busy: Bool = false) -> InputBoxState {
+    InputBoxState(text: text, caret: caret ?? (text as NSString).length, selectionLength: selection, isComposing: composing, isBusy: busy)
+}
+
+private let enter = InputKey.enter(shift: false, option: false)
+private let esc = InputKey.escape(isRepeat: false)
+
+/// U350 to U359: Return, Esc, Up and Down in the Input box.
+func inputBoxKeyTests(_ report: TestReport) {
+    // Value: protects=issue 98: Return sends the text without its outer white space, and sends nothing from a box
+    //   that holds white space at most; with Shift or Option it is a line break;
+    //   fails_when=an empty Prompt is sent, the text is sent untrimmed, or Shift+Return sends;
+    //   no_claim=that the text view asks the rule for these keys (P16)
+    report.test("U350", "Return sends the trimmed text, sends nothing from an empty box, and is a line break with Shift or Option") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        // Act
+        let sent = rule.action(for: enter, state: box("  調べてください\n"), now: 10)
+        let empty = rule.action(for: enter, state: box(" \n "), now: 10)
+        let shifted = rule.action(for: .enter(shift: true, option: false), state: box("一行目"), now: 10)
+        let optioned = rule.action(for: .enter(shift: false, option: true), state: box("一行目"), now: 10)
+        // Assert
+        expect.equal([sent, empty, shifted, optioned],
+                     [.send("調べてください"), .nothing, .newline(removingBackslash: false), .newline(removingBackslash: false)],
+                     "Return on text, on white space, with Shift, with Option")
+    }
+
+    // Value: protects=issue 98, its second point: a Return that confirms a conversion never sends, and an Esc that
+    //   cancels one never clears or stops, also when the input method forwards the key after it confirmed;
+    //   fails_when=a key that began in a composition sends, clears, interrupts or recalls a Prompt;
+    //   no_claim=that the text view notes the composition at key-down (P15)
+    report.test("U351", "a Return, an Esc or an arrow that began in a composition is the input method's") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        let composing = box("にほんご", composing: true, busy: true)
+        // Act
+        let actions = [enter, .enter(shift: true, option: false), esc, .up, .down].map { rule.action(for: $0, state: composing, now: 10) }
+        // Assert
+        expect.equal(actions, [.passThrough, .passThrough, .passThrough, .passThrough, .passThrough],
+                     "Return, Shift+Return, Esc, Up, Down while a composition was open at key-down")
+    }
+
+    // Value: protects=a backslash right before the caret turns Return into a line break, as in the terminal, and
+    //   the backslash goes; fails_when=the text is sent with its backslash, or a backslash elsewhere stops a send;
+    //   no_claim=the edit itself (P16)
+    report.test("U352", "Return right after a backslash makes a line break in its place, and a backslash elsewhere still sends") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        // Act
+        let atCaret = rule.action(for: enter, state: box("一行目\\"), now: 10)
+        let inTheMiddle = rule.action(for: enter, state: box("a\\b", caret: 2), now: 10)
+        let elsewhere = rule.action(for: enter, state: box("a\\b"), now: 10)
+        let withSelection = rule.action(for: enter, state: box("a\\", caret: 2, selection: 0), now: 10)
+        let selected = rule.action(for: enter, state: box("a\\", caret: 0, selection: 2), now: 10)
+        // Assert
+        expect.equal([atCaret, inTheMiddle, elsewhere, withSelection, selected],
+                     [.newline(removingBackslash: true), .newline(removingBackslash: true), .send("a\\b"),
+                      .newline(removingBackslash: true), .send("a\\")],
+                     "backslash before the caret at the end, in the middle, not before the caret, with no selection, with all selected")
+    }
+
+    // Value: protects=issue 77 and 98: the first Esc on a box with text only marks it, the second within 3 s clears
+    //   it, and one Esc alone never loses the text; fails_when=one Esc clears, or the second no longer does;
+    //   no_claim=the orange mark and the undo (P11)
+    report.test("U353", "Esc on a box with text arms the clear, a second Esc within 3 s clears, and after 3 s Esc arms again") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        let text = box("書きかけ")
+        // Act
+        let first = rule.action(for: esc, state: text, now: 10)
+        let waitsAt12 = rule.awaitsSecondEsc(now: 12.9)
+        let second = rule.action(for: esc, state: text, now: 12.9)
+        let again = rule.action(for: esc, state: text, now: 20)
+        let waitsAt23 = rule.awaitsSecondEsc(now: 23)
+        let late = rule.action(for: esc, state: text, now: 23)
+        // Assert
+        expect.equal([first, second, again, late], [.armClear, .clear, .armClear, .armClear],
+                     "Esc at 10 s, at 12.9 s, at 20 s, at 23 s (3 s after the one before)")
+        expect.equal([waitsAt12, waitsAt23], [true, false], "waiting for the second Esc 2.9 s and 3 s after the first")
+    }
+
+    // Value: protects=after a clear a third press of the same hand stops nothing for 2 s; then Esc on the empty box
+    //   stops a running turn or gives the keyboard back; a held Esc counts once;
+    //   fails_when=the third Esc of a triple press stops the turn, or a held Esc clears;
+    //   no_claim=what stop and release do in the HUD (W60, P16)
+    report.test("U354", "for 2 s after a clear Esc does nothing, then it stops a running turn or gives the keyboard back, and a held Esc counts once") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        _ = rule.action(for: esc, state: box("書きかけ"), now: 10)
+        let held = rule.action(for: .escape(isRepeat: true), state: box("書きかけ"), now: 10.4)
+        _ = rule.action(for: esc, state: box("書きかけ"), now: 11)
+        // Act
+        let third = rule.action(for: esc, state: box("", busy: true), now: 12.9)
+        let busy = rule.action(for: esc, state: box("", busy: true), now: 13)
+        let idle = rule.action(for: esc, state: box("", busy: false), now: 13)
+        let heldOnEmpty = rule.action(for: .escape(isRepeat: true), state: box("", busy: true), now: 14)
+        // Assert
+        expect.equal([held, third, busy, idle, heldOnEmpty], [.nothing, .nothing, .interrupt, .release, .nothing],
+                     "a repeated Esc during the wait, Esc 1.9 s after the clear, 2 s after it with a turn, without one, a repeated Esc on the empty box")
+    }
+
+    // Value: protects=issue 98's review: whatever comes after one Esc (a letter, a paste, a dictation, Return, an
+    //   arrow, a click, the keyboard leaving) ends the wait, so a later Esc marks again and never clears;
+    //   fails_when=an Esc long after the first, with typing in between, clears the box;
+    //   no_claim=that the box tells the rule of each of these (W154, P16)
+    report.test("U355", "a change of the text, Return, an arrow or the keyboard leaving ends the wait for the second Esc") { expect in
+        // Arrange & Act
+        var afterTyping = InputBoxRule()
+        _ = afterTyping.action(for: esc, state: box("書き"), now: 10)
+        afterTyping.textChanged(to: "書きか")
+        let typed = afterTyping.action(for: esc, state: box("書きか"), now: 11)
+
+        var afterReturn = InputBoxRule()
+        _ = afterReturn.action(for: esc, state: box("書き"), now: 10)
+        _ = afterReturn.action(for: .enter(shift: true, option: false), state: box("書き"), now: 10.5)
+        let returned = afterReturn.action(for: esc, state: box("書き\n"), now: 11)
+
+        var afterArrow = InputBoxRule()
+        _ = afterArrow.action(for: esc, state: box("書き"), now: 10)
+        _ = afterArrow.action(for: .up, state: box("書き"), now: 10.5)
+        let arrowed = afterArrow.action(for: esc, state: box("書き"), now: 11)
+
+        var afterLeaving = InputBoxRule()
+        _ = afterLeaving.action(for: esc, state: box("書き"), now: 10)
+        afterLeaving.endEscWait()
+        let left = afterLeaving.action(for: esc, state: box("書き"), now: 11)
+        // Assert
+        expect.equal([typed, returned, arrowed, left], [.armClear, .armClear, .armClear, .armClear],
+                     "Esc 1 s after the first, with a typed letter, Shift+Return, Up, or the keyboard leaving in between")
+    }
+
+    // Value: protects=Up in an empty box recalls the Prompts sent from it, newest first, and Down walks back to an
+    //   empty box; fails_when=the order is wrong, the walk runs past the oldest, or Down leaves a Prompt behind;
+    //   no_claim=the text put into the box (W150)
+    report.test("U356", "Up in an empty box shows the Prompt sent last, then the one before, and Down walks back to an empty box") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        rule.didSend("一つ目", now: 1)
+        rule.didSend("二つ目", now: 2)
+        // Act
+        let up1 = rule.action(for: .up, state: box(""), now: 10)
+        let up2 = rule.action(for: .up, state: box("二つ目"), now: 10)
+        let up3 = rule.action(for: .up, state: box("一つ目"), now: 10)
+        let down1 = rule.action(for: .down, state: box("一つ目"), now: 10)
+        let down2 = rule.action(for: .down, state: box("二つ目"), now: 10)
+        let down3 = rule.action(for: .down, state: box(""), now: 10)
+        // Assert
+        expect.equal([up1, up2, up3, down1, down2, down3],
+                     [.show("二つ目"), .show("一つ目"), .nothing, .show("二つ目"), .show(""), .passThrough],
+                     "Up, Up, Up at the oldest, Down, Down to the empty box, Down in the empty box")
+    }
+
+    // Value: protects=issue 98's review: a Draft is never replaced by a recalled Prompt: in the user's own text the
+    //   arrows move the caret, also in one line of it, and a recalled Prompt the user edits is theirs from then on;
+    //   fails_when=Up in typed text shows an earlier Prompt;
+    //   no_claim=the caret's own move (the text view's)
+    report.test("U357", "Up and Down in a box with the user's own text move the caret, also in a recalled Prompt once it was edited") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        rule.didSend("送ったもの", now: 1)
+        // Act
+        let inTyped = rule.action(for: .up, state: box("書きかけ"), now: 10)
+        let downInTyped = rule.action(for: .down, state: box("書きかけ"), now: 10)
+        let recall = rule.action(for: .up, state: box(""), now: 11)
+        rule.textChanged(to: "送ったもの")
+        rule.textChanged(to: "送ったものを直す")
+        let inEdited = rule.action(for: .up, state: box("送ったものを直す"), now: 12)
+        // Assert
+        expect.equal([inTyped, downInTyped, recall, inEdited], [.passThrough, .passThrough, .show("送ったもの"), .passThrough],
+                     "Up in typed text, Down in typed text, Up in an empty box, Up in the recalled Prompt after an edit")
+    }
+
+    // Value: protects=the history keeps 100 Prompts, drops the oldest, and does not keep one Prompt twice in a row;
+    //   fails_when=the list grows without end or a repeated Prompt needs two presses of Up to pass;
+    //   no_claim=none beyond protects
+    report.test("U358", "the history keeps the last 100 Prompts and not the same Prompt twice in a row") { expect in
+        // Arrange
+        var history = PromptHistory()
+        // Act
+        for index in 1...103 { history.push("Prompt \(index)") }
+        history.push("Prompt 103")
+        let count = history.entries.count
+        let oldest = history.entries.first
+        let newest = history.older()
+        let before = history.older()
+        // Assert
+        expect.equal(count, 100, "Prompts kept after 103 different ones and one repeat")
+        expect.equal([oldest, newest, before], ["Prompt 4", "Prompt 103", "Prompt 102"], "the oldest kept, and the first two shown by Up")
+    }
+
+    // Value: protects=only a Prompt that was written into the inbox enters the history, and a Prompt that was not
+    //   sent says so until the text changes or a Prompt goes out;
+    //   fails_when=a Prompt that failed is recalled as sent, or the notice of the failure stays for ever;
+    //   no_claim=the inbox write itself (W152)
+    report.test("U359", "a Prompt that was not sent stays out of the history and is said until the next change or a sent Prompt") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        // Act
+        rule.didNotSend()
+        let whileFailed = rule.hint(text: "送れなかった", isComposing: false, isBusy: false, now: 5)
+        let recallNothing = rule.action(for: .up, state: box(""), now: 5)
+        rule.textChanged(to: "送れなかった。")
+        let afterEdit = rule.hint(text: "送れなかった。", isComposing: false, isBusy: false, now: 6)
+        rule.didNotSend()
+        rule.didSend("送れた", now: 7)
+        let afterSend = rule.hint(text: "", isComposing: false, isBusy: false, now: 7.5)
+        let recall = rule.action(for: .up, state: box(""), now: 8)
+        // Assert
+        expect.equal([whileFailed, afterEdit, afterSend], [.notSent, .holdsText, .sent], "the hint after a failed send, after an edit, after a Prompt that went out")
+        expect.equal([recallNothing, recall], [.nothing, .show("送れた")], "Up in an empty box after the failed send, and after the sent one")
+    }
+}
+
+/// U360: the box's lines and the Mirror's least height.
+func inputBoxLayoutTests(_ report: TestReport) {
+    // Value: protects=issue 98: the box shows 3 lines when empty, grows to 12, follows the user's choice, gives way
+    //   to the page's 120 pt, and still shows one whole line in the lowest Mirror, which cannot get lower than both need;
+    //   fails_when=the box shows no whole line, grows without end, or pushes the page out of a low Mirror;
+    //   no_claim=the heights AppKit lays out (W157)
+    report.test("U360", "the box shows 3 to 12 lines by its text and the user's choice, fewer for the page's 120 pt, one at least, and the Mirror's least height holds both") { expect in
+        // Arrange & Act
+        let empty = InputBoxRule.lines(wrapped: 1, userLeast: nil, mirrorHeight: 600, lineHeight: 19)
+        let five = InputBoxRule.lines(wrapped: 5, userLeast: nil, mirrorHeight: 600, lineHeight: 19)
+        let twenty = InputBoxRule.lines(wrapped: 20, userLeast: nil, mirrorHeight: 600, lineHeight: 19)
+        let chosen = InputBoxRule.lines(wrapped: 1, userLeast: 8, mirrorHeight: 600, lineHeight: 19)
+        // 300 - 92 - 120 = 88 pt: four lines of 19 pt
+        let squeezed = InputBoxRule.lines(wrapped: 10, userLeast: nil, mirrorHeight: 300, lineHeight: 19)
+        let lowest = InputBoxRule.lines(wrapped: 10, userLeast: 8, mirrorHeight: 220, lineHeight: 19)
+        let leastAtZoom1 = InputBoxRule.mirrorLeastHeight(lineHeight: 5)
+        let leastAtZoom25 = InputBoxRule.mirrorLeastHeight(lineHeight: 47)
+        let stored = ["8", " 2\n", "40", "tall", ""].map { InputBoxRule.userLeast(from: $0) }
+        let heights = [InputBoxRule.height(lines: 3, lineHeight: 21), InputBoxRule.height(lines: 1, lineHeight: 47)]
+        // Assert
+        expect.equal([empty, five, twenty, chosen, squeezed, lowest], [3, 5, 12, 8, 4, 1],
+                     "lines: an empty box, 5 lines of text, 20, a choice of 8, 10 lines in a Mirror of 300 pt, in one of 220 pt")
+        expect.equal([leastAtZoom1, leastAtZoom25], [220, 259], "the Mirror's least height with a line of 5 pt, and of 47 pt (zoom 2.5)")
+        expect.equal(stored, [8, 3, 12, nil, nil], "the user's least lines read from 8, 2, 40, a word, nothing")
+        expect.equal(heights, [111, 95], "the box's height with its grip: 3 lines of 21 pt, 1 line of 47 pt")
+    }
+}
+
+/// U361: the hint row.
+func inputBoxHintTests(_ report: TestReport) {
+    // Value: protects=issue 98's design review: one hint shows, the first that holds of a fixed order, so the row
+    //   never says Return sends while a composition is open, and a failure is never covered by an everyday hint;
+    //   fails_when=the order changes, a hint's words change, or a timed hint outlives its time;
+    //   no_claim=the drawing of the row and its short form in a narrow box (W157)
+    report.test("U361", "one hint shows, the first of ten that holds, and the rule says when it next changes by itself") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        // Act: the three everyday hints
+        let holds = rule.hint(text: "書きかけ", isComposing: false, isBusy: true, now: 1)
+        let busy = rule.hint(text: "", isComposing: false, isBusy: true, now: 1)
+        let idle = rule.hint(text: "", isComposing: false, isBusy: false, now: 1)
+        // A sent Prompt, for 2 s
+        rule.didSend("送った", now: 10)
+        let sent = rule.hint(text: "", isComposing: false, isBusy: false, now: 11.9)
+        let sentOver = rule.hint(text: "", isComposing: false, isBusy: false, now: 12)
+        let afterSent = rule.nextChange(after: 10.5)
+        // A restored Draft wins over a sent Prompt; a clear over it; the wait over the clear
+        rule.didRestoreDraft()
+        let restored = rule.hint(text: "前の書きかけ", isComposing: false, isBusy: false, now: 11)
+        _ = rule.action(for: .escape(isRepeat: false), state: InputBoxState(text: "前の書きかけ", caret: 0, selectionLength: 0, isComposing: false, isBusy: false), now: 20)
+        let waiting = rule.hint(text: "前の書きかけ", isComposing: false, isBusy: false, now: 21)
+        let whileWaiting = rule.nextChange(after: 21)
+        _ = rule.action(for: .escape(isRepeat: false), state: InputBoxState(text: "前の書きかけ", caret: 0, selectionLength: 0, isComposing: false, isBusy: false), now: 22)
+        let cleared = rule.hint(text: "", isComposing: false, isBusy: false, now: 23.9)
+        let afterClear = rule.nextChange(after: 22.5)
+        // Command-Z brings the text back: the row no longer says the box was cleared
+        var undone = rule
+        undone.textChanged(to: "前の書きかけ")
+        let afterUndo = undone.hint(text: "前の書きかけ", isComposing: false, isBusy: false, now: 23)
+        // A composition wins over the wait; a Draft that was not saved over the composition; a Prompt that was not sent over all
+        let composing = rule.hint(text: "にほn", isComposing: true, isBusy: false, now: 23)
+        rule.draftNotSaved = true
+        let notSaved = rule.hint(text: "にほn", isComposing: true, isBusy: false, now: 23)
+        rule.didNotSend()
+        let notSent = rule.hint(text: "にほn", isComposing: true, isBusy: false, now: 23)
+        let nothingDue = InputBoxRule().nextChange(after: 0)
+        // Assert
+        expect.equal([holds, busy, idle, sent, sentOver, restored, waiting, cleared, composing, notSaved, notSent],
+                     [.holdsText, .emptyWhileBusy, .emptyWhileIdle, .sent, .emptyWhileIdle, .draftRestored, .escAgain, .cleared,
+                      .composing, .draftNotSaved, .notSent],
+                     "the hint in each state, in the order of the test")
+        expect.equal([afterSent, whileWaiting, afterClear, nothingDue], [12, 23, 24, nil],
+                     "the next change: after a send at 10 s, during the wait from 20 s, after a clear at 22 s, with nothing due")
+        expect.equal(InputHint.allCases.map { $0.text }, [
+            "送信できませんでした · ⏎ でもう一度", "下書きを保存できませんでした", "変換中 · ⏎ で確定", "もう一度 Esc で消去",
+            "消去しました · ⌘Z で元に戻す", "下書きを復元しました", "送信しました", "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断",
+            "⇧⏎ 改行 · Esc で戻る",
+        ], "the words of the ten hints, in their order")
+        expect.equal(afterUndo, .holdsText, "the hint 1 s after a clear that Command-Z undid")
+        expect.equal(InputHint.allCases.map { $0.announcement },
+                     [nil, "下書きを保存できませんでした", nil, nil, "消去しました", "下書きを復元しました", nil, nil, nil, nil],
+                     "what VoiceOver hears for each of the ten hints (the bar says a Prompt that was not sent)")
+        expect.equal([InputHint.holdsText.shortText, InputHint.emptyWhileBusy.shortText, InputHint.emptyWhileIdle.shortText, InputHint.composing.shortText],
+                     ["Esc 2 回で消去", "Esc で中断", "Esc で戻る", "変換中 · ⏎ で確定"], "the short words of the three everyday hints, and of one that has none")
+    }
+}
+
+/// U362 and U363: the Draft restored at start, and when the Draft is written.
+func inputBoxDraftTests(_ report: TestReport) {
+    // Value: protects=issue 98: a Draft restored when the HUD starts holds the agent back for no second: it counts
+    //   as left long ago (a dot on the Mirror's button), and holds like any Draft once the box had the keyboard;
+    //   fails_when=every start of the HUD with a Draft on file keeps `dw` waiting for 30 s;
+    //   no_claim=that the HUD starts its clock this way (W151)
+    report.test("U362", "a Draft restored at the HUD's start holds nothing back at once, and holds again once the box had the keyboard") { expect in
+        // Arrange
+        var clock = DraftClock(leftAt: 100)
+        // Act
+        let atStart = clock.step(hasKeyboard: false, hasDraft: true, now: 100)
+        let holdAtStart = MirrorFocusRule.draftHold(hasKeyboard: false, hasDraft: true, unfocusedFor: atStart, concealed: false)
+        let typing = clock.step(hasKeyboard: true, hasDraft: true, now: 110)
+        let holdWhileTyping = MirrorFocusRule.draftHold(hasKeyboard: true, hasDraft: true, unfocusedFor: typing, concealed: false)
+        let justLeft = clock.step(hasKeyboard: false, hasDraft: true, now: 120)
+        let holdJustLeft = MirrorFocusRule.draftHold(hasKeyboard: false, hasDraft: true, unfocusedFor: justLeft, concealed: false)
+        // Assert
+        expect.equal([atStart, typing, justLeft], [30, nil, 0], "seconds without the keyboard: at the start, while typing, right after leaving")
+        expect.equal([holdAtStart, holdWhileTyping, holdJustLeft], [.left, .typing, .waiting], "what the Draft holds at each of the three")
+    }
+
+    // Value: protects=issue 98's review: the Draft file follows the committed text 0.5 s after its last change and
+    //   2 s after its first unsaved change at the latest, and a composition (also one over committed text) neither
+    //   reaches the file nor holds the write back;
+    //   fails_when=typing without a pause never writes, or a conversion done again drops a part of the text from the file;
+    //   no_claim=the write itself and its moments in the running HUD (W150, P17)
+    report.test("U363", "the committed text is written 0.5 s after its last change and 2 s after its first at the latest, and a composition never reaches it") { expect in
+        // Arrange & Act: what counts as committed
+        let typed = DraftSaveRule.committed(text: "日本語を", isComposing: false, previous: "日本語")
+        let composing = DraftSaveRule.committed(text: "日本語をにゅうりょく", isComposing: true, previous: "日本語を")
+        let convertingAgain = DraftSaveRule.committed(text: "にほんごを", isComposing: true, previous: "日本語を")
+        // When it is written
+        let afterOneChange = DraftSaveRule.due(lastChange: 10, firstUnsaved: 10)
+        let whileTyping = DraftSaveRule.due(lastChange: 11.8, firstUnsaved: 10)
+        let atTheCap = DraftSaveRule.due(lastChange: 12.3, firstUnsaved: 10)
+        let saved = DraftSaveRule.due(lastChange: nil, firstUnsaved: nil)
+        // Assert
+        expect.equal([typed, composing, convertingAgain], ["日本語を", "日本語を", "日本語を"],
+                     "the committed text after typing, during a composition, during a conversion of committed text again")
+        expect.equal([afterOneChange, whileTyping, atTheCap, saved], [10.5, 12, 12, nil],
+                     "the write is due: after one change at 10 s, with changes up to 11.8 s, up to 12.3 s, with nothing unsaved")
+    }
+}
