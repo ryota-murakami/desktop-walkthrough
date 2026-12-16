@@ -13,8 +13,10 @@
 //   The folder is always the first argument: the HUD takes its state folder from it. HUD_TYPING_BENCH_RUN names
 //   this run, and the folder must hold a marker with the same name.
 // It prints one line: the label, the box, how many keys, and the median, the 95th percentile and the worst time
-// from a key posted at the HID event tap to the box holding its character, in milliseconds, and how many keys
-// never arrived within 15 s.
+// from a key posted at the HID event tap to the box showing what it did, in milliseconds, and how many keys
+// showed nothing within 5 s.
+// Japanese typing wants the input method's Live Conversion off (as a user who converts with Space has it): with
+// it on, Space after `nihongo` changes nothing that can be seen, and counts as lost.
 // Exit: 0 measured; 1 the HUD or the box did not come up; 3 not measured (no screen, or Accessibility not allowed).
 import AppKit
 import ApplicationServices
@@ -545,7 +547,8 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         // The key, pressed and released, as a keyboard makes it
         CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)?.post(tap: .cghidEventTap)
         CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.post(tap: .cghidEventTap)
-        let end = Date().addingTimeInterval(15)
+        // A key that shows nothing within 5 s counts as lost
+        let end = Date().addingTimeInterval(5)
         while Date() < end, !(box.changes > before && box.changedAt >= posted) {
             if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.002), inMode: .default, dequeue: true) {
                 NSApp.sendEvent(event)
