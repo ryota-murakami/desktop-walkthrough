@@ -16,10 +16,13 @@ private let esc = InputKey.escape(isRepeat: false)
 /// U350 to U359: Return, Esc, Up and Down in the Input box.
 func inputBoxKeyTests(_ report: TestReport) {
     // Value: protects=issue 98: Return sends the text without its outer white space, and sends nothing from a box
-    //   that holds white space at most; with Shift or Option it is a line break;
-    //   fails_when=an empty Prompt is sent, the text is sent untrimmed, or Shift+Return sends;
-    //   no_claim=that the text view asks the rule for these keys (P16)
-    report.test("U350", "Return sends the trimmed text, sends nothing from an empty box, and is a line break with Shift or Option") { expect in
+    //   that holds white space at most; with Shift or Option it is a line break; a Return that is held sends
+    //   nothing: the press that confirmed a conversion, or that broke the line after a backslash, repeats with no
+    //   composition and no backslash left (the review before the pull request);
+    //   fails_when=an empty Prompt is sent, the text is sent untrimmed, Shift+Return sends, or a held Return sends
+    //   a Prompt half written;
+    //   no_claim=that the text view asks the rule for these keys and says which press is a repeat (P16)
+    report.test("U350", "Return sends the trimmed text, sends nothing from an empty box or while it is held, and is a line break with Shift or Option") { expect in
         // Arrange
         var rule = InputBoxRule()
         // Act
@@ -27,10 +30,17 @@ func inputBoxKeyTests(_ report: TestReport) {
         let empty = rule.action(for: enter, state: box(" \n "), now: 10)
         let shifted = rule.action(for: .enter(shift: true, option: false), state: box("一行目"), now: 10)
         let optioned = rule.action(for: .enter(shift: false, option: true), state: box("一行目"), now: 10)
+        // Act: the presses a held Return makes after its first
+        let held = rule.action(for: .enter(shift: false, option: false, isRepeat: true), state: box("日本語を"), now: 10)
+        let heldWithShift = rule.action(for: .enter(shift: true, option: false, isRepeat: true), state: box("一行目"), now: 10)
+        let heldAfterBackslash = rule.action(for: .enter(shift: false, option: false, isRepeat: true), state: box("一行目\\"), now: 10)
         // Assert
         expect.equal([sent, empty, shifted, optioned],
                      [.send("調べてください"), .nothing, .newline(removingBackslash: false), .newline(removingBackslash: false)],
                      "Return on text, on white space, with Shift, with Option")
+        expect.equal([held, heldWithShift, heldAfterBackslash],
+                     [.nothing, .newline(removingBackslash: false), .newline(removingBackslash: true)],
+                     "a held Return on text, with Shift, and right after a backslash")
     }
 
     // Value: protects=issue 98, its second point: a Return that confirms a conversion never sends, and an Esc that
@@ -402,16 +412,24 @@ func inputBoxDraftTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 98's review: the Draft file follows the committed text 0.5 s after its last change and
-    //   2 s after its first unsaved change at the latest, and a composition (also one over committed text) neither
-    //   reaches the file nor holds the write back;
-    //   fails_when=typing without a pause never writes, a conversion done again drops a part of the text from the file,
-    //   or the size a Draft is written up to differs from the size it is read back up to;
+    //   2 s after its first unsaved change at the latest; a composition never reaches the file, and it holds back
+    //   neither the write nor a phrase confirmed just before it began: the input method confirms one phrase and
+    //   opens the next in one key, so a sentence has no moment without a composition (the review before the pull
+    //   request); a conversion of committed text done again leaves the whole text from before it;
+    //   fails_when=typing without a pause never writes, the phrases of a sentence stay off the file until the
+    //   sentence ends, a conversion done again drops a part of the text from the file, or the size a Draft is
+    //   written up to differs from the size it is read back up to;
     //   no_claim=the write itself and its moments in the running HUD (W150, W163, P17)
     report.test("U363", "the committed text is written 0.5 s after its last change and 2 s after its first at the latest, and a composition never reaches it") { expect in
-        // Arrange & Act: what counts as committed
-        let typed = DraftSaveRule.committed(text: "日本語を", isComposing: false, previous: "日本語")
-        let composing = DraftSaveRule.committed(text: "日本語をにゅうりょく", isComposing: true, previous: "日本語を")
-        let convertingAgain = DraftSaveRule.committed(text: "にほんごを", isComposing: true, previous: "日本語を")
+        // Arrange & Act: what counts as committed. The marked range is the input method's, in UTF-16 units
+        let typed = DraftSaveRule.committed(text: "日本語を", marked: nil, previous: "日本語")
+        let composing = DraftSaveRule.committed(text: "日本語をにゅうりょく", marked: NSRange(location: 4, length: 6), previous: "日本語を")
+        // "を" was confirmed and "にゅうりょく" begun before the box looked at its text
+        let confirmedThenComposing = DraftSaveRule.committed(text: "日本語をにゅうりょく", marked: NSRange(location: 4, length: 6), previous: "日本語")
+        let composingInTheMiddle = DraftSaveRule.committed(text: "日本にゅう語を", marked: NSRange(location: 2, length: 3), previous: "日本語を")
+        let convertingAgain = DraftSaveRule.committed(text: "にほんごを", marked: NSRange(location: 0, length: 4), previous: "日本語を")
+        let rangeOutsideTheText = DraftSaveRule.committed(text: "日本語", marked: NSRange(location: 2, length: 5), previous: "日本")
+        let noRangeWithALength = DraftSaveRule.committed(text: "日本語", marked: NSRange(location: NSNotFound, length: 1), previous: "日本")
         // When it is written
         let afterOneChange = DraftSaveRule.due(lastChange: 10, firstUnsaved: 10)
         let whileTyping = DraftSaveRule.due(lastChange: 11.8, firstUnsaved: 10)
@@ -421,8 +439,11 @@ func inputBoxDraftTests(_ report: TestReport) {
         let fits = [String(repeating: "a", count: 1_048_576), String(repeating: "a", count: 1_048_577),
                     String(repeating: "あ", count: 349_525), String(repeating: "あ", count: 349_526)].map { DraftSaveRule.fits($0) }
         // Assert
-        expect.equal([typed, composing, convertingAgain], ["日本語を", "日本語を", "日本語を"],
-                     "the committed text after typing, during a composition, during a conversion of committed text again")
+        expect.equal([typed, composing, confirmedThenComposing, composingInTheMiddle, convertingAgain, rangeOutsideTheText, noRangeWithALength],
+                     ["日本語を", "日本語を", "日本語を", "日本語を", "日本語を", "日本", "日本"],
+                     "the committed text after typing, during a composition, during one that began right after a phrase was confirmed, "
+                     + "during one inside the text, during a conversion of committed text again, with a marked range that ends outside the "
+                     + "text, and with one that starts at NSNotFound")
         expect.equal([afterOneChange, whileTyping, atTheCap, saved], [10.5, 12, 12, nil],
                      "the write is due: after one change at 10 s, with changes up to 11.8 s, up to 12.3 s, with nothing unsaved")
         expect.equal(fits, [true, false, true, false],

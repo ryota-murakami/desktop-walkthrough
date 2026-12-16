@@ -76,7 +76,7 @@ final class InputTextView: NSTextView {
         let flags = keyEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
-            return .enter(shift: flags.contains(.shift), option: flags.contains(.option))
+            return .enter(shift: flags.contains(.shift), option: flags.contains(.option), isRepeat: keyEvent?.isARepeat ?? false)
         case #selector(NSResponder.insertLineBreak(_:)):
             // Control+Return: a line break, like Shift+Return
             return .enter(shift: true, option: false)
@@ -397,7 +397,8 @@ final class InputBox: NSView, NSTextViewDelegate {
     private(set) var hasFirstResponder = false
     /// The text the rule was last told of.
     private var syncedText = ""
-    /// The text as it was the last time no composition was open: what the Draft file is to hold.
+    /// The text without what the input method still holds open ({@link DraftSaveRule.committed}): what the Draft
+    /// file is to hold.
     private var committedText = ""
     /// What the Draft file holds; empty when there is none of the box's own.
     private var savedText = ""
@@ -408,8 +409,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     private var escMarkShown = false
     /// True while a look at the text after an edit is owed.
     private var syncPending = false
-    /// Where the caret was when the second Esc cleared the box, until the text is back or the user types on.
-    private var selectionBeforeClear: NSRange?
+    /// The text the second Esc cleared and the selection it had, until undo starts over ({@link setText}): each
+    /// Command-Z that brings this text back puts the caret back with it.
+    private var cleared: (text: String, selection: NSRange)?
     /// True when the edit now looked at was an undo.
     private var editWasUndo = false
     /// What the hint row was last told about a plain Return: true while it would break the line.
@@ -594,7 +596,7 @@ final class InputBox: NSView, NSTextViewDelegate {
             // take back, and as a step of undo of its own, not joined to the typing before it: one Command-Z
             // brings back the text as it was at the second Esc
             textView.breakUndoCoalescing()
-            selectionBeforeClear = selection
+            cleared = (textView.string, selection)
             let all = NSRange(location: 0, length: storage.length)
             if textView.shouldChangeText(in: all, replacementString: "") {
                 textView.replaceCharacters(in: all, with: "")
@@ -605,7 +607,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         case .release:
             onRelease()
         case let .show(text):
-            setText(text)
+            showRecalled(text)
         case .passThrough:
             // An arrow in the user's own text moves the caret. A Return or an Esc that began in a composition
             // is the input method's alone: when it is handed on after the conversion, the box does nothing with it
@@ -649,11 +651,32 @@ final class InputBox: NSView, NSTextViewDelegate {
         onRelease()
     }
 
-    /// Replace the whole text (the history, a sent Prompt, a restored Draft), caret at its end.
+    /// Put a Prompt of the history into the box (Up, Down), or the empty text its walk ends on, as an edit that
+    /// undo can take back, caret at its end.
+    ///
+    /// Why not {@link setText}: that starts undo over, and the history is reached from an empty box, which is
+    /// what the second Esc leaves. Up right after a clear took the way back to the cleared Draft away (the
+    /// review before the pull request). As an edit of the text view's own, the clear stays one Command-Z
+    /// further back. Called by {@link press} for Up and Down.
+    private func showRecalled(_ text: String) {
+        // A step of undo of its own, as the clear is
+        textView.breakUndoCoalescing()
+        let all = NSRange(location: 0, length: storage.length)
+        guard textView.shouldChangeText(in: all, replacementString: text) else { return }
+        textView.replaceCharacters(in: all, with: text)
+        // Text put into an empty box has no attributes to take over
+        storage.setAttributes(textAttributes, range: NSRange(location: 0, length: storage.length))
+        textView.didChangeText()
+        textView.typingAttributes = textAttributes
+        textView.setSelectedRange(NSRange(location: storage.length, length: 0))
+    }
+
+    /// Replace the whole text (a sent Prompt, a restored Draft), caret at its end.
     private func setText(_ text: String) {
         // Undo cannot bring this change back, and what it holds describes the text from before: it starts over
         textView.breakUndoCoalescing()
         undo.removeAllActions()
+        cleared = nil
         textView.string = text
         storage.setAttributes(textAttributes, range: NSRange(location: 0, length: storage.length))
         textView.typingAttributes = textAttributes
@@ -675,30 +698,19 @@ final class InputBox: NSView, NSTextViewDelegate {
             let wasEmpty = syncedText.isEmpty
             syncedText = text
             rule.textChanged(to: text)
-            // The box cleared by the second Esc is filled again: by Command-Z, or by the user typing on
-            if wasEmpty, let saved = selectionBeforeClear {
-                selectionBeforeClear = nil
-                restoreSelection(saved, afterUndo: wasUndo)
-            }
+            // Command-Z brought the cleared text back, at once or after other steps of undo and redo: AppKit
+            // selects what an undo brought back, here the whole text, and the next letter would replace the
+            // Draft the user just got back. The caret goes where it was at the clear
+            if wasEmpty, wasUndo, let cleared, cleared.text == text { textView.setSelectedRange(cleared.selection) }
             if text.isEmpty != wasEmpty {
                 // The placeholder comes or goes, and so does the Draft that holds the agent back
                 textView.needsDisplay = true
                 onDraftChange()
             }
         }
-        noteDraft(text: text, isComposing: textView.hasMarkedText(), now: clock())
+        noteDraft(text: text, marked: textView.hasMarkedText() ? textView.markedRange() : nil, now: clock())
         layoutLines()
         refresh()
-    }
-
-    /// Command-Z after a clear brings the text back with the caret where it was. AppKit selects what an undo
-    /// brought back, which here is the whole text: the next letter would replace the Draft the user just saved.
-    ///
-    /// @param saved - The selection as it was when the second Esc cleared the box.
-    /// @param afterUndo - True when an undo filled the box again; false when the user typed on, which keeps its own caret.
-    private func restoreSelection(_ saved: NSRange, afterUndo: Bool) {
-        guard afterUndo, saved.location + saved.length <= storage.length else { return }
-        textView.setSelectedRange(saved)
     }
 
     /// Show what the rule says now: the hint, the send button, the mark of the first Esc; and set the timer to
@@ -836,21 +848,31 @@ final class InputBox: NSView, NSTextViewDelegate {
 
     // MARK: the Draft on disk
 
-    /// Note what the Draft file is to hold after a change, and when it is due.
-    private func noteDraft(text: String, isComposing: Bool, now: TimeInterval) {
-        let committed = DraftSaveRule.committed(text: text, isComposing: isComposing, previous: committedText)
-        guard committed != committedText else { return }
-        committedText = committed
-        // Back to what is on file: nothing waits
-        if committed == savedText {
-            lastCommittedChange = nil
-            firstUnsavedChange = nil
-            return
+    /// Note what the Draft file is to hold after a change, and when it is due. A write that is overdue (the
+    /// user typed on past the two seconds without the timer getting its turn) happens here.
+    ///
+    /// @param text - The box's text now.
+    /// @param marked - The range the input method holds open, nil while no composition is open.
+    /// @param now - The HUD's clock, in seconds.
+    private func noteDraft(text: String, marked: NSRange?, now: TimeInterval) {
+        let committed = DraftSaveRule.committed(text: text, marked: marked, previous: committedText)
+        if committed != committedText {
+            committedText = committed
+            // Back to what is on file: nothing waits, and a write that failed before has nothing left to say
+            if committed == savedText {
+                lastCommittedChange = nil
+                firstUnsavedChange = nil
+                rule.draftNotSaved = false
+                return
+            }
+            lastCommittedChange = now
+            if firstUnsavedChange == nil { firstUnsavedChange = now }
+            // An emptied box takes its file off the disk at once
+            if committed.isEmpty { writeDraft() }
         }
-        lastCommittedChange = now
-        if firstUnsavedChange == nil { firstUnsavedChange = now }
-        // An emptied box takes its file off the disk at once
-        if committed.isEmpty { writeDraft() }
+        // Every edit sets the timer anew, so an edit that comes before each turn of the timer would put the
+        // write off for good: a write whose time has come is done now
+        if let due = DraftSaveRule.due(lastChange: lastCommittedChange, firstUnsaved: firstUnsavedChange), now >= due { writeDraft() }
     }
 
     /// Put the committed text on file now, or take the file away when the box is empty.
@@ -865,10 +887,19 @@ final class InputBox: NSView, NSTextViewDelegate {
     func writeDraft() -> Bool {
         lastCommittedChange = nil
         firstUnsavedChange = nil
-        guard committedText != savedText else { return true }
+        guard committedText != savedText else {
+            // The file holds the text: a write that failed before has nothing left to say
+            if rule.draftNotSaved {
+                rule.draftNotSaved = false
+                refresh()
+            }
+            return true
+        }
         do {
             if committedText.isEmpty {
-                if exists(mirrorDraftPath) { try FileManager.default.removeItem(atPath: mirrorDraftPath) }
+                try Self.removePlainFile(mirrorDraftPath)
+                // A part file an earlier HUD left when it was ended in the middle of a write holds text too
+                unlink(Self.partPath(of: mirrorDraftPath))
             } else {
                 // A Draft the next start would not read back is not written
                 guard DraftSaveRule.fits(committedText) else { throw POSIXError(.EFBIG) }
@@ -891,10 +922,29 @@ final class InputBox: NSView, NSTextViewDelegate {
         }
     }
 
+    /// The file a text is written into before it takes the place of `path`. One name for every HUD: only one
+    /// HUD runs on a state folder ({@link claimStateFolder}), so a part file an earlier HUD left when it was
+    /// ended in the middle of a write is removed by the HUD that starts next ({@link restoreDraft}), by the
+    /// next write and with the Draft. A name with the process id in it stayed for good, with the user's text
+    /// in it (the review before the pull request).
+    private static func partPath(of path: String) -> String { "\(path).part" }
+
+    /// Take a file away without ever taking a folder's contents with it: `unlink` removes a file or a link and
+    /// refuses a folder, where `FileManager.removeItem` empties one. A file that is not there is no failure.
+    ///
+    /// @throws The POSIX error of `unlink`, but for a missing file.
+    private static func removePlainFile(_ path: String) throws {
+        guard unlink(path) != 0 else { return }
+        let code = errno
+        // Not there: nothing to take away
+        if code == ENOENT { return }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
     /// Write a text into a file nobody else may read (0600), whole or not at all: into a new file beside it,
     /// then moved over it.
     private static func writePrivately(_ text: String, to path: String) throws {
-        let part = "\(path).\(ProcessInfo.processInfo.processIdentifier).part"
+        let part = partPath(of: path)
         unlink(part)
         // A new file of the box's own: never through a link, never one that is already there
         let descriptor = open(part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -923,13 +973,17 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// Put the Draft of an earlier run of the HUD into the box. The box takes no keyboard and selects nothing;
     /// its hint says where the text is from.
     ///
-    /// Called once by {@link HUD.restoreMirrorDraft} when the HUD starts. A file that is no plain file, is over
+    /// Called once by {@link HUD.restoreMirrorDraft} when the HUD starts. A part file an earlier HUD left in the
+    /// middle of a write is removed first ({@link partPath}). A file that is no plain file, is over
     /// 1 MB or is not UTF-8 stays on disk as it is and is named in `hud.log`. The file is opened without
     /// following a link and read only once it is seen to be a plain file of that size ({@link readPlainFile}),
     /// so nothing can put another file in its place between the look and the read.
     ///
     /// @returns True when a Draft is in the box now.
     func restoreDraft() -> Bool {
+        // A HUD that was ended in the middle of a write left its part file: text of the user's that no clear and
+        // no sent Prompt would ever take away. This HUD has the state folder to itself, so the file is nobody's
+        unlink(Self.partPath(of: mirrorDraftPath))
         var status = stat()
         // No file: nothing to restore
         guard lstat(mirrorDraftPath, &status) == 0 else { return false }
@@ -1059,7 +1113,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         if let least {
             try? "\(least)\n".write(toFile: mirrorInputHeightPath, atomically: true, encoding: .utf8)
         } else {
-            try? FileManager.default.removeItem(atPath: mirrorInputHeightPath)
+            try? Self.removePlainFile(mirrorInputHeightPath)
         }
         layoutLines()
     }
@@ -1085,7 +1139,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// ({@link InputBoxRule.returnBreaksLine}). Only for a box that has the keyboard: no Return reaches one
     /// that has not, and its row has other things to say (a Draft that came back, say).
     private var returnWouldBreakLine: Bool {
-        guard hasFirstResponder, !textView.hasMarkedText() else { return false }
+        guard hasFirstResponder, windowIsKey(), !textView.hasMarkedText() else { return false }
         let selection = textView.selectedRange()
         return InputBoxRule.returnBreaksLine(text: textView.string, caret: selection.location, selectionLength: selection.length)
     }

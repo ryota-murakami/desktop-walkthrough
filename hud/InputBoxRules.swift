@@ -5,7 +5,8 @@ import Foundation
 
 /// A key the Input box decides about. Every other key is the text view's own.
 enum InputKey: Equatable {
-    case enter(shift: Bool, option: Bool)
+    /// `isRepeat` is true for the presses a held Return makes after its first.
+    case enter(shift: Bool, option: Bool, isRepeat: Bool = false)
     /// `isRepeat` is true for the presses a held key makes after its first.
     case escape(isRepeat: Bool)
     case up
@@ -236,13 +237,16 @@ struct InputBoxRule: Equatable {
         // A key that began in a composition confirms or cancels it: never the box's
         if state.isComposing { return .passThrough }
         switch key {
-        case let .enter(shift, option):
+        case let .enter(shift, option, isRepeat):
             escWaitEnds = nil
             if shift || option { return .newline(removingBackslash: false) }
             // A backslash before the caret turns Return into a line break, as in the terminal
             if Self.returnBreaksLine(text: state.text, caret: state.caret, selectionLength: state.selectionLength) {
                 return .newline(removingBackslash: true)
             }
+            // A held Return never sends: the press that confirmed a conversion, or that broke the line after a
+            // backslash, repeats with no composition and no backslash left, and would send a Prompt half written
+            if isRepeat { return .nothing }
             let text = state.text.trimmingCharacters(in: .whitespacesAndNewlines)
             // Nothing to send in a box that holds white space at most
             return text.isEmpty ? .nothing : .send(text)
@@ -498,9 +502,10 @@ extension InputBoxRule {
 ///
 /// Why it exists: "after a pause of 0.5 s" alone never writes while the user types on, and a write that waits
 /// for the input method to finish never writes while one composition follows the next: a restart then loses a
-/// whole sentence (issue 98's review). So the file follows the committed text (the text as it was the last time
-/// no composition was open), 0.5 s after it last changed and 2 s after its first change not yet on file at the
-/// latest. Called by `InputBox`, which also writes at once when the box loses the keyboard and when the HUD ends.
+/// whole sentence (issue 98's review). So the file follows the committed text (the box's text without what the
+/// input method still holds open, {@link committed}), 0.5 s after it last changed and 2 s after its first change
+/// not yet on file at the latest. Called by `InputBox`, which also writes at once when the box loses the keyboard
+/// and when the HUD ends.
 enum DraftSaveRule {
     /// The pause after which the committed text is written, in seconds.
     static let pause: TimeInterval = 0.5
@@ -516,15 +521,34 @@ enum DraftSaveRule {
     /// @param text - The committed text.
     static func fits(_ text: String) -> Bool { text.utf8.count <= largestFile }
 
-    /// The committed text after a change.
+    /// The committed text after a change: the box's text without what the input method still holds open.
+    ///
+    /// Why the marked range matters: the Japanese input method confirms one phrase and opens the next in the
+    /// same key, so while a sentence is typed there is no moment without a composition. Waiting for one kept
+    /// every confirmed phrase off the file until the sentence was over (the review before the pull request). A
+    /// conversion of committed text done again is the other case: there the marked range covers text that was
+    /// committed, and the text without it is shorter than what was committed before. Then the file keeps the
+    /// whole text from before the conversion.
     ///
     /// @param text - The box's text now.
-    /// @param isComposing - True while the input method holds text that is not confirmed, also over text that
-    ///   was confirmed before and is converted again.
+    /// @param marked - The range the input method holds open, in UTF-16 units; nil while no composition is open.
     /// @param previous - The committed text so far.
-    /// @returns `text` while no composition is open, `previous` otherwise.
-    static func committed(text: String, isComposing: Bool, previous: String) -> String {
-        isComposing ? previous : text
+    /// @returns `text` while no composition is open; with one open, the text without the marked range when that
+    ///   is as long as `previous` or longer, `previous` otherwise.
+    ///
+    /// @example
+    /// ```swift
+    /// DraftSaveRule.committed(text: "日本語を", marked: NSRange(location: 3, length: 1), previous: "") // "日本語"
+    /// DraftSaveRule.committed(text: "にほんご", marked: NSRange(location: 0, length: 4), previous: "日本語") // "日本語"
+    /// ```
+    static func committed(text: String, marked: NSRange?, previous: String) -> String {
+        guard let marked, marked.length > 0 else { return text }
+        let whole = text as NSString
+        // A range that does not lie in the text says nothing: the text from before stands. (Compared without
+        // adding location and length: "no range" is the largest number there is.)
+        guard marked.location >= 0, marked.length <= whole.length, marked.location <= whole.length - marked.length else { return previous }
+        let settled = whole.replacingCharacters(in: marked, with: "")
+        return (settled as NSString).length >= (previous as NSString).length ? settled : previous
     }
 
     /// When the committed text must be written.

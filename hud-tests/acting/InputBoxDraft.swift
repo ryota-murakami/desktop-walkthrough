@@ -2,7 +2,7 @@
 // (W150 to W155, W163, W170), one HUD for one state folder (W156), the box's sizes (W157) and its look (W158), read from the
 // HUD's own views and files on the check's clock. Text goes into the box without a key, as a dictation tool puts
 // it there, and the box's keys are pressed through `InputBox.press`, which is what the text view calls for a real
-// key. Real keys, a real input method and real clicks are hud-mirror-pointer-check's (P5 to P17).
+// key. Real keys, a real input method and real clicks are hud-mirror-pointer-check's (P5 to P18).
 import AppKit
 
 extension ActingCheck {
@@ -24,7 +24,8 @@ extension ActingCheck {
         hud.inputBox.tick()
     }
 
-    /// W150 to W158, and the cases the design review of the built box added (W163 on).
+    /// W150 to W158, the cases the design review of the built box added (W163 to W170), and the two of the review
+    /// before the pull request (W171, W172).
     func phaseInputBox() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -57,8 +58,9 @@ extension ActingCheck {
         // W150. Value: protects=issue 98: what the user typed is on disk 0.5 s after a pause and, while they type on
         //   without one, 2 s after the first change at the latest, in a file only they can read; a sent Prompt and an
         //   emptied box take the file away;
-        //   fails_when=typing without a pause never writes (each key put the write off), the file is written at
-        //   every key, is readable by others, or outlives the Prompt it became;
+        //   fails_when=typing without a pause never writes (each key put the write off, or each key set the timer
+        //   anew before its turn came), the file is written at every key, is readable by others, or outlives the
+        //   Prompt it became;
         //   no_claim=the moments on the real clock (the box's timer is stepped here); real keys (P16)
         var w150 = Expectation()
         // Arrange
@@ -95,6 +97,18 @@ extension ActingCheck {
         boxText("")
         settle()
         let afterEmptying = draftOnFile
+        // Act: typing that leaves the timer no turn: a line break every 0.3 s on the HUD's clock, each looked at
+        // by the box at once, and the run loop (where the timer would fire) never runs in between
+        boxText("止まらずに書く下書き")
+        settle()
+        var withoutTheTimer: [String] = []
+        for _ in 1...7 {
+            clock.now += 0.3
+            hud.inputBox.press(.enter(shift: true, option: false))
+            withoutTheTimer.append(draftOnFile ?? "(no file)")
+        }
+        boxText("")
+        settle()
         // Assert
         w150.equal(afterShortPause, nil, "the Draft file 0.4 s after the text was put in")
         w150.equal(afterPause, "この処理が失敗する理由を", "the Draft file 0.6 s after the text was put in")
@@ -105,6 +119,8 @@ extension ActingCheck {
         w150.equal(hintLater, "⇧⏎ 改行 · Esc で戻る", "the hint 2.1 s after Return, the box empty and no turn running")
         w150.equal(beforeEmptying, "消す下書き", "the Draft file of the next Draft")
         w150.equal(afterEmptying, nil, "the Draft file once the box was emptied")
+        w150.equal(withoutTheTimer, ["(no file)", "(no file)", "(no file)", "(no file)", "(no file)", "(no file)", "止まらずに書く下書き\n\n\n\n\n\n\n"],
+                   "the Draft file after each of seven line breaks made 0.3 s apart with the timer never getting its turn (the seventh is 2.1 s after the first change)")
         report.record("W150", "the Draft is on file 0.5 s after a pause and 2 s into typing without one, readable by the user alone, and gone once sent or emptied", w150)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
@@ -139,6 +155,8 @@ extension ActingCheck {
         //   box, leaves the file as it is and names it in hud.log without a word of what it holds;
         //   fails_when=the HUD reads through a link at the Draft's path, shows a megabyte of text it never wrote,
         //   shows broken letters, or prints the file's content into its log;
+        //   a part file an earlier HUD left when it was ended in the middle of a write is removed by the HUD that
+        //   starts: no clear and no sent Prompt would ever take that text off the disk;
         //   why_new=W151 starts a HUD on a Draft the box wrote; nothing started one on a file the box would refuse;
         //   seam=none; no_claim=what the next edit does to that file (the box's own write takes its place)
         var w170 = Expectation()
@@ -174,6 +192,14 @@ extension ActingCheck {
                                    "large: box [], typing false, file 1048577 bytes, named in the log true, its text in the log false",
                                    "not-utf8: box [], typing false, file the same three bytes, named in the log true, its text in the log false"],
                    "a HUD started on a Draft path that holds a link, a file of 1,048,577 bytes, and bytes that are no UTF-8")
+        // Arrange: the part file of a write that was cut off, and no Draft
+        let cutOff = firstLaunchFolder("cut-off-draft", appliedBefore: true, frames: earlierFrames())
+        try? "書き込みの途中で終わった下書き".write(toFile: "\(cutOff)/mirror-draft.txt.part", atomically: true, encoding: .utf8)
+        // Act: a HUD starts on it
+        let afterCutOff = firstLaunch(in: cutOff)
+        // Assert
+        w170.equal(["box [\(afterCutOff?.inputText ?? "no report")]", "part file \(exists("\(cutOff)/mirror-draft.txt.part") ? "there" : "gone")"],
+                   ["box []", "part file gone"], "a HUD started on a folder with the part file of a Draft and no Draft")
         report.record("W170", "a file at the Draft's path that the box did not write (a link, over 1 MB, no UTF-8) is not put into the box, stays as it is and is named in the log without its content", w170)
 
         // W152. Value: protects=issue 98: a Prompt that could not be written into the inbox is lost nowhere: the text,
@@ -217,7 +243,9 @@ extension ActingCheck {
 
         // W153. Value: protects=issue 98: a Draft that cannot be written is said in the box and to VoiceOver, named in
         //   the HUD's log without a word of the text, and written at the next change once the disk takes it;
-        //   fails_when=a failed write is silent, the user's text lands in hud.log, or the box stops trying;
+        //   and a folder that took the Draft's place is never emptied when the box is (the review before the pull request);
+        //   fails_when=a failed write is silent, the user's text lands in hud.log, the box stops trying, or emptying
+        //   the box removes a folder at the Draft's path with all it holds;
         //   seam=a folder where the Draft file goes; the check's own standard error (acting.log) stands in for hud.log;
         //   no_claim=a full disk
         var w153 = Expectation()
@@ -238,17 +266,28 @@ extension ActingCheck {
         settle()
         pass(0.6)
         let recovered = [draftOnFile ?? "(no file)", boxHint]
+        // Act: a folder with a file in it takes the place of the Draft that was written, and the box is emptied
+        try? FileManager.default.removeItem(atPath: mirrorDraftPath)
+        try? FileManager.default.createDirectory(atPath: "\(mirrorDraftPath)/kept", withIntermediateDirectories: true)
+        try? "フォルダの中のファイル".write(toFile: "\(mirrorDraftPath)/kept/note.txt", atomically: true, encoding: .utf8)
+        boxText("")
+        settle()
+        let folderAfterEmptying = [(try? String(contentsOfFile: "\(mirrorDraftPath)/kept/note.txt", encoding: .utf8)) ?? "(gone)", boxHint]
+        try? FileManager.default.removeItem(atPath: mirrorDraftPath)
         // Assert
         w153.equal(failed, ["下書きを保存できませんでした", "orange true"], "the hint and its colour after a Draft that could not be written")
         w153.equal(said, ["下書きを保存できませんでした"], "what VoiceOver heard about the Draft, once")
         w153.equal(log.contains("the Draft could not be written to \(mirrorDraftPath)"), true, "the log names the Draft that could not be written")
         w153.equal(log.contains("書けない下書き"), false, "the log holds the Draft's text")
         w153.equal(recovered, ["書ける下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the next change, the file writable")
+        w153.equal(folderAfterEmptying, ["フォルダの中のファイル", "下書きを保存できませんでした"],
+                   "the file inside a folder at the Draft's path, and the hint, after the box was emptied")
         report.record("W153", "a Draft that cannot be written is said in the box and to VoiceOver, named in the log without its text, and written at the next change", w153)
 
         // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
         //   written: the row says the Draft is not saved and the file keeps the last text that fit;
-        //   fails_when=a Draft over 1 MB goes to the file, and the next HUD starts with an empty box and no word about it;
+        //   fails_when=a Draft over 1 MB goes to the file, and the next HUD starts with an empty box and no word about it,
+        //   or the row still says the Draft is not saved once the box holds the file's text again;
         //   seam=a text of 1 MB and one byte put into the box without a key;
         //   no_claim=what the next HUD shows (W151 reads a Draft back), and how fast AppKit lays out such a text
         var w163 = Expectation()
@@ -262,6 +301,10 @@ extension ActingCheck {
         settle()
         pass(0.6)
         let tooLarge = [draftOnFile ?? "(no file)", boxHint]
+        // Act: the large text taken back: the box holds what the file holds
+        boxText("ファイルにある下書き")
+        settle()
+        let takenBack = [draftOnFile ?? "(no file)", boxHint]
         // Act: a text that fits again
         boxText("収まる下書き")
         settle()
@@ -270,6 +313,7 @@ extension ActingCheck {
         // Assert
         w163.equal(onFileBefore, "ファイルにある下書き", "the Draft file before the large text")
         w163.equal(tooLarge, ["ファイルにある下書き", "下書きを保存できませんでした"], "the Draft file and the hint with 1,048,577 bytes in the box")
+        w163.equal(takenBack, ["ファイルにある下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint once the box holds the text of the file again")
         w163.equal(fitsAgain, ["収まる下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint with a short text in the box again")
         report.record("W163", "a Draft over 1 MB is not written: the box says it is not saved, and the file keeps the last text that fit", w163)
 
@@ -325,6 +369,62 @@ extension ActingCheck {
         w154.equal(cleared, ["", "消去しました · ⌘Z で元に戻す", "消去しました"], "the text and the hint after two Esc, and what VoiceOver heard")
         w154.equal(undone, ["消さないい下書き", "⇧⏎ 改行 · Esc 2 回で消去", "{4, 0}"], "the text, the hint and the selection after undo (the caret where it was, nothing selected)")
         report.record("W154", "text put in without a key counts for typing, the Draft, the hint and the button; one Esc selects nothing; two Esc clear and undo brings the text back", w154)
+
+        // W171. Value: protects=the review before issue 98's pull request: the Draft the second Esc cleared comes back
+        //   by Command-Z also after the history was shown (Up right after the clear), and every time it comes back
+        //   (undo, redo, undo again) the caret is where it was at the clear and nothing is selected;
+        //   fails_when=Up after a clear starts undo over, so the cleared Draft is gone for good, or the second undo
+        //   of the clear leaves the whole text selected and the next letter replaces the Draft;
+        //   why_new=W154 takes the clear back once, at once; nothing went through the history or through redo first;
+        //   seam=the undo manager's groups are made by hand, one per key, as the app's event loop makes one per event
+        //   (this check runs in one callback of the run loop, where no event ends: W154);
+        //   no_claim=the keys themselves (P11), and what a redo selects (AppKit's own)
+        var w171 = Expectation()
+        // Arrange: a Prompt in the history, then a Draft with the caret inside it
+        boxKeyboard(true, window: window)
+        boxText("履歴にあるプロンプト")
+        settle()
+        hud.inputBox.press(.enter(shift: false, option: false))
+        boxKeyboard(true, window: window)
+        boxText("消してしまう下書き")
+        settle()
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 4, length: 0))
+        // Undo's groups by hand from here on: the group the run loop opened is closed and the stack starts empty
+        let undoManager = hud.inputBox.textView.undoManager
+        undoManager?.groupsByEvent = false
+        while (undoManager?.groupingLevel ?? 0) > 0 { undoManager?.endUndoGrouping() }
+        undoManager?.removeAllActions()
+        // Act: Esc twice clears; Up shows the Prompt sent before
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.escape(isRepeat: false))
+        hud.inputBox.press(.escape(isRepeat: false))
+        undoManager?.endUndoGrouping()
+        let afterClear = hud.inputBox.text
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.up)
+        undoManager?.endUndoGrouping()
+        let afterUp = hud.inputBox.text
+        // Act: Command-Z twice, Command-Shift-Z once, Command-Z once more
+        var steps: [String] = []
+        for step in ["undo", "undo", "redo", "undo"] {
+            if step == "undo" { undoManager?.undo() } else { undoManager?.redo() }
+            settle()
+            steps.append("\(step): [\(hud.inputBox.text)] \(NSStringFromRange(hud.inputBox.textView.selectedRange()))")
+        }
+        // The run loop groups again, and nothing of this case stays on the stack
+        undoManager?.removeAllActions()
+        undoManager?.groupsByEvent = true
+        boxText("")
+        settle()
+        window.isKey = false
+        pass(2.1)
+        // Assert
+        w171.equal([afterClear, afterUp], ["", "履歴にあるプロンプト"], "the box after Esc twice, and after Up")
+        w171.equal(steps, ["undo: [] {0, 0}", "undo: [消してしまう下書き] {4, 0}", "redo: [] {0, 0}", "undo: [消してしまう下書き] {4, 0}"],
+                   "the box's text and selection after Command-Z, Command-Z, Command-Shift-Z and Command-Z")
+        report.record("W171", "a Draft cleared by the second Esc comes back by Command-Z also after Up showed the history, each time with the caret where it was and nothing selected", w171)
+        hud.pendingInput = nil
+        hud.pendingBar.removeFromSuperlayer()
 
         // W155. Value: protects=issue 98 with the Draft part of issue 91: the Draft is the HUD's, not the page's: the
         //   Mirror's page loading again leaves the box's text, its selection, the Draft file and the hold as they were;
@@ -540,6 +640,48 @@ extension ActingCheck {
         w164.equal(derivedOnFile, false, "mirror-frame was written with no frame of the user's on file")
         w164.equal(onFile.last, 441, "the height in mirror-frame after the same zoom with the user's frame on file")
         report.record("W164", "a zoom the Mirror is too low for makes it as high as its least height, downward from its header, and writes mirror-frame only over the user's own frame", w164)
+
+        // W172. Value: protects=the review before issue 98's pull request: the Mirror keeps the least height of its
+        //   zoom through Default Layout. Turned off, a frame kept at 100 % is made as high as 250 % needs, downward
+        //   from its header; chosen, the Mirror clears the bar's strip at that height and not lower;
+        //   fails_when=解除 puts the Mirror back 320 pt high and the conversation has no room at 250 %, or the layout's
+        //   choice cuts the strip's height off a Mirror that is at its least height already;
+        //   why_new=W164 changes the zoom; no case changed the layout at a zoom above 100 %;
+        //   seam=first launches of this program on a folder of its own, which perform layout.name and layout.name.off
+        //   as the card's items do (FirstLaunch.swift); the zoom is written into settings.json between them;
+        //   no_claim=the menu itself and the move's steps (W72)
+        var w172 = Expectation()
+        // Arrange: the bar of the user's own frame, a Mirror 320 pt high right under the menu bar, zoom 100 %
+        let mainScreen = NSScreen.main?.frame ?? .zero, mainVisible = NSScreen.main?.visibleFrame ?? .zero
+        let zoomed = firstLaunchFolder("zoomed-layout", appliedBefore: true,
+                                       frames: ["hud-position": "\(Int(mainScreen.minX) + 20),\(Int(mainScreen.minY) + 120)", "hud-width": "1000", "hud-height": "60",
+                                                "mirror-frame": "\(Int(mainScreen.minX) + 40),\(Int(mainVisible.maxY) - 320),700,320"])
+        /// Write the zoom into that folder's settings.json, as the settings card's buttons leave it there.
+        func setZoom(_ zoom: Double) {
+            guard let data = FileManager.default.contents(atPath: "\(zoomed)/settings.json"),
+                  var values = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+            values["mirror.zoom"] = zoom
+            if let written = try? JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]) {
+                try? written.write(to: URL(fileURLWithPath: "\(zoomed)/settings.json"), options: .atomic)
+            }
+        }
+        // Act: Default Layout chosen at 100 % (it keeps the Mirror's frame), then turned off at 250 %
+        setZoom(1)
+        let chosenAtFullSize = firstLaunch(in: zoomed, then: "layout.name")
+        let keptFrame = (try? String(contentsOfFile: "\(zoomed)/layout-last/mirror-frame", encoding: .utf8)) ?? "(no file)"
+        setZoom(2.5)
+        let turnedOff = firstLaunch(in: zoomed, then: "layout.name.off")
+        // Act: Default Layout chosen again at 250 %, the Mirror at its least height right under the menu bar
+        let chosenZoomed = firstLaunch(in: zoomed, then: "layout.name")
+        // Assert
+        w172.equal(keptFrame, "\(Int(mainScreen.minX) + 40),\(Int(mainVisible.maxY) - 320),700,320", "the Mirror's frame the choice at 100 % kept in layout-last/")
+        w172.isTrue(chosenAtFullSize.map { same($0.bar, $0.layoutBar) } ?? false, found: "the bar at \(chosenAtFullSize?.bar ?? .zero)", expected: "Default Layout after the first choice")
+        w172.equal(turnedOff.map { [Double($0.mirror.height), Double($0.mirror.maxY)] }, [441, Double(mainVisible.maxY)],
+                   "the Mirror after 解除 at 250 %: its height, and its top edge (where the kept frame's was)")
+        w172.equal(chosenZoomed.map { [Double($0.mirror.height), Double($0.mirror.maxY)] }, chosenZoomed.map { [441, Double($0.bar.minY)] },
+                   "the Mirror after Default Layout was chosen at 250 %: its height, and its top edge (the bar's lower edge)")
+        w172.isTrue(chosenZoomed.map { same($0.bar, $0.layoutBar) } ?? false, found: "the bar at \(chosenZoomed?.bar ?? .zero)", expected: "Default Layout after the choice at 250 %")
+        report.record("W172", "through Default Layout turned off and chosen at 250 %, the Mirror stays as high as its least height: downward from a kept header, and under the bar's strip", w172)
         try? FileManager.default.removeItem(atPath: mirrorFramePath)
 
         // W165. Value: protects=issue 98's design review: a box that scrolls shows whole lines, so no strip of the line
@@ -635,6 +777,11 @@ extension ActingCheck {
         let withoutKeyboard = boxHint
         boxKeyboard(true, window: window)
         let withKeyboardAgain = boxHint
+        // Act: another app comes to the front: the Mirror is not key any more, and AppKit leaves the box its first responder
+        window.isKey = false
+        hud.mirrorKeyChanged(isKey: false)
+        let mirrorNotKey = boxHint
+        boxKeyboard(true, window: window)
         // Act: Return, then the text again and the send button
         let linesBeforeReturn = inboxLineCount
         box.press(.enter(shift: false, option: false))
@@ -653,6 +800,7 @@ extension ActingCheck {
                    "the hint with the caret right after the last backslash, at the text's start, and after the backslash again")
         w167.equal([withoutKeyboard, withKeyboardAgain], ["⇧⏎ 改行 · Esc 2 回で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン"],
                    "the hint with the caret after the backslash once the box lost the keyboard, and once it has it again")
+        w167.equal(mirrorNotKey, "⇧⏎ 改行 · Esc 2 回で消去", "the hint with the caret after the backslash while the Mirror is not the key window and the box is still its first responder")
         w167.equal(afterReturn, ["C:\\Users\n", "0 line"], "the text and the inbox after Return there: a line break in the backslash's place, nothing sent")
         w167.equal(afterButton, ["", "1 line", "true"], "the box, the inbox, and its last line holding C:\\Users\\ (as JSON) after the send button")
         report.record("W167", "right after a backslash the row says Return breaks the line and the button sends, and the send button sends the text with its backslash", w167)
