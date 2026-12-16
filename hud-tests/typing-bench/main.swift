@@ -405,6 +405,19 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         guard page.listen() else { fail("the page has no Input box") }
         page.timeTranscripts()
         box = page
+        // --watch N: type nothing; say every 2 s for N s what priority the page's process runs at and how the
+        // window server counts the HUD's windows, with the Mirror as the walkthrough left it (not summoned)
+        if let seconds = Int(option("--watch", "")), seconds > 0 {
+            for tick in 0..<(seconds / 2) {
+                spin(2)
+                let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+                print("watch t=\((tick + 1) * 2)s priority=\(page.schedulingPriority()) front=\(front) active=\(NSApp.isActive) mirror: key=\(hud.mirror.isKeyWindow) visible=\(hud.mirror.occlusionState.contains(.visible)) page hidden=\(hud.mirrorPage.webView.isHiddenOrHasHiddenAncestor)")
+            }
+            for window in NSApp.windows where window.isVisible {
+                print("window \(type(of: window)) level=\(window.level.rawValue) opaque=\(window.isOpaque) alpha=\(window.alphaValue) frame=\(window.frame) visible=\(window.occlusionState.contains(.visible))")
+            }
+            exit(0)
+        }
     } else {
         // No Transcript: the HUD shows its own feed and message box
         guard reach(within: 20, { hud.panel.isVisible && hud.mirror.isVisible && !hud.input.isHidden }) else {
