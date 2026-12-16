@@ -661,6 +661,55 @@ extension ActingCheck {
         report.record("W168", "a change of the zoom keeps a caret that was in view in view, and leaves the first line where it was when the caret was out of view", w168)
         boxKeyboard(false, window: window)
 
+        // W169. Value: protects=issue 98's design review: to VoiceOver the grip is a slider of the user's choice of
+        //   lines (3 to 12), which a step always changes by one; in a Mirror so low that the box shows one line the
+        //   value stays inside the slider's range, and a drag of the grip there leaves the choice alone;
+        //   fails_when=the slider says 1 where its least value is 3 and a step up never arrives (it asked for 2, which
+        //   is held to 3, again and again), or a drag in a low Mirror overwrites a choice of 8 with 3;
+        //   seam=the slider's own increment and decrement, and the grip's drag handed a built event;
+        //   no_claim=VoiceOver itself; a real drag (the handler's callback, as in W157)
+        var w169 = Expectation()
+        // Arrange: zoom 1, a choice of 8 lines, then a Mirror 240 pt high where the box shows one line
+        settings.set("mirror.zoom", 1.0)
+        spin(0.1)
+        hud.mirror.setFrame(place, display: true)
+        boxText("")
+        settle()
+        box.setUserLeast(8)
+        hud.mirror.setFrame(NSRect(x: place.minX, y: place.minY, width: 700, height: 240), display: true)
+        spin(0.1)
+        /// What the slider says: its value, its least and largest value, its words, and the lines the box shows.
+        func slider() -> [String] {
+            ["\(box.grip.accessibilityValue() ?? "none")", "\(box.grip.accessibilityMinValue() ?? "none")", "\(box.grip.accessibilityMaxValue() ?? "none")",
+             box.grip.accessibilityValueDescription() ?? "", "\(box.shownLines) shown"]
+        }
+        // Act: read the slider, step up twice and down once, then drag the grip up by three lines
+        let inLowMirror = slider()
+        _ = box.grip.accessibilityPerformIncrement()
+        _ = box.grip.accessibilityPerformIncrement()
+        _ = box.grip.accessibilityPerformDecrement()
+        let afterSteps = slider()
+        if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: box.grip.convert(NSPoint(x: 20, y: 5), to: nil), modifierFlags: [],
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hud.mirror.windowNumber, context: nil,
+                                         eventNumber: 0, clickCount: 1, pressure: 1),
+           let dragged = NSEvent.mouseEvent(with: .leftMouseDragged, location: box.grip.convert(NSPoint(x: 20, y: 5 + 3 * box.lineHeight), to: nil), modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hud.mirror.windowNumber, context: nil,
+                                            eventNumber: 0, clickCount: 1, pressure: 1) {
+            box.grip.mouseDown(with: down)
+            box.grip.mouseDragged(with: dragged)
+        }
+        NSCursor.arrow.set()
+        let afterDrag = slider()
+        let chosenOnFile = ((try? String(contentsOfFile: mirrorInputHeightPath, encoding: .utf8)) ?? "(no file)").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Assert
+        w169.equal(inLowMirror, ["8", "3", "12", "最小 8 行、表示 1 行", "1 shown"], "the slider in a Mirror 240 pt high with a choice of 8 lines")
+        w169.equal(afterSteps, ["9", "3", "12", "最小 9 行、表示 1 行", "1 shown"], "the slider after two steps up and one down")
+        w169.equal(afterDrag, ["9", "3", "12", "最小 9 行、表示 1 行", "1 shown"], "the slider after a drag of the grip in that Mirror")
+        w169.equal(chosenOnFile, "9", "mirror-input-height after the steps and the drag")
+        report.record("W169", "to VoiceOver the grip is a slider of the user's choice of lines that a step changes by one, also in a Mirror where the box shows one line, and a drag there leaves the choice alone", w169)
+        box.setUserLeast(nil)
+        hud.mirror.setFrame(place, display: true)
+
         // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
         //   text is the Explainer's 15 pt times the Mirror's zoom and 12 pt at least, its caret is the HUD's accent, and its border says
         //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting
@@ -693,7 +742,7 @@ extension ActingCheck {
         let withKeyboard = [surface.layer?.borderWidth == 2, surface.layer?.borderColor == accentColour]
         let voiceOver = [box.textView.accessibilityLabel() ?? "", box.textView.accessibilityHelp() ?? "", box.sendButton.accessibilityLabel() ?? "",
                          box.grip.accessibilityLabel() ?? "", box.grip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.grip.accessibilityValue() ?? "none")"]
-        let hintWords = box.hintLabel.stringValue, linesShown = box.shownLines
+        let hintWords = box.hintLabel.stringValue
         // Act: the failures' colours as the light and the dark appearance resolve them, by their contrast with the
         // box's ground there (white, and the dark text background)
         func contrast(_ colour: NSColor, in name: NSAppearance.Name) -> Double {
@@ -727,8 +776,8 @@ extension ActingCheck {
         w158.equal(box.textView.insertionPointColor == accent, true, "the caret in the accent")
         w158.equal(failureContrast, [true, true, true, true, true, true, true, true],
                    "4.5 : 1 at least against the box's ground: the words of a Prompt not sent and of a Draft not saved, in the light and the dark appearance, each also with Increase Contrast")
-        w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "\(linesShown)"],
-                   "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (the lines)")
+        w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "3"],
+                   "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (3 lines with no choice of the user's)")
         report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom and 12 pt at least, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
     }
 }

@@ -254,6 +254,8 @@ final class SendButton: NSButton {
 final class HeightGrip: HoverCursorView {
     /// The lines the box shows now.
     var linesShown: () -> Int = { InputBoxRule.leastLines }
+    /// The least number of lines the user chose, 3 while there is no choice: what the slider says and steps from.
+    var linesChosen: () -> Int = { InputBoxRule.leastLines }
     /// The height of one line, in points.
     var lineHeight: () -> CGFloat = { 20 }
     /// The least number of lines a drag asks for (it may lie outside 3 to 12: the box holds it).
@@ -291,6 +293,9 @@ final class HeightGrip: HoverCursorView {
 
     override func mouseDragged(with event: NSEvent) {
         hoverCursor.set()
+        // A Mirror so low that the box shows fewer than its three lines leaves the grip nothing to do: a drag
+        // there would only overwrite the user's choice with 3
+        guard startLines >= InputBoxRule.leastLines else { return }
         // Upward is taller: the box is fixed to the Mirror's lower edge
         let moved = NSEvent.mouseLocation.y - startY
         onDrag?(startLines + Int((moved / max(1, lineHeight())).rounded()))
@@ -304,20 +309,23 @@ final class HeightGrip: HoverCursorView {
 
     // MARK: a slider to VoiceOver
 
+    // The slider's value is the user's choice (3 to 12), not the lines the box shows: in a low Mirror the box
+    // shows fewer than 3, which is under the slider's least value, and a step from there never arrived anywhere
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .slider }
     override func accessibilityLabel() -> String? { "入力欄の高さ" }
-    override func accessibilityValue() -> Any? { linesShown() }
+    override func accessibilityValue() -> Any? { linesChosen() }
+    override func accessibilityValueDescription() -> String? { "最小 \(linesChosen()) 行、表示 \(linesShown()) 行" }
     override func accessibilityMinValue() -> Any? { InputBoxRule.leastLines }
     override func accessibilityMaxValue() -> Any? { InputBoxRule.mostLines }
 
     override func accessibilityPerformIncrement() -> Bool {
-        onDrag?(linesShown() + 1)
+        onDrag?(linesChosen() + 1)
         return true
     }
 
     override func accessibilityPerformDecrement() -> Bool {
-        onDrag?(linesShown() - 1)
+        onDrag?(linesChosen() - 1)
         return true
     }
 }
@@ -500,6 +508,7 @@ final class InputBox: NSView, NSTextViewDelegate {
 
         grip.toolTip = "ドラッグで高さを変更・ダブルクリックで自動調整"
         grip.linesShown = { [unowned self] in self.shownLines }
+        grip.linesChosen = { [unowned self] in self.userLeastLines ?? InputBoxRule.leastLines }
         grip.lineHeight = { [unowned self] in self.lineHeight }
         grip.onDrag = { [unowned self] lines in self.setUserLeast(lines) }
         grip.onReset = { [unowned self] in self.setUserLeast(nil) }
