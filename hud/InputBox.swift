@@ -924,15 +924,17 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// its hint says where the text is from.
     ///
     /// Called once by {@link HUD.restoreMirrorDraft} when the HUD starts. A file that is no plain file, is over
-    /// 1 MB or is not UTF-8 stays on disk as it is and is named in `hud.log`.
+    /// 1 MB or is not UTF-8 stays on disk as it is and is named in `hud.log`. The file is opened without
+    /// following a link and read only once it is seen to be a plain file of that size ({@link readPlainFile}),
+    /// so nothing can put another file in its place between the look and the read.
     ///
     /// @returns True when a Draft is in the box now.
     func restoreDraft() -> Bool {
         var status = stat()
         // No file: nothing to restore
         guard lstat(mirrorDraftPath, &status) == 0 else { return false }
-        guard (status.st_mode & S_IFMT) == S_IFREG, status.st_size <= off_t(DraftSaveRule.largestFile),
-              let data = FileManager.default.contents(atPath: mirrorDraftPath), let text = String(data: data, encoding: .utf8) else {
+        guard let data = readPlainFile(atPath: mirrorDraftPath, maxBytes: DraftSaveRule.largestFile),
+              let text = String(data: data, encoding: .utf8) else {
             FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(mirrorDraftPath) is not read as a Draft (not a plain file, over 1 MB, or not UTF-8): it stays as it is\n".utf8))
             return false
         }
