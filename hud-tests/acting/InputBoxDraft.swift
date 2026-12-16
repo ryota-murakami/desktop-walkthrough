@@ -1,5 +1,5 @@
 // Phase L of the acting check (issue 98): the Mirror's Input box as the HUD's own text view. The Draft on disk
-// (W150 to W155, W163), one HUD for one state folder (W156), the box's sizes (W157) and its look (W158), read from the
+// (W150 to W155, W163, W170), one HUD for one state folder (W156), the box's sizes (W157) and its look (W158), read from the
 // HUD's own views and files on the check's clock. Text goes into the box without a key, as a dictation tool puts
 // it there, and the box's keys are pressed through `InputBox.press`, which is what the text view calls for a real
 // key. Real keys, a real input method and real clicks are hud-mirror-pointer-check's (P5 to P17).
@@ -133,6 +133,48 @@ extension ActingCheck {
         w151.equal(launched?.mirrorDot, true, "the dot on the Mirror's button after the start")
         w151.equal(try? String(contentsOfFile: "\(restored)/mirror-draft.txt", encoding: .utf8), "この処理が失敗する理由を\nもう少し詳しく", "the Draft file after that HUD")
         report.record("W151", "a HUD that starts shows the Draft and the box's height an earlier HUD left, says so, and raises no typing", w151)
+
+        // W170. Value: protects=issue 98: a file at the Draft's path that the box did not write (a link to another
+        //   file, a file over 1 MB, bytes that are no UTF-8) is not put into the box: the HUD starts with an empty
+        //   box, leaves the file as it is and names it in hud.log without a word of what it holds;
+        //   fails_when=the HUD reads through a link at the Draft's path, shows a megabyte of text it never wrote,
+        //   shows broken letters, or prints the file's content into its log;
+        //   why_new=W151 starts a HUD on a Draft the box wrote; nothing started one on a file the box would refuse;
+        //   seam=none; no_claim=what the next edit does to that file (the box's own write takes its place)
+        var w170 = Expectation()
+        var refusedDrafts: [String] = []
+        for kind in ["link", "large", "not-utf8"] {
+            // Arrange: a state folder whose Draft path holds what the box never writes
+            let folder = firstLaunchFolder("refused-draft-\(kind)", appliedBefore: true, frames: earlierFrames())
+            let draft = "\(folder)/mirror-draft.txt", elsewhere = "\(folder)/elsewhere.txt"
+            switch kind {
+            case "link":
+                try? "リンクの先にある文".write(toFile: elsewhere, atomically: true, encoding: .utf8)
+                try? FileManager.default.createSymbolicLink(atPath: draft, withDestinationPath: elsewhere)
+            case "large":
+                FileManager.default.createFile(atPath: draft, contents: Data(repeating: 0x61, count: 1_048_577))
+            default:
+                FileManager.default.createFile(atPath: draft, contents: Data([0xFF, 0xFE, 0x41]))
+            }
+            // Act: a HUD starts on it
+            let launched = firstLaunch(in: folder)
+            // What is at the Draft's path afterwards
+            let after: String
+            switch kind {
+            case "link": after = "link to \((try? FileManager.default.destinationOfSymbolicLink(atPath: draft)) == elsewhere ? "elsewhere.txt" : "something else")"
+            case "large": after = "\((try? FileManager.default.attributesOfItem(atPath: draft)[.size] as? Int) ?? -1) bytes"
+            default: after = FileManager.default.contents(atPath: draft) == Data([0xFF, 0xFE, 0x41]) ? "the same three bytes" : "other bytes"
+            }
+            let log = (try? String(contentsOfFile: "\(folder)/hud.log", encoding: .utf8)) ?? ""
+            refusedDrafts.append("\(kind): box [\(launched?.inputText ?? "no report")], typing \(launched?.typing ?? true), file \(after), "
+                + "named in the log \(log.contains("\(draft) is not read as a Draft")), its text in the log \(log.contains("リンクの先にある文"))")
+        }
+        // Assert
+        w170.equal(refusedDrafts, ["link: box [], typing false, file link to elsewhere.txt, named in the log true, its text in the log false",
+                                   "large: box [], typing false, file 1048577 bytes, named in the log true, its text in the log false",
+                                   "not-utf8: box [], typing false, file the same three bytes, named in the log true, its text in the log false"],
+                   "a HUD started on a Draft path that holds a link, a file of 1,048,577 bytes, and bytes that are no UTF-8")
+        report.record("W170", "a file at the Draft's path that the box did not write (a link, over 1 MB, no UTF-8) is not put into the box, stays as it is and is named in the log without its content", w170)
 
         // W152. Value: protects=issue 98: a Prompt that could not be written into the inbox is lost nowhere: the text,
         //   the selection, the keyboard and the Draft file stay, the box says so until the next edit, and Return sends it
