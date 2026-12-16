@@ -625,7 +625,9 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
             }
             box.poll()
         }
-        if box.changes > before && box.changedAt >= posted {
+        // Its own five seconds on the uptime clock: a change the last turn of the pump brought in after them is a
+        // lost key, not a sample of more than five seconds
+        if box.changes > before && box.changedAt >= posted && box.changedAt - posted <= 5 {
             times.append((box.changedAt - posted) * 1000)
         } else {
             lost += 1
