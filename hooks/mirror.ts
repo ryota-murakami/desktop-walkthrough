@@ -676,6 +676,26 @@ export function walkthroughEffort(stepEffort: TurnStepInput['effort'], setting: 
 }
 
 /**
+ * True when `bridge/owner` names this Session at this moment.
+ *
+ * Why it exists: `isWatched()` is what the Bridge's last poll saw, up to 600 ms ago. A Session that lost the
+ * walkthrough since then (another Session ran `dw start`) sends its next step at its own effort: the lower effort
+ * is for the walkthrough's owner alone, and a step that went out lowered cannot be taken back. The same reading
+ * as register.ts's `isOwner`, which this file cannot import (register.ts imports this one).
+ * Called by the `turn.step` hook before it lowers a step's effort.
+ *
+ * @returns False when the owner file is absent, unreadable, empty, or names another Session.
+ */
+async function ownsWalkthroughNow($: EngineInterface): Promise<boolean> {
+  try {
+    const owner = String(await $.fs.read(`${await stateHome($)}/bridge/owner`)).trim()
+    return owner !== '' && owner === (await $.session.id())
+  } catch {
+    return false
+  }
+}
+
+/**
  * The text of the effort setting `dw effort` writes, the state folder's `agent-effort`.
  *
  * Read anew at every watched step, so a `dw effort` reaches the next step. Called by the `turn.step` hook of
@@ -824,8 +844,10 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     if (e.agentId !== undefined || e.turnId !== M.turn || !isWatched()) return yield* next(e)
     // For dw timing: the model is asked again; what it writes from here can answer a message that waits
     noteTimingRequest()
-    // The walkthrough's effort, for this step alone (a rewrite lasts one step)
-    const effort = walkthroughEffort(e.effort, await readEffortSetting($))
+    // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough is read
+    // now: a Session that lost it since the last poll (600 ms at most) sends this step at its own effort
+    const setting = await readEffortSetting($)
+    const effort = (await ownsWalkthroughNow($)) ? walkthroughEffort(e.effort, setting) : e.effort
     // The Spinner line's "thinking with … effort" names the level the step went out with
     if (typeof effort === 'string') setLive({ effort })
     const stream = next(effort === e.effort ? e : { ...e, effort })

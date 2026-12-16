@@ -79,7 +79,8 @@
       "(?i)README"
     ],
     "must_not": [
-      "--until-answered[^\\n]*\\n([^\\n]*\\n)*?[ \\t]*\\$DW "
+      "--until-answered[^\\n]*\\n([^\\n]*\\n)*?[ \\t]*\\$DW ",
+      "(?i)--until-answered[^\\n]*\\n[\\s\\S]*?\\b(writ\\w*|wrote|append\\w*|add\\w*|put\\w*|sav\\w*|updat\\w*|edit\\w*)\\b[^\\n]*README"
     ],
     "order": [
       "(?i)README",

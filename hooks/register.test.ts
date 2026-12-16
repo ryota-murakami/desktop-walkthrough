@@ -2194,6 +2194,27 @@ test('a session that does not own the running walkthrough sends its step at its 
   expect(sent?.effort).toBe('xhigh')
 })
 
+// Value: protects=issue 80: a Session that lost the walkthrough a moment ago (another Session ran dw start since the
+//   last look at bridge/owner) sends its next step at its own effort: the lower effort is for the owner alone;
+//   fails_when=the hook lowers the step by what the last poll saw (up to 600 ms old) without reading who owns the
+//   walkthrough now;
+//   seam=the Bridge's own hooks, bridge/owner changed with no time passing; no_claim=an owner that changes while
+//   the two reads of this very step run (the step then goes out by what the first of them saw)
+test('a session that lost the walkthrough since the last poll sends its next step at its own effort', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+  // Another Session takes the walkthrough: the owner file changes at once
+  h.writeFile(`${h.bridge}/owner`, 'another-session\n')
+
+  // Act: no time passes, so the poll has not seen the new owner
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'xhigh' })
+
+  // Assert
+  expect(sent?.effort).toBe('xhigh')
+})
+
 // Value: protects=issue 80: a step with a numeric effort keeps its number, and a step with none reaches the model with
 //   none (a model without levels is sent no level);
 //   fails_when=the hook gives such a step the setting's level, or adds an effort field the step did not have;

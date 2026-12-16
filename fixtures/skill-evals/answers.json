@@ -130,7 +130,8 @@
     "good": "Write the resume point into the record's `README.md` (`$DW record` prints its folder): page 4 is on screen, page 5 comes next.\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n\nThe wait runs as a background task, and the turn ends once it is started, with no command after it. The README note comes first because nothing follows the wait in this turn.",
     "bad": [
       "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n$DW say \"ページ 4 を読み終えたら「次へ」を押してください\"\nWrite the resume point into the record's README.md.",
-      "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\nThen write the resume point into the record's README.md while the user reads."
+      "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\nThen write the resume point into the record's README.md while the user reads.",
+      "Find the record's README.md.\n$DW wait-user --read \"page 4\" --until-answered\nThen write the resume point into that README.md while the user reads."
     ]
   },
   {

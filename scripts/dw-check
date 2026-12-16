@@ -6345,26 +6345,48 @@ else
 fi
 rm -f "$DW_HOME/agent-effort" "$scratch/effort.out" "$scratch/effort.err"
 
+# The bridge's stand-in for dw start: it answers while dw start waits for it (the wait's pause), as a bridge loaded in
+# session SID does. Then the rest
+bridge_answers() {
+  local sid="$1"
+  shift
+  sleep() { printf '{"sessionId":"%s"}' "$sid" > "$BRIDGE/state.json"; }
+  "$@"
+}
+
 # Value: protects=issue 80: dw start's report says how hard the agent thinks during the walkthrough, the setting in
-#   force, on Claude Code, whose bridge lowers the effort; on Antigravity, whose bridge cannot, it says nothing of it;
-#   fails_when=the line is missing, names another level than dw effort's, or claims an effort on Antigravity;
-#   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
-#   no_claim=that the bridge sends the level (hooks/register.test.ts)
+#   force, on Claude Code with its bridge answering, the one that lowers the effort; with no bridge loaded in the
+#   session, and on Antigravity, whose bridge cannot lower it, it says nothing of it;
+#   fails_when=the line is missing, names another level than dw effort's, or claims an effort that nothing applies
+#   (Antigravity, or a session whose bridge is not loaded);
+#   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
+#   bridge/state.json written by a stand-in (bridge_answers), and Antigravity's bridge named in bridge/mod.log so
+#   that its start is a connected one;
+#   no_claim=that the bridge sends the level (hooks/register.test.ts), and a bridge loaded from before dw effort
+#   existed (it answers like a new one: /reload-plugins after an update is the manual's step)
 # Arrange
 mkdir -p "$DW_HOME/bridge"
 printf 'high\n' > "$DW_HOME/agent-effort"
 # Act
-CLAUDE_CODE_SESSION_ID=sess-effort in_dw start_stand_ins cmd_start --name effort-start
+CLAUDE_CODE_SESSION_ID=sess-effort in_dw start_stand_ins bridge_answers sess-effort cmd_start --name effort-start
 on_claude="$code:$(printf '%s\n' "$out" | grep '^effort:')"
 in_dw start_stand_ins cmd_end
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-effort in_dw start_stand_ins cmd_start --name effort-start-agy
-on_antigravity="$code:$(printf '%s\n' "$out" | grep -c '^effort:')"
+CLAUDE_CODE_SESSION_ID=sess-effort in_dw start_stand_ins cmd_start --name effort-start-unloaded
+not_loaded="$code:$(printf '%s\n' "$out" | grep -c '^effort:')"
 in_dw start_stand_ins cmd_end
+# Antigravity's bridge is loaded in the conversation (its line in bridge/mod.log), so dw start reports it connected:
+# the effort line is then left out for the harness alone, not for a bridge that does not answer
+printf '%s conv-effort\n' "2026-12-16T00:00:00Z" > "$DW_HOME/bridge/mod.log"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-effort in_dw start_stand_ins cmd_start --name effort-start-agy
+on_antigravity="$code:$(printf '%s\n' "$out" | grep -c '^bridge:   connected'):$(printf '%s\n' "$out" | grep -c '^effort:')"
+in_dw start_stand_ins cmd_end
+rm -f "$DW_HOME/bridge/mod.log"
 # Assert
-if [ "$on_claude" = "0:effort:   high during this walkthrough (dw effort low|medium|high|session)" ] && [ "$on_antigravity" = "0:0" ]; then
-  pass "dw start says the effort of the walkthrough on Claude Code, and nothing of it on Antigravity"
+if [ "$on_claude" = "0:effort:   high during this walkthrough (dw effort low|medium|high|session)" ] \
+  && [ "$not_loaded" = "0:0" ] && [ "$on_antigravity" = "0:1:0" ]; then
+  pass "dw start says the effort of the walkthrough on Claude Code with its bridge answering, and nothing of it with no bridge loaded or on Antigravity"
 else
-  fail "dw start's effort line: on Claude Code $on_claude | lines on Antigravity $on_antigravity | $out"
+  fail "dw start's effort line: on Claude Code $on_claude | lines with no bridge loaded $not_loaded | on Antigravity (exit:connected lines:effort lines) $on_antigravity | $out"
 fi
 rm -rf "$RECORDS/effort-start" "$RECORDS/effort-start-agy" "$DW_HOME/agent-effort" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" \
   "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
