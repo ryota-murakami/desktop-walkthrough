@@ -232,7 +232,7 @@ indexed_cases() {
 # report.test or report.record call, or a tuple that opens a line, in hud-tests/*/*.swift without comments); a case of
 # scripts/dw-check by the sentence it passes with (dw-check: "…"; $name, ${…} and $(…) in a pass line stand for any
 # text); a test of hooks/ or packages/ by its title (spec: "…"); a question of fixtures/skill-evals/tasks.json by its
-# id (skill-eval: <id>). Or the cell is "none: <why no check can hold it>". "\|" is a pipe inside a cell. Prints each
+# id (skill-eval: <id>). Or the cell is "none: <why no check can hold it>". "\|" is a pipe inside a cell, and \" a quote inside a sentence or a title. Prints each
 # row whose cell is empty, pending or names what does not exist, and each table without the column. Run by this
 # script on references/pitfalls.md; scripts/dw-check cuts it out with sed and runs it on tables of its own
 pitfalls_held_by() {
@@ -317,12 +317,15 @@ pitfalls_held_by() {
       my $rest = $cell =~ s/\\\|/|/gr;
       while (length $rest) {
         if ($rest =~ s/^dw-check: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
-          my $sentence = $1;
+          # A quote or a backslash inside the reference is written with a backslash: read as dw-check prints the sentence
+          my $sentence = $1 =~ s/\\(.)/$1/gr;
           next if grep { $sentence =~ $_ } @sentences;
           print "$what: no pass line of scripts/dw-check prints \"$sentence\"\n";
         } elsif ($rest =~ s/^spec: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
-          next if $titles{$1};
-          print "$what: no test of hooks/ or packages/ has the title \"$1\"\n";
+          # The same for a title: the titles are kept as the test runner prints them
+          my $title = $1 =~ s/\\(.)/$1/gr;
+          next if $titles{$title};
+          print "$what: no test of hooks/ or packages/ has the title \"$title\"\n";
         } elsif ($rest =~ s/^skill-eval: ([A-Za-z0-9_-]+)\s*(?:;\s*|$)//) {
           next if $question{$1};
           print "$what: fixtures/skill-evals/tasks.json has no question $1\n";

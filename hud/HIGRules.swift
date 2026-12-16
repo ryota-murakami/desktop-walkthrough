@@ -1231,12 +1231,12 @@ enum BarChangeAnimation: Equatable {
 /// only fades in; the bar flashes only when the mode changes (stopped, typing), and nothing flashes
 /// while "Reduce motion" is on. Read by `HUD.playChangeEffect`, which plays exactly what this returns.
 enum BarChangeEffectRule {
-    /// The animations of one change of the line, in the order they play.
+    /// The animations of one change of the line, in the order `HUD.playChangeEffect` adds them (they start together).
     ///
     /// @param modeChanged - True when the mode changed (stopped, the user typing), not the text alone.
     /// @param flashSettingOn - The setting `bar.flash`.
     /// @param reduceMotion - The system's "Reduce motion".
-    /// @returns A fade always (0.2 s, 0.15 s with Reduce motion); a flash of 0.3 s after it only for a
+    /// @returns A fade always (0.2 s, 0.15 s with Reduce motion); a flash of 0.3 s with it only for a
     ///   changed mode with the setting on and Reduce motion off.
     static func animations(modeChanged: Bool, flashSettingOn: Bool, reduceMotion: Bool) -> [BarChangeAnimation] {
         var animations: [BarChangeAnimation] = [.fade(seconds: reduceMotion ? 0.15 : 0.2)]

@@ -1,6 +1,6 @@
 # Pitfalls from real runs
 
-Each row is something that actually went wrong, why, the rule or helper that now prevents it, and what holds it: the check that fails when it comes back. A Held by cell names checks separated by `; `: a test id of `hud-tests/` (`U318`), a case of `scripts/dw-check` by the sentence it passes with (`dw-check: "…"`), a test of `hooks/` or `packages/` by its title (`spec: "…"`), a question of `fixtures/skill-evals/tasks.json` by its id (`skill-eval: …`); or `none:` and why no check can. A question holds its row only while someone runs `scripts/skill-eval.mjs`. `scripts/check` fails on a row whose cell is empty, still `pending:`, or names a check that does not exist; a new row gets its cell when it is written.
+Each row is something that actually went wrong, why, the rule or helper that now prevents it, and what holds it: the check that fails when it comes back. A Held by cell names checks separated by `; `: a test id of `hud-tests/` (`U318`), a case of `scripts/dw-check` by the sentence it passes with (`dw-check: "…"`), a test of `hooks/` or `packages/` by its title (`spec: "…"`), a question of `fixtures/skill-evals/tasks.json` by its id (`skill-eval: …`); or `none:` and why no check can. A quote inside a sentence or a title is written `\"`. A question holds its row only while someone runs `scripts/skill-eval.mjs`. `scripts/check` fails on a row whose cell is empty, still `pending:`, or names a check that does not exist; a new row gets its cell when it is written.
 
 ## Wrong target, wrong content
 

@@ -137,7 +137,7 @@ final class PreviewCheck {
         recoversAfterCodePageLoadFailure()
         // Default Layout moves the bar to the top and back to the fixture's place (Layout.swift)
         keepsClearOfTheBar()
-        // The reading panels around the previews (Panels.swift: W50 to W55)
+        // The reading panels around the previews (Panels.swift: W50 to W56)
         readingPanels()
         // Last: it clears the explainer's pages and writes them back
         closesWithTheClearedPages()

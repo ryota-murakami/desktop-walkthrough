@@ -2,7 +2,8 @@
 // sets its cursor from an always-active tracking area (W50), one outline width for every surface (W51), a click
 // in the Explainer sends a Prompt card behind it (W52), Command-C in an Explainer page and in a Note (W53), the
 // book button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
-// and a number in a table cell kept on one line (W55). Read from the HUD's own objects and pages.
+// a number in a table cell kept on one line (W55), and the window server told that the HUD sets the pointer's
+// shape while another app is active (W56). Read from the HUD's own objects and pages.
 import AppKit
 import WebKit
 
@@ -46,7 +47,7 @@ func runCoverMode(_ numbers: [String]) -> Never {
 extension PreviewCheck {
     // MARK: the reading panels
 
-    /// W50 to W55, in order.
+    /// W50 to W56, in order.
     func readingPanels() {
         showsCursorsFromAlwaysActiveAreas()
         drawsOneOutlineWidth()
@@ -152,7 +153,7 @@ extension PreviewCheck {
         // Value: protects=issue 84, the outlines of the panels were two or three points thick and each one different: the
         //   bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code preview draw their
         //   outline one point wide, two with Increase contrast;
-        //   fails_when=a surface sets a width of its own instead of surfaceBorderWidth, or surfaceBorderWidth changes;
+        //   fails_when=the outline of one of these surfaces is not one point wide, or not two with Increase contrast;
         //   why_new=no case read an outline's width;
         //   seam=the layers of the surfaces' own root views, as their applyLook set them;
         //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (an outline with Increase
