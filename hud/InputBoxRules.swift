@@ -378,7 +378,7 @@ extension InputBoxRule {
     static let edgeGap: Double = 8
     /// The row of the hint and the send button, in points.
     static let hintRowHeight: Double = 24
-    /// The text's insets, above and below together, in points.
+    /// The room between the box's border and its text, above and below together, in points.
     static let textInsets: Double = 12
     /// The box's border, above and below together, in points.
     static let border: Double = 2

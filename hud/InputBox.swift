@@ -119,12 +119,41 @@ final class InputTextView: NSTextView {
 /// The opaque ground of the Input box, with its border.
 ///
 /// Why it exists: the box is the one opaque surface of the Mirror, and its border says whether typing goes
-/// there. Both are the layer's own, so a change of the border never moves the text. Owned by {@link InputBox}.
+/// there. Both are the layer's own, so a change of the border never moves the text. The 6 pt between the border
+/// and the text, above and below, are the surface's too: the text scrolls in whole lines between them, and a
+/// press on them goes to the text. Owned by {@link InputBox}.
 final class InputSurface: NSView {
     /// True while the box has the keyboard: the border is 2 pt in the HUD's accent.
     var hasKeyboard = false { didSet { if oldValue != hasKeyboard { needsDisplay = true } } }
+    /// The text view inside: a press on the padding around it is a press on the text.
+    weak var textView: InputTextView?
 
     override var wantsUpdateLayer: Bool { true }
+
+    /// The first press counts, also while the Mirror is not the key window.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// True for a point of the surface that belongs to the text: everything above the row of the hint and the
+    /// send button.
+    ///
+    /// @param point - A point in the surface's own coordinates.
+    func isOverText(_ point: NSPoint) -> Bool {
+        point.y > CGFloat(InputBoxRule.hintRowHeight + InputBoxRule.border / 2)
+    }
+
+    /// A press on the padding above or below the text gives the box the keyboard and puts the caret at the
+    /// nearest place on a line in view, as a press on the text does. The surface sets the caret itself: the text
+    /// view's own tracking would take the release, which lies off the text, as the end of a drag, and select
+    /// into a line that left the box.
+    override func mouseDown(with event: NSEvent) {
+        guard let textView, isOverText(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
+        textView.box?.endEscWait()
+        window?.makeFirstResponder(textView)
+        let visible = textView.visibleRect
+        let point = textView.convert(event.locationInWindow, from: nil)
+        let nearest = NSPoint(x: min(max(point.x, visible.minX + 1), visible.maxX - 1), y: min(max(point.y, visible.minY + 1), visible.maxY - 1))
+        textView.setSelectedRange(NSRange(location: textView.characterIndexForInsertion(at: nearest), length: 0))
+    }
 
     /// Colours are read here, where AppKit has set the view's appearance, so they follow Light, Dark and Increase Contrast.
     override func updateLayer() {
@@ -394,7 +423,9 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.drawsBackground = false
         textView.textColor = .textColor
         textView.insertionPointColor = accent
-        textView.textContainerInset = NSSize(width: 8, height: 6)
+        // No inset above and below: the 6 pt there lie outside the scroll view, so the text scrolls in whole
+        // lines and a line that left the box leaves no strip of itself under the border
+        textView.textContainerInset = NSSize(width: 8, height: 0)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -411,6 +442,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.focusRingType = .none
 
         surface.wantsLayer = true
+        surface.textView = textView
 
         hintLabel.lineBreakMode = .byTruncatingTail
         hintLabel.maximumNumberOfLines = 1
@@ -444,6 +476,8 @@ final class InputBox: NSView, NSTextViewDelegate {
             surface.addSubview(view)
         }
         heightConstraint = heightAnchor.constraint(equalToConstant: CGFloat(InputBoxRule.height(lines: shownLines, lineHeight: Double(lineHeight))))
+        // The room between the border and the text, above and below
+        let padding = CGFloat(InputBoxRule.textInsets / 2)
         NSLayoutConstraint.activate([
             heightConstraint,
             grip.topAnchor.constraint(equalTo: topAnchor),
@@ -454,11 +488,12 @@ final class InputBox: NSView, NSTextViewDelegate {
             surface.leadingAnchor.constraint(equalTo: leadingAnchor),
             surface.trailingAnchor.constraint(equalTo: trailingAnchor),
             surface.bottomAnchor.constraint(equalTo: bottomAnchor),
-            // Inside the border of 1 pt: the text, and under it the row of the hint and the button
-            scrollView.topAnchor.constraint(equalTo: surface.topAnchor, constant: 1),
+            // Inside the border of 1 pt: 6 pt, the text's whole lines, 6 pt, and under them the row of the hint
+            // and the button
+            scrollView.topAnchor.constraint(equalTo: surface.topAnchor, constant: 1 + padding),
             scrollView.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 1),
             scrollView.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -1),
-            scrollView.bottomAnchor.constraint(equalTo: sendButton.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: sendButton.topAnchor, constant: -padding),
             sendButton.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -5),
             sendButton.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -1),
             sendButton.heightAnchor.constraint(equalToConstant: CGFloat(InputBoxRule.hintRowHeight)),

@@ -500,6 +500,46 @@ extension ActingCheck {
         report.record("W164", "a zoom the Mirror is too low for makes it as high as its least height, downward from its header, and writes mirror-frame only over the user's own frame", w164)
         try? FileManager.default.removeItem(atPath: mirrorFramePath)
 
+        // W165. Value: protects=issue 98's design review: a box that scrolls shows whole lines, so no strip of the line
+        //   that left it shows under its border; and the 6 pt above and below the text take a press as the text does:
+        //   the box gets the keyboard and the caret goes to the nearest line in view;
+        //   fails_when=the text view has insets of its own again (a scrolled box then shows the foot of the line above
+        //   its first whole one), or a press on the padding lands on nothing;
+        //   seam=a mouse-down event built for the Mirror's window and handed to the surface as AppKit hands it;
+        //   no_claim=the pixels (the review's pictures); a real press (P5)
+        var w165 = Expectation()
+        // Arrange: zoom 1, the Mirror 700 by 520 pt, 20 lines in a box without the keyboard, the caret at the end
+        settings.set("mirror.zoom", 1.0)
+        hud.mirror.setFrame(place, display: true)
+        boxKeyboard(false, window: window)
+        boxText((1...20).map { "\($0)" }.joined(separator: "\n"))
+        settle()
+        hud.mirrorRoot.layoutSubtreeIfNeeded()
+        let clip = box.scrollView.contentView
+        let lineAtZoom1 = box.lineHeight
+        /// Press on a point of the surface, given from its lower left corner, and read where the caret went.
+        func pressOnSurface(x: CGFloat, y: CGFloat) -> [String] {
+            let point = box.surface.convert(NSPoint(x: x, y: y), to: nil)
+            guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: hud.mirror.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return ["no event"] }
+            hud.mirror.makeFirstResponder(nil)
+            box.surface.mouseDown(with: down)
+            return ["\(NSStringFromRange(box.textView.selectedRange()))", "first responder \(hud.mirror.firstResponder === box.textView)"]
+        }
+        // Act: read the scrolled box, then press 3 pt under its upper border and 3 pt over the hint row
+        let scrolled = [Double(box.scrollView.frame.height), Double(clip.bounds.minY), Double(clip.bounds.minY.truncatingRemainder(dividingBy: lineAtZoom1))]
+        let height = box.surface.bounds.height
+        let onUpperPadding = pressOnSurface(x: 2, y: height - 4)
+        let onLowerPadding = pressOnSurface(x: 2, y: CGFloat(InputBoxRule.hintRowHeight) + 4)
+        let onHintRow = pressOnSurface(x: 60, y: 12)
+        // Assert
+        w165.equal(scrolled, [Double(12 * lineAtZoom1), Double(8 * lineAtZoom1), 0],
+                   "with 20 lines: the scroll view's height (12 lines), how far the text is scrolled (8 lines), and what of a line is left over")
+        w165.equal(onUpperPadding, ["{16, 0}", "first responder true"], "the caret (before the 9 of the first line in view) and the keyboard after a press on the upper padding")
+        w165.equal(onLowerPadding, ["{48, 0}", "first responder true"], "the caret (before the 20 of the last line) and the keyboard after a press on the lower padding")
+        w165.equal(onHintRow, ["{48, 0}", "first responder false"], "the caret and the keyboard after a press on the hint row, which is no text")
+        report.record("W165", "a box that scrolls shows whole lines, and a press on the padding above or below the text gives it the keyboard with the caret on the nearest line in view", w165)
+
         // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
         //   text is the Explainer's 15 pt times the Mirror's zoom and 12 pt at least, its caret is the HUD's accent, and its border says
         //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting
