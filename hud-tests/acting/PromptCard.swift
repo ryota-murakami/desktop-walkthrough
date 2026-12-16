@@ -42,6 +42,20 @@ extension ActingCheck {
         try? "\(ProcessInfo.processInfo.processIdentifier) \(cardID)".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
     }
 
+    /// Let the receipt of an answer run out on the check's clock: the answered card goes, and a card written meanwhile
+    /// opens.
+    ///
+    /// Why it exists: after a press whose answer was written the card stays for 0.8 s on the HUD's clock (issue 80),
+    /// which stands still unless the check steps it. Called after such a press, before a case looks for the card gone
+    /// or opens the next one, and by the phases' cleanups.
+    ///
+    /// @returns Whether the receipt was over within 3 s.
+    @discardableResult
+    func finishReceipt() -> Bool {
+        clock.now += HUD.askReceiptSeconds
+        return reach { self.hud.askReceiptEnds == nil }
+    }
+
     /// The route of the pending press the bar shows, as a word, or "(none)" while no press is pending.
     private func pendingWay() -> String {
         switch hud.pendingInput?.route {
@@ -125,6 +139,7 @@ extension ActingCheck {
             hud.pendingBar.removeFromSuperlayer()
             // W122 wrote the agent's next line: the fixture's line again, for the cases that read it
             try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
+            finishReceipt()
             hud.refresh()
             reach { !self.hud.askPanel.isVisible }
         }
@@ -171,6 +186,7 @@ extension ActingCheck {
             hud.input.stringValue = ""
             hud.askOK.performClick(nil)
             let appendedAfter = Array(inboxLines().dropFirst(beforeAll))
+            finishReceipt()
             let closedAfter = reach { !self.hud.askPanel.isVisible }
             // Assert
             expect.equal(opened, true, "the reading card came up with both answers enabled")
@@ -213,6 +229,7 @@ extension ActingCheck {
             let missingAppended = Array(inboxLines().dropFirst(beforeMissing))
             let fileAfterMissing = FileManager.default.fileExists(atPath: askPath)
             let heldAfterMissing = FileManager.default.fileExists(atPath: askHeldPath)
+            finishReceipt()
             let missingClosed = reach { !self.hud.askPanel.isVisible }
             // Act: ask.json is emptied, and the user presses the card before the HUD's next refresh. One double-click
             // interval first: the press on the withdrawn card passes the presses within it over
@@ -225,6 +242,7 @@ extension ActingCheck {
             let sizeAfterEmpty = (try? FileManager.default.attributesOfItem(atPath: askPath))?[.size] as? NSNumber
             let heldAfterEmpty = FileManager.default.fileExists(atPath: askHeldPath)
             let answerWritten = !answerFiles().isEmpty
+            finishReceipt()
             // Assert
             expect.equal([missingOpened, emptyOpened], [true, true], "both cards came up with both answers enabled")
             expect.equal(missingAppended, ["[HUD] ❓ このまま進めますか → 「続ける」を押しました"], "inbox lines after the press with ask.json missing")
@@ -262,6 +280,7 @@ extension ActingCheck {
             hud.askOK.performClick(nil)
             let routeAfterPress = pendingWay()
             let answerAfterPress = answerFile("w94-1")
+            finishReceipt()
             spin(0.6)
             let whileDWLives = (answerFile("w94-1"), inboxLines().count - beforeFirst)
             firstDW?.terminate()
@@ -278,6 +297,7 @@ extension ActingCheck {
             let beforeSecond = inboxLines().count
             hud.askOK.performClick(nil)
             let secondWritten = answerFile("w94-2")
+            finishReceipt()
             removeAnswerFiles()
             try? FileManager.default.removeItem(atPath: askWaiterPath)
             secondDW?.terminate()
@@ -292,6 +312,7 @@ extension ActingCheck {
             hud.askOK.performClick(nil)
             let thirdAppended = Array(inboxLines().dropFirst(beforeThird))
             let thirdFiles = answerFiles()
+            finishReceipt()
             otherDW?.terminate()
             otherDW?.waitUntilExit()
             try? FileManager.default.removeItem(atPath: askWaiterPath)
@@ -345,6 +366,7 @@ extension ActingCheck {
             hud.askOK.performClick(nil)
             hud.submitPrompt("この行は何をしますか")
             let records = Array(inboxRecords().dropFirst(before))
+            finishReceipt()
             // Assert
             expect.equal(opened, true, "the reading card came up with both answers enabled")
             expect.equal(addedWhileStopped, 0, "inbox lines added by presses while Stop was set")
@@ -452,6 +474,7 @@ extension ActingCheck {
             hud.askOK.performClick(nil)
             let nextTexts = Array(inboxRecords().dropFirst(beforeNext)).map { ($0["text"] as? String) ?? "" }
             let markAfterNext = FileManager.default.fileExists(atPath: askPlaygroundPath)
+            finishReceipt()
             // Act: Playground, then two Prompts and 次へ
             let secondOpened = openCard(readingCard("w97-2", 9), id: "w97-2")
             (hud.askExtras.arrangedSubviews.last as? NSButton)?.performClick(nil)
@@ -462,6 +485,7 @@ extension ActingCheck {
             hud.submitPrompt("ありがとう、続けて")
             hud.askOK.performClick(nil)
             let promptTexts = Array(inboxRecords().dropFirst(beforePrompts)).map { ($0["text"] as? String) ?? "" }
+            finishReceipt()
             // Assert
             expect.equal([firstOpened, secondOpened], [true, true], "both reading cards came up with both answers enabled")
             expect.equal(nextTexts, ["[HUD] 🙋 解説 8 を読んでください → 「次へ」を押しました\n" + reminder(firstSince)], "inbox lines after 次へ that follows Playground")
@@ -601,6 +625,7 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: toolAtPath)
             try? "解説 22 を開きます".write(toFile: statusPath, atomically: true, encoding: .utf8)
             let narrated = reach { self.hud.label.stringValue == "解説 22 を開きます" }
+            finishReceipt()
             // Arrange: now a dw waits for the next card (this process stands in for it)
             waitAsThisProcess(for: "w122-2")
             removeAnswerFiles()
@@ -619,6 +644,7 @@ extension ActingCheck {
             try? "\(Int(Date().timeIntervalSince1970 * 1000))\n".write(toFile: toolAtPath, atomically: true, encoding: .utf8)
             let goneWaited = reach { self.hud.pendingInput == nil }
             try? FileManager.default.removeItem(atPath: toolAtPath)
+            finishReceipt()
             // Assert
             expect.equal(opened, true, "the reading card came up with both answers enabled")
             expect.equal(way, "message", "how 次へ travels with no dw waiting")

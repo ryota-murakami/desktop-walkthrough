@@ -118,11 +118,26 @@ struct AskAnswerOut {
     let asksForMessage: Bool
 }
 
+/// Where a press on a card's answer came from.
+///
+/// Why it exists: a press on the card shows its receipt there, where the user's eyes are; a press from the card's
+/// system notification has no card in sight, and the bar's line alone is its receipt (issue 80). Passed to
+/// {@link HUD.answerAsk}.
+enum AnswerSource {
+    /// The card's own button.
+    case card
+    /// An action of the card's system notification.
+    case notification
+}
+
 extension HUD {
     // MARK: approval prompt
 
     /// Widest the card gets: past this the question wraps and the buttons take a row of their own.
     static let askMaxWidth: CGFloat = 620
+    /// How long an answered card stays with the receipt of its press, in seconds on the HUD's clock: long enough to
+    /// be seen, and longer than the second click of a double click, which then lands here and does nothing.
+    static let askReceiptSeconds: TimeInterval = 0.8
 
     /// Build the card. Frames are set by {@link HUD.layoutAsk} because the card has two shapes.
     func buildAskPanel() {
@@ -210,6 +225,8 @@ extension HUD {
 
     /// Show the pending question (if any); hide it once answered or withdrawn.
     func updateAsk() {
+        // An answered card shows its receipt: nothing on it changes, and a card dw wrote meanwhile waits for its end
+        if holdsAskReceipt() { return }
         let stopped = isStopOn()
         // Stop ends the question, as it ends dw's wait for it: the card goes with its ask.json
         if stopped, !askID.isEmpty { withdrawAskAtStop() }
@@ -513,8 +530,9 @@ extension HUD {
         let lineWidth = ceil(text.size(withAttributes: [.font: font]).width) + 8
         // The answers differ by style, not by size: one height for every button of the card
         let buttonHeight = CapsuleButton.height
-        let noWidth = max(askNo.intrinsicContentSize.width, 96)
-        let okWidth = max(askOK.intrinsicContentSize.width, 84)
+        // Sized for the receipt of a press ("✓ …"), as the feedback buttons are: the pressed answer keeps its frame
+        let noWidth = max(askNo.width(for: "✓ " + askNo.label), 96)
+        let okWidth = max(askOK.width(for: "✓ " + askOK.label), 84)
         let extras = askExtras.arrangedSubviews.isEmpty ? NSSize.zero : askExtras.fittingSize
         let rowWidth = { (twoRows: Bool) in
             CGFloat(PromptCardLayoutRule.buttonRowWidth(feedbackWidth: Double(extras.width), noWidth: Double(noWidth),
@@ -768,7 +786,8 @@ extension HUD {
         sender.isEnabled = false
         askFeedbackCooling.insert(sender.tag)
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak sender] in
-            guard let self, let sender, self.askExtraLabels.indices.contains(sender.tag),
+            // A card in the receipt of its answer keeps every control disabled until it goes
+            guard let self, let sender, self.askReceiptEnds == nil, self.askExtraLabels.indices.contains(sender.tag),
                   self.askExtraLabels[sender.tag] == label else { return }
             self.askFeedbackCooling.remove(sender.tag)
             (sender as? CapsuleButton)?.label = self.feedbackTitle(label)
@@ -788,12 +807,15 @@ extension HUD {
     /// the one that was there at that instant, a card that is not the one pressed goes back with an
     /// exclusive rename, and a card `dw` writes meanwhile lands at `ask.json` beside it (issue 71).
     ///
-    /// After a press on a card `dw` had replaced, the new card opens under the pointer at once, so
-    /// presses are passed over for one double-click interval: the second click of a double click
-    /// is no answer to a question the user has not read ({@link AskNotificationRule.ignoresPress}).
+    /// A press on the card shows its receipt there for {@link HUD.askReceiptSeconds} before the card goes
+    /// ({@link HUD.showAskReceipt}), and a card `dw` writes meanwhile opens after it, so the second click of a double
+    /// click lands on the answered card and does nothing. After a press on a card `dw` had replaced, presses are also
+    /// passed over for one double-click interval, for an interval longer than the receipt: the second click of a
+    /// double click is no answer to a question the user has not read ({@link AskNotificationRule.ignoresPress}).
     ///
     /// @param answer - "ok" for the first answer, "no" for the second.
-    func answerAsk(_ answer: String) {
+    /// @param source - The card's own button, or an action of its system notification (no card in sight: no receipt).
+    func answerAsk(_ answer: String, from source: AnswerSource = .card) {
         // While stopped the card's answers do nothing: only a typed Prompt goes on after a Stop, and the
         // card goes at the next refresh (updateAsk)
         guard !askID.isEmpty, !isStopOn() else { return }
@@ -859,7 +881,13 @@ extension HUD {
         // The card pressed goes with its answer; a card dw put in place of this one was put back above
         if let held, held.id == cardID { unlink(held.path) }
         askNotifier.cancel(askID: cardID)
-        askPanel.orderOut(nil)
+        // On the card, the press shows its receipt and the card goes after it; a press from the system notification
+        // has no card in sight, and the card goes now
+        if source == .card, askPanel.isVisible {
+            showAskReceipt(pressed: answer == "ok" ? askOK : askNo, label: label)
+        } else {
+            askPanel.orderOut(nil)
+        }
         askID = ""
         askIsReadingCard = false
         askPlaygroundSince = nil
@@ -874,9 +902,51 @@ extension HUD {
         // What status.txt holds now is the card's own line: the bar does not show it again until the file changes
         retiredStatus = RetiredStatus(stamp: mtime(statusPath))
         // Until the agent reacts, the bar shows that the press is on its way and when it arrived, and VoiceOver hears it
-        // once. Last, because its refresh reads ask.json: a card dw put in place of this one shows at once. That refresh
-        // also looks at the waiter once more, now that the answer is written ({@link HUD.followAskAnswer})
+        // once. Last: its refresh looks at the waiter once more, now that the answer is written ({@link HUD.followAskAnswer})
         notePending(label, route: route == .answer ? .answer : .message, at: pressedAt, asksForMessage: asksForMessage, spokenAtPress: true)
+    }
+
+    /// Show on the card that its answer was taken: the pressed button reads `✓ <label>` and keeps its fill, the other
+    /// controls show as disabled, and no control takes a press, for {@link HUD.askReceiptSeconds} on the HUD's clock.
+    ///
+    /// Why it exists: the user's eyes are on the button they pressed, and the card used to go at once with nothing
+    /// said there; the agent's own word of it came after a model round trip (issue 80). Called by {@link HUD.answerAsk}
+    /// for a press on the card; {@link HUD.holdsAskReceipt} ends it.
+    ///
+    /// @param pressed - The answer pressed.
+    /// @param label - Its words.
+    private func showAskReceipt(pressed: CapsuleButton, label: String) {
+        askReceiptEnds = actingClock() + Self.askReceiptSeconds
+        pressed.label = "✓ " + label
+        pressed.showsReceipt = true
+        // Disabled, no control of the card takes a press; the pressed one keeps its look ({@link CapsuleButton.showsReceipt})
+        for button in [askOK, askNo] { button.isEnabled = false }
+        for case let button as NSButton in askExtras.arrangedSubviews { button.isEnabled = false }
+    }
+
+    /// True while an answered card shows the receipt of its press; once its time is up the card goes, as it went at the
+    /// press before there was a receipt, and this returns false.
+    ///
+    /// Called first by {@link HUD.updateAsk}, so that nothing on the card changes and no new card opens meanwhile, and
+    /// by {@link HUD.endAskReceiptWhenDue} from the fast timer.
+    func holdsAskReceipt() -> Bool {
+        guard let ends = askReceiptEnds else { return false }
+        guard actingClock() >= ends else {
+            // Out of sight once the user hides the HUD, as every surface in its own refresh
+            askPanel.setConcealed(false)
+            return true
+        }
+        askReceiptEnds = nil
+        for button in [askOK, askNo] { button.showsReceipt = false }
+        askPanel.orderOut(nil)
+        return false
+    }
+
+    /// End the receipt of an answer once it is due, so that a card `dw` wrote meanwhile opens then and not at the next
+    /// refresh. Called by the HUD's fast timer.
+    func endAskReceiptWhenDue() {
+        guard askReceiptEnds != nil, !holdsAskReceipt() else { return }
+        refresh()
     }
 
     /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`

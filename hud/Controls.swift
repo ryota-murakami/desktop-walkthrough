@@ -274,16 +274,35 @@ final class CapsuleButton: NSButton {
         }
     }
 
+    /// True while the button shows the receipt of its press on the Prompt card (`✓ <label>`): disabled like every
+    /// control of the card, so it takes no press, it keeps the look of an enabled button. Set by
+    /// {@link HUD.showAskReceipt}, cleared when the receipt ends ({@link HUD.holdsAskReceipt}).
+    var showsReceipt = false { didSet { if oldValue != showsReceipt { updateLook() } } }
+
     /// The words on the button. Set this, not `title`: it carries the style's font and colour.
     var label: String {
         get { title }
         set {
-            attributedTitle = NSAttributedString(string: newValue, attributes: [
-                .font: NSFont.systemFont(ofSize: 13, weight: style == .primary ? .semibold : .medium),
-                .foregroundColor: style == .primary ? NSColor.white : NSColor.labelColor,
-            ])
+            attributedTitle = NSAttributedString(string: newValue, attributes: titleAttributes)
             invalidateIntrinsicContentSize()
         }
+    }
+
+    /// The style's font and colour for the words on the button.
+    private var titleAttributes: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: 13, weight: style == .primary ? .semibold : .medium),
+         .foregroundColor: style == .primary ? NSColor.white : NSColor.labelColor]
+    }
+
+    /// How wide the button is with other words on it.
+    ///
+    /// Why it exists: the Prompt card sizes an answer for its receipt, `✓ <label>`, so that the receipt of a press
+    /// fits the button as it stands ({@link HUD.layoutAsk}).
+    ///
+    /// @param words - The words to measure.
+    /// @returns The width, with the capsule's rounded ends.
+    func width(for words: String) -> CGFloat {
+        ceil(NSAttributedString(string: words, attributes: titleAttributes).size().width) + 28
     }
 
     init(style: Style) {
@@ -349,8 +368,9 @@ final class CapsuleButton: NSButton {
             layer?.borderWidth = contrast ? 1 : 0
             layer?.borderColor = base.withAlphaComponent(0.6).resolvedCG(for: effectiveAppearance)
         }
-        // A card parked at the screen edge cannot be answered, and a feedback button rests after a press
-        alphaValue = isEnabled ? 1 : 0.45
+        // A card parked at the screen edge cannot be answered, and a feedback button rests after a press; the receipt
+        // of an answer keeps its look
+        alphaValue = isEnabled || showsReceipt ? 1 : 0.45
     }
 }
 

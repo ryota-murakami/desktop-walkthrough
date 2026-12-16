@@ -35,7 +35,9 @@ extension ActingCheck {
         let before = inboxTexts().count
         (second ? hud.askNo : hud.askOK).performClick(nil)
         let appended = Array(inboxTexts().dropFirst(before))
-        // One refresh tick (0.25 s) sees ask.json gone before the next card is written
+        // The card stays for the receipt of its answer; then one refresh tick (0.25 s) sees ask.json gone before the
+        // next card is written
+        finishReceipt()
         reach { !self.hud.askPanel.isVisible }
         spin(0.3)
         return (opened, appended)
@@ -69,6 +71,7 @@ extension ActingCheck {
             hud.messageAsk = nil
             hud.retiredStatus = nil
             hud.pendingBar.removeFromSuperlayer()
+            finishReceipt()
             hud.refresh()
             reach { !self.hud.askPanel.isVisible }
         }
@@ -186,7 +189,8 @@ extension ActingCheck {
         //   cmd_ask, its dw process waiting) reaches the inbox as a late answer to the card pressed, leaves the new card's
         //   ask.json in place and writes no answer file; the new card then comes up, and a press on it reaches the waiting dw;
         //   the pending press the bar shows follows the inbox after the first press and ask-answer.<id> after the second;
-        //   a press right after the new card opened, as the rest of a double click, is no answer to it;
+        //   a press right after the new card opened (once the pressed card's 0.8 s receipt ran out), as the rest of a double
+        //   click longer than the receipt, is no answer to it;
         //   fails_when=answerAsk answers with the id it read last without reading ask.json again, so it writes the old id
         //   to an answer file or removes the new card's ask.json; or the HUD never shows the new card after the press; or the
         //   pending press of a replaced card takes the answer route, which reads as delivered at once with no answer file;
@@ -216,10 +220,12 @@ extension ActingCheck {
             let appended = Array(inboxTexts().dropFirst(before))
             let idAfterPress = idInAskJSON()
             let answerAfterPress = answerFiles().joined(separator: ", ")
+            // The new card opens once the pressed card's receipt ran out
+            finishReceipt()
             let newOpened = reach(within: 5) {
                 self.hud.askID == "late-10" && self.hud.askPanel.isVisible && self.hud.askOK.isEnabled && self.hud.askNo.isEnabled
             }
-            // The rest of a double click lands on the new card, which opened where the old one was
+            // The rest of a double click longer than the receipt lands on the new card, which opened where the old one was
             hud.askOK.performClick(nil)
             let answerAfterSecondClick = answerFiles().joined(separator: ", ")
             let newStillOpen = hud.askID == "late-10" && hud.askPanel.isVisible
@@ -228,6 +234,7 @@ extension ActingCheck {
             hud.askOK.performClick(nil)
             let routeAfterPressOnNew = pendingRoute()
             let answerToNew = answerFile("late-10")
+            finishReceipt()
             // As dw does: it takes the answer, then its line in ask-waiter goes
             removeAnswerFiles()
             try? FileManager.default.removeItem(atPath: askWaiterPath)
@@ -244,15 +251,16 @@ extension ActingCheck {
                          "the route of the pending press after the press on the old card, and after the press on the new card")
         }
 
-        // Value: protects=a press on the card ask.json still holds removes ask.json and hides the card, with a dw
-        //   process waiting (the answer in ask-answer.<id>) and with none (the answer in the inbox);
+        // Value: protects=a press on the card ask.json still holds removes ask.json at once and hides the card once its
+        //   0.8 s receipt ran out (issue 80), with a dw process waiting (the answer in ask-answer.<id>) and with none (the
+        //   answer in the inbox);
         //   fails_when=answerAsk keeps ask.json after a press on the card it holds (the route test of issue 68 turned
         //   round, or the removal dropped): dw never removes it on an answer, so dw ask --wait and dw wait-user --wait
         //   would read the answered question's id from it and wait for that question again;
         //   why_new=W86 to W90 read the inbox and the answer files, and each writes its next card over ask.json, so a file left
         //   behind goes unseen;
-        //   seam=ask.json written as dw does, the card's own buttons pressed, ask.json and the panel read back right after
-        //   the press;
+        //   seam=ask.json written as dw does, the card's own buttons pressed, ask.json read back right after the press and the
+        //   panel once the check's clock passed the receipt;
         //   no_claim=what dw does with ask-answer.<id> once it has read it; that a card whose ask.json stayed would come back
         //   (updateAsk reads a file again only when its stamp changed)
         report.test("W91", "a press on the Prompt card that ask.json still holds removes ask.json and hides the card, with and without dw waiting") { expect in
@@ -266,8 +274,9 @@ extension ActingCheck {
             let waitedOpened = reach(within: 5) { self.hud.askID == "late-11" && self.hud.askPanel.isVisible && self.hud.askOK.isEnabled }
             hud.askOK.performClick(nil)
             let fileAfterWaitedPress = FileManager.default.fileExists(atPath: askPath)
-            let shownAfterWaitedPress = hud.askPanel.isVisible
             let answerToWaited = answerFile("late-11")
+            finishReceipt()
+            let shownAfterWaitedPress = hud.askPanel.isVisible
             // Act: the second answer of a card nobody waits for. As dw does: it takes the answer, then its line goes
             removeAnswerFiles()
             try? FileManager.default.removeItem(atPath: askWaiterPath)
@@ -277,16 +286,17 @@ extension ActingCheck {
             hud.askNo.performClick(nil)
             let appended = Array(inboxTexts().dropFirst(before))
             let fileAfterLatePress = FileManager.default.fileExists(atPath: askPath)
+            finishReceipt()
             let shownAfterLatePress = hud.askPanel.isVisible
             // Assert
             expect.equal([waitedOpened, lateOpened], [true, true], "both cards came up with their answer enabled")
             expect.equal(answerToWaited, "late-11 ok", "ask-answer.late-11 after the first answer with dw waiting")
             expect.equal([fileAfterWaitedPress, shownAfterWaitedPress], [false, false],
-                         "ask.json on disk, and the card on screen, right after the press with dw waiting")
+                         "ask.json on disk right after the press, and the card on screen once its receipt ran out, with dw waiting")
             expect.equal(appended, ["[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました"],
                          "inbox lines after the second answer with no dw waiting")
             expect.equal([fileAfterLatePress, shownAfterLatePress], [false, false],
-                         "ask.json on disk, and the card on screen, right after the press with no dw waiting")
+                         "ask.json on disk right after the press, and the card on screen once its receipt ran out, with no dw waiting")
         }
     }
 }

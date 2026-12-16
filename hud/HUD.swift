@@ -604,6 +604,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// An answer written for a waiting `dw` that `dw` has not taken yet, looked at on every refresh
     /// ({@link HUD.followAskAnswer}); nil once it was taken or taken back.
     var askAnswerOut: AskAnswerOut?
+    /// When an answered card goes, on {@link HUD.actingClock}: until then it shows the receipt of the press
+    /// ({@link HUD.showAskReceipt}); nil while no receipt shows.
+    var askReceiptEnds: TimeInterval?
     /// When the current question was first observed continuously out of sight (nil while in sight).
     var askOutOfSightSince: Date?
     /// Id of the question for which a system notification was already delivered (at most one per question).
@@ -708,7 +711,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         applySummonMirrorKey()
         askNotifier.onAnswer = { [weak self] id, answer in
             guard let self, self.askID == id else { return }
-            self.answerAsk(answer)
+            self.answerAsk(answer, from: .notification)
         }
         askNotifier.onReveal = { [weak self] id in
             guard let self, self.askID == id else { return }
@@ -741,6 +744,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.refresh() }
         Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
             self?.updateClickThrough()
+            self?.endAskReceiptWhenDue()
             self?.updatePending()
             self?.updateCopyHotKey()
             self?.updateKeyCast()
