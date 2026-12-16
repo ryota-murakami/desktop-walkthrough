@@ -94,8 +94,8 @@ enum LayoutRule {
     ///
     /// @param surface - The surface's frame.
     /// @param bar - The Status bar's frame.
-    /// @param minHeight - The least height the surface keeps (the Explainer 240, the Mirror 220, the
-    ///   Prompt card its own height).
+    /// @param minHeight - The least height the surface keeps (the Explainer 240, the Mirror the least
+    ///   height of its zoom, 220 before its Input box is laid out, the Prompt card its own height).
     /// @param inLayout - True when `bar` is a Default Layout bar: any intersecting surface is cleared
     ///   even when the bar crosses its lower half (for example a Mirror spanning a taller second display).
     ///   False for a floating bar: only clears when the bar overlaps the surface's header strip.

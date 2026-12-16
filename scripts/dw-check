@@ -415,6 +415,60 @@ else
   fail "dw say and dw ad with a HUD that is gone: say '$said' | ad '$acted' | after the user quit it '$closed'"
 fi
 
+# Run "$@" with dw's SKILL_DIR pointing at another folder (read by dw's functions sourced in in_dw)
+# shellcheck disable=SC2034
+with_skill_dir() { SKILL_DIR="$1"; shift; "$@"; }
+
+# dw's own ensure_hud in place of in_dw's no-op, with a HUD that counts as running; sync_mirror_page, which it
+# calls, is dw's own already. Then "$@"
+with_running_hud() {
+  eval "$(sed -n '/^ensure_hud() {$/,/^}$/p' "$scratch/dwlib")"
+  hud_alive() { return 0; }
+  "$@"
+}
+
+# Value: protects=issue 98's review: a HUD that runs keeps the Mirror's page it was built for: a HUD older than a
+#   file of hud/*.swift gets no newer page from dw say (the page of that change has no Input box, and a HUD from
+#   before it would show no box at all); a HUD as new as its sources still follows the built page; and dw start's
+#   own copy brings the new page with the new HUD;
+#   fails_when=sync_mirror_page copies the page whatever HUD runs (the user has no Input box until the next dw
+#   start), or stops copying for a HUD of the same sources, or dw start stops copying;
+#   seam=a skill folder of the case's own with one page and one Swift source, whose times the case sets; dw's own
+#   ensure_hud, sync_mirror_page and prepare_assets; a HUD that counts as running (hud_alive); sounds that count as
+#   rendered (sounds.json); no_claim=what the HUD does with a new page file (hud/MirrorPage.swift loads it); that
+#   launch_hud calls prepare_assets (the case calls prepare_assets itself: a start of the real HUD by the real dw
+#   is the QA's, in the VM)
+# Arrange: a walkthrough whose HUD started in 2020 shows its own page; the skill's source changed in 2021
+page_skill="$scratch/page-skill"
+page_home="$scratch/page-home"
+mkdir -p "$page_skill/packages/mirror/dist" "$page_skill/hud" "$page_home/bridge" "$page_home/mirror" "$page_home/sounds"
+printf 'the new page\n' > "$page_skill/packages/mirror/dist/index.html"
+printf '// a source of the HUD\n' > "$page_skill/hud/HUD.swift"
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+printf 'sess-page' > "$page_home/bridge/owner"
+printf '{}\n' > "$page_home/sounds/sounds.json"
+printf '4242' > "$page_home/hud.pid"
+touch -t 202001010000 "$page_home/hud.pid"
+touch -t 202101010000 "$page_skill/hud/HUD.swift"
+# Act: dw say with the HUD that is older than its source
+DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
+older_hud="$code:$(cat "$page_home/mirror/index.html")"
+# Act: dw say with a HUD that started after its source last changed
+touch -t 202201010000 "$page_home/hud.pid"
+DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
+current_hud="$code:$(cat "$page_home/mirror/index.html")"
+# Act: what dw start copies before it starts a HUD, with the older HUD's page in place again
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+touch -t 202001010000 "$page_home/hud.pid"
+DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" prepare_assets
+at_start="$code:$(cat "$page_home/mirror/index.html")"
+# Assert
+if [ "$older_hud" = "0:the page of the HUD that runs" ] && [ "$current_hud" = "0:the new page" ] && [ "$at_start" = "0:the new page" ]; then
+  pass "dw say leaves the Mirror's page of a HUD older than hud/*.swift alone, copies it for a HUD as new as its sources, and dw start copies it"
+else
+  fail "the Mirror's page for a running HUD: older HUD '$older_hud' | current HUD '$current_hud' | at dw start '$at_start'"
+fi
+
 dir=$(two_page_record steps)
 printf '%s' "$dir" > "$DW_HOME/record_dir"
 in_dw cmd_step "設定"
@@ -2834,9 +2888,6 @@ mkdir -p "$scratch/unreadable-skill/explainer" "$DW_HOME/explain/pages"
 printf 'x\n' > "$scratch/unreadable-skill/explainer/page.html"
 chmod 000 "$scratch/unreadable-skill/explainer/page.html"
 printf '{"current":0,"pages":[]}\n' > "$DW_HOME/explain/index.json"
-# Run "$@" with dw's SKILL_DIR pointing at another folder (read by dw's functions sourced in in_dw)
-# shellcheck disable=SC2034
-with_skill_dir() { SKILL_DIR="$1"; shift; "$@"; }
 in_dw with_skill_dir "$scratch/unreadable-skill" explain_build 5 "書けないページ" "" "$scratch/body.md" 5
 chmod 644 "$scratch/unreadable-skill/explainer/page.html"
 if [ "$code" != 0 ] && [ "$(jq '.pages | length' "$DW_HOME/explain/index.json")" = 0 ] && [ ! -e "$DW_HOME/explain/pages/005.html" ]; then
@@ -5578,6 +5629,34 @@ fi
 rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+
+# Value: protects=issue 98 with the Draft part of issue 91: the Draft of the Mirror's Input box is the user's own text:
+#   dw end (which dw clear runs) and dw start leave mirror-draft.txt and the box's height (mirror-input-height) as they
+#   are, so the next HUD shows them again;
+#   fails_when=a clean-up of dw takes the Draft with the flags and the files it removes;
+#   seam=dw's own cmd_end and cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
+#   no_claim=that the HUD writes the Draft when it is asked to quit and shows it at its next start (W150, W151)
+# Arrange
+printf '書きかけの質問\n二行目' > "$DW_HOME/mirror-draft.txt"
+printf '8\n' > "$DW_HOME/mirror-input-height"
+mkdir -p "$DW_HOME/bridge"
+# Act
+in_dw start_stand_ins cmd_end
+draft_after_end="$code:$(cat "$DW_HOME/mirror-draft.txt" 2>/dev/null):$(cat "$DW_HOME/mirror-input-height" 2>/dev/null)"
+in_dw start_stand_ins cmd_start --name draft-start
+draft_after_start="$code:$(cat "$DW_HOME/mirror-draft.txt" 2>/dev/null):$(cat "$DW_HOME/mirror-input-height" 2>/dev/null)"
+# Assert
+draft_kept='0:書きかけの質問
+二行目:8'
+if [ "$draft_after_end" = "$draft_kept" ] && [ "$draft_after_start" = "$draft_kept" ]; then
+  pass "dw end and dw start leave the Draft of the Mirror's Input box and the box's height as they are"
+else
+  fail "dw end and dw start and the Draft: after end '$draft_after_end' | after start '$draft_after_start'"
+fi
+rm -rf "$RECORDS/draft-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" \
+  "$DW_HOME/mirror-draft.txt" "$DW_HOME/mirror-input-height"
 
 # Value: protects=issue 71: a dw on its way out looks at ask-waiter and removes its own line under the lock another dw
 #   publishes its card and its line under, so no other dw can publish between the look and the removal (its line would
@@ -8410,6 +8489,139 @@ else
   fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); dw-check exit $dw_check_help_code, $(head -n 1 "$scratch/arguments/dw-check-help.out") / $(head -n 1 "$scratch/arguments/dw-check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err"); hud-preview-check exit $preview_help_code, $(head -n 1 "$scratch/arguments/preview-help.out") / $(head -n 1 "$scratch/arguments/preview-help.err"); hud-preview-pointer-check --help exit $preview_pointer_help_code / -h exit $preview_pointer_h_code, $(head -n 1 "$scratch/arguments/preview-pointer-help.out") / $(head -n 1 "$scratch/arguments/preview-pointer-help.err")"
 fi
 
+# Written for the review before issue 98's pull request.
+# Value: protects=an option of scripts/hud-typing-bench that takes a value and comes without one stops the bench
+#   with exit 2 and the option's name on standard error; a relative --tree names a folder of the caller's;
+#   fails_when=the option's `shift 2` shifts nothing and the script reads the same word for ever: a CI job with a
+#   mistyped call would hang until its time limit; or --tree is looked up beside the script after it changed folder,
+#   and the bench measures another checkout or refuses a good one; or a --tree that cannot be entered is taken for
+#   none, and the bench measures its own checkout without a word;
+#   why_new=the cases above pass a mistyped option, never one whose value is missing;
+#   seam=a copy of the script; a limit of 10 s ends a script that reads on for ever (exit 142);
+#   no_claim=that the bench measures anything (that needs a screen session: CI's HUD job runs it)
+# Arrange
+cp scripts/hud-typing-bench "$scratch/arguments/scripts/"
+# Act: each option that takes a value, as the last word
+bench_lines=""
+for bench_option in --tree --keys --load --box --rows --shape --typing; do
+  perl -e 'alarm 10; exec @ARGV' "$scratch/arguments/scripts/hud-typing-bench" "$bench_option" > /dev/null 2> "$scratch/arguments/bench.err"
+  bench_lines="$bench_lines$bench_option: exit $?, $(head -n 1 "$scratch/arguments/bench.err"); "
+done
+# Act: a relative --tree, called from another folder: the folder is the caller's, not one beside the script
+(cd "$scratch" && perl -e 'alarm 10; exec @ARGV' arguments/scripts/hud-typing-bench --tree arguments > /dev/null 2> "$scratch/arguments/bench-tree.err")
+bench_tree_code=$?
+# Act: a relative --tree that is no folder where the caller stands
+(cd "$scratch" && perl -e 'alarm 10; exec @ARGV' arguments/scripts/hud-typing-bench --tree scripts-of-nowhere > /dev/null 2> "$scratch/arguments/bench-no-tree.err")
+bench_no_tree_code=$?
+# Act: a --tree that is a folder nobody may enter (root enters every folder: there the answer is taken as given)
+mkdir -p "$scratch/arguments/closed"
+chmod 000 "$scratch/arguments/closed"
+(cd "$scratch" && perl -e 'alarm 10; exec @ARGV' arguments/scripts/hud-typing-bench --tree arguments/closed > /dev/null 2> "$scratch/arguments/bench-closed-tree.err")
+bench_closed_tree="exit $?, $(head -n 1 "$scratch/arguments/bench-closed-tree.err")"
+chmod 700 "$scratch/arguments/closed"
+[ "$(id -u)" != 0 ] || bench_closed_tree="exit 1, hud-typing-bench: --tree arguments/closed cannot be entered"
+# Assert
+if [ "$bench_lines" = "--tree: exit 2, hud-typing-bench: --tree takes a value; --keys: exit 2, hud-typing-bench: --keys takes a value; --load: exit 2, hud-typing-bench: --load takes a value; --box: exit 2, hud-typing-bench: --box takes a value; --rows: exit 2, hud-typing-bench: --rows takes a value; --shape: exit 2, hud-typing-bench: --shape takes a value; --typing: exit 2, hud-typing-bench: --typing takes a value; " ] \
+  && [ "$bench_tree_code" = 1 ] \
+  && [ "$(head -n 1 "$scratch/arguments/bench-tree.err")" = "hud-typing-bench: $scratch/arguments has no hud/ or no packages/mirror/dist/index.html" ] \
+  && [ "$bench_no_tree_code" = 1 ] \
+  && [ "$(head -n 1 "$scratch/arguments/bench-no-tree.err")" = "hud-typing-bench: --tree scripts-of-nowhere is no folder" ] \
+  && [ "$bench_closed_tree" = "exit 1, hud-typing-bench: --tree arguments/closed cannot be entered" ]; then
+  pass "an option of scripts/hud-typing-bench without its value stops the bench with exit 2, named on standard error, and a relative --tree is the caller's folder"
+else
+  fail "hud-typing-bench options without a value: $bench_lines; a relative --tree: exit $bench_tree_code, $(head -n 1 "$scratch/arguments/bench-tree.err"); one that is no folder: exit $bench_no_tree_code, $(head -n 1 "$scratch/arguments/bench-no-tree.err"); one that cannot be entered: $bench_closed_tree"
+fi
+
+# Written for the review before issue 98's pull request.
+# Value: protects=the limits of scripts/hud-typing-bench --check, which CI holds the Input box to: an idle row whose
+#   times alone are over (median 50 ms, 95th percentile 100 ms) is measured twice more and passes when two of the
+#   three runs are within both limits, each run judged by its own pair of numbers; a row that lost a key fails at
+#   once and is not measured again;
+#   fails_when=one slow moment of a runner fails the row (a 95th percentile of 127 ms where the next two runs measure
+#   66 and 31), two slow runs of three pass (also when the middle median of one run and the middle 95th percentile of
+#   another would be within the limits), or a lost key is excused by a second run;
+#   why_new=nothing ran --check without the real HUD: its arithmetic had no case;
+#   seam=a `swiftc` of the check's own that "builds" a program printing rows from a list, one a call, in the format
+#   of the real program's rows; the script's own guards (the console's user, no HUD running) are the real ones;
+#   no_claim=what the real program measures (CI's HUD job and the Cua VM run it)
+# Arrange: the stand-in compiler, and the stand-in program it leaves where the script asks for its build
+mkdir -p "$scratch/bench-gate/bin"
+cat > "$scratch/bench-gate/bin/swiftc" <<'STANDIN'
+#!/bin/bash
+# The check's stand-in for swiftc: writes the stand-in program to the path after -o
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = -o ]; then out="$2"; fi
+  shift
+done
+[ -n "$out" ] || exit 1
+cat > "$out" <<'PROGRAM'
+#!/bin/bash
+# The stand-in bench program: one row a call, its numbers from the next line of $BENCH_GATE_ROWS ("median p95 lost")
+label="row"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --label ]; then label="$2"; fi
+  shift
+done
+count=$(cat "$BENCH_GATE_ROWS.count" 2>/dev/null || echo 0)
+count=$((count + 1))
+echo "$count" > "$BENCH_GATE_ROWS.count"
+read -r median p95 lost <<< "$(sed -n "${count}p" "$BENCH_GATE_ROWS")"
+printf '%s\tbox=native\tkeys=30\tmedian=%s ms\tp95=%s ms\tworst=99 ms\tlost=%s\ttext=ok\ttranscript=1 KB in 1 Rows\n' "$label" "${median:-0}" "${p95:-0}" "${lost:-0}"
+PROGRAM
+chmod +x "$out"
+STANDIN
+chmod +x "$scratch/bench-gate/bin/swiftc"
+# Run the bench with that compiler on a list of rows; prints its lines, then its exit status and how many rows ran
+bench_gate() {
+  printf '%s\n' "$@" > "$scratch/bench-gate/rows"
+  rm -f "$scratch/bench-gate/rows.count"
+  PATH="$scratch/bench-gate/bin:$PATH" BENCH_GATE_ROWS="$scratch/bench-gate/rows" DW_HOME="$scratch/bench-gate/no-hud" \
+    scripts/hud-typing-bench --keys 30 --check --idle-only 2> "$scratch/bench-gate/err" | grep -v '^hud-typing-bench: tree '
+  echo "exit ${PIPESTATUS[0]}, rows run $(cat "$scratch/bench-gate/rows.count" 2>/dev/null || echo 0)"
+}
+if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD >/dev/null 2>&1; then
+  unchecked "the limits of hud-typing-bench --check (the script runs only for the console's user and beside no HUD)"
+else
+  # Act: a first idle row over its 95th percentile, then two runs within both limits; the second row within its limits
+  gate_noisy=$(bench_gate "13 127 0" "13 66 0" "13 31 0" "13 27 0")
+  # Act: three runs of the first row, two of them over the limit
+  gate_slow=$(bench_gate "13 127 0" "13 140 0" "13 31 0" "13 27 0")
+  # Act: a first row that lost a key, with times that would pass
+  gate_lost=$(bench_gate "13 20 1" "13 27 0")
+  # Act: a first row with a median over its limit in every run
+  gate_median=$(bench_gate "60 70 0" "55 70 0" "52 70 0" "13 27 0")
+  # Act: a first row over its time limit whose second run loses a key
+  gate_lost_again=$(bench_gate "13 127 0" "13 20 1" "13 27 0")
+  # Act: three runs of which one alone is within both limits, while the middle median (45) and the middle 95th
+  # percentile (90), taken apart, would be
+  gate_pairs=$(bench_gate "40 150 0" "60 90 0" "45 80 0" "13 27 0")
+  # Assert
+  gate_noisy_wants="Input box, idle	box=native	keys=30	median=13 ms	p95=127 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
+Input box, idle	box=native	keys=30	median=13 ms	p95=66 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
+Input box, idle	box=native	keys=30	median=13 ms	p95=31 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
+hud-typing-bench: measured three times (Input box, idle), median/95th percentile in ms: 13/127 13/66 13/31: 2 of 3 runs within both limits
+Input box, Transcript rewritten 4 times a second	box=native	keys=30	median=13 ms	p95=27 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
+exit 0, rows run 4"
+  if [ "$gate_noisy" = "$gate_noisy_wants" ] \
+    && [ "$(printf '%s\n' "$gate_slow" | tail -n 3)" = "hud-typing-bench: over the limit of an idle row (Input box, idle): 2 of 3 runs over a limit (the first: p95=127>100)
+Input box, Transcript rewritten 4 times a second	box=native	keys=30	median=13 ms	p95=27 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
+exit 1, rows run 4" ] \
+    && [ "$(printf '%s\n' "$gate_lost" | sed -n '2p;$p')" = "hud-typing-bench: over the limit of an idle row (Input box, idle): lost=1
+exit 1, rows run 2" ] \
+    && [ "$(printf '%s\n' "$gate_median" | grep -c 'over the limit of an idle row (Input box, idle): 3 of 3 runs over a limit (the first: median=60>50)')" = 1 ] \
+    && [ "$(printf '%s\n' "$gate_median" | tail -n 1)" = "exit 1, rows run 4" ] \
+    && [ "$(printf '%s\n' "$gate_lost_again" | sed -n '3p;$p')" = "hud-typing-bench: over the limit of an idle row (Input box, idle): lost=1
+exit 1, rows run 3" ] \
+    && [ "$(printf '%s\n' "$gate_pairs" | sed -n '4,5p;$p')" = "hud-typing-bench: measured three times (Input box, idle), median/95th percentile in ms: 40/150 60/90 45/80: 1 of 3 runs within both limits
+hud-typing-bench: over the limit of an idle row (Input box, idle): 2 of 3 runs over a limit (the first: p95=150>100)
+exit 1, rows run 4" ]; then
+    pass "hud-typing-bench --check measures an idle row over its time limit twice more and passes it when two of the three runs are within both limits, and never measures a row with a lost key again"
+  else
+    fail "hud-typing-bench --check: one slow run of three: $gate_noisy; two slow runs: $gate_slow; a lost key: $gate_lost; a slow median: $gate_median; a key lost in the second run: $gate_lost_again; one run of three within both limits: $gate_pairs; standard error: $(head -n 3 "$scratch/bench-gate/err")"
+  fi
+fi
+
 # Value: protects=issue 5: scripts/dw-check --strict exits 0 when every case ran, exits 3 when a case was not checked
 #   and nothing failed, and keeps exit 1 when a case failed; default mode still exits 0 on not-checked cases;
 #   fails_when=--strict is ignored, exits 0 on a not-checked case, breaks default mode, or masks a failure with exit 3;
@@ -8519,7 +8731,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -8574,7 +8786,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation

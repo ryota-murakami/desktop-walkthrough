@@ -29,6 +29,13 @@ struct FirstLaunchReport {
     let explainerShownAtLaunch: Bool
     /// Whether it was on screen at the end, after the actions.
     let explainerShown: Bool
+    /// The Mirror's Input box at the end: its text, the hint it shows and the lines it shows (issue 98).
+    let inputText: String
+    let inputHint: String
+    let inputLines: Int
+    /// Whether `typing` was on file at the end, and whether the Mirror's button carried its dot.
+    let typing: Bool
+    let mirrorDot: Bool
 }
 
 /// Run as the second form of the program: one first launch of the real HUD on the folder the acting
@@ -86,6 +93,11 @@ func runFirstLaunch(folder: String) -> Never {
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
             "explainerShownAtLaunch": explainerShownAtLaunch,
             "explainerShown": hud.explainer.panel.isVisible,
+            "inputText": hud.inputBox.text,
+            "inputHint": hud.inputBox.hintLabel.stringValue,
+            "inputLines": hud.inputBox.shownLines,
+            "typing": exists(typingPath),
+            "mirrorDot": hud.mirrorButton.badgeColor != nil,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: report) {
             try? data.write(to: URL(fileURLWithPath: "\(folder)/first-launch.json"), options: .atomic)
@@ -169,7 +181,10 @@ extension ActingCheck {
                                  screen: rect("screen"), visible: rect("visible"),
                                  statusLine: object["statusLine"] as? String ?? "", spoken: object["spoken"] as? [String] ?? [],
                                  pid: object["pid"] as? Int ?? 0, explainerShownAtLaunch: object["explainerShownAtLaunch"] as? Bool ?? false,
-                                 explainerShown: object["explainerShown"] as? Bool ?? false)
+                                 explainerShown: object["explainerShown"] as? Bool ?? false,
+                                 inputText: object["inputText"] as? String ?? "", inputHint: object["inputHint"] as? String ?? "",
+                                 inputLines: object["inputLines"] as? Int ?? 0, typing: object["typing"] as? Bool ?? true,
+                                 mirrorDot: object["mirrorDot"] as? Bool ?? false)
     }
 
     /// The saved frames an earlier version left: the bar 1000 × 60 pt low on the main screen, the Explainer as
@@ -272,7 +287,11 @@ extension ActingCheck {
         //   no_claim=a full disk or another reason a copy fails (each throws the same way); a check run as root, which
         //   can write the folder all the same
         report.test("W43", "a first launch that cannot keep the earlier frames in layout-before/ leaves the bar where it was and tries again next time") { expect in
-            // Arrange: the earlier frames, and layout-before/ that cannot be written
+            // Arrange: the earlier frames, and layout-before/ that cannot be written. The Mirror's frame is 225 pt
+            // high, lower than the least height the launch holds it at (235 pt at 100 %): that launch must not
+            // write the held frame over the file it still owes its copy (the review before issue 98's pull request)
+            var earlier = earlier
+            earlier["mirror-frame"] = "\(Int(NSScreen.main?.frame.minX ?? 0) + 40),\(Int(NSScreen.main?.frame.minY ?? 0) + 120),700,225"
             let refused = firstLaunchFolder("first-launch-refused", appliedBefore: false, frames: earlier)
             try? FileManager.default.createDirectory(atPath: "\(refused)/layout-before", withIntermediateDirectories: true)
             try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: "\(refused)/layout-before")

@@ -283,6 +283,10 @@ message to edit, or Enter to send them now` (variants when send-now is enabled);
 
 ## 3. Prompt input box
 
+The Mirror no longer redraws this box: its Input box is the HUD's own, under the page
+(`docs/adr/0002-the-input-box-is-native.md`). What follows records how the terminal draws its own, for
+the rows around it (the Spinner line above, the footer below).
+
 ### 3.1 Frame
 
 `[2.1.330]` chunk-e9gframp.js (search `bashBorder`): only a top and a bottom rule, no side
@@ -365,6 +369,12 @@ row, height 1, items joined with dim `·`. Exclusive states, in priority order:
    (pill in its mode colour; tasks pill in `background` 0,204,204, inverse when selected, followed by
    dim ` · ↓ to view` in some states and `warning` ` · needs your input`; the rest dim).
 6. Idle with nothing else to show: dim `? for shortcuts`.
+
+The Mirror draws this row's state and none of its keys (`hintItems` in
+`packages/mirror/src/live/Footer.tsx`): the mode pill, the tasks pill and `← N agents` stay; `? for
+shortcuts`, `<chord> to interrupt`, `↓ to manage`, `↓ to view`, `<chord> to hide tasks` or `show tasks`,
+and the pill's ` (<chord> to cycle)` are left out. Those keys belong to the terminal's own input, and
+the Mirror's Input box is the HUD's.
 
 States:
 

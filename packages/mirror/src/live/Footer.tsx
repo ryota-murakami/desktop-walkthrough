@@ -21,26 +21,45 @@ const MODE_PILLS: readonly (readonly [string, ThemeColorName])[] = [
   ['⏵⏵ auto mode on', 'warning'],
 ]
 
-/** Hint items that are about the terminal's own input and say nothing true while the Mirror's box holds a draft. */
-const HIDDEN_WHILE_DRAFT = new Set(['? for shortcuts', 'esc to interrupt'])
+/**
+ * Hint items that name a key of the terminal's own input: `? for shortcuts`, `esc to interrupt` (or
+ * the chord bound in its place), `↓ to manage` and `↓ to view`, `ctrl+t to hide tasks`. They are never
+ * drawn: the Mirror's Input box is the HUD's own, those keys do something else there or nothing, and
+ * the hint row under the box is the one place that names its keys.
+ */
+const KEYS_OF_THE_TERMINALS_INPUT: readonly RegExp[] = [
+  /^\? for shortcuts$/i,
+  /^\S+ to interrupt$/i,
+  /^↓ to (manage|view)$/i,
+  /^\S+ to (hide|show) tasks$/i,
+]
+
+/** The note after the permission mode's pill: the chord that cycles the mode in the terminal. */
+const CYCLE_NOTE = /\s*\(\S+ to cycle\)$/i
 
 /**
- * Cut the terminal's hint line into the items it joins with ` · `, the permission mode's pill first.
+ * Cut the terminal's hint line into the items it joins with ` · `, the permission mode's pill first,
+ * without what the line says about the keys of the terminal's own input.
  *
  * @param hint - The hint as the terminal words it.
- * @param hasDraft - True while the Input box holds text: the items that only make sense for an empty box go.
  * @param permissionMode - The Session's permission mode, when the Bridge has heard it.
+ *
+ * @example
+ * ```ts
+ * hintItems('⏵⏵ accept edits on (shift+tab to cycle) · 2 background tasks · esc to interrupt')
+ * // ['⏵⏵ accept edits on', '2 background tasks']
+ * ```
  */
-export function hintItems(hint: string, hasDraft: boolean, permissionMode?: string): string[] {
+export function hintItems(hint: string, permissionMode?: string): string[] {
   const items = hint
     .split(' · ')
-    .filter((item) => item !== '' && !(hasDraft && HIDDEN_WHILE_DRAFT.has(item.trim().toLowerCase())))
+    // The note may follow the pill in its item, or stand alone when the Bridge tells the mode apart
+    .map((item) => item.replace(CYCLE_NOTE, ''))
+    .filter((item) => item !== '' && !KEYS_OF_THE_TERMINALS_INPUT.some((key) => key.test(item.trim())))
   const pill = permissionMode === undefined ? undefined : PILL_OF_MODE[permissionMode]
   // The terminal's line does not name the mode: its pill is drawn before the line
   if (pill === undefined || items.some((item) => item.startsWith(pill))) return items
-  const [first, ...rest] = items
-  // The pill's own note (`(shift+tab to cycle)`) follows it after a space, not after the separator
-  return first !== undefined && first.startsWith('(') ? [`${pill} ${first}`, ...rest] : [pill, ...items]
+  return [pill, ...items]
 }
 
 /** One hint item: a known pill or the background-tasks count in its own colour, the rest dim. */
@@ -67,30 +86,21 @@ function HintItem({ item }: { item: string }) {
 }
 
 /**
- * The footer under the Input box: the terminal's hint line at the left and its mode labels at the right.
+ * The footer of the page: the Session's state from the terminal's hint line at the left (the
+ * permission mode, the background tasks) and its mode labels at the right.
  *
- * Why it exists: the terminal tells the user which permission mode is on and what Esc does in a row
- * under its input; the Mirror shows the same words, as the Bridge reports them. Rendered by
- * {@link LiveArea}. The user's own status line is not in the data yet, so its place is left out.
+ * Why it exists: the terminal tells the user which permission mode is on in a row under its input;
+ * the Mirror shows the same words, as the Bridge reports them. What that row says about the
+ * terminal's own keys is left out ({@link hintItems}). Rendered by {@link LiveArea}. The user's own
+ * status line is not in the data yet, so its place is left out.
  *
  * @param props.live - The newest live document, undefined until the HUD has handed one over.
- * @param props.hasDraft - True while the Input box holds text: the hint items about interrupting go.
- * @param props.awaitsSecondEsc - True while the Input box waits for the Esc that clears it: the row says so alone,
- *   in English like its other hints.
  */
-export function Footer({
-  live,
-  hasDraft,
-  awaitsSecondEsc = false,
-}: {
-  live: LiveDocument | undefined
-  hasDraft: boolean
-  awaitsSecondEsc?: boolean
-}) {
-  const items = awaitsSecondEsc
-    ? ['Esc again to clear']
-    : hintItems(live?.hint ?? '', hasDraft, live?.permissionMode)
+export function Footer({ live }: { live: LiveDocument | undefined }) {
+  const items = hintItems(live?.hint ?? '', live?.permissionMode)
   const modes = live?.modes ?? []
+  // Nothing to say: no empty row between the conversation and the HUD's Input box
+  if (items.length === 0 && modes.length === 0) return null
   return (
     <div className="footer">
       <div className="footer-hint">

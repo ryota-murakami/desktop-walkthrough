@@ -1,5 +1,5 @@
-// Rules for opening and focusing the Mirror's Input box when Stop is pressed, for queuing
-// focus while the Mirror's web page is still loading, and for what a draft in the box holds back.
+// Rules for opening and focusing the Mirror's Input box when Stop is pressed, and for what a draft in
+// the box holds back.
 // Foundation only: scripts/hud-unit compiles this file without the rest of the HUD (hud-tests/unit).
 import Foundation
 
@@ -13,8 +13,6 @@ struct StopMirrorPlan: Equatable {
     let openMirror: Bool
     /// True when the HUD should activate the Mirror and focus its Input box.
     let focusInput: Bool
-    /// True when any queued `MirrorPage` focus request should be cleared.
-    let cancelPendingFocus: Bool
 }
 
 /// Pure decision rules for Mirror concealment and Stop-triggered Input box focus.
@@ -37,7 +35,7 @@ enum MirrorFocusRule {
 
     /// True when the Mirror is visible and allowed to take keyboard focus.
     ///
-    /// Called by `HUD.canFocusMirror` before immediate focus and when a pending focus fires on `"ready"`.
+    /// Called by `HUD.canFocusMirror` before the Input box takes the keyboard.
     ///
     /// @param mirrorVisible - Value of the `mirror.visible` setting.
     /// @param hudHidden - True while the user hid the entire HUD.
@@ -48,7 +46,7 @@ enum MirrorFocusRule {
         mirrorVisible && !isConcealed(hudHidden: hudHidden, mirrorSuspended: mirrorSuspended, claudeInFront: claudeInFront)
     }
 
-    /// Decide whether a Stop toggle opens the Mirror, focuses its Input box, or cancels pending focus.
+    /// Decide whether a Stop toggle opens the Mirror and focuses its Input box.
     ///
     /// Triggered by {@link MirrorFocusRule.stopPlan(for:hudHidden:mirrorSuspended:claudeInFront:)} and unit tests.
     ///
@@ -58,17 +56,17 @@ enum MirrorFocusRule {
     /// @param claudeInFront - True while the chat terminal window is frontmost.
     /// @returns The {@link StopMirrorPlan} describing every Mirror side effect for this toggle.
     static func stopPlan(wasStopped: Bool, hudHidden: Bool, mirrorSuspended: Bool, claudeInFront: Bool) -> StopMirrorPlan {
-        // Resuming from Stop never opens or force-focuses the Mirror and drops any stale pending focus
+        // Resuming from Stop never opens or force-focuses the Mirror
         if wasStopped {
-            return StopMirrorPlan(openMirror: false, focusInput: false, cancelPendingFocus: true)
+            return StopMirrorPlan(openMirror: false, focusInput: false)
         }
         // Stopping opens the Mirror, but only activates and focuses it when it is not concealed
         let concealed = isConcealed(hudHidden: hudHidden, mirrorSuspended: mirrorSuspended, claudeInFront: claudeInFront)
-        return StopMirrorPlan(openMirror: true, focusInput: !concealed, cancelPendingFocus: concealed)
+        return StopMirrorPlan(openMirror: true, focusInput: !concealed)
     }
 
     /// Decide what a {@link StopAction} should do to the Mirror: `.stop` and `.resendStop` open and
-    /// focus the Mirror unless concealed, `.resume` cancels pending focus without opening or focusing,
+    /// focus the Mirror unless concealed, `.resume` neither opens nor focuses it,
     /// and `.ignore` performs no Mirror action at all.
     ///
     /// Triggered by `HUD.performStop` on every Stop button press, global Stop shortcut, or Mirror Esc interrupt.
@@ -89,63 +87,6 @@ enum MirrorFocusRule {
         }
     }
 }
-
-/// Readiness and queued-focus state machine for `MirrorPage`.
-///
-/// Why it exists: when Stop opens a closed Mirror whose WKWebView page has not posted `"ready"` yet,
-/// `focusInput()` cannot focus the textarea immediately. This value type tracks `isReady` and
-/// `pendingFocusInput` across load, focus request, ready arrival, and cancellation (Mirror closed,
-/// HUD concealed, or Stop toggled off). Owned by {@link MirrorPage}.
-struct MirrorPageFocusState: Equatable {
-    /// True once the loaded page has posted `"ready"`.
-    private(set) var isReady = false
-    /// True when `focusInput()` was requested while `!isReady` and has not been consumed or cancelled.
-    private(set) var pendingFocusInput = false
-
-    /// Record that `MirrorPage.load()` started loading a fresh or updated page.
-    ///
-    /// Keeps `pendingFocusInput` intact so a focus requested right before or during load still fires on `"ready"`.
-    mutating func pageDidBeginLoad() {
-        isReady = false
-    }
-
-    /// Request Input box focus now, or queue it until the page posts `"ready"`.
-    ///
-    /// Called by `MirrorPage.focusInput()`.
-    ///
-    /// @returns True when the page is already ready and focus should dispatch immediately; false when queued.
-    mutating func requestFocus() -> Bool {
-        if isReady {
-            pendingFocusInput = false
-            return true
-        }
-        // Page is still loading: consume once `"ready"` arrives
-        pendingFocusInput = true
-        return false
-    }
-
-    /// Record that the page posted `"ready"` and consume any queued focus request.
-    ///
-    /// Called by `MirrorPage.handlePageMessage` on `"ready"`.
-    ///
-    /// @param canFocus - True when the Mirror is still visible and unconcealed at the moment `"ready"` arrives.
-    /// @returns True when a pending focus was queued and `canFocus` holds, so the caller should dispatch focus now.
-    mutating func pageDidReportReady(canFocus: Bool) -> Bool {
-        isReady = true
-        let shouldFocus = pendingFocusInput && canFocus
-        // Always consume pendingFocusInput on ready so a suppressed request never lingers
-        pendingFocusInput = false
-        return shouldFocus
-    }
-
-    /// Clear any queued focus request without changing readiness.
-    ///
-    /// Triggered when the Mirror closes, becomes concealed, or Stop is toggled off before `"ready"` arrives.
-    mutating func cancelPendingFocus() {
-        pendingFocusInput = false
-    }
-}
-
 
 /// What a draft in the Mirror's Input box does right now: to the agent's screen steps (`typing`) and
 /// to the bar (issue 77).
@@ -179,6 +120,17 @@ enum DraftHold: Equatable {
 struct DraftClock: Equatable {
     /// The HUD's clock when the draft was last seen to lose the keyboard; nil while there is none to count for.
     private(set) var unfocusedSince: TimeInterval?
+
+    /// A clock with nothing to count for.
+    init() {}
+
+    /// A clock for a Draft restored when the HUD starts (issue 98): it counts as left for the whole hold already,
+    /// so it keeps the agent waiting for no second and the Mirror's button carries its dot at once.
+    ///
+    /// @param now - The HUD's clock at the start, in seconds.
+    init(leftAt now: TimeInterval) {
+        unfocusedSince = now - MirrorFocusRule.draftHoldSeconds
+    }
 
     /// Look at the box once.
     ///

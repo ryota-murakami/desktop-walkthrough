@@ -126,15 +126,14 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 71, point 4: with the inbox not writable, a late answer on a Prompt card leaves the card on
-        //   screen with its ask.json, a feedback press leaves its button as it was, and a Prompt from the Mirror's message
+        //   screen with its ask.json, a feedback press leaves its button as it was, and a Prompt from the Mirror's Input
         //   box keeps its text; each time the bar says the press was not sent, and VoiceOver hears it; once the inbox is
         //   writable again the same answer goes through and the card closes;
         //   fails_when=appendLine returns nothing (the press counts as sent and the card goes, the answer lost), or a
         //   caller ignores what it returns (answerAsk, askExtraTapped, sendMessage);
-        //   seam=bridge/inbox.jsonl made read-only (0444) for the presses; the card's own buttons and the message box's
+        //   seam=bridge/inbox.jsonl made read-only (0444) for the presses; the card's own buttons and the Input box's
         //   action; the bar's line, its pending line, what VoiceOver would hear and inbox.jsonl read back;
-        //   no_claim=the Mirror's page (it clears its own box: the bar's line is what is left there); a stop whose
-        //   control line could not be written (it goes by bridge/stop alone, logged)
+        //   no_claim=a stop whose control line could not be written (it goes by bridge/stop alone, logged)
         report.test("W92", "with the inbox not writable, a press leaves the card on screen and the bar says the press was not sent") { expect in
             // Arrange: no dw process waits, and the inbox exists and cannot be written
             for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
@@ -155,16 +154,16 @@ extension ActingCheck {
             feedback?.performClick(nil)
             let feedbackLine = hud.label.stringValue
             let feedbackAfterPress = (feedback?.label ?? "(none)", feedback?.isEnabled ?? false)
-            // Act: a Prompt from the message box
-            hud.input.stringValue = "この関数は何を返しますか"
-            hud.sendMessage()
+            // Act: a Prompt from the Input box
+            boxText("この関数は何を返しますか")
+            hud.inputBox.press(.enter(shift: false, option: false))
             let promptLine = hud.pendingStatus()?.text ?? "(none)"
-            let draftAfterSend = hud.input.stringValue
+            let draftAfterSend = hud.inputBox.text
             let heard = spoken
             let appendedWhileReadOnly = inboxLines().count - beforeAll
             // Act: the inbox writable again, the same answer
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
-            hud.input.stringValue = ""
+            boxText("")
             hud.askOK.performClick(nil)
             let appendedAfter = Array(inboxLines().dropFirst(beforeAll))
             let closedAfter = reach { !self.hud.askPanel.isVisible }
@@ -176,7 +175,7 @@ extension ActingCheck {
             expect.equal(feedbackLine, "「読んでいます」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's line after 読んでいます with the inbox not writable")
             expect.equal("\(feedbackAfterPress.0) \(feedbackAfterPress.1)", "読んでいます true", "the feedback button's label and state after its press with the inbox not writable")
             expect.equal(promptLine, "「メッセージ」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's pending line after a Prompt with the inbox not writable")
-            expect.equal(draftAfterSend, "この関数は何を返しますか", "the message box after a Prompt with the inbox not writable")
+            expect.equal(draftAfterSend, "この関数は何を返しますか", "the Input box after a Prompt with the inbox not writable")
             expect.equal(heard.filter { $0.hasSuffix("には届いていません") }.count, 3, "lines VoiceOver would hear that say a press was not sent")
             expect.equal(appendedWhileReadOnly, 0, "inbox lines added while it was not writable")
             expect.equal(appendedAfter, ["[HUD] 🙋 解説 5 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ once the inbox is writable again")
@@ -433,7 +432,7 @@ extension ActingCheck {
         //   carries it and removes ask-playground, and neither the second Prompt nor the 次へ after it carries it again;
         //   fails_when=answerAsk or submitPrompt do not read the mark, carry the reminder without one, or leave the mark
         //   (every later answer and Prompt would carry it);
-        //   seam=the card's own buttons and HUD.submitPrompt, the path of the Mirror's page and message box; inbox.jsonl and
+        //   seam=the card's own buttons and HUD.submitPrompt, the path of the Mirror's Input box; inbox.jsonl and
         //   ask-playground read back;
         //   no_claim=dw's reminder for an answer a waiting dw takes (scripts/dw-check)
         report.test("W97", "a late 次へ after Playground carries the reminder and removes the mark, and so does the first Prompt, once") { expect in

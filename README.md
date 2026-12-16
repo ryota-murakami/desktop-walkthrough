@@ -31,7 +31,7 @@ Glowing blue Screen border and `<Agent> using Mac` plate beside the Stop button 
 
 ### Conversation Mirror
 
-Real-time terminal redraw with tool calls, spinner, auto-scroll, and IME Input box.
+Real-time terminal redraw with tool calls, spinner and auto-scroll, over a native Input box: input methods, a Draft kept across restarts.
 
 ![Conversation Mirror](docs/images/mirror.png)
 

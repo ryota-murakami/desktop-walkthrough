@@ -210,15 +210,15 @@ extension ActingCheck {
         // W66. Value: protects=typing in the Mirror while preparing keeps the Claude preparing plate
         //   (preparing does not claim the Mac, so typing neither hides the plate nor triggers a handoff);
         //   fails_when=typing hides preparingLabel, shows the stop button or badge, or speaks a takeover when typing ends;
-        //   no_claim=real keystrokes in the Mirror WebView (input.stringValue drives updateTypingFlag, as in W7)
+        //   no_claim=real keystrokes in the Input box (text put in without a key drives updateTypingFlag, as in W7)
         // Arrange: still preparing on the wide bar, preparing plate visible
         var w66 = Expectation()
         // The Mirror is open, as it is when the user writes in it (a draft in a closed Mirror holds nothing)
         settings.set("mirror.visible", 1)
         reach { self.hud.mirror.isVisible }
         let spokenBeforeTyping = spoken.count
-        // Act: leave a draft in the Mirror message box, as in W7
-        hud.input.stringValue = "a draft"
+        // Act: leave a draft in the Mirror's Input box, as in W7
+        boxText("a draft")
         let typingWhilePreparing = reach { exists(typingPath) && self.hud.lastMode == "typing" }
         // Let two refresh ticks pass while typing to confirm nothing hides the plate
         spin(0.5)
@@ -237,7 +237,7 @@ extension ActingCheck {
         // A draft left in the box without its keyboard waits (issue 77): its line says so
         w66.equal(saidWhenTyping, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"], "lines spoken when a draft was left while preparing")
         // Act: clear the draft
-        hud.input.stringValue = ""
+        boxText("")
         let typingCleared = reach { !exists(typingPath) && self.hud.lastMode == "running" }
         // Assert: still preparing with the plate shown and no takeover spoken
         w66.isTrue(typingCleared, found: "typing file: \(exists(typingPath)), mode \(hud.lastMode)",

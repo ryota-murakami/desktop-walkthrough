@@ -121,7 +121,7 @@ The line that shows, while a turn runs, that the agent works, for how long and h
 _Avoid_: working line, status line (that is the user's own line under the Input box)
 
 **Input box**:
-The place in the Mirror where the user writes a Prompt.
+The place in the Mirror where the user writes a Prompt: a text view of the HUD's own at the Mirror's foot, under the conversation, with a row that names its keys and a send button.
 _Avoid_: message box, text box, prompt box
 
 **Prompt**:
@@ -129,7 +129,7 @@ What the user sends to the Session to start or steer a turn.
 _Avoid_: message (every Row is a message of some kind)
 
 **Draft**:
-Text in the Input box that has not been sent. While the box has the keyboard, and for 30 s after a Draft lost it, the agent's screen steps wait (`typing`); after that the Mirror's button carries a dot.
+Text in the Input box that has not been sent. It is kept on disk and is there again after a restart of the HUD. While the box has the keyboard, and for 30 s after a Draft lost it, the agent's screen steps wait (`typing`); after that the Mirror's button carries a dot. A Draft restored at a start holds nothing back.
 _Avoid_: unsent message, pending input (that is a press on its way to the Session)
 
 ### Machinery

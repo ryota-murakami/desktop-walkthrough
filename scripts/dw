@@ -660,11 +660,20 @@ note_owner() {
 }
 
 # The Mirror's page follows the skill: when the built page differs from the copy the HUD loads (the
-# skill was updated while the HUD runs), copy it, and the running HUD loads the newer file by itself
+# skill was updated while the HUD runs), copy it, and the running HUD loads the newer file by itself.
+# Only for a HUD as new as its sources. A page and a HUD are made for each other: the page lost its Input box
+# when the HUD got its own (issue 98), and a HUD from before that, given the new page, would show no box at all.
+# So a HUD older than a file of hud/*.swift (hud.pid is written when the HUD starts) keeps its page; the next
+# dw start builds the HUD anew and copies the page with it (prepare_assets). Called by ensure_hud
 sync_mirror_page() {
   local built="$SKILL_DIR/packages/mirror/dist/index.html" shown="$DW_HOME/mirror/index.html"
   [ -f "$built" ] && [ -d "$DW_HOME/mirror" ] || return 0
-  cmp -s "$built" "$shown" || cp "$built" "$shown" 2>/dev/null
+  cmp -s "$built" "$shown" && return 0
+  # The sources are looked at only when the page differs: the usual call costs one comparison, as before
+  if [ -f "$DW_HOME/hud.pid" ] && [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$DW_HOME/hud.pid" 2>/dev/null | head -1)" ]; then
+    return 0
+  fi
+  cp "$built" "$shown" 2>/dev/null
   return 0
 }
 

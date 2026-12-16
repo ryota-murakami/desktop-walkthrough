@@ -5,6 +5,8 @@
 // Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep]
 //        hud-acting-check <scratch state folder> --first-launch   (started by the check itself: one first
 //                                                                 launch of the HUD, see FirstLaunch.swift)
+//        hud-acting-check <scratch state folder> --second-hud     (started by the check itself on a folder whose
+//                                                                 lock is held: W156, see InputBoxDraft.swift)
 //   The folder is always the first argument: the HUD takes its state folder from it and falls back
 //   to the real one when it is missing or begins with "--". HUD_ACTING_CHECK_RUN names this run;
 //   the folder must hold a marker file with the same name.
@@ -78,6 +80,13 @@ if let fault = scratchFolderFault() {
     exit(report.finish())
 }
 report.record("S3", "the HUD under test runs on the scratch folder made for this run, off the keyboard", Expectation())
+// The third form: a HUD started on a folder whose HUD already runs (W156). Its exit status is the HUD's own:
+// startHUD ends the process with 0 before anything is written. A HUD that started all the same ends here with 7.
+// It comes before the guard below, which turns every exit the check did not plan into status 1
+if flags.contains("--second-hud") {
+    _ = startHUD()
+    exit(7)
+}
 if let dup = strdup("hud-acting-check: ended before finishing (quit through AppKit?); kept \(scratchFolder)\n") {
     actingCheckKeptFolderPtr = UnsafePointer(dup)
     atexit {

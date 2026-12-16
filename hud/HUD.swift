@@ -62,6 +62,52 @@ let barLayoutPath = "\(stateDir)/hud-layout"
 let layoutLockPath = "\(stateDir)/.layout-lock"
 /// Mirror frame chosen by dragging ("x,y,width,height" in screen points).
 let mirrorFramePath = "\(stateDir)/mirror-frame"
+/// Locked by the one HUD that runs on this state folder, for as long as it runs ({@link claimStateFolder}).
+let hudLockPath = "\(stateDir)/hud.lock"
+/// The descriptor that holds that lock; it stays open until the process ends.
+private var hudLockDescriptor: Int32 = -1
+/// True while this HUD holds the lock of its state folder, so no other HUD writes there. False for a HUD that
+/// started without the lock because `hud.lock` could not be opened or locked ({@link claimStateFolder}): what
+/// it would share with another HUD it must then not take for its own, so it keeps no Draft on disk
+/// (`InputBox.keepsDraftOnDisk`).
+var holdsStateFolder: Bool { hudLockDescriptor >= 0 }
+
+/// Take the state folder for the HUD that starts, or end the process when another HUD has it (issue 98).
+///
+/// Why it exists: two commands that each found no HUD could each start one. Two HUDs on one state folder
+/// write and remove the same Draft, overwrite each other's `hud.pid` and draw every surface twice. The HUD
+/// that starts takes an exclusive lock on `hud.lock` before it writes anything and holds it until its process
+/// ends; a HUD that finds the lock taken says so on standard error and ends with status 0, having changed
+/// nothing. A HUD that `dw start` just ended may need a moment to be gone, so the lock is tried for one
+/// second. Called first by {@link startHUD}.
+func claimStateFolder() {
+    try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
+    // O_CLOEXEC: a program the HUD starts never inherits the lock and keeps it past the HUD's end
+    let descriptor = open(hudLockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else {
+        // A folder that cannot hold the lock file starts its HUD as it did before there was a lock
+        FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(hudLockPath) could not be opened: this HUD starts without the lock that keeps a second HUD out, and keeps no Draft on disk\n".utf8))
+        return
+    }
+    var failure: Int32 = 0
+    for _ in 0..<20 {
+        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+            hudLockDescriptor = descriptor
+            return
+        }
+        failure = errno
+        // Taken: tried again, 20 times a second
+        guard failure == EWOULDBLOCK || failure == EINTR else { break }
+        usleep(50_000)
+    }
+    if failure == EWOULDBLOCK {
+        FileHandle.standardError.write(Data("desktop-walkthrough HUD: another HUD runs on \(stateDir): this one ends and changes nothing\n".utf8))
+        exit(0)
+    }
+    // A file system without locks: the HUD starts as it did before there was a lock
+    close(descriptor)
+    FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(hudLockPath) could not be locked (errno \(failure)): this HUD starts without the lock that keeps a second HUD out, and keeps no Draft on disk\n".utf8))
+}
 /// Where the Status bar is, for `dw stage` and `dw layout`, written by the HUD after it restored the
 /// bar's frame and before its first heartbeat, then at every change of the bar's frame:
 /// `{"name": "Default Layout", "pid": <the HUD's process id>, "screen": [x, y, width, height],
@@ -272,8 +318,8 @@ final class DragHandle: HoverCursorView {
 
 /// Prepare the app the HUD lives in and create the HUD.
 ///
-/// Why it exists: the launch has one order (the accessory policy, the appearance, the cursor, the
-/// edit menu, the activation observer, then the HUD), and two programs start a HUD: hud/main.swift,
+/// Why it exists: the launch has one order (the lock on the state folder, the accessory policy, the
+/// appearance, the cursor, the edit menu, the activation observer, then the HUD), and two programs start a HUD: hud/main.swift,
 /// and the acting check, which runs the real HUD inside its own process (hud-tests/acting). Both
 /// call this, so a check never tests a HUD started another way.
 ///
@@ -286,6 +332,8 @@ final class DragHandle: HoverCursorView {
 /// NSApplication.shared.run()
 /// ```
 func startHUD() -> HUD {
+    // Before anything is written: a second HUD on the same state folder ends here
+    claimStateFolder()
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     // Follow the system's Light and Dark appearance (HIG: Dark Mode); surfaces that need to stay
@@ -508,17 +556,18 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let busyLabel = NSTextField(labelWithString: "")
     let scroll = NSScrollView()
     let textView = FeedTextView()
-    let input = MessageField()
-    let sendButton = NSButton(title: "送信", target: nil, action: nil)
+    /// The Mirror's Input box: a native text box under the conversation, in both modes of the Mirror
+    /// (see InputBox.swift). Wired by {@link HUD.buildMirror}.
+    let inputBox = InputBox()
     lazy var zoomIn = IconButton(symbol: "plus", label: "文字を大きく", pointSize: 12, target: self, action: #selector(zoomInTapped))
     lazy var zoomOut = IconButton(symbol: "minus", label: "文字を小さく", pointSize: 12, target: self, action: #selector(zoomOutTapped))
     let zoomLabel = NSTextField(labelWithString: "")
     var feedStamp: Date?
-    /// The Mirror's page: the conversation drawn the way Claude Code's terminal draws it, with its
-    /// Input box (see MirrorPage.swift). It takes the place of the feed and the message box whenever
-    /// the page and the Bridge's Transcript are both there.
+    /// The Mirror's page: the conversation drawn the way Claude Code's terminal draws it (see
+    /// MirrorPage.swift). It takes the place of the feed whenever the page and the Bridge's Transcript
+    /// are both there.
     let mirrorPage = MirrorPage()
-    /// The app the user came from when the page's Input box took the keyboard: it gets the keyboard back.
+    /// The app the user came from when the Input box took the keyboard: it gets the keyboard back.
     var mirrorPreviousApp: NSRunningApplication?
     /// Keys of long tool entries the user expanded (like an open <details>), kept while the HUD runs.
     var expandedEntries = Set<String>()
@@ -652,6 +701,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         framesOwed = needsFirstLaunch && !framesKept
         buildStatusBar()
         buildMirror()
+        restoreMirrorDraft()
         buildAskPanel()
         // Every surface is placed and clamped inside the usable frame: in Default Layout, under the bar
         explainer.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
@@ -786,6 +836,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "mirror.fold": reloadFeed(force: true, keepScroll: true)
         case "mirror.zoom":
             updateZoomLabel()
+            inputBox.applyZoom()
+            // Taller lines need a taller Mirror: it grows downward when it is too low for them
+            holdMirrorLeastHeight()
             reloadFeed(force: true, keepScroll: true)
         case "mirror.opacity": applyMirrorOpacity()
         case "bar.opacity": applyBarColor()
@@ -810,6 +863,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         applyBarMaterial()
         applyBarColor()
         applyMirrorOpacity()
+        inputBox.applyLook()
         applyAskLook()
         explainer.applyLook()
         notePopup.applyLook()
@@ -879,11 +933,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             settingsCard.dismiss()
             effects.hide()
             keyCast.hide()
-            // A message box left focused would take the user's typing unseen
-            if mirrorIsKey() {
-                // Whichever input had the keyboard gives it back: the message box, or the page's Input box
-                if mirrorPage.webView.isHidden { input.returnFocus() } else { returnMirrorFocus() }
-            }
+            // An Input box left focused would take the user's typing unseen
+            if mirrorIsKey() { returnMirrorFocus() }
             // Clear typing flag synchronously before refresh() so mode updates cleanly while hidden
             updateTypingFlag()
             // The bar's polling no longer runs: a resize cursor it had set would stay
@@ -952,7 +1003,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             return
         }
         // The next thing the person does after Stop (or an unacknowledged re-send) is tell the agent
-        // what to do instead; resuming never opens or force-focuses the Mirror and cancels any queued focus.
+        // what to do instead; resuming never opens or force-focuses the Mirror.
         guard let plan = MirrorFocusRule.stopPlan(
             for: action,
             hudHidden: hudHidden,
@@ -961,9 +1012,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         ) else { return }
         if plan.openMirror {
             settings.set("mirror.visible", 1)
-        }
-        if plan.cancelPendingFocus {
-            mirrorPage.cancelPendingFocus()
         }
         refresh()
         if plan.focusInput {
@@ -995,15 +1043,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        if (notification.object as? NSPanel) === mirror { updateTypingFlag() }
+        if (notification.object as? NSPanel) === mirror { mirrorKeyChanged(isKey: true) }
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if (notification.object as? NSPanel) === mirror { updateTypingFlag() }
+        if (notification.object as? NSPanel) === mirror { mirrorKeyChanged(isKey: false) }
     }
 
-    /// The bar's height changes while a chosen layout moves it: its controls follow at each step.
+    /// The bar's height changes while a chosen layout moves it: its controls follow at each step. A Mirror
+    /// of another height gives its Input box another number of lines.
     func windowDidResize(_ notification: Notification) {
+        if (notification.object as? NSPanel) === mirror { inputBox.layoutLines() }
         guard (notification.object as? NSPanel) === panel, isMovingSurfaces else { return }
         layoutBarForHeight()
     }
@@ -1060,8 +1110,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
 
     /// Quit the HUD. Removes every flag that could keep the agent waiting (typing, mirror suspend)
-    /// so automation never blocks on a HUD that is no longer there.
+    /// so automation never blocks on a HUD that is no longer there. The Draft of the Input box goes to
+    /// its file first: it is there again when the next HUD starts.
     @objc func quitHUD() {
+        inputBox.flushDraft()
         pointerMoveWatcher.stop()
         menuBarItem.remove()
         if !askID.isEmpty { askNotifier.cancel(askID: askID) }
@@ -1111,6 +1163,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             mirror.setFrame(NSRect(x: v[0], y: v[1], width: v[2], height: v[3]), display: true)
             suppressMirrorMoveSave = false
             saveMirrorFrame()
+            // A frame from before may be too low for the zoom now
+            holdMirrorLeastHeight()
         }
     }
 
@@ -1461,6 +1515,8 @@ extension HUD {
             // the bar has left the layout: worked out before the move, it would end under the bar's old strip
             if case .byDefault = plan.explainer { self.explainer.reapplyDefaultFrame() }
             if case .byDefault = plan.mirror { self.reapplyDefaultMirrorFrame() }
+            // A frame kept at a smaller zoom may be too low for the zoom now
+            self.holdMirrorLeastHeight()
             self.notePopup.placeAgain()
             self.showLayoutNotice(.turnedOff)
             self.announce(LayoutNotice.turnedOff.spoken)
@@ -1512,11 +1568,11 @@ extension HUD {
     }
 
     /// Move the Explainer, the Mirror and a Prompt card the user placed out from under a bar's strip
-    /// ({@link LayoutRule.cleared}: the Explainer keeps 240 pt at least, the Mirror 220, the card its
-    /// own height), and update saved frame files for surfaces that already have one (leaving default-
-    /// frame surfaces without a file so they continue to follow display/Dock changes). A surface the
-    /// strip does not touch is neither moved nor saved again; an open Note is placed again once they
-    /// have moved ({@link NotePopup.placeAgain}).
+    /// ({@link LayoutRule.cleared}: the Explainer keeps 240 pt at least, the Mirror the least height of
+    /// its zoom, the card its own height), and update saved frame files for surfaces that already have
+    /// one (leaving default-frame surfaces without a file so they continue to follow display/Dock
+    /// changes). A surface the strip does not touch is neither moved nor saved again; an open Note is
+    /// placed again once they have moved ({@link NotePopup.placeAgain}).
     ///
     /// @param bar - The bar's frame the surfaces keep clear of: where it goes, or where it is.
     /// @param movingBar - True: the bar's own window goes to `bar` in the same move.
@@ -1530,7 +1586,8 @@ extension HUD {
         let explainTarget = LayoutRule.cleared(explainer.panel.frame, of: bar, minHeight: 240, inLayout: true)
         let explainMoves = explainTarget != explainer.panel.frame
         if explainMoves { moves.append((explainer.panel, explainTarget)) }
-        let mirrorTarget = LayoutRule.cleared(mirror.frame, of: bar, minHeight: 220, inLayout: true)
+        // Cleared of the strip, the Mirror keeps the least height of its zoom ({@link mirrorLeastHeight})
+        let mirrorTarget = LayoutRule.cleared(mirror.frame, of: bar, minHeight: Double(mirrorLeastHeight), inLayout: true)
         let mirrorMoves = mirrorTarget != mirror.frame
         if mirrorMoves { moves.append((mirror, mirrorTarget)) }
         // A Prompt card the user placed keeps its place unless the strip covers it; one that follows

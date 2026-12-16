@@ -63,6 +63,7 @@ final class ActingCheck {
         phasePreparing()
         phaseStopMirrorFocus()
         phaseMirrorDraft()
+        phaseInputBox()
         phaseLatePromptAnswer()
         phasePromptCard()
         phaseNotes()
@@ -510,8 +511,8 @@ final class ActingCheck {
             reach { !self.hud.mirror.isVisible }
         }
         let spokenBefore = spoken.count
-        // Act: a draft in the message box, as a user leaves one
-        hud.input.stringValue = "a draft"
+        // Act: a draft in the Input box, as a user leaves one
+        boxText("a draft")
         let typing = reach { exists(typingPath) && self.hud.lastMode == "typing" && self.hud.actingLabel.isHidden }
         finishFade()
         let saidWhenTypingBegan = Array(spoken[spokenBefore...])
@@ -522,7 +523,7 @@ final class ActingCheck {
         w7.equal(bordersOnScreen, 0, "border windows on screen while typing")
         w7.equal(hud.stopButton.isHidden, false, "stop button hidden while typing")
         // Act: the draft is gone
-        hud.input.stringValue = ""
+        boxText("")
         let back = reach { !exists(typingPath) && self.hud.lastMode == "running" && !self.hud.actingLabel.isHidden && self.hud.borderTarget == 1 }
         finishFade()
         // Assert

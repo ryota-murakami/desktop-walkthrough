@@ -3,25 +3,30 @@
 // `StatusHUD --release-modifiers` (P8, P9), which leaves a modifier the hand holds alone (P10), and the running HUD
 // releasing one by itself (P14); Esc on the box (P11);
 // a draft the user left, on the bar (P12); and a drag of the bar that rests before the release (P13, #75).
+// Issue 98: the box is the HUD's own text view, so the cases read it from the HUD and no longer from the page; and
+// real keys on it: Return, Shift+Return, Option+Return, a backslash and Return, Esc and a letter (P16), the system's
+// Japanese input method (P19), a conversion done again over committed text (P17) and a phrase confirmed by typing
+// on (P18). There is no P15 here: that id is hud-preview-pointer-check's (issue 84).
 import AppKit
 import Carbon.HIToolbox
 
 /// The text a case leaves in the Input box: one line of code, as in the report of issue 77 (28 characters).
 private let draftText = "'required_without:order_ids'"
 
-/// The Input box as its page says it is: the text, the selection, and whether it and its page have the keyboard.
+/// The Input box as the HUD has it: the text, the selection, whether its text view is the Mirror's first responder
+/// and whether the Mirror is the key window.
 struct BoxState: Equatable, CustomStringConvertible {
     var text = ""
     var start = -1
     var end = -1
     var isActive = false
-    var pageHasFocus = false
-    var description: String { "text \(String(reflecting: text)), selection \(start)..<\(end), active \(isActive), page focused \(pageHasFocus)" }
+    var mirrorIsKey = false
+    var description: String { "text \(String(reflecting: text)), selection \(start)..<\(end), first responder \(isActive), Mirror key \(mirrorIsKey)" }
 }
 
 /// One run of the Mirror's pointer check: the real HUD with its real page, the check's hands, another app.
 ///
-/// Why it exists: the acting check hands the HUD the page's messages in process; only the window server's own
+/// Why it exists: the acting check puts text and keys into the box in process; only the window server's own
 /// clicks and keys show what a user's click on the box does, and what a chord left set does to it. Created once by
 /// hud-tests/mirror-pointer/main.swift once the HUD's page is ready.
 final class MirrorPointerCheck {
@@ -51,39 +56,26 @@ final class MirrorPointerCheck {
         heldModifierStays()
         watchReleases()
         escOnTheBox()
+        keysOnTheBox()
+        japaneseTyping()
         draftOnTheBar()
         // Last: it moves the bar to the top of the screen
         dragThatRests()
     }
 
-    // MARK: the page
+    // MARK: the box
 
-    /// Run script in the Mirror's page and wait for its answer.
-    @discardableResult
-    func js(_ code: String) -> Any? {
-        var answer: Any?
-        var done = false
-        hud.mirrorPage.webView.evaluateJavaScript(code) { value, error in
-            answer = value ?? error.map { "error: \($0.localizedDescription)" }
-            done = true
-        }
-        _ = reach(within: 5) { done }
-        return answer
-    }
-
-    /// The Input box as its page says it is now.
+    /// The Input box as the HUD has it now.
     func box() -> BoxState {
-        let json = js("(function(){var a=document.querySelector('textarea');return JSON.stringify({text:a.value,start:a.selectionStart,end:a.selectionEnd,"
-            + "isActive:document.activeElement===a,pageHasFocus:document.hasFocus()})})()") as? String ?? "{}"
-        guard let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return BoxState() }
-        return BoxState(text: object["text"] as? String ?? "", start: object["start"] as? Int ?? -1, end: object["end"] as? Int ?? -1,
-                        isActive: object["isActive"] as? Bool ?? false, pageHasFocus: object["pageHasFocus"] as? Bool ?? false)
+        let view = hud.inputBox.textView
+        let selection = view.selectedRange()
+        return BoxState(text: view.string, start: selection.location, end: selection.location + selection.length,
+                        isActive: hud.mirror.firstResponder === view, mirrorIsKey: hud.mirror.isKeyWindow)
     }
 
-    /// The box once its page has handled the click that was just posted. A posted click reaches the page's own
-    /// process a moment later: read in the same instant, the box is still as it was before the click (seen on CI,
-    /// twice in twelve runs: the caret and the next key were right, the read came first). Waits until the caret
-    /// stands at `index` or 1 s passed, then reads; a click that never places the caret still fails its case.
+    /// The box once the HUD has handled the click that was just posted: a posted click reaches the app a moment
+    /// later. Waits until the caret stands at `index` or 1 s passed, then reads; a click that never places the
+    /// caret still fails its case.
     ///
     /// @param index - The character the click was made on.
     func boxAfterClick(onCharacter index: Int) -> BoxState {
@@ -91,33 +83,75 @@ final class MirrorPointerCheck {
         return box()
     }
 
-    /// The hint row under the box, as drawn.
-    func hintRow() -> String {
-        js("document.querySelector('.footer-hint') ? document.querySelector('.footer-hint').textContent : ''") as? String ?? ""
+    /// The box once the HUD has handled the key that was just posted: a posted key reaches the app when its main
+    /// thread gets to it, as a posted click does ({@link boxAfterClick}). On a CI runner (macOS 26) the letter after
+    /// the click was once not in the box 0.4 s after the key, with the caret, the first responder and the key
+    /// window all right. Waits until the text is no longer `before` or 2 s passed, then reads, and writes a wait of
+    /// more than 0.1 s into the log; a key that never goes in still fails its case.
+    ///
+    /// @param before - The box's text before the key.
+    /// @param what - The case, for the log's line.
+    func boxAfterKey(changedFrom before: String, _ what: String) -> BoxState {
+        let asked = Date()
+        let changed = reach(within: 2) { self.box().text != before }
+        let waited = Date().timeIntervalSince(asked)
+        if waited > 0.1 {
+            let keyWindow = NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none"
+            let line = "\(what): the key showed in the box "
+                + (changed ? String(format: "%.2f s after the keys' own 0.4 s", waited) : "not at all within 2 s (key window \(keyWindow))") + "\n"
+            FileHandle.standardError.write(Data(line.utf8))
+        }
+        return box()
     }
 
-    /// Put a draft in the box the way typing does (an input event React hears), the caret at `caret`, with or
-    /// without the keyboard.
+    /// The hint row under the box's text, as it reads.
+    func hintRow() -> String { hud.inputBox.hintLabel.stringValue }
+
+    /// Put a draft in the box in place of what it holds, without a key (as a dictation tool does), the caret at
+    /// `caret`, with or without the box as the Mirror's first responder.
     func leaveDraft(_ text: String = draftText, caret: Int, focused: Bool) {
-        js("(function(){var a=document.querySelector('textarea');var set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;"
-            + "set.call(a,\(String(reflecting: text)));a.dispatchEvent(new Event('input',{bubbles:true}));"
-            + "\(focused ? "a.focus();" : "a.blur();")a.setSelectionRange(\(caret),\(caret));return 1})()")
+        let view = hud.inputBox.textView
+        view.insertText(text, replacementRange: NSRange(location: 0, length: (view.string as NSString).length))
+        hud.mirror.makeFirstResponder(focused ? view : nil)
+        view.setSelectedRange(NSRange(location: caret, length: 0))
         spin(0.3)
     }
 
-    /// The screen point over a character of the box's first line, from where its page lays the box out.
+    /// Empty the box's undo stack, so that the next Command-Z takes back only what follows.
     ///
-    /// @param index - The character's index; the point lies on its left half.
+    /// Why it exists: an undo manager groups what one event changed and closes the group when the run loop is back
+    /// at its top. This check runs inside one callback of the run loop, so that moment never comes (measured: the
+    /// group stays open across the nested passes of `spin`), and one Command-Z took back everything since the check
+    /// began. Called once the check has put its own text into the box, before the keys whose undo a case reads.
+    func startUndoOver() {
+        hud.inputBox.textView.undoManager?.removeAllActions()
+    }
+
+    /// The screen point over a character of the box's text, from where the box's own layout puts it.
+    ///
+    /// @param index - The character's index; the point lies on its left third, so a click puts the caret before it.
     func point(atCharacter index: Double) -> NSPoint {
-        let rect = js("(function(){var a=document.querySelector('textarea');var r=a.getBoundingClientRect();"
-            + "return [r.left,r.top,r.height,parseFloat(getComputedStyle(a).fontSize)]})()") as? [Double] ?? []
-        guard rect.count == 4 else { return .zero }
-        let view = hud.mirrorPage.webView
-        // A monospaced cell is 0.602 of the font size wide (the terminal's font, as the page draws it)
-        let x = rect[0] + (index + 0.3) * rect[3] * 0.602
-        let y = rect[1] + rect[2] / 2
-        let inView = NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)
+        let view = hud.inputBox.textView
+        guard let layoutManager = view.layoutManager, let container = view.textContainer else { return .zero }
+        let glyph = layoutManager.glyphIndexForCharacter(at: Int(index))
+        let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        let origin = view.textContainerOrigin
+        let inView = NSPoint(x: origin.x + rect.minX + rect.width * 0.3, y: origin.y + rect.midY)
         return hud.mirror.convertPoint(toScreen: view.convert(inView, to: nil))
+    }
+
+    /// The screen point in the middle of the box's text area: where a click lands in an empty box.
+    func pointInBox() -> NSPoint {
+        let view = hud.inputBox.textView
+        let visible = view.visibleRect
+        return hud.mirror.convertPoint(toScreen: view.convert(NSPoint(x: visible.midX, y: visible.midY), to: nil))
+    }
+
+    /// The `text` of each line the inbox holds.
+    func inboxTexts() -> [String] {
+        ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+            ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["text"] as? String
+        }
     }
 
     /// Leave a draft with the caret at its end, bring TextEdit to the front, click the box on character 8 and type `a`.
@@ -125,14 +159,11 @@ final class MirrorPointerCheck {
     /// @returns What the box said after the click and after the key, and who was in front after the click.
     func clickAndType() -> (click: BoxState, key: BoxState, front: String, mirrorIsKey: Bool) {
         leaveDraft(caret: draftText.count, focused: true)
-        // A page that loaded again since (the Mirror's page loads once more shortly after the HUD starts) has an
-        // empty box: the draft is left once more, so the click meets a box with text
-        if !reach(within: 2, { self.box().text == draftText }) { leaveDraft(caret: draftText.count, focused: true) }
         other.bringToFront()
         hands.click(at: point(atCharacter: 8))
         let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
-        return (click, box(), front, mirrorIsKey)
+        return (click, boxAfterKey(changedFrom: click.text, "the key after a click"), front, mirrorIsKey)
     }
 
     /// Compare one click-and-type with what a working click gives: the caret at the click, the key at the caret.
@@ -185,7 +216,7 @@ final class MirrorPointerCheck {
         hands.click(at: point(atCharacter: 8))
         let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
-        expectWorkingClick((click, box(), front, mirrorIsKey), into: &p7, "after dw click-xy")
+        expectWorkingClick((click, boxAfterKey(changedFrom: click.text, "the key after dw click-xy"), front, mirrorIsKey), into: &p7, "after dw click-xy")
         report.record("P7", "the same right after dw click-xy concealed the Mirror for a click", p7)
     }
 
@@ -315,30 +346,312 @@ final class MirrorPointerCheck {
 
     // MARK: P11
 
-    /// P11: Esc on a box with text selects it all and says `Esc again to clear`; Esc again empties it; Command-Z
-    /// brings the text back.
+    /// P11: Esc on a box with text marks it all, leaves the selection alone and says `もう一度 Esc で消去`; Esc again
+    /// empties it; Command-Z brings the text back.
     func escOnTheBox() {
-        // Value: protects=issue 77, its third acceptance criterion: Esc twice on a box with text leaves it empty, through
-        //   the box's own editing (Command-Z brings the text back), with the hint between the two presses;
-        //   fails_when=Esc does nothing, clears at once, or clears so that undo cannot bring the text back;
-        //   no_claim=the timings of the wait (LiveArea.spec.tsx)
+        // Value: protects=issue 77, its third acceptance criterion, as issue 98 changed it: Esc twice on a box with text
+        //   leaves it empty, through the box's own editing (Command-Z brings the text back); between the two presses the
+        //   whole text is marked, the caret stays where it was, and the hint says what a second Esc does;
+        //   fails_when=Esc does nothing, clears at once, selects everything (the next key would replace the Draft), or
+        //   clears so that undo cannot bring the text back;
+        //   no_claim=the timings of the wait (U353, U354); that Command-Z after typing takes back the clear alone
+        //   (the app's event loop ends each event's undo group; this check's one callback does not, see startUndoOver)
         var p11 = Expectation()
         leaveDraft(caret: draftText.count, focused: true)
+        startUndoOver()
         other.bringToFront()
         hands.click(at: point(atCharacter: 8))
         hands.key(CGKeyCode(kVK_Escape), flags: [])
-        let firstEsc = box(), hint = hintRow()
+        let firstEsc = box(), hint = hintRow(), marked = hud.inputBox.showsEscMark
         if wantsCaptures { capture(hud.mirror, as: "mirror-esc-again-to-clear", in: scratch) }
         hands.key(CGKeyCode(kVK_Escape), flags: [])
-        let secondEsc = box()
+        let secondEsc = box(), hintAfterClear = hintRow()
+        // The HUD's own watch releases a modifier left set for a second (P14): off from these keys until the
+        // system's state is read, so that a Command the keys left set is seen and not put right behind the check
+        hud.healsStuckModifiers = false
         hands.commandZ()
         let undone = box()
-        p11.equal([firstEsc.start, firstEsc.end], [0, 28], "the selection after the first Esc (\(firstEsc))")
-        p11.equal(hint, "Esc again to clear", "the hint row after the first Esc")
+        // The window server takes the release of Command when it gets to it: read 0.2 s after the key, the flag was
+        // still set once on a CI runner (macOS 26) and gone before the next case clicked. With the watch off a
+        // release that did not take stays for good, so the check waits for it up to 3 s and says how long it took
+        let releasedAt = Date()
+        let noModifier = reach(within: 3) { !systemHoldsAModifier() }
+        let releaseTook = String(format: "%.2f", Date().timeIntervalSince(releasedAt))
+        let flagsAfterUndo = systemFlags()
+        hud.healsStuckModifiers = true
+        p11.equal([firstEsc.start, firstEsc.end], [8, 8], "the selection after the first Esc (\(firstEsc))")
+        p11.equal(marked, true, "the whole text marked after the first Esc")
+        p11.equal(hint, "もう一度 Esc で消去", "the hint row after the first Esc")
         p11.equal(secondEsc.text, "", "the text after the second Esc")
+        p11.equal(hintAfterClear, "消去しました · ⌘Z で元に戻す", "the hint row after the second Esc")
         p11.equal(undone.text, draftText, "the text after Command-Z")
-        p11.equal(systemHoldsAModifier(), false, "a modifier held by the system after Command-Z (flags \(systemFlags()))")
-        report.record("P11", "Esc on a box with text selects it all with Esc again to clear under it, Esc again empties it, and Command-Z brings it back", p11)
+        p11.equal([undone.start, undone.end], [8, 8], "the selection after Command-Z: the caret where it was, nothing selected (\(undone))")
+        p11.isTrue(noModifier, found: "flags \(flagsAfterUndo) 3 s after Command-Z, the HUD's own watch off",
+                   expected: "no modifier held by the system within 3 s of Command-Z (it took \(releaseTook) s more than the keys' own 0.2 s)")
+        report.record("P11", "Esc on a box with text marks it all and leaves the caret where it was, with もう一度 Esc で消去 under it; Esc again empties it, and Command-Z brings it back with the caret where it was", p11)
+    }
+
+    // MARK: P16
+
+    /// Press and let go a row of keys with no modifier, as a hand types them.
+    func typeKeys(_ codes: [Int]) {
+        for code in codes {
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: CGKeyCode(code), keyDown: down)
+                event?.flags = []
+                event?.post(tap: .cghidEventTap)
+                spin(0.04)
+            }
+        }
+        spin(0.3)
+    }
+
+    /// Press a key with no modifier, let it repeat as a held key does, and let it go.
+    ///
+    /// Why it exists: a held Return reaches the box as one press and then presses marked as repeats
+    /// (`NSEvent.isARepeat`), and only the first may do what a Return does (issue 98: the Return that confirmed a
+    /// conversion went on to send the Prompt). Keys posted at the event tap do not repeat by themselves, so the
+    /// repeats are posted here, each with the event's autorepeat field set, as the keyboard's driver sets it.
+    ///
+    /// @param code - The virtual key code.
+    /// @param repeats - How many repeated presses follow the first.
+    func holdKey(_ code: Int, repeats: Int) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for index in 0...repeats {
+            let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true)
+            down?.flags = []
+            // Every press after the first is a repeat
+            if index > 0 { down?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            down?.post(tap: .cghidEventTap)
+            spin(0.04)
+        }
+        let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false)
+        up?.flags = []
+        up?.post(tap: .cghidEventTap)
+        spin(0.3)
+    }
+
+    /// P16: the box's keys under real keys: Shift+Return, Option+Return and a backslash with Return break the line;
+    /// one Esc and then a letter replaces nothing; Return sends the whole text as one Prompt and gives the keyboard
+    /// back to the app the user came from.
+    func keysOnTheBox() {
+        // Value: protects=issue 98: Return sends and nothing else does: Shift+Return, Option+Return and Return after a
+        //   backslash each put a line break at the caret (the backslash goes) and write nothing to the inbox, also
+        //   when that Return is held: its repeats find no backslash and send nothing; a letter
+        //   typed after one Esc goes in at the caret and replaces nothing; Return then writes one inbox line with the
+        //   whole text, empties the box and gives the keyboard back to TextEdit;
+        //   fails_when=a line break sends a half-written Prompt, a held Return sends what the first press left, a key
+        //   after Esc replaces the Draft, or Return leaves the HUD in front;
+        //   no_claim=an input method that composes (P19)
+        var p16 = Expectation()
+        leaveDraft("", caret: 0, focused: false)
+        other.bringToFront()
+        let linesBefore = inboxTexts().count
+        hands.click(at: pointInBox())
+        let hintWhenEmpty = hintRow()
+        typeKeys([kVK_ANSI_A])
+        hands.key(CGKeyCode(kVK_Return), flags: .maskShift)
+        typeKeys([kVK_ANSI_B])
+        hands.key(CGKeyCode(kVK_Return), flags: .maskAlternate)
+        typeKeys([kVK_ANSI_C, kVK_ANSI_Backslash])
+        // Held: the three presses after the first find no backslash before the caret
+        holdKey(kVK_Return, repeats: 3)
+        typeKeys([kVK_ANSI_D])
+        let brokenLines = box(), sentByLineBreaks = inboxTexts().count - linesBefore
+        hands.key(CGKeyCode(kVK_Escape), flags: [])
+        let markedAfterEsc = hud.inputBox.showsEscMark
+        typeKeys([kVK_ANSI_E])
+        let afterLetter = box(), markedAfterLetter = hud.inputBox.showsEscMark
+        hands.key(CGKeyCode(kVK_Return), flags: [])
+        let sent = Array(inboxTexts().dropFirst(linesBefore)), afterSend = box(), hintAfterSend = hintRow()
+        let frontAfterSend = reach(within: 3) { self.other.front == "TextEdit" && !self.hud.mirror.isKeyWindow }
+        p16.equal(hintWhenEmpty, "⇧⏎ 改行 · Esc で中断", "the hint of an empty box with the keyboard while a turn runs")
+        p16.equal(brokenLines.text, "a\nb\nc\nd", "the text after a, Shift+Return, b, Option+Return, c, backslash, a held Return, d (\(brokenLines))")
+        p16.equal(sentByLineBreaks, 0, "inbox lines written by the three line breaks")
+        p16.equal(markedAfterEsc, true, "the whole text marked after one Esc")
+        p16.equal(afterLetter.text, "a\nb\nc\nde", "the text after one Esc and the letter e (\(afterLetter))")
+        p16.equal(markedAfterLetter, false, "the mark after the letter")
+        p16.equal(sent, ["a\nb\nc\nde"], "the inbox lines Return wrote")
+        p16.equal(afterSend.text, "", "the box's text after Return")
+        p16.equal(hintAfterSend, "送信しました", "the hint row right after Return")
+        p16.isTrue(frontAfterSend, found: "front \(other.front), Mirror key \(hud.mirror.isKeyWindow)", expected: "TextEdit in front and the Mirror not key once the Prompt was sent")
+        report.record("P16", "Shift+Return, Option+Return and backslash with Return break the line and send nothing; a letter after one Esc replaces nothing; Return sends it all as one Prompt and gives the keyboard back", p16)
+    }
+
+    // MARK: P19, P17, P18
+
+    /// Rewrite the Transcript 4 times a second, as a running turn does, until the timer it returns is invalidated.
+    func rewriteTranscript() -> Timer {
+        var round = 0
+        return Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            round += 1
+            let rows = "{\"kind\":\"prompt\",\"id\":\"p1\",\"text\":\"run the tests\",\"origin\":\"composer\"},"
+                + "{\"kind\":\"reply\",\"id\":\"r1\",\"text\":\"Running the tests now. \(round)\",\"isFirstOfReply\":true}"
+            try? "{\"v\":1,\"sessionId\":\"mirror-pointer-session\",\"dropped\":0,\"rows\":[\(rows)]}\n".write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// The round of the rewritten Transcript that the page shows now (`Running the tests now. N`, as
+    /// {@link rewriteTranscript} writes it), 0 when the page shows none.
+    func roundThePageShows() -> Int {
+        var shown: String?
+        var answered = false
+        hud.mirrorPage.webView.evaluateJavaScript("document.body.innerText") { value, _ in
+            shown = value as? String
+            answered = true
+        }
+        _ = reach(within: 3) { answered }
+        guard let shown, let found = shown.range(of: #"Running the tests now\. [0-9]+"#, options: .regularExpression) else { return 0 }
+        return Int(shown[found].split(separator: " ").last ?? "") ?? 0
+    }
+
+    /// P19, P17 and P18: the system's Japanese input method on the box, with real keys. Without that input method, or
+    /// with its Live Conversion on (Space then converts nothing), the three cases print `not checked`.
+    func japaneseTyping() {
+        let p19Name = "with the Japanese input method, Return confirms a conversion and never sends; three lines joined by Shift+Return go out as one Prompt at the Return after them, while the Transcript is rewritten"
+        let p17Name = "while committed text is converted again, the Draft file holds the whole text from before the conversion"
+        let p18Name = "a phrase the input method confirmed as the user typed on is in the Draft file while the next phrase is still being composed"
+        let before = InputSource.current()
+        // Live Conversion is on unless the user turned it off: typing then converts by itself and Space picks nothing
+        let liveConversion = CFPreferencesCopyAppValue("JIMPrefLiveConversionKey" as CFString, "com.apple.inputmethod.Kotoeri" as CFString) as? Bool ?? true
+        guard !liveConversion, InputSource.select(InputSource.japanese) else {
+            report.notChecked("P19", p19Name)
+            report.notChecked("P17", p17Name)
+            report.notChecked("P18", p18Name)
+            print("P19, P17, P18: not checked because \(liveConversion ? "Live Conversion is on (com.apple.inputmethod.Kotoeri JIMPrefLiveConversionKey)" : "this system has no Japanese input method (\(InputSource.japanese))")")
+            if let before { _ = InputSource.select(before) }
+            return
+        }
+        defer { if let before { _ = InputSource.select(before) } }
+        let nihongo = [kVK_ANSI_N, kVK_ANSI_I, kVK_ANSI_H, kVK_ANSI_O, kVK_ANSI_N, kVK_ANSI_G, kVK_ANSI_O]
+
+        // Value: protects=issue 98, its second point (a half-written Prompt was sent): with the system's Japanese input
+        //   method, the Return that confirms a conversion leaves the text in the box and writes nothing to the inbox,
+        //   also when it is held (its repeats find no composition left); while
+        //   the conversion is open the hint says so and the send button is off; three such lines joined by Shift+Return
+        //   go out as one Prompt at the Return after them; all while the Transcript is rewritten 4 times a second;
+        //   fails_when=a confirming Return sends, at once or by its repeats, a key is lost while the page is redrawn,
+        //   the Prompt is cut, or the page took no rewritten Transcript while the keys were typed (the case would then
+        //   say nothing about a redraw);
+        //   no_claim=other input methods; how long a key takes (scripts/hud-typing-bench)
+        var p19 = Expectation()
+        leaveDraft("", caret: 0, focused: false)
+        other.bringToFront()
+        let linesBefore = inboxTexts().count
+        let rewriting = rewriteTranscript()
+        hands.click(at: pointInBox())
+        // What the page shows as the keys begin: a later round at their end says it was redrawn while they were typed
+        let roundAtFirstKey = roundThePageShows()
+        typeKeys(nihongo)
+        let composing = (hud.inputBox.textView.hasMarkedText(), hintRow(), hud.inputBox.sendButton.isEnabled)
+        typeKeys([kVK_Space])
+        // Held: the first press confirms, and the three after it find no composition
+        holdKey(kVK_Return, repeats: 3)
+        let confirmed = box(), sentByConfirming = inboxTexts().count - linesBefore, hintAfterConfirming = hintRow()
+        for _ in 1...2 {
+            hands.key(CGKeyCode(kVK_Return), flags: .maskShift)
+            typeKeys(nihongo)
+            typeKeys([kVK_Space])
+            hands.key(CGKeyCode(kVK_Return), flags: [])
+        }
+        let threeLines = box(), sentByThreeLines = inboxTexts().count - linesBefore
+        // Read before the Return that sends: a page that stood still while the lines were typed and moved on after
+        // the Prompt went out would show a later round too
+        let roundAtLastKey = roundThePageShows()
+        hands.key(CGKeyCode(kVK_Return), flags: [])
+        let sent = Array(inboxTexts().dropFirst(linesBefore)), afterSend = box()
+        rewriting.invalidate()
+        p19.equal(composing.0, true, "a composition open after n, i, h, o, n, g, o")
+        p19.equal(composing.1, "変換中 · ⏎ で確定", "the hint row while the composition is open")
+        p19.equal(composing.2, false, "the send button enabled while the composition is open")
+        p19.equal(confirmed.text, "日本語", "the text after Space and a held Return that confirms (\(confirmed))")
+        p19.equal(sentByConfirming, 0, "inbox lines written by the held Return that confirms")
+        p19.equal(hintAfterConfirming, "⇧⏎ 改行 · Esc 2 回で消去", "the hint row after the conversion was confirmed")
+        p19.equal(threeLines.text, "日本語\n日本語\n日本語", "the text after two more lines joined by Shift+Return (\(threeLines))")
+        p19.equal(sentByThreeLines, 0, "inbox lines written before the last Return")
+        p19.equal(sent, ["日本語\n日本語\n日本語"], "the inbox lines the last Return wrote")
+        p19.equal(afterSend.text, "", "the box's text after the last Return")
+        p19.isTrue(roundAtLastKey > roundAtFirstKey, found: "round \(roundAtFirstKey) of the rewritten Transcript on the page as the keys began, round \(roundAtLastKey) before the Return that sent",
+                   expected: "a later round once the three lines were typed: the page was redrawn while they were typed")
+        report.record("P19", p19Name, p19)
+
+        // Value: protects=issue 98's review: the Draft file is the only copy across a restart, and a conversion done
+        //   again over committed text (Control+Shift+R) must not take that text out of it: for the 3 s the conversion
+        //   stays open the file holds the whole text from before, and the confirmed text after it;
+        //   fails_when=the file follows the text without the marked range and loses the part being converted;
+        //   no_claim=a restart during the conversion (W151 restarts with a Draft on file)
+        var p17 = Expectation()
+        leaveDraft("", caret: 0, focused: false)
+        other.bringToFront()
+        let linesBeforeConversion = inboxTexts().count
+        hands.click(at: pointInBox())
+        typeKeys(nihongo)
+        typeKeys([kVK_Space])
+        hands.key(CGKeyCode(kVK_Return), flags: [])
+        let onFileBefore = reach(within: 4) { (try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8)) == "日本語" }
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 0, length: 3))
+        hands.key(CGKeyCode(kVK_ANSI_R), flags: [.maskControl, .maskShift])
+        let openedAgain = reach(within: 3) { self.hud.inputBox.textView.hasMarkedText() }
+        // Space takes the next candidate: the text in the box is no longer what was confirmed
+        typeKeys([kVK_Space])
+        let shownDuring = box().text
+        spin(3)
+        if wantsCaptures { capture(hud.mirror, as: "mirror-converted-again", in: scratch) }
+        let stillOpen = hud.inputBox.textView.hasMarkedText()
+        let onFileDuring = try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8)
+        // Return confirms; with the candidates open the input method may take one Return for them first
+        var returns = 0
+        while hud.inputBox.textView.hasMarkedText(), returns < 3 {
+            hands.key(CGKeyCode(kVK_Return), flags: [])
+            returns += 1
+        }
+        let closed = !hud.inputBox.textView.hasMarkedText()
+        let confirmedAgain = box().text
+        let onFileAfter = reach(within: 4) { (try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8)) == confirmedAgain }
+        let sentMeanwhile = inboxTexts().count - linesBeforeConversion
+        p17.equal(onFileBefore, true, "the Draft file holds 日本語 once it was confirmed")
+        p17.equal([openedAgain, stillOpen], [true, true], "a conversion open again after Control+Shift+R, and still open 3 s later (the box shows \(String(reflecting: shownDuring)))")
+        p17.equal(onFileDuring, "日本語", "the Draft file while the conversion is open again")
+        p17.equal(closed, true, "the conversion closed by Return (pressed \(returns) times)")
+        p17.equal(onFileAfter, true, "the Draft file holds the confirmed text (\(confirmedAgain)) afterwards")
+        p17.equal(sentMeanwhile, 0, "inbox lines written by the Returns that confirmed")
+        report.record("P17", p17Name, p17)
+
+        // Value: protects=the review before issue 98's pull request: typing on confirms one phrase and opens the next
+        //   in the same key, so a sentence has no moment without a composition; a phrase confirmed that way is in
+        //   the Draft file within 4 s, while the next phrase is still being composed;
+        //   fails_when=the file waits for a moment without a composition and holds nothing of a sentence until its
+        //   end: a HUD that ends in the middle of a sentence loses every phrase confirmed in it;
+        //   no_claim=a restart at that moment (W151 restarts with a Draft on file)
+        var p18 = Expectation()
+        leaveDraft("", caret: 0, focused: false)
+        other.bringToFront()
+        let linesBeforeTypingOn = inboxTexts().count
+        hands.click(at: pointInBox())
+        typeKeys(nihongo)
+        typeKeys([kVK_Space])
+        // The next letters confirm 日本語 and begin the next phrase
+        typeKeys(nihongo)
+        let nextOpen = hud.inputBox.textView.hasMarkedText()
+        let markedNow = hud.inputBox.textView.markedRange()
+        let shownWhileComposing = box().text
+        let confirmedPart = markedNow.location == NSNotFound ? shownWhileComposing : (shownWhileComposing as NSString).replacingCharacters(in: markedNow, with: "")
+        let onFileWhileComposing = reach(within: 4) { (try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8)) == "日本語" }
+        let foundOnFile = (try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8)) ?? "(no file)"
+        let stillComposing = hud.inputBox.textView.hasMarkedText()
+        // Return confirms the second phrase; with the candidates open the input method may take one Return for them first
+        var confirmations = 0
+        while hud.inputBox.textView.hasMarkedText(), confirmations < 3 {
+            hands.key(CGKeyCode(kVK_Return), flags: [])
+            confirmations += 1
+        }
+        let sentWhileTypingOn = inboxTexts().count - linesBeforeTypingOn
+        p18.equal([nextOpen, stillComposing], [true, true], "a composition open after the user typed on, and still open when the file was read (the box shows \(String(reflecting: shownWhileComposing)))")
+        p18.equal(confirmedPart, "日本語", "the box's text without what is still being composed")
+        p18.equal(onFileWhileComposing, true, "the Draft file holds 日本語 while the next phrase is being composed (it holds \(String(reflecting: foundOnFile)))")
+        p18.equal(sentWhileTypingOn, 0, "inbox lines written by the Returns that confirmed")
+        report.record("P18", p18Name, p18)
+        leaveDraft("", caret: 0, focused: false)
     }
 
     // MARK: P12
@@ -349,7 +662,7 @@ final class MirrorPointerCheck {
         // Value: protects=issue 77, its fourth acceptance criterion, on the real page: a draft left in a box without the
         //   keyboard (another app came to the front) holds `typing` for 30 s with the bar's notice, then lets the agent
         //   go and marks the Mirror's button; a click back in the box gives it the keyboard and takes the mark away;
-        //   fails_when=the page's own focus and draft messages no longer reach the rule; no_claim=the 30 s exactly (U168)
+        //   fails_when=the box's own keyboard and text no longer reach the rule; no_claim=the 30 s exactly (U168)
         var p12 = Expectation()
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()

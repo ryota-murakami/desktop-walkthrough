@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { toolGalleryFixtures } from './fixtures-tools'
 import { galleryFixtures, liveWhileToolRuns, turnInProgress } from './fixtures'
 import { liveFixtures } from './fixtures-live'
-import { liveDocumentSchema, rowSchema, transcriptDocumentSchema } from './index'
+import { liveDocumentSchema, pageMessageSchema, rowSchema, transcriptDocumentSchema } from './index'
 
 test('the Mirror accepts the transcript of a turn in progress', () => {
   // Arrange
@@ -70,4 +70,24 @@ test('the Mirror accepts every tool Row of its gallery', () => {
 
   // Assert
   expect(failures).toEqual([])
+})
+
+// Value: protects=issue 98: the page's one message to the HUD is `ready`; fails_when=the schema takes a Prompt, an interrupt,
+//   a focus or a draft from the page again; no_claim=what the HUD's side accepts (hud/MirrorPage.swift)
+test('the page tells the HUD that it is ready and nothing about an Input box', () => {
+  // Arrange
+  const messages = [
+    { type: 'ready' },
+    { type: 'submit', text: 'run the tests' },
+    { type: 'interrupt' },
+    { type: 'release' },
+    { type: 'focus', isFocused: true },
+    { type: 'draft', hasDraft: true },
+  ]
+
+  // Act
+  const accepted = messages.map((message) => pageMessageSchema.safeParse(message).success)
+
+  // Assert
+  expect(accepted).toEqual([true, false, false, false, false, false])
 })

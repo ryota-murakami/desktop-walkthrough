@@ -1,8 +1,8 @@
-// Conversation mirror of the HUD: the feed, folding, zoom, the message box and focus hand-back,
-// plus the panel and text classes it uses. Methods of the HUD class; its stored views are in HUD.swift.
+// Conversation mirror of the HUD: the feed, folding, zoom, the wiring of the Input box (InputBox.swift) and
+// focus hand-back, plus the panel and text classes it uses. Methods of the HUD class; its stored views are in HUD.swift.
 import AppKit
 
-/// Panel that can take keyboard input (for the message box) without activating the app.
+/// Panel that can take keyboard input (for the Input box) without activating the app.
 final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -11,7 +11,7 @@ final class KeyablePanel: NSPanel {
 var lastOtherApp: NSRunningApplication?
 private var activationObserver: NSObjectProtocol?
 
-/// Start remembering which app the person was using, so the message box can hand focus back.
+/// Start remembering which app the person was using, so the Input box can hand focus back.
 /// Called once at launch.
 func startActivationObserver() {
     // Seed with the currently frontmost external app so Stop works even before the user switches apps
@@ -31,48 +31,14 @@ func startActivationObserver() {
 
 /// The most recently active non-HUD app while it is still running, or nil if none is available.
 ///
-/// Why it exists: Stop focus and direct clicks in both Mirror inputs must refresh from the latest
-/// live external app without duplicating termination checks. Called by {@link MessageField.becomeFirstResponder},
-/// {@link HUD.buildMirror} (`mirrorPage.onFocus`), and {@link HUD.focusMirrorInput}.
+/// Why it exists: Stop focus, a summon and a direct click in the Input box must refresh from the latest
+/// live external app without duplicating termination checks. Called by {@link HUD.buildMirror}
+/// (`inputBox.onKeyboardChange`), {@link HUD.mirrorKeyChanged}, {@link HUD.focusMirrorInput} and {@link HUD.summonMirror}.
 ///
 /// @returns `lastOtherApp` when present and not terminated, otherwise `nil`.
 private func currentOtherApp() -> NSRunningApplication? {
     guard let app = lastOtherApp, !app.isTerminated else { return nil }
     return app
-}
-
-/// Message box that makes the HUD the frontmost app while focused, so dictation tools (Aqua Voice etc.)
-/// that insert into the frontmost app's focused element reach it; the previous app gets focus back afterwards.
-final class MessageField: NSTextField {
-    var previousApp: NSRunningApplication?
-    var onCancel: (() -> Void)?
-    /// Called immediately when the field gains or releases keyboard focus so the HUD writes or clears
-    /// `typing` without waiting up to 0.2 s for the polling timer.
-    var onFocusChange: ((Bool) -> Void)?
-
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        if accepted {
-            // Refresh from lastOtherApp so returning to the box after switching apps never restores a stale app
-            previousApp = currentOtherApp()
-            onFocusChange?(true)
-        }
-        return accepted
-    }
-
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
-
-    /// Give focus back to the app the person was using before they clicked the box.
-    func returnFocus() {
-        window?.makeFirstResponder(nil)
-        onFocusChange?(false)
-        if let app = previousApp, !app.isTerminated {
-            // Cooperative activation (macOS 14+): yield to the app first, then ask it to come forward
-            NSApp.yieldActivation(to: app)
-            app.activate()
-        }
-        previousApp = nil
-    }
 }
 
 /// Conversation view whose folded entries open on the first click, even when the mirror is not key.
@@ -184,6 +150,9 @@ extension HUD {
 
     /// The mod's state says busy/idle.
     func syncModState() {
+        // The Input box's hint names what Esc does, and that depends on whether a turn runs
+        let wasBusy = modBusy
+        defer { if wasBusy != modBusy { inputBox.refresh() } }
         guard let data = FileManager.default.contents(atPath: statePath),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             busyLabel.stringValue = "（Mod未接続）"
@@ -260,54 +229,52 @@ extension HUD {
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
 
-        input.placeholderString = "エージェントへのメッセージ（Enterで送信。作業中でも次の手順の合間に届きます）"
-        input.font = NSFont.systemFont(ofSize: 14)
-        input.target = self
-        input.action = #selector(sendMessage)
-        input.onCancel = { [weak self] in self?.input.returnFocus() }
-        input.onFocusChange = { [weak self] focused in self?.updateTypingFlag(forceEditing: focused) }
-        sendButton.bezelStyle = .rounded
-        sendButton.target = self
-        sendButton.action = #selector(sendMessage)
+        // The Input box (InputBox.swift): the one place to type, under the page and under the feed alike
+        inputBox.zoom = { [unowned self] in self.zoom }
+        inputBox.clock = { [unowned self] in self.actingClock() }
+        inputBox.isBusy = { [unowned self] in self.modBusy == true }
+        inputBox.windowIsKey = { [unowned self] in self.mirrorIsKey() }
+        inputBox.mirrorHeight = { [unowned self] in self.mirror.frame.height }
+        inputBox.announce = { [unowned self] line in self.announce(line) }
+        inputBox.onSend = { [unowned self] text in self.submitPrompt(text) }
+        // Esc in an empty box stops the running turn (or re-sends an unacknowledged stop): never clears a stop
+        inputBox.onInterrupt = { [unowned self] in self.requestStop() }
+        inputBox.onRelease = { [unowned self] in self.returnMirrorFocus() }
+        inputBox.onKeyboardChange = { [unowned self] hasKeyboard in
+            // Read again each time the box takes the keyboard, also at a click: switching apps in between never
+            // leaves a stale app to give the keyboard back to
+            if hasKeyboard { self.mirrorPreviousApp = currentOtherApp() }
+            // Raise or clear `typing` at once, without waiting up to 0.2 s for the polling timer
+            self.updateTypingFlag(forceEditing: hasKeyboard)
+        }
+        inputBox.onDraftChange = { [unowned self] in self.updateTypingFlag() }
+        inputBox.aroundHeightChange = { [unowned self] apply in
+            // A feed that follows its end keeps following it; one scrolled back keeps its first line (the clip
+            // view keeps its origin). The page does the same by itself
+            let clip = self.scroll.contentView
+            let followsEnd = clip.bounds.maxY >= (self.scroll.documentView?.frame.maxY ?? 0) - 2
+            apply()
+            self.mirrorRoot.layoutSubtreeIfNeeded()
+            if followsEnd, !self.scroll.isHidden { self.textView.scrollToEndOfDocument(nil) }
+        }
+        inputBox.build()
 
         zoomLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         zoomLabel.textColor = .secondaryLabelColor
         zoomLabel.alignment = .center
         updateZoomLabel()
 
-        // The page that draws the conversation: under the header, down to the Mirror's lower edge.
+        // The page that draws the conversation: under the header, down to the Input box's grip.
         // Hidden until the page and a Transcript are there (see updateMirrorPage)
         mirrorPage.attach()
         mirrorPage.webView.isHidden = true
-        mirrorPage.onSubmit = { [weak self] text in
-            self?.submitPrompt(text)
-            // Release keyboard focus on submit, matching sendMessage(), so the focused Input box
-            // does not leave `typing` raised and hold back the agent's next command
-            self?.returnMirrorFocus()
-        }
-        mirrorPage.onInterrupt = { [weak self] in
-            // Esc in the terminal stops the running turn (or re-sends an unacknowledged stop): never clears a stop
-            self?.requestStop()
-        }
-        mirrorPage.onRelease = { [weak self] in self?.returnMirrorFocus() }
-        mirrorPage.onFocus = { [weak self] focused in
-            guard let self else { return }
-            // Refresh from lastOtherApp on every focus gain so switching apps without Esc/Enter never restores a stale app
-            if focused {
-                self.mirrorPreviousApp = currentOtherApp()
-            }
-            // Raise or clear `typing` immediately when the page's Input box gains or loses focus
-            self.updateTypingFlag(forceEditing: focused)
-        }
-        mirrorPage.canFocusPendingInput = { [weak self] in self?.canFocusMirror() ?? false }
-        mirrorPage.onDraft = { [weak self] _ in self?.updateTypingFlag() }
 
         mirrorGrip.toolTip = "ドラッグでミラーを移動"
         mirrorGrip.onDragEnd = { [weak self] in self?.handleMirrorDragged() }
         // Invisible 6pt borders on every side and 14pt corners: drag any of them to resize
         for h in mirrorHandles { h.onResize = { [weak self] r in self?.resizeMirror(to: r) } }
         // The header labels sit inside the grip so a drag that starts on them moves the mirror too
-        for v in [mirrorGrip, scroll, input, sendButton, mirrorPage.webView, zoomIn, zoomOut, zoomLabel, closeButton] as [NSView] {
+        for v in [mirrorGrip, scroll, mirrorPage.webView, inputBox, zoomIn, zoomOut, zoomLabel, closeButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
@@ -341,25 +308,24 @@ extension HUD {
             zoomOut.widthAnchor.constraint(equalToConstant: 28),
             zoomOut.heightAnchor.constraint(equalToConstant: 28),
 
-            scroll.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: 2),
+            scroll.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: CGFloat(InputBoxRule.headerGap)),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
-            scroll.bottomAnchor.constraint(equalTo: input.topAnchor, constant: -6),
-            input.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
-            input.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -6),
-            input.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
-            input.heightAnchor.constraint(equalToConstant: 28),
-            mirrorPage.webView.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: 2),
+            scroll.bottomAnchor.constraint(equalTo: inputBox.topAnchor),
+            mirrorPage.webView.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: CGFloat(InputBoxRule.headerGap)),
             mirrorPage.webView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
             mirrorPage.webView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
-            mirrorPage.webView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
-            sendButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            sendButton.centerYAnchor.constraint(equalTo: input.centerYAnchor),
-            sendButton.widthAnchor.constraint(equalToConstant: 70),
+            mirrorPage.webView.bottomAnchor.constraint(equalTo: inputBox.topAnchor),
+            // The box is fixed to the Mirror's lower edge and grows upward; its height is its own (InputBox.layoutLines)
+            inputBox.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: CGFloat(InputBoxRule.edgeGap)),
+            inputBox.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -CGFloat(InputBoxRule.edgeGap)),
+            inputBox.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -CGFloat(InputBoxRule.edgeGap)),
         ])
         // Under the header's buttons, over everything else (see pinEdgeHandles)
         pinEdgeHandles(mirrorHandles, to: root, below: zoomIn)
         mirror.contentView = root
+        // A frame saved at a smaller zoom may be too low for the zoom the HUD starts with
+        holdMirrorLeastHeight()
     }
 
     /// Top-right quarter below the menu bar: the mirror's place until the user moves it.
@@ -416,14 +382,64 @@ extension HUD {
         saveMirrorFrame()
     }
 
+    /// The least height of the Mirror at the zoom now: one whole line of the Input box and the conversation's
+    /// room ({@link InputBoxRule.mirrorLeastHeight}).
+    var mirrorLeastHeight: CGFloat {
+        CGFloat(InputBoxRule.mirrorLeastHeight(lineHeight: Double(inputBox.lineHeight), zoom: Double(zoom)))
+    }
+
+    /// Make a Mirror that is lower than its least height that high. Its header stays where it is and the Mirror
+    /// grows downward, inside the HUD's usable frame of the screen ({@link HUD.usableFrame}).
+    ///
+    /// Why it exists: the least height grows with the zoom, and only a drag of the Mirror's edge held it
+    /// ({@link resizeMirror}). A zoom of 250 % in a Mirror sized at 100 % left the conversation no room (issue
+    /// 98's design review of the built box). Called when `mirror.zoom` changes, once at launch after the saved
+    /// frame was applied, when a layout's frames are put back or Default Layout is turned off, and after the
+    /// Mirror took its default frame. The frame goes to `mirror-frame` only when the user's own frame is there
+    /// already: a frame the HUD derives is derived again at the next launch.
+    func holdMirrorLeastHeight() {
+        let least = mirrorLeastHeight
+        var r = mirror.frame
+        guard r.height < least else { return }
+        r.origin.y = r.maxY - least
+        r.size.height = least
+        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) {
+            // Not under the usable frame's lower edge: the Mirror moves up as far as it must
+            if r.minY < f.minY { r.origin.y = f.minY }
+            // A usable frame lower than the least height: the Mirror is as high as it
+            if r.height > f.height { r.size.height = f.height }
+        }
+        suppressMirrorMoveSave = true
+        mirror.setFrame(r, display: true)
+        suppressMirrorMoveSave = false
+        // Not while the first launch still owes the earlier frames their copy ({@link HUD.framesOwed}): the
+        // next launch keeps the file as the user left it
+        if exists(mirrorFramePath), !framesOwed { saveMirrorFrame() }
+    }
+
     /// Edge or corner drag: apply the dragged frame, keeping the side opposite the drag in place,
     /// with a usable minimum size and inside the HUD's usable frame of the screen ({@link HUD.usableFrame}).
+    /// The least height holds one whole line of the Input box and the conversation's room at every zoom
+    /// ({@link mirrorLeastHeight}).
     func resizeMirror(to proposed: NSRect) {
         var r = proposed
         let old = mirror.frame
+        let least = mirrorLeastHeight
         if r.width < 360 { if r.minX != old.minX { r.origin.x = old.maxX - 360 }; r.size.width = 360 }
-        if r.height < 220 { if r.minY != old.minY { r.origin.y = old.maxY - 220 }; r.size.height = 220 }
-        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) { r = r.intersection(f).isNull ? old : r.intersection(f) }
+        if r.height < least { if r.minY != old.minY { r.origin.y = old.maxY - least }; r.size.height = least }
+        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) {
+            r = r.intersection(f).isNull ? old : r.intersection(f)
+            // The cut may take the least size away again (a Mirror that reaches under a Dock that came to stay):
+            // where the usable frame has room for it, the Mirror keeps that size and moves inside
+            if r.height < least, f.height >= least {
+                r.size.height = least
+                r.origin.y = min(max(r.minY, f.minY), f.maxY - least)
+            }
+            if r.width < 360, f.width >= 360 {
+                r.size.width = 360
+                r.origin.x = min(max(r.minX, f.minX), f.maxX - 360)
+            }
+        }
         suppressMirrorMoveSave = true
         mirror.setFrame(r, display: true)
         suppressMirrorMoveSave = false
@@ -436,6 +452,8 @@ extension HUD {
         suppressMirrorMoveSave = true
         mirror.setFrame(defaultMirrorFrame(on: screen), display: true)
         suppressMirrorMoveSave = false
+        // Half a low screen is less than the least height of a high zoom
+        holdMirrorLeastHeight()
     }
 
     /// Re-apply the default mirror frame after a display or Dock change when no custom frame is saved.
@@ -444,6 +462,7 @@ extension HUD {
         suppressMirrorMoveSave = true
         mirror.setFrame(defaultMirrorFrame(on: screen), display: true)
         suppressMirrorMoveSave = false
+        holdMirrorLeastHeight()
     }
 
     /// Tint and outline of the mirror: follows system Light/Dark appearance for the plain feed,
@@ -494,35 +513,22 @@ extension HUD {
         )
     }
 
-    /// Bring the Mirror forward on the active Space, activate the HUD, and focus the active Input box
-    /// (the Mirror page's textarea when available, otherwise the fallback AppKit message field).
+    /// Bring the Mirror forward on the active Space, activate the HUD, and put the keyboard in the Input box.
     ///
     /// Why it exists: pressing Stop means the user wants to redirect the agent right away via keyboard
     /// or dictation without clicking into the Mirror first. Called by {@link HUD.toggleStop}.
     func focusMirrorInput() {
-        guard canFocusMirror() else {
-            mirrorPage.cancelPendingFocus()
-            return
-        }
-        // Select web page vs fallback feed first so only the active input records the previous app
-        let paged = updateMirrorPage()
-        // Refresh only the active input's previous app before activating the HUD so Esc/Enter returns
-        // to the app the user was just in, never a stale app from an earlier Stop or mode switch
-        let previousApp = currentOtherApp()
-        if paged {
-            mirrorPreviousApp = previousApp
-        } else {
-            input.previousApp = previousApp
-        }
+        guard canFocusMirror() else { return }
+        // The page or the feed, whichever is there: the box is under both
+        _ = updateMirrorPage()
+        // Read before activating the HUD so Esc/Enter returns to the app the user was just in, never a
+        // stale app from an earlier Stop
+        mirrorPreviousApp = currentOtherApp()
         activateMirror()
-        if paged {
-            mirrorPage.focusInput()
-        } else {
-            mirror.makeFirstResponder(input)
-        }
+        mirror.makeFirstResponder(inputBox.textView)
     }
 
-    /// Bring the Mirror onto the user's active desktop and focus its message box (global shortcut
+    /// Bring the Mirror onto the user's active desktop and focus its Input box (global shortcut
     /// `mirror.summonKey`, default `⌃⌥⌘M`, or menu bar item). Pressing Esc in the box hands focus
     /// back to whichever app was active before summoning.
     @objc func summonMirror() {
@@ -534,26 +540,30 @@ extension HUD {
         // If all HUD surfaces were hidden, reveal them so the summoned Mirror is visible
         if hudHidden { toggleHidden() }
         if !settings.isOn("mirror.visible") { settings.set("mirror.visible", 1) }
-        let paged = updateMirrorPage()
+        _ = updateMirrorPage()
         mirror.setConcealed(false)
         activateMirror()
-        if !paged {
-            if let callerApp, !callerApp.isTerminated {
-                input.previousApp = callerApp
-            } else if input.previousApp == nil || input.previousApp?.isTerminated == true,
-                      let last = currentOtherApp() {
-                input.previousApp = last
-            }
-            mirror.makeFirstResponder(input)
-        } else {
-            if let callerApp, !callerApp.isTerminated {
-                mirrorPreviousApp = callerApp
-            } else if mirrorPreviousApp == nil || mirrorPreviousApp?.isTerminated == true,
-                      let last = currentOtherApp() {
-                mirrorPreviousApp = last
-            }
-            mirrorPage.focusInput()
+        if let callerApp, !callerApp.isTerminated {
+            mirrorPreviousApp = callerApp
+        } else if mirrorPreviousApp == nil || mirrorPreviousApp?.isTerminated == true,
+                  let last = currentOtherApp() {
+            mirrorPreviousApp = last
         }
+        mirror.makeFirstResponder(inputBox.textView)
+    }
+
+    /// The Mirror became or stopped being the key window: the Input box's border and `typing` follow, and
+    /// a Mirror that became key reads the app to give the keyboard back to.
+    ///
+    /// Why it exists: a click on the Mirror's header or its send button makes the Mirror key without the box
+    /// taking the keyboard anew, and the app the user came from is the one before that click. Called by
+    /// {@link HUD.windowDidBecomeKey} and {@link HUD.windowDidResignKey}.
+    ///
+    /// @param isKey - True when the Mirror became the key window.
+    func mirrorKeyChanged(isKey: Bool) {
+        if isKey, let app = currentOtherApp() { mirrorPreviousApp = app }
+        inputBox.keyboardChanged()
+        updateTypingFlag()
     }
     /// Show the mirror unless it is switched off; conceal it while it is suspended for a click or the
     /// real chat window is in front (it comes back on the desktop it was on, not on the one the user
@@ -564,9 +574,6 @@ extension HUD {
         let suspended = exists(mirrorSuspendPath)
         // Concealed before it is ordered in: a mirror that opens while the HUD is hidden never shows
         mirror.setConcealed(claudeInFront || suspended)
-        if off || MirrorFocusRule.isConcealed(hudHidden: hudHidden, mirrorSuspended: suspended, claudeInFront: claudeInFront) {
-            mirrorPage.cancelPendingFocus()
-        }
         if off {
             if mirror.isVisible { mirror.orderOut(nil) }
         } else if !mirror.isVisible {
@@ -574,8 +581,8 @@ extension HUD {
         }
     }
 
-    /// Show the Mirror's page in place of the feed and the message box whenever the page and the
-    /// Bridge's Transcript are there, and hand the page what changed.
+    /// Show the Mirror's page in place of the feed whenever the page and the Bridge's Transcript are
+    /// there, and hand the page what changed. The Input box stays under both.
     ///
     /// Why it exists: the page needs a Bridge that writes the Transcript, and a session keeps the
     /// Bridge it loaded until its plugins are reloaded; until then the older feed keeps the Mirror
@@ -586,18 +593,28 @@ extension HUD {
         let paged = mirrorPage.isAvailable
         if mirrorPage.webView.isHidden == paged {
             mirrorPage.webView.isHidden = !paged
-            for view in [scroll, input, sendButton] as [NSView] { view.isHidden = paged }
-            // Clear the now-hidden input's remembered app so switching modes never leaves stale focus state behind
-            if paged { input.previousApp = nil } else { mirrorPreviousApp = nil }
+            scroll.isHidden = paged
             applyMirrorOpacity()
         }
         if paged { mirrorPage.refresh(zoom: zoom) }
         return paged
     }
 
-    /// Give the keyboard back to the app the user came from before the page's Input box took it.
+    /// Put the Draft that an earlier HUD kept on disk back into the Input box (issue 98).
+    ///
+    /// Why it exists: a restart of the HUD lost what the user had typed and not sent. The Draft that comes
+    /// back holds the agent back for no second: it counts as left for the whole hold already, so `typing` is
+    /// not raised and the Mirror's button carries its dot at once. Called once by `HUD.init`, after
+    /// {@link HUD.buildMirror}.
+    func restoreMirrorDraft() {
+        guard inputBox.restoreDraft() else { return }
+        draftClock = DraftClock(leftAt: actingClock())
+        updateTypingFlag()
+    }
+
+    /// Give the keyboard back to the app the user came from before the Input box took it. The Draft stays:
+    /// text still in the box after the keyboard was given back still counts (issue 77).
     func returnMirrorFocus() {
-        mirrorPage.clearFocus()
         mirror.makeFirstResponder(nil)
         updateTypingFlag()
         if let app = mirrorPreviousApp, !app.isTerminated {
@@ -668,7 +685,7 @@ extension HUD {
         return true
     }
 
-    /// Keep the agent's screen steps waiting (`typing`) while the shown input has the keyboard, and for 30 s after a
+    /// Keep the agent's screen steps waiting (`typing`) while the Input box has the keyboard, and for 30 s after a
     /// draft lost it; not while the Mirror is concealed or the HUD hidden ({@link MirrorFocusRule.draftHold}).
     ///
     /// Why it exists: the agent must not click or type while the user writes a Prompt, and a draft the user left must
@@ -676,14 +693,13 @@ extension HUD {
     /// not (issue 77). The bar's line and the Mirror button's dot read {@link HUD.draftHold}. Called every 0.2 s, when
     /// the box's focus or draft changes, on submit and when the HUD hides.
     ///
-    /// @param forceEditing - True when called straight from focus-gained callbacks (`MessageField.becomeFirstResponder`,
-    ///   `mirrorPage.onFocus(true)`) before AppKit's key-window state finishes updating, closing the 0.2 s timer lag.
+    /// @param forceEditing - True when called straight from the box taking the keyboard (`inputBox.onKeyboardChange`)
+    ///   before AppKit's key-window state finishes updating, closing the 0.2 s timer lag.
     func updateTypingFlag(forceEditing: Bool = false) {
-        // Only the input that is shown counts: the page's Input box, or the older message box while the page is not there
-        let paged = !mirrorPage.webView.isHidden
-        let fieldEditing = mirrorIsKey() && (mirror.firstResponder as? NSTextView)?.delegate === input
-        let hasKeyboard = forceEditing || (paged ? mirrorIsKey() && mirrorPage.isFocused : fieldEditing)
-        let hasDraft = paged ? mirrorPage.hasDraft : !input.stringValue.isEmpty
+        // The box's own word for "first responder": AppKit still names the old one while a responder resigns
+        let hasKeyboard = forceEditing || (mirrorIsKey() && inputBox.hasFirstResponder)
+        // Text the input method still composes counts: the user is writing
+        let hasDraft = !inputBox.text.isEmpty
         let unfocusedFor = draftClock.step(hasKeyboard: hasKeyboard, hasDraft: hasDraft, now: actingClock())
         // A Mirror the user closed is out of sight like a concealed one: its draft holds nothing back, and keeps its
         // mark on the bar's button once it was left for the limit
@@ -702,18 +718,8 @@ extension HUD {
     @objc func zoomInTapped() { settings.set("mirror.zoom", Double(zoom) + 0.1) }
     @objc func zoomOutTapped() { settings.set("mirror.zoom", Double(zoom) - 0.1) }
 
-    /// Hand the typed message to the mod through the inbox file; it reaches the session without any GUI step.
-    @objc func sendMessage() {
-        let text = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        // A Prompt that was not written stays in the box, to be sent again
-        guard submitPrompt(text) else { return }
-        input.stringValue = ""
-        input.returnFocus()
-    }
-
     /// Hand a Prompt to the Bridge through the inbox file; it reaches the Session without any GUI step.
-    /// Called for the message box ({@link HUD.sendMessage}) and for the page's Input box.
+    /// Called by the Input box (`inputBox.onSend`).
     ///
     /// @returns False when the inbox line could not be written: the bar says so ({@link HUD.noteNotSent}).
     @discardableResult

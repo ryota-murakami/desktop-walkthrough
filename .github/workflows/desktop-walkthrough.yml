@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: shellcheck
-        run: shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check
+        run: shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench
 
   hud:
     name: HUD (Swift) and bash 3.2
@@ -127,10 +127,11 @@ jobs:
             if [ -f "$log" ]; then echo "== $log"; cat "$log"; fi
           done
 
-  # The Mirror's Input box under real clicks and keys, on the committed page (issue 77): a click with another app in
-  # front, a key posted with a modifier's flag alone without and with StatusHUD --release-modifiers, the HUD's own release, Esc, a draft
-  # left, and a drag of the bar that rests before the release (#75). It posts events to the whole screen session, so
-  # it runs on runners, never in scripts/check. macOS 27 is the runner label xcode-27
+  # The Mirror's Input box under real clicks and keys, with the committed page above it (issue 77): a click with another
+  # app in front, a key posted with a modifier's flag alone without and with StatusHUD --release-modifiers, the HUD's own
+  # release, Esc, a draft left, and a drag of the bar that rests before the release (#75); the box's own keys and, where
+  # the runner has it, the Japanese input method (issue 98); then how long a key takes there. It posts events to the
+  # whole screen session, so it runs on runners, never in scripts/check. macOS 27 is the runner label xcode-27
   mirror-pointer:
     name: The Mirror under a real pointer (${{ matrix.os }})
     strategy:
@@ -144,6 +145,13 @@ jobs:
 
       - name: The Mirror's pointer check
         run: scripts/hud-mirror-pointer-check --captures
+
+      # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
+      # the Transcript being rewritten: no key lost, the right text at the end, a median of 50 ms and a 95th
+      # percentile of 100 ms at most (a row whose times alone are over is measured twice more and passes when two
+      # of the three runs are within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
+      - name: The Input box's typing bench
+        run: scripts/hud-typing-bench --keys 30 --check --idle-only
 
       # The check keeps its scratch folder with --captures and names it: its log and pictures go with the runner
       - name: The Mirror pointer check's log and pictures

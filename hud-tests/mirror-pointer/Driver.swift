@@ -53,6 +53,43 @@ func systemHoldsAModifier() -> Bool {
     [CGEventFlags.maskShift, .maskControl, .maskAlternate, .maskCommand].contains { systemHolds($0) }
 }
 
+/// The system's input sources, by id.
+enum InputSource {
+    /// Romaji typing of the Japanese input method, in its Hiragana mode.
+    static let japanese = "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"
+
+    /// The id of the keyboard input source in use.
+    static func current() -> String? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
+    }
+
+    /// An installed input source by its id, enabled or not.
+    private static func installed(_ id: String) -> TISInputSource? {
+        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        return (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first
+    }
+
+    /// Select an input source by its id, enabling it first when the user had not. A mode of an input method
+    /// (`….RomajiTyping.Japanese`) can be selected only once its input method (`….RomajiTyping`) is enabled.
+    ///
+    /// @returns False when the system has no such input source, or refused to select it.
+    static func select(_ id: String) -> Bool {
+        guard let source = installed(id) else { return false }
+        if id.hasPrefix("com.apple.inputmethod."), let method = installed(id.split(separator: ".").dropLast().joined(separator: ".")) {
+            TISEnableInputSource(method)
+        }
+        TISEnableInputSource(source)
+        // The system takes a moment to list a source it has just enabled
+        for _ in 0..<10 {
+            if TISSelectInputSource(source) == noErr, current() == id { return true }
+            usleep(200_000)
+        }
+        return false
+    }
+}
+
 /// Clicks and keys posted at the HID event tap, as a keyboard and a mouse make them.
 ///
 /// Why it exists: only the window server's own delivery shows what issue 77 was: a click and a key that carry the
@@ -76,7 +113,9 @@ final class HardwareInput {
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
             if type != .mouseMoved { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
             event?.post(tap: .cghidEventTap)
-            spin(0.08)
+            // The release is posted before the app takes the press: a text view follows a press in a loop of its
+            // own until the release comes, and a press taken here first would wait for a release never posted
+            if type == .leftMouseDown { usleep(60_000) } else { spin(0.08) }
         }
         spin(0.5)
     }
