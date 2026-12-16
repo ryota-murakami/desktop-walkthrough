@@ -370,6 +370,12 @@ row, height 1, items joined with dim `·`. Exclusive states, in priority order:
    dim ` · ↓ to view` in some states and `warning` ` · needs your input`; the rest dim).
 6. Idle with nothing else to show: dim `? for shortcuts`.
 
+The Mirror draws this row's state and none of its keys (`hintItems` in
+`packages/mirror/src/live/Footer.tsx`): the mode pill, the tasks pill and `← N agents` stay; `? for
+shortcuts`, `<chord> to interrupt`, `↓ to manage`, `↓ to view`, `<chord> to hide tasks` or `show tasks`,
+and the pill's ` (<chord> to cycle)` are left out. Those keys belong to the terminal's own input, and
+the Mirror's Input box is the HUD's.
+
 States:
 
 - Idle, empty input: mode pill (non-default modes only), `? for shortcuts` if nothing else shows.

@@ -22,28 +22,44 @@ const MODE_PILLS: readonly (readonly [string, ThemeColorName])[] = [
 ]
 
 /**
- * Hint items that are about the terminal's own input. They are never drawn: the Mirror's Input box is
- * the HUD's own, and the hint row under it is the one place that names its keys.
+ * Hint items that name a key of the terminal's own input: `? for shortcuts`, `esc to interrupt` (or
+ * the chord bound in its place), `↓ to manage` and `↓ to view`, `ctrl+t to hide tasks`. They are never
+ * drawn: the Mirror's Input box is the HUD's own, those keys do something else there or nothing, and
+ * the hint row under the box is the one place that names its keys.
  */
-const ABOUT_THE_TERMINALS_INPUT = new Set(['? for shortcuts', 'esc to interrupt'])
+const KEYS_OF_THE_TERMINALS_INPUT: readonly RegExp[] = [
+  /^\? for shortcuts$/i,
+  /^\S+ to interrupt$/i,
+  /^↓ to (manage|view)$/i,
+  /^\S+ to (hide|show) tasks$/i,
+]
+
+/** The note after the permission mode's pill: the chord that cycles the mode in the terminal. */
+const CYCLE_NOTE = /\s*\(\S+ to cycle\)$/i
 
 /**
  * Cut the terminal's hint line into the items it joins with ` · `, the permission mode's pill first,
- * without the items about the terminal's own input.
+ * without what the line says about the keys of the terminal's own input.
  *
  * @param hint - The hint as the terminal words it.
  * @param permissionMode - The Session's permission mode, when the Bridge has heard it.
+ *
+ * @example
+ * ```ts
+ * hintItems('⏵⏵ accept edits on (shift+tab to cycle) · 2 background tasks · esc to interrupt')
+ * // ['⏵⏵ accept edits on', '2 background tasks']
+ * ```
  */
 export function hintItems(hint: string, permissionMode?: string): string[] {
   const items = hint
     .split(' · ')
-    .filter((item) => item !== '' && !ABOUT_THE_TERMINALS_INPUT.has(item.trim().toLowerCase()))
+    // The note may follow the pill in its item, or stand alone when the Bridge tells the mode apart
+    .map((item) => item.replace(CYCLE_NOTE, ''))
+    .filter((item) => item !== '' && !KEYS_OF_THE_TERMINALS_INPUT.some((key) => key.test(item.trim())))
   const pill = permissionMode === undefined ? undefined : PILL_OF_MODE[permissionMode]
   // The terminal's line does not name the mode: its pill is drawn before the line
   if (pill === undefined || items.some((item) => item.startsWith(pill))) return items
-  const [first, ...rest] = items
-  // The pill's own note (`(shift+tab to cycle)`) follows it after a space, not after the separator
-  return first !== undefined && first.startsWith('(') ? [`${pill} ${first}`, ...rest] : [pill, ...items]
+  return [pill, ...items]
 }
 
 /** One hint item: a known pill or the background-tasks count in its own colour, the rest dim. */

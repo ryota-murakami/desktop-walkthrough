@@ -275,7 +275,7 @@ test('shows no pill in the default permission mode', () => {
   expect(container.querySelector('.footer-hint')?.textContent).toBe('2 shells')
 })
 
-test('writes the note of the permission pill right after it, as the terminal does', () => {
+test('leaves out the chord that cycles the permission mode in the terminal', () => {
   // Arrange
   const live = busy({ permissionMode: 'bypassPermissions', hint: '(shift+tab to cycle) · esc to interrupt' })
 
@@ -283,7 +283,20 @@ test('writes the note of the permission pill right after it, as the terminal doe
   const { container } = render(<LiveArea live={live} />)
 
   // Assert
+  expect(container.querySelector('.footer-hint')?.textContent).toBe('⏵⏵ bypass permissions on')
+})
+
+test("keeps the Session's state and leaves out every key of the terminal's own input", () => {
+  // Arrange
+  const live = busy({
+    hint: '⏵⏵ accept edits on (shift+tab to cycle) · 6 background tasks · ctrl+c to interrupt · ← 2 agents · ↓ to manage · ctrl+t to hide tasks',
+  })
+
+  // Act
+  const { container } = render(<LiveArea live={live} />)
+
+  // Assert
   expect(container.querySelector('.footer-hint')?.textContent).toBe(
-    '⏵⏵ bypass permissions on (shift+tab to cycle)',
+    '⏵⏵ accept edits on · 6 background tasks · ← 2 agents',
   )
 })
