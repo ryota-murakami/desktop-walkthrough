@@ -302,7 +302,7 @@ extension PreviewCheck {
             noteSelection.pointer = { onNote }
             let noteTakesKeyBack = reach { self.hud.updateCopyHotKey(); return self.hud.copyHotKey.isEnabled }
             _ = noteAnswer("getSelection().removeAllRanges(), ''")
-            reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
+            let noteGivesKey = reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
             noteSelection.pointer = { NSEvent.mouseLocation }
             clearNote()
             // Assert
@@ -316,6 +316,7 @@ extension PreviewCheck {
             expect.equal(noteTakesKey, true, "the HUD takes Command-C with text selected in the Note and the pointer on it")
             expect.equal(noteCopied, "Command-C でこの段落を写せます。", "what Command-C put on the pasteboard from the Note")
             expect.equal([noteGivesKeyAway, noteTakesKeyBack], [true, true], "the same for the Note: Command-C given back with the pointer off it, taken again when the pointer returns")
+            expect.equal(noteGivesKey, true, "the HUD gives Command-C back once nothing is selected in the Note")
         }
     }
 

@@ -256,7 +256,11 @@ pitfalls_held_by() {
     my @sentences;
     open my $check, "<", "scripts/dw-check" or die "scripts/dw-check: $!\n";
     my $dw_check = <$check>;
-    while ($dw_check =~ /\bpass "((?:[^"\\\n]|\\.)*)"/g) {
+    # The body of a heredoc is text a case writes, not a case: it goes first (a here-string, <<<, is no heredoc)
+    $dw_check =~ s/(?<!<)<<(?!<)-?[ \t]*(["\x27]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$//gsm;
+    # A pass in command position only: at the start of a line, or after then, else, do, ;, &&, || or the ) of a case pattern.
+    # A pass inside quotes (a line a fixture is written with) is no case
+    while ($dw_check =~ /(?:^|[;&|)]|\bthen|\belse|\bdo)[ \t]*pass "((?:[^"\\\n]|\\.)*)"/mg) {
       my $pattern = join "", map {
         /^\$/ ? ".+" : quotemeta(s/\\(["\\\$\x60])/$1/gr)
       } split /(\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*)/, $1;
