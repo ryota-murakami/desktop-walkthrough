@@ -415,6 +415,58 @@ else
   fail "dw say and dw ad with a HUD that is gone: say '$said' | ad '$acted' | after the user quit it '$closed'"
 fi
 
+# Run "$@" with dw's SKILL_DIR pointing at another folder (read by dw's functions sourced in in_dw)
+# shellcheck disable=SC2034
+with_skill_dir() { SKILL_DIR="$1"; shift; "$@"; }
+
+# dw's own ensure_hud in place of in_dw's no-op, with a HUD that counts as running; sync_mirror_page, which it
+# calls, is dw's own already. Then "$@"
+with_running_hud() {
+  eval "$(sed -n '/^ensure_hud() {$/,/^}$/p' "$scratch/dwlib")"
+  hud_alive() { return 0; }
+  "$@"
+}
+
+# Value: protects=issue 98's review: a HUD that runs keeps the Mirror's page it was built for: a HUD older than a
+#   file of hud/*.swift gets no newer page from dw say (the page of that change has no Input box, and a HUD from
+#   before it would show no box at all); a HUD as new as its sources still follows the built page; and dw start's
+#   own copy brings the new page with the new HUD;
+#   fails_when=sync_mirror_page copies the page whatever HUD runs (the user has no Input box until the next dw
+#   start), or stops copying for a HUD of the same sources, or dw start stops copying;
+#   seam=a skill folder of the case's own with one page and one Swift source, whose times the case sets; dw's own
+#   ensure_hud, sync_mirror_page and prepare_assets; a HUD that counts as running (hud_alive); sounds that count as
+#   rendered (sounds.json); no_claim=what the HUD does with a new page file (hud/MirrorPage.swift loads it)
+# Arrange: a walkthrough whose HUD started in 2020 shows its own page; the skill's source changed in 2021
+page_skill="$scratch/page-skill"
+page_home="$scratch/page-home"
+mkdir -p "$page_skill/packages/mirror/dist" "$page_skill/hud" "$page_home/bridge" "$page_home/mirror" "$page_home/sounds"
+printf 'the new page\n' > "$page_skill/packages/mirror/dist/index.html"
+printf '// a source of the HUD\n' > "$page_skill/hud/HUD.swift"
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+printf 'sess-page' > "$page_home/bridge/owner"
+printf '{}\n' > "$page_home/sounds/sounds.json"
+printf '4242' > "$page_home/hud.pid"
+touch -t 202001010000 "$page_home/hud.pid"
+touch -t 202101010000 "$page_skill/hud/HUD.swift"
+# Act: dw say with the HUD that is older than its source
+DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
+older_hud="$code:$(cat "$page_home/mirror/index.html")"
+# Act: dw say with a HUD that started after its source last changed
+touch -t 202201010000 "$page_home/hud.pid"
+DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
+current_hud="$code:$(cat "$page_home/mirror/index.html")"
+# Act: what dw start copies before it starts a HUD, with the older HUD's page in place again
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+touch -t 202001010000 "$page_home/hud.pid"
+DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" prepare_assets
+at_start="$code:$(cat "$page_home/mirror/index.html")"
+# Assert
+if [ "$older_hud" = "0:the page of the HUD that runs" ] && [ "$current_hud" = "0:the new page" ] && [ "$at_start" = "0:the new page" ]; then
+  pass "dw say leaves the Mirror's page of a HUD older than hud/*.swift alone, copies it for a HUD as new as its sources, and dw start copies it"
+else
+  fail "the Mirror's page for a running HUD: older HUD '$older_hud' | current HUD '$current_hud' | at dw start '$at_start'"
+fi
+
 dir=$(two_page_record steps)
 printf '%s' "$dir" > "$DW_HOME/record_dir"
 in_dw cmd_step "設定"
@@ -2834,9 +2886,6 @@ mkdir -p "$scratch/unreadable-skill/explainer" "$DW_HOME/explain/pages"
 printf 'x\n' > "$scratch/unreadable-skill/explainer/page.html"
 chmod 000 "$scratch/unreadable-skill/explainer/page.html"
 printf '{"current":0,"pages":[]}\n' > "$DW_HOME/explain/index.json"
-# Run "$@" with dw's SKILL_DIR pointing at another folder (read by dw's functions sourced in in_dw)
-# shellcheck disable=SC2034
-with_skill_dir() { SKILL_DIR="$1"; shift; "$@"; }
 in_dw with_skill_dir "$scratch/unreadable-skill" explain_build 5 "書けないページ" "" "$scratch/body.md" 5
 chmod 644 "$scratch/unreadable-skill/explainer/page.html"
 if [ "$code" != 0 ] && [ "$(jq '.pages | length' "$DW_HOME/explain/index.json")" = 0 ] && [ ! -e "$DW_HOME/explain/pages/005.html" ]; then
@@ -5578,6 +5627,34 @@ fi
 rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+
+# Value: protects=issue 98 with the Draft part of issue 91: the Draft of the Mirror's Input box is the user's own text:
+#   dw end (which dw clear runs) and dw start leave mirror-draft.txt and the box's height (mirror-input-height) as they
+#   are, so the next HUD shows them again;
+#   fails_when=a clean-up of dw takes the Draft with the flags and the files it removes;
+#   seam=dw's own cmd_end and cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
+#   no_claim=that the HUD writes the Draft when it is asked to quit and shows it at its next start (W150, W151)
+# Arrange
+printf '書きかけの質問\n二行目' > "$DW_HOME/mirror-draft.txt"
+printf '8\n' > "$DW_HOME/mirror-input-height"
+mkdir -p "$DW_HOME/bridge"
+# Act
+in_dw start_stand_ins cmd_end
+draft_after_end="$code:$(cat "$DW_HOME/mirror-draft.txt" 2>/dev/null):$(cat "$DW_HOME/mirror-input-height" 2>/dev/null)"
+in_dw start_stand_ins cmd_start --name draft-start
+draft_after_start="$code:$(cat "$DW_HOME/mirror-draft.txt" 2>/dev/null):$(cat "$DW_HOME/mirror-input-height" 2>/dev/null)"
+# Assert
+draft_kept='0:書きかけの質問
+二行目:8'
+if [ "$draft_after_end" = "$draft_kept" ] && [ "$draft_after_start" = "$draft_kept" ]; then
+  pass "dw end and dw start leave the Draft of the Mirror's Input box and the box's height as they are"
+else
+  fail "dw end and dw start and the Draft: after end '$draft_after_end' | after start '$draft_after_start'"
+fi
+rm -rf "$RECORDS/draft-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" \
+  "$DW_HOME/mirror-draft.txt" "$DW_HOME/mirror-input-height"
 
 # Value: protects=issue 71: a dw on its way out looks at ask-waiter and removes its own line under the lock another dw
 #   publishes its card and its line under, so no other dw can publish between the look and the removal (its line would
