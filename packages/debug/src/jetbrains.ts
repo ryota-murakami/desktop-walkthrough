@@ -9,7 +9,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { maskSecrets } from '../../../hooks/secrets'
 import {
   DebugError,
   LeftBreakpointsError,
@@ -633,9 +632,9 @@ export class JetBrainsBackend implements DebuggerBackend {
   }
 }
 
-/** The failure of a tool as the command's failure. The tool's text may quote values: secrets are masked. */
+/** The failure of a tool as the command's failure, with the tool's own text. */
 function toolFailure(error: McpToolError, code: DebugCode): DebugError {
-  return new DebugError(code, `${error.tool}: ${maskSecrets(error.text)}`)
+  return new DebugError(code, `${error.tool}: ${error.text}`)
 }
 
 /**

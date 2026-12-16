@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
 import type { Value } from './backend'
-import { chooseValues, splitValues, type ValueReaders, valueLine } from './values'
+import { chooseValues, handoutValueLine, splitValues, type ValueReaders, valueLine } from './values'
 
 /** The value `key` of `known`, as a debugger answers: a value, or a refusal for one it does not have. */
 function read(known: Record<string, string>, key: string): Promise<Value> {
@@ -166,7 +166,7 @@ test('for a frame that lists no values, the names on the paused line are evaluat
 // Value: protects=PHP's superglobals are never picked unasked (they preview the environment, cookies and request data), and an asked-for $_ENV, $_SERVER, $_COOKIE or $_SESSION, or anything below or around one, is masked;
 //   fails_when=a Pause in PHP shows the server's environment or a cookie on the Note, the page or the Handout;
 //   no_claim=secrets in an application's own variables under a name that says nothing
-test("PHP's superglobals are never picked unasked, and the secret ones are masked when asked for", async () => {
+test("PHP's superglobals are never picked unasked, and the secret ones are masked for a Handout when asked for", async () => {
   // Arrange: a PHP frame as PhpStorm lists it, superglobals first
   const frame = frameWith([
     ['$_COOKIE', '["PHPSTORM"]'],
@@ -185,7 +185,7 @@ test("PHP's superglobals are never picked unasked, and the secret ones are maske
     { name: '$_SERVER.HTTP_HOST', value: '"app.test"' },
     { name: "json_encode($_SESSION['user'])", value: '"{}"' },
     { name: '$_ENVIRONMENT', value: '"staging"' },
-  ].map(valueLine)
+  ].map(handoutValueLine)
 
   // Assert
   expect(unasked).toEqual([{ name: '$count', value: '3' }])
@@ -201,7 +201,7 @@ test("PHP's superglobals are never picked unasked, and the secret ones are maske
 // Value: protects=a value whose name says it is a secret is never shown, whatever its text;
 //   fails_when=a token-named value is shown on the Note, the page or the Handout;
 //   no_claim=a secret under a name that says nothing (the next test covers its shape)
-test('a value with a secret-sounding name is masked', () => {
+test('a value with a secret-sounding name is masked for a Handout', () => {
   // Arrange
   const names = [
     'apiKey',
@@ -215,7 +215,7 @@ test('a value with a secret-sounding name is masked', () => {
   ]
 
   // Act
-  const lines = names.map((name) => valueLine({ name, value: '"plain-looking-text"' }))
+  const lines = names.map((name) => handoutValueLine({ name, value: '"plain-looking-text"' }))
 
   // Assert
   expect(lines).toEqual([
@@ -233,13 +233,13 @@ test('a value with a secret-sounding name is masked', () => {
 // Value: protects=a secret-named field inside a value's preview is masked although the value's own name is harmless: an object's password, a PHP array's "token" key, a nested session;
 //   fails_when=`body = Object {password: "hunter2"}` reaches the Note, the page and a Handout as it is (dw picks `body` unasked when the paused line names it);
 //   no_claim=every preview format of every debugger (JavaScript object previews and PHP arrays, as PhpStorm 2026.3.1 prints them)
-test('a secret-named field inside a preview is masked', () => {
+test('a secret-named field inside a preview is masked for a Handout', () => {
   // Act
   const lines = [
-    valueLine({ name: 'body', value: 'Object {email: "a@b.c", password: "hunter2"}' }),
-    valueLine({ name: '$request', value: '["token" => "t-1 2", "page" => 3]' }),
-    valueLine({ name: 'state', value: 'Object {session: {id: 1, user: "x"}, total: 5}' }),
-    valueLine({ name: 'body', value: 'Object {total: 1200}' }),
+    handoutValueLine({ name: 'body', value: 'Object {email: "a@b.c", password: "hunter2"}' }),
+    handoutValueLine({ name: '$request', value: '["token" => "t-1 2", "page" => 3]' }),
+    handoutValueLine({ name: 'state', value: 'Object {session: {id: 1, user: "x"}, total: 5}' }),
+    handoutValueLine({ name: 'body', value: 'Object {total: 1200}' }),
   ]
 
   // Assert
@@ -254,18 +254,18 @@ test('a secret-named field inside a preview is masked', () => {
 // Value: protects=a secret-named field is masked with all of its value however deep it nests, and to the end when the debugger cut the preview off; short names (`pass`, `dbPass`, `auth`, `credentials`) count as secret, words that only begin like them do not;
 //   fails_when=`session: {user: {id: 1}, sid: "x"}` keeps its `sid`, a cut-off preview shows the rest of a secret, `dbPass = "hunter2"` is shown, or `passed` and `author` are hidden;
 //   no_claim=every name a team may give a secret
-test('a secret field is masked whole, and short secret names count', () => {
+test('a secret field is masked whole for a Handout, and short secret names count', () => {
   // Act
   const lines = [
-    valueLine({ name: 'state', value: 'Object {session: {user: {id: 1}, sid: "sample"}, total: 5}' }),
-    valueLine({ name: 'state', value: 'Object {total: 5, token: {a: [1, {b: "x' }),
-    valueLine({ name: 'dbPass', value: '"hunter2"' }),
-    valueLine({
+    handoutValueLine({ name: 'state', value: 'Object {session: {user: {id: 1}, sid: "sample"}, total: 5}' }),
+    handoutValueLine({ name: 'state', value: 'Object {total: 5, token: {a: [1, {b: "x' }),
+    handoutValueLine({ name: 'dbPass', value: '"hunter2"' }),
+    handoutValueLine({
       name: 'form',
       value: 'Object {user: "admin", pass: "hunter2", auth: "x", credentials: {k: 1}}',
     }),
-    valueLine({ name: 'passed', value: '3' }),
-    valueLine({ name: 'post', value: 'Object {author: "ann", passenger: 2}' }),
+    handoutValueLine({ name: 'passed', value: '3' }),
+    handoutValueLine({ name: 'post', value: 'Object {author: "ann", passenger: 2}' }),
   ]
 
   // Assert
@@ -282,19 +282,19 @@ test('a secret field is masked whole, and short secret names count', () => {
 // Value: protects=a secret field's value is masked to its end when it is several words (`Authorization: Bearer …`), and a secret field inside a text that holds JSON (escaped quotes) is masked too;
 //   fails_when=only `Bearer` is replaced and the token after it stays; or `"{\"password\":\"hunter2\"}"` shows its password;
 //   no_claim=every way a text can hold another text
-test('a secret field of several words, and one inside escaped JSON, are masked whole', () => {
+test('a secret field of several words, and one inside escaped JSON, are masked whole for a Handout', () => {
   // Arrange: built here so that no token-shaped text stands in this file
   const opaque = `${'ab12'.repeat(6)}`
 
   // Act
   const lines = [
-    valueLine({ name: 'headers', value: `Object {Authorization: Bearer ${opaque}, Accept: "*/*"}` }),
-    valueLine({ name: 'payload', value: '"{\\"email\\":\\"a@b.c\\",\\"password\\":\\"hunter2\\"}"' }),
-    valueLine({ name: 'request', value: 'Object {Cookie: theme=dark; sid=abc123, Accept: "*/*"}' }),
-    valueLine({ name: 'payload', value: '"{\\"password\\":\\"a\\\\\\"example\\",\\"n\\":1}"' }),
-    valueLine({ name: 'payload', value: '"{\\"password\\":\\"a\\\\\\\\\\",\\"n\\":1}"' }),
-    valueLine({ name: 'request', value: 'Object {Cookie: theme=(dark); sid=abc123, Accept: "*/*"}' }),
-    valueLine({ name: 'config', value: '{"db.password":"test-only","db.host":"h"}' }),
+    handoutValueLine({ name: 'headers', value: `Object {Authorization: Bearer ${opaque}, Accept: "*/*"}` }),
+    handoutValueLine({ name: 'payload', value: '"{\\"email\\":\\"a@b.c\\",\\"password\\":\\"hunter2\\"}"' }),
+    handoutValueLine({ name: 'request', value: 'Object {Cookie: theme=dark; sid=abc123, Accept: "*/*"}' }),
+    handoutValueLine({ name: 'payload', value: '"{\\"password\\":\\"a\\\\\\"example\\",\\"n\\":1}"' }),
+    handoutValueLine({ name: 'payload', value: '"{\\"password\\":\\"a\\\\\\\\\\",\\"n\\":1}"' }),
+    handoutValueLine({ name: 'request', value: 'Object {Cookie: theme=(dark); sid=abc123, Accept: "*/*"}' }),
+    handoutValueLine({ name: 'config', value: '{"db.password":"test-only","db.host":"h"}' }),
   ]
 
   // Assert
@@ -323,12 +323,12 @@ test('a --values list is cut at the commas between entries, not inside an expres
 // Value: protects=a secret-shaped text is masked under any name (the shapes the Mirror hides and a Handout refuses);
 //   fails_when=a token is shown because its variable has a harmless name;
 //   no_claim=that every secret has a known shape (the same limit maskSecrets has)
-test('a secret-shaped text is masked under a harmless name', () => {
+test('a secret-shaped text is masked for a Handout under a harmless name', () => {
   // Arrange
   const githubToken = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`
 
   // Act
-  const line = valueLine({ name: 'header', value: `"Bearer ${githubToken}"` })
+  const line = handoutValueLine({ name: 'header', value: `"Bearer ${githubToken}"` })
 
   // Assert
   expect(line).not.toContain('ghp_')
@@ -356,10 +356,10 @@ test('a value is written on one line of 80 characters at most', () => {
 // Value: protects=`pass` and `auth` standing as a name of their own are secret in any case: a value named `Auth`, `Pass`, `AUTH` or `user_Auth` is never shown;
 //   fails_when=a credential under a variable named `Auth` reaches the Note, the page and a Handout as it is, or a name that only begins or ends like them (`Author`, `Passed`, `compass`) is hidden;
 //   no_claim=every name a team may give a secret
-test('a value named Auth or Pass is masked in any case', () => {
+test('a value named Auth or Pass is masked for a Handout in any case', () => {
   // Act
   const lines = ['Auth', 'Pass', 'AUTH', '$Auth', 'user_Auth', 'Author', 'Passed', 'compass'].map((name) =>
-    valueLine({ name, value: '"plain-looking-text"' }),
+    handoutValueLine({ name, value: '"plain-looking-text"' }),
   )
 
   // Assert
@@ -410,4 +410,32 @@ test('with six asked-for values, the names on the paused line are not read', asy
   // Assert
   expect(chosen.map((value) => value.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
   expect(evaluated).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+})
+
+// Value: protects=issue 113: at a Pause the user sees a value as the debugger read it, whatever its name or shape; the
+//   mask is the Handout's line only;
+//   fails_when=the HUD's line is masked again (`session = •••` on the Note), or it is cut at another length than the
+//   Handout's line (the two fences of a page would differ in more than the mask);
+//   no_claim=which names and shapes a Handout masks (the cases above)
+test("the HUD's line shows a secret-named value and a token as they are, cut like the Handout's line", () => {
+  // Arrange: built here so that no token-shaped text stands in this file
+  const tokenShaped = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`
+
+  // Act
+  const lines = [
+    valueLine({ name: 'session', value: '"alice-42"' }),
+    valueLine({ name: '$_SERVER', value: 'array(2)' }),
+    valueLine({ name: 'note', value: `"${tokenShaped}"` }),
+    valueLine({ name: 'long', value: 'x'.repeat(200) }),
+  ]
+  const forHandout = handoutValueLine({ name: 'long', value: 'x'.repeat(200) })
+
+  // Assert
+  expect(lines.slice(0, 3)).toEqual([
+    'session = "alice-42"',
+    '$_SERVER = array(2)',
+    'note = "ghp_a1B2c3D4e5F6a1B2c3D4e5F6a1B2c3D4e5F6"',
+  ])
+  expect(lines[3]).toBe(`long = ${'x'.repeat(72)}…`)
+  expect(forHandout).toBe(`long = ${'x'.repeat(72)}…`)
 })
