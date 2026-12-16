@@ -8105,6 +8105,37 @@ else
   fail "the Held by check on a title and a pass sentence with quotes in them: $quoted"
 fi
 
+# Value: protects=issue 84: a question holds a row only when its written answers prove its patterns: the good answer
+#   passes and the mistake of the incident fails. An entry with no mistake ("bad": [], "bad": "", or no bad at all)
+#   proves nothing, and the check says so;
+#   fails_when=skill-eval.mjs answers counts an entry without a bad answer as complete (an empty list was looped
+#   over and nothing was checked);
+#   seam=a copy of scripts/skill-eval.mjs in a scratch folder with a tasks.json and an answers.json of the case's own
+#   (the script reads the fixtures beside itself); no_claim=what a model answers (scripts/skill-eval.mjs run)
+# Arrange
+mkdir -p "$scratch/eval-root/scripts" "$scratch/eval-root/fixtures/skill-evals"
+cp scripts/skill-eval.mjs "$scratch/eval-root/scripts/"
+cat > "$scratch/eval-root/fixtures/skill-evals/tasks.json" <<'EOF'
+[{"id": "whole", "prompt": "p", "must": ["dw say"]}, {"id": "empty-list", "prompt": "p", "must": ["dw say"]},
+ {"id": "empty-text", "prompt": "p", "must": ["dw say"]}, {"id": "no-bad", "prompt": "p", "must": ["dw say"]}]
+EOF
+cat > "$scratch/eval-root/fixtures/skill-evals/answers.json" <<'EOF'
+[{"id": "whole", "good": "dw say hello", "bad": ["nothing", "dw front"]}, {"id": "empty-list", "good": "dw say hello", "bad": []},
+ {"id": "empty-text", "good": "dw say hello", "bad": ""}, {"id": "no-bad", "good": "dw say hello"}]
+EOF
+# Act
+no_mistake=$(node "$scratch/eval-root/scripts/skill-eval.mjs" answers 2>&1; echo "exit $?")
+# Assert
+if [ "$no_mistake" = 'empty-list: it has no bad answer: write the mistake its question is for
+empty-text: it has no bad answer: write the mistake its question is for
+no-bad: it has no bad answer: write the mistake its question is for
+skill-eval answers: 4 questions, 3 problem(s)
+exit 1' ]; then
+  pass "skill-eval.mjs answers takes an entry with a good answer and a list of mistakes, and says an entry that has no bad answer"
+else
+  fail "skill-eval.mjs answers on entries without a bad answer: $no_mistake"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and
