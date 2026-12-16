@@ -162,8 +162,9 @@ final class TranscriptWriter {
             let text = String(repeating: block, count: 18) + "\n\n以上です（\(index)）。" + (index == rows / 2 - 1 ? tail : "")
             items.append(["kind": "reply", "id": "r\(index)", "text": text, "isFirstOfReply": true])
         }
-        let document: [String: Any] = ["v": 1, "sessionId": "typing-bench-session", "dropped": 0, "rows": items]
-        return String(data: (try? JSONSerialization.data(withJSONObject: document)) ?? Data(), encoding: .utf8) ?? "{}"
+        // The Session's id comes first, as a Bridge writes it: the HUD reads it from the document's first bytes
+        let rowsJSON = String(data: (try? JSONSerialization.data(withJSONObject: items)) ?? Data(), encoding: .utf8) ?? "[]"
+        return "{\"v\":1,\"sessionId\":\"typing-bench-session\",\"dropped\":0,\"rows\":\(rowsJSON)}"
     }
 
     func write() {
