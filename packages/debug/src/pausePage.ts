@@ -162,6 +162,9 @@ export function pageForms(page: {
 }): { page: string; hud: string; handout: string } {
   const { snapshot } = page
   const steps = page.steps ?? null
+  // Line ends as dw's filter writes them: it drops the carriage return of a file saved with CR LF, and a form that
+  // kept it would differ from what the filter gives its reader by those bytes alone
+  const meaning = page.meaning.replace(/\r\n?/g, '\n')
   // One line: a line break in the title would put a line of its own into the page, where a fence or a marker counts
   const title = page.title.replace(/\s*[\r\n]+\s*/g, ' ')
   const picture =
@@ -171,7 +174,7 @@ export function pageForms(page: {
   const whole = (blocks: string[]) => `${blocks.filter((block) => block !== '').join('\n\n')}\n`
   const hud = whole([
     steps === null ? '' : stepsBlock(steps),
-    page.meaning.trim(),
+    meaning.trim(),
     positionLine(snapshot, (text) => text),
     codeWithValues(
       snapshot,
@@ -184,7 +187,7 @@ export function pageForms(page: {
     steps === null ? '' : stepsBlock(steps, 'handout'),
     // The meaning is written at the Pause, with the run-time values in view: one quoted in it is masked
     // like the values themselves
-    maskSecrets(page.meaning).trim(),
+    maskSecrets(meaning).trim(),
     positionLine(snapshot, maskSecrets),
     codeWithValues(
       snapshot,

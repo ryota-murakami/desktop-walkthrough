@@ -611,6 +611,30 @@ test('a value that a mask changes is on the page as it is for the HUD and masked
   )
 })
 
+// Value: protects=a meaning saved with CR LF line ends gives forms with LF line ends: dw's filter drops the carriage
+//   returns, and a form that kept them would differ from what the filter gives its reader by those bytes alone, so the
+//   page would be shown masked for no reason (the outside review of the pull request);
+//   fails_when=a carriage return of the meaning reaches a form;
+//   no_claim=a carriage return inside a value or the paused file's lines (the excerpt splits on CR LF already)
+test('a meaning with CR LF line ends gives forms with LF line ends', () => {
+  // Arrange / Act
+  const forms = pageForms({
+    meaning: '一行目\r\n二行目\r\n',
+    title: '送信',
+    snapshot: { ...snapshot, valueLines: ['session = "alice-42"'], handoutValueLines: ['session = •••'] },
+    source: null,
+    picture: null,
+  })
+
+  // Assert
+  expect([forms.hud.includes('\r'), forms.handout.includes('\r'), forms.page.includes('\r')]).toEqual([
+    false,
+    false,
+    false,
+  ])
+  expect(forms.hud.startsWith('一行目\n二行目\n\n**止まった位置**')).toBe(true)
+})
+
 // Value: protects=a title of several lines is one line in the picture's words: a line of its own in the page could read
 //   as a code fence or a marker and change what the page's markers mean (the outside review of the pull request);
 //   fails_when=the title's line breaks reach the page;

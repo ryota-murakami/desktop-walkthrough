@@ -2242,19 +2242,20 @@ function maskedLines(lines) {
 function pageForms(page) {
 	const { snapshot } = page;
 	const steps = page.steps ?? null;
+	const meaning = page.meaning.replace(/\r\n?/g, "\n");
 	const title = page.title.replace(/\s*[\r\n]+\s*/g, " ");
 	const picture = page.picture === null ? "" : `<img src="../images/${escapeHtml(page.picture)}" alt="${escapeHtml(title)} のときのブラウザ" width="860">`;
 	const whole = (blocks) => `${blocks.filter((block) => block !== "").join("\n\n")}\n`;
 	const hud = whole([
 		steps === null ? "" : stepsBlock(steps),
-		page.meaning.trim(),
+		meaning.trim(),
 		positionLine(snapshot, (text) => text),
 		codeWithValues(snapshot, snapshot.valueLines, page.source === null ? null : excerpt(page.source, snapshot.line)),
 		picture
 	]);
 	const handout = whole([
 		steps === null ? "" : stepsBlock(steps, "handout"),
-		maskSecrets(page.meaning).trim(),
+		maskSecrets(meaning).trim(),
 		positionLine(snapshot, maskSecrets),
 		codeWithValues(snapshot, snapshot.handoutValueLines, page.source === null ? null : handoutExcerpt(page.source, snapshot.line)),
 		picture

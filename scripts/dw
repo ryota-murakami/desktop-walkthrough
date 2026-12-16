@@ -4830,7 +4830,9 @@ debug_picture() {
 # readers may see. SCRATCH holds page.md and, when the forms differ, page.hud.md and page.handout.md.
 debug_page_for_readers() {
   local scratch="$1" reader got
-  [ -f "$scratch/page.handout.md" ] && [ -f "$scratch/page.hud.md" ] || return 0
+  # No form beside the page: both readers get the same page. One of the two alone is no pair: the page is then the
+  # Handout's form when that one is there, and not shown when it is not
+  [ -f "$scratch/page.handout.md" ] || [ -f "$scratch/page.hud.md" ] || return 0
   got="$scratch/page.read.md"
   for reader in hud handout; do
     # The reader's text without the empty lines the other reader's block and the markers leave around it

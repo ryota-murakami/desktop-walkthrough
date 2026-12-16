@@ -12379,7 +12379,9 @@ fi
 #   each reader exactly their form, and becomes the Handout's form when it does not: a form with a fence left open,
 #   and a form whose own lines read as markers (a paused file that holds marker lines, as the outside review built
 #   one: the readers' texts would be swapped);
-#   fails_when=a page whose filtered text differs from a form by one line is shown in two forms;
+#   fails_when=a page whose filtered text differs from a form by one line is shown in two forms (the fourth page: dw's
+#   filter reads it without an error for both readers, and only the comparison can tell), or a page with one form
+#   file missing is shown unchecked;
 #   seam=dw's own explain_filter; the forms written by hand, as packages/debug writes them (pausePage.spec.ts holds
 #   their shape); no_claim=that dw debug show calls the check (the case above)
 two_forms() {
@@ -12393,6 +12395,16 @@ two_forms "$scratch/forms-fine" 'session = "alice-42"' 'session = •••'
 cp "$scratch/forms-fine/page.md" "$scratch/forms-fine/page.before.md"
 two_forms "$scratch/forms-fence" "$(printf '~~~text\nopen\n\nsession = "alice-42"')" "$(printf '~~~text\nopen\n\nsession = •••')"
 two_forms "$scratch/forms-markers" "$(printf '<!-- /hud-only -->\n\n<!-- handout-only -->\n\nsession = "alice-42"')" "$(printf '<!-- /hud-only -->\n\n<!-- handout-only -->\n\nsession = •••')"
+# A page dw's filter reads without an error, whose HUD text is not the HUD's form by one line
+two_forms "$scratch/forms-one-line" 'session = "alice-42"' 'session = •••'
+printf 'one more line\nsession = "alice-42"\n' > "$scratch/forms-one-line/page.hud.md"
+in_dw explain_filter hud "$scratch/forms-one-line/page.md" /dev/null
+one_line_filter=$code
+in_dw explain_filter handout "$scratch/forms-one-line/page.md" /dev/null
+one_line_filter="$one_line_filter$code"
+# A page with its HUD form missing
+two_forms "$scratch/forms-half" 'session = "alice-42"' 'session = •••'
+rm -f "$scratch/forms-half/page.hud.md"
 # Act
 in_dw debug_page_for_readers "$scratch/forms-fine"
 divides="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-fine/page.md" "$scratch/forms-fine/page.before.md" && echo same)"
@@ -12400,11 +12412,16 @@ in_dw debug_page_for_readers "$scratch/forms-fence"
 with_fence="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-fence/page.md" "$scratch/forms-fence/page.handout.md" && echo handout)"
 in_dw debug_page_for_readers "$scratch/forms-markers"
 with_markers="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-markers/page.md" "$scratch/forms-markers/page.handout.md" && echo handout)"
+in_dw debug_page_for_readers "$scratch/forms-one-line"
+one_line="$one_line_filter:$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-one-line/page.md" "$scratch/forms-one-line/page.handout.md" && echo handout)"
+in_dw debug_page_for_readers "$scratch/forms-half"
+half="$code:$(cmp -s "$scratch/forms-half/page.md" "$scratch/forms-half/page.handout.md" && echo handout)"
 # Assert
-if [ "$divides" = "0:0:same" ] && [ "$with_fence" = "0:1:handout" ] && [ "$with_markers" = "0:1:handout" ]; then
+if [ "$divides" = "0:0:same" ] && [ "$with_fence" = "0:1:handout" ] && [ "$with_markers" = "0:1:handout" ] \
+  && [ "$one_line" = "00:0:1:handout" ] && [ "$half" = "0:handout" ]; then
   pass "a Pause's page keeps its two forms only when dw's filter gives each reader exactly their form, and is the Handout's form otherwise"
 else
-  fail "debug_page_for_readers: a page that divides '$divides' (0:0:same) | a fence left open '$with_fence' (0:1:handout) | marker lines of its own '$with_markers' (0:1:handout)"
+  fail "debug_page_for_readers: a page that divides '$divides' (0:0:same) | a fence left open '$with_fence' (0:1:handout) | marker lines of its own '$with_markers' (0:1:handout) | one line off '$one_line' (00:0:1:handout) | a form missing '$half' (0:handout)"
 fi
 
 # Value: protects=a Pause's page lists its step only when the Note can add that step: with an earlier step's text
