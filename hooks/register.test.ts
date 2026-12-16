@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { QUICK_ANSWER_SYSTEM } from './quickPrompt'
 import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar } from './register'
 import { isSkillCommand, timingLine, timingTag, timingToolDetail } from './timing'
 
@@ -335,6 +336,10 @@ type TestHarness = {
   submitBehavior: { set: (fn: ((text: string) => Promise<boolean | undefined>) | undefined) => void }
   toolRunBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
   toolCallBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
+  /** The small model of a Quick answer: what it answers to a prompt, and how long it takes on the test's clock. */
+  modelBehavior: { set: (fn: ((prompt: string) => { result: unknown; afterMs?: number }) | undefined) => void }
+  /** Every request the small model got, in order. */
+  modelRequests: QuickRequests
   setRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
   completeRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
 }
@@ -381,6 +386,8 @@ async function setupBridgeHarness(
   let onSubmit: ((text: string) => Promise<boolean | undefined>) | undefined
   let onToolRun: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
   let onToolCall: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
+  let onModel: ((prompt: string) => { result: unknown; afterMs?: number }) | undefined
+  const modelRequests: QuickRequests = []
 
   const utf8Len = (s: string) => new TextEncoder().encode(s).byteLength
   const utf8Slice = (s: string, offset: number, length: number) => {
@@ -483,6 +490,15 @@ async function setupBridgeHarness(
     if (onToolCall) return await onToolCall(e)
     return { result: 'ok' }
   })
+  // The small model of a Quick answer: it answers what the test gives it, as late as the test says
+  hook('model.complete', async (_: unknown, e: QuickRequests[number]) => {
+    modelRequests.push({ model: e.model, effort: e.effort, system: e.system, prompt: e.prompt, maxTokens: e.maxTokens })
+    if (!onModel) throw new Error('this test has no small model')
+    const { result, afterMs = 0 } = onModel(e.prompt)
+    if (afterMs > 0) await clock.sleep(afterMs)
+    // A call on $ is answered by its value
+    return { value: result }
+  })
 
   await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
   return {
@@ -504,6 +520,8 @@ async function setupBridgeHarness(
     submitBehavior: { set: fn => { onSubmit = fn } },
     toolRunBehavior: { set: fn => { onToolRun = fn } },
     toolCallBehavior: { set: fn => { onToolCall = fn } },
+    modelBehavior: { set: fn => { onModel = fn } },
+    modelRequests,
     setRunningTurn: async (engine, turnId) => {
       await engine.turn.start({ turnId } as never)
     },
@@ -2191,4 +2209,317 @@ test('an unknown word in the effort file sends the owner\'s step at medium', asy
 
   // Assert
   expect(sent?.effort).toBe('medium')
+})
+
+// ---- Quick answers (issue 80, unit 3): a Prompt from the Mirror about the page or Note on screen ----------------------
+
+/** What the small model got in a test: each request, as a `model.complete` hook hears it. */
+type QuickRequests = { model: string; effort?: string; system?: string; prompt: string; maxTokens?: number }[]
+
+/** The usage of a reply that wrote `outputTokens` tokens. */
+function usageOf(outputTokens: number) {
+  return { input_tokens: 900, output_tokens: outputTokens, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+}
+
+/** A whole reply of the small model: its text, and the tokens it wrote (well under the cap unless said). */
+function answered(text: string, outputTokens = 120) {
+  return { isAnswered: true, text, usage: usageOf(outputTokens), model: 'claude-sonnet-test' }
+}
+
+/**
+ * Give the test's small model its replies: each request is answered with what `reply` gives for its prompt, `afterMs`
+ * later on the test's clock (the harness's `model.complete` hook beneath the plugin).
+ *
+ * @returns Every request the model got, in order.
+ */
+function smallModel(h: TestHarness, reply: (prompt: string) => { result: unknown; afterMs?: number }): QuickRequests {
+  h.modelBehavior.set(reply)
+  return h.modelRequests
+}
+
+/** A page of the Explainer as `dw explain` builds it: its data as JSON inside `<script id="dw-data">`. */
+function explainPage(h: TestHarness, n: number, markdown: string) {
+  const data = JSON.stringify({ n, title: `page ${n}`, step: '', markdown }).replace(/</g, '\\u003c')
+  h.writeFile(
+    `${h.home}/explain/pages/${String(n).padStart(3, '0')}.html`,
+    `<!doctype html>\n<script id="dw-data" type="application/json">\n${data}\n</script>\n`,
+  )
+}
+
+/** A kept Note's page as `dw note --keep` writes it. */
+function keptNote(h: TestHarness, id: string, markdown: string) {
+  const data = JSON.stringify({ id, markdown }).replace(/</g, '\\u003c')
+  h.writeFile(`${h.home}/explain/kept/${id}.html`, `<!doctype html>\n<script id="dw-data" type="application/json">\n${data}\n</script>\n`)
+}
+
+/** The Mirror's live document as the Bridge last wrote it. */
+function liveDocument(h: TestHarness): { quick?: Record<string, unknown>[] } {
+  return JSON.parse(h.readFile(`${h.bridge}/mirror-live.json`) ?? '{}') as { quick?: Record<string, unknown>[] }
+}
+
+/** The Mirror's Transcript as the Bridge last wrote it. */
+function transcriptRows(h: TestHarness): { kind: string; id: string; text?: string }[] {
+  return (JSON.parse(h.readFile(`${h.bridge}/mirror-transcript.json`) ?? '{"rows":[]}') as { rows: { kind: string; id: string; text?: string }[] }).rows
+}
+
+/** The terminal draws a Prompt Row, as Claude Code raises the drawing of its own row. */
+async function drawPrompt($: HarnessEngine, requestId: string, text: string) {
+  const render = $.ui.render as unknown as (e: unknown) => Promise<unknown>
+  await render({ surface: 'terminal', component: 'UserMessage', requestId, props: { text, origin: { kind: 'composer' }, isExpanded: false } })
+}
+
+/** The rows the Bridge told the Session of a Quick answer: what it appended inside the tag. */
+function toldOfQuickAnswers(h: TestHarness): string[] {
+  return h.appended.filter(text => text.startsWith('<hud-quick-answer>'))
+}
+
+// Value: protects=issue 80: a question about the page on screen gets one Quick answer within the time the small model
+//   takes, written into the Mirror's live document with its secrets hidden, its source, the Row of its question and no
+//   reply yet; the request is the small model at low effort with the shared system text and an output cap, and its
+//   prompt holds the page's Markdown;
+//   fails_when=no entry is written, a token of the answer reaches the Mirror, the entry lacks its page or its Row, or the
+//   call goes to another model, effort or system text;
+//   seam=the Bridge's own hooks: inbox.jsonl, the page file dw explain builds, a UserMessage drawing, and the small
+//   model as the test's bottom hook;
+//   no_claim=the real model's answers (scripts/quick-answer-eval.mjs), and how the page draws the entry (packages/mirror)
+test('a question about the page on screen gets one Quick answer in the live document, secrets hidden, under its Row', async ($, on) => {
+  // Arrange: page 3 on screen, a model that answers 4 s after it was asked
+  const h = await setupBridgeHarness($, on)
+  explainPage(h, 3, '# 注文一覧\n\n| 列 | 意味 |\n| --- | --- |\n| total | 注文の合計金額 |')
+  const requests = smallModel(h, () => ({ result: answered(`3 列目は total で、注文の合計金額です。トークンは ${GITHUB_TOKEN} です。`), afterMs: 4000 }))
+  await h.clock.advance(600)
+
+  // Act: the question is sent from the Mirror while no turn runs, and the terminal draws its Row
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"page":3,"text":"この表の 3 列目は何ですか"}\n')
+  await h.clock.advance(100)
+  await drawPrompt($, 'row-q', 'この表の 3 列目は何ですか')
+  await h.clock.advance(4000)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(h.submitted).toEqual(['この表の 3 列目は何ですか'])
+  expect(liveDocument(h).quick).toEqual([
+    {
+      id: '0',
+      question: 'この表の 3 列目は何ですか',
+      answer: '3 列目は total で、注文の合計金額です。トークンは ghp_••• です。',
+      page: 3,
+      fromNote: false,
+      promptRowId: 'row-q',
+      hasReply: false,
+    },
+  ])
+  expect(requests.map(request => [request.model, request.effort, request.system === QUICK_ANSWER_SYSTEM, request.maxTokens])).toEqual([
+    ['sonnet', 'low', true, 600],
+  ])
+  expect(requests[0]?.prompt).toContain('| total | 注文の合計金額 |')
+})
+
+// Value: protects=issue 80: only a whole, successful reply is shown: the one word PASS (white space aside), a failed
+//   call, a call still running at 8 s and a reply the output cap cut off show nothing and tell the Session nothing; a
+//   reply that only begins with the word PASS is an answer;
+//   fails_when=a PASS, an error, a reply cut at the cap or a late reply reaches the Mirror, or the answer that begins with
+//   PASS is hidden;
+//   seam=the Bridge's own hooks, five lines with page 2 on screen, the small model as the test's bottom hook;
+//   no_claim=what the real model replies (scripts/quick-answer-eval.mjs)
+test('PASS, a failed call, a call cut at 8 s and a reply cut at the cap show no Quick answer; an answer that begins with PASS does', async ($, on) => {
+  // Arrange: one reply for each question
+  const h = await setupBridgeHarness($, on)
+  explainPage(h, 2, '`PASS` と書いてある行は 3 行目です。')
+  smallModel(h, prompt => {
+    if (prompt.includes('一つ目')) return { result: answered(' PASS\n') }
+    if (prompt.includes('二つ目')) return { result: { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: usageOf(0) } }
+    if (prompt.includes('三つ目')) return { result: answered('遅すぎた答えです。'), afterMs: 9000 }
+    if (prompt.includes('四つ目')) return { result: answered('上限で途切れた答え', 600) }
+    return { result: answered('PASS と書いてある行は 3 行目です。') }
+  })
+  await h.clock.advance(600)
+
+  // Act: five questions about page 2
+  for (const word of ['一つ目', '二つ目', '三つ目', '四つ目', '五つ目']) {
+    h.appendFile(`${h.bridge}/inbox.jsonl`, `{"page":2,"text":"${word}の質問です"}\n`)
+    await h.clock.advance(100)
+  }
+  await h.clock.advance(10_000)
+
+  // Assert
+  expect(h.submitted.length).toBe(5)
+  expect((liveDocument(h).quick ?? []).map(entry => entry.answer)).toEqual(['PASS と書いてある行は 3 行目です。'])
+  expect(toldOfQuickAnswers(h).length).toBe(1)
+})
+
+// Value: protects=issue 80: a line whose delivery is retried asks the small model once, after the line reached the
+//   Session, and never once per attempt (the adversary's finding: each retry started a new call);
+//   fails_when=each attempt starts a call, or the call starts before the line was delivered;
+//   seam=prompt.submit fails twice, as in the retry case above; the small model as the test's bottom hook;
+//   no_claim=a line that is skipped after five failures (it starts no call: it never reached the Session)
+test('a line whose delivery is retried asks the small model once', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  explainPage(h, 1, '# はじめに')
+  const requests = smallModel(h, () => ({ result: answered('はじめにのページです。') }))
+  let attempts = 0
+  h.submitBehavior.set(async () => {
+    attempts += 1
+    return attempts <= 2
+  })
+  await h.clock.advance(600)
+
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"page":1,"text":"このページは何ですか"}\n')
+  await h.clock.advance(100)
+  await h.clock.advance(100)
+  await h.clock.advance(100)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(attempts).toBe(3)
+  expect(h.submitted).toEqual(['このページは何ですか'])
+  expect(requests.length).toBe(1)
+  expect((liveDocument(h).quick ?? []).length).toBe(1)
+})
+
+// Value: protects=issue 80: Stop cuts a Quick answer still being made, nothing of it is shown or told, and Stop stays on
+//   (a held question once lifted it when it was delivered: the adversary's finding);
+//   fails_when=the answer shows after Stop, the Session is told of it, or bridge/stop is lifted;
+//   seam=bridge/stop and control.jsonl as the HUD writes them; the small model answers 5 s after it was asked;
+//   no_claim=a Quick answer shown before the Stop (it stays)
+test('Stop cuts a Quick answer being made, and Stop stays on', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  explainPage(h, 4, '# デプロイ')
+  smallModel(h, () => ({ result: answered('デプロイの手順です。'), afterMs: 5000 }))
+  h.writeFile(`${h.bridge}/control.jsonl`, '')
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"page":4,"text":"デプロイは何をしますか"}\n')
+  await h.clock.advance(100)
+
+  // Act: the user presses Stop while the model writes
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  await h.clock.advance(100)
+  await h.clock.advance(6000)
+
+  // Assert
+  expect(h.submitted).toEqual(['デプロイは何をしますか'])
+  expect(liveDocument(h).quick).toBe(undefined)
+  expect(toldOfQuickAnswers(h)).toEqual([])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
+})
+
+// Value: protects=issue 80: a press on a Prompt card and a typed line that names no page or Note ask the small model
+//   nothing: a card's press is no question, and without what the user looked at there is nothing to answer from;
+//   fails_when=a card's line or a line without page and Note starts a call;
+//   seam=inbox.jsonl lines as the HUD writes them; no_claim=none beyond protects
+test('a card press and a line that names no page or Note ask the small model nothing', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  explainPage(h, 1, '# はじめに')
+  const requests = smallModel(h, () => ({ result: answered('答え') }))
+  await h.clock.advance(600)
+
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"card":true,"page":1,"text":"[HUD] フィードバック「読んでいます」"}\n')
+  await h.clock.advance(100)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"このページは何ですか"}\n')
+  await h.clock.advance(100)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(h.submitted.length).toBe(2)
+  expect(requests).toEqual([])
+  expect(liveDocument(h).quick).toBe(undefined)
+})
+
+// Value: protects=issue 80: dw quick-answer off (the word off in the state folder's quick-answer) asks the small model
+//   nothing, and the question still reaches the Session as before;
+//   fails_when=the setting is not read, or turning it off holds the question back;
+//   seam=the file dw quick-answer writes; no_claim=dw quick-answer itself (scripts/dw-check)
+test('dw quick-answer off asks the small model nothing, and the question still reaches the Session', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  explainPage(h, 1, '# はじめに')
+  h.writeFile(`${h.home}/quick-answer`, 'off\n')
+  const requests = smallModel(h, () => ({ result: answered('答え') }))
+  await h.clock.advance(600)
+
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"page":1,"text":"このページは何ですか"}\n')
+  await h.clock.advance(100)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(h.submitted).toEqual(['このページは何ですか'])
+  expect(requests).toEqual([])
+  expect(liveDocument(h).quick).toBe(undefined)
+})
+
+// Value: protects=issue 80: the Session learns of a shown Quick answer once, as the plugin's own row inside the tag, never
+//   as the user's prompt; the Mirror draws no Row for that row while it draws the question's; the answer is made from
+//   the open Note (a kept Note's page) when no page is on screen;
+//   fails_when=the Session is told twice or not at all, the answer is submitted as a prompt (it would carry the user's
+//   authority), or the Mirror shows the plugin's row as a Prompt;
+//   seam=the Bridge's own hooks; a UserMessage drawing of the appended text, as the terminal would raise it;
+//   no_claim=whether the real terminal draws such a row (the Mirror is ready either way)
+test('the Session is told of a Quick answer once, as the plugin\'s row, and the Mirror draws no Row for it', async ($, on) => {
+  // Arrange: a kept Note open, no page
+  const h = await setupBridgeHarness($, on)
+  keptNote(h, '1797340000-4242-7', '`OrderController@index` が注文の一覧を返します。')
+  smallModel(h, () => ({ result: answered('`OrderController@index` が一覧を返します。') }))
+  await h.clock.advance(600)
+
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"note":"1797340000-4242-7","text":"一覧はどこで作られますか"}\n')
+  await h.clock.advance(100)
+  await drawPrompt($, 'row-q', '一覧はどこで作られますか')
+  await h.clock.advance(200)
+  const told = toldOfQuickAnswers(h)
+  await drawPrompt($, 'row-told', told[0] ?? '')
+  await h.clock.advance(200)
+  await h.clock.advance(1000)
+
+  // Assert
+  expect(told.length).toBe(1)
+  expect(told[0]?.endsWith('もう答えていれば、誤りがあるときだけ伝えてください: `OrderController@index` が一覧を返します。\n</hud-quick-answer>')).toBe(true)
+  expect(h.submitted).toEqual(['一覧はどこで作られますか'])
+  expect(toldOfQuickAnswers(h).length).toBe(1)
+  expect(transcriptRows(h).map(row => `${row.kind} ${row.id}`)).toEqual(['prompt row-q'])
+  expect(liveDocument(h).quick?.map(entry => [entry.page, entry.fromNote])).toEqual([[undefined, true]])
+})
+
+// Value: protects=issue 80: when the Session's own reply to the question shows text before the Quick answer came, the
+//   call is cut and nothing is shown (two answers of equal weight would leave the user to guess); a Quick answer shown
+//   before the reply stays and is marked replied, which dims it on the page;
+//   fails_when=the late Quick answer still shows under the Session's reply, text the model was writing before it was
+//   asked again counts as the reply, or a shown answer is not marked;
+//   seam=the Bridge's own hooks; turn.step raised with pieces of text as the query loop raises it;
+//   no_claim=the page's dimming (packages/mirror)
+test('the Session\'s reply arriving first cuts the Quick answer; one shown before it is marked replied', async ($, on) => {
+  // Arrange: page 5 on screen; the first question is answered at once, the second only after 6 s
+  const h = await setupBridgeHarness($, on)
+  explainPage(h, 5, '# キャッシュ')
+  smallModel(h, prompt =>
+    prompt.includes('一つ目') ? { result: answered('キャッシュは 5 分で消えます。') } : { result: answered('遅い答え'), afterMs: 6000 },
+  )
+  await h.clock.advance(600)
+
+  // Act: the first question gets its Quick answer, then the turn it started answers in text
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"page":5,"text":"一つ目: キャッシュはいつ消えますか"}\n')
+  await h.clock.advance(100)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(200)
+  const beforeReply = liveDocument(h).quick?.map(entry => entry.hasReply)
+  await askModel($, 'turn-1', 0, ['キャッシュは 5 分です。'])
+  await h.completeRunningTurn($, 'turn-1')
+  // The second question: its turn answers in text before the small model
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"page":5,"text":"二つ目: 消したらどうなりますか"}\n')
+  await h.clock.advance(100)
+  await h.setRunningTurn($, 'turn-2')
+  await askModel($, 'turn-2', 0, ['   \n', '消すと次の読み込みが遅くなります。'])
+  await h.clock.advance(7000)
+
+  // Assert
+  expect(beforeReply).toEqual([false])
+  expect(liveDocument(h).quick?.map(entry => [entry.question, entry.hasReply])).toEqual([['一つ目: キャッシュはいつ消えますか', true]])
+  expect(toldOfQuickAnswers(h).length).toBe(1)
 })

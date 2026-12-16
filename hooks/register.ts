@@ -1,6 +1,15 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
+import { currentRows, flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
+import {
+  awaitQuickReply,
+  cutQuickAnswers,
+  endQuickAnswers,
+  forgetQuickReply,
+  noteQuickTurnEnd,
+  quickQuestion,
+  startQuickAnswer,
+} from './quick'
 import { maskSecrets } from './secrets'
 import {
   awaitTimingReply,
@@ -41,6 +50,7 @@ export { maskSecrets } from './secrets'
  * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
+ * - `quick-answer`         dw → mod   `off` when a Prompt from the Mirror gets no Quick answer (dw quick-answer; quick.ts)
  */
 const FEED_LIMIT = 300
 /** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
@@ -69,6 +79,7 @@ type Paths = {
   toolAt: string
   ack: string
   bridge: string
+  home: string
 }
 
 type FeedEntry = { role: 'you' | 'agent' | 'tool' | 'hud'; text: string; ts: number }
@@ -120,6 +131,8 @@ function resetSessionState() {
   S.stopSeq = 0
   S.toolSyncChain = Promise.resolve()
   S.errorWriteChain = Promise.resolve()
+  // A Quick answer belongs to one walkthrough of one session (quick.ts)
+  endQuickAnswers()
 }
 
 /**
@@ -150,6 +163,7 @@ async function paths($: EngineInterface): Promise<Paths> {
     toolAt: `${bridge}/tool-at`,
     ack: `${bridge}/ack`,
     bridge,
+    home,
   }
   return S.paths
 }
@@ -546,6 +560,8 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
     S.anchoredOwnerKey = undefined
     S.controlAnchoredKey = undefined
     S.inboxAnchoredKey = undefined
+    // The walkthrough is no longer this session's: its Quick answers go, and a call still running is cut
+    endQuickAnswers()
   }
 }
 
@@ -657,6 +673,8 @@ async function pollControl($: EngineInterface) {
       }
       S.stopSeq += 1
       S.runningTools = []
+      // A Quick answer still being made is cut; those shown stay (quick.ts)
+      cutQuickAnswers()
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
       await abortRunningTurn($)
       await syncToolRunning($, p, ownerKey)
@@ -720,6 +738,8 @@ async function pollInbox($: EngineInterface) {
       S.inboxFailures = 0
       continue
     }
+    // A typed Prompt that names the page or Note on screen gets a Quick answer beside the Session's own (quick.ts)
+    const asked = isCard ? undefined : quickQuestion(item.parsed, item.startOffset, text)
     let submittedViaPrompt = false
     let droppedCard = false
     let stopBoundary: StopBoundary = { controlSize: -1, stopSeq: S.stopSeq }
@@ -736,6 +756,7 @@ async function pollInbox($: EngineInterface) {
         }
         // For dw timing: the answer to a typed message comes with the model's next request
         if (!isCard) awaitTimingReply()
+        if (asked !== undefined) awaitQuickReply(asked)
       } else if (isCard && (await isStopOn($))) {
         // Stop came since the look above: the card's press is dropped here too, never submitted as a Prompt
         droppedCard = true
@@ -748,6 +769,7 @@ async function pollInbox($: EngineInterface) {
           awaitTimingReply()
           awaitsReply = true
         }
+        if (asked !== undefined) awaitQuickReply(asked)
         const result = (await $.prompt.submit({ text, asUser: true })) as { drop?: unknown } | undefined
         if (result?.drop !== undefined) {
           throw new Error('prompt.submit dropped')
@@ -756,6 +778,8 @@ async function pollInbox($: EngineInterface) {
       }
     } catch (err: unknown) {
       if (awaitsReply) forgetTimingReply()
+      // A retry of the line follows its Prompt anew: one Quick answer a line, never one an attempt
+      if (asked !== undefined) forgetQuickReply(asked)
       // Do not touch retry/cursor state if ownership moved to a newer generation while delivery was pending
       if (S.inboxAnchoredKey !== ownerKey) return
       if (S.inboxFailedOffset === item.startOffset) {
@@ -800,6 +824,15 @@ async function pollInbox($: EngineInterface) {
     await $.fs
       .write(p.ack, JSON.stringify({ kind: 'inbox', at: Date.now(), startOffset: item.startOffset, offset: S.inboxOffset }))
       .catch(() => undefined)
+    // Beside the Session's own answer, never in its way: the next line is delivered while this one is answered
+    if (asked !== undefined) {
+      void startQuickAnswer($, asked, {
+        home: p.home,
+        rows: currentRows(),
+        isStillOwner: () => isSameActiveOwner($, p, ownerKey),
+        logError: message => appendError($, p.errors, message),
+      }).catch(() => undefined)
+    }
   }
 }
 
@@ -856,6 +889,8 @@ export const register: Register = on => {
           S.anchoredOwnerKey = undefined
           S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
+          // dw end, or another session took the walkthrough: its Quick answers go with it
+          endQuickAnswers()
           return
         }
         if (!(await isHudAlive($))) {
@@ -871,6 +906,7 @@ export const register: Register = on => {
             S.anchoredOwnerKey = undefined
             S.controlAnchoredKey = undefined
             S.inboxAnchoredKey = undefined
+            endQuickAnswers()
           }
           return
         }
@@ -881,6 +917,8 @@ export const register: Register = on => {
           S.inboxAnchoredKey = undefined
           S.inboxFailedOffset = -1
           S.inboxFailures = 0
+          // Another walkthrough (dw start again): the Quick answers of the one before are not its own
+          endQuickAnswers()
         }
         // Anchor control.jsonl and inbox.jsonl independently so an inbox stat failure never disables Stop polling
         if (S.controlAnchoredKey !== ownerKey) {
@@ -951,6 +989,7 @@ export const register: Register = on => {
       S.runningTools = []
       noteTurnComplete()
       noteTimingTurnEnd($)
+      noteQuickTurnEnd()
       if (await isActive($)) {
         await syncToolRunning($, await paths($))
         await writeState($)

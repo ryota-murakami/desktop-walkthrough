@@ -1,6 +1,7 @@
 import type { EngineInterface, Register, RenderPropsOf, TurnStepChunk, TurnStepInput } from 'claude-code'
 
 import type { LiveDocument, Row, Text, ToolCall, TranscriptDocument } from '../packages/protocol/src/index'
+import { isQuickContext, noteQuickPromptRow, noteQuickReplyText, noteQuickRequest, quickEntries } from './quick'
 import { maskSecrets } from './secrets'
 import { noteTimingReplyText, noteTimingRequest, stateHome } from './timing'
 
@@ -333,21 +334,24 @@ function drop(id: string) {
  *
  * Why it exists: a prompt typed while the agent works is drawn where the queue shows it, and again,
  * under another id, once it is delivered; kept twice, the Mirror would show it twice. Called by
- * {@link capture} for a prompt it has not seen. It looks back only within the current turn.
+ * {@link capturePrompt} for a prompt it has not seen. It looks back only within the current turn.
+ *
+ * @returns The id of the earlier drawing it dropped, if any.
  */
-function dropEarlierDrawing(props: RenderPropsOf['UserMessage']) {
+function dropEarlierDrawing(props: RenderPropsOf['UserMessage']): string | undefined {
   const order = M.placement.order
   for (let at = order.length - 1; at >= 0 && at >= order.length - SAME_PROMPT_REACH; at--) {
     const id = order[at]
     const earlier = id === undefined ? undefined : M.captured.get(id)
     if (id === undefined || earlier === undefined) continue
     // The line that closed the turn before: the same words above it are another prompt
-    if (earlier.component === 'TurnDuration') return
+    if (earlier.component === 'TurnDuration') return undefined
     if (earlier.component === 'UserMessage' && earlier.props.text === props.text && earlier.props.origin.kind === props.origin.kind) {
       drop(id)
-      return
+      return id
     }
   }
+  return undefined
 }
 
 /**
@@ -358,7 +362,6 @@ function dropEarlierDrawing(props: RenderPropsOf['UserMessage']) {
  */
 function capture(id: string, captured: Captured, now = Date.now()) {
   const known = M.captured.get(id)
-  if (known === undefined && captured.component === 'UserMessage') dropEarlierDrawing(captured.props)
   if (captured.component === 'TurnDuration') {
     // Drawn right after a turn ended: that is when it finished. On a later redraw the time stays
     const before = known?.component === 'TurnDuration' ? known : undefined
@@ -533,11 +536,19 @@ function messageRowId(id: string, component: 'UserMessage' | 'AssistantMessage',
 /**
  * Keep a prompt's row the terminal just drew. Called by the `UserMessage` hook of {@link registerMirror}.
  *
+ * What the Bridge told the Session of a Quick answer gets no Row: it is the plugin's context, not the user's words.
+ *
  * @param id - The id the terminal drew it under.
  * @param props - What the terminal handed the row.
  */
 export function capturePrompt(id: string, props: RenderPropsOf['UserMessage']) {
-  capture(messageRowId(id, 'UserMessage', props.text), { component: 'UserMessage', props })
+  if (isQuickContext(props.text)) return
+  const rowId = messageRowId(id, 'UserMessage', props.text)
+  const isNew = !M.captured.has(rowId)
+  const replaced = isNew ? dropEarlierDrawing(props) : undefined
+  capture(rowId, { component: 'UserMessage', props })
+  // A Quick answer of a Prompt from the Mirror is drawn under the Row of its question (quick.ts)
+  if (isNew) noteQuickPromptRow(rowId, props.text, replaced)
 }
 
 /**
@@ -752,7 +763,13 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
       await $.fs.write(`${bridgeDir}/mirror-transcript.json`, JSON.stringify(transcript))
       M.transcriptWritten = true
     }
-    const live = JSON.stringify({ ...M.live, ...(M.turn === undefined ? {} : { responseLength: M.finishedLength + M.arrivingLength }) })
+    // The Quick answers of the walkthrough travel here, not as Rows: a page that knew no such Row would refuse the Transcript
+    const quick = quickEntries()
+    const live = JSON.stringify({
+      ...M.live,
+      ...(M.turn === undefined ? {} : { responseLength: M.finishedLength + M.arrivingLength }),
+      ...(quick.length === 0 ? {} : { quick }),
+    })
     if (live !== M.liveWritten || force) {
       M.liveWritten = live
       await $.fs.write(`${bridgeDir}/mirror-live.json`, live)
@@ -844,6 +861,8 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     if (e.agentId !== undefined || e.turnId !== M.turn || !isWatched()) return yield* next(e)
     // For dw timing: the model is asked again; what it writes from here can answer a message that waits
     noteTimingRequest()
+    // So for a Quick answer: what it writes from here is the Session's own answer (quick.ts)
+    noteQuickRequest()
     // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough is read
     // now: a Session that lost it since the last poll (600 ms at most) sends this step at its own effort
     const setting = await readEffortSetting($)
@@ -882,6 +901,8 @@ export function registerMirror(on: On, isWatched: () => boolean) {
         }
         // For dw timing: the reply's first text (timing.ts keeps the time, never the text)
         if (chunk.kind === 'text') noteTimingReplyText($, chunk.text)
+        // The Session's own answer began: a Quick answer still being made is cut, a shown one dims (quick.ts)
+        if (chunk.kind === 'text') noteQuickReplyText(chunk.text)
         const chars = chunkChars(chunk)
         arrived += chars
         M.arrivingLength += chars
