@@ -18,6 +18,10 @@
 #                                  share (default record: the running walkthrough's, else the last one; default
 #                                  file: <record>/handout.html). A file that is not a Handout is never replaced
 #   end                            quit the HUD, end the agent-desktop session, clear flags
+#   effort [low|medium|high|session]
+#                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
+#                                  each model step of the walkthrough's session at that level, never harder than the
+#                                  session's own; session leaves every step as the session sends it. No word: print it
 #   clear                          end + close every idle walkthrough terminal (what /desktop-walkthrough clear runs)
 #   step "<name>"                  set the step name shown as a prefix in the HUD
 #   say "<what and why>"           show the current action in the HUD (honors stop first; waits while the user types)
@@ -5239,6 +5243,38 @@ launch_hud() {
   return 1
 }
 
+# The effort setting in force: the word of $DW_HOME/agent-effort that dw effort wrote, else medium. The bridge reads
+# the same file at every model step and takes another word, or no file, as medium too (walkthroughEffort in
+# hooks/mirror.ts). Called by cmd_effort and by cmd_start's report
+effort_setting() {
+  local word
+  word=$(read_trimmed "$DW_HOME/agent-effort")
+  case "$word" in
+    low|medium|high|session) printf '%s\n' "$word" ;;
+    *) printf 'medium\n' ;;
+  esac
+}
+
+# dw effort [low|medium|high|session]: how hard the agent thinks during a walkthrough (issue 80). Every model step of
+# the walkthrough's session waits on the model, and the session's own xhigh took 25 to 30 s a step. With a word: write
+# it for the bridge, which reads it at the next step; then, as with no word, print the setting in force. Any other
+# argument exits 2 with the usage line on standard error and writes nothing
+cmd_effort() {
+  local usage="usage: dw effort [low|medium|high|session]" part="$DW_HOME/agent-effort.part.$$"
+  if [ $# -gt 1 ]; then echo "$usage" >&2; return 2; fi
+  case "${1:-}" in
+    "") ;;
+    low|medium|high|session)
+      # Written under another name and renamed into place: the bridge never reads half a word
+      if ! { printf '%s\n' "$1" > "$part" && mv -f "$part" "$DW_HOME/agent-effort"; } 2>/dev/null; then
+        rm -f "$part"
+        die "the effort was not changed ($DW_HOME/agent-effort could not be written)"
+      fi ;;
+    *) echo "$usage" >&2; return 2 ;;
+  esac
+  echo "effort: $(effort_setting)"
+}
+
 cmd_start() {
   need agent-desktop; need jq
   local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
@@ -5362,6 +5398,8 @@ cmd_start() {
   elif [ "$harness" = "antigravity" ]; then echo "bridge:   not loaded in this session: enable desktop-walkthrough in Antigravity Plugins Manager and start a new conversation. The status bar and its settings work without it; the mirror, the message box and stopping mid-command do not"
   elif [ -n "$sid" ] && grep -q "$sid" "$BRIDGE/mod.log" 2>/dev/null; then echo "bridge:   loaded in this session but not answering yet: check $BRIDGE/state.json in a few seconds"
   else echo "bridge:   not loaded in this session: ask the user to run /reload-plugins (or restart the session). The status bar and its settings work without it; the mirror, the message box and stopping mid-command do not"; fi
+  # Only Claude Code's bridge sends a step at another effort: on Antigravity the line would not be true
+  [ "$harness" = antigravity ] || echo "effort:   $(effort_setting) during this walkthrough (dw effort low|medium|high|session)"
   if defaults read com.apple.HIToolbox AppleSelectedInputSources 2>/dev/null | grep -q inputmethod; then
     echo "ime:      an input method is active: enter text by ref (type / set-value) or clipboard, never key by key"
   fi
@@ -6110,6 +6148,7 @@ case "${1:-}" in
   records)  cmd_records ;;
   handout)  shift; cmd_handout "$@" ;;
   end)      cmd_end ;;
+  effort)   shift; cmd_effort "$@" ;;
   clear)    cmd_clear ;;
   step)     shift; cmd_step "$*" ;;
   say)      shift; cmd_say "$*" ;;
