@@ -96,7 +96,22 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
         return answer as? String == "ok"
     }
 
+    /// What taking one Transcript cost the page, in milliseconds: inside `receiveTranscript`, and until the next frame.
+    private(set) var takes: [(inCall: Double, toFrame: Double)] = []
+
+    /// Wrap the page's `receiveTranscript` so that it reports how long each Transcript took it.
+    func timeTranscripts() {
+        let code = "(function(){var m=window.dwMirror;if(!m||m.benchWrapped)return;var take=m.receiveTranscript;m.benchWrapped=true;"
+            + "m.receiveTranscript=function(d){var a=performance.now();var r=take(d);var b=performance.now();"
+            + "requestAnimationFrame(function(){window.webkit.messageHandlers.typingBench.postMessage({inCall:b-a,toFrame:performance.now()-a})});return r}})()"
+        hud.mirrorPage.webView.evaluateJavaScript(code, completionHandler: nil)
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let cost = message.body as? [String: Any] {
+            takes.append(((cost["inCall"] as? NSNumber)?.doubleValue ?? 0, (cost["toFrame"] as? NSNumber)?.doubleValue ?? 0))
+            return
+        }
         length = (message.body as? NSNumber)?.intValue ?? length
         changedAt = ProcessInfo.processInfo.systemUptime
     }
@@ -209,6 +224,7 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         guard drawn else { fail("the page did not draw the long Transcript within 30 s") }
         let page = PageBox(hud: hud)
         guard page.listen() else { fail("the page has no Input box") }
+        page.timeTranscripts()
         box = page
     } else {
         // No Transcript: the HUD shows its own feed and message box
@@ -251,7 +267,13 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         return String(format: "%.0f", times[min(times.count - 1, Int((Double(times.count) * share).rounded(.down)))])
     }
     let size = ((try? FileManager.default.attributesOfItem(atPath: "\(scratchFolder)/bridge/mirror-transcript.json"))?[.size] as? NSNumber)?.intValue ?? 0
-    print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB")
+    var cost = ""
+    if let page = box as? PageBox, !page.takes.isEmpty {
+        let inCall = page.takes.map(\.inCall).sorted(), toFrame = page.takes.map(\.toFrame).sorted()
+        cost = String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms to the next frame (medians)",
+                      page.takes.count, inCall[inCall.count / 2], toFrame[toFrame.count / 2])
+    }
+    print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB\(cost)")
     exit(0)
 }
 NSApplication.shared.run()
