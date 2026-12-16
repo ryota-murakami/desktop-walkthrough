@@ -196,9 +196,13 @@ export function pageMarkdown(page: {
  * the audience markers `dw explain` and `dw handout` already read. Called by {@link pageMarkdown}.
  *
  * @param forms - The block as the HUD shows it, and as a Handout shows it.
- * @returns The block once when both forms are equal; else the HUD's form in a `hud-only` block followed
- *   by the Handout's form in a `handout-only` block, each marker on a line of its own with an empty line
- *   before and after.
+ * @returns
+ * - The block once when both forms are equal
+ * - Else the HUD's form in a `hud-only` block followed by the Handout's form in a `handout-only` block,
+ *   each marker on a line of its own with an empty line before and after
+ * - The Handout's form once when a form holds a line that reads as an audience marker itself (a meaning
+ *   written with markers, a paused file that holds one): a block inside a block is one `dw` refuses to
+ *   show, and of the two forms the Handout's is the one both readers may see
  * @example
  * forTwoReaders(['count = 3', 'count = 3']) // => 'count = 3'
  * forTwoReaders(['key = abc', 'key = •••'])
@@ -206,6 +210,7 @@ export function pageMarkdown(page: {
  */
 export function forTwoReaders([hud, handout]: [hud: string, handout: string]): string {
   if (hud === handout) return hud
+  if (AUDIENCE_MARKER_LINE.test(hud) || AUDIENCE_MARKER_LINE.test(handout)) return handout
   return [
     '<!-- hud-only -->',
     hud,
@@ -215,6 +220,9 @@ export function forTwoReaders([hud, handout]: [hud: string, handout: string]): s
     '<!-- /handout-only -->',
   ].join('\n\n')
 }
+
+/** A line that `dw` reads as an audience marker (scripts/dw, `explain_filter`), opening or closing. */
+const AUDIENCE_MARKER_LINE = /^ {0,3}<!-- \/?(?:hud|handout)-only -->[ \t]*$/m
 
 /** The paused position as one line: the file and line, the frame's label, the session. */
 function positionLine(snapshot: PauseSnapshot, shown: (text: string) => string): string {

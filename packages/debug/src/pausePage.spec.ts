@@ -542,17 +542,26 @@ test('a step name with a blank line in it is one line of the list', () => {
 //   a hud-only block and the Handout's form in a handout-only block, each marker on a line of its own;
 //   fails_when=the markers are written around a block whose forms are equal (every page would grow), the two forms
 //   share a line with a marker (dw would read the marker as text and show both), or the Handout's form comes first;
+//   or a block that holds a marker line of its own is put inside another block (dw refuses to show such a page);
 //   no_claim=that dw leaves the other reader's block out (scripts/dw-check, scripts/handout-check)
 test('a block is written once when both readers get the same, and as a marked pair when a mask changes it', () => {
   // Arrange / Act
   const once = forTwoReaders(['count = 3', 'count = 3'])
   const pair = forTwoReaders(['key = abc', 'key = •••'])
 
+  // A meaning the agent wrote with a marker of its own, and a mask that changes it
+  const withMarker = forTwoReaders([
+    'key = abc\n\n<!-- hud-only -->\n\nfor the user\n\n<!-- /hud-only -->',
+    'key = •••\n\n<!-- hud-only -->\n\nfor the user\n\n<!-- /hud-only -->',
+  ])
+
   // Assert
   expect(once).toBe('count = 3')
   expect(pair).toBe(
     '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->',
   )
+  // A block inside a block is one dw refuses to show: the form both readers may see is written once
+  expect(withMarker).toBe('key = •••\n\n<!-- hud-only -->\n\nfor the user\n\n<!-- /hud-only -->')
 })
 
 // Value: protects=issue 113, criterion 3: at a Pause the user sees a value as it is, and a Handout gets it masked. The
