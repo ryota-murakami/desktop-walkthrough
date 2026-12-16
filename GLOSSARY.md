@@ -121,7 +121,7 @@ The line that shows, while a turn runs, that the agent works, for how long and h
 _Avoid_: working line, status line (that is the user's own line under the Input box)
 
 **Input box**:
-The place in the Mirror where the user writes a Prompt: a text box of the HUD's own at the Mirror's foot, under the conversation, with a row that names its keys and a send button.
+The place in the Mirror where the user writes a Prompt: a text view of the HUD's own at the Mirror's foot, under the conversation, with a row that names its keys and a send button.
 _Avoid_: message box, text box, prompt box
 
 **Prompt**:
