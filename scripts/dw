@@ -1579,7 +1579,8 @@ release_ask_waiter() {
 # its process has ended, not only that hud.pid is gone: a HUD that quits removes that file first and ends a
 # moment later, and the next HUD must not start beside it. Called by cmd_start (a HUD an earlier walkthrough
 # left) and cmd_end, right after they wrote the quit file, with the pid they read before they wrote it (PID: once
-# asked, the HUD may remove hud.pid before this function could read it); they kill a HUD that is still there afterwards
+# asked, the HUD may remove hud.pid before this function could read it). Status 1 when the HUD is still there at
+# the limit: the callers then end the process by that pid
 wait_hud_gone() {
   local ticks="$1" pid="${2:-}" i
   for ((i = 0; i < ticks; i++)); do
@@ -1588,7 +1589,8 @@ wait_hud_gone() {
     fi
     sleep 0.05
   done
-  return 0
+  # Still there at the limit: the caller ends it, by the pid it read (hud.pid may be gone by now)
+  return 1
 }
 
 # True when ask.json is there and names card ID. Read with the shell alone: a wait without a limit asks this once a
@@ -5286,8 +5288,9 @@ cmd_start() {
   if hud_alive; then
     # Read before the HUD is asked: it removes hud.pid a moment before its process ends
     old_hud=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
-    touch "$DW_HOME/quit"; wait_hud_gone 30 "$old_hud"
-    hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
+    touch "$DW_HOME/quit"
+    # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
+    wait_hud_gone 30 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
@@ -5534,8 +5537,8 @@ cmd_end() {
     # Read before the HUD is asked: it removes hud.pid a moment before its process ends
     old_hud=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
     touch "$DW_HOME/quit"
-    wait_hud_gone 60 "$old_hud"
-    hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
+    # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
+    wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
