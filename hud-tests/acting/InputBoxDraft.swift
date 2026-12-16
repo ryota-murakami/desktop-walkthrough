@@ -24,8 +24,8 @@ extension ActingCheck {
         hud.inputBox.tick()
     }
 
-    /// W150 to W158, the cases the design review of the built box added (W163 to W170), and the two of the review
-    /// before the pull request (W171, W172).
+    /// W150 to W158, the cases the design review of the built box added (W163 to W170), and the three of the review
+    /// before the pull request (W171 to W173).
     func phaseInputBox() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -156,7 +156,8 @@ extension ActingCheck {
         //   fails_when=the HUD reads through a link at the Draft's path, shows a megabyte of text it never wrote,
         //   shows broken letters, or prints the file's content into its log;
         //   a part file an earlier HUD left when it was ended in the middle of a write is removed by the HUD that
-        //   starts: no clear and no sent Prompt would ever take that text off the disk;
+        //   starts: no clear and no sent Prompt would ever take that text off the disk; and the file of the box's
+        //   height is read as a plain file too (a link there is not followed);
         //   why_new=W151 starts a HUD on a Draft the box wrote; nothing started one on a file the box would refuse;
         //   seam=none; no_claim=what the next edit does to that file (the box's own write takes its place)
         var w170 = Expectation()
@@ -195,11 +196,16 @@ extension ActingCheck {
         // Arrange: the part file of a write that was cut off, and no Draft
         let cutOff = firstLaunchFolder("cut-off-draft", appliedBefore: true, frames: earlierFrames())
         try? "書き込みの途中で終わった下書き".write(toFile: "\(cutOff)/mirror-draft.txt.part", atomically: true, encoding: .utf8)
+        // And the file of the box's height is a link to a file that says 12 lines
+        try? "12\n".write(toFile: "\(cutOff)/elsewhere-height", atomically: true, encoding: .utf8)
+        try? FileManager.default.createSymbolicLink(atPath: "\(cutOff)/mirror-input-height", withDestinationPath: "\(cutOff)/elsewhere-height")
         // Act: a HUD starts on it
         let afterCutOff = firstLaunch(in: cutOff)
         // Assert
-        w170.equal(["box [\(afterCutOff?.inputText ?? "no report")]", "part file \(exists("\(cutOff)/mirror-draft.txt.part") ? "there" : "gone")"],
-                   ["box []", "part file gone"], "a HUD started on a folder with the part file of a Draft and no Draft")
+        w170.equal(["box [\(afterCutOff?.inputText ?? "no report")]", "part file \(exists("\(cutOff)/mirror-draft.txt.part") ? "there" : "gone")",
+                    "\(afterCutOff?.inputLines ?? -1) lines"],
+                   ["box []", "part file gone", "3 lines"],
+                   "a HUD started on a folder with the part file of a Draft, no Draft, and a link where the box's height is kept")
         report.record("W170", "a file at the Draft's path that the box did not write (a link, over 1 MB, no UTF-8) is not put into the box, stays as it is and is named in the log without its content", w170)
 
         // W152. Value: protects=issue 98: a Prompt that could not be written into the inbox is lost nowhere: the text,
@@ -318,11 +324,14 @@ extension ActingCheck {
         report.record("W163", "a Draft over 1 MB is not written: the box says it is not saved, and the file keeps the last text that fit", w163)
 
         // W154. Value: protects=issue 98: text that reaches the box without a key (a dictation tool's insertText,
-        //   accessibility) counts like typed text for `typing`, the Draft file, the hint and the send button; and one Esc
-        //   selects nothing, so such text then goes in at the caret and replaces nothing; two Esc clear and undo brings
-        //   the text back, with the caret where it was and nothing selected;
-        //   fails_when=only keys feed the Draft and the hold, or the first Esc or the undo selects everything and
-        //   the next insertion replaces the Draft;
+        //   accessibility) counts like typed text for `typing`, the Draft file, the hint and the send button; a new
+        //   line asked for without the Return key breaks the line and sends nothing; and one Esc
+        //   selects nothing, so such text then goes in at the caret and replaces nothing; a key equivalent after
+        //   that Esc ends its wait; two Esc clear and undo brings the text back, with the caret where it was and
+        //   nothing selected;
+        //   fails_when=only keys feed the Draft and the hold, a tool's new line sends a Prompt half spoken, the first
+        //   Esc or the undo selects everything and the next insertion replaces the Draft, or Esc, Command-A, Esc
+        //   clears the Draft;
         //   no_claim=real keys and a real composition (P11, P15, P16); that undo after typing takes back the clear
         //   alone (the app's event loop ends each event's undo group; this check's one callback does not)
         var w154 = Expectation()
@@ -335,15 +344,28 @@ extension ActingCheck {
         let dictatedHolds = reach { exists(typingPath) }
         pass(0.6)
         let dictated = [draftOnFile ?? "(no file)", boxHint, "send \(hud.inputBox.sendButton.isEnabled)"]
+        // Act: the tool asks for a new line, and no Return key is pressed
+        let linesBeforeNewLine = inboxLineCount
+        hud.inputBox.textView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        settle()
+        let afterNewLine = [hud.inputBox.text, "\(inboxLineCount - linesBeforeNewLine) line"]
         hud.inputBox.textView.setAccessibilityValue("アクセシビリティで入れた文")
         settle()
         pass(0.6)
         let viaAccessibility = [hud.inputBox.text, draftOnFile ?? "(no file)"]
-        // Act: one Esc, then an insertion at the caret
         boxKeyboard(true, window: window)
         boxText("消さない下書き")
         settle()
         hud.inputBox.textView.setSelectedRange(NSRange(location: 3, length: 0))
+        // Act: one Esc, then Command-A as the window hands a key equivalent to its views (it never comes as a keyDown)
+        hud.inputBox.press(.escape(isRepeat: false))
+        var aroundKeyEquivalent = ["mark \(hud.inputBox.showsEscMark)"]
+        if let commandA = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: hud.mirror.windowNumber,
+                                           context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0) {
+            _ = hud.inputBox.textView.performKeyEquivalent(with: commandA)
+        }
+        aroundKeyEquivalent += ["mark \(hud.inputBox.showsEscMark)", boxHint]
+        // Act: one Esc again, then an insertion at the caret
         hud.inputBox.press(.escape(isRepeat: false))
         let armed = ["mark \(hud.inputBox.showsEscMark)", boxHint, NSStringFromRange(hud.inputBox.textView.selectedRange()), hud.inputBox.text]
         hud.inputBox.textView.insertText("い", replacementRange: hud.inputBox.textView.selectedRange())
@@ -363,7 +385,9 @@ extension ActingCheck {
         // Assert
         w154.equal(dictatedHolds, true, "typing on file after a text was inserted without a key")
         w154.equal(dictated, ["音声で入れた文", "⇧⏎ 改行 · Esc 2 回で消去", "send true"], "the Draft file, the hint and the send button after that text")
+        w154.equal(afterNewLine, ["音声で入れた文\n", "0 line"], "the box and the inbox after a new line was asked for with no Return key pressed")
         w154.equal(viaAccessibility, ["アクセシビリティで入れた文", "アクセシビリティで入れた文"], "the box and the Draft file after accessibility set the value")
+        w154.equal(aroundKeyEquivalent, ["mark true", "mark false", "⇧⏎ 改行 · Esc 2 回で消去"], "the mark after one Esc, and the mark and the hint after Command-A")
         w154.equal(armed, ["mark true", "もう一度 Esc で消去", "{3, 0}", "消さない下書き"], "the mark, the hint, the selection and the text after one Esc")
         w154.equal(afterInsertion, ["消さないい下書き", "mark false", "⇧⏎ 改行 · Esc 2 回で消去"], "the text, the mark and the hint after an insertion at the caret")
         w154.equal(cleared, ["", "消去しました · ⌘Z で元に戻す", "消去しました"], "the text and the hint after two Esc, and what VoiceOver heard")
@@ -425,6 +449,61 @@ extension ActingCheck {
         report.record("W171", "a Draft cleared by the second Esc comes back by Command-Z also after Up showed the history, each time with the caret where it was and nothing selected", w171)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
+
+        // W173. Value: protects=the review before issue 98's pull request: through compositions of the input method
+        //   the Draft file holds what is confirmed. While a phrase is typed over a selection, or committed text is
+        //   converted again, it holds the whole text from before; once a phrase is confirmed and the next begun in
+        //   the same turn, it holds that phrase, also when it is shorter than the text it replaced;
+        //   fails_when=the file waits for a moment without a composition (a sentence then never reaches it), drops
+        //   the part of the text a conversion done again holds open, or keeps the text a confirmed phrase replaced;
+        //   why_new=P17 and P18 show it with the system's Japanese input method, where one is installed; nothing
+        //   showed it on a system without one, and nothing typed over a selection;
+        //   seam=the input method's own calls, made by the check: setMarkedText and insertText of NSTextInputClient;
+        //   no_claim=which calls the system's input method makes for its keys (P15, P17, P18)
+        var w173 = Expectation()
+        let composed = hud.inputBox.textView
+        let noRange = NSRange(location: NSNotFound, length: 0)
+        // Arrange: a Draft on file
+        boxKeyboard(true, window: window)
+        boxText("abcdef")
+        settle()
+        pass(0.6)
+        var draftThroughCompositions = [draftOnFile ?? "(no file)"]
+        // Act: the whole text selected and a phrase typed over it: its composition stands in the selection's place
+        composed.setSelectedRange(NSRange(location: 0, length: 6))
+        composed.setMarkedText("にほんご", selectedRange: NSRange(location: 4, length: 0), replacementRange: noRange)
+        settle()
+        pass(0.6)
+        draftThroughCompositions.append(draftOnFile ?? "(no file)")
+        // Act: the phrase is confirmed and the next one begun before the box looks at its text
+        composed.insertText("日本語", replacementRange: noRange)
+        composed.setMarkedText("を", selectedRange: NSRange(location: 1, length: 0), replacementRange: noRange)
+        let shownMeanwhile = hud.inputBox.text
+        settle()
+        pass(0.6)
+        draftThroughCompositions.append(draftOnFile ?? "(no file)")
+        // Act: that phrase is confirmed too
+        composed.insertText("を", replacementRange: noRange)
+        settle()
+        pass(0.6)
+        draftThroughCompositions.append(draftOnFile ?? "(no file)")
+        // Act: the first three letters are converted again, and another candidate is confirmed
+        composed.setMarkedText("にほんご", selectedRange: NSRange(location: 4, length: 0), replacementRange: NSRange(location: 0, length: 3))
+        settle()
+        pass(0.6)
+        draftThroughCompositions.append(draftOnFile ?? "(no file)")
+        composed.insertText("二本語", replacementRange: noRange)
+        settle()
+        pass(0.6)
+        draftThroughCompositions.append(draftOnFile ?? "(no file)")
+        boxText("")
+        settle()
+        // Assert
+        w173.equal(shownMeanwhile, "日本語を", "the box's text with the first phrase confirmed and the second being composed")
+        w173.equal(draftThroughCompositions, ["abcdef", "abcdef", "日本語", "日本語を", "日本語を", "二本語を"],
+                   "the Draft file: before, while a phrase is typed over the whole text, once that phrase is confirmed and the next begun, "
+                   + "once the next is confirmed, while the first three letters are converted again, and once another candidate is confirmed")
+        report.record("W173", "through compositions the Draft file holds what is confirmed: the text from before while a composition stands in its place, and each phrase once it is confirmed", w173)
 
         // W155. Value: protects=issue 98 with the Draft part of issue 91: the Draft is the HUD's, not the page's: the
         //   Mirror's page loading again leaves the box's text, its selection, the Draft file and the hold as they were;

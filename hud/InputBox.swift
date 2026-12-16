@@ -60,6 +60,28 @@ final class InputTextView: NSTextView {
         super.mouseDown(with: event)
     }
 
+    /// A key equivalent (Command-A, Command-C) is a key too: it ends the wait for the second Esc. Such a key
+    /// goes to the menu and never comes through {@link keyDown}, so Esc, Command-A, Esc cleared the Draft.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, event.keyCode != UInt16(kVK_Escape) { box?.endEscWait() }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// Tell the box what a composition that begins takes the place of, before its marked text goes in.
+    ///
+    /// Why it exists: the Draft file holds the text without what is being composed, but the whole text from
+    /// before while the composition stands in the place of text that was there ({@link DraftSaveRule.committed}).
+    /// Only this call says which it is: the range the input method names, else the selection. Called by the
+    /// input method through `NSTextInputClient`.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        // Marked text that goes in while none is there: a composition begins
+        if !hasMarkedText() {
+            let replaced = replacementRange.location != NSNotFound ? replacementRange : self.selectedRange()
+            box?.compositionBegins(replacing: replaced.length)
+        }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
     /// The commands of Return, Esc, Up and Down go to the box; the rest is the text view's own.
     override func doCommand(by selector: Selector) {
         guard let box, let key = inputKey(for: selector) else {
@@ -76,7 +98,12 @@ final class InputTextView: NSTextView {
         let flags = keyEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
-            return .enter(shift: flags.contains(.shift), option: flags.contains(.option), isRepeat: keyEvent?.isARepeat ?? false)
+            // Return itself, or Enter of the keypad: nothing else sends. A new line asked for without that key (a
+            // dictation tool, accessibility) is a line break, as with Shift
+            guard let keyEvent, keyEvent.keyCode == UInt16(kVK_Return) || keyEvent.keyCode == UInt16(kVK_ANSI_KeypadEnter) else {
+                return .enter(shift: true, option: false)
+            }
+            return .enter(shift: flags.contains(.shift), option: flags.contains(.option), isRepeat: keyEvent.isARepeat)
         case #selector(NSResponder.insertLineBreak(_:)):
             // Control+Return: a line break, like Shift+Return
             return .enter(shift: true, option: false)
@@ -400,6 +427,10 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// The text without what the input method still holds open ({@link DraftSaveRule.committed}): what the Draft
     /// file is to hold.
     private var committedText = ""
+    /// The whole text from before the composition that is open, when that composition took the place of text that
+    /// was there (a conversion done again, typing over a selection); nil when it began at a caret, and when no
+    /// composition is open.
+    private var textBeforeComposition: String?
     /// What the Draft file holds; empty when there is none of the box's own.
     private var savedText = ""
     /// When the committed text last changed, and when it first changed since the last write; nil when it is on file.
@@ -561,7 +592,9 @@ final class InputBox: NSView, NSTextViewDelegate {
             self.syncPending = true
             DispatchQueue.main.async { [weak self] in self?.syncAfterEdit() }
         }
-        if let stored = try? String(contentsOfFile: mirrorInputHeightPath, encoding: .utf8) {
+        // The box's own file of a few bytes: read as a plain file, never through a link and never from a pipe,
+        // which would keep the HUD from starting ({@link readPlainFile})
+        if let data = readPlainFile(atPath: mirrorInputHeightPath, maxBytes: 16), let stored = String(data: data, encoding: .utf8) {
             userLeastLines = InputBoxRule.userLeast(from: stored)
         }
         applyZoom()
@@ -708,9 +741,20 @@ final class InputBox: NSView, NSTextViewDelegate {
                 onDraftChange()
             }
         }
-        noteDraft(text: text, marked: textView.hasMarkedText() ? textView.markedRange() : nil, now: clock())
+        let marked = textView.hasMarkedText() ? textView.markedRange() : nil
+        // No composition is open: nothing stands in the place of other text
+        if marked == nil { textBeforeComposition = nil }
+        noteDraft(text: text, marked: marked, now: clock())
         layoutLines()
         refresh()
+    }
+
+    /// A composition of the input method begins. Called by {@link InputTextView.setMarkedText} before the marked
+    /// text goes in, so `textView.string` is still the text from before.
+    ///
+    /// @param replaced - How many UTF-16 units of the text the composition takes the place of; 0 at a caret.
+    func compositionBegins(replacing replaced: Int) {
+        textBeforeComposition = replaced > 0 ? textView.string : nil
     }
 
     /// Show what the rule says now: the hint, the send button, the mark of the first Esc; and set the timer to
@@ -855,7 +899,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// @param marked - The range the input method holds open, nil while no composition is open.
     /// @param now - The HUD's clock, in seconds.
     private func noteDraft(text: String, marked: NSRange?, now: TimeInterval) {
-        let committed = DraftSaveRule.committed(text: text, marked: marked, previous: committedText)
+        let committed = DraftSaveRule.committed(text: text, marked: marked, textBefore: textBeforeComposition)
         if committed != committedText {
             committedText = committed
             // Back to what is on file: nothing waits, and a write that failed before has nothing left to say

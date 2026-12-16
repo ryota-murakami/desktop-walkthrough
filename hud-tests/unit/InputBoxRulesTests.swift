@@ -229,9 +229,23 @@ func inputBoxKeyTests(_ report: TestReport) {
         rule.didSend("送れた", now: 7)
         let afterSend = rule.hint(text: "", isComposing: false, isBusy: false, now: 7.5)
         let recall = rule.action(for: .up, state: box(""), now: 8)
+        // Act: a recalled Prompt that cannot be sent, then Up to the one before it
+        var walking = InputBoxRule()
+        walking.didSend("一つ目", now: 1)
+        walking.didSend("二つ目", now: 2)
+        _ = walking.action(for: .up, state: box(""), now: 10)
+        walking.textChanged(to: "二つ目")
+        walking.didNotSend()
+        let underTheFailedOne = walking.hint(text: "二つ目", isComposing: false, isBusy: false, now: 10)
+        let older = walking.action(for: .up, state: box("二つ目"), now: 11)
+        walking.textChanged(to: "一つ目")
+        let underTheOlderOne = walking.hint(text: "一つ目", isComposing: false, isBusy: false, now: 11)
+        let stillWalking = walking.action(for: .down, state: box("一つ目"), now: 12)
         // Assert
         expect.equal([whileFailed, afterEdit, afterSend], [.notSent, .holdsText, .sent], "the hint after a failed send, after an edit, after a Prompt that went out")
         expect.equal([recallNothing, recall], [.nothing, .show("送れた")], "Up in an empty box after the failed send, and after the sent one")
+        expect.equal([underTheFailedOne, underTheOlderOne], [.notSent, .holdsText], "the hint under a recalled Prompt that was not sent, and under the Prompt before it once Up showed that one")
+        expect.equal([older, stillWalking], [.show("一つ目"), .show("二つ目")], "Up from the Prompt that was not sent, and Down from the one before it (the walk goes on)")
     }
 }
 
@@ -415,21 +429,29 @@ func inputBoxDraftTests(_ report: TestReport) {
     //   2 s after its first unsaved change at the latest; a composition never reaches the file, and it holds back
     //   neither the write nor a phrase confirmed just before it began: the input method confirms one phrase and
     //   opens the next in one key, so a sentence has no moment without a composition (the review before the pull
-    //   request); a conversion of committed text done again leaves the whole text from before it;
+    //   request); a composition that stands in the place of text that was there (a conversion done again, typing
+    //   over a selection) leaves the whole text from before it, until its first phrase is confirmed;
     //   fails_when=typing without a pause never writes, the phrases of a sentence stay off the file until the
-    //   sentence ends, a conversion done again drops a part of the text from the file, or the size a Draft is
-    //   written up to differs from the size it is read back up to;
+    //   sentence ends, a conversion done again drops a part of the text from the file, a phrase confirmed over a
+    //   longer selection stays off the file (the lengths of the texts cannot tell the cases apart), or the size a
+    //   Draft is written up to differs from the size it is read back up to;
     //   no_claim=the write itself and its moments in the running HUD (W150, W163, P17)
     report.test("U363", "the committed text is written 0.5 s after its last change and 2 s after its first at the latest, and a composition never reaches it") { expect in
         // Arrange & Act: what counts as committed. The marked range is the input method's, in UTF-16 units
-        let typed = DraftSaveRule.committed(text: "日本語を", marked: nil, previous: "日本語")
-        let composing = DraftSaveRule.committed(text: "日本語をにゅうりょく", marked: NSRange(location: 4, length: 6), previous: "日本語を")
-        // "を" was confirmed and "にゅうりょく" begun before the box looked at its text
-        let confirmedThenComposing = DraftSaveRule.committed(text: "日本語をにゅうりょく", marked: NSRange(location: 4, length: 6), previous: "日本語")
-        let composingInTheMiddle = DraftSaveRule.committed(text: "日本にゅう語を", marked: NSRange(location: 2, length: 3), previous: "日本語を")
-        let convertingAgain = DraftSaveRule.committed(text: "にほんごを", marked: NSRange(location: 0, length: 4), previous: "日本語を")
-        let rangeOutsideTheText = DraftSaveRule.committed(text: "日本語", marked: NSRange(location: 2, length: 5), previous: "日本")
-        let noRangeWithALength = DraftSaveRule.committed(text: "日本語", marked: NSRange(location: NSNotFound, length: 1), previous: "日本")
+        let typed = DraftSaveRule.committed(text: "日本語を", marked: nil, textBefore: nil)
+        let composing = DraftSaveRule.committed(text: "日本語をにゅうりょく", marked: NSRange(location: 4, length: 6), textBefore: nil)
+        let composingInTheMiddle = DraftSaveRule.committed(text: "日本にゅう語を", marked: NSRange(location: 2, length: 3), textBefore: nil)
+        // A conversion of committed text done again, and a phrase typed over a selection: the composition stands in
+        // the place of text that was there, and the box says which text
+        let convertingAgain = DraftSaveRule.committed(text: "にほんごを", marked: NSRange(location: 0, length: 4), textBefore: "日本語を")
+        let typingOverASelection = DraftSaveRule.committed(text: "に", marked: NSRange(location: 0, length: 1), textBefore: "abcdef")
+        // The phrase typed over that selection is confirmed and the next one begun at the caret: shorter than the
+        // text from before, and the user's text all the same
+        let confirmedOverASelection = DraftSaveRule.committed(text: "日本語を", marked: NSRange(location: 3, length: 1), textBefore: nil)
+        // No composition is open: a text from before that the box still holds says nothing
+        let notComposing = DraftSaveRule.committed(text: "日本語", marked: nil, textBefore: "abcdef")
+        let rangeOutsideTheText = DraftSaveRule.committed(text: "日本語", marked: NSRange(location: 2, length: 5), textBefore: nil)
+        let noRangeWithALength = DraftSaveRule.committed(text: "日本語", marked: NSRange(location: NSNotFound, length: 1), textBefore: nil)
         // When it is written
         let afterOneChange = DraftSaveRule.due(lastChange: 10, firstUnsaved: 10)
         let whileTyping = DraftSaveRule.due(lastChange: 11.8, firstUnsaved: 10)
@@ -439,11 +461,13 @@ func inputBoxDraftTests(_ report: TestReport) {
         let fits = [String(repeating: "a", count: 1_048_576), String(repeating: "a", count: 1_048_577),
                     String(repeating: "あ", count: 349_525), String(repeating: "あ", count: 349_526)].map { DraftSaveRule.fits($0) }
         // Assert
-        expect.equal([typed, composing, confirmedThenComposing, composingInTheMiddle, convertingAgain, rangeOutsideTheText, noRangeWithALength],
-                     ["日本語を", "日本語を", "日本語を", "日本語を", "日本語を", "日本", "日本"],
-                     "the committed text after typing, during a composition, during one that began right after a phrase was confirmed, "
-                     + "during one inside the text, during a conversion of committed text again, with a marked range that ends outside the "
-                     + "text, and with one that starts at NSNotFound")
+        expect.equal([typed, composing, composingInTheMiddle], ["日本語を", "日本語を", "日本語を"],
+                     "the committed text after typing, during a composition at the text's end, and during one inside the text")
+        expect.equal([convertingAgain, typingOverASelection, confirmedOverASelection, notComposing], ["日本語を", "abcdef", "日本語", "日本語"],
+                     "the committed text during a conversion of committed text again, while a phrase is typed over a selection, once that "
+                     + "phrase is confirmed and the next begun, and with no composition open and a text from before left over")
+        expect.equal([rangeOutsideTheText, noRangeWithALength], ["日本語", "日本語"],
+                     "the committed text with a marked range that ends outside the text, and with one that starts at NSNotFound")
         expect.equal([afterOneChange, whileTyping, atTheCap, saved], [10.5, 12, 12, nil],
                      "the write is due: after one change at 10 s, with changes up to 11.8 s, up to 12.3 s, with nothing unsaved")
         expect.equal(fits, [true, false, true, false],

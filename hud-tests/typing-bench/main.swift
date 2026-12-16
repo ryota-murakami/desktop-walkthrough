@@ -598,6 +598,8 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
     let source = CGEventSource(stateID: .hidSystemState)
     var times: [Double] = []
     var lost = 0
+    // What the page took before the first key (the warm-up) says nothing about the keys
+    let takenBeforeTheKeys = page?.takes.count ?? 0
     // The priority of the page's process, read at every tenth key
     var priorities: [String] = []
     for key in 0..<keyCount {
@@ -621,6 +623,11 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
             times.append((box.changedAt - posted) * 1000)
         } else {
             lost += 1
+            // A key that showed nothing: with the keyboard gone from the box, the next keys would go to whatever
+            // has it now. Looked at only here, so a run that loses no key does no more work than before
+            if !box.hasKeyboard() {
+                fail("\(label): the box lost the keyboard at key \(key + 1) of \(keyCount): no further key is posted, and nothing was measured")
+            }
         }
         if box.isComposing { sawComposition = true }
         // Without the input method the letters would go in as they are and Return would send them: stop there
@@ -658,12 +665,13 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
                        page.takes.count, median(page.takes.map(\.inCall)), median(page.takes.map(\.drawn)), median(page.takes.map(\.toFrame)))
     }
     restore()
-    // A row with rewrites measures nothing unless the page took them
-    if updatesPerSecond > 0, page?.takes.isEmpty ?? true {
+    // A row with rewrites measures nothing unless the page took them while the keys were typed: the ones it took
+    // in the warm-up before the first key do not count
+    if updatesPerSecond > 0, (page?.takes.count ?? 0) <= takenBeforeTheKeys {
         fail("\(label): the page took no Transcript while the keys were typed: the row does not show what the rewrites cost")
     }
     // What the keys make: a, b, c and Delete leave "ab" each round; each whole round of the Japanese keys leaves 日本語
-    // (a round cut off leaves a composition after them, which is not compared)
+    // (a round cut off leaves a composition after them, which is not compared: whole rounds leave nothing after them)
     var made = ""
     if isJapanese {
         made = String(repeating: "日本語", count: keyCount / sequence.count)
@@ -673,7 +681,8 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
         }
     }
     let shown = box.text
-    let isRight = isJapanese ? shown.hasPrefix(made) : shown == made
+    let endsInARoundCutOff = isJapanese && keyCount % sequence.count != 0
+    let isRight = endsInARoundCutOff ? shown.hasPrefix(made) : shown == made
     let verdict = isRight ? "ok" : "wrong (\(String(reflecting: String(shown.suffix(16)))), expected \(String(reflecting: String(made.suffix(16)))))"
     print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttext=\(verdict)\ttranscript=\(size / 1024) KB in \(writer.rowsWritten) Rows\(cost)")
     exit(0)

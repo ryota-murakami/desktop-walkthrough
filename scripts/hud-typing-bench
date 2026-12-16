@@ -77,6 +77,8 @@ case "$rows" in ''|*[!0-9]*) echo "hud-typing-bench: --rows takes a whole number
 case "$shape" in walkthrough|tables) ;; *) echo "hud-typing-bench: --shape takes walkthrough or tables" >&2; exit 2 ;; esac
 case "$typing" in plain|japanese) ;; *) echo "hud-typing-bench: --typing takes plain or japanese" >&2; exit 2 ;; esac
 
+# A relative --tree is the caller's: made whole before the folder changes
+if [ -n "$tree" ] && [ -d "$tree" ]; then tree=$(cd "$tree" && pwd); fi
 cd "$(dirname "$0")/.." || exit 1
 here=$(pwd)
 tree="${tree:-$here}"

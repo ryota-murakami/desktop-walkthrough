@@ -294,12 +294,14 @@ struct InputBoxRule: Equatable {
             clearedAt = nil
             sentAt = nil
         }
+        // Another text is in the box: what the row said about the one before is over, also when the history put
+        // the new one in (a recalled Prompt that could not be sent, then Up: the notice stood under another Prompt)
+        wasNotSent = false
+        draftRestored = false
         // The text the history itself put in is no edit
         if let recalled, text == recalled { return }
         recalled = nil
         history.reset()
-        wasNotSent = false
-        draftRestored = false
     }
 
     /// The wait for the second Esc ends without a clear: the keyboard left the box, the user clicked in it, or a
@@ -525,30 +527,35 @@ enum DraftSaveRule {
     ///
     /// Why the marked range matters: the Japanese input method confirms one phrase and opens the next in the
     /// same key, so while a sentence is typed there is no moment without a composition. Waiting for one kept
-    /// every confirmed phrase off the file until the sentence was over (the review before the pull request). A
-    /// conversion of committed text done again is the other case: there the marked range covers text that was
-    /// committed, and the text without it is shorter than what was committed before. Then the file keeps the
-    /// whole text from before the conversion.
+    /// every confirmed phrase off the file until the sentence was over (the review before the pull request).
+    ///
+    /// Why `textBefore`: a composition can stand in the place of text that was there: a conversion of committed
+    /// text done again, or typing over a selection. Until it is confirmed, that text is the user's last word,
+    /// and the file keeps the whole text from before. Only the box knows which case it is (the input method
+    /// says what its marked text replaces as the composition begins, `InputTextView.setMarkedText`), so the box
+    /// says it here; the lengths of the texts cannot tell (a short phrase typed over a long selection looked
+    /// like a conversion done again, and its confirmed part stayed off the file).
     ///
     /// @param text - The box's text now.
     /// @param marked - The range the input method holds open, in UTF-16 units; nil while no composition is open.
-    /// @param previous - The committed text so far.
-    /// @returns `text` while no composition is open; with one open, the text without the marked range when that
-    ///   is as long as `previous` or longer, `previous` otherwise.
+    /// @param textBefore - The whole text from before the composition that is open, when that composition took
+    ///   the place of text that was there; nil when it began at a caret.
+    /// @returns `text` while no composition is open; with one open, `textBefore` when there is one, else the
+    ///   text without the marked range.
     ///
     /// @example
     /// ```swift
-    /// DraftSaveRule.committed(text: "日本語を", marked: NSRange(location: 3, length: 1), previous: "") // "日本語"
-    /// DraftSaveRule.committed(text: "にほんご", marked: NSRange(location: 0, length: 4), previous: "日本語") // "日本語"
+    /// DraftSaveRule.committed(text: "日本語を", marked: NSRange(location: 3, length: 1), textBefore: nil) // "日本語"
+    /// DraftSaveRule.committed(text: "にほんご", marked: NSRange(location: 0, length: 4), textBefore: "日本語") // "日本語"
     /// ```
-    static func committed(text: String, marked: NSRange?, previous: String) -> String {
+    static func committed(text: String, marked: NSRange?, textBefore: String?) -> String {
         guard let marked, marked.length > 0 else { return text }
+        if let textBefore { return textBefore }
         let whole = text as NSString
-        // A range that does not lie in the text says nothing: the text from before stands. (Compared without
-        // adding location and length: "no range" is the largest number there is.)
-        guard marked.location >= 0, marked.length <= whole.length, marked.location <= whole.length - marked.length else { return previous }
-        let settled = whole.replacingCharacters(in: marked, with: "")
-        return (settled as NSString).length >= (previous as NSString).length ? settled : previous
+        // A range that does not lie in the text takes nothing out of it. (Compared without adding location and
+        // length: "no range" is the largest number there is.)
+        guard marked.location >= 0, marked.length <= whole.length, marked.location <= whole.length - marked.length else { return text }
+        return whole.replacingCharacters(in: marked, with: "")
     }
 
     /// When the committed text must be written.
