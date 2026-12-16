@@ -504,10 +504,10 @@ extension InputBoxRule {
 ///
 /// Why it exists: "after a pause of 0.5 s" alone never writes while the user types on, and a write that waits
 /// for the input method to finish never writes while one composition follows the next: a restart then loses a
-/// whole sentence (issue 98's review). So the file follows the committed text (the box's text without what the
-/// input method still holds open, {@link committed}), 0.5 s after it last changed and 2 s after its first change
-/// not yet on file at the latest. Called by `InputBox`, which also writes at once when the box loses the keyboard
-/// and when the HUD ends.
+/// whole sentence (issue 98's review). So the file follows the committed text (the text as it was the last time
+/// it was settled, {@link committed}), 0.5 s after it last changed and 2 s after its first change not yet on file
+/// at the latest. Called by `InputBox`, which also writes at once when the box loses the keyboard and when the
+/// HUD ends.
 enum DraftSaveRule {
     /// The pause after which the committed text is written, in seconds.
     static let pause: TimeInterval = 0.5
@@ -523,39 +523,29 @@ enum DraftSaveRule {
     /// @param text - The committed text.
     static func fits(_ text: String) -> Bool { text.utf8.count <= largestFile }
 
-    /// The committed text after a change: the box's text without what the input method still holds open.
+    /// The committed text after a change: the box's text as it was the last time it was settled.
     ///
-    /// Why the marked range matters: the Japanese input method confirms one phrase and opens the next in the
-    /// same key, so while a sentence is typed there is no moment without a composition. Waiting for one kept
-    /// every confirmed phrase off the file until the sentence was over (the review before the pull request).
-    ///
-    /// Why `textBefore`: a composition can stand in the place of text that was there: a conversion of committed
-    /// text done again, or typing over a selection. Until it is confirmed, that text is the user's last word,
-    /// and the file keeps the whole text from before. Only the box knows which case it is (the input method
-    /// says what its marked text replaces as the composition begins, `InputTextView.setMarkedText`), so the box
-    /// says it here; the lengths of the texts cannot tell (a short phrase typed over a long selection looked
-    /// like a conversion done again, and its confirmed part stayed off the file).
+    /// Settled means no composition was open: at the box's look at its text after an edit, and right after the
+    /// input method (or a tool) put text in with `insertText` and left nothing marked (`InputBox.textSettled`).
+    /// That second moment matters: the Japanese input method confirms one phrase and opens the next in the
+    /// same key, so the box's own look, a moment later, finds a composition again, and without it a whole
+    /// sentence stayed off the file (the review before the pull request). While a composition is open the
+    /// settled text stands, whatever the composition does to the text meanwhile: a conversion of committed text
+    /// done again takes that text out and puts it back as marked text, and typing over a selection replaces it.
     ///
     /// @param text - The box's text now.
-    /// @param marked - The range the input method holds open, in UTF-16 units; nil while no composition is open.
-    /// @param textBefore - The whole text from before the composition that is open, when that composition took
-    ///   the place of text that was there; nil when it began at a caret.
-    /// @returns `text` while no composition is open; with one open, `textBefore` when there is one, else the
-    ///   text without the marked range.
+    /// @param isComposing - True while the input method holds text that is not confirmed, also over text that
+    ///   was confirmed before and is converted again.
+    /// @param previous - The committed text so far.
+    /// @returns `text` while no composition is open, `previous` otherwise.
     ///
     /// @example
     /// ```swift
-    /// DraftSaveRule.committed(text: "日本語を", marked: NSRange(location: 3, length: 1), textBefore: nil) // "日本語"
-    /// DraftSaveRule.committed(text: "にほんご", marked: NSRange(location: 0, length: 4), textBefore: "日本語") // "日本語"
+    /// DraftSaveRule.committed(text: "日本語を", isComposing: false, previous: "日本語") // "日本語を"
+    /// DraftSaveRule.committed(text: "にほんごを", isComposing: true, previous: "日本語を") // "日本語を"
     /// ```
-    static func committed(text: String, marked: NSRange?, textBefore: String?) -> String {
-        guard let marked, marked.length > 0 else { return text }
-        if let textBefore { return textBefore }
-        let whole = text as NSString
-        // A range that does not lie in the text takes nothing out of it. (Compared without adding location and
-        // length: "no range" is the largest number there is.)
-        guard marked.location >= 0, marked.length <= whole.length, marked.location <= whole.length - marked.length else { return text }
-        return whole.replacingCharacters(in: marked, with: "")
+    static func committed(text: String, isComposing: Bool, previous: String) -> String {
+        isComposing ? previous : text
     }
 
     /// When the committed text must be written.

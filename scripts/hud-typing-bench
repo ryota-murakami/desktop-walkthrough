@@ -32,7 +32,9 @@
 #          --typing <kind>    plain (default): the keys a, b, c and Delete in turn; japanese: `nihongo`, Space, Return
 #                             through the system's Japanese input method (romaji), which the run selects and puts back
 #          --check            end with 1 when an idle row lost a key, shows a wrong text at the end, has a median over
-#                             50 ms or a 95th percentile over 100 ms; busy rows are printed and never fail the run
+#                             50 ms or a 95th percentile over 100 ms; a row whose times alone are over is measured
+#                             twice more and the middle run of the three counts; busy rows are printed and never
+#                             fail the run
 #          --idle-only        leave the busy rows out
 #          --keep             keep the scratch folders
 #          --notes            print each run's notes under its row: the HUD's windows as the window server counts them
@@ -133,11 +135,12 @@ fi
 # The number after NAME= in a row's line ("median=12 ms"), or nothing
 field() { sed -n "s/.*[[:space:]]$1=\\([0-9][0-9]*\\).*/\\1/p" <<< "$2"; }
 
-# One row: a scratch state folder, the stand-ins of a Bridge, then the program
+# One run of a row: a scratch state folder, the stand-ins of a Bridge, then the program
 #   $1 label, $2 page|native, $3 Transcript rewrites a second, $4 busy threads of the load (0: none)
-# Status: the program's own, or 1 when --check finds an idle row over a limit
-row() {
-  local label="$1" which="$2" updates="$3" busy="$4" scratch run status line median p95 lost over
+# Prints the row and leaves it in $line. Status: the program's own
+line=""
+run_row() {
+  local label="$1" which="$2" updates="$3" busy="$4" scratch run status
   scratch="$work/state-$RANDOM"
   mkdir -p "$scratch/bridge" "$scratch/mirror"
   printf 'typing-bench-session' > "$scratch/bridge/owner"
@@ -182,19 +185,58 @@ JSON
   # shellcheck disable=SC2086
   [ -z "$loads" ] || { kill $loads 2>/dev/null; wait $loads 2>/dev/null; }
   loads=""
-  # --check: an idle row must lose no key, end with the right text, and stay within 50 ms (median) and 100 ms (95th percentile)
-  if [ "$status" = 0 ] && [ -n "$check" ] && [ "$busy" = 0 ]; then
-    median=$(field median "$line"); p95=$(field p95 "$line"); lost=$(field lost "$line"); over=""
-    [ "${lost:-1}" = 0 ] || over="$over lost=${lost:-unread}"
-    case "$line" in *"	text=ok	"*) ;; *) over="$over text" ;; esac
-    [ -n "$median" ] && [ "$median" -le 50 ] || over="$over median=${median:-unread}>50"
-    [ -n "$p95" ] && [ "$p95" -le 100 ] || over="$over p95=${p95:-unread}>100"
-    if [ -n "$over" ]; then
-      echo "hud-typing-bench: over the limit of an idle row ($label):$over"
-      status=1
-    fi
-  fi
   return "$status"
+}
+
+# What the row in $line breaks that no second run may excuse: a key that was lost, a text that is wrong
+broken_row() {
+  local lost
+  lost=$(field lost "$line")
+  [ "${lost:-1}" = 0 ] || printf ' lost=%s' "${lost:-unread}"
+  case "$line" in *"	text=ok	"*) ;; *) printf ' text' ;; esac
+}
+
+# The times of a row over their limits: 50 ms (median) and 100 ms (95th percentile). $1 median, $2 95th percentile
+slow_row() {
+  [ -n "$1" ] && [ "$1" -le 50 ] || printf ' median=%s>50' "${1:-unread}"
+  [ -n "$2" ] && [ "$2" -le 100 ] || printf ' p95=%s>100' "${2:-unread}"
+}
+
+# The middle of three whole numbers
+middle() { printf '%s\n' "$1" "$2" "$3" | sort -n | sed -n 2p; }
+
+# One row, and with --check its limits when it is an idle row: no key lost, the right text at the end, a median of
+# 50 ms and a 95th percentile of 100 ms at most.
+# A time over its limit can be one slow moment of the machine (the first row after a start measured 127 ms where the
+# two runs after it measured 66 and 31): such a row is measured twice more and the middle run of the three counts,
+# as it does for the busy rows of issue 98's comparison. A lost key or a wrong text is never measured again.
+#   $1 label, $2 page|native, $3 Transcript rewrites a second, $4 busy threads of the load (0: none)
+# Status: the program's own, or 1 when --check finds the row over a limit
+row() {
+  local label="$1" busy="$4" status over medians p95s
+  run_row "$@"
+  status=$?
+  [ "$status" = 0 ] && [ -n "$check" ] && [ "$busy" = 0 ] || return "$status"
+  over=$(broken_row)
+  medians=$(field median "$line"); p95s=$(field p95 "$line")
+  if [ -z "$over" ] && [ -n "$(slow_row "$medians" "$p95s")" ] && [ -n "$medians" ] && [ -n "$p95s" ]; then
+    for _ in 2 3; do
+      run_row "$@" || return $?
+      over="$over$(broken_row)"
+      # A row whose times cannot be read counts for nothing
+      [ -n "$(field median "$line")" ] && [ -n "$(field p95 "$line")" ] || over="$over times=unread"
+      medians="$medians $(field median "$line")"; p95s="$p95s $(field p95 "$line")"
+    done
+    echo "hud-typing-bench: measured three times, the middle run counts ($label): medians $medians ms, 95th percentiles $p95s ms"
+    # shellcheck disable=SC2086
+    medians=$(middle $medians); p95s=$(middle $p95s)
+  fi
+  over="$over$(slow_row "$medians" "$p95s")"
+  if [ -n "$over" ]; then
+    echo "hud-typing-bench: over the limit of an idle row ($label):$over"
+    return 1
+  fi
+  return 0
 }
 
 echo "hud-typing-bench: tree $(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo "$tree"), macOS $(sw_vers -productVersion), $cores cores, $keys keys a row, a Transcript of $rows Rows ($shape), $typing typing, $load busy threads in the busy rows, box: $box"

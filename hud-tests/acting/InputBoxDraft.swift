@@ -454,8 +454,9 @@ extension ActingCheck {
         //   the Draft file holds what is confirmed. While a phrase is typed over a selection, or committed text is
         //   converted again, it holds the whole text from before; once a phrase is confirmed and the next begun in
         //   the same turn, it holds that phrase, also when it is shorter than the text it replaced;
-        //   fails_when=the file waits for a moment without a composition (a sentence then never reaches it), drops
-        //   the part of the text a conversion done again holds open, or keeps the text a confirmed phrase replaced;
+        //   fails_when=the file waits for the box's own look at the text, which finds the next composition open (a
+        //   sentence then never reaches it), drops the part of the text a conversion done again holds open, or
+        //   keeps the text a confirmed phrase replaced;
         //   why_new=P17 and P18 show it with the system's Japanese input method, where one is installed; nothing
         //   showed it on a system without one, and nothing typed over a selection;
         //   seam=the input method's own calls, made by the check: setMarkedText and insertText of NSTextInputClient;

@@ -67,19 +67,17 @@ final class InputTextView: NSTextView {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// Tell the box what a composition that begins takes the place of, before its marked text goes in.
+    /// Tell the box when text went in and no composition is left open: that text is settled.
     ///
-    /// Why it exists: the Draft file holds the text without what is being composed, but the whole text from
-    /// before while the composition stands in the place of text that was there ({@link DraftSaveRule.committed}).
-    /// Only this call says which it is: the range the input method names, else the selection. Called by the
-    /// input method through `NSTextInputClient`.
-    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        // Marked text that goes in while none is there: a composition begins
-        if !hasMarkedText() {
-            let replaced = replacementRange.location != NSNotFound ? replacementRange : self.selectedRange()
-            box?.compositionBegins(replacing: replaced.length)
-        }
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    /// Why it exists: the Draft file holds the text as it was the last time it was settled. The box looks at
+    /// its text a moment after each edit, and the Japanese input method confirms one phrase and opens the next
+    /// in the same key: by that look a composition is open again, and the confirmed phrase was never seen
+    /// settled, so a sentence stayed off the file until its end ({@link DraftSaveRule.committed}). Here the
+    /// confirmed text is seen at once. Called for every text that goes in: by the input method through
+    /// `NSTextInputClient` (a letter, a confirmed phrase), by a dictation tool, and by the box's own line break.
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        if !hasMarkedText() { box?.textSettled() }
     }
 
     /// The commands of Return, Esc, Up and Down go to the box; the rest is the text view's own.
@@ -424,13 +422,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     private(set) var hasFirstResponder = false
     /// The text the rule was last told of.
     private var syncedText = ""
-    /// The text without what the input method still holds open ({@link DraftSaveRule.committed}): what the Draft
-    /// file is to hold.
+    /// The text as it was the last time it was settled ({@link DraftSaveRule.committed}): what the Draft file is
+    /// to hold.
     private var committedText = ""
-    /// The whole text from before the composition that is open, when that composition took the place of text that
-    /// was there (a conversion done again, typing over a selection); nil when it began at a caret, and when no
-    /// composition is open.
-    private var textBeforeComposition: String?
     /// What the Draft file holds; empty when there is none of the box's own.
     private var savedText = ""
     /// When the committed text last changed, and when it first changed since the last write; nil when it is on file.
@@ -741,20 +735,16 @@ final class InputBox: NSView, NSTextViewDelegate {
                 onDraftChange()
             }
         }
-        let marked = textView.hasMarkedText() ? textView.markedRange() : nil
-        // No composition is open: nothing stands in the place of other text
-        if marked == nil { textBeforeComposition = nil }
-        noteDraft(text: text, marked: marked, now: clock())
+        noteDraft(text: text, isComposing: textView.hasMarkedText(), now: clock())
         layoutLines()
         refresh()
     }
 
-    /// A composition of the input method begins. Called by {@link InputTextView.setMarkedText} before the marked
-    /// text goes in, so `textView.string` is still the text from before.
-    ///
-    /// @param replaced - How many UTF-16 units of the text the composition takes the place of; 0 at a caret.
-    func compositionBegins(replacing replaced: Int) {
-        textBeforeComposition = replaced > 0 ? textView.string : nil
+    /// Text went in and no composition is open: the Draft's text as of now. Called by
+    /// {@link InputTextView.insertText} at once, ahead of the box's own look at the text, which by then may find
+    /// the next composition open.
+    func textSettled() {
+        noteDraft(text: textView.string, isComposing: false, now: clock())
     }
 
     /// Show what the rule says now: the hint, the send button, the mark of the first Esc; and set the timer to
@@ -896,10 +886,10 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// user typed on past the two seconds without the timer getting its turn) happens here.
     ///
     /// @param text - The box's text now.
-    /// @param marked - The range the input method holds open, nil while no composition is open.
+    /// @param isComposing - True while the input method holds a composition open.
     /// @param now - The HUD's clock, in seconds.
-    private func noteDraft(text: String, marked: NSRange?, now: TimeInterval) {
-        let committed = DraftSaveRule.committed(text: text, marked: marked, textBefore: textBeforeComposition)
+    private func noteDraft(text: String, isComposing: Bool, now: TimeInterval) {
+        let committed = DraftSaveRule.committed(text: text, isComposing: isComposing, previous: committedText)
         if committed != committedText {
             committedText = committed
             // Back to what is on file: nothing waits, and a write that failed before has nothing left to say
