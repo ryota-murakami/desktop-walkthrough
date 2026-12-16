@@ -372,6 +372,28 @@ else
   fail "secret: $out"
 fi
 
+# Value: protects=issue 113, criterion 4: the Handout's secret scan reads what the Handout carries. A value in a
+#   hud-only block (the user sees it at the HUD) does not stop the export and is not in the file; the same value in
+#   text the Handout shows still stops it, and the line it names is the line of the record's file, also below a
+#   hud-only block;
+#   fails_when=the scan reads both audiences again (a Pause page with a value the user saw would stop every export),
+#   the block's text reaches handout.html, or the line counts only the lines the Handout reads (17 for the link below);
+#   why_new=the case above holds a value in text both audiences read, with no block before it;
+#   seam=the real dw handout, renderer and builder; no_claim=which shapes count as a secret (hooks/secrets.ts)
+new_record secret-for-hud
+printf '\n<!-- hud-only -->\n\n[設定](https://docs.test/a?signature=%s)\n\n<!-- /hud-only -->\n' "$SIGNATURE" >> "$RECORDS/secret-for-hud/pages/01-書き出しの流れ.md"
+export_record secret-for-hud
+for_hud="$code:$(grep -c "$SIGNATURE" "$RECORDS/secret-for-hud/handout.html" 2>/dev/null)"
+new_record secret-below-block
+printf '\n<!-- hud-only -->\n\nHUD だけの行\n\n<!-- /hud-only -->\n\n[設定](https://docs.test/a?signature=%s)\n' "$SIGNATURE" >> "$RECORDS/secret-below-block/pages/01-書き出しの流れ.md"
+export_record secret-below-block
+if [ "$for_hud" = "0:0" ] && [ "$code" = 1 ] && grep -q 'HANDOUT_SECRET page 1:22: a secret shape (signed-url-parameter)' <<< "$out" \
+  && ! grep -q "$SIGNATURE" <<< "$out" && [ ! -e "$RECORDS/secret-below-block/handout.html" ]; then
+  pass "a signed link in a hud-only block is left out of the Handout without stopping it, and one below such a block stops it at the record's line"
+else
+  fail "secret in a hud-only block: export and matches in the file '$for_hud' (expected 0:0) | below a block: exit $code: $out"
+fi
+
 new_record bad-diagram
 printf '\n```mermaid\nflowchart LR\n  A --> \n```\n' >> "$RECORDS/bad-diagram/pages/02-判定の仕組み.md"
 export_record bad-diagram

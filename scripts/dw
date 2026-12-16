@@ -2075,23 +2075,6 @@ release_modifiers() {
   "$HUD_BIN" --release-modifiers
 }
 
-# The text on standard input with its secret-shaped values masked, on standard output.
-#
-# Why it exists: a Note's title and text are the agent's words, and they go to the Note panel, VoiceOver, the bar
-# (when a sixth kept Note closes the oldest), and the record. The manual says nothing secret goes into a Note; this
-# is the net under that rule. dw has no masker of its own: the HUD's program has the Bridge's patterns
-# (StatusHUD --mask-secrets-stdin, hud/CodePreviewRules.swift). Called by cmd_note. Status 1 with nothing printed when
-# the program cannot be built or run: the caller then shows nothing.
-mask_secrets() {
-  local tool
-  tool=$(hud_binary) || return 1
-  # A program built before the flag existed takes it for a state folder and starts a second HUD: it is never run so.
-  # The flag's text is looked for in the program, which holds it only because it is longer than 15 bytes: Swift keeps
-  # a shorter text inside the code, where grep does not find it (--mask-secrets was not found in a program that had it)
-  grep -qF -- '--mask-secrets-stdin' "$tool" 2>/dev/null || return 1
-  "$tool" --mask-secrets-stdin
-}
-
 cmd_press() {
   local combo="${1:?usage: dw press <combo> --in <w-ID|App>}"; shift
   gate; require_focus "$@"
@@ -2516,6 +2499,9 @@ HANDOUT_HUD_WORDS="HUD|解説パネル|このパネル|右のパネル|左のパ
 # Print SRC's text for AUDIENCE (hud or handout) and append one line per problem to the file PROBLEMS:
 # "error<TAB>LINE<TAB>text" for a marker without its partner or written another way, and for the
 # Handout "warning<TAB>LINE<TAB>word" for HUD wording. LINE counts lines of SRC. Exits 1 on an error.
+# With a fourth argument keep-lines, an empty line is printed for every line AUDIENCE does not read (the other
+# audience's blocks and the marker lines), so the output has SRC's line numbers: dw handout hands that text to the
+# Handout's secret scan, which then reads what the Handout carries and names lines of the record's file.
 # Fences are ``` or ~~~, at the left edge, on a list item's line ("- ```") or in a quote ("> ```"),
 # closed by the same character at least as long, indented at most 3 spaces past where the list item's
 # text starts (quoted too in a quote); a backtick fence has no backtick after it on its line (as
@@ -2525,9 +2511,13 @@ HANDOUT_HUD_WORDS="HUD|解説パネル|このパネル|右のパネル|左のパ
 # A fence this misreads (a list that ends inside one) is caught when the Handout's page meets a marker
 # as HTML (page.html, HANDOUT_MARKER)
 explain_filter() {
-  awk -v audience="$1" -v problems="$3" -v words="$HANDOUT_HUD_WORDS" '
+  awk -v audience="$1" -v problems="$3" -v words="$HANDOUT_HUD_WORDS" -v keep="$([ "${4:-}" = keep-lines ] && echo 1 || echo 0)" '
     BEGIN { fence = ""; indent = 0; quoted = 0; open = ""; opened = 0; failed = 0; count = (audience == "handout") ? split(words, word, "|") : 0 }
     function problem(kind, line, text) { printf "%s\t%d\t%s\n", kind, line, text >> problems }
+    # A line this audience reads is printed; with keep-lines an empty line stands for every other line, so a
+    # line number of the output is the line number of SRC
+    function put() { if (shown()) print; else if (keep) print "" }
+    function gap() { if (keep) print "" }
     # The columns indentation takes: a tab reaches the next multiple of 4 (CommonMark), anything else one
     function columns(text,    i, width) {
       width = 0
@@ -2582,7 +2572,7 @@ explain_filter() {
           mark = line; gsub(/[ \t]/, "", mark)
           if (lead <= indent + 3 && substr(mark, 1, 1) == substr(fence, 1, 1) && length(mark) >= length(fence)) fence = ""
         }
-        if (shown()) print
+        put()
         next
       }
       # A fence may open on a list item'"'"'s line ("- ```", "1. ```") or in a quote ("> ```"); its closing
@@ -2597,21 +2587,21 @@ explain_filter() {
         markers = prefix; quoted = gsub(/>/, ">", markers)
         indent = columns(prefix)
         if (quoted) { sub(/^( ? ? ?>[ ]?)+/, "", prefix); indent = columns(prefix) }
-        if (shown()) print
+        put()
         next
       }
       if ($0 ~ /^ ? ? ?<!-- (hud|handout)-only -->[ \t]*$/) {
         kind = ($0 ~ /handout-only/) ? "handout" : "hud"
         if (open != "") { problem("error", NR, "<!-- " kind "-only --> inside the <!-- " open "-only --> block of line " opened); failed = 1 }
         else { open = kind; opened = NR }
-        next
+        gap(); next
       }
       if ($0 ~ /^ ? ? ?<!-- \/(hud|handout)-only -->[ \t]*$/) {
         kind = ($0 ~ /handout-only/) ? "handout" : "hud"
         if (open == kind) open = ""
         else if (open == "") { problem("error", NR, "<!-- /" kind "-only --> closes no open block"); failed = 1 }
         else { problem("error", NR, "<!-- /" kind "-only --> closes the <!-- " open "-only --> block of line " opened); failed = 1 }
-        next
+        gap(); next
       }
       # A marker written another way (no spaces, capitals, "hud only", beside text) would read as text
       # and show its block to both audiences: it stops like a marker without its partner. One inside a
@@ -2620,11 +2610,11 @@ explain_filter() {
       if ($0 !~ /^(    |\t)/ && probe ~ /<!--[ \t]*\/?[ \t]*(hud|handout)[-_ ]?only[ \t]*-->/) {
         problem("error", NR, "an audience marker is written <!-- hud-only --> … <!-- /hud-only --> (or handout-only), each on a line of its own")
         failed = 1
-        next
+        gap(); next
       }
       # HUD wording matters wherever a Handout shows the line: outside a block and inside a handout-only one
       if (open != "hud") for (i = 1; i <= count; i++) if (index($0, word[i])) problem("warning", NR, word[i])
-      if (shown()) print
+      put()
     }
     END {
       if (open != "") { problem("error", opened, "<!-- " open "-only --> is never closed"); failed = 1 }
@@ -3799,10 +3789,8 @@ steps_candidate() {
     [ -f "$planned" ] || { echo "dw: no such file: $planned (--planned takes a file with the run's step names, one a line)" >&2; return 1; }
     [ "$(jq -r '(.steps // []) | length' <<< "$run")" = 0 ] \
       || { echo "dw: --planned goes with the first step of a run (this run has steps already): start a new one with --first, or leave it out" >&2; return 1; }
-    # Read, then masked, each seen to work by itself: a plan that cannot be read must not pass as a run without one
+    # Read, and seen to work: a plan that cannot be read must not pass as a run without one
     names=$(tr -d '\r' < "$planned") || { echo "dw: $planned could not be read: the run got no plan, and no step was added" >&2; return 1; }
-    names=$(printf '%s\n' "$names" | mask_secrets) \
-      || { echo "dw: the step names in $planned could not be checked for secrets" >&2; return 1; }
     # One name a line: CR LF read, blank lines passed over
     names=$(printf '%s\n' "$names" | jq -Rn '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]')
     [ "$names" != "[]" ] || { echo "dw: $planned names no step (one name a line, every step of the run in order)" >&2; return 1; }
@@ -3991,9 +3979,6 @@ cmd_note() {
   fi
   [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
-  # Before anything is marked in the IDE: a Note whose text cannot be checked for secrets is not shown
-  mask_secrets < /dev/null > /dev/null \
-    || die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin did not run; see $DW_HOME/hud-build.log, or run dw start, which builds the HUD's program anew)"
   if [ -n "$anchor" ]; then
     # The whole value: grep reads it line by line, and a value of two lines would pass on its first
     [[ "$anchor" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]] || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
@@ -4032,17 +4017,7 @@ cmd_note() {
     rm -f "$md"; release_lock 5
     die "the Note is not shown: its text could not be read or is empty ($src)"
   fi
-  # The title and the text as every reader gets them: the panel, VoiceOver, the bar, the record
-  if ! mask_secrets < "$md" > "$md.masked" || ! mv -f "$md.masked" "$md" || ! title=$(printf '%s' "$title" | mask_secrets); then
-    rm -f "$md" "$md.masked"
-    die "the Note is not shown: its text could not be checked for secrets ($HUD_BIN --mask-secrets-stdin failed)"
-  fi
   if [ -n "$step" ]; then
-    # The step's name and place show in every later Note of the run: masked like the title
-    if ! step=$(printf '%s' "$step" | mask_secrets) || ! step_place=$(printf '%s' "$step_place" | mask_secrets); then
-      rm -f "$md"
-      die "the Note is not shown: the step's name could not be checked for secrets ($HUD_BIN --mask-secrets-stdin failed)"
-    fi
     # Before anything is marked in the IDE: a step the run cannot take (a --replace of no step, a plan on a later
     # step, a 41st step, a text over the limit) is refused here, and the editor stays as it is
     run=$(steps_candidate "$step" "$step_place" "" "$step_ref" "$step_first" "$step_replace" "$step_planned") || { release_lock 5; return 1; }
@@ -4062,8 +4037,7 @@ cmd_note() {
     # The run with this step. The place is the lines dw marked (and whether the IDE read them back), else what
     # --place says
     if [ -n "$code" ]; then
-      step_place=$(printf '%s' "$(basename "$CODE_FILE"):$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")" | mask_secrets) \
-        || { release_lock 5; return 1; }
+      step_place="$(basename "$CODE_FILE"):$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
     fi
     run=$(steps_candidate "$step" "$step_place" "$([ -z "$code" ] || { [ "${CODE_CHECKED:-}" = 1 ] && echo marked || echo unread; })" \
       "$step_ref" "$step_first" "$step_replace" "$step_planned") || { release_lock 5; return 1; }
@@ -4878,9 +4852,6 @@ debug_show() {
   [ -n "$name" ] && [ -n "$title" ] && [ -n "$meaning" ] || die 'usage: dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]'
   [ -f "$meaning" ] || die "no such file: $meaning"
   gate; note_owner; ensure_hud
-  # The title goes to the page, the picture's words, the Note, the Stepper and the journal: masked once, here
-  title=$(printf '%s' "$title" | mask_secrets) && [ -n "$title" ] \
-    || die "the Pause is not shown: its title could not be checked for secrets ($HUD_BIN --mask-secrets-stdin did not run; dw start builds the HUD's program anew)"
   scratch=$(mktemp -d) || die "no scratch folder could be made (mktemp failed: is the disk full?): nothing changed"
   # The folder holds the paused file's text (pause.json): it goes with the command however that ends, by a signal
   # too. Not a local variable: the EXIT trap runs after the function's own are gone
@@ -6036,9 +6007,13 @@ LIST
       fi
       # Named by number: the file name is made from the page's title, which is not printed unchecked
       awk -F '\t' -v where="page $n" '{ printf "%s\t%s:%s: %s\n", $1, where, $2, $3 }' "$problems" >> "$tmp/problems.tsv"
+      # What the Handout's audience reads of the page, line for line: the secret scan reads this, so a value in a
+      # hud-only block (shown to the user, left out of the Handout) does not stop the export (issue 113). A page
+      # whose markers are broken is read whole: its marker error stops the export below
+      explain_filter handout "$copy" /dev/null keep-lines > "$copy.handout" 2>/dev/null || cp "$copy" "$copy.handout"
       # No file name: messages name a page by its number (the name is made from the title)
       if ! jq -cn --argjson n "$n" --arg title "$title" --arg section "$section" \
-        --rawfile markdown "$copy" --arg built "$(printf 'pages/%03d.html' "$n")" \
+        --rawfile markdown "$copy.handout" --arg built "$(printf 'pages/%03d.html' "$n")" \
         '{n: $n, title: $title, section: $section, markdown: $markdown, built: $built}' >> "$tmp/pages.jsonl"; then
         handout_fail HANDOUT_RECORD "page $n of $name could not be staged for the renderer: export again"; exit 1
       fi
