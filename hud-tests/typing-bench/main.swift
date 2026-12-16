@@ -2,7 +2,11 @@
 // hud/*.swift but hud/main.swift, hud-tests/mirror-pointer/Driver.swift and hud-tests/typing-bench/*.swift.
 //
 // Usage: hud-typing-bench <scratch state folder> --box page|native [--keys N] [--updates N] [--rows N]
-//                         [--shape walkthrough|tables] [--label TEXT]
+//                         [--shape walkthrough|tables] [--typing plain|japanese] [--label TEXT]
+//        hud-typing-bench --select-input <input source id>   select that input source and exit (the script puts
+//                         the one a run found back when the run could not)
+//   --typing   plain (default): the key `a`, which goes into the box as it is; japanese: `nihongo`, Space, Return
+//              through the system's Japanese input method (romaji), as a message is written in a walkthrough
 //   --rows N   how many Rows the Transcript holds before the rewrites begin (default 560, about 600 KB)
 //   --shape    walkthrough (default): Rows in the mix of a real walkthrough, each rewrite a tool call that begins or ends;
 //              tables: replies of 18 code blocks and 18 tables each, the last reply growing (what tables cost the page)
@@ -14,6 +18,7 @@
 // Exit: 0 measured; 1 the HUD or the box did not come up; 3 not measured (no screen, or Accessibility not allowed).
 import AppKit
 import ApplicationServices
+import Carbon
 import WebKit
 
 let arguments = CommandLine.arguments
@@ -31,10 +36,42 @@ let keyCount = max(1, Int(option("--keys", "40")) ?? 40)
 let updatesPerSecond = max(0, Double(option("--updates", "0")) ?? 0)
 let rowCount = max(2, Int(option("--rows", "560")) ?? 560)
 let transcriptShape = option("--shape", "walkthrough")
+let typingKind = option("--typing", "plain")
+
+/// The system's input sources, by id.
+enum InputSource {
+    /// Romaji typing of the Japanese input method, in its Hiragana mode.
+    static let japanese = "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"
+
+    /// The id of the keyboard input source in use.
+    static func current() -> String? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
+    }
+
+    /// Select an input source by its id, enabling it first when the user had not.
+    ///
+    /// @returns False when the system has no such input source, or refused to select it.
+    static func select(_ id: String) -> Bool {
+        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        guard let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource], let source = sources.first else { return false }
+        TISEnableInputSource(source)
+        return TISSelectInputSource(source) == noErr
+    }
+}
+
+// The script calls this after a run that could not put the input source back itself
+if arguments.count > 2, arguments[1] == "--select-input" {
+    exit(InputSource.select(arguments[2]) ? 0 : 1)
+}
+/// Puts back what the run changed outside its scratch folder; called on every way out.
+var restore: () -> Void = {}
 let label = option("--label", "\(boxKind)")
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
     print("hud-typing-bench: \(message)")
+    restore()
     exit(code)
 }
 
@@ -59,12 +96,18 @@ guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
     fail("Accessibility is not allowed for this terminal (needed to post keys): nothing was measured", code: 3)
 }
 
-/// What the bench types into, and how it learns that a character arrived.
+/// What the bench types into, and how it learns that a key arrived.
 protocol TypingBox: AnyObject {
-    /// How many characters the box holds, as last reported.
-    var length: Int { get }
+    /// How many changes the box has shown so far: a character, or a step of the input method's composition.
+    var changes: Int { get }
     /// When the last change was reported, on the system's uptime clock.
     var changedAt: TimeInterval { get }
+    /// True while the input method holds text that is not confirmed yet.
+    var isComposing: Bool { get }
+    /// The box's text as last reported.
+    var text: String { get }
+    /// Look for a change the box does not report by itself. Called between events while a key is awaited.
+    func poll()
     /// True when the box has the keyboard.
     func hasKeyboard() -> Bool
 }
@@ -76,8 +119,10 @@ protocol TypingBox: AnyObject {
 /// the time that message reaches the HUD's process is what the user waits for, less the window server's own frame.
 final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
     private let hud: HUD
-    private(set) var length = 0
+    private(set) var changes = 0
     private(set) var changedAt: TimeInterval = 0
+    private(set) var isComposing = false
+    private(set) var text = ""
 
     init(hud: HUD) {
         self.hud = hud
@@ -85,15 +130,23 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
         hud.mirrorPage.webView.configuration.userContentController.add(self, name: "typingBench")
     }
 
+    /// The page reports by itself.
+    func poll() {}
+
     /// Put the listener on the page's Input box.
     ///
     /// @returns False when the page has no Input box.
     func listen() -> Bool {
         var answer: Any?
         var done = false
-        let code = "(function(){var a=document.querySelector('textarea');if(!a)return 'none';"
-            + "a.addEventListener('input',function(){var n=a.value.length;requestAnimationFrame(function(){"
-            + "window.webkit.messageHandlers.typingBench.postMessage(n)})});return 'ok'})()"
+        // Every character and every step of a composition counts as one change, reported after the frame that draws it
+        let code = "(function(){var a=document.querySelector('textarea');if(!a)return 'none';var n=0,composing=false;"
+            + "function report(){n++;var s={n:n,composing:composing,text:a.value};requestAnimationFrame(function(){"
+            + "window.webkit.messageHandlers.typingBench.postMessage(s)})}"
+            + "a.addEventListener('compositionstart',function(){composing=true;report()});"
+            + "a.addEventListener('compositionupdate',report);"
+            + "a.addEventListener('compositionend',function(){composing=false;report()});"
+            + "a.addEventListener('input',report);return 'ok'})()"
         hud.mirrorPage.webView.evaluateJavaScript(code) { value, _ in
             answer = value
             done = true
@@ -173,12 +226,17 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let cost = message.body as? [String: Any] {
-            func number(_ key: String) -> Double { (cost[key] as? NSNumber)?.doubleValue ?? 0 }
+        guard let body = message.body as? [String: Any] else { return }
+        // What a Transcript cost the page
+        if body["inCall"] != nil {
+            func number(_ key: String) -> Double { (body[key] as? NSNumber)?.doubleValue ?? 0 }
             takes.append((number("inCall"), number("drawn"), number("toFrame")))
             return
         }
-        length = (message.body as? NSNumber)?.intValue ?? length
+        // A change of the Input box
+        changes = (body["n"] as? NSNumber)?.intValue ?? changes
+        isComposing = (body["composing"] as? NSNumber)?.boolValue ?? false
+        text = body["text"] as? String ?? text
         changedAt = ProcessInfo.processInfo.systemUptime
     }
 
@@ -194,25 +252,31 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
     }
 }
 
-/// The HUD's own text field (the Mirror's message box). A change is reported after the pass that draws it.
+/// The HUD's own text field (the Mirror's message box). The bench looks at its editor between events: a change
+/// is there as soon as the event that made it was handled, and is drawn in the same pass of the run loop.
 final class NativeBox: NSObject, TypingBox {
     private let hud: HUD
-    private(set) var length = 0
+    private(set) var changes = 0
     private(set) var changedAt: TimeInterval = 0
+    private(set) var isComposing = false
+    private(set) var text = ""
+    /// The text and the marked range last seen: either one changing is a change the user sees.
+    private var marked = NSRange(location: NSNotFound, length: 0)
 
     init(hud: HUD) {
         self.hud = hud
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(textChanged), name: NSControl.textDidChangeNotification, object: hud.input)
     }
 
-    @objc private func textChanged() {
-        let now = hud.input.stringValue.count
-        // After this turn of the run loop the field has drawn the character
-        DispatchQueue.main.async { [weak self] in
-            self?.length = now
-            self?.changedAt = ProcessInfo.processInfo.systemUptime
-        }
+    func poll() {
+        guard let editor = hud.input.currentEditor() as? NSTextView else { return }
+        let nowText = editor.string, nowMarked = editor.markedRange()
+        guard nowText != text || !NSEqualRanges(nowMarked, marked) else { return }
+        text = nowText
+        marked = nowMarked
+        isComposing = editor.hasMarkedText()
+        changes += 1
+        changedAt = ProcessInfo.processInfo.systemUptime
     }
 
     func hasKeyboard() -> Bool {
@@ -433,6 +497,26 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     mainThread.start()
     (box as? PageBox)?.watchThread()
 
+    // Japanese: the romaji of にほんご, Space to convert, Return to confirm, through the system's input method
+    let isJapanese = typingKind == "japanese"
+    if isJapanese {
+        let before = InputSource.current()
+        guard InputSource.select(InputSource.japanese) else { fail("the system has no Japanese input method (romaji): nothing was measured", code: 3) }
+        // The script puts the input source back when this run cannot (it reads the id from this file)
+        if let before {
+            try? before.write(toFile: "\(scratchFolder)/input-source", atomically: true, encoding: .utf8)
+            restore = {
+                if InputSource.select(before) { try? FileManager.default.removeItem(atPath: "\(scratchFolder)/input-source") }
+            }
+        }
+        // The input method starts with the first key that needs it
+        spin(1.0)
+    }
+    let sequence: [CGKeyCode] = isJapanese
+        ? [CGKeyCode(kVK_ANSI_N), CGKeyCode(kVK_ANSI_I), CGKeyCode(kVK_ANSI_H), CGKeyCode(kVK_ANSI_O), CGKeyCode(kVK_ANSI_N), CGKeyCode(kVK_ANSI_G),
+           CGKeyCode(kVK_ANSI_O), CGKeyCode(kVK_Space), CGKeyCode(kVK_Return)]
+        : [CGKeyCode(kVK_ANSI_A)]
+    var sawComposition = false
     let source = CGEventSource(stateID: .hidSystemState)
     var times: [Double] = []
     var lost = 0
@@ -440,21 +524,29 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     var priorities: [String] = []
     for key in 0..<keyCount {
         if key % 10 == 0, let page = box as? PageBox { priorities.append(page.schedulingPriority()) }
-        let before = box.length
+        let code = sequence[key % sequence.count]
+        box.poll()
+        let before = box.changes
         let posted = ProcessInfo.processInfo.systemUptime
-        // The key "a", pressed and released, as a keyboard makes it
-        CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)?.post(tap: .cghidEventTap)
-        CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)?.post(tap: .cghidEventTap)
+        // The key, pressed and released, as a keyboard makes it
+        CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)?.post(tap: .cghidEventTap)
+        CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.post(tap: .cghidEventTap)
         let end = Date().addingTimeInterval(15)
-        while Date() < end, !(box.length > before && box.changedAt >= posted) {
+        while Date() < end, !(box.changes > before && box.changedAt >= posted) {
             if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.002), inMode: .default, dequeue: true) {
                 NSApp.sendEvent(event)
             }
+            box.poll()
         }
-        if box.length > before && box.changedAt >= posted {
+        if box.changes > before && box.changedAt >= posted {
             times.append((box.changedAt - posted) * 1000)
         } else {
             lost += 1
+        }
+        if box.isComposing { sawComposition = true }
+        // Without the input method the letters would go in as they are and Return would send them: stop there
+        if isJapanese, key == 0, !sawComposition {
+            fail("the Japanese input method did not take the first key (the box shows \(String(reflecting: box.text))): nothing was measured", code: 3)
         }
         // A person's pace: about seven keys a second
         spin(0.15)
@@ -486,6 +578,8 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         cost += String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms drawn, %.0f ms to the next frame (medians)",
                        page.takes.count, median(page.takes.map(\.inCall)), median(page.takes.map(\.drawn)), median(page.takes.map(\.toFrame)))
     }
+    restore()
+    if isJapanese { cost = "\ttext=\(String(reflecting: String(box.text.prefix(12))))" + cost }
     print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB in \(writer.rowsWritten) Rows\(cost)")
     exit(0)
 }
