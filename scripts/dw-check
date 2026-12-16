@@ -9262,6 +9262,35 @@ else
   fail "dw wait-user --until-answered: 2.5 s after a limit of 1 s it $still_waits, answer rc=$until_rc ($(cat "$ask_home/until.err")); with the limit rc=$until_limit_rc; --wait 1.3 s after it $again_waits, stop rc=$until_stop_rc ($(cat "$ask_home/until-stop.err"))"
 fi
 
+# Value: protects=issue 80: a wait without a limit ends when nobody can answer its card any more: once ask.json is
+#   gone for three looks in a row (another dw start or dw end removed it) the wait ends with exit 77 and says so; a
+#   press that takes ask.json away for a moment and puts it back does not end it;
+#   fails_when=the background task of a walkthrough that was replaced waits for ever (found in the first review of
+#   pull request 92: with the limit the wait ended at it), or a card the HUD took for one call ends the wait;
+#   seam=ask.json renamed away for 0.5 s and put back as the HUD's press does, then removed as dw start removes it;
+#   no_claim=a newer card under the same name with another id (the same branch of the loop), and a wait with its limit
+# Arrange
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
+DW_HOME="$ask_home" scripts/dw wait-user "読んでください" --until-answered > "$ask_home/gone.out" 2> "$ask_home/gone.err" &
+gone_pid=$!
+for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
+# Act: the card is taken for half a second and put back, as a press does that could not be written
+mv "$ask_home/ask.json" "$ask_home/.ask-pressed.json"; sleep 0.5; mv "$ask_home/.ask-pressed.json" "$ask_home/ask.json"
+sleep 3.5
+after_a_press=$(kill -0 "$gone_pid" 2>/dev/null && echo waits || echo ended)
+# Act: the card is removed, as dw start and dw end remove it
+gone_started=$(ask_ms)
+rm -f "$ask_home/ask.json" "$ask_home/ask-waiter"
+wait "$gone_pid"; gone_rc=$?
+gone_elapsed=$(( $(ask_ms) - gone_started ))
+# Assert
+if [ "$after_a_press" = waits ] && [ "$gone_rc" = 77 ] && [ "$gone_elapsed" -le 6000 ] \
+  && grep -q "the card of this wait is gone" "$ask_home/gone.err"; then
+  pass "dw wait-user --until-answered ends with exit 77 once its card is gone, and keeps waiting through a press that puts the card back"
+else
+  fail "dw wait-user --until-answered and a card that goes: after the press it $after_a_press, rc=$gone_rc after ${gone_elapsed} ms ($(cat "$ask_home/gone.err"))"
+fi
+
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;
 #   fails_when=dw wait-user ignores inbox growth, waits 2 s despite a valid ack, deletes ask.json, or drops the stderr hint;
 #   no_claim=real Claude Code Bridge delivery latency (stand-in ack is written directly)
