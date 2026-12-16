@@ -716,6 +716,24 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
     }
 
+    /// Start the web view's process before the first Note, as {@link Explainer.warmUp} does for the first page.
+    ///
+    /// Why it exists: the Note's web view is another view with a process of its own, started at its first
+    /// load: the first Note of a walkthrough waited for it (issue 80). Called once by the HUD at the end of
+    /// its launch.
+    ///
+    /// @returns True when the empty document was loaded; false when a Note is open already (kept Notes of an
+    ///   earlier session), which started the process itself.
+    @discardableResult
+    func warmUp() -> Bool {
+        guard openID == nil else { return false }
+        webView.loadHTMLString("", baseURL: nil)
+        return true
+    }
+
+    /// The process id of the Note's web view, 0 while WebKit has started none (read by the acting check).
+    var webProcessID: Int32 { webView.webProcessID }
+
     /// Ask the page for its height now that it is on screen; a Note no longer open is left alone.
     private func remeasure(_ id: String) {
         guard id == openID else { return }

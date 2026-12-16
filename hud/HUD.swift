@@ -766,6 +766,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         refresh()
         // The bar says what happens from here on: the moment "the HUD is on screen" is measured to (issue 80)
         timingMark(.hudShown)
+        // The web views of the Explainer and of the Note start their processes now, while the agent writes the
+        // first page, not at the first page (issue 80). After the mark: the bar is on screen first
+        explainer.warmUp()
+        notePopup.warmUp()
         reloadFeed(force: true)
     }
 
