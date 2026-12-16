@@ -1685,8 +1685,9 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
 
 // Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line
 //   on the bar, a page, a Note, a card and a file written into the record folder go through at once, also when
-//   their quoted text names an acting command; a program called by its path, and a command whose program cannot
-//   be read off its words but whose text names an acting command, wait;
+//   their quoted text names an acting command; a program called by its path, a command whose program cannot be
+//   read off its words but whose text names an acting command, and the commands that close the HUD or start it
+//   anew (the text being typed would go with its Input box) wait;
 //   fails_when=the wait matches every command with dw or desktop-walkthrough in its text again (the answer to a
 //   question was held back while its reader typed the next message), words inside a quoted sentence count as a
 //   command, or a command that sends keys stops waiting;
@@ -1707,6 +1708,11 @@ test('only the commands that act on another app are named as waiting while the p
     '$DW debug resume s',
     '$DW stage w-42',
     '$DW focus-chat',
+    // Closing the HUD, or starting it anew, would take the Input box away with the text being typed
+    '$DW end',
+    '$DW clear',
+    '$DW start --name "次の説明"',
+    '$DW resume "前の説明"',
     // A program called by its path, bare or quoted
     '/opt/homebrew/bin/agent-desktop press Return',
     '"/opt/homebrew/bin/agent-desktop" click @e1',

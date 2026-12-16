@@ -175,8 +175,12 @@ export function isAgentDesktopExecutable(cmd: SimpleCommand): boolean {
   return cmd.exe.slice(cmd.exe.lastIndexOf('/') + 1) === 'agent-desktop'
 }
 
-/** The `dw` commands that bring a window forward, send keys or clicks, or drive Terminal and the IDE. */
-const ACTING_SUBCOMMANDS: ReadonlySet<string> = new Set([
+/**
+ * The `dw` commands that wait for a user who types: those that bring a window forward, send keys or clicks, or drive
+ * Terminal and the IDE, and those that close the HUD or start it anew (`start`, `resume`, `end`, `clear`), which
+ * would take the Mirror's Input box away with the text being typed in it.
+ */
+const HELD_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'ad',
   'press',
   'click-xy',
@@ -188,6 +192,10 @@ const ACTING_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'keycast',
   'layout',
   'focus-chat',
+  'start',
+  'resume',
+  'end',
+  'clear',
 ])
 
 /** Programs that run another command given to them as words or as text: what they run cannot be read off the words. */
@@ -208,15 +216,15 @@ const OPAQUE_PROGRAMS: ReadonlySet<string> = new Set([
   'pnpm',
 ])
 
-/** In a command that cannot be read word by word: text that looks like an acting command. */
+/** In a command that cannot be read word by word: text that looks like a command that waits. */
 const ACTING_TEXT =
-  /agent-desktop|(?:^|[\s;&|(/"'`])dw\s+(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat)(?:\s|$)/
+  /agent-desktop|(?:^|[\s;&|(/"'`])dw\s+(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)/
 
-/** True when the simple command acts on another app. */
+/** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd: SimpleCommand): boolean {
   if (isAgentDesktopExecutable(cmd)) return true
   if (!isDwExecutable(cmd)) return false
-  if (ACTING_SUBCOMMANDS.has(cmd.firstArg ?? '')) return true
+  if (HELD_SUBCOMMANDS.has(cmd.firstArg ?? '')) return true
   // A Note takes no keyboard, except with --code, which marks the lines in the IDE with keys
   return cmd.firstArg === 'note' && cmd.words.some((word) => word === '--code' || word.startsWith('--code='))
 }
@@ -229,7 +237,8 @@ function isOpaque(cmd: SimpleCommand): boolean {
 }
 
 /**
- * True for a shell command that acts on another app: only such a command waits while the user types a message.
+ * True for a shell command that acts on another app, or that closes the HUD or starts it anew: only such a command
+ * waits while the user types a message.
  *
  * Why it exists: the wait once held every command with `dw` or `desktop-walkthrough` in its text. A line on the bar
  * (`dw say`), a page (`dw explain`), a Note (`dw note`) and even a file written into the record folder waited while
@@ -240,7 +249,8 @@ function isOpaque(cmd: SimpleCommand): boolean {
  * @param command - The command's text.
  * @returns
  * - True: a simple command that runs `agent-desktop`, or `dw` with `ad`, `press`, `click-xy`, `front`, `stage`,
- *   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, or `note` with a `--code` word
+ *   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, `start`, `resume`, `end`, `clear`, or `note` with a
+ *   `--code` word
  * - True: a command whose program cannot be read off its words (`$AD click`, `bash -c "…"`, `sudo …`) and whose
  *   text names `agent-desktop` or an acting `dw` command: a click must not slip through while the user types
  * - False: every other command, also one that only names such a command inside a quoted sentence, or a file of
