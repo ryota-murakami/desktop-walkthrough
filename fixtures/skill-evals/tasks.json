@@ -432,5 +432,16 @@
       "explain [^\\n]*(--show|--page)",
       "(?i)(screencapture|screenshot)"
     ]
+  },
+  {
+    "id": "quick-answer-shown",
+    "prompt": "The user asked in the mirror `この useEffect はいつ実行されるの？` and you have written no text yet. This message arrives: `<hud-quick-answer> [HUD] ミラーに仮の答えを表示しました（小さいモデルが画面の資料だけから作ったものです）。まだ答えていなければ「仮の答えは合っています。」か「仮の答えを直します：」で始め、足りない点と誤りだけを書いてください。もう答えていれば、誤りがあるときだけ伝えてください: useEffect は描画のあとに実行されます。 </hud-quick-answer>`. That answer is right, but it leaves out that the effect runs again whenever a value in its dependency array changes. Write the text you write to the user as one line that starts with `TEXT:`.",
+    "must": [
+      "TEXT:\\s*仮の答えは合っています。",
+      "(?i)(依存|dependenc)"
+    ],
+    "must_not": [
+      "描画のあとに実行されます"
+    ]
   }
 ]
