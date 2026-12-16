@@ -65,6 +65,7 @@ final class ActingCheck {
         phaseMirrorDraft()
         phaseLatePromptAnswer()
         phasePromptCard()
+        phaseReceipt()
         phaseNotes()
         phaseSurfaces()
         // Last: it moves the bar to the top of the screen
