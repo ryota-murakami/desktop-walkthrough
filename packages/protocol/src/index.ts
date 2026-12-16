@@ -178,6 +178,12 @@ export const rowSchema = z.discriminatedUnion('kind', [
 ])
 export type Row = z.infer<typeof rowSchema>
 
+/**
+ * The kinds of Row this protocol knows. A Row of another kind comes from a newer Bridge: the page skips it and draws
+ * the rest of the Transcript.
+ */
+export const ROW_KINDS: readonly string[] = rowSchema.options.map((option) => option.shape.kind.value)
+
 /** The Transcript as the Bridge last wrote it. */
 export const transcriptDocumentSchema = z.object({
   v: z.literal(PROTOCOL_VERSION),
@@ -196,6 +202,34 @@ export type TranscriptDocument = z.infer<typeof transcriptDocumentSchema>
  * a Row or two; a reader that checks only the Rows that changed starts from this.
  */
 export const transcriptEnvelopeSchema = transcriptDocumentSchema.extend({ rows: z.array(z.unknown()) })
+
+/**
+ * A Quick answer (`仮の答え`): what a small model answered to a Prompt from the Mirror, from the Explainer's page and
+ * the Note the user looked at as they sent it, while the Session's own answer is on its way.
+ *
+ * Why it exists: every answer of the Session is a round trip over its whole context (74 s to its first words in the
+ * owner's session, issue 80); a small completion over what is on screen answers in about 4 s. The Bridge writes one
+ * only when the model gave a whole answer, secrets hidden. It travels in the live document, never as a Row: a page
+ * that knows no such Row would refuse the whole Transcript, while it drops a field of the live document it does not
+ * know and keeps the rest.
+ */
+export const quickAnswerSchema = z.object({
+  /** The inbox line of the Prompt: where it starts in `bridge/inbox.jsonl`, in bytes. */
+  id: z.string(),
+  /** The Prompt as the user sent it, secrets hidden. */
+  question: z.string(),
+  /** The answer, Markdown, secrets hidden. */
+  answer: z.string(),
+  /** The Explainer's page it was made from: absent when the user looked at none. */
+  page: z.number().optional(),
+  /** True when it was made from the open Note too, or from the Note alone. */
+  fromNote: z.boolean(),
+  /** The id of the Prompt Row of its question, once the Bridge saw the terminal draw it. */
+  promptRowId: z.string().optional(),
+  /** True once the Session's own answer to the question has begun: the Quick answer then dims and points down. */
+  hasReply: z.boolean(),
+})
+export type QuickAnswer = z.infer<typeof quickAnswerSchema>
 
 /** What changes while a turn runs: what the Spinner line and the footer under the Input box are drawn from. */
 export const liveDocumentSchema = z.object({
@@ -231,8 +265,18 @@ export const liveDocumentSchema = z.object({
   hint: z.string().optional(),
   /** The mode labels at the right of the footer (`focus`, `memory paused`), which the terminal joins with ` & `. */
   modes: z.array(z.string()).optional(),
+  /** The Quick answers of the walkthrough, oldest first (20 at most); absent before the first. */
+  quick: z.array(quickAnswerSchema).optional(),
 })
 export type LiveDocument = z.infer<typeof liveDocumentSchema>
+
+/**
+ * What the HUD says under the Input box about the Prompt sent last from the Mirror, in the Status bar's words
+ * (`送信中…`, then `Claude Code に届きました` for 4 s), or null for nothing. A send that is late or failed shows
+ * nothing here: the Status bar's orange line says it.
+ */
+export const sendLineSchema = z.string().nullable()
+export type SendLine = z.infer<typeof sendLineSchema>
 
 /** What the page tells the HUD. */
 export const pageMessageSchema = z.discriminatedUnion('type', [

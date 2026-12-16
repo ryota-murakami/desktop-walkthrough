@@ -49,6 +49,33 @@ test('the Mirror accepts every Row of its gallery', () => {
   expect(failures).toEqual([])
 })
 
+// Value: protects=issue 80: the Quick answers reach the page in the live document, and a field of it the page does not
+//   know is dropped while the rest is kept, which is why the answers travel there and not as a Row;
+//   fails_when=the live document's schema refuses its list of Quick answers, loses one of their fields, or refuses a
+//   document over a field it does not know;
+//   no_claim=how the page draws them (packages/mirror)
+test('the Mirror keeps the Quick answers of a live state and drops a field it does not know', () => {
+  // Arrange
+  const quick = {
+    id: '120',
+    question: 'この表の 3 列目は何ですか',
+    answer: '注文の **合計金額** です。',
+    page: 3,
+    fromNote: true,
+    promptRowId: 'row-7',
+    hasReply: false,
+  }
+  const document = { ...liveWhileToolRuns, quick: [quick], aNewerField: 1 }
+
+  // Act
+  const parsed = liveDocumentSchema.safeParse(document)
+
+  // Assert
+  expect(parsed.success).toBe(true)
+  expect(parsed.data?.quick).toEqual([quick])
+  expect(parsed.data && 'aNewerField' in parsed.data).toBe(false)
+})
+
 test('the Mirror accepts every live state of its live-area gallery', () => {
   // Arrange
   const documents = liveFixtures.flatMap((fixture) => fixture.timeline.map((step) => step.live))
