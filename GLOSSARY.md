@@ -61,6 +61,10 @@ _Avoid_: inline comments, fake values, sample data
 The card that asks the user a question and offers its answers.
 _Avoid_: dialog, prompt (alone: that word is the user's message, below)
 
+**Receipt**:
+What the HUD shows by itself, at once and with no model, that a press of the user's was taken: the pressed answer's `✓ <label>` on the Prompt card for 0.8 s, then the Status bar's line for the press (`送信中…`, then `届きました…`), also over the typing line for 4 s.
+_Avoid_: acknowledgement (that is the Bridge's `bridge/ack`), 受け取りました
+
 **Mirror**:
 The surface that redraws the Session's conversation the way Claude Code's terminal draws it, and takes the user's Prompts.
 _Avoid_: copy, clone, chat window
