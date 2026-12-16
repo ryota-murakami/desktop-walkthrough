@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar, waitsWhileTyping } from './register'
+import { waitsWhileTyping } from './commands'
+import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar } from './register'
 import { isSkillCommand, timingLine, timingTag, timingToolDetail } from './timing'
 
 // Fake credentials are assembled at run time so secret scanners (gitleaks, gstack-redact) do not
@@ -1683,10 +1684,14 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
 })
 
 // Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line
-//   on the bar, a page, a Note, a card and a file written into the record folder go through at once;
+//   on the bar, a page, a Note, a card and a file written into the record folder go through at once, also when
+//   their quoted text names an acting command; a program called by its path, and a command whose program cannot
+//   be read off its words but whose text names an acting command, wait;
 //   fails_when=the wait matches every command with dw or desktop-walkthrough in its text again (the answer to a
-//   question was held back while its reader typed the next message), or a command that sends keys stops waiting;
-//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check)
+//   question was held back while its reader typed the next message), words inside a quoted sentence count as a
+//   command, or a command that sends keys stops waiting;
+//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check); the same rule on Antigravity
+//   (packages/agy-bridge/src/bridge.spec.ts)
 test('only the commands that act on another app are named as waiting while the person types', () => {
   // Arrange
   const acting = [
@@ -1702,6 +1707,14 @@ test('only the commands that act on another app are named as waiting while the p
     '$DW debug resume s',
     '$DW stage w-42',
     '$DW focus-chat',
+    // A program called by its path, bare or quoted
+    '/opt/homebrew/bin/agent-desktop press Return',
+    '"/opt/homebrew/bin/agent-desktop" click @e1',
+    '"$DW" note a.md --title t --code=src/a.php:12',
+    // What runs cannot be read off the words, and the text names an acting command: held, so no click slips through
+    'AD="npx -y agent-desktop@1.4.1"; $AD mouse-click --xy 1,2',
+    'bash -c "dw front w-42"',
+    'echo "$(dw press cmd+return --in w-42)"',
   ]
   const showing = [
     '$DW say "答えを右のページに出しました"',
@@ -1714,6 +1727,12 @@ test('only the commands that act on another app are named as waiting while the p
     'cat >> "$HOME/.config/desktop-walkthrough/walkthroughs/x/README.md" <<EOF\nnote\nEOF',
     'tail -5 /private/tmp/claude-501/tasks/abc.output',
     'git status --short',
+    // Words inside a quoted sentence are no command
+    '$DW say "次は dw press Return を使います"',
+    '$DW note /tmp/a.md --title "--code の使い方"',
+    '$DW explain /tmp/a.md --title "dw front と agent-desktop の違い"',
+    'echo "agent-desktop click @e1"',
+    "printf '%s\\n' 'dw ad click @e1'",
   ]
 
   // Act

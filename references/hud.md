@@ -26,7 +26,7 @@ While `dw` narrates or acts, the bar shows `<Agent> using Mac` (`Claude` or `Ant
 
 ## A draft in the Mirror
 
-While the user writes in the Mirror's Input box, `dw` waits before it acts on the screen (`typing`). Only what acts on another app waits (`dw ad`, `press`, `click-xy`, `front`, `stage`, `code`, `note --code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, and `agent-desktop` itself): a line on the bar, a page, a Note and a card are shown also while the user types (issue 96). A draft they leave there (another app came to the front, the box lost the keyboard) holds `dw` for 30 s more, and the bar says 「ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）」; after that `dw` goes on and the Mirror's button carries a dot until the draft is sent, cleared or typed in again. Nothing is held while the Mirror is concealed or the HUD hidden.
+While the user writes in the Mirror's Input box, `dw` waits before it acts on the screen (`typing`). Only what acts on another app waits (`dw ad`, `press`, `click-xy`, `front`, `stage`, `code`, `note --code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, and `agent-desktop` itself): a line on the bar, a page, a Note and a card are shown also while the user types (issue 96). Both bridges follow this one rule (`waitsWhileTyping` in `hooks/commands.ts`). A draft they leave there (another app came to the front, the box lost the keyboard) holds `dw` for 30 s more, and the bar says 「ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）」; after that `dw` goes on and the Mirror's button carries a dot until the draft is sent, cleared or typed in again. Nothing is held while the Mirror is concealed or the HUD hidden.
 
 ## Reading marks
 

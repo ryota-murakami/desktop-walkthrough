@@ -37,7 +37,7 @@ agy plugin enable desktop-walkthrough
 | Path | Role |
 | --- | --- |
 | `SKILL.md`, `skills/desktop-walkthrough/SKILL.md` | Dual-harness operating manual (symlinked under `skills/`, hard cap `<= 24,000` bytes for Antigravity) |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/secrets.ts`) |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/secrets.ts`, `hooks/commands.ts`) |
 | `.antigravity-plugin/plugin.json`, `hooks.json`, `scripts/agy-hook`, `packages/agy-bridge` | Antigravity plugin manifest, root lifecycle hooks, fast-path wrapper, and committed Node ESM bridge (`dist/bridge.mjs`) |
 | `packages/protocol`, `packages/mirror`, `packages/handout`, `packages/codepreview` | Zod bridge/UI schemas, single-file Mirror page (`dist/index.html`), Handout builder/controller (`dist/`), inline HTML script specs |
 | `packages/debug`, `fixtures/debug/` | `dw debug`'s IDE side as one committed Node ESM bundle (`dist/debug.mjs`): the `DebuggerBackend` seam with its `jetbrains` backend (PhpStorm's Debugger MCP Toolset over MCP), state files, values, Pause page and Note Markdown; and the stand-in IDE and Chrome its tests and `scripts/dw-check` run against |
@@ -68,7 +68,7 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 ## Non-Negotiable Invariants
 
 - **`SKILL.md` size**: keep `wc -c < SKILL.md <= 24000` and verify `agy plugin validate . --json` reports `0` errors.
-- **Committed `dist/` parity**: after editing `packages/mirror`, `packages/handout`, `packages/agy-bridge`, `packages/debug`, `packages/protocol`, `hooks/secrets.ts`, or inline scripts copied from `explainer/page.html`, run `pnpm build` and commit updated `packages/*/dist/**`.
+- **Committed `dist/` parity**: after editing `packages/mirror`, `packages/handout`, `packages/agy-bridge`, `packages/debug`, `packages/protocol`, `hooks/secrets.ts`, `hooks/commands.ts`, or inline scripts copied from `explainer/page.html`, run `pnpm build` and commit updated `packages/*/dist/**`.
 - **`HUD.usableFrame(of:)`**: sole reader of `screen.visibleFrame` across `hud/*.swift` (enforced by `scripts/check` and CI).
 - **`*Rules.swift` sync**: any new `hud/*Rules.swift` added to `scripts/hud-unit` must also be added to both `*Rules.swift` lists in `scripts/dw-check`.
 - **macOS 15 compatibility**: Liquid Glass (`NSGlassEffectView`) uses runtime class lookup only — `nm -u StatusHUD | grep -i NSGlassEffectView` must return 0 matches.

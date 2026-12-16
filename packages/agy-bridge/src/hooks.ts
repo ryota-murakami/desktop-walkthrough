@@ -9,7 +9,13 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 
 import { maskSecrets } from '../../../hooks/secrets'
-import { classifyAntigravityTool, describeAntigravityTool, isGuiToolCall, showsToolOnBar } from './classify'
+import {
+  classifyAntigravityTool,
+  describeAntigravityTool,
+  holdsWhileTyping,
+  isGuiToolCall,
+  showsToolOnBar,
+} from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   appendModLog,
@@ -492,10 +498,12 @@ export function handleHookEvent(
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
     const isGui = isGuiToolCall(toolName, args)
+    // Only what acts on another app waits for a user who types; what only shows something on the HUD does not
+    const holdsForTyping = holdsWhileTyping(toolName, args)
     const toolClass = classifyAntigravityTool(toolName, args)
 
     while (true) {
-      if (isGui) {
+      if (holdsForTyping) {
         while (shouldWait(p, now())) {
           // Revalidate owner and generation after each wait so a takeover never applies another session's stop.
           if (!isSameOwnership(p, sid, initialGen)) {
@@ -521,7 +529,7 @@ export function handleHookEvent(
       }
       const mayShowStatus = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask))
       const statusText = mayShowStatus ? maskSecrets(describeAntigravityTool(toolName, args)) : undefined
-      const checkTyping = isGui && now() - started < TYPING_WAIT_LIMIT_MS
+      const checkTyping = holdsForTyping && now() - started < TYPING_WAIT_LIMIT_MS
       let commitOutcome: PreToolCommitResult = 'committed'
       try {
         // Revalidate owner, generation, Stop state, live heartbeat, and GUI typing flag under a

@@ -5,162 +5,17 @@
  * `待機中`, or `その他作業中`, and whether an un-narrated tool replaces the status line.
  */
 
-/** One simple shell command extracted by the quote-aware scanner. */
-interface SimpleCommand {
-  /** Executable token with outer quotes stripped. */
-  exe: string
-  /** True when the entire executable token was single-quoted (no variable expansion). */
-  exeSingleQuoted: boolean
-  /** First positional argument after the executable, if any. */
-  firstArg?: string
-}
-
-/**
- * Split a shell command string into simple commands (executable + first arg) while respecting
- * single quotes, double quotes, backslash escapes, and `$(...)` command substitutions.
- */
-function extractSimpleCommands(command: string): SimpleCommand[] {
-  const result: SimpleCommand[] = []
-  let tokens: Array<{ value: string; singleQuoted: boolean }> = []
-  let cur = ''
-  let hasToken = false
-  let curSingleQuoted = false
-  let curHadOther = false
-  let inSingle = false
-  let inDouble = false
-  // Track command substitutions launched from inside double quotes along with nested paren depth
-  // so an inner `(pwd)` does not restore double quoting before the substitution's matching `)`.
-  const subshellFrames: Array<{ resumeDouble: boolean; parenDepth: number }> = []
-
-  const flushToken = (): void => {
-    if (!hasToken) return
-    tokens.push({ value: cur, singleQuoted: curSingleQuoted && !curHadOther })
-    cur = ''
-    hasToken = false
-    curSingleQuoted = false
-    curHadOther = false
-  }
-
-  const flushCommand = (): void => {
-    flushToken()
-    // Skip leading VAR=val environment assignments to reach the actual executable token.
-    let idx = 0
-    while (idx < tokens.length) {
-      const tok = tokens[idx]!
-      if (!tok.singleQuoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value)) {
-        idx += 1
-        continue
-      }
-      break
-    }
-    const exeTok = tokens[idx]
-    if (exeTok) {
-      const argTok = tokens[idx + 1]
-      result.push({
-        exe: exeTok.value,
-        exeSingleQuoted: exeTok.singleQuoted,
-        ...(argTok ? { firstArg: argTok.value } : {}),
-      })
-    }
-    tokens = []
-  }
-
-  for (let i = 0; i < command.length; i += 1) {
-    const ch = command[i]!
-    if (inSingle) {
-      if (ch === "'") {
-        inSingle = false
-      } else {
-        cur += ch
-        hasToken = true
-      }
-      continue
-    }
-    if (inDouble) {
-      if (ch === '"') {
-        inDouble = false
-      } else if (ch === '\\' && i + 1 < command.length) {
-        i += 1
-        cur += command[i]!
-        hasToken = true
-        curHadOther = true
-      } else if (ch === '$' && command[i + 1] === '(') {
-        flushCommand()
-        subshellFrames.push({ resumeDouble: true, parenDepth: 1 })
-        inDouble = false
-        i += 1
-      } else {
-        cur += ch
-        hasToken = true
-        curHadOther = true
-      }
-      continue
-    }
-    if (ch === "'") {
-      inSingle = true
-      hasToken = true
-      curSingleQuoted = true
-      continue
-    }
-    if (ch === '"') {
-      inDouble = true
-      hasToken = true
-      curHadOther = true
-      continue
-    }
-    if (ch === '\\' && i + 1 < command.length) {
-      i += 1
-      cur += command[i]!
-      hasToken = true
-      curHadOther = true
-      continue
-    }
-    if (ch === '(') {
-      const top = subshellFrames[subshellFrames.length - 1]
-      if (top) top.parenDepth += 1
-      flushCommand()
-      continue
-    }
-    if (ch === ')') {
-      flushCommand()
-      const top = subshellFrames[subshellFrames.length - 1]
-      if (top) {
-        top.parenDepth -= 1
-        if (top.parenDepth === 0) {
-          subshellFrames.pop()
-          inDouble = top.resumeDouble
-        }
-      }
-      continue
-    }
-    if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
-      flushCommand()
-      continue
-    }
-    if (ch === ' ' || ch === '\t' || ch === '\r') {
-      flushToken()
-      continue
-    }
-    cur += ch
-    hasToken = true
-    curHadOther = true
-  }
-  flushCommand()
-  return result
-}
-
-/** True when a command executable token invokes `dw` (bare, path-qualified, or `$DW` / `${DW}`). */
-function isDwExecutable(cmd: SimpleCommand): boolean {
-  if (!cmd.exeSingleQuoted && /^\$\{?DW\}?$/.test(cmd.exe)) return true
-  const base = cmd.exe.slice(cmd.exe.lastIndexOf('/') + 1)
-  return base === 'dw'
-}
+import {
+  isAgentDesktopExecutable,
+  isDwExecutable,
+  simpleCommands,
+  waitsWhileTyping,
+  type SimpleCommand,
+} from '../../../hooks/commands'
 
 /** True when a command executable token invokes `dw` or `agent-desktop`. */
 function isGuiExecutable(cmd: SimpleCommand): boolean {
-  if (isDwExecutable(cmd)) return true
-  const base = cmd.exe.slice(cmd.exe.lastIndexOf('/') + 1)
-  return base === 'agent-desktop'
+  return isDwExecutable(cmd) || isAgentDesktopExecutable(cmd)
 }
 
 /** Files belonging to this skill's own source or private notes. */
@@ -173,7 +28,7 @@ const SKILL_COMMAND =
 
 /** True when any simple command in `command` runs `dw wait-user` or `dw ask`. */
 function isWaitCommand(command: string): boolean {
-  return extractSimpleCommands(command).some(
+  return simpleCommands(command).some(
     (cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'wait-user' || cmd.firstArg === 'ask'),
   )
 }
@@ -207,15 +62,32 @@ export function commandOfTool(tool: string, args: Record<string, unknown>): stri
 }
 
 /**
- * True when a tool call drives the Mac GUI through `dw` or `agent-desktop`.
+ * True when a tool call runs `dw` or `agent-desktop`: such a call narrates through `dw say`, so the bar shows no
+ * line of its own for it ({@link showsToolOnBar}).
  *
  * @param tool - Tool name from `PreToolUse`.
  * @param args - Tool arguments object.
- * @returns Whether `PreToolUse` should hold the call while the user types in the HUD.
+ * @returns Whether the call is one of the skill's own commands.
  */
 export function isGuiToolCall(tool: string, args: Record<string, unknown>): boolean {
   const command = commandOfTool(tool, args)
-  return command !== '' && extractSimpleCommands(command).some(isGuiExecutable)
+  return command !== '' && simpleCommands(command).some(isGuiExecutable)
+}
+
+/**
+ * True when a tool call acts on another app: only such a call waits while the user types in the HUD.
+ *
+ * Why it exists: `PreToolUse` once held every `dw` command while the user typed, also `dw say`, `dw explain` and
+ * `dw note`, which only show something (issue 96). The rule is the shared one ({@link waitsWhileTyping} of
+ * hooks/commands.ts), so both harnesses hold the same commands. Called by `PreToolUse` in hooks.ts.
+ *
+ * @param tool - Tool name from `PreToolUse`.
+ * @param args - Tool arguments object.
+ * @returns False for a tool that runs no shell command, and for a command that only shows something on the HUD.
+ */
+export function holdsWhileTyping(tool: string, args: Record<string, unknown>): boolean {
+  const command = commandOfTool(tool, args)
+  return command !== '' && waitsWhileTyping(command)
 }
 
 /**

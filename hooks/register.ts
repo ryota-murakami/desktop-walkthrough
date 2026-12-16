@@ -2,6 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { maskSecrets } from './secrets'
+import { waitsWhileTyping } from './commands'
 import {
   awaitTimingReply,
   dropTimingPrompt,
@@ -47,39 +48,6 @@ const FEED_LIMIT = 300
 const HUD_STALE_MS = 8000
 /** Bash commands of the skill (`dw`, agent-desktop): they narrate through `dw say`, so the bar shows no line for them. */
 const GUI_COMMAND = /agent-desktop|desktop-walkthrough|(^|[\s;&|(])dw\s/
-/** `dw` as a command word: by its name, by the manual's `$DW`, or by its path. */
-const DW_WORD = String.raw`(?:\$DW|\$\{DW\}|"\$DW"|(?:^|[\s;&|(/])dw)`
-/** The `dw` commands that bring a window forward, send keys or clicks, or drive Terminal and the IDE. */
-const ACTING_COMMAND = new RegExp(
-  String.raw`(?:^|[\s;&|(])agent-desktop\s` +
-    `|${DW_WORD}\\s+(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat)(?:\\s|$)` +
-    `|${DW_WORD}\\s+note\\b[^;&|\\n]*--code\\b`,
-)
-
-/**
- * True for a Bash command that acts on another app: only such a command waits while the person types a message.
- *
- * Why it exists: the wait once held every command with `dw` or `desktop-walkthrough` in its text. A line on the bar
- * (`dw say`), a page (`dw explain`), a Note (`dw note`) and even a file written into the record folder waited while
- * the person typed, and the answer to their question was not shown (issue 96; 41 s and 7 s of a 64 s wait measured
- * on 2026-12-16). What only shows something on the HUD takes no keyboard and does not wait.
- * Called by the `tool.call` hook before a Bash command runs.
- *
- * @param command - The Bash command's text.
- * @returns
- * - True: `agent-desktop`, or `dw` with `ad`, `press`, `click-xy`, `front`, `stage`, `code`, `term`, `debug`,
- *   `keycast`, `layout`, `focus-chat`, or `note … --code`
- * - False: every other command, also one that only names a file of the skill
- *
- * @example
- * waitsWhileTyping('$DW ad click @e1')                                  // true
- * waitsWhileTyping('$DW say "答えを右のページに出しました"')                  // false
- * waitsWhileTyping('cat >> ~/.config/desktop-walkthrough/x/README.md')  // false
- */
-export function waitsWhileTyping(command: string): boolean {
-  return ACTING_COMMAND.test(command)
-}
-
 /** Maximum consecutive delivery failures for one inbox line before skipping it. */
 const MAX_INBOX_RETRIES = 5
 
