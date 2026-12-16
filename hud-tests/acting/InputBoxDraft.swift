@@ -540,6 +540,38 @@ extension ActingCheck {
         w165.equal(onHintRow, ["{48, 0}", "first responder false"], "the caret and the keyboard after a press on the hint row, which is no text")
         report.record("W165", "a box that scrolls shows whole lines, and a press on the padding above or below the text gives it the keyboard with the caret on the nearest line in view", w165)
 
+        // W166. Value: protects=issue 98's design review: over the box's text and its padding the pointer is the I-beam
+        //   also while the Mirror is not the key window, which is most of the time, and the arrow over the hint row and
+        //   the send button;
+        //   fails_when=the box shows the arrow over its text unless the HUD is the active app, so nothing says that a
+        //   press there starts typing;
+        //   seam=a mouse-moved event built for the Mirror's window and handed to the surface as its tracking area hands
+        //   it; the cursor read back is the HUD's own NSCursor.current;
+        //   no_claim=the cursor the window server shows (preview-pointer checks that for the HUD's handles); a scroller
+        //   with a strip of its own beside the text
+        var w166 = Expectation()
+        // Arrange: the box without the keyboard, the Mirror not the key window
+        boxKeyboard(false, window: window)
+        /// The shape the surface asks for at a point given from its lower left corner.
+        func shape(x: CGFloat, y: CGFloat) -> String {
+            let point = box.surface.convert(NSPoint(x: x, y: y), to: nil)
+            guard let moved = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: hud.mirror.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return "no event" }
+            NSCursor.arrow.set()
+            box.surface.mouseMoved(with: moved)
+            if NSCursor.current === NSCursor.iBeam { return "I-beam" }
+            return NSCursor.current === NSCursor.arrow ? "arrow" : "another shape"
+        }
+        // Act: over a line of the text, the upper padding, the hint and the send button
+        let surfaceSize = box.surface.bounds.size
+        let shapes = [shape(x: 40, y: surfaceSize.height - 30), shape(x: 40, y: surfaceSize.height - 3),
+                      shape(x: 40, y: 12), shape(x: surfaceSize.width - 20, y: 12)]
+        NSCursor.arrow.set()
+        // Assert
+        w166.equal(shapes, ["I-beam", "I-beam", "arrow", "arrow"],
+                   "the pointer's shape with the Mirror not key: over a line of the text, over the upper padding, over the hint, over the send button")
+        report.record("W166", "the pointer is the I-beam over the box's text and padding also while the Mirror is not the key window, and the arrow over the hint and the send button", w166)
+
         // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
         //   text is the Explainer's 15 pt times the Mirror's zoom and 12 pt at least, its caret is the HUD's accent, and its border says
         //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting

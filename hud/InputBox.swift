@@ -121,8 +121,11 @@ final class InputTextView: NSTextView {
 /// Why it exists: the box is the one opaque surface of the Mirror, and its border says whether typing goes
 /// there. Both are the layer's own, so a change of the border never moves the text. The 6 pt between the border
 /// and the text, above and below, are the surface's too: the text scrolls in whole lines between them, and a
-/// press on them goes to the text. Owned by {@link InputBox}.
-final class InputSurface: NSView {
+/// press on them goes to the text. It also shows the I-beam over the text while the Mirror is not the key window,
+/// which is most of the time: a text view's own cursor rects only work in the key window of the active app
+/// ({@link HoverCursorView}), and without the I-beam nothing said that a press there starts typing. Owned by
+/// {@link InputBox}.
+final class InputSurface: HoverCursorView {
     /// True while the box has the keyboard: the border is 2 pt in the HUD's accent.
     var hasKeyboard = false { didSet { if oldValue != hasKeyboard { needsDisplay = true } } }
     /// The text view inside: a press on the padding around it is a press on the text.
@@ -139,6 +142,36 @@ final class InputSurface: NSView {
     /// @param point - A point in the surface's own coordinates.
     func isOverText(_ point: NSPoint) -> Bool {
         point.y > CGFloat(InputBoxRule.hintRowHeight + InputBoxRule.border / 2)
+    }
+
+    /// True for a point where a press starts typing: over the text and its padding, but not over a scroller
+    /// that shows beside the text.
+    ///
+    /// @param point - A point in the surface's own coordinates.
+    func takesText(at point: NSPoint) -> Bool {
+        guard isOverText(point), bounds.contains(point) else { return false }
+        // A scroller that has its own strip beside the text (the system's "Always" style) keeps the arrow
+        if let scroll = textView?.enclosingScrollView, scroll.scrollerStyle == .legacy,
+           let scroller = scroll.verticalScroller, !scroller.isHidden, scroller.convert(scroller.bounds, to: self).contains(point) {
+            return false
+        }
+        return true
+    }
+
+    /// The I-beam where a press starts typing, the arrow over the hint and the send button. Asked by the
+    /// tracking area of {@link HoverCursorView}, which is active in every window state.
+    override func cursor(at point: NSPoint) -> NSCursor { takesText(at: point) ? .iBeam : .arrow }
+
+    /// The same shapes for AppKit's own cursor rects, which rule while the Mirror is the key window: the
+    /// padding then shows the I-beam as the text does, and the two never disagree.
+    override func resetCursorRects() {
+        let text = NSRect(x: 0, y: CGFloat(InputBoxRule.hintRowHeight + InputBoxRule.border / 2), width: bounds.width,
+                          height: max(0, bounds.height - CGFloat(InputBoxRule.hintRowHeight + InputBoxRule.border / 2)))
+        var width = text.width
+        if let scroll = textView?.enclosingScrollView, scroll.scrollerStyle == .legacy, let scroller = scroll.verticalScroller, !scroller.isHidden {
+            width = max(0, scroller.convert(scroller.bounds, to: self).minX)
+        }
+        addCursorRect(NSRect(x: text.minX, y: text.minY, width: width, height: text.height), cursor: .iBeam)
     }
 
     /// A press on the padding above or below the text gives the box the keyboard and puts the caret at the
