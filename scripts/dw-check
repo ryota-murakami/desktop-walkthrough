@@ -314,6 +314,52 @@ else
   fail "dw say puts the line on the status bar (exit $code: $out)"
 fi
 
+# For a case of in_dw: a HUD runs and the user is typing a message in its Mirror (the typing flag), and dw's own gate
+# stands where in_dw puts a stand-in, so a command that goes through the gate waits here as it does for the user.
+# Then "$@"
+user_is_typing() {
+  eval "$(sed -n '/^gate() {$/,/^}$/p' "$scratch/dwlib")"
+  hud_alive() { return 0; }
+  : > "$DW_HOME/typing"
+  "$@"
+}
+
+# Value: protects=issue 96: what only shows something on the HUD is shown also while the user types a message: dw say
+#   puts its line on the bar, dw step starts its section, dw note writes its Note and dw explain writes its page, none
+#   of them waiting for the typing to end and none ending with exit 75; stop still ends each of them (exit 130);
+#   fails_when=dw say, dw step, dw note or dw explain waits at the typing check (the answer to a question waited
+#   100 s there and was then dropped when the user's next message was sent), or stop no longer ends one of them;
+#   seam=dw's own commands and dw's own gate with the typing flag of a HUD that runs (user_is_typing; the pauses are
+#   taken out, so a command that waits at the gate reaches its limit at once and ends with 75); the Note's and the page's report
+#   from the HUD are not there, so dw note and dw explain end with 3 after they wrote what they were given;
+#   no_claim=the HUD drawing them while its Mirror has the keyboard (the acting check), and dw note --code, which
+#   marks lines in the IDE and still waits
+# Arrange
+printf 'メモの本文\n' > "$scratch/typing-note.md"
+printf '# 答え\n\n本文\n' > "$scratch/typing-page.md"
+rm -rf "$DW_HOME/explain"
+# Act
+in_dw user_is_typing cmd_say "答えを右のページに出しました"
+typing_say="$code:$(cat "$DW_HOME/status.txt" 2>/dev/null)"
+in_dw user_is_typing cmd_step "答えの節"
+typing_step="$code:$(cat "$DW_HOME/step" 2>/dev/null)"
+in_dw user_is_typing cmd_note "$scratch/typing-note.md" --title "答え"
+typing_note="$code:$([ -f "$DW_HOME/explain/note.json" ] && echo written)"
+in_dw user_is_typing cmd_explain "$scratch/typing-page.md"
+typing_page="$code:$([ -f "$DW_HOME/explain/pages/001.html" ] && echo written)"
+mkdir -p "$DW_HOME/bridge"; echo on > "$DW_HOME/bridge/stop"
+in_dw user_is_typing cmd_say "止まっているはず"
+typing_stop="$code"
+rm -f "$DW_HOME/bridge/stop" "$DW_HOME/typing" "$DW_HOME/step"
+rm -rf "$DW_HOME/explain"
+# Assert
+if [ "$typing_say" = "0:答えを右のページに出しました" ] && [ "$typing_step" = "0:答えの節" ] \
+  && [ "$typing_note" = "3:written" ] && [ "$typing_page" = "3:written" ] && [ "$typing_stop" = 130 ]; then
+  pass "dw say, dw step, dw note and dw explain show what they were given while the user types a message, and stop still ends them"
+else
+  fail "showing commands while the user types: say '$typing_say' | step '$typing_step' | note '$typing_note' | explain '$typing_page' | say under stop '$typing_stop'"
+fi
+
 # dw's own note_owner and ensure_hud in place of in_dw's no-ops, a HUD that is gone, an agent-desktop that answers
 # every call with success, and a launch_hud that writes a line into $scratch/launches for each launch. Then "$@"
 owner_and_relaunch() {

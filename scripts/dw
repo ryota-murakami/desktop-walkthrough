@@ -507,6 +507,16 @@ hidden_note() {
 # Honor the HUD before acting: stop aborts (exit 130), a message being typed in the HUD waits.
 # The wait is bounded so a tool call never hangs the session: exit 75 means "still typing".
 DW_GATE_INBOX_SIZE=""
+# The stop check alone, for a command that only shows something on the HUD: a line on the bar, a page, a Note. Such
+# a command takes no keyboard and moves nothing, so a message the user is typing does not make it wait, and it
+# never ends without showing what it was given (issue 96: an answer's page waited 100 s at the typing check and was
+# then dropped when the message was sent). Stop still ends it. Called by cmd_say, cmd_step, cmd_explain, and by
+# cmd_note without --code (with --code it sends keys to the IDE and takes the whole gate)
+stop_gate() {
+  if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
+  return 0
+}
+
 gate() {
   local waited=0 limit="${DW_GATE_WAIT:-100}"
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
@@ -1480,7 +1490,8 @@ cmd_records() {
 }
 
 cmd_say() {
-  gate
+  # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
+  stop_gate
   note_owner; ensure_hud; mark_narration
   local step text
   step=$(cat "$DW_HOME/step" 2>/dev/null)
@@ -1494,9 +1505,9 @@ cmd_say() {
 # A new section: the prefix of the status line, and a heading in the journal
 cmd_step() {
   local dir
-  # Stop, or a message the user is writing, ends the command here, before anything changes: dw say's own gate
-  # comes after the section and the run were changed, and a stopped command would have ended the run all the same
-  gate
+  # Stop ends the command here, before anything changes: dw say's own check comes after the section and the run
+  # were changed, and a stopped command would have ended the run all the same. A user who types does not hold it
+  stop_gate
   # A new section starts a new run of steps (issue 81), also under a name that was used before. The section's
   # name and the run change together under the Notes' lock: a dw note --step that is writing its step is not cut
   # in two, and a lock that cannot be had fails the command (the old run would go on counting under the new name).
@@ -3584,7 +3595,8 @@ cmd_explain() {
   fi
   rm -f "$problems"
   given="$title"
-  gate
+  # A page takes no keyboard: it is shown also while the user types (stop_gate)
+  stop_gate
   note_owner; ensure_hud
   explain_vendor
   mkdir -p "$EXPLAIN/pages"
@@ -3994,7 +4006,9 @@ cmd_note() {
   elif [ -n "$code_in$code_match" ]; then
     die "--in and --match go with --code <file>[:<from>[-<to>]]"
   fi
-  gate
+  # A Note takes no keyboard and is shown also while the user types; with --code the lines are marked in the IDE
+  # with keys, which waits for the user as every action on another app does
+  if [ -n "$code" ]; then gate; else stop_gate; fi
   note_owner; ensure_hud; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"

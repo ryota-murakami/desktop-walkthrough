@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar } from './register'
+import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar, waitsWhileTyping } from './register'
 import { isSkillCommand, timingLine, timingTag, timingToolDetail } from './timing'
 
 // Fake credentials are assembled at run time so secret scanners (gitleaks, gstack-redact) do not
@@ -1662,7 +1662,7 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   h.writeFile(`${h.home}/typing`, '1')
 
   // Act: start a GUI tool call while typing is on; advance 100 ms so it has written tool-at and entered the 500 ms sleep
-  const pending = $.tool.call({ tool: 'Bash', command: 'dw click @e1' } as never)
+  const pending = $.tool.call({ tool: 'Bash', command: 'dw ad click @e1' } as never)
   await h.clock.advance(100)
   const toolAtDuringWait = h.readFile(`${h.bridge}/tool-at`)
   const toolClassDuringWait = h.readFile(`${h.bridge}/tool-class`)
@@ -1680,6 +1680,80 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   expect(toolClassAfterWait).toBe('other')
   expect(writesDuringWait).toBe(1)
   expect(writesAfterWait).toBe(1)
+})
+
+// Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line
+//   on the bar, a page, a Note, a card and a file written into the record folder go through at once;
+//   fails_when=the wait matches every command with dw or desktop-walkthrough in its text again (the answer to a
+//   question was held back while its reader typed the next message), or a command that sends keys stops waiting;
+//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check)
+test('only the commands that act on another app are named as waiting while the person types', () => {
+  // Arrange
+  const acting = [
+    'agent-desktop click @e1',
+    '$DW ad click @e1',
+    'DW=~/.claude/skills/desktop-walkthrough/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
+    '~/.claude/skills/desktop-walkthrough/scripts/dw front w-42 PhpStorm',
+    'dw press cmd+return --in w-42',
+    '$DW click-xy 10,20 --in w-42',
+    '$DW code src/a.php:12-14 --in w-42',
+    '$DW note a.md --title t --code src/a.php:12 --in w-42',
+    '$DW term run "pnpm test"',
+    '$DW debug resume s',
+    '$DW stage w-42',
+    '$DW focus-chat',
+  ]
+  const showing = [
+    '$DW say "答えを右のページに出しました"',
+    '~/.claude/skills/desktop-walkthrough/scripts/dw say "次へ進みます" 2>&1 | tail -1',
+    '$DW step "答えの節"',
+    '$DW explain /tmp/answer.md --title "質問の答え"',
+    '$DW note /tmp/answer.md --title "質問の答え" --keep',
+    '$DW wait-user --read --step "読んでください" --until-answered',
+    '$DW ask "続けますか"',
+    'cat >> "$HOME/.config/desktop-walkthrough/walkthroughs/x/README.md" <<EOF\nnote\nEOF',
+    'tail -5 /private/tmp/claude-501/tasks/abc.output',
+    'git status --short',
+  ]
+
+  // Act
+  const actingResults = acting.map(command => waitsWhileTyping(command))
+  const showingResults = showing.map(command => waitsWhileTyping(command))
+
+  // Assert
+  expect(actingResults).toEqual(acting.map(() => true))
+  expect(showingResults).toEqual(showing.map(() => false))
+})
+
+// Value: protects=issue 96: while the person types, a `dw say` and a file written into the record folder run at
+//   once, and a command that clicks still waits until the typing ends;
+//   fails_when=the tool.call hook holds a command that only shows something (64 s without a sign on 2026-12-16),
+//   or lets a click through while the person types;
+//   no_claim=what the HUD shows for the line (the HUD's own tests)
+test('while the person types, a line for the bar runs at once and a click waits for the typing to end', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/typing`, '1')
+  let sayDone = false
+  let writeDone = false
+  let clickDone = false
+
+  // Act: three commands start while typing is on; 600 ms pass (more than one look of the wait)
+  const say = $.tool.call({ tool: 'Bash', command: '$DW say "答えを右のページに出しました"' } as never).then(() => (sayDone = true))
+  const write = $.tool
+    .call({ tool: 'Bash', command: 'cat >> ~/.config/desktop-walkthrough/walkthroughs/x/README.md' } as never)
+    .then(() => (writeDone = true))
+  const click = $.tool.call({ tool: 'Bash', command: '$DW ad click @e1' } as never).then(() => (clickDone = true))
+  await h.clock.advance(600)
+  const duringTyping = { sayDone, writeDone, clickDone }
+  // The typing ends
+  h.files.delete(`${h.home}/typing`)
+  await h.clock.advance(500)
+  await Promise.all([say, write, click])
+
+  // Assert
+  expect(duringTyping).toEqual({ sayDone: true, writeDone: true, clickDone: false })
+  expect(clickDone).toBe(true)
 })
 
 /**
