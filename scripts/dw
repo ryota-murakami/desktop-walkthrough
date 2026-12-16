@@ -4823,6 +4823,30 @@ debug_picture() {
   printf '%s' "$name"
 }
 
+# The page of a Pause holds a form for each reader when a mask changes it: as it is for the user at the HUD, masked
+# for a Handout (packages/debug, forTwoReaders; issue 113). It is shown only when dw's own filter gives each reader
+# exactly their form back. A code fence or a marker line in the meaning or in the paused file can change what the
+# markers mean (a fence left open takes them for code), and then the page is the Handout's form alone, which both
+# readers may see. SCRATCH holds page.md and, when the forms differ, page.hud.md and page.handout.md.
+debug_page_for_readers() {
+  local scratch="$1" reader got
+  [ -f "$scratch/page.handout.md" ] && [ -f "$scratch/page.hud.md" ] || return 0
+  got="$scratch/page.read.md"
+  for reader in hud handout; do
+    # The reader's text without the empty lines the other reader's block and the markers leave around it
+    if ! explain_filter "$reader" "$scratch/page.md" /dev/null 2>/dev/null \
+        | awk '/./ { seen = 1 } seen { line[++n] = $0; if (/./) last = n } END { for (i = 1; i <= last; i++) print line[i] }' > "$got" \
+      || ! explain_filter "$reader" "$scratch/page.md" /dev/null > /dev/null 2>&1 \
+      || ! cmp -s "$got" "$scratch/page.$reader.md"; then
+      rm -f "$got"
+      cp "$scratch/page.handout.md" "$scratch/page.md" || return 1
+      echo "debug show: the page shows the values masked, as a Handout reads them: its text does not divide for the two readers (a code fence or an audience marker in the meaning or in the paused file)" >&2
+      return 0
+    fi
+  done
+  rm -f "$got"
+}
+
 # Remove picture NAME again from the record and the Explainer: its page was never made (the gate ended
 # the show), and a picture no page holds would stay in the record unseen
 debug_drop_picture() {
@@ -4866,7 +4890,8 @@ debug_show() {
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  # The position, the stack and the values of frame 0, chosen, masked and cut (DEBUG_STATE unless paused)
+  # The position, the stack and the values of frame 0, chosen and cut, each as it is and as a Handout shows it
+  # (DEBUG_STATE unless paused)
   # --values=… and --title=…: as one word each, so a value that begins with a dash is not read as an option
   if ! shown=$(debug_run show "$name" --scratch "$scratch" ${values:+--values="$values"}); then
     rm -rf "$scratch"; return 1
@@ -4915,6 +4940,7 @@ debug_show() {
     # dw explain's own gate takes a new measure of the inbox
     ( yield_to_user ); part=$?
     case "$part" in 75|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
+    debug_page_for_readers "$scratch" || { debug_drop_picture "$picture"; rm -rf "$scratch"; return 1; }
     ( cmd_explain "$scratch/page.md" --title "$title" --back ); part=$?
     # The gate ended it (the user sent a message or is still typing, 75; the stop button, 130): nothing more
     # is shown and no Pause is journaled, as for any command the gate ends
@@ -4954,7 +4980,7 @@ debug_show() {
       && ! jq -e --arg key "$step_ref" '[.steps[]? | select(.key == $key)] | length > 0' "$EXPLAIN/steps/run.json" > /dev/null 2>&1 \
       && debug_run show-markdown --scratch "$scratch" --title="$title" --meaning="$meaning" ${picture:+--picture="$picture"} > /dev/null; then
       echo "debug show: the Pause's step could not be added (see above): its page is shown again without the step list" >&2
-      ( cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" --back ) > /dev/null 2>&1 || true
+      debug_page_for_readers "$scratch" && ( cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" --back ) > /dev/null 2>&1 || true
       ( cmd_explain --hide ) > /dev/null 2>&1 || true
     fi
     # Whose Pause the new Note shows: dw debug resume of another session leaves that Note. Only a Note this

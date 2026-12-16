@@ -5752,7 +5752,8 @@ printf 'hello\n\377\n' > "$scratch/not-utf8.md"
 in_dw hud_shows_notes cmd_note "$scratch/not-utf8.md" --title "題"
 # Assert
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'its text is not UTF-8' && [ ! -e "$DW_HOME/explain/note.json" ] \
-  && [ -z "$(find "$RECORDS/notes/notes" -type f 2>/dev/null)" ]; then
+  && [ ! -e "$DW_HOME/explain/note.md" ] && [ -z "$(find "$RECORDS/notes/notes" -type f 2>/dev/null)" ] \
+  && ! grep -q 'メモ「題」' "$RECORDS/notes/journal.md" 2>/dev/null; then
   pass "dw note shows no Note whose file is not UTF-8 text, and writes nothing of it"
 else
   fail "dw note and a file that is no UTF-8 text (exit $code): $out | $(find "$DW_HOME/explain" "$RECORDS/notes" -type f 2>&1 | tr '\n' ' ')"
@@ -12300,11 +12301,7 @@ debug_attached
 debug_pauses
 debug_dw wait
 debug_browser_record
-# Act: first with a meaning that ends inside a code fence (it would take the rest of its page for code, the audience
-# markers too), then with the real one
-printf 'カートを送る。\n\n~~~text\n閉じていないフェンス\n' > "$debug_dir/open-fence.md"
-debug_dw show s --title "送信" --meaning "$debug_dir/open-fence.md"
-open_fence="$code:$(printf '%s' "$out" | grep -c 'ends inside a code fence (opened at line 3)'):$(find "$debug_record/pages" -name '*.md' 2>/dev/null | wc -l | tr -d ' ')"
+# Act
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md"
 show_code=$code
 show_out=$out
@@ -12326,18 +12323,6 @@ if [ "$show_code" = 3 ] && grep -qx 'source: run' "$page" && grep -qx '3: count 
 else
   fail "dw debug show (exit $show_code): $show_out | page: $(cat "$page" 2>&1) | for a Handout: $for_handout"
 fi
-# Value: protects=a Pause whose meaning ends inside a code fence shows nothing and says where the fence opens: the fence
-#   would take the rest of the page for code, the markers of the two readers too;
-#   fails_when=dw debug show writes the page (a Handout made from it would carry the values as they are), or ends
-#   without naming the line;
-#   seam=the stand-in IDE's Pause; no_claim=a fence inside a list item or a quote (scripts/handout-check holds that
-#   dw refuses such a page)
-if [ "$open_fence" = "1:1:0" ]; then
-  pass "dw debug show refuses a meaning that ends inside a code fence, names the line and writes no page"
-else
-  fail "dw debug show with a meaning that ends inside a code fence: '$open_fence' (expected exit 1, the message once, no page)"
-fi
-
 # Value: protects=issue 81: a Pause shown with dw debug show is a step of the run: its name the title, its place the
 #   paused line; the page starts with the count and the step, and the Note's page holds the same run; a second show
 #   of the same Pause rewrites its step instead of adding one; --no-step shows a Pause that is no step; the step's
@@ -12353,7 +12338,8 @@ debug_note_steps() { sed -n '/<script id="dw-data"/,/<\/script>/p' "$debug_home/
 debug_run_steps() { jq -c '[.current, [.steps[] | [.n, .name, .place, .key]]]' "$debug_home/explain/steps/run.json" 2>&1; }
 # The key of the Pause shown: its session, its number and the second it began, as the session's record holds it
 pause_ref="pause:s:1:$(jq -r '.s.pause.since' "$debug_home/debug/sessions.json")"
-first_show="$(debug_run_steps)|$(head -n 1 "$page")|$(debug_note_steps '.steps | [.current, .view, [.rows[] | [.n, .name, .place, .state]]]')"
+# The page as the HUD's reader gets it (the page holds a second form for a Handout: its apiKey is masked there)
+first_show="$(debug_run_steps)|$(in_dw explain_filter hud "$page" /dev/null; printf '%s\n' "$out" | grep -m 1 .)|$(debug_note_steps '.steps | [.current, .view, [.rows[] | [.n, .name, .place, .state]]]')"
 # Act
 debug_dw show s --title "送信（直した）" --meaning "$debug_dir/m.md" --no-page
 second_show=$(debug_run_steps)
@@ -12365,6 +12351,60 @@ if [ "$first_show" = '[1,[[1,"送信","a.ts:3","'"$pause_ref"'"]]]|**ステッ�
   pass "dw debug show makes the Pause a step of the run on its page and its Note, once however often it is shown, and --no-step leaves it out"
 else
   fail "dw debug show and the run of steps: first $first_show | second $second_show | after --no-step $(debug_run_steps) note $(debug_note_steps '.steps' 2>&1)"
+fi
+
+# Value: protects=issue 113: a Pause's page reaches the record in two forms only when dw's own filter gives each reader
+#   exactly their form. With a meaning that ends inside a code fence (the fence takes what follows it for code, the
+#   markers of the two readers too), the page is the Handout's form alone: no marker, the token under the name apiKey
+#   as `•••`, and dw says so;
+#   fails_when=dw debug show shows the page of two forms without checking it (a Handout made from the record would
+#   hold the token: the first two shapes of this change did), or checks it and still writes the HUD's form;
+#   seam=the Pause of the cases above; no HUD (exit 3); --no-step and --no-note, so the run and the Note stay as the
+#   cases above left them; no_claim=every text that does not divide (the case below gives the check itself three)
+# Arrange
+printf 'カートを送る。\n\n~~~text\n閉じていないフェンス\n' > "$debug_dir/open-fence.md"
+# Act
+debug_dw show s --title "フェンス" --meaning "$debug_dir/open-fence.md" --no-step --no-note
+fence_page=$(find "$debug_record/pages" -name '*.md' | sort | tail -n 1)
+# Assert
+if [ "$code" = 3 ] && printf '%s' "$out" | grep -q 'the page shows the values masked, as a Handout reads them' \
+  && grep -q '閉じていないフェンス' "$fence_page" && grep -qx '3: apiKey = •••' "$fence_page" \
+  && ! grep -q -e 'ghp_' -e 'hud-only' -e 'handout-only' "$fence_page"; then
+  pass "dw debug show writes the Handout's form alone when the page does not divide for the two readers, and says so"
+else
+  fail "dw debug show with a meaning that ends inside a code fence (exit $code): $out | page: $(cat "$fence_page" 2>&1)"
+fi
+
+# Value: protects=the check itself (debug_page_for_readers): a page of two forms stays as it is when dw's filter gives
+#   each reader exactly their form, and becomes the Handout's form when it does not: a form with a fence left open,
+#   and a form whose own lines read as markers (a paused file that holds marker lines, as the outside review built
+#   one: the readers' texts would be swapped);
+#   fails_when=a page whose filtered text differs from a form by one line is shown in two forms;
+#   seam=dw's own explain_filter; the forms written by hand, as packages/debug writes them (pausePage.spec.ts holds
+#   their shape); no_claim=that dw debug show calls the check (the case above)
+two_forms() {
+  # $1 = folder, $2 = the HUD's form, $3 = the Handout's form
+  mkdir -p "$1"
+  printf '%s\n' "$2" > "$1/page.hud.md"; printf '%s\n' "$3" > "$1/page.handout.md"
+  printf '<!-- hud-only -->\n\n%s\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\n%s\n\n<!-- /handout-only -->\n' "$2" "$3" > "$1/page.md"
+}
+# Arrange: a page that divides; one whose HUD form leaves a fence open; one whose forms hold marker lines of their own
+two_forms "$scratch/forms-fine" 'session = "alice-42"' 'session = •••'
+cp "$scratch/forms-fine/page.md" "$scratch/forms-fine/page.before.md"
+two_forms "$scratch/forms-fence" "$(printf '~~~text\nopen\n\nsession = "alice-42"')" "$(printf '~~~text\nopen\n\nsession = •••')"
+two_forms "$scratch/forms-markers" "$(printf '<!-- /hud-only -->\n\n<!-- handout-only -->\n\nsession = "alice-42"')" "$(printf '<!-- /hud-only -->\n\n<!-- handout-only -->\n\nsession = •••')"
+# Act
+in_dw debug_page_for_readers "$scratch/forms-fine"
+divides="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-fine/page.md" "$scratch/forms-fine/page.before.md" && echo same)"
+in_dw debug_page_for_readers "$scratch/forms-fence"
+with_fence="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-fence/page.md" "$scratch/forms-fence/page.handout.md" && echo handout)"
+in_dw debug_page_for_readers "$scratch/forms-markers"
+with_markers="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-markers/page.md" "$scratch/forms-markers/page.handout.md" && echo handout)"
+# Assert
+if [ "$divides" = "0:0:same" ] && [ "$with_fence" = "0:1:handout" ] && [ "$with_markers" = "0:1:handout" ]; then
+  pass "a Pause's page keeps its two forms only when dw's filter gives each reader exactly their form, and is the Handout's form otherwise"
+else
+  fail "debug_page_for_readers: a page that divides '$divides' (0:0:same) | a fence left open '$with_fence' (0:1:handout) | marker lines of its own '$with_markers' (0:1:handout)"
 fi
 
 # Value: protects=a Pause's page lists its step only when the Note can add that step: with an earlier step's text

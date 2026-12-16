@@ -320,7 +320,7 @@ test('a --values list is cut at the commas between entries, not inside an expres
   expect(entries).toEqual(['count', 'items.slice(0, 2)', 'names["a,b"]', "f('x,y', [1, 2])"])
 })
 
-// Value: protects=a secret-shaped text is masked under any name (the shapes the Mirror hides and a Handout refuses);
+// Value: protects=a secret-shaped text is masked for a Handout under any name (the shapes a Handout's scan refuses);
 //   fails_when=a token is shown because its variable has a harmless name;
 //   no_claim=that every secret has a known shape (the same limit maskSecrets has)
 test('a secret-shaped text is masked for a Handout under a harmless name', () => {
@@ -376,14 +376,14 @@ test('a value named Auth or Pass is masked for a Handout in any case', () => {
 })
 
 // Value: protects=a value that is one long word with no field in it (an encoded file) is written in time that grows with its length;
-//   fails_when=the search for field keys reads the rest of the word again from each of its characters: 220,000 characters then take minutes and `dw debug show` hangs at the Pause (this test runs into its time limit);
+//   fails_when=the search for field keys (the Handout's line makes it) reads the rest of the word again from each of its characters: 220,000 characters then take minutes and `dw debug show` hangs at the Pause (this test runs into its time limit);
 //   no_claim=a time in milliseconds
 test('a long value with no field in it is written without reading it again from every character', () => {
   // Arrange
   const encoded = 'QUJDREVGR0g'.repeat(20_000)
 
   // Act
-  const line = valueLine({ name: 'file', value: encoded })
+  const line = handoutValueLine({ name: 'file', value: encoded })
 
   // Assert
   expect(line).toBe('file = QUJDREVGR0gQUJDREVGR0gQUJDREVGR0gQUJDREVGR0gQUJDREVGR0gQUJDREVGR0gQUJDRE…')

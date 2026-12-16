@@ -53,7 +53,7 @@ import { closeLeftoverIdeBrowser, realHost, type IdeBrowserHost, type IdeBrowser
 import { JetBrainsBackend, missingFromToolset } from './jetbrains'
 import { debugLayout } from './layout'
 import { McpClient, McpUnreachableError } from './mcp'
-import { noteMarkdown, openFenceLine, pageMarkdown, type PauseSnapshot, type PauseSteps } from './pausePage'
+import { noteMarkdown, pageForms, type PauseSnapshot, type PauseSteps } from './pausePage'
 import {
   DebugState,
   withDebuggerSession,
@@ -1328,26 +1328,24 @@ async function showMarkdown(context: Context, args: string[]): Promise<number> {
   const stepsFile = textOption(values, 'steps')
   const { source, ...snapshot } = shownPause(scratch)
   const meaning = fs.readFileSync(meaningFile, 'utf8')
-  // A meaning that ends inside a code fence would take the rest of its page for code
-  const openFence = openFenceLine(meaning)
-  if (openFence !== null) {
-    throw new UsageError(
-      `debug show: ${meaningFile} ends inside a code fence (opened at line ${openFence}): close the fence, then run the command again`,
-    )
-  }
   const page = path.join(scratch, 'page.md')
   const note = path.join(scratch, 'note.md')
-  fs.writeFileSync(
-    page,
-    pageMarkdown({
-      meaning,
-      title: requiredOption('show', values, 'title'),
-      snapshot,
-      source,
-      picture: textOption(values, 'picture') ?? null,
-      steps: stepsFile === undefined ? null : pauseSteps(stepsFile),
-    }),
-  )
+  const forms = pageForms({
+    meaning,
+    title: requiredOption('show', values, 'title'),
+    snapshot,
+    source,
+    picture: textOption(values, 'picture') ?? null,
+    steps: stepsFile === undefined ? null : pauseSteps(stepsFile),
+  })
+  fs.writeFileSync(page, forms.page)
+  // The two forms beside the page, when a mask changes it: scripts/dw shows the page only after its own filter
+  // gave each reader exactly their form back, and else shows the Handout's form alone (debug_page_for_readers)
+  for (const reader of ['hud', 'handout'] as const) {
+    const form = path.join(scratch, `page.${reader}.md`)
+    if (forms.hud === forms.handout) fs.rmSync(form, { force: true })
+    else fs.writeFileSync(form, forms[reader])
+  }
   fs.writeFileSync(note, noteMarkdown({ meaning, valueLines: snapshot.valueLines }))
   const meaningBytes = Buffer.byteLength(meaning)
   context.print(

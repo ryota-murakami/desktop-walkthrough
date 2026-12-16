@@ -1,8 +1,9 @@
 /**
  * Which run-time values a Pause shows, and how each is written: the ones the agent asked for, then
- * the ones the paused line names, six at most, each as one short line with secrets masked.
+ * the ones the paused line names, six at most, each as one short line: as it is for the user at the HUD
+ * ({@link valueLine}), and with secrets masked for a Handout ({@link handoutValueLine}; issue 113).
  *
- * `dw debug show` calls {@link chooseValues} with the frame's values, then {@link valueLine} on each.
+ * `dw debug show` calls {@link chooseValues} with the frame's values, then both on each.
  */
 import { maskSecrets } from '../../../hooks/secrets'
 import type { Value } from './backend'

@@ -5,7 +5,7 @@ import {
   forTwoReaders,
   handoutExcerpt,
   noteMarkdown,
-  openFenceLine,
+  pageForms,
   pageMarkdown,
   stepsBlock,
   type PauseSnapshot,
@@ -497,7 +497,7 @@ test('a run without a plan counts without a total, and a page without steps star
 })
 
 // Value: protects=a step's name is the agent's words: markup in it is shown as text on the page, and a secret-shaped value in it is masked for a Handout like the page's other text;
-//   fails_when=a name is put into the list as HTML, or a key in a name reaches the page and the record;
+//   fails_when=a name is put into the list as HTML, or a key in a name reaches the Handout's form of the list;
 //   no_claim=the sanitizer of the Explainer page, and the Note's Stepper (packages/codepreview/src/note.spec.ts)
 test('a step name with markup is escaped, and a secret-shaped value in it is masked for a Handout', () => {
   // Arrange: the value is put together here, so that no scanner takes this file for a leak
@@ -514,8 +514,9 @@ test('a step name with markup is escaped, and a secret-shaped value in it is mas
 
   // Assert
   expect(block).toContain(`&lt;b&gt;fetch&lt;/b&gt; with ${shaped}`)
-  expect(forHandout).toContain('&lt;b&gt;fetch&lt;/b&gt;')
-  expect(forHandout).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789')
+  expect(forHandout).toBe(
+    '**ステップ 1**\n\n<ol>\n<li><strong>&lt;b&gt;fetch&lt;/b&gt; with sk-ant-•••</strong>（現在）</li>\n</ol>',
+  )
 })
 
 // Value: protects=a step's name of several lines is one line in the list: a blank line inside the list would end its HTML block, and the Markdown after it would be drawn (a bold "beta" in place of the name as stored);
@@ -539,25 +540,21 @@ test('a step name with a blank line in it is one line of the list', () => {
 
 // Value: protects=issue 113: a page is one file for two readers. A page that reads the same for both is written once, so
 //   a page with nothing to mask is what it was before; a page that a mask changes is written as the HUD's form in a
-//   hud-only block and the Handout's form in a handout-only block, each marker on a line of its own; and a page whose
-//   own text holds a marker line is written once, in the Handout's form;
+//   hud-only block and the Handout's form in a handout-only block, each marker on a line of its own;
 //   fails_when=the markers are written around a page whose forms are equal (every page would double), a form shares
-//   a line with a marker (dw would read the marker as text and show both), the Handout's form comes first, or a page
-//   that holds a marker line of its own is put inside another block (dw refuses to show a block inside a block);
-//   no_claim=that dw leaves the other reader's block out (scripts/dw-check, scripts/handout-check)
+//   a line with a marker (dw would read the marker as text and show both), or the Handout's form comes first;
+//   no_claim=that dw's filter gives each reader exactly their form for every text (scripts/dw checks each page it
+//   shows, `debug_page_for_readers`; scripts/dw-check holds that check)
 test('a page is written once when both readers get the same, and as a marked pair when a mask changes it', () => {
   // Arrange / Act
-  const once = forTwoReaders(['count = 3', 'count = 3'], false)
-  const pair = forTwoReaders(['key = abc', 'key = •••'], false)
-  // The agent wrote the meaning with a marker of its own, and a mask changes the page
-  const withMarker = forTwoReaders(['key = abc', 'key = •••'], true)
+  const once = forTwoReaders(['count = 3\n', 'count = 3\n'])
+  const pair = forTwoReaders(['key = abc\n', 'key = •••\n'])
 
   // Assert
-  expect(once).toBe('count = 3')
+  expect(once).toBe('count = 3\n')
   expect(pair).toBe(
-    '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->',
+    '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->\n',
   )
-  expect(withMarker).toBe('key = •••')
 })
 
 // Value: protects=issue 113, criterion 3: at a Pause the user sees a value as it is, and a Handout gets it masked. The
@@ -569,7 +566,7 @@ test('a page is written once when both readers get the same, and as a marked pai
 //   no_claim=the mask's own rules (values.spec.ts) and what a Handout does with the page (scripts/handout-check)
 test('a value that a mask changes is on the page as it is for the HUD and masked for a Handout', () => {
   // Arrange: a session id as the debugger read it, and what a Handout shows for it
-  const page = pageMarkdown({
+  const forms = pageForms({
     meaning: 'カートを送る。',
     title: '送信',
     snapshot: {
@@ -581,8 +578,23 @@ test('a value that a mask changes is on the page as it is for the HUD and masked
     source: 'const a = 1\nsend(a)\n',
     picture: null,
   })
+  const page = forms.page
 
-  // Assert
+  // Assert: the two forms are what scripts/dw compares its filter's output with
+  expect(forms.hud).toBe(
+    [
+      'カートを送る。',
+      '**止まった位置** `src/CartForm.tsx:2`（`onSubmit (CartForm.tsx:10)`・fe）',
+      '```tsx\nconst a = 1\nsend(a)\n```\n\n```values\nsource: run\n2: count = 3\n2: session = "alice-42"\n```',
+    ].join('\n\n') + '\n',
+  )
+  expect(forms.handout).toBe(
+    [
+      'カートを送る。',
+      '**止まった位置** `src/CartForm.tsx:2`（`onSubmit (CartForm.tsx:10)`・fe）',
+      '```tsx\nconst a = 1\nsend(a)\n```\n\n```values\nsource: run\n2: count = 3\n2: session = •••\n```',
+    ].join('\n\n') + '\n',
+  )
   expect(page).toBe(
     [
       '<!-- hud-only -->',
@@ -599,52 +611,24 @@ test('a value that a mask changes is on the page as it is for the HUD and masked
   )
 })
 
-// Value: protects=a meaning that the agent wrote with an audience marker of its own still gives a page dw shows: with a
-//   value that a mask changes, the page is written once, in the Handout's form (the one both readers may see);
-//   fails_when=the page is written as a marked pair around the meaning's own block (a block inside a block: dw
-//   refuses the page, and the Pause shows nothing);
-//   no_claim=a meaning that only quotes a marker inside a code fence (it is treated the same: the HUD sees the mask)
-test("a page whose meaning holds a marker of its own is written once, in the Handout's form", () => {
+// Value: protects=a title of several lines is one line in the picture's words: a line of its own in the page could read
+//   as a code fence or a marker and change what the page's markers mean (the outside review of the pull request);
+//   fails_when=the title's line breaks reach the page;
+//   no_claim=other text of several lines (the label is inline code, the step names are one line each)
+test("a title of several lines is one line in the picture's words", () => {
   // Arrange / Act
   const page = pageMarkdown({
-    meaning: 'カートを送る。\n\n<!-- hud-only -->\n\n右の画面で確かめます。\n\n<!-- /hud-only -->',
-    title: '送信',
-    snapshot: { ...snapshot, valueLines: ['session = "alice-42"'], handoutValueLines: ['session = •••'] },
+    meaning: 'カートを送る。',
+    title: '送信\n~~~\n確認',
+    snapshot: { ...snapshot, valueLines: [], handoutValueLines: [] },
     source: null,
-    picture: null,
+    picture: 'pause-1.png',
   })
 
   // Assert
-  expect(page).toBe(
-    [
-      'カートを送る。\n\n<!-- hud-only -->\n\n右の画面で確かめます。\n\n<!-- /hud-only -->',
-      '**止まった位置** `src/CartForm.tsx:10`（`onSubmit (CartForm.tsx:10)`・fe）',
-      '- `session = •••`',
-    ].join('\n\n') + '\n',
+  expect(page.split('\n').at(-2)).toBe(
+    '<img src="../images/pause-1.png" alt="送信 ~~~ 確認 のときのブラウザ" width="860">',
   )
-})
-
-// Value: protects=dw debug show says that a meaning ends inside a code fence before it writes the page: such a meaning
-//   takes the rest of its page for code;
-//   fails_when=a fence left open is not found (a backtick or a tilde fence, with an info word, indented up to three
-//   spaces), or a closed one is reported (a longer closing fence, a fence of the other character inside it, backticks
-//   on one line);
-//   no_claim=a fence inside a list item or a quote (dw's own filter reads those; a page with such a fence left open
-//   and a masked value is refused by dw, scripts/handout-check)
-test('the line of a code fence a meaning never closes is found, and closed fences are not', () => {
-  // Arrange / Act
-  const found = [
-    openFenceLine('a\n```ts\nconst a = 1\n'),
-    openFenceLine('a\n\n   ~~~text\nb\n'),
-    openFenceLine('```\na\n```\n\n```\nb'),
-    openFenceLine('a\n```ts\nconst a = 1\n```\n'),
-    openFenceLine('```\n~~~\n````\n'),
-    openFenceLine('`a` and ```b``` on one line\n'),
-    openFenceLine('no fence at all'),
-  ]
-
-  // Assert
-  expect(found).toEqual([2, 3, 5, null, null, null, null])
 })
 
 // Value: protects=a plan's step names are masked for a Handout as one text, as dw masked the plan's file before issue
@@ -658,7 +642,7 @@ test("a plan's names are masked together for a Handout, and shown as they are to
   const run = {
     current: 1,
     steps: [{ n: 1, name: 'Initialize', place: null }],
-    planned: ['Initialize', '"token":', value],
+    planned: ['Initialize', '"token":', value, 'Finish'],
   }
 
   // Act
@@ -666,11 +650,12 @@ test("a plan's names are masked together for a Handout, and shown as they are to
   const forHandout = stepsBlock(run, 'handout')
 
   // Assert
-  expect(forHud).toContain(
-    `<li>&quot;token&quot;:（これから）</li>\n<li>${value.replace(/"/g, '&quot;')}（これから）</li>`,
+  expect(forHud).toBe(
+    `**ステップ 1/4**\n\n<ol>\n<li><strong>Initialize</strong>（現在）</li>\n<li>&quot;token&quot;:（これから）</li>\n<li>${value.replace(/"/g, '&quot;')}（これから）</li>\n<li>Finish（これから）</li>\n</ol>`,
   )
-  expect(forHandout).not.toContain('a1b2c3d4')
-  expect(forHandout).toContain('<li>&quot;token&quot;:（これから）</li>')
+  expect(forHandout).toBe(
+    '**ステップ 1/4**\n\n<ol>\n<li><strong>Initialize</strong>（現在）</li>\n<li>&quot;token&quot;:（これから）</li>\n<li>&quot;•••&quot;（これから）</li>\n<li>Finish（これから）</li>\n</ol>',
+  )
 })
 
 // Value: protects=the excerpt the HUD shows is the file's own lines, and the one a Handout gets has the same rows;

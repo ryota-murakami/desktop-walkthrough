@@ -394,15 +394,14 @@ else
   fail "secret in a hud-only block: export and matches in the file '$for_hud' (expected 0:0) | below a block: exit $code: $out"
 fi
 
-# Value: protects=a page written for two readers never reaches a Handout with the HUD's form in it: when a code fence
-#   left open in the HUD's form swallows the closing marker, the export stops (HANDOUT_MARKER) and no file is written.
-#   The value here has no shape a scan knows (a session name), so only the markers keep it out;
-#   fails_when=the first marker stands below the free text (the open fence then takes every marker for code, both
-#   forms reach the Handout and the export succeeds), or dw reads a block that is never closed as closed;
-#   why_new=the outside review of issue 113's pull request made this export succeed with the value in the file, on
-#   the first shape of the page (a marked pair below the meaning);
-#   seam=the real dw handout, renderer and builder; a page as dw debug show writes it for a Pause whose meaning ends
-#   inside a fence in a list item (dw debug show itself refuses the plain case before it writes a page)
+# Value: protects=a page whose hud-only block is never closed stops the export (HANDOUT_MARKER), and no file is written:
+#   here a code fence left open inside the block takes the closing marker for code. The value in it has no shape a
+#   scan knows (a session name), so only the markers keep it out of a Handout;
+#   fails_when=dw reads a block that is never closed as closed, or exports the page with the block's text in it;
+#   why_new=no case held a block left open by a fence, with a value no scan would find;
+#   seam=the real dw handout, renderer and builder; a page written by hand in the shape of a Pause's page.
+#   no_claim=that dw debug show never writes such a page: it checks each page with its filter before it shows it
+#   (scripts/dw-check, "a Pause's page keeps its two forms only when …")
 new_record open-fence
 cat >> "$RECORDS/open-fence/pages/01-書き出しの流れ.md" <<'MD'
 

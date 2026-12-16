@@ -2225,108 +2225,71 @@ function maskedLines(lines) {
 * @param page.source - The paused file's text, or `null` when the local file could not be read.
 * @param page.picture - The picture's file name under `images/`, or `null` when there is none.
 * @param page.steps - The run this Pause is a step of, or `null`/absent when it is none (`--no-step`).
-* @returns The page for its two readers ({@link forTwoReaders}): the user at the HUD gets every block as it is, a
-*   Handout gets it with the values, the code, the meaning and the step names masked. The blocks, in order:
-* - With steps: first the count and the list of steps ({@link stepsBlock})
-* - The meaning
-* - The paused position
-* - The code around the line with a `values` fence on the line's row (no fence without values); without
-*   the file, or with a line it does not have: the values as a list
-* - The picture (never masked)
+* @returns The page for its two readers ({@link forTwoReaders}), with the two forms it was made of:
+* - `hud`: every block as it is, for the user at the HUD
+* - `handout`: the same page with the values, the code, the meaning and the step names masked
+* - `page`: both in one file. `scripts/dw` shows it only after its own filter gave each reader exactly their
+*   form back (`debug_page_for_readers`): a code fence or a marker line in the meaning or in the paused file can
+*   change what the markers mean, and no rule written here could rule that out for every text
+*
+*   The blocks of a form, in order: with steps, the count and the list of steps ({@link stepsBlock}); the
+*   meaning; the paused position; the code around the line with a `values` fence on the line's row (no fence
+*   without values; without the file, or with a line it does not have, the values as a list); the picture
+*   (never masked).
 * @example
-* pageMarkdown({ meaning: 'カートを送る。', title: '1/3 送信', snapshot, source: fileText, picture: 'pause-20261209-231500-1.png' })
+* pageForms({ meaning: 'カートを送る。', title: '1/3 送信', snapshot, source: fileText, picture: 'pause-20261209-231500-1.png' })
 */
-function pageMarkdown(page) {
+function pageForms(page) {
 	const { snapshot } = page;
 	const steps = page.steps ?? null;
-	const picture = page.picture === null ? "" : `<img src="../images/${escapeHtml(page.picture)}" alt="${escapeHtml(page.title)} のときのブラウザ" width="860">`;
-	const whole = (blocks) => blocks.filter((block) => block !== "").join("\n\n");
-	return `${forTwoReaders([whole([
+	const title = page.title.replace(/\s*[\r\n]+\s*/g, " ");
+	const picture = page.picture === null ? "" : `<img src="../images/${escapeHtml(page.picture)}" alt="${escapeHtml(title)} のときのブラウザ" width="860">`;
+	const whole = (blocks) => `${blocks.filter((block) => block !== "").join("\n\n")}\n`;
+	const hud = whole([
 		steps === null ? "" : stepsBlock(steps),
 		page.meaning.trim(),
 		positionLine(snapshot, (text) => text),
 		codeWithValues(snapshot, snapshot.valueLines, page.source === null ? null : excerpt(page.source, snapshot.line)),
 		picture
-	]), whole([
+	]);
+	const handout = whole([
 		steps === null ? "" : stepsBlock(steps, "handout"),
 		maskSecrets(page.meaning).trim(),
 		positionLine(snapshot, maskSecrets),
 		codeWithValues(snapshot, snapshot.handoutValueLines, page.source === null ? null : handoutExcerpt(page.source, snapshot.line)),
 		picture
-	])], AUDIENCE_MARKER_LINE.test(page.meaning))}\n`;
+	]);
+	return {
+		page: forTwoReaders([hud, handout]),
+		hud,
+		handout
+	};
 }
 /**
 * A page for its two readers: the user at the HUD, and whoever gets the Handout.
 *
 * Why it exists: the user sees everything as it is, and a value is masked only for a Handout (issue 113).
 * A page is one file for both, so a page that reads differently for the two is written twice, between
-* the audience markers `dw explain` and `dw handout` already read.
+* the audience markers `dw explain` and `dw handout` already read. The whole page and not the block that
+* differs, with the first marker above all free text: a code fence the meaning leaves open then swallows
+* the closing marker, and `dw`'s filter refuses the page, where a marker further down would be taken for
+* code. That is the common case only: `scripts/dw` checks every such page with its filter before it shows
+* it ({@link pageForms}). Called by {@link pageForms}.
 *
-* Why the whole page and not the block that differs: the meaning is free Markdown. A code fence left open
-* in it would take every marker after it for code, and both forms would reach both readers. With the first
-* marker above all free text, such a fence swallows the closing marker instead, and `dw` refuses the page
-* (a block that is never closed). Called by {@link pageMarkdown}.
-*
-* @param forms - The page as the HUD shows it, and as a Handout shows it.
-* @param holdsMarkers - True when the page's own text holds an audience marker line: a block inside a block
-*   is one `dw` refuses to show.
+* @param forms - The page as the HUD shows it, and as a Handout shows it, each ending in a line break.
 * @returns
 * - The page once when both forms are equal: a page with nothing to mask is what it was before
 * - Else the HUD's form in a `hud-only` block followed by the Handout's form in a `handout-only` block, each
 *   marker on a line of its own with an empty line before and after
-* - With `holdsMarkers` and forms that differ: the Handout's form once, the one both readers may see
 * @example
-* forTwoReaders(['count = 3', 'count = 3'], false) // => 'count = 3'
-* forTwoReaders(['key = abc', 'key = •••'], false)
-* // => '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->'
+* forTwoReaders(['count = 3\n', 'count = 3\n']) // => 'count = 3\n'
+* forTwoReaders(['key = abc\n', 'key = •••\n'])
+* // => '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->\n'
 */
-function forTwoReaders([hud, handout], holdsMarkers) {
+function forTwoReaders([hud, handout]) {
 	if (hud === handout) return hud;
-	if (holdsMarkers) return handout;
-	return [
-		"<!-- hud-only -->",
-		hud,
-		"<!-- /hud-only -->",
-		"<!-- handout-only -->",
-		handout,
-		"<!-- /handout-only -->"
-	].join("\n\n");
+	return `<!-- hud-only -->\n\n${hud}\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\n${handout}\n<!-- /handout-only -->\n`;
 }
-/**
-* The line that opens a code fence the text never closes, or `null` when every fence is closed.
-*
-* Why it exists: a meaning that ends inside a fence takes the rest of its page for code. `dw debug show`
-* says so before it writes the page, where the agent can fix the file ({@link forTwoReaders} keeps such a
-* page from reaching a Handout in any case). It reads fences at the left edge only (up to 3 spaces): one
-* inside a list item or a quote is left to `dw`'s own filter.
-*
-* @param markdown - The meaning.
-* @returns The 1-based line of the opening fence, or `null`.
-* @example
-* openFenceLine('a\n```ts\nconst a = 1\n') // => 2
-* openFenceLine('a\n```ts\nconst a = 1\n```\n') // => null
-*/
-function openFenceLine(markdown) {
-	let open = null;
-	markdown.split(/\r?\n/).forEach((text, index) => {
-		const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
-		if (fence === null) return;
-		const run = fence[1] ?? "";
-		const rest = fence[2] ?? "";
-		const character = run.charAt(0);
-		if (open === null) {
-			if (character === "`" && rest.includes("`")) return;
-			open = {
-				character,
-				length: run.length,
-				line: index + 1
-			};
-		} else if (character === open.character && run.length >= open.length && rest.trim() === "") open = null;
-	});
-	return open === null ? null : open.line;
-}
-/** A line that `dw` reads as an audience marker (scripts/dw, `explain_filter`), opening or closing. */
-var AUDIENCE_MARKER_LINE = /^ {0,3}<!-- \/?(?:hud|handout)-only -->[ \t]*$/m;
 /** The paused position as one line: the file and line, the frame's label, the session. */
 function positionLine(snapshot, shown) {
 	return `**止まった位置** ${inlineCode(shown(`${snapshot.shownFile}:${snapshot.line}`))}（${snapshot.label === "" ? "" : `${inlineCode(shown(snapshot.label))}・`}${escapeHtml(snapshot.session)}）`;
@@ -2996,9 +2959,10 @@ function frame4(value) {
 // src/values.ts
 /**
 * Which run-time values a Pause shows, and how each is written: the ones the agent asked for, then
-* the ones the paused line names, six at most, each as one short line with secrets masked.
+* the ones the paused line names, six at most, each as one short line: as it is for the user at the HUD
+* ({@link valueLine}), and with secrets masked for a Handout ({@link handoutValueLine}; issue 113).
 *
-* `dw debug show` calls {@link chooseValues} with the frame's values, then {@link valueLine} on each.
+* `dw debug show` calls {@link chooseValues} with the frame's values, then both on each.
 */
 /** A `--values` entry made of these characters alone is a name or a dotted path; anything else is an expression. */
 var NAME_OR_PATH = /^[A-Za-z0-9_$.]+$/;
@@ -4244,18 +4208,22 @@ async function showMarkdown(context, args) {
 	const stepsFile = textOption(values, "steps");
 	const { source, ...snapshot } = shownPause(scratch);
 	const meaning = fs.readFileSync(meaningFile, "utf8");
-	const openFence = openFenceLine(meaning);
-	if (openFence !== null) throw new UsageError(`debug show: ${meaningFile} ends inside a code fence (opened at line ${openFence}): close the fence, then run the command again`);
 	const page = path.join(scratch, "page.md");
 	const note = path.join(scratch, "note.md");
-	fs.writeFileSync(page, pageMarkdown({
+	const forms = pageForms({
 		meaning,
 		title: requiredOption("show", values, "title"),
 		snapshot,
 		source,
 		picture: textOption(values, "picture") ?? null,
 		steps: stepsFile === void 0 ? null : pauseSteps(stepsFile)
-	}));
+	});
+	fs.writeFileSync(page, forms.page);
+	for (const reader of ["hud", "handout"]) {
+		const form = path.join(scratch, `page.${reader}.md`);
+		if (forms.hud === forms.handout) fs.rmSync(form, { force: true });
+		else fs.writeFileSync(form, forms[reader]);
+	}
 	fs.writeFileSync(note, noteMarkdown({
 		meaning,
 		valueLines: snapshot.valueLines

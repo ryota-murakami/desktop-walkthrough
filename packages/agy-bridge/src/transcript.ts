@@ -5,7 +5,8 @@
  * Why it exists: Antigravity has no `on('ui.render')` terminal drawing hook; instead it appends
  * structured JSONL records per step to `transcriptPath`. Both full rebuilds and incremental byte-cursor
  * syncs run through the same single-pass reducer so incremental appends stay O(delta) under `bridge.lock`
- * while guaranteeing byte-identical Mirror output.
+ * while guaranteeing byte-identical Mirror output (rows a cache built before issue 113 keep the masks they
+ * were cached with: the cache's version did not change).
  */
 import fs from 'node:fs'
 
