@@ -155,8 +155,8 @@ export function timingTag(sessionId: string, generation: string): string {
   return hash.toString(16).padStart(8, '0')
 }
 
-/** The state folder, as `dw` and register.ts find it. */
-async function stateHome($: EngineInterface): Promise<string> {
+/** The state folder, as `dw` and register.ts find it. Called by the timing log's writers and by mirror.ts. */
+export async function stateHome($: EngineInterface): Promise<string> {
   return (await $.env.get('DW_HOME')) ?? `${(await $.env.get('HOME')) ?? ''}/.local/state/desktop-walkthrough`
 }
 

@@ -341,6 +341,8 @@ type TestHarness = {
 
 /** The pieces of text the model "writes" for the next `turn.step` of a test ({@link askModel}). */
 const STEP_PIECES: string[] = []
+/** Each `turn.step` as the model received it, after every plugin's hook ({@link sendStep}). */
+const SENT_STEPS: Record<string, unknown>[] = []
 
 type GlobalTimers = {
   setTimeout?: (fn: () => void, ms: number) => unknown
@@ -473,6 +475,7 @@ async function setupBridgeHarness(
   })
   // The model: one request of a turn streams the pieces of text the test gave it (askModel)
   hook('turn.step', async function* (_: unknown, e: { turnId: string; index: number }) {
+    SENT_STEPS.push({ ...e })
     for (const [index, text] of [...STEP_PIECES].entries()) yield { kind: 'text', index, text }
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: {} }
   })
@@ -2005,4 +2008,166 @@ test('the tag of a walkthrough in its timing file names is the one dw computes f
 
   // Assert
   expect(tags).toEqual(['0f0c6cdd', '28e4c710', '4ae12bf2', '24368e7d'])
+})
+
+/**
+ * Send one model step through every plugin's `turn.step` hook, as the query loop does, with the effort (and the
+ * agent) the test gives it; the model writes nothing.
+ *
+ * @returns The step as the model received it.
+ */
+async function sendStep($: HarnessEngine, step: { turnId: string; effort?: string | number; agentId?: string }) {
+  STEP_PIECES.length = 0
+  SENT_STEPS.length = 0
+  const stream = ($.turn.step as unknown as (e: unknown) => AsyncIterable<unknown>)({ index: 0, model: 'the-test-model', messageCount: 1, ...step })
+  for await (const _chunk of stream) {
+    // Nothing is written: only the request matters here
+  }
+  return SENT_STEPS[0]
+}
+
+// Value: protects=issue 80: while this session owns a running HUD and no effort was chosen, its main loop's step that
+//   the session sends at xhigh reaches the model at medium (one question: 38 to 40 s at xhigh, 12 to 21 s at medium);
+//   fails_when=the turn.step hook passes the step on unchanged, or lowers it to another level;
+//   seam=the Bridge's own hooks; turn.step raised as the query loop raises it, the model is the test's bottom hook;
+//   no_claim=what the real API does with the level (measured by a probe: the prompt cache is kept)
+test('the owner\'s main-loop step that the session sends at xhigh reaches the model at medium during a walkthrough', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'xhigh' })
+
+  // Assert
+  expect(sent?.effort).toBe('medium')
+})
+
+// Value: protects=issue 80: the Mirror's Spinner line names the level the step went out with, the one dw effort chose,
+//   not the session's own;
+//   fails_when=the live state keeps the level the step came with (the Mirror would say xhigh while the model thinks at
+//   low);
+//   seam=the Bridge's own hooks and its 200 ms writer of bridge/mirror-live.json;
+//   no_claim=the Mirror page's drawing of it (packages/mirror)
+test('the Mirror\'s live state names the effort the owner\'s step went out with', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/agent-effort`, 'low\n')
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'xhigh' })
+  await h.clock.advance(200)
+
+  // Assert
+  expect(sent?.effort).toBe('low')
+  const live = JSON.parse(h.readFile(`${h.bridge}/mirror-live.json`) ?? '{}') as { effort?: string }
+  expect(live.effort).toBe('low')
+})
+
+// Value: protects=issue 80: dw effort session leaves the owner's steps at the session's own effort;
+//   fails_when=the hook does not read the file, or reads session as an unknown word (medium);
+//   seam=the Bridge's own hooks; no_claim=none beyond protects
+test('dw effort session sends the owner\'s step at the session\'s own effort', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/agent-effort`, 'session\n')
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'xhigh' })
+
+  // Assert
+  expect(sent?.effort).toBe('xhigh')
+})
+
+// Value: protects=issue 80: a subagent's step keeps the effort its agent set: the walkthrough lowers only the main loop
+//   the user waits on;
+//   fails_when=the effort is rewritten before the hook's check of the loop, so every agent of the session thinks at
+//   medium;
+//   seam=the Bridge's own hooks; no_claim=none beyond protects
+test('a subagent\'s step keeps its own effort during a walkthrough', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-sub', agentId: 'agent-1', effort: 'xhigh' })
+
+  // Assert
+  expect(sent?.effort).toBe('xhigh')
+})
+
+// Value: protects=issue 80: the plugin loads in every session; one that does not own the walkthrough sends its steps at
+//   its own effort, also while the HUD runs;
+//   fails_when=the effort is rewritten before the hook's check that this session owns a running HUD;
+//   seam=the Bridge's own hooks, bridge/owner naming another session; no_claim=none beyond protects
+test('a session that does not own the running walkthrough sends its step at its own effort', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/owner`, 'another-session\n')
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'xhigh' })
+
+  // Assert
+  expect(sent?.effort).toBe('xhigh')
+})
+
+// Value: protects=issue 80: a step with a numeric effort keeps its number, and a step with none reaches the model with
+//   none (a model without levels is sent no level);
+//   fails_when=the hook gives such a step the setting's level, or adds an effort field the step did not have;
+//   seam=the Bridge's own hooks; no_claim=none beyond protects
+test('the owner\'s step with a numeric effort or none reaches the model as it came', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const numeric = await sendStep($, { turnId: 'turn-1', effort: 3 })
+  const absent = await sendStep($, { turnId: 'turn-1' })
+
+  // Assert
+  expect(numeric?.effort).toBe(3)
+  expect(absent !== undefined && 'effort' in absent).toBe(false)
+})
+
+// Value: protects=issue 80: the setting only lowers: the owner's step below it keeps its own level;
+//   fails_when=a step at low is raised to medium;
+//   seam=the Bridge's own hooks; no_claim=none beyond protects
+test('the owner\'s step already below the chosen effort keeps its own level', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'low' })
+
+  // Assert
+  expect(sent?.effort).toBe('low')
+})
+
+// Value: protects=issue 80: a word in agent-effort that dw effort does not write counts as no setting, medium;
+//   fails_when=an unknown word leaves the step at the session's xhigh, or reaches the model as a level;
+//   seam=the Bridge's own hooks; no_claim=none beyond protects
+test('an unknown word in the effort file sends the owner\'s step at medium', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/agent-effort`, 'fast\n')
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'xhigh' })
+
+  // Assert
+  expect(sent?.effort).toBe('medium')
 })
