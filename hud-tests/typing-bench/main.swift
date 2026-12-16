@@ -578,10 +578,21 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
     let isJapanese = typingKind == "japanese"
     if isJapanese {
         let before = InputSource.current()
-        guard InputSource.select(InputSource.japanese) else { fail("the system has no Japanese input method (romaji): nothing was measured", code: 3) }
-        // The script puts the input source back when this run cannot (it reads the id from this file)
+        // The script puts the input source back when this run cannot (it reads the id from this file). The file is
+        // there before the source changes: a run that ends between the two would leave the Mac on Japanese input
+        // with nothing that says what to put back
         if let before {
-            try? before.write(toFile: "\(scratchFolder)/input-source", atomically: true, encoding: .utf8)
+            do {
+                try before.write(toFile: "\(scratchFolder)/input-source", atomically: true, encoding: .utf8)
+            } catch {
+                fail("the input source to put back could not be noted (\(error.localizedDescription)): nothing was measured")
+            }
+        }
+        guard InputSource.select(InputSource.japanese) else {
+            try? FileManager.default.removeItem(atPath: "\(scratchFolder)/input-source")
+            fail("the system has no Japanese input method (romaji): nothing was measured", code: 3)
+        }
+        if let before {
             restore = {
                 if InputSource.select(before) { try? FileManager.default.removeItem(atPath: "\(scratchFolder)/input-source") }
             }

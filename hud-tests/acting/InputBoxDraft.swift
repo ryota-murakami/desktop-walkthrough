@@ -33,7 +33,7 @@ extension ActingCheck {
     }
 
     /// W150 to W158, the cases the design review of the built box added (W163 to W170), the three of the review
-    /// before the pull request (W171 to W173), and the two of the pull request's own review (W174, W175).
+    /// before the pull request (W171 to W173), and the three of the pull request's own reviews (W174 to W176).
     func phaseInputBox() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -377,6 +377,46 @@ extension ActingCheck {
         report.record("W175", "a HUD without the lock of its state folder writes and removes no Draft, and says a Draft is not saved", w175)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
+
+        // W176. Value: protects=the owner's rule that a secret-shaped value lies nowhere as it is, for the one new
+        //   file of issue 98: a Draft that holds such a value is written with the value masked, while the box keeps
+        //   what the user typed; and the file holds the box's very bytes otherwise, also when only the code points of
+        //   a letter changed;
+        //   fails_when=a key or a token the user typed and did not send lies in mirror-draft.txt as it is, the box
+        //   itself shows the mask, or an edit from é in one code point to é in two never reaches the file (Swift
+        //   takes the two for equal);
+        //   why_new=W150 reads the file for plain words only;
+        //   seam=the secret-shaped value is built at run time; no_claim=which shapes count as a secret
+        //   (`maskCodeSecrets`, hud-tests/unit) and what a restart shows (W151 puts what is on file into the box)
+        var w176 = Expectation()
+        // Arrange: a text with a key of a provider's shape, put together here so that no file holds one
+        let shapedLikeAKey = "sk-ant-" + String(repeating: "a1B2c3D4", count: 4)
+        boxKeyboard(true, window: window)
+        // Act: the text is typed, and its write comes due
+        boxText("鍵は \(shapedLikeAKey) です")
+        settle()
+        pass(0.6)
+        let withAKey = [draftOnFile ?? "(no file)", hud.inputBox.text == "鍵は \(shapedLikeAKey) です" ? "the box holds what was typed" : "the box holds [\(hud.inputBox.text)]",
+                        "the value on file \((draftOnFile ?? "").contains("a1B2c3D4"))"]
+        // Act: café with é in one code point, then the same word with e and a combining accent
+        boxText("caf\u{E9}")
+        settle()
+        pass(0.6)
+        let oneCodePoint = FileManager.default.contents(atPath: mirrorDraftPath).map { Array($0) } ?? []
+        boxText("cafe\u{301}")
+        settle()
+        pass(0.6)
+        let twoCodePoints = FileManager.default.contents(atPath: mirrorDraftPath).map { Array($0) } ?? []
+        boxText("")
+        settle()
+        window.isKey = false
+        pass(2.1)
+        // Assert
+        w176.equal(withAKey, ["鍵は sk-ant-••• です", "the box holds what was typed", "the value on file false"],
+                   "the Draft file, the box, and whether the value is on file after a text with a key-shaped value was typed")
+        w176.equal(oneCodePoint, [0x63, 0x61, 0x66, 0xC3, 0xA9], "the Draft file's bytes for café with é in one code point")
+        w176.equal(twoCodePoints, [0x63, 0x61, 0x66, 0x65, 0xCC, 0x81], "the Draft file's bytes once é is an e and a combining accent")
+        report.record("W176", "a secret-shaped value in a Draft is masked in its file while the box keeps it, and the file follows the box byte for byte", w176)
 
         // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
         //   written: the row says the Draft is not saved and the file keeps the last text that fit;

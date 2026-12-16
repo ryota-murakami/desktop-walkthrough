@@ -126,15 +126,14 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 71, point 4: with the inbox not writable, a late answer on a Prompt card leaves the card on
-        //   screen with its ask.json, a feedback press leaves its button as it was, and a Prompt from the Mirror's message
+        //   screen with its ask.json, a feedback press leaves its button as it was, and a Prompt from the Mirror's Input
         //   box keeps its text; each time the bar says the press was not sent, and VoiceOver hears it; once the inbox is
         //   writable again the same answer goes through and the card closes;
         //   fails_when=appendLine returns nothing (the press counts as sent and the card goes, the answer lost), or a
         //   caller ignores what it returns (answerAsk, askExtraTapped, sendMessage);
         //   seam=bridge/inbox.jsonl made read-only (0444) for the presses; the card's own buttons and the Input box's
         //   action; the bar's line, its pending line, what VoiceOver would hear and inbox.jsonl read back;
-        //   no_claim=the Mirror's page (it clears its own box: the bar's line is what is left there); a stop whose
-        //   control line could not be written (it goes by bridge/stop alone, logged)
+        //   no_claim=a stop whose control line could not be written (it goes by bridge/stop alone, logged)
         report.test("W92", "with the inbox not writable, a press leaves the card on screen and the bar says the press was not sent") { expect in
             // Arrange: no dw process waits, and the inbox exists and cannot be written
             for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }

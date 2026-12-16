@@ -435,7 +435,9 @@ with_running_hud() {
 #   start), or stops copying for a HUD of the same sources, or dw start stops copying;
 #   seam=a skill folder of the case's own with one page and one Swift source, whose times the case sets; dw's own
 #   ensure_hud, sync_mirror_page and prepare_assets; a HUD that counts as running (hud_alive); sounds that count as
-#   rendered (sounds.json); no_claim=what the HUD does with a new page file (hud/MirrorPage.swift loads it)
+#   rendered (sounds.json); no_claim=what the HUD does with a new page file (hud/MirrorPage.swift loads it); that
+#   launch_hud calls prepare_assets (the case calls prepare_assets itself: a start of the real HUD by the real dw
+#   is the QA's, in the VM)
 # Arrange: a walkthrough whose HUD started in 2020 shows its own page; the skill's source changed in 2021
 page_skill="$scratch/page-skill"
 page_home="$scratch/page-home"

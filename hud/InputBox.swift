@@ -927,10 +927,11 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// @param now - The HUD's clock, in seconds.
     private func noteDraft(text: String, isComposing: Bool, now: TimeInterval) {
         let committed = DraftSaveRule.committed(text: text, isComposing: isComposing, previous: committedText)
-        if committed != committedText {
+        // By bytes: the same letter written with other code points is another Draft (DraftSaveRule.sameBytes)
+        if !DraftSaveRule.sameBytes(committed, committedText) {
             committedText = committed
             // Back to what is on file: nothing waits, and a write that failed before has nothing left to say
-            if savedTextIsKnown, committed == savedText {
+            if savedTextIsKnown, DraftSaveRule.sameBytes(committed, savedText) {
                 lastCommittedChange = nil
                 firstUnsavedChange = nil
                 rule.draftNotSaved = false
@@ -951,7 +952,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// Called when the Draft is due, when a Prompt was sent, and by {@link flushDraft}. A write that fails shows
     /// its hint and leaves one line in `hud.log` that names the error and never the text; the next change tries
     /// again. A Draft over 1 MB counts as such a failure ({@link DraftSaveRule.fits}): the file keeps the last
-    /// text that fit.
+    /// text that fit. A value that looks like a secret is written as its mask ({@link maskCodeSecrets}).
     ///
     /// @returns False when the file could not be written or removed.
     @discardableResult
@@ -969,7 +970,7 @@ final class InputBox: NSView, NSTextViewDelegate {
             }
             return !unsaved
         }
-        guard !savedTextIsKnown || committedText != savedText else {
+        guard !savedTextIsKnown || !DraftSaveRule.sameBytes(committedText, savedText) else {
             // The file holds the text: a write that failed before has nothing left to say
             if rule.draftNotSaved {
                 rule.draftNotSaved = false
@@ -989,7 +990,10 @@ final class InputBox: NSView, NSTextViewDelegate {
                 // A Draft the next start would not read back is not written: the file is not touched
                 guard DraftSaveRule.fits(committedText) else { throw POSIXError(.EFBIG) }
                 fileUntouched = false
-                try Self.writePrivately(committedText, to: mirrorDraftPath)
+                // What looks like a secret never lies on disk as it is: the file holds its mask, as every other
+                // text the HUD keeps does, and a Draft that comes back after a restart shows the mask where the
+                // value was. The box itself keeps what the user typed
+                try Self.writePrivately(maskCodeSecrets(committedText), to: mirrorDraftPath)
             }
             savedText = committedText
             savedTextIsKnown = true

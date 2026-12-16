@@ -555,9 +555,11 @@ final class MirrorPointerCheck {
             hands.key(CGKeyCode(kVK_Return), flags: [])
         }
         let threeLines = box(), sentByThreeLines = inboxTexts().count - linesBefore
+        // Read before the Return that sends: a page that stood still while the lines were typed and moved on after
+        // the Prompt went out would show a later round too
+        let roundAtLastKey = roundThePageShows()
         hands.key(CGKeyCode(kVK_Return), flags: [])
         let sent = Array(inboxTexts().dropFirst(linesBefore)), afterSend = box()
-        let roundAtLastKey = roundThePageShows()
         rewriting.invalidate()
         p19.equal(composing.0, true, "a composition open after n, i, h, o, n, g, o")
         p19.equal(composing.1, "変換中 · ⏎ で確定", "the hint row while the composition is open")
@@ -569,8 +571,8 @@ final class MirrorPointerCheck {
         p19.equal(sentByThreeLines, 0, "inbox lines written before the last Return")
         p19.equal(sent, ["日本語\n日本語\n日本語"], "the inbox lines the last Return wrote")
         p19.equal(afterSend.text, "", "the box's text after the last Return")
-        p19.isTrue(roundAtLastKey > roundAtFirstKey, found: "round \(roundAtFirstKey) of the rewritten Transcript on the page as the keys began, round \(roundAtLastKey) after them",
-                   expected: "a later round after the keys: the page was redrawn while they were typed")
+        p19.isTrue(roundAtLastKey > roundAtFirstKey, found: "round \(roundAtFirstKey) of the rewritten Transcript on the page as the keys began, round \(roundAtLastKey) before the Return that sent",
+                   expected: "a later round once the three lines were typed: the page was redrawn while they were typed")
         report.record("P19", p19Name, p19)
 
         // Value: protects=issue 98's review: the Draft file is the only copy across a restart, and a conversion done

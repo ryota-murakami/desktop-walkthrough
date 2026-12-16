@@ -548,6 +548,21 @@ enum DraftSaveRule {
         isComposing ? previous : text
     }
 
+    /// True when two texts are the same bytes of UTF-8.
+    ///
+    /// Why it exists: Swift's `==` takes a letter written in one code point and the same letter written in two
+    /// (an `e` and a combining accent) for equal. An edit from one to the other then counted as no change, never
+    /// reached the Draft file, and a restart gave the old bytes back, which matters for a name that must be exact
+    /// (CodeRabbit on the pull request). Called by `InputBox` wherever it asks whether the Draft changed or is on file.
+    ///
+    /// @example
+    /// ```swift
+    /// DraftSaveRule.sameBytes("caf\u{E9}", "cafe\u{301}") // false, though "caf\u{E9}" == "cafe\u{301}"
+    /// ```
+    static func sameBytes(_ one: String, _ other: String) -> Bool {
+        one.utf8.elementsEqual(other.utf8)
+    }
+
     /// When the committed text must be written.
     ///
     /// @param lastChange - When the committed text last changed, nil when the file holds it.

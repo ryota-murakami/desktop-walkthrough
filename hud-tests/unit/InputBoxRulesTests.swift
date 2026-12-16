@@ -430,10 +430,11 @@ func inputBoxDraftTests(_ report: TestReport) {
     //   it was settled, so a composition (also one over committed text, or one typed over a selection) neither
     //   reaches the file nor holds the write back, and a phrase that is settled counts at once;
     //   fails_when=typing without a pause never writes, a conversion done again drops a part of the text from the
-    //   file, a settled phrase is not taken as the committed text, or the size a Draft is written up to differs
-    //   from the size it is read back up to;
+    //   file, a settled phrase is not taken as the committed text, the size a Draft is written up to is not 1 MB of
+    //   UTF-8, or the same letter in other code points counts as the same Draft;
     //   no_claim=the write itself and its moments in the running HUD (W150, W163, P17); that the box hears of a
-    //   phrase the input method confirmed as the next one began (W173, P18)
+    //   phrase the input method confirmed as the next one began (W173, P18); the size a Draft is read back up to
+    //   (the same constant in `InputBox.restoreDraft`; W170 starts a HUD on a file one byte over it)
     report.test("U363", "the committed text is written 0.5 s after its last change and 2 s after its first at the latest, and a composition never reaches it") { expect in
         // Arrange & Act: what counts as committed
         let typed = DraftSaveRule.committed(text: "日本語を", isComposing: false, previous: "日本語")
@@ -453,6 +454,9 @@ func inputBoxDraftTests(_ report: TestReport) {
         // What the file may hold: 1 MB of UTF-8, and a Japanese letter is three bytes of it
         let fits = [String(repeating: "a", count: 1_048_576), String(repeating: "a", count: 1_048_577),
                     String(repeating: "あ", count: 349_525), String(repeating: "あ", count: 349_526)].map { DraftSaveRule.fits($0) }
+        // Which texts are the same Draft: by bytes, where Swift's == takes the two ways to write é for equal
+        let sameDraft = [DraftSaveRule.sameBytes("caf\u{E9}", "caf\u{E9}"), DraftSaveRule.sameBytes("caf\u{E9}", "cafe\u{301}"),
+                         "caf\u{E9}" == "cafe\u{301}"]
         // Assert
         expect.equal([typed, composing, convertingAgain], ["日本語を", "日本語を", "日本語を"],
                      "the committed text after typing, during a composition, during a conversion of committed text again")
@@ -462,5 +466,7 @@ func inputBoxDraftTests(_ report: TestReport) {
                      "the write is due: after one change at 10 s, with changes up to 11.8 s, up to 12.3 s, with nothing unsaved")
         expect.equal(fits, [true, false, true, false],
                      "the file may hold a Draft of 1,048,576 bytes, of one more, of 349,525 Japanese letters (1,048,575 bytes), of one more letter")
+        expect.equal(sameDraft, [true, false, true],
+                     "the same Draft: café and café in the same bytes, café in one code point and in two, and what Swift's == says of those two")
     }
 }
