@@ -186,6 +186,9 @@ test('does not turn red while a tool runs, however quiet it is', () => {
   expect(container.querySelector('.spinner-line')?.getAttribute('data-stall')).toBe('0')
 })
 
+// Value: protects=the footer shows the Session's state from the terminal's hint (the mode, the background tasks) and the mode
+//   labels; fails_when=the state is dropped with the keys, or a key of the terminal's own input is drawn;
+//   no_claim=how the HUD lays the page out above its Input box (W157)
 test('shows what the terminal hint says about the Session and the mode labels', () => {
   // Arrange
   const live = busy({
@@ -203,6 +206,9 @@ test('shows what the terminal hint says about the Session and the mode labels', 
   expect(container.querySelector('.footer-modes')?.textContent).toBe('focus & memory paused')
 })
 
+// Value: protects=issue 98: the page names no key of the terminal's own input, since the Mirror's Input box is the HUD's;
+//   fails_when=`esc to interrupt` or `? for shortcuts` shows above a box where those keys do something else;
+//   no_claim=the HUD's own hint row (U361)
 test("never draws the terminal's hints about its own input", () => {
   // Arrange
   const live = busy({ hint: '⏵⏵ accept edits on · esc to interrupt · ? for shortcuts' })
@@ -214,6 +220,8 @@ test("never draws the terminal's hints about its own input", () => {
   expect(container.querySelector('.footer-hint')?.textContent).toBe('⏵⏵ accept edits on')
 })
 
+// Value: protects=no empty row stands between the conversation and the HUD's Input box; fails_when=a footer is drawn that
+//   holds nothing; no_claim=the height the HUD gives the page
 test('draws no footer when the terminal hint is about its own input alone', () => {
   // Arrange
   const live = busy({ hint: 'esc to interrupt' })
@@ -225,6 +233,9 @@ test('draws no footer when the terminal hint is about its own input alone', () =
   expect(container.querySelector('.footer')).toBeNull()
 })
 
+// Value: protects=issue 98: the page has no box of its own, so no key crosses into the page's process and no second box
+//   takes text nobody reads; fails_when=a textarea, an input or an editable element comes back into the page;
+//   no_claim=the native box itself (W150 to W170, P5 to P17)
 test("holds no text box: the HUD's Input box is the one place to type", () => {
   // Arrange
   const live = busy({ hint: '⏵⏵ accept edits on · esc to interrupt' })
@@ -237,6 +248,8 @@ test("holds no text box: the HUD's Input box is the one place to type", () => {
   expect(screen.queryByLabelText('Prompt')).toBeNull()
 })
 
+// Value: protects=the page's door to the HUD is three calls and one message (`ready`); fails_when=`focusInput` or a message
+//   about a box comes back; no_claim=what the HUD does with `ready` (hud/MirrorPage.swift)
 test('offers the HUD the transcript, the live state and the scroll, and no way to focus a box', async () => {
   // Arrange
   const { installHost } = await import('../host')
@@ -275,6 +288,8 @@ test('shows no pill in the default permission mode', () => {
   expect(container.querySelector('.footer-hint')?.textContent).toBe('2 shells')
 })
 
+// Value: protects=the permission mode's pill stands alone: Shift+Tab cycles nothing in the Mirror;
+//   fails_when=`(shift+tab to cycle)` is drawn after the pill again; no_claim=the pill's colour (the tests of the pills above)
 test('leaves out the chord that cycles the permission mode in the terminal', () => {
   // Arrange
   const live = busy({ permissionMode: 'bypassPermissions', hint: '(shift+tab to cycle) · esc to interrupt' })
@@ -286,6 +301,9 @@ test('leaves out the chord that cycles the permission mode in the terminal', () 
   expect(container.querySelector('.footer-hint')?.textContent).toBe('⏵⏵ bypass permissions on')
 })
 
+// Value: protects=a full working row keeps its state (mode, background tasks, agents) and loses every key hint, also one bound
+//   to another chord; fails_when=a key hint the list does not know by its words slips through, or state goes with it;
+//   no_claim=hints of terminal states the Bridge never reports (the exit prompt, a paste)
 test("keeps the Session's state and leaves out every key of the terminal's own input", () => {
   // Arrange
   const live = busy({
