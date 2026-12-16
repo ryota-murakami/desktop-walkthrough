@@ -68,7 +68,8 @@ let hudLockPath = "\(stateDir)/hud.lock"
 private var hudLockDescriptor: Int32 = -1
 /// True while this HUD holds the lock of its state folder, so no other HUD writes there. False for a HUD that
 /// started without the lock because `hud.lock` could not be opened or locked ({@link claimStateFolder}): what
-/// it shares with another HUD it must then not take for its own (the Draft's part file, `InputBox.partPath`).
+/// it would share with another HUD it must then not take for its own, so it keeps no Draft on disk
+/// (`InputBox.keepsDraftOnDisk`).
 var holdsStateFolder: Bool { hudLockDescriptor >= 0 }
 
 /// Take the state folder for the HUD that starts, or end the process when another HUD has it (issue 98).
@@ -85,7 +86,7 @@ func claimStateFolder() {
     let descriptor = open(hudLockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else {
         // A folder that cannot hold the lock file starts its HUD as it did before there was a lock
-        FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(hudLockPath) could not be opened: this HUD starts without the lock that keeps a second HUD out\n".utf8))
+        FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(hudLockPath) could not be opened: this HUD starts without the lock that keeps a second HUD out, and keeps no Draft on disk\n".utf8))
         return
     }
     var failure: Int32 = 0
@@ -105,7 +106,7 @@ func claimStateFolder() {
     }
     // A file system without locks: the HUD starts as it did before there was a lock
     close(descriptor)
-    FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(hudLockPath) could not be locked (errno \(failure)): this HUD starts without the lock that keeps a second HUD out\n".utf8))
+    FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(hudLockPath) could not be locked (errno \(failure)): this HUD starts without the lock that keeps a second HUD out, and keeps no Draft on disk\n".utf8))
 }
 /// Where the Status bar is, for `dw stage` and `dw layout`, written by the HUD after it restored the
 /// bar's frame and before its first heartbeat, then at every change of the bar's frame:

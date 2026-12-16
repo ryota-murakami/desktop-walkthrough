@@ -32,8 +32,8 @@ extension ActingCheck {
         hud.inputBox.tick()
     }
 
-    /// W150 to W158, the cases the design review of the built box added (W163 to W170), and the three of the review
-    /// before the pull request (W171 to W173).
+    /// W150 to W158, the cases the design review of the built box added (W163 to W170), the three of the review
+    /// before the pull request (W171 to W173), and the two of the pull request's own review (W174, W175).
     func phaseInputBox() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -165,8 +165,8 @@ extension ActingCheck {
         //   shows broken letters, or prints the file's content into its log;
         //   a part file an earlier HUD left when it was ended in the middle of a write is removed by the HUD that
         //   starts: no clear and no sent Prompt would ever take that text off the disk; a HUD that started without
-        //   the folder's lock leaves that file, as another HUD may be writing it; and the file of the box's
-        //   height is read as a plain file too (a link there is not followed);
+        //   the folder's lock leaves the Draft and that file alone and shows neither, as both may be another HUD's;
+        //   and the file of the box's height is read as a plain file too (a link there is not followed);
         //   why_new=W151 starts a HUD on a Draft the box wrote; nothing started one on a file the box would refuse;
         //   seam=none; no_claim=what the next edit does to that file (the box's own write takes its place)
         var w170 = Expectation()
@@ -180,9 +180,9 @@ extension ActingCheck {
                 try? "リンクの先にある文".write(toFile: elsewhere, atomically: true, encoding: .utf8)
                 try? FileManager.default.createSymbolicLink(atPath: draft, withDestinationPath: elsewhere)
             case "large":
-                FileManager.default.createFile(atPath: draft, contents: Data(repeating: 0x61, count: 1_048_577))
+                FileManager.default.createFile(atPath: draft, contents: Data("大きすぎる下書きの文".utf8) + Data(repeating: 0x61, count: 1_048_577 - 30))
             default:
-                FileManager.default.createFile(atPath: draft, contents: Data([0xFF, 0xFE, 0x41]))
+                FileManager.default.createFile(atPath: draft, contents: Data("壊れた下書きの文".utf8) + Data([0xFF, 0xFE, 0x41]))
             }
             // Act: a HUD starts on it
             let launched = firstLaunch(in: folder)
@@ -191,16 +191,18 @@ extension ActingCheck {
             switch kind {
             case "link": after = "link to \((try? FileManager.default.destinationOfSymbolicLink(atPath: draft)) == elsewhere ? "elsewhere.txt" : "something else")"
             case "large": after = "\((try? FileManager.default.attributesOfItem(atPath: draft)[.size] as? Int) ?? -1) bytes"
-            default: after = FileManager.default.contents(atPath: draft) == Data([0xFF, 0xFE, 0x41]) ? "the same three bytes" : "other bytes"
+            default: after = FileManager.default.contents(atPath: draft) == Data("壊れた下書きの文".utf8) + Data([0xFF, 0xFE, 0x41]) ? "the same bytes" : "other bytes"
             }
-            let log = (try? String(contentsOfFile: "\(folder)/hud.log", encoding: .utf8)) ?? ""
+            // The HUD's log as bytes: one that held the file's bytes would be no UTF-8 itself
+            let logBytes = FileManager.default.contents(atPath: "\(folder)/hud.log") ?? Data()
+            let ownWords = ["link": "リンクの先にある文", "large": "大きすぎる下書きの文", "not-utf8": "壊れた下書きの文"][kind] ?? ""
             refusedDrafts.append("\(kind): box [\(launched?.inputText ?? "no report")], typing \(launched?.typing ?? true), file \(after), "
-                + "named in the log \(log.contains("\(draft) is not read as a Draft")), its text in the log \(log.contains("リンクの先にある文"))")
+                + "named in the log \(logBytes.range(of: Data("\(draft) is not read as a Draft".utf8)) != nil), its text in the log \(logBytes.range(of: Data(ownWords.utf8)) != nil)")
         }
         // Assert
         w170.equal(refusedDrafts, ["link: box [], typing false, file link to elsewhere.txt, named in the log true, its text in the log false",
                                    "large: box [], typing false, file 1048577 bytes, named in the log true, its text in the log false",
-                                   "not-utf8: box [], typing false, file the same three bytes, named in the log true, its text in the log false"],
+                                   "not-utf8: box [], typing false, file the same bytes, named in the log true, its text in the log false"],
                    "a HUD started on a Draft path that holds a link, a file of 1,048,577 bytes, and bytes that are no UTF-8")
         // Arrange: the part file of a write that was cut off, and no Draft
         let cutOff = firstLaunchFolder("cut-off-draft", appliedBefore: true, frames: earlierFrames())
@@ -219,14 +221,17 @@ extension ActingCheck {
         let unlocked = firstLaunchFolder("cut-off-draft-no-lock", appliedBefore: true, frames: earlierFrames())
         try? FileManager.default.createDirectory(atPath: "\(unlocked)/hud.lock", withIntermediateDirectories: true)
         try? "他の HUD が書いているかもしれない下書き".write(toFile: "\(unlocked)/mirror-draft.txt.part", atomically: true, encoding: .utf8)
+        try? "他の HUD の下書き".write(toFile: "\(unlocked)/mirror-draft.txt", atomically: true, encoding: .utf8)
         // Act: a HUD starts on it, without the lock
         let afterUnlocked = firstLaunch(in: unlocked)
         let unlockedLog = (try? String(contentsOfFile: "\(unlocked)/hud.log", encoding: .utf8)) ?? ""
-        // Assert: it starts, says so, and takes no part file for its own
-        w170.equal(["report \(afterUnlocked == nil ? "none" : "there")", "part file \(exists("\(unlocked)/mirror-draft.txt.part") ? "there" : "gone")",
-                    "said \(unlockedLog.contains("this HUD starts without the lock"))"],
-                   ["report there", "part file there", "said true"],
-                   "a HUD started on a folder whose lock cannot be taken, with another HUD's part file in it")
+        // Assert: it starts, says so, and takes neither the Draft nor its part file for its own
+        w170.equal(["report \(afterUnlocked == nil ? "none" : "there")", "box [\(afterUnlocked?.inputText ?? "no report")]",
+                    "part file \(exists("\(unlocked)/mirror-draft.txt.part") ? "there" : "gone")",
+                    "Draft \((try? String(contentsOfFile: "\(unlocked)/mirror-draft.txt", encoding: .utf8)) ?? "(gone)")",
+                    "said \(unlockedLog.contains("this HUD starts without the lock that keeps a second HUD out, and keeps no Draft on disk"))"],
+                   ["report there", "box []", "part file there", "Draft 他の HUD の下書き", "said true"],
+                   "a HUD started on a folder whose lock cannot be taken, with another HUD's Draft and part file in it")
         report.record("W170", "a file at the Draft's path that the box did not write (a link, over 1 MB, no UTF-8) is not put into the box, stays as it is and is named in the log without its content", w170)
 
         // W152. Value: protects=issue 98: a Prompt that could not be written into the inbox is lost nowhere: the text,
@@ -325,6 +330,53 @@ extension ActingCheck {
                    "the same once the box holds the text it wrote last again: with a folder in the file's place that text is not on file")
         w153.equal(afterTheFolder, ["書ける下書き。", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the folder went and the text changed")
         report.record("W153", "a Draft that cannot be written is said in the box and to VoiceOver, named in the log without its text, and written at the next change", w153)
+
+        // W175. Value: protects=the reviews of issue 98's pull request: one writer for one Draft. A HUD that started
+        //   without the lock of its state folder may run beside another HUD, so it writes and removes no Draft: its
+        //   row says the Draft is not saved, and the file another HUD may own stays as it is;
+        //   fails_when=a HUD without the lock writes its text over the Draft on file, or removes that file when its
+        //   box is emptied or its Prompt is sent;
+        //   why_new=W170 starts such a HUD and reads what it restores; nothing typed in one;
+        //   seam=`InputBox.keepsDraftOnDisk` answers false, as it does without the lock; the file is put there by
+        //   the check; no_claim=two HUDs at once (W156 holds that the lock keeps the second out)
+        var w175 = Expectation()
+        // Arrange: an empty box with the keyboard, the lock taken for not held, and another HUD's Draft on file
+        boxKeyboard(true, window: window)
+        boxText("")
+        settle()
+        hud.inputBox.keepsDraftOnDisk = { false }
+        try? "他の HUD の下書き".write(toFile: mirrorDraftPath, atomically: true, encoding: .utf8)
+        // Act: a text and its write come due; then the box is emptied; then a Prompt is sent
+        boxText("ロックなしで書いた文")
+        settle()
+        pass(0.6)
+        let typedWithoutLock = [draftOnFile ?? "(no file)", boxHint]
+        boxText("")
+        settle()
+        let emptiedWithoutLock = [draftOnFile ?? "(no file)", boxHint]
+        boxText("ロックなしで送る文")
+        settle()
+        hud.inputBox.press(.enter(shift: false, option: false))
+        let sentWithoutLock = [draftOnFile ?? "(no file)", hud.inputBox.text]
+        // Act: with the lock again, the box keeps its Draft as before
+        hud.inputBox.keepsDraftOnDisk = { holdsStateFolder }
+        boxKeyboard(true, window: window)
+        boxText("ロックありで書いた文")
+        settle()
+        pass(0.6)
+        let typedWithLock = [draftOnFile ?? "(no file)", boxHint]
+        boxText("")
+        settle()
+        window.isKey = false
+        pass(2.1)
+        // Assert
+        w175.equal(typedWithoutLock, ["他の HUD の下書き", "下書きを保存できませんでした"], "the Draft file and the hint after a text was typed without the lock")
+        w175.equal(emptiedWithoutLock, ["他の HUD の下書き", "⇧⏎ 改行 · Esc で戻る"], "the Draft file and the hint after that box was emptied")
+        w175.equal(sentWithoutLock, ["他の HUD の下書き", ""], "the Draft file and the box after a Prompt was sent without the lock")
+        w175.equal(typedWithLock, ["ロックありで書いた文", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after a text was typed with the lock")
+        report.record("W175", "a HUD without the lock of its state folder writes and removes no Draft, and says a Draft is not saved", w175)
+        hud.pendingInput = nil
+        hud.pendingBar.removeFromSuperlayer()
 
         // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
         //   written: the row says the Draft is not saved and the file keeps the last text that fit;
@@ -435,7 +487,7 @@ extension ActingCheck {
         //   (undo, redo, undo again) the caret is where it was at the clear and nothing is selected;
         //   fails_when=Up after a clear starts undo over, so the cleared Draft is gone for good, the second undo
         //   of the clear leaves the whole text selected and the next letter replaces the Draft, or a second clear
-        //   (of the recalled Prompt) takes the first one's caret away;
+        //   (of the recalled Prompt, also when it is the same text) takes the first one's caret away;
         //   why_new=W154 takes the clear back once, at once; nothing went through the history or through redo first;
         //   seam=the undo manager's groups are made by hand, one per key, as the app's event loop makes one per event
         //   (this check runs in one callback of the run loop, where no event ends: W154);
@@ -493,6 +545,35 @@ extension ActingCheck {
             settle()
             twoClears.append("[\(hud.inputBox.text)] \(NSStringFromRange(hud.inputBox.textView.selectedRange()))")
         }
+        // Act: the Draft is the very text of the Prompt in the history. Cleared with the caret at 3, recalled by Up,
+        // cleared again with the caret at 5, then Command-Z three times: each clear gives its own caret back
+        undoManager?.removeAllActions()
+        // The text goes in inside a group of its own: with the groups made by hand, an edit outside one is an
+        // exception of the undo manager
+        undoManager?.beginUndoGrouping()
+        boxText("履歴にあるプロンプト")
+        undoManager?.endUndoGrouping()
+        settle()
+        undoManager?.removeAllActions()
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 3, length: 0))
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.escape(isRepeat: false))
+        hud.inputBox.press(.escape(isRepeat: false))
+        undoManager?.endUndoGrouping()
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.up)
+        undoManager?.endUndoGrouping()
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 5, length: 0))
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.escape(isRepeat: false))
+        hud.inputBox.press(.escape(isRepeat: false))
+        undoManager?.endUndoGrouping()
+        var sameTextTwice: [String] = []
+        for _ in 1...3 {
+            undoManager?.undo()
+            settle()
+            sameTextTwice.append("[\(hud.inputBox.text)] \(NSStringFromRange(hud.inputBox.textView.selectedRange()))")
+        }
         // The run loop groups again, and nothing of this case stays on the stack
         undoManager?.removeAllActions()
         undoManager?.groupsByEvent = true
@@ -506,6 +587,8 @@ extension ActingCheck {
                    "the box's text and selection after Command-Z, Command-Z, Command-Shift-Z and Command-Z")
         w171.equal(twoClears, ["[履歴にあるプロンプト] {2, 0}", "[] {0, 0}", "[消してしまう下書き] {4, 0}"],
                    "the box's text and selection after each of three Command-Z, the Draft and then the recalled Prompt having been cleared")
+        w171.equal(sameTextTwice, ["[履歴にあるプロンプト] {5, 0}", "[] {0, 0}", "[履歴にあるプロンプト] {3, 0}"],
+                   "the same after a Draft equal to the recalled Prompt was cleared at 3 and the Prompt at 5: each clear's own caret")
         report.record("W171", "a Draft cleared by the second Esc comes back by Command-Z also after Up showed the history, each time with the caret where it was and nothing selected", w171)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
@@ -766,7 +849,8 @@ extension ActingCheck {
         // window back under the menu bar, and the case compared with a frame the Mirror never had
         settings.set("mirror.zoom", 1.0)
         spin(0.1)
-        let lowTop = min(place.minY + 500, (NSScreen.main?.visibleFrame.maxY ?? place.minY + 500) - 20)
+        let usableTop = (hud.mirror.screen ?? NSScreen.main).map { self.hud.usableFrame(of: $0).maxY } ?? place.minY + 500
+        let lowTop = min(place.minY + 500, usableTop)
         let lowPlace = NSRect(x: place.minX, y: lowTop - 240, width: 700, height: 240)
         hud.mirror.setFrame(lowPlace, display: true)
         // The move wrote the frame as the user's: taken away once the move is over
@@ -838,6 +922,36 @@ extension ActingCheck {
                    "the Mirror after Default Layout was chosen at 250 %: its height, and its top edge (the bar's lower edge)")
         w172.isTrue(chosenZoomed.map { same($0.bar, $0.layoutBar) } ?? false, found: "the bar at \(chosenZoomed?.bar ?? .zero)", expected: "Default Layout after the choice at 250 %")
         report.record("W172", "through Default Layout turned off and chosen at 250 %, the Mirror stays as high as its least height: downward from a kept header, and under the bar's strip", w172)
+
+        // W174. Value: protects=CodeRabbit's finding on issue 98's pull request: a Mirror at its least height that
+        //   reaches under the usable frame's lower edge (a Dock that came to stay) keeps that height when its edge is
+        //   dragged: it moves inside the usable frame, where the cut to the frame took the conversation's room away;
+        //   fails_when=`resizeMirror` holds the least height first and then cuts the frame to the usable one: 441 pt
+        //   become 371 pt, and that frame is saved;
+        //   why_new=W157 drags the edge of a Mirror that lies inside the screen;
+        //   seam=the Mirror put 70 pt under the usable frame's lower edge by the check; `resizeMirror` called as the
+        //   edge handle calls it; no_claim=a real Dock appearing (the usable frame is what it changes)
+        var w174 = Expectation()
+        // Arrange: zoom 250 %, a Mirror 441 pt high whose lower 70 pt lie under the usable frame
+        settings.set("mirror.zoom", 2.5)
+        spin(0.1)
+        let usableNow = (hud.mirror.screen ?? NSScreen.main).map { self.hud.usableFrame(of: $0) } ?? .zero
+        let sunk = NSRect(x: place.minX, y: usableNow.minY - 70, width: 700, height: 441)
+        hud.mirror.setFrame(sunk, display: true)
+        spin(0.1)
+        let sunkTook = hud.mirror.frame
+        // Act: the top edge dragged down by 10 pt
+        hud.resizeMirror(to: NSRect(x: sunk.minX, y: sunk.minY, width: 700, height: 431))
+        let afterEdgeDrag = hud.mirror.frame
+        let heldOnFile = ((try? String(contentsOfFile: mirrorFramePath, encoding: .utf8)) ?? "").split(separator: ",").compactMap { Double($0) }
+        settings.set("mirror.zoom", 1.0)
+        spin(0.1)
+        // Assert
+        w174.equal(sunkTook, sunk, "the Mirror's frame before the drag (the arrangement: 70 pt under the usable frame)")
+        w174.equal([Double(afterEdgeDrag.height), Double(afterEdgeDrag.minY), Double(afterEdgeDrag.width)], [441, Double(usableNow.minY), 700],
+                   "the Mirror after its top edge was dragged down: its height, its lower edge (the usable frame's) and its width")
+        w174.equal(heldOnFile.last, 441, "the height in mirror-frame after that drag")
+        report.record("W174", "a Mirror at its least height that reaches under the usable frame keeps that height when its edge is dragged, and moves inside the frame", w174)
         try? FileManager.default.removeItem(atPath: mirrorFramePath)
 
         // W165. Value: protects=issue 98's design review: a box that scrolls shows whole lines, so no strip of the line
@@ -1012,8 +1126,10 @@ extension ActingCheck {
         //   lines (3 to 12), which a step always changes by one; in a Mirror so low that the box shows one line the
         //   value stays inside the slider's range, and a drag of the grip there leaves the choice alone;
         //   fails_when=the slider says 1 where its least value is 3 and a step up never arrives (it asked for 2, which
-        //   is held to 3, again and again), or a drag in a low Mirror overwrites a choice of 8 with 3;
-        //   seam=the slider's own increment and decrement, and the grip's drag handed a built event;
+        //   is held to 3, again and again), a drag in a low Mirror overwrites a choice of 8 with 3, or a step there
+        //   changes the value without a word to VoiceOver (the box's height, which told it so far, stays);
+        //   seam=the slider's own increment and decrement, and the grip's drag handed a built event; the box counts
+        //   the value-changed notices it posts;
         //   no_claim=VoiceOver itself; a real drag (the handler's callback, as in W157)
         var w169 = Expectation()
         // Arrange: zoom 1, a choice of 8 lines, then a Mirror 240 pt high where the box shows one line
@@ -1032,10 +1148,12 @@ extension ActingCheck {
         }
         // Act: read the slider, step up twice and down once, then drag the grip up by three lines
         let inLowMirror = slider()
+        let saidBeforeSteps = box.gripValueAnnouncements
         _ = box.grip.accessibilityPerformIncrement()
         _ = box.grip.accessibilityPerformIncrement()
         _ = box.grip.accessibilityPerformDecrement()
         let afterSteps = slider()
+        let saidBySteps = box.gripValueAnnouncements - saidBeforeSteps
         if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: box.grip.convert(NSPoint(x: 20, y: 5), to: nil), modifierFlags: [],
                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hud.mirror.windowNumber, context: nil,
                                          eventNumber: 0, clickCount: 1, pressure: 1),
@@ -1051,6 +1169,7 @@ extension ActingCheck {
         // Assert
         w169.equal(inLowMirror, ["8", "3", "12", "最小 8 行、表示 1 行", "1 shown"], "the slider in a Mirror 240 pt high with a choice of 8 lines")
         w169.equal(afterSteps, ["9", "3", "12", "最小 9 行、表示 1 行", "1 shown"], "the slider after two steps up and one down")
+        w169.equal(saidBySteps, 3, "times VoiceOver was told that the slider's value changed during the three steps (the box's height stayed)")
         w169.equal(afterDrag, ["9", "3", "12", "最小 9 行、表示 1 行", "1 shown"], "the slider after a drag of the grip in that Mirror")
         w169.equal(chosenOnFile, "9", "mirror-input-height after the steps and the drag")
         report.record("W169", "to VoiceOver the grip is a slider of the user's choice of lines that a step changes by one, also in a Mirror where the box shows one line, and a drag there leaves the choice alone", w169)

@@ -407,6 +407,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     var zoom: () -> CGFloat = { 1 }
     /// True while the Mirror is the key window (`HUD.mirrorIsKey`).
     var windowIsKey: () -> Bool = { false }
+    /// True when this HUD may keep the Draft on disk: it holds the lock of its state folder, so no other HUD
+    /// writes there ({@link holdsStateFolder}). The acting check sets it to see a box without the lock.
+    var keepsDraftOnDisk: () -> Bool = { holdsStateFolder }
     /// The Mirror's height, in points.
     var mirrorHeight: () -> CGFloat = { 0 }
     /// Say a line to VoiceOver (`HUD.announce`).
@@ -445,10 +448,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// True while a look at the text after an edit is owed. Read by the acting check, which waits for that look
     /// before it reads the box (a fixed wait was over before the look when the run loop had other work first).
     private(set) var syncPending = false
-    /// The texts the second Esc cleared and the selection each had, until undo starts over ({@link setText}):
-    /// each Command-Z that brings one of them back puts its caret back with it. More than one: a Draft cleared,
-    /// a recalled Prompt cleared after it, and undo walks back through both. The newest last, eight at most.
-    private var cleared: [(text: String, selection: NSRange)] = []
+    /// Where the caret goes once the edit now under way is over: set by a clear's own step of undo as it brings
+    /// the cleared text back ({@link rememberCaret}), used and forgotten by the look after that edit.
+    private var caretAfterUndo: NSRange?
     /// True when the edit now looked at was an undo.
     private var editWasUndo = false
     /// What the hint row was last told about a plain Return: true while it would break the line.
@@ -635,10 +637,8 @@ final class InputBox: NSView, NSTextViewDelegate {
             // take back, and as a step of undo of its own, not joined to the typing before it: one Command-Z
             // brings back the text as it was at the second Esc
             textView.breakUndoCoalescing()
-            // The same text cleared again takes the place of its earlier entry
-            cleared.removeAll { $0.text == textView.string }
-            cleared.append((textView.string, selection))
-            if cleared.count > 8 { cleared.removeFirst(cleared.count - 8) }
+            // Registered with the clear, in its step of undo: the caret comes back with this clear's text
+            rememberCaret(selection)
             let all = NSRange(location: 0, length: storage.length)
             if textView.shouldChangeText(in: all, replacementString: "") {
                 textView.replaceCharacters(in: all, with: "")
@@ -713,12 +713,31 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.setSelectedRange(NSRange(location: storage.length, length: 0))
     }
 
+    /// Make the selection a clear found a part of that clear's own step of undo.
+    ///
+    /// Why it exists: AppKit selects what an undo brought back, here the whole text, and the next letter would
+    /// replace the Draft the user just got back; so an undo of a clear puts the caret where it was. The caret
+    /// was kept beside the cleared text, and two clears of the same text (a Draft, then the same Prompt recalled
+    /// and cleared at another place) shared one caret (CodeRabbit on the pull request). Registered in the undo
+    /// manager, the caret belongs to the one step that cleared it, through any number of undo and redo. Called by
+    /// {@link press} for a clear, before the text goes, and by its own redo.
+    ///
+    /// @param selection - The selection as it was when the second Esc cleared the box.
+    private func rememberCaret(_ selection: NSRange) {
+        undo.registerUndo(withTarget: self) { box in
+            // Undo is bringing the cleared text back: the look after that edit puts the caret (syncAfterEdit)
+            box.caretAfterUndo = selection
+            // Registered while undoing, this is the step's redo: it makes the same promise for the undo after it
+            box.undo.registerUndo(withTarget: box) { box in box.rememberCaret(selection) }
+        }
+    }
+
     /// Replace the whole text (a sent Prompt, a restored Draft), caret at its end.
     private func setText(_ text: String) {
         // Undo cannot bring this change back, and what it holds describes the text from before: it starts over
         textView.breakUndoCoalescing()
         undo.removeAllActions()
-        cleared = []
+        caretAfterUndo = nil
         textView.string = text
         storage.setAttributes(textAttributes, range: NSRange(location: 0, length: storage.length))
         textView.typingAttributes = textAttributes
@@ -735,6 +754,9 @@ final class InputBox: NSView, NSTextViewDelegate {
         syncPending = false
         let wasUndo = editWasUndo
         editWasUndo = false
+        // What a clear's step of undo said about the caret counts for this look alone
+        let caret = caretAfterUndo
+        caretAfterUndo = nil
         let text = textView.string
         if text != syncedText {
             let wasEmpty = syncedText.isEmpty
@@ -743,7 +765,7 @@ final class InputBox: NSView, NSTextViewDelegate {
             // Command-Z brought the cleared text back, at once or after other steps of undo and redo: AppKit
             // selects what an undo brought back, here the whole text, and the next letter would replace the
             // Draft the user just got back. The caret goes where it was at the clear
-            if wasEmpty, wasUndo, let back = cleared.last(where: { $0.text == text }) { textView.setSelectedRange(back.selection) }
+            if wasEmpty, wasUndo, let caret, caret.location + caret.length <= storage.length { textView.setSelectedRange(caret) }
             if text.isEmpty != wasEmpty {
                 // The placeholder comes or goes, and so does the Draft that holds the agent back
                 textView.needsDisplay = true
@@ -936,6 +958,17 @@ final class InputBox: NSView, NSTextViewDelegate {
     func writeDraft() -> Bool {
         lastCommittedChange = nil
         firstUnsavedChange = nil
+        // A HUD that started without the lock of its state folder may not be the only one on it, and the Draft
+        // file is then another HUD's as much as its own: it writes and removes nothing, and its row says that a
+        // Draft is not saved (the reviews of the pull request: one writer for one Draft)
+        guard keepsDraftOnDisk() else {
+            let unsaved = !committedText.isEmpty
+            if rule.draftNotSaved != unsaved {
+                rule.draftNotSaved = unsaved
+                refresh()
+            }
+            return !unsaved
+        }
         guard !savedTextIsKnown || committedText != savedText else {
             // The file holds the text: a write that failed before has nothing left to say
             if rule.draftNotSaved {
@@ -980,15 +1013,12 @@ final class InputBox: NSView, NSTextViewDelegate {
         }
     }
 
-    /// The file a text is written into before it takes the place of `path`. One name for every HUD that holds
-    /// its state folder ({@link holdsStateFolder}): only one such HUD runs, so a part file an earlier HUD left
-    /// when it was ended in the middle of a write is removed by the HUD that starts next ({@link restoreDraft}),
-    /// by the next write and with the Draft. A name with the process id in it stayed for good, with the user's
-    /// text in it (the review before the pull request). A HUD that started without the lock may run beside
-    /// another: it writes under a name of its own and removes no part file but that one.
-    private static func partPath(of path: String) -> String {
-        holdsStateFolder ? "\(path).part" : "\(path).\(ProcessInfo.processInfo.processIdentifier).part"
-    }
+    /// The file a text is written into before it takes the place of `path`. One name: only the HUD that holds
+    /// its state folder writes a Draft ({@link keepsDraftOnDisk}), and only one such HUD runs, so a part file an
+    /// earlier HUD left when it was ended in the middle of a write is removed by the HUD that starts next
+    /// ({@link restoreDraft}), by the next write and with the Draft. A name with the process id in it stayed for
+    /// good, with the user's text in it (the review before the pull request).
+    private static func partPath(of path: String) -> String { "\(path).part" }
 
     /// Take a file away without ever taking a folder's contents with it: `unlink` removes a file or a link and
     /// refuses a folder, where `FileManager.removeItem` empties one. A file that is not there is no failure.
@@ -1042,10 +1072,11 @@ final class InputBox: NSView, NSTextViewDelegate {
     ///
     /// @returns True when a Draft is in the box now.
     func restoreDraft() -> Bool {
+        // Without the lock of the state folder the Draft file may be another HUD's: left alone, part file and all
+        guard keepsDraftOnDisk() else { return false }
         // A HUD that was ended in the middle of a write left its part file: text of the user's that no clear and
-        // no sent Prompt would ever take away. A HUD that holds the state folder has it to itself, so the file is
-        // nobody's; one that started without the lock leaves it, as another HUD may be writing it
-        if holdsStateFolder { unlink(Self.partPath(of: mirrorDraftPath)) }
+        // no sent Prompt would ever take away. This HUD has the state folder to itself, so the file is nobody's
+        unlink(Self.partPath(of: mirrorDraftPath))
         var status = stat()
         // No file: nothing to restore
         guard lstat(mirrorDraftPath, &status) == 0 else { return false }
@@ -1162,6 +1193,16 @@ final class InputBox: NSView, NSTextViewDelegate {
         guard heightConstraint != nil, abs(heightConstraint.constant - height) > 0.01 else { return }
         aroundHeightChange { self.heightConstraint.constant = height }
         textView.scrollRangeToVisible(textView.selectedRange())
+        announceGripValue()
+    }
+
+    /// How often VoiceOver was told that the grip's value changed; read by the acting check.
+    private(set) var gripValueAnnouncements = 0
+
+    /// Tell VoiceOver that the grip's value changed: the lines the user chose, or the lines the box shows (both
+    /// are in what it reads out). Called when the box's height changes and when the choice changes without it.
+    private func announceGripValue() {
+        gripValueAnnouncements += 1
         NSAccessibility.post(element: grip, notification: .valueChanged)
     }
 
@@ -1177,7 +1218,11 @@ final class InputBox: NSView, NSTextViewDelegate {
         } else {
             try? Self.removePlainFile(mirrorInputHeightPath)
         }
+        let shownBefore = shownLines
         layoutLines()
+        // In a low Mirror the box shows as many lines as before: its height did not change, and nothing was said
+        // of the choice, which is the slider's value
+        if shownLines == shownBefore { announceGripValue() }
     }
 
     override func layout() {

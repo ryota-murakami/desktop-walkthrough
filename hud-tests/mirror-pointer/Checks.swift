@@ -470,6 +470,20 @@ final class MirrorPointerCheck {
         }
     }
 
+    /// The round of the rewritten Transcript that the page shows now (`Running the tests now. N`, as
+    /// {@link rewriteTranscript} writes it), 0 when the page shows none.
+    func roundThePageShows() -> Int {
+        var shown: String?
+        var answered = false
+        hud.mirrorPage.webView.evaluateJavaScript("document.body.innerText") { value, _ in
+            shown = value as? String
+            answered = true
+        }
+        _ = reach(within: 3) { answered }
+        guard let shown, let found = shown.range(of: #"Running the tests now\. [0-9]+"#, options: .regularExpression) else { return 0 }
+        return Int(shown[found].split(separator: " ").last ?? "") ?? 0
+    }
+
     /// P19, P17 and P18: the system's Japanese input method on the box, with real keys. Without that input method, or
     /// with its Live Conversion on (Space then converts nothing), the three cases print `not checked`.
     func japaneseTyping() {
@@ -496,7 +510,8 @@ final class MirrorPointerCheck {
         //   the conversion is open the hint says so and the send button is off; three such lines joined by Shift+Return
         //   go out as one Prompt at the Return after them; all while the Transcript is rewritten 4 times a second;
         //   fails_when=a confirming Return sends, at once or by its repeats, a key is lost while the page is redrawn,
-        //   or the Prompt is cut;
+        //   the Prompt is cut, or the page took no rewritten Transcript while the keys were typed (the case would then
+        //   say nothing about a redraw);
         //   no_claim=other input methods; how long a key takes (scripts/hud-typing-bench)
         var p19 = Expectation()
         leaveDraft("", caret: 0, focused: false)
@@ -504,6 +519,8 @@ final class MirrorPointerCheck {
         let linesBefore = inboxTexts().count
         let rewriting = rewriteTranscript()
         hands.click(at: pointInBox())
+        // What the page shows as the keys begin: a later round at their end says it was redrawn while they were typed
+        let roundAtFirstKey = roundThePageShows()
         typeKeys(nihongo)
         let composing = (hud.inputBox.textView.hasMarkedText(), hintRow(), hud.inputBox.sendButton.isEnabled)
         typeKeys([kVK_Space])
@@ -519,6 +536,7 @@ final class MirrorPointerCheck {
         let threeLines = box(), sentByThreeLines = inboxTexts().count - linesBefore
         hands.key(CGKeyCode(kVK_Return), flags: [])
         let sent = Array(inboxTexts().dropFirst(linesBefore)), afterSend = box()
+        let roundAtLastKey = roundThePageShows()
         rewriting.invalidate()
         p19.equal(composing.0, true, "a composition open after n, i, h, o, n, g, o")
         p19.equal(composing.1, "変換中 · ⏎ で確定", "the hint row while the composition is open")
@@ -530,6 +548,8 @@ final class MirrorPointerCheck {
         p19.equal(sentByThreeLines, 0, "inbox lines written before the last Return")
         p19.equal(sent, ["日本語\n日本語\n日本語"], "the inbox lines the last Return wrote")
         p19.equal(afterSend.text, "", "the box's text after the last Return")
+        p19.isTrue(roundAtLastKey > roundAtFirstKey, found: "round \(roundAtFirstKey) of the rewritten Transcript on the page as the keys began, round \(roundAtLastKey) after them",
+                   expected: "a later round after the keys: the page was redrawn while they were typed")
         report.record("P19", p19Name, p19)
 
         // Value: protects=issue 98's review: the Draft file is the only copy across a restart, and a conversion done

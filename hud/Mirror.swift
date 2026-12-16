@@ -427,7 +427,19 @@ extension HUD {
         let least = mirrorLeastHeight
         if r.width < 360 { if r.minX != old.minX { r.origin.x = old.maxX - 360 }; r.size.width = 360 }
         if r.height < least { if r.minY != old.minY { r.origin.y = old.maxY - least }; r.size.height = least }
-        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) { r = r.intersection(f).isNull ? old : r.intersection(f) }
+        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) {
+            r = r.intersection(f).isNull ? old : r.intersection(f)
+            // The cut may take the least size away again (a Mirror that reaches under a Dock that came to stay):
+            // where the usable frame has room for it, the Mirror keeps that size and moves inside
+            if r.height < least, f.height >= least {
+                r.size.height = least
+                r.origin.y = min(max(r.minY, f.minY), f.maxY - least)
+            }
+            if r.width < 360, f.width >= 360 {
+                r.size.width = 360
+                r.origin.x = min(max(r.minX, f.minX), f.maxX - 360)
+            }
+        }
         suppressMirrorMoveSave = true
         mirror.setFrame(r, display: true)
         suppressMirrorMoveSave = false
