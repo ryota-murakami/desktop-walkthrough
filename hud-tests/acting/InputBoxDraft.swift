@@ -761,13 +761,17 @@ extension ActingCheck {
         //   derived frame is written as the user's;
         //   no_claim=the same at the HUD's start and when a layout's frames are put back (the same function is called)
         var w164 = Expectation()
-        // Arrange: zoom 1, a Mirror 240 pt high, no frame of the user's on file
+        // Arrange: zoom 1, a Mirror 240 pt high, no frame of the user's on file. Its top edge is inside the screen on
+        // a display of any height: on CI's 768 pt runner `place` reaches above the screen's top, the system put the
+        // window back under the menu bar, and the case compared with a frame the Mirror never had
         settings.set("mirror.zoom", 1.0)
         spin(0.1)
-        let lowPlace = NSRect(x: place.minX, y: place.minY + 260, width: 700, height: 240)
+        let lowTop = min(place.minY + 500, (NSScreen.main?.visibleFrame.maxY ?? place.minY + 500) - 20)
+        let lowPlace = NSRect(x: place.minX, y: lowTop - 240, width: 700, height: 240)
         hud.mirror.setFrame(lowPlace, display: true)
         // The move wrote the frame as the user's: taken away once the move is over
         spin(0.1)
+        let placedLow = hud.mirror.frame
         try? FileManager.default.removeItem(atPath: mirrorFramePath)
         // Act: the largest zoom
         settings.set("mirror.zoom", 2.5)
@@ -784,6 +788,7 @@ extension ActingCheck {
         spin(0.1)
         let onFile = ((try? String(contentsOfFile: mirrorFramePath, encoding: .utf8)) ?? "").split(separator: ",").compactMap { Double($0) }
         // Assert
+        w164.equal(placedLow, lowPlace, "the Mirror's frame before the zoom (the arrangement: 240 pt high, its top edge inside the screen)")
         w164.equal([Double(grown.height), Double(grown.maxY), Double(grown.minX), Double(grown.width)],
                    [441, Double(lowPlace.maxY), Double(lowPlace.minX), 700],
                    "the Mirror after the zoom went from 100 % to 250 %: its height, its top edge, its left edge and its width")
