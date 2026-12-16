@@ -156,7 +156,8 @@ extension ActingCheck {
         //   fails_when=the HUD reads through a link at the Draft's path, shows a megabyte of text it never wrote,
         //   shows broken letters, or prints the file's content into its log;
         //   a part file an earlier HUD left when it was ended in the middle of a write is removed by the HUD that
-        //   starts: no clear and no sent Prompt would ever take that text off the disk; and the file of the box's
+        //   starts: no clear and no sent Prompt would ever take that text off the disk; a HUD that started without
+        //   the folder's lock leaves that file, as another HUD may be writing it; and the file of the box's
         //   height is read as a plain file too (a link there is not followed);
         //   why_new=W151 starts a HUD on a Draft the box wrote; nothing started one on a file the box would refuse;
         //   seam=none; no_claim=what the next edit does to that file (the box's own write takes its place)
@@ -206,6 +207,18 @@ extension ActingCheck {
                     "\(afterCutOff?.inputLines ?? -1) lines"],
                    ["box []", "part file gone", "3 lines"],
                    "a HUD started on a folder with the part file of a Draft, no Draft, and a link where the box's height is kept")
+        // Arrange: the same part file in a folder whose lock cannot be taken (a folder where the lock file goes)
+        let unlocked = firstLaunchFolder("cut-off-draft-no-lock", appliedBefore: true, frames: earlierFrames())
+        try? FileManager.default.createDirectory(atPath: "\(unlocked)/hud.lock", withIntermediateDirectories: true)
+        try? "他の HUD が書いているかもしれない下書き".write(toFile: "\(unlocked)/mirror-draft.txt.part", atomically: true, encoding: .utf8)
+        // Act: a HUD starts on it, without the lock
+        let afterUnlocked = firstLaunch(in: unlocked)
+        let unlockedLog = (try? String(contentsOfFile: "\(unlocked)/hud.log", encoding: .utf8)) ?? ""
+        // Assert: it starts, says so, and takes no part file for its own
+        w170.equal(["report \(afterUnlocked == nil ? "none" : "there")", "part file \(exists("\(unlocked)/mirror-draft.txt.part") ? "there" : "gone")",
+                    "said \(unlockedLog.contains("this HUD starts without the lock"))"],
+                   ["report there", "part file there", "said true"],
+                   "a HUD started on a folder whose lock cannot be taken, with another HUD's part file in it")
         report.record("W170", "a file at the Draft's path that the box did not write (a link, over 1 MB, no UTF-8) is not put into the box, stays as it is and is named in the log without its content", w170)
 
         // W152. Value: protects=issue 98: a Prompt that could not be written into the inbox is lost nowhere: the text,
@@ -249,9 +262,11 @@ extension ActingCheck {
 
         // W153. Value: protects=issue 98: a Draft that cannot be written is said in the box and to VoiceOver, named in
         //   the HUD's log without a word of the text, and written at the next change once the disk takes it;
-        //   and a folder that took the Draft's place is never emptied when the box is (the review before the pull request);
-        //   fails_when=a failed write is silent, the user's text lands in hud.log, the box stops trying, or emptying
-        //   the box removes a folder at the Draft's path with all it holds;
+        //   and a folder that took the Draft's place is never emptied when the box is, nor is the text the box wrote
+        //   last taken for on file after that (the review before the pull request);
+        //   fails_when=a failed write is silent, the user's text lands in hud.log, the box stops trying, emptying
+        //   the box removes a folder at the Draft's path with all it holds, or the box that failed to remove its file
+        //   says nothing once it holds the old text again;
         //   seam=a folder where the Draft file goes; the check's own standard error (acting.log) stands in for hud.log;
         //   no_claim=a full disk
         var w153 = Expectation()
@@ -279,7 +294,17 @@ extension ActingCheck {
         boxText("")
         settle()
         let folderAfterEmptying = [(try? String(contentsOfFile: "\(mirrorDraftPath)/kept/note.txt", encoding: .utf8)) ?? "(gone)", boxHint]
+        // Act: the text that was on file comes back, as undo brings it: the folder is still in the file's place
+        boxText("書ける下書き")
+        settle()
+        pass(0.6)
+        let backOverTheFolder = [(try? String(contentsOfFile: "\(mirrorDraftPath)/kept/note.txt", encoding: .utf8)) ?? "(gone)", boxHint]
+        // Act: the folder goes, and the text changes
         try? FileManager.default.removeItem(atPath: mirrorDraftPath)
+        boxText("書ける下書き。")
+        settle()
+        pass(0.6)
+        let afterTheFolder = [draftOnFile ?? "(no file)", boxHint]
         // Assert
         w153.equal(failed, ["下書きを保存できませんでした", "orange true"], "the hint and its colour after a Draft that could not be written")
         w153.equal(said, ["下書きを保存できませんでした"], "what VoiceOver heard about the Draft, once")
@@ -288,6 +313,9 @@ extension ActingCheck {
         w153.equal(recovered, ["書ける下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the next change, the file writable")
         w153.equal(folderAfterEmptying, ["フォルダの中のファイル", "下書きを保存できませんでした"],
                    "the file inside a folder at the Draft's path, and the hint, after the box was emptied")
+        w153.equal(backOverTheFolder, ["フォルダの中のファイル", "下書きを保存できませんでした"],
+                   "the same once the box holds the text it wrote last again: with a folder in the file's place that text is not on file")
+        w153.equal(afterTheFolder, ["書ける下書き。", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the folder went and the text changed")
         report.record("W153", "a Draft that cannot be written is said in the box and to VoiceOver, named in the log without its text, and written at the next change", w153)
 
         // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
@@ -397,8 +425,9 @@ extension ActingCheck {
         // W171. Value: protects=the review before issue 98's pull request: the Draft the second Esc cleared comes back
         //   by Command-Z also after the history was shown (Up right after the clear), and every time it comes back
         //   (undo, redo, undo again) the caret is where it was at the clear and nothing is selected;
-        //   fails_when=Up after a clear starts undo over, so the cleared Draft is gone for good, or the second undo
-        //   of the clear leaves the whole text selected and the next letter replaces the Draft;
+        //   fails_when=Up after a clear starts undo over, so the cleared Draft is gone for good, the second undo
+        //   of the clear leaves the whole text selected and the next letter replaces the Draft, or a second clear
+        //   (of the recalled Prompt) takes the first one's caret away;
         //   why_new=W154 takes the clear back once, at once; nothing went through the history or through redo first;
         //   seam=the undo manager's groups are made by hand, one per key, as the app's event loop makes one per event
         //   (this check runs in one callback of the run loop, where no event ends: W154);
@@ -435,6 +464,27 @@ extension ActingCheck {
             settle()
             steps.append("\(step): [\(hud.inputBox.text)] \(NSStringFromRange(hud.inputBox.textView.selectedRange()))")
         }
+        // Act: the Draft cleared, the Prompt before it recalled and cleared too, then Command-Z three times: each
+        // cleared text comes back with its own caret
+        undoManager?.removeAllActions()
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.escape(isRepeat: false))
+        hud.inputBox.press(.escape(isRepeat: false))
+        undoManager?.endUndoGrouping()
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.up)
+        undoManager?.endUndoGrouping()
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 2, length: 0))
+        undoManager?.beginUndoGrouping()
+        hud.inputBox.press(.escape(isRepeat: false))
+        hud.inputBox.press(.escape(isRepeat: false))
+        undoManager?.endUndoGrouping()
+        var twoClears: [String] = []
+        for _ in 1...3 {
+            undoManager?.undo()
+            settle()
+            twoClears.append("[\(hud.inputBox.text)] \(NSStringFromRange(hud.inputBox.textView.selectedRange()))")
+        }
         // The run loop groups again, and nothing of this case stays on the stack
         undoManager?.removeAllActions()
         undoManager?.groupsByEvent = true
@@ -446,6 +496,8 @@ extension ActingCheck {
         w171.equal([afterClear, afterUp], ["", "履歴にあるプロンプト"], "the box after Esc twice, and after Up")
         w171.equal(steps, ["undo: [] {0, 0}", "undo: [消してしまう下書き] {4, 0}", "redo: [] {0, 0}", "undo: [消してしまう下書き] {4, 0}"],
                    "the box's text and selection after Command-Z, Command-Z, Command-Shift-Z and Command-Z")
+        w171.equal(twoClears, ["[履歴にあるプロンプト] {2, 0}", "[] {0, 0}", "[消してしまう下書き] {4, 0}"],
+                   "the box's text and selection after each of three Command-Z, the Draft and then the recalled Prompt having been cleared")
         report.record("W171", "a Draft cleared by the second Esc comes back by Command-Z also after Up showed the history, each time with the caret where it was and nothing selected", w171)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
@@ -497,13 +549,24 @@ extension ActingCheck {
         settle()
         pass(0.6)
         draftThroughCompositions.append(draftOnFile ?? "(no file)")
+        // Act: a phrase composed at the end is confirmed as it stands (unmarked), and the next one begun at once
+        composed.setSelectedRange(NSRange(location: 4, length: 0))
+        composed.setMarkedText("です", selectedRange: NSRange(location: 2, length: 0), replacementRange: noRange)
+        composed.unmarkText()
+        composed.setMarkedText("ね", selectedRange: NSRange(location: 1, length: 0), replacementRange: noRange)
+        settle()
+        pass(0.6)
+        draftThroughCompositions.append(draftOnFile ?? "(no file)")
+        composed.insertText("ね", replacementRange: noRange)
+        settle()
         boxText("")
         settle()
         // Assert
         w173.equal(shownMeanwhile, "日本語を", "the box's text with the first phrase confirmed and the second being composed")
-        w173.equal(draftThroughCompositions, ["abcdef", "abcdef", "日本語", "日本語を", "日本語を", "二本語を"],
+        w173.equal(draftThroughCompositions, ["abcdef", "abcdef", "日本語", "日本語を", "日本語を", "二本語を", "二本語をです"],
                    "the Draft file: before, while a phrase is typed over the whole text, once that phrase is confirmed and the next begun, "
-                   + "once the next is confirmed, while the first three letters are converted again, and once another candidate is confirmed")
+                   + "once the next is confirmed, while the first three letters are converted again, once another candidate is confirmed, "
+                   + "and once a phrase at the end is confirmed by unmarking with the next one begun")
         report.record("W173", "through compositions the Draft file holds what is confirmed: the text from before while a composition stands in its place, and each phrase once it is confirmed", w173)
 
         // W155. Value: protects=issue 98 with the Draft part of issue 91: the Draft is the HUD's, not the page's: the

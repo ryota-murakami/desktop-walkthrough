@@ -605,6 +605,12 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
     for key in 0..<keyCount {
         if key % 10 == 0, let page { priorities.append(page.schedulingPriority()) }
         let code = sequence[key % sequence.count]
+        // A Mirror that is no longer the key window gets no key: the next one would go to whatever has the keyboard
+        // now. The window's own word for it costs nothing and is asked before the key's clock starts (asking the
+        // page's box would run a script in the page before every key it is timed on)
+        guard hud.mirror.isKeyWindow else {
+            fail("\(label): the Mirror lost the keyboard before key \(key + 1) of \(keyCount): no further key is posted, and nothing was measured")
+        }
         box.poll()
         let before = box.changes
         let posted = ProcessInfo.processInfo.systemUptime
@@ -637,6 +643,8 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
         // A person's pace: about seven keys a second
         spin(0.15)
     }
+    // What the page took between the first key and the last: read here, before anything after the keys runs
+    let takenWhileTyping = Array((page?.takes ?? []).dropFirst(takenBeforeTheKeys))
     times.sort()
     func at(_ share: Double) -> String {
         guard !times.isEmpty else { return "-" }
@@ -659,15 +667,15 @@ print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\
             FileHandle.standardError.write(Data("window \(type(of: window)) level=\(window.level.rawValue) opaque=\(window.isOpaque) alpha=\(window.alphaValue) frame=\(window.frame) visible=\(window.occlusionState.contains(.visible))\n".utf8))
         }
     }
-    if let page, !page.takes.isEmpty {
+    if !takenWhileTyping.isEmpty {
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
         cost += String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms drawn, %.0f ms to the next frame (medians)",
-                       page.takes.count, median(page.takes.map(\.inCall)), median(page.takes.map(\.drawn)), median(page.takes.map(\.toFrame)))
+                       takenWhileTyping.count, median(takenWhileTyping.map(\.inCall)), median(takenWhileTyping.map(\.drawn)), median(takenWhileTyping.map(\.toFrame)))
     }
     restore()
     // A row with rewrites measures nothing unless the page took them while the keys were typed: the ones it took
     // in the warm-up before the first key do not count
-    if updatesPerSecond > 0, (page?.takes.count ?? 0) <= takenBeforeTheKeys {
+    if updatesPerSecond > 0, takenWhileTyping.isEmpty {
         fail("\(label): the page took no Transcript while the keys were typed: the row does not show what the rewrites cost")
     }
     // What the keys make: a, b, c and Delete leave "ab" each round; each whole round of the Japanese keys leaves 日本語

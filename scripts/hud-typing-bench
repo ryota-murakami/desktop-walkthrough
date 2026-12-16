@@ -79,8 +79,12 @@ case "$rows" in ''|*[!0-9]*) echo "hud-typing-bench: --rows takes a whole number
 case "$shape" in walkthrough|tables) ;; *) echo "hud-typing-bench: --shape takes walkthrough or tables" >&2; exit 2 ;; esac
 case "$typing" in plain|japanese) ;; *) echo "hud-typing-bench: --typing takes plain or japanese" >&2; exit 2 ;; esac
 
-# A relative --tree is the caller's: made whole before the folder changes
-if [ -n "$tree" ] && [ -d "$tree" ]; then tree=$(cd "$tree" && pwd); fi
+# A relative --tree is the caller's: made whole before the folder changes. One that is no folder there ends the
+# run: after the change of folder its name could be another checkout's, beside the script
+if [ -n "$tree" ]; then
+  [ -d "$tree" ] || { echo "hud-typing-bench: --tree $tree is no folder" >&2; exit 1; }
+  tree=$(cd "$tree" && pwd)
+fi
 cd "$(dirname "$0")/.." || exit 1
 here=$(pwd)
 tree="${tree:-$here}"
@@ -222,16 +226,21 @@ row() {
   if [ -z "$over" ] && [ -n "$(slow_row "$medians" "$p95s")" ] && [ -n "$medians" ] && [ -n "$p95s" ]; then
     for _ in 2 3; do
       run_row "$@" || return $?
-      over="$over$(broken_row)"
+      over=$(broken_row)
       # A row whose times cannot be read counts for nothing
       [ -n "$(field median "$line")" ] && [ -n "$(field p95 "$line")" ] || over="$over times=unread"
+      # A run that lost a key or shows a wrong text ends it there: no third run excuses it
+      [ -z "$over" ] || break
       medians="$medians $(field median "$line")"; p95s="$p95s $(field p95 "$line")"
     done
-    echo "hud-typing-bench: measured three times, the middle run counts ($label): medians $medians ms, 95th percentiles $p95s ms"
-    # shellcheck disable=SC2086
-    medians=$(middle $medians); p95s=$(middle $p95s)
+    if [ -z "$over" ]; then
+      echo "hud-typing-bench: measured three times, the middle run counts ($label): medians $medians ms, 95th percentiles $p95s ms"
+      # shellcheck disable=SC2086
+      medians=$(middle $medians); p95s=$(middle $p95s)
+    fi
   fi
-  over="$over$(slow_row "$medians" "$p95s")"
+  # The times count only for a row that is whole
+  [ -n "$over" ] || over=$(slow_row "$medians" "$p95s")
   if [ -n "$over" ]; then
     echo "hud-typing-bench: over the limit of an idle row ($label):$over"
     return 1

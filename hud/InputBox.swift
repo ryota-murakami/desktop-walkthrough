@@ -80,6 +80,13 @@ final class InputTextView: NSTextView {
         if !hasMarkedText() { box?.textSettled() }
     }
 
+    /// A composition confirmed as it stands (the input method unmarks its text): settled as well, for the same
+    /// reason as {@link insertText}.
+    override func unmarkText() {
+        super.unmarkText()
+        box?.textSettled()
+    }
+
     /// The commands of Return, Esc, Up and Down go to the box; the rest is the text view's own.
     override func doCommand(by selector: Selector) {
         guard let box, let key = inputKey(for: selector) else {
@@ -427,6 +434,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     private var committedText = ""
     /// What the Draft file holds; empty when there is none of the box's own.
     private var savedText = ""
+    /// False after a write or a removal that failed: something else is at the Draft's path, so what the file holds
+    /// is not known, and no text counts as on file until a write goes through.
+    private var savedTextIsKnown = true
     /// When the committed text last changed, and when it first changed since the last write; nil when it is on file.
     private var lastCommittedChange: TimeInterval?
     private var firstUnsavedChange: TimeInterval?
@@ -434,9 +444,10 @@ final class InputBox: NSView, NSTextViewDelegate {
     private var escMarkShown = false
     /// True while a look at the text after an edit is owed.
     private var syncPending = false
-    /// The text the second Esc cleared and the selection it had, until undo starts over ({@link setText}): each
-    /// Command-Z that brings this text back puts the caret back with it.
-    private var cleared: (text: String, selection: NSRange)?
+    /// The texts the second Esc cleared and the selection each had, until undo starts over ({@link setText}):
+    /// each Command-Z that brings one of them back puts its caret back with it. More than one: a Draft cleared,
+    /// a recalled Prompt cleared after it, and undo walks back through both. The newest last, eight at most.
+    private var cleared: [(text: String, selection: NSRange)] = []
     /// True when the edit now looked at was an undo.
     private var editWasUndo = false
     /// What the hint row was last told about a plain Return: true while it would break the line.
@@ -623,7 +634,10 @@ final class InputBox: NSView, NSTextViewDelegate {
             // take back, and as a step of undo of its own, not joined to the typing before it: one Command-Z
             // brings back the text as it was at the second Esc
             textView.breakUndoCoalescing()
-            cleared = (textView.string, selection)
+            // The same text cleared again takes the place of its earlier entry
+            cleared.removeAll { $0.text == textView.string }
+            cleared.append((textView.string, selection))
+            if cleared.count > 8 { cleared.removeFirst(cleared.count - 8) }
             let all = NSRange(location: 0, length: storage.length)
             if textView.shouldChangeText(in: all, replacementString: "") {
                 textView.replaceCharacters(in: all, with: "")
@@ -703,7 +717,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         // Undo cannot bring this change back, and what it holds describes the text from before: it starts over
         textView.breakUndoCoalescing()
         undo.removeAllActions()
-        cleared = nil
+        cleared = []
         textView.string = text
         storage.setAttributes(textAttributes, range: NSRange(location: 0, length: storage.length))
         textView.typingAttributes = textAttributes
@@ -728,7 +742,7 @@ final class InputBox: NSView, NSTextViewDelegate {
             // Command-Z brought the cleared text back, at once or after other steps of undo and redo: AppKit
             // selects what an undo brought back, here the whole text, and the next letter would replace the
             // Draft the user just got back. The caret goes where it was at the clear
-            if wasEmpty, wasUndo, let cleared, cleared.text == text { textView.setSelectedRange(cleared.selection) }
+            if wasEmpty, wasUndo, let back = cleared.last(where: { $0.text == text }) { textView.setSelectedRange(back.selection) }
             if text.isEmpty != wasEmpty {
                 // The placeholder comes or goes, and so does the Draft that holds the agent back
                 textView.needsDisplay = true
@@ -893,7 +907,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         if committed != committedText {
             committedText = committed
             // Back to what is on file: nothing waits, and a write that failed before has nothing left to say
-            if committed == savedText {
+            if savedTextIsKnown, committed == savedText {
                 lastCommittedChange = nil
                 firstUnsavedChange = nil
                 rule.draftNotSaved = false
@@ -921,7 +935,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     func writeDraft() -> Bool {
         lastCommittedChange = nil
         firstUnsavedChange = nil
-        guard committedText != savedText else {
+        guard !savedTextIsKnown || committedText != savedText else {
             // The file holds the text: a write that failed before has nothing left to say
             if rule.draftNotSaved {
                 rule.draftNotSaved = false
@@ -940,6 +954,7 @@ final class InputBox: NSView, NSTextViewDelegate {
                 try Self.writePrivately(committedText, to: mirrorDraftPath)
             }
             savedText = committedText
+            savedTextIsKnown = true
             if rule.draftNotSaved {
                 rule.draftNotSaved = false
                 refresh()
@@ -951,17 +966,23 @@ final class InputBox: NSView, NSTextViewDelegate {
                 FileHandle.standardError.write(Data("desktop-walkthrough HUD: the Draft could not be written to \(mirrorDraftPath): \((error as NSError).localizedDescription)\n".utf8))
             }
             rule.draftNotSaved = true
+            // The path holds something this box did not put there (a folder, a file it may not write): the text
+            // it last wrote is not on file for sure. Undo back to that text then still counts as a change to write
+            savedTextIsKnown = false
             refresh()
             return false
         }
     }
 
-    /// The file a text is written into before it takes the place of `path`. One name for every HUD: only one
-    /// HUD runs on a state folder ({@link claimStateFolder}), so a part file an earlier HUD left when it was
-    /// ended in the middle of a write is removed by the HUD that starts next ({@link restoreDraft}), by the
-    /// next write and with the Draft. A name with the process id in it stayed for good, with the user's text
-    /// in it (the review before the pull request).
-    private static func partPath(of path: String) -> String { "\(path).part" }
+    /// The file a text is written into before it takes the place of `path`. One name for every HUD that holds
+    /// its state folder ({@link holdsStateFolder}): only one such HUD runs, so a part file an earlier HUD left
+    /// when it was ended in the middle of a write is removed by the HUD that starts next ({@link restoreDraft}),
+    /// by the next write and with the Draft. A name with the process id in it stayed for good, with the user's
+    /// text in it (the review before the pull request). A HUD that started without the lock may run beside
+    /// another: it writes under a name of its own and removes no part file but that one.
+    private static func partPath(of path: String) -> String {
+        holdsStateFolder ? "\(path).part" : "\(path).\(ProcessInfo.processInfo.processIdentifier).part"
+    }
 
     /// Take a file away without ever taking a folder's contents with it: `unlink` removes a file or a link and
     /// refuses a folder, where `FileManager.removeItem` empties one. A file that is not there is no failure.
@@ -1016,8 +1037,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// @returns True when a Draft is in the box now.
     func restoreDraft() -> Bool {
         // A HUD that was ended in the middle of a write left its part file: text of the user's that no clear and
-        // no sent Prompt would ever take away. This HUD has the state folder to itself, so the file is nobody's
-        unlink(Self.partPath(of: mirrorDraftPath))
+        // no sent Prompt would ever take away. A HUD that holds the state folder has it to itself, so the file is
+        // nobody's; one that started without the lock leaves it, as another HUD may be writing it
+        if holdsStateFolder { unlink(Self.partPath(of: mirrorDraftPath)) }
         var status = stat()
         // No file: nothing to restore
         guard lstat(mirrorDraftPath, &status) == 0 else { return false }

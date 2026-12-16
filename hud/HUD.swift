@@ -66,6 +66,10 @@ let mirrorFramePath = "\(stateDir)/mirror-frame"
 let hudLockPath = "\(stateDir)/hud.lock"
 /// The descriptor that holds that lock; it stays open until the process ends.
 private var hudLockDescriptor: Int32 = -1
+/// True while this HUD holds the lock of its state folder, so no other HUD writes there. False for a HUD that
+/// started without the lock because `hud.lock` could not be opened or locked ({@link claimStateFolder}): what
+/// it shares with another HUD it must then not take for its own (the Draft's part file, `InputBox.partPath`).
+var holdsStateFolder: Bool { hudLockDescriptor >= 0 }
 
 /// Take the state folder for the HUD that starts, or end the process when another HUD has it (issue 98).
 ///
@@ -1564,10 +1568,10 @@ extension HUD {
 
     /// Move the Explainer, the Mirror and a Prompt card the user placed out from under a bar's strip
     /// ({@link LayoutRule.cleared}: the Explainer keeps 240 pt at least, the Mirror the least height of
-    /// its zoom, the card its own height), and update saved frame files for surfaces that already have one (leaving default-
-    /// frame surfaces without a file so they continue to follow display/Dock changes). A surface the
-    /// strip does not touch is neither moved nor saved again; an open Note is placed again once they
-    /// have moved ({@link NotePopup.placeAgain}).
+    /// its zoom, the card its own height), and update saved frame files for surfaces that already have
+    /// one (leaving default-frame surfaces without a file so they continue to follow display/Dock
+    /// changes). A surface the strip does not touch is neither moved nor saved again; an open Note is
+    /// placed again once they have moved ({@link NotePopup.placeAgain}).
     ///
     /// @param bar - The bar's frame the surfaces keep clear of: where it goes, or where it is.
     /// @param movingBar - True: the bar's own window goes to `bar` in the same move.

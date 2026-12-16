@@ -8507,13 +8507,18 @@ done
 # Act: a relative --tree, called from another folder: the folder is the caller's, not one beside the script
 (cd "$scratch" && perl -e 'alarm 10; exec @ARGV' arguments/scripts/hud-typing-bench --tree arguments > /dev/null 2> "$scratch/arguments/bench-tree.err")
 bench_tree_code=$?
+# Act: a relative --tree that is no folder where the caller stands
+(cd "$scratch" && perl -e 'alarm 10; exec @ARGV' arguments/scripts/hud-typing-bench --tree scripts-of-nowhere > /dev/null 2> "$scratch/arguments/bench-no-tree.err")
+bench_no_tree_code=$?
 # Assert
 if [ "$bench_lines" = "--tree: exit 2, hud-typing-bench: --tree takes a value; --keys: exit 2, hud-typing-bench: --keys takes a value; --load: exit 2, hud-typing-bench: --load takes a value; --box: exit 2, hud-typing-bench: --box takes a value; --rows: exit 2, hud-typing-bench: --rows takes a value; --shape: exit 2, hud-typing-bench: --shape takes a value; --typing: exit 2, hud-typing-bench: --typing takes a value; " ] \
   && [ "$bench_tree_code" = 1 ] \
-  && [ "$(head -n 1 "$scratch/arguments/bench-tree.err")" = "hud-typing-bench: $scratch/arguments has no hud/ or no packages/mirror/dist/index.html" ]; then
+  && [ "$(head -n 1 "$scratch/arguments/bench-tree.err")" = "hud-typing-bench: $scratch/arguments has no hud/ or no packages/mirror/dist/index.html" ] \
+  && [ "$bench_no_tree_code" = 1 ] \
+  && [ "$(head -n 1 "$scratch/arguments/bench-no-tree.err")" = "hud-typing-bench: --tree scripts-of-nowhere is no folder" ]; then
   pass "an option of scripts/hud-typing-bench without its value stops the bench with exit 2, named on standard error, and a relative --tree is the caller's folder"
 else
-  fail "hud-typing-bench options without a value: $bench_lines; a relative --tree: exit $bench_tree_code, $(head -n 1 "$scratch/arguments/bench-tree.err")"
+  fail "hud-typing-bench options without a value: $bench_lines; a relative --tree: exit $bench_tree_code, $(head -n 1 "$scratch/arguments/bench-tree.err"); one that is no folder: exit $bench_no_tree_code, $(head -n 1 "$scratch/arguments/bench-no-tree.err")"
 fi
 
 # Written for the review before issue 98's pull request.
@@ -8573,6 +8578,8 @@ else
   gate_lost=$(bench_gate "13 20 1" "13 27 0")
   # Act: a first row with a median over its limit in every run
   gate_median=$(bench_gate "60 70 0" "55 70 0" "52 70 0" "13 27 0")
+  # Act: a first row over its time limit whose second run loses a key
+  gate_lost_again=$(bench_gate "13 127 0" "13 20 1" "13 27 0")
   # Assert
   gate_noisy_wants="Input box, idle	box=native	keys=30	median=13 ms	p95=127 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
 Input box, idle	box=native	keys=30	median=13 ms	p95=66 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
@@ -8587,10 +8594,12 @@ exit 1, rows run 4" ] \
     && [ "$(printf '%s\n' "$gate_lost" | sed -n '2p;$p')" = "hud-typing-bench: over the limit of an idle row (Input box, idle): lost=1
 exit 1, rows run 2" ] \
     && [ "$(printf '%s\n' "$gate_median" | grep -c 'over the limit of an idle row (Input box, idle): median=55>50')" = 1 ] \
-    && [ "$(printf '%s\n' "$gate_median" | tail -n 1)" = "exit 1, rows run 4" ]; then
+    && [ "$(printf '%s\n' "$gate_median" | tail -n 1)" = "exit 1, rows run 4" ] \
+    && [ "$(printf '%s\n' "$gate_lost_again" | sed -n '3p;$p')" = "hud-typing-bench: over the limit of an idle row (Input box, idle): lost=1
+exit 1, rows run 3" ]; then
     pass "hud-typing-bench --check measures an idle row over its time limit twice more and counts the middle run, fails when that run is over, and never measures a row with a lost key again"
   else
-    fail "hud-typing-bench --check: one slow run of three: $gate_noisy; two slow runs: $gate_slow; a lost key: $gate_lost; a slow median: $gate_median; standard error: $(head -n 3 "$scratch/bench-gate/err")"
+    fail "hud-typing-bench --check: one slow run of three: $gate_noisy; two slow runs: $gate_slow; a lost key: $gate_lost; a slow median: $gate_median; a key lost in the second run: $gate_lost_again; standard error: $(head -n 3 "$scratch/bench-gate/err")"
   fi
 fi
 
