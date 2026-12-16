@@ -9,7 +9,7 @@
 import type { PageMessage } from '@dw/protocol'
 
 import { focusInput } from './live/inputHandle'
-import { receiveLive, receiveTranscript } from './store'
+import { receiveLive, receiveSendLine, receiveTranscript } from './store'
 import { scrollToBottom } from './terminal'
 
 declare global {
@@ -18,6 +18,8 @@ declare global {
     dwMirror?: {
       receiveTranscript: typeof receiveTranscript
       receiveLive: typeof receiveLive
+      /** The HUD's line about the Prompt sent last from the Mirror, or null when it goes. */
+      receiveSendLine: typeof receiveSendLine
       /** Put the keyboard in the Input box. */
       focusInput: typeof focusInput
       /** Re-pin the transcript scroll container and scroll to the newest Row. */
@@ -31,7 +33,7 @@ declare global {
 
 /** Open the door the HUD calls in through. Called once, when the page starts. */
 export function installHost() {
-  window.dwMirror = { receiveTranscript, receiveLive, focusInput, scrollToBottom }
+  window.dwMirror = { receiveTranscript, receiveLive, receiveSendLine, focusInput, scrollToBottom }
   post({ type: 'ready' })
 }
 

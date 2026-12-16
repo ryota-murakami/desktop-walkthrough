@@ -100,6 +100,11 @@
   background: var(--selectionBg);
 }
 
+/* The HUD's line about the Prompt sent last, under the box, where the Prompt's text started */
+.send-line {
+  padding-left: 2ch;
+}
+
 /* The footer: hint row at the left, mode labels at the right, two columns in */
 .footer {
   display: flex;

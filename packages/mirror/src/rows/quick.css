@@ -1,0 +1,14 @@
+/*
+ * A Quick answer (`仮の答え`) is drawn with the gutter, the label colour and the dims of the terminal look
+ * (QuickAnswerRow.tsx); what it adds is the live region that reads it.
+ */
+
+/* Read by VoiceOver, never drawn: the live region that reads each new Quick answer once */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
