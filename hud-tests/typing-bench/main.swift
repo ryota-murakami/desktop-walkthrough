@@ -1,7 +1,8 @@
 // Entry point of the typing bench (issue 98), built and run by scripts/hud-typing-bench. Compiled with every
 // hud/*.swift but hud/main.swift, hud-tests/mirror-pointer/Driver.swift and hud-tests/typing-bench/*.swift.
 //
-// Usage: hud-typing-bench <scratch state folder> --box page|native [--keys N] [--updates N] [--label TEXT]
+// Usage: hud-typing-bench <scratch state folder> --box page|native [--keys N] [--updates N] [--reply-blocks N] [--label TEXT]
+//   --reply-blocks N  how many blocks (a paragraph, a code block and a table each) the reply that grows holds (default 18)
 //   The folder is always the first argument: the HUD takes its state folder from it. HUD_TYPING_BENCH_RUN names
 //   this run, and the folder must hold a marker with the same name.
 // It prints one line: the label, the box, how many keys, and the median, the 95th percentile and the worst time
@@ -25,6 +26,7 @@ func option(_ name: String, _ fallback: String) -> String {
 let boxKind = option("--box", "page")
 let keyCount = max(1, Int(option("--keys", "40")) ?? 40)
 let updatesPerSecond = max(0, Double(option("--updates", "0")) ?? 0)
+let replyBlocks = max(0, Int(option("--reply-blocks", "18")) ?? 18)
 let label = option("--label", "\(boxKind)")
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
@@ -109,24 +111,47 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
         hud.mirrorPage.webView.evaluateJavaScript(code, completionHandler: nil)
     }
 
-    /// Start a watch of the page's main thread: a timer every 5 ms, whose late ticks say how long the thread was busy.
+    /// The processor time the page's process had used when the watch began, in seconds, and when that was.
+    private var watchedFrom: (cpu: Double, at: TimeInterval)?
+
+    /// Processor time the page's process has used so far, in seconds; nil when it cannot be read.
+    private func processorSeconds() -> Double? {
+        guard let pid = (hud.mirrorPage.webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        var usage = rusage_info_v2()
+        let result = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
+        }
+        guard result == 0 else { return nil }
+        // The kernel counts in its own ticks: the timebase turns them into nanoseconds
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return Double(usage.ri_user_time + usage.ri_system_time) * Double(timebase.numer) / Double(timebase.denom) / 1e9
+    }
+
+    /// Start a watch of the page: the processor time its process uses, and the longest gap between two of its frames.
+    /// (A timer in the page would not do: WebKit holds a page's timers back, frames come at the display's rate.)
     func watchThread() {
-        let code = "(function(){var n=performance.now();var w=window.dwBenchWatch={last:n,start:n,busy:0,worst:0};"
-            + "setInterval(function(){var t=performance.now(),g=t-w.last;w.last=t;if(g>25){w.busy+=g-5;if(g>w.worst)w.worst=g}},5)})()"
+        if let cpu = processorSeconds() { watchedFrom = (cpu, ProcessInfo.processInfo.systemUptime) }
+        let code = "(function(){var w=window.dwBenchWatch={last:performance.now(),worst:0};"
+            + "function tick(){var n=performance.now(),g=n-w.last;w.last=n;if(g>w.worst)w.worst=g;requestAnimationFrame(tick)}requestAnimationFrame(tick)})()"
         hud.mirrorPage.webView.evaluateJavaScript(code, completionHandler: nil)
     }
 
-    /// How busy the page's main thread was since {@link watchThread}: its share of the time, and its longest stall in ms.
-    func threadWatch() -> (share: Double, worst: Double)? {
+    /// What the watch saw since {@link watchThread}: the share of one processor the page's process used (nil when
+    /// unread), and its longest gap between two frames in ms.
+    func threadWatch() -> (share: Double?, worst: Double) {
         var answer: Any?
         var done = false
-        hud.mirrorPage.webView.evaluateJavaScript("(function(){var w=window.dwBenchWatch;return [w.busy/(performance.now()-w.start),w.worst]})()") { value, _ in
+        hud.mirrorPage.webView.evaluateJavaScript("window.dwBenchWatch.worst") { value, _ in
             answer = value
             done = true
         }
         _ = reach(within: 5) { done }
-        guard let pair = answer as? [NSNumber], pair.count == 2 else { return nil }
-        return (pair[0].doubleValue, pair[1].doubleValue)
+        var share: Double?
+        if let from = watchedFrom, let cpu = processorSeconds() {
+            share = (cpu - from.cpu) / max(0.001, ProcessInfo.processInfo.systemUptime - from.at)
+        }
+        return (share, (answer as? NSNumber)?.doubleValue ?? 0)
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -225,7 +250,9 @@ final class TranscriptWriter {
         var items: [[String: Any]] = []
         for index in 0..<(rows / 2) {
             items.append(["kind": "prompt", "id": "p\(index)", "text": "質問 \(index): メンバーシップって何？", "origin": "composer"])
-            let text = String(repeating: block, count: 18) + "\n\n以上です（\(index)）。" + (index == rows / 2 - 1 ? tail : "")
+            // The last reply is the one that grows; it holds as many blocks as the run asks for
+            let isLast = index == rows / 2 - 1
+            let text = String(repeating: block, count: isLast ? replyBlocks : 18) + "\n\n以上です（\(index)）。" + (isLast ? tail : "")
             items.append(["kind": "reply", "id": "r\(index)", "text": text, "isFirstOfReply": true])
         }
         // The Session's id comes first, as a Bridge writes it: the HUD reads it from the document's first bytes
@@ -325,7 +352,10 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     let pageThread = (box as? PageBox)?.threadWatch()
     let hudThread = mainThread.stop()
     var cost = String(format: "\tHUD main thread busy=%.0f%% (longest %.0f ms)", hudThread.share * 100, hudThread.worst)
-    if let pageThread { cost += String(format: "\tpage thread busy=%.0f%% (longest %.0f ms)", pageThread.share * 100, pageThread.worst) }
+    if let pageThread {
+        let share = pageThread.share.map { String(format: "%.0f%% of a processor", $0 * 100) } ?? "unread"
+        cost += "\tpage's process=\(share) (longest gap between frames \(String(format: "%.0f", pageThread.worst)) ms)"
+    }
     if let page = box as? PageBox, !page.takes.isEmpty {
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
         cost += String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms drawn, %.0f ms to the next frame (medians)",
