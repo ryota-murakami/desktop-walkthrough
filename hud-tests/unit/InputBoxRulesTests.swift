@@ -221,26 +221,37 @@ func inputBoxKeyTests(_ report: TestReport) {
 /// U360: the box's lines and the Mirror's least height.
 func inputBoxLayoutTests(_ report: TestReport) {
     // Value: protects=issue 98: the box shows 3 lines when empty, grows to 12, follows the user's choice, gives way
-    //   to the page's 120 pt, and still shows one whole line in the lowest Mirror, which cannot get lower than both need;
-    //   fails_when=the box shows no whole line, grows without end, or pushes the page out of a low Mirror;
-    //   no_claim=the heights AppKit lays out (W157)
-    report.test("U360", "the box shows 3 to 12 lines by its text and the user's choice, fewer for the page's 120 pt, one at least, and the Mirror's least height holds both") { expect in
+    //   to the page's room (120 pt, more above a zoom of 100 %), and still shows one whole line in the lowest Mirror,
+    //   which cannot get lower than both need;
+    //   fails_when=the box shows no whole line, grows without end, or pushes the page out of a low Mirror or of a
+    //   Mirror at a large zoom;
+    //   no_claim=the heights AppKit lays out (W157, W164)
+    report.test("U360", "the box shows 3 to 12 lines by its text and the user's choice, fewer for the page's room, one at least, and the Mirror's least height holds both at every zoom") { expect in
         // Arrange & Act
-        let empty = InputBoxRule.lines(wrapped: 1, userLeast: nil, mirrorHeight: 600, lineHeight: 19)
-        let five = InputBoxRule.lines(wrapped: 5, userLeast: nil, mirrorHeight: 600, lineHeight: 19)
-        let twenty = InputBoxRule.lines(wrapped: 20, userLeast: nil, mirrorHeight: 600, lineHeight: 19)
-        let chosen = InputBoxRule.lines(wrapped: 1, userLeast: 8, mirrorHeight: 600, lineHeight: 19)
-        // 300 - 92 - 120 = 88 pt: four lines of 19 pt
-        let squeezed = InputBoxRule.lines(wrapped: 10, userLeast: nil, mirrorHeight: 300, lineHeight: 19)
-        let lowest = InputBoxRule.lines(wrapped: 10, userLeast: 8, mirrorHeight: 220, lineHeight: 19)
-        let leastAtZoom1 = InputBoxRule.mirrorLeastHeight(lineHeight: 5)
-        let leastAtZoom25 = InputBoxRule.mirrorLeastHeight(lineHeight: 47)
+        let empty = InputBoxRule.lines(wrapped: 1, userLeast: nil, mirrorHeight: 600, lineHeight: 19, zoom: 1)
+        let five = InputBoxRule.lines(wrapped: 5, userLeast: nil, mirrorHeight: 600, lineHeight: 19, zoom: 1)
+        let twenty = InputBoxRule.lines(wrapped: 20, userLeast: nil, mirrorHeight: 600, lineHeight: 19, zoom: 1)
+        let chosen = InputBoxRule.lines(wrapped: 1, userLeast: 8, mirrorHeight: 600, lineHeight: 19, zoom: 1)
+        // 300 - 94 - 120 = 86 pt: four lines of 19 pt
+        let squeezed = InputBoxRule.lines(wrapped: 10, userLeast: nil, mirrorHeight: 300, lineHeight: 19, zoom: 1)
+        let lowest = InputBoxRule.lines(wrapped: 10, userLeast: 8, mirrorHeight: 220, lineHeight: 19, zoom: 1)
+        // At 250 % the page keeps 300 pt: 529 - 94 - 300 = 135 pt are two lines of 47 pt
+        let atZoom25 = InputBoxRule.lines(wrapped: 10, userLeast: nil, mirrorHeight: 529, lineHeight: 47, zoom: 2.5)
+        // At 60 % the page keeps its 120 pt: 300 - 94 - 120 = 86 pt are four lines of 18 pt
+        let atZoom06 = InputBoxRule.lines(wrapped: 10, userLeast: nil, mirrorHeight: 300, lineHeight: 18, zoom: 0.6)
+        let pageRoom = [0.6, 1, 1.5, 2.5].map { InputBoxRule.pageHeight(zoom: $0) }
+        let leastWithSmallLine = InputBoxRule.mirrorLeastHeight(lineHeight: 5, zoom: 1)
+        let leastAtZoom1 = InputBoxRule.mirrorLeastHeight(lineHeight: 21, zoom: 1)
+        let leastAtZoom25 = InputBoxRule.mirrorLeastHeight(lineHeight: 47, zoom: 2.5)
         let stored = ["8", " 2\n", "40", "tall", ""].map { InputBoxRule.userLeast(from: $0) }
         let heights = [InputBoxRule.height(lines: 3, lineHeight: 21), InputBoxRule.height(lines: 1, lineHeight: 47)]
         // Assert
         expect.equal([empty, five, twenty, chosen, squeezed, lowest], [3, 5, 12, 8, 4, 1],
                      "lines: an empty box, 5 lines of text, 20, a choice of 8, 10 lines in a Mirror of 300 pt, in one of 220 pt")
-        expect.equal([leastAtZoom1, leastAtZoom25], [220, 259], "the Mirror's least height with a line of 5 pt, and of 47 pt (zoom 2.5)")
+        expect.equal([atZoom25, atZoom06], [2, 4], "lines with 10 lines of text: at 250 % in a Mirror of 529 pt, at 60 % in one of 300 pt")
+        expect.equal(pageRoom, [120, 120, 180, 300], "the page's room at a zoom of 60 %, 100 %, 150 % and 250 %")
+        expect.equal([leastWithSmallLine, leastAtZoom1, leastAtZoom25], [220, 235, 441],
+                     "the Mirror's least height with a line of 5 pt, of 21 pt (100 %), and of 47 pt at 250 %")
         expect.equal(stored, [8, 3, 12, nil, nil], "the user's least lines read from 8, 2, 40, a word, nothing")
         expect.equal(heights, [111, 95], "the box's height with its grip: 3 lines of 21 pt, 1 line of 47 pt")
     }

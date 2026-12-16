@@ -308,11 +308,11 @@ extension HUD {
             zoomOut.widthAnchor.constraint(equalToConstant: 28),
             zoomOut.heightAnchor.constraint(equalToConstant: 28),
 
-            scroll.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: 2),
+            scroll.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: CGFloat(InputBoxRule.headerGap)),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
             scroll.bottomAnchor.constraint(equalTo: inputBox.topAnchor),
-            mirrorPage.webView.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: 2),
+            mirrorPage.webView.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: CGFloat(InputBoxRule.headerGap)),
             mirrorPage.webView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
             mirrorPage.webView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
             mirrorPage.webView.bottomAnchor.constraint(equalTo: inputBox.topAnchor),
@@ -324,6 +324,8 @@ extension HUD {
         // Under the header's buttons, over everything else (see pinEdgeHandles)
         pinEdgeHandles(mirrorHandles, to: root, below: zoomIn)
         mirror.contentView = root
+        // A frame saved at a smaller zoom may be too low for the zoom the HUD starts with
+        holdMirrorLeastHeight()
     }
 
     /// Top-right quarter below the menu bar: the mirror's place until the user moves it.
@@ -380,14 +382,46 @@ extension HUD {
         saveMirrorFrame()
     }
 
+    /// The least height of the Mirror at the zoom now: one whole line of the Input box and the conversation's
+    /// room ({@link InputBoxRule.mirrorLeastHeight}).
+    var mirrorLeastHeight: CGFloat {
+        CGFloat(InputBoxRule.mirrorLeastHeight(lineHeight: Double(inputBox.lineHeight), zoom: Double(zoom)))
+    }
+
+    /// Make a Mirror that is lower than its least height that high. Its header stays where it is and the Mirror
+    /// grows downward, inside the HUD's usable frame of the screen ({@link HUD.usableFrame}).
+    ///
+    /// Why it exists: the least height grows with the zoom, and only a drag of the Mirror's edge held it
+    /// ({@link resizeMirror}). A zoom of 250 % in a Mirror sized at 100 % left the conversation no room (issue
+    /// 98's design review of the built box). Called when `mirror.zoom` changes, once at launch after the saved
+    /// frame was applied, and when a layout's frames are put back. The frame goes to `mirror-frame` only when the
+    /// user's own frame is there already: a frame the HUD derives is derived again at the next launch.
+    func holdMirrorLeastHeight() {
+        let least = mirrorLeastHeight
+        var r = mirror.frame
+        guard r.height < least else { return }
+        r.origin.y = r.maxY - least
+        r.size.height = least
+        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) {
+            // Not under the usable frame's lower edge: the Mirror moves up as far as it must
+            if r.minY < f.minY { r.origin.y = f.minY }
+            // A usable frame lower than the least height: the Mirror is as high as it
+            if r.height > f.height { r.size.height = f.height }
+        }
+        suppressMirrorMoveSave = true
+        mirror.setFrame(r, display: true)
+        suppressMirrorMoveSave = false
+        if exists(mirrorFramePath) { saveMirrorFrame() }
+    }
+
     /// Edge or corner drag: apply the dragged frame, keeping the side opposite the drag in place,
     /// with a usable minimum size and inside the HUD's usable frame of the screen ({@link HUD.usableFrame}).
-    /// The least height holds one whole line of the Input box and the conversation's 120 pt at every zoom
-    /// ({@link InputBoxRule.mirrorLeastHeight}).
+    /// The least height holds one whole line of the Input box and the conversation's room at every zoom
+    /// ({@link mirrorLeastHeight}).
     func resizeMirror(to proposed: NSRect) {
         var r = proposed
         let old = mirror.frame
-        let least = CGFloat(InputBoxRule.mirrorLeastHeight(lineHeight: Double(inputBox.lineHeight)))
+        let least = mirrorLeastHeight
         if r.width < 360 { if r.minX != old.minX { r.origin.x = old.maxX - 360 }; r.size.width = 360 }
         if r.height < least { if r.minY != old.minY { r.origin.y = old.maxY - least }; r.size.height = least }
         if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) { r = r.intersection(f).isNull ? old : r.intersection(f) }

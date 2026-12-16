@@ -909,7 +909,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// Called after every edit, when the box's width, the Mirror's height or the zoom changes, and by the grip.
     func layoutLines() {
         let lines = InputBoxRule.lines(wrapped: wrappedLines, userLeast: userLeastLines,
-                                       mirrorHeight: Double(mirrorHeight()), lineHeight: Double(lineHeight))
+                                       mirrorHeight: Double(mirrorHeight()), lineHeight: Double(lineHeight), zoom: Double(zoom()))
         shownLines = lines
         let height = CGFloat(InputBoxRule.height(lines: lines, lineHeight: Double(lineHeight)))
         guard heightConstraint != nil, abs(heightConstraint.constant - height) > 0.01 else { return }

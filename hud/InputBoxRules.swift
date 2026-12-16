@@ -360,8 +360,9 @@ struct InputBoxRule: Equatable {
 ///
 /// Why it exists: the box grows with its text, but the page above must keep its place, and in a low Mirror the
 /// two wishes meet. One rule says who gives way: the box shows one whole line at least and never fewer; the page
-/// keeps 120 pt as long as the box has more than one line to give; and the Mirror cannot be made lower than both
-/// need. Called by `InputBox.layoutLines` and `HUD.resizeMirror`.
+/// keeps 120 pt times the Mirror's zoom as long as the box has more than one line to give; and the Mirror cannot
+/// be made lower than both need. Called by `InputBox.layoutLines`, `HUD.resizeMirror` and
+/// `HUD.holdMirrorLeastHeight`.
 extension InputBoxRule {
     /// Lines of an empty box.
     static let leastLines = 3
@@ -369,6 +370,8 @@ extension InputBoxRule {
     static let mostLines = 12
     /// The Mirror's header, in points.
     static let headerHeight: Double = 36
+    /// The gap between the header and the conversation under it, in points.
+    static let headerGap: Double = 2
     /// The grip over the box, in points.
     static let gripHeight: Double = 10
     /// The gap between the box and the Mirror's edges, in points.
@@ -379,10 +382,28 @@ extension InputBoxRule {
     static let textInsets: Double = 12
     /// The box's border, above and below together, in points.
     static let border: Double = 2
-    /// What the page keeps while the box can give way, in points.
+    /// What the page keeps while the box can give way at a zoom of 100 % and below, in points.
     static let pageHeight: Double = 120
     /// What the Mirror holds besides the page and the box's lines, in points.
-    static let fixedHeight: Double = headerHeight + gripHeight + edgeGap + hintRowHeight + textInsets + border
+    static let fixedHeight: Double = headerHeight + headerGap + gripHeight + edgeGap + hintRowHeight + textInsets + border
+
+    /// What the page keeps while the box can give way, at a zoom.
+    ///
+    /// Why it exists: 120 pt hold the page's Spinner line, its footer and three lines of the Transcript at 100 %.
+    /// The page's lines grow with the zoom, and at 250 % the Spinner line and the footer alone are taller than
+    /// 120 pt: the conversation was gone (issue 98's design review of the built box). So the room grows with the
+    /// zoom above 100 %; below it the 120 pt stay.
+    ///
+    /// @param zoom - The Mirror's zoom (`mirror.zoom`), 1 for 100 %.
+    /// @returns 120 pt times the zoom, 120 pt at least.
+    ///
+    /// @example
+    /// ```swift
+    /// InputBoxRule.pageHeight(zoom: 1) // 120
+    /// InputBoxRule.pageHeight(zoom: 2.5) // 300
+    /// InputBoxRule.pageHeight(zoom: 0.6) // 120
+    /// ```
+    static func pageHeight(zoom: Double) -> Double { pageHeight * max(1, zoom) }
 
     /// The lines the box shows.
     ///
@@ -390,18 +411,20 @@ extension InputBoxRule {
     /// @param userLeast - The least number of lines the user chose with the grip, nil for none.
     /// @param mirrorHeight - The Mirror's height, in points.
     /// @param lineHeight - The height of one line of the box's font, in points.
-    /// @returns 3 to 12 by the text and the user's choice, fewer where the page's 120 pt need the room, 1 at least.
+    /// @param zoom - The Mirror's zoom (`mirror.zoom`), 1 for 100 %.
+    /// @returns 3 to 12 by the text and the user's choice, fewer where the page's room ({@link pageHeight}) needs
+    ///   it, 1 at least.
     ///
     /// @example
     /// ```swift
-    /// InputBoxRule.lines(wrapped: 1, userLeast: nil, mirrorHeight: 600, lineHeight: 19) // 3
-    /// InputBoxRule.lines(wrapped: 20, userLeast: nil, mirrorHeight: 600, lineHeight: 19) // 12
-    /// InputBoxRule.lines(wrapped: 5, userLeast: nil, mirrorHeight: 240, lineHeight: 19) // 1
+    /// InputBoxRule.lines(wrapped: 1, userLeast: nil, mirrorHeight: 600, lineHeight: 19, zoom: 1) // 3
+    /// InputBoxRule.lines(wrapped: 20, userLeast: nil, mirrorHeight: 600, lineHeight: 19, zoom: 1) // 12
+    /// InputBoxRule.lines(wrapped: 5, userLeast: nil, mirrorHeight: 240, lineHeight: 19, zoom: 1) // 1
     /// ```
-    static func lines(wrapped: Int, userLeast: Int?, mirrorHeight: Double, lineHeight: Double) -> Int {
+    static func lines(wrapped: Int, userLeast: Int?, mirrorHeight: Double, lineHeight: Double, zoom: Double) -> Int {
         let wanted = min(mostLines, max(leastLines, userLeast ?? 0, wrapped))
         guard lineHeight > 0 else { return wanted }
-        let room = Int(((mirrorHeight - fixedHeight - pageHeight) / lineHeight).rounded(.down))
+        let room = Int(((mirrorHeight - fixedHeight - pageHeight(zoom: zoom)) / lineHeight).rounded(.down))
         return max(1, min(wanted, room))
     }
 
@@ -413,12 +436,19 @@ extension InputBoxRule {
         gripHeight + border + textInsets + Double(lines) * lineHeight + hintRowHeight
     }
 
-    /// The least height the Mirror may have: what one line of the box and the page's 120 pt need, and never less
+    /// The least height the Mirror may have: what one line of the box and the page's room need, and never less
     /// than the 220 pt it always had.
     ///
     /// @param lineHeight - The height of one line of the box's font, in points.
-    static func mirrorLeastHeight(lineHeight: Double) -> Double {
-        max(220, fixedHeight + pageHeight + lineHeight)
+    /// @param zoom - The Mirror's zoom (`mirror.zoom`), 1 for 100 %.
+    ///
+    /// @example
+    /// ```swift
+    /// InputBoxRule.mirrorLeastHeight(lineHeight: 21, zoom: 1) // 235
+    /// InputBoxRule.mirrorLeastHeight(lineHeight: 47, zoom: 2.5) // 441
+    /// ```
+    static func mirrorLeastHeight(lineHeight: Double, zoom: Double) -> Double {
+        max(220, fixedHeight + pageHeight(zoom: zoom) + lineHeight)
     }
 
     /// The user's least number of lines as read from `mirror-input-height`, held to what the box can show.

@@ -832,6 +832,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "mirror.zoom":
             updateZoomLabel()
             inputBox.applyZoom()
+            // Taller lines need a taller Mirror: it grows downward when it is too low for them
+            holdMirrorLeastHeight()
             reloadFeed(force: true, keepScroll: true)
         case "mirror.opacity": applyMirrorOpacity()
         case "bar.opacity": applyBarColor()
@@ -1156,6 +1158,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             mirror.setFrame(NSRect(x: v[0], y: v[1], width: v[2], height: v[3]), display: true)
             suppressMirrorMoveSave = false
             saveMirrorFrame()
+            // A frame from before may be too low for the zoom now
+            holdMirrorLeastHeight()
         }
     }
 

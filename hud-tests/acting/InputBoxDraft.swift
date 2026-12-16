@@ -370,8 +370,9 @@ extension ActingCheck {
         // W157. Value: protects=issue 98: the box is 3 lines high when empty, grows with its text to 12 lines and then
         //   scrolls with the caret in view; the grip's choice holds and is on file; in a low Mirror the box gives way to
         //   the conversation's 120 pt down to one whole line, and at the largest zoom the Mirror cannot be made lower
-        //   than both need; at 380 and 360 pt wide the hint's words are whole beside a whole send button, and in a
-        //   narrower box the hint keeps its last part;
+        //   than the box's line and the conversation's 300 pt need (the feed's and the web view's own heights are
+        //   read); at 380 and 360 pt wide the hint's words are whole beside a whole send button, and in a narrower
+        //   box the hint keeps its last part;
         //   fails_when=the box grows without end, shows no whole line, squeezes the conversation out, or the hint and
         //   the button run into each other;
         //   no_claim=a real drag of the grip (its handler's callback is called here); the pixels (W158 reads colours)
@@ -386,10 +387,11 @@ extension ActingCheck {
         settle()
         let box = hud.inputBox
         let line = Double(box.lineHeight)
-        /// The room between the Mirror's header and the box's grip, in points.
+        /// The height of the conversation over the box: of the feed and of the page's web view, which share
+        /// their place (the lower of the two, in points).
         func conversationRoom() -> CGFloat {
             hud.mirrorRoot.layoutSubtreeIfNeeded()
-            return hud.mirror.frame.height - CGFloat(InputBoxRule.headerHeight) - box.frame.maxY
+            return min(hud.scroll.frame.height, hud.mirrorPage.webView.frame.height)
         }
         // Act: no text, 5 lines, 20 lines
         var shown: [Int] = [box.shownLines]
@@ -426,8 +428,8 @@ extension ActingCheck {
         let largeLine = Double(box.lineHeight)
         hud.resizeMirror(to: NSRect(x: place.minX, y: place.minY, width: 700, height: 100))
         spin(0.1)
-        let atLargestZoom = [Double(hud.mirror.frame.height) == InputBoxRule.mirrorLeastHeight(lineHeight: largeLine), box.shownLines == 1,
-                             conversationRoom() >= 120, Double(box.frame.height) == InputBoxRule.height(lines: 1, lineHeight: largeLine)]
+        let atLargestZoom = [Double(hud.mirror.frame.height) == InputBoxRule.mirrorLeastHeight(lineHeight: largeLine, zoom: 2.5), box.shownLines == 1,
+                             conversationRoom() >= 300, Double(box.frame.height) == InputBoxRule.height(lines: 1, lineHeight: largeLine)]
         // Act: the hint and the send button at three widths, zoom 1.2, a box that holds text
         settings.set("mirror.zoom", 1.2)
         boxText("書きかけ")
@@ -452,12 +454,51 @@ extension ActingCheck {
         w157.equal(afterReset, ["3 lines", "(no file)"], "the box and mirror-input-height after the grip's double click")
         w157.equal(low, ["1 lines", "conversation true"], "the box with 10 lines of text in a Mirror 240 pt high, and the conversation's 120 pt")
         w157.equal(atLargestZoom, [true, true, true, true],
-                   "at zoom 2.5, a Mirror dragged to 100 pt: its height is the least height, the box shows 1 line, the conversation keeps 120 pt, the box is 1 line high")
+                   "at zoom 2.5, a Mirror dragged to 100 pt: its height is the least height, the box shows 1 line, the conversation keeps 300 pt, the box is 1 line high")
         w157.equal(rows, ["380: ⇧⏎ 改行 · Esc 2 回で消去 / hint whole true, apart true, button whole true",
                           "360: ⇧⏎ 改行 · Esc 2 回で消去 / hint whole true, apart true, button whole true",
                           "250: Esc 2 回で消去 / hint whole true, apart true, button whole true"],
                    "the hint and the send button in a Mirror 380, 360 and 250 pt wide at zoom 1.2")
         report.record("W157", "the box shows 3 to 12 lines by its text and the grip, gives way to the conversation down to one line, and its hint and send button stay whole and apart", w157)
+
+        // W164. Value: protects=issue 98's design review: a zoom that makes the lines taller than the Mirror can hold
+        //   makes the Mirror as high as its least height at that zoom, downward from a header that stays; the frame
+        //   goes to mirror-frame only when the user's own frame is there;
+        //   fails_when=at 250 % in a Mirror sized at 100 % the conversation has no room, the header jumps, or a
+        //   derived frame is written as the user's;
+        //   no_claim=the same at the HUD's start and when a layout's frames are put back (the same function is called)
+        var w164 = Expectation()
+        // Arrange: zoom 1, a Mirror 240 pt high, no frame of the user's on file
+        settings.set("mirror.zoom", 1.0)
+        spin(0.1)
+        let lowPlace = NSRect(x: place.minX, y: place.minY + 260, width: 700, height: 240)
+        hud.mirror.setFrame(lowPlace, display: true)
+        // The move wrote the frame as the user's: taken away once the move is over
+        spin(0.1)
+        try? FileManager.default.removeItem(atPath: mirrorFramePath)
+        // Act: the largest zoom
+        settings.set("mirror.zoom", 2.5)
+        spin(0.1)
+        let grown = hud.mirror.frame
+        let grownRoom = conversationRoom()
+        let derivedOnFile = exists(mirrorFramePath)
+        // Act: back to zoom 1 and 240 pt, this time with the user's frame on file
+        settings.set("mirror.zoom", 1.0)
+        spin(0.1)
+        hud.mirror.setFrame(lowPlace, display: true)
+        hud.saveMirrorFrame()
+        settings.set("mirror.zoom", 2.5)
+        spin(0.1)
+        let onFile = ((try? String(contentsOfFile: mirrorFramePath, encoding: .utf8)) ?? "").split(separator: ",").compactMap { Double($0) }
+        // Assert
+        w164.equal([Double(grown.height), Double(grown.maxY), Double(grown.minX), Double(grown.width)],
+                   [441, Double(lowPlace.maxY), Double(lowPlace.minX), 700],
+                   "the Mirror after the zoom went from 100 % to 250 %: its height, its top edge, its left edge and its width")
+        w164.equal(grownRoom >= 300, true, "the conversation keeps 300 pt there (it has \(grownRoom) pt)")
+        w164.equal(derivedOnFile, false, "mirror-frame was written with no frame of the user's on file")
+        w164.equal(onFile.last, 441, "the height in mirror-frame after the same zoom with the user's frame on file")
+        report.record("W164", "a zoom the Mirror is too low for makes it as high as its least height, downward from its header, and writes mirror-frame only over the user's own frame", w164)
+        try? FileManager.default.removeItem(atPath: mirrorFramePath)
 
         // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
         //   text is the Explainer's 15 pt times the Mirror's zoom, its caret is the HUD's accent, and its border says
@@ -469,6 +510,7 @@ extension ActingCheck {
         var w158 = Expectation()
         // Arrange: the Mirror at its most see-through, zoom 1.2, the box without the keyboard
         hud.mirror.setFrame(place, display: true)
+        settings.set("mirror.zoom", 1.2)
         settings.set("mirror.opacity", 0.3)
         boxKeyboard(false, window: window)
         // The layer takes its look when the view is next displayed
