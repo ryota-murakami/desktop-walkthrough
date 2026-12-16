@@ -22,6 +22,24 @@ final class MirrorWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// A Prompt sent from the Mirror, as the line under the page's Input box follows it (issue 80).
+///
+/// Why it exists: the user looks at the Input box as they send, not at the bar; the line there says in the bar's
+/// words that the Prompt is on its way and that it arrived. The bar forgets the moment of arrival once the agent
+/// reacted, so this keeps it. Made by {@link HUD.submitPrompt}; advanced by {@link HUD.updateMirrorSendLine}.
+struct MirrorSend {
+    /// When it left the HUD: the time its pending input on the bar carries (`PendingInput.at`).
+    let sentAt: Date
+    /// When the HUD first saw the session take it, on the HUD's clock; nil while it is on its way.
+    var deliveredAt: TimeInterval?
+
+    /// How long the line says that the Prompt arrived, in seconds (as long as a feedback button keeps its `✓`).
+    static let deliveredShows: TimeInterval = 4
+    /// From this long after the send the bar calls it late, in its orange line, and the page says nothing: the bar's
+    /// own limit (`pendingStatus` in hud/Pending.swift), in seconds of the wall clock as there.
+    static let lateAfter: TimeInterval = 20
+}
+
 /// The Mirror's page and its two doors.
 ///
 /// Why it exists: the conversation is drawn by a web page so that its look lives in one place (the
@@ -52,6 +70,14 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     /// True while the page's Input box has the keyboard, and while it holds a draft.
     private(set) var isFocused = false
     private(set) var hasDraft = false
+    /// The Prompt sent last from the Mirror, while the line under the Input box follows it.
+    var send: MirrorSend?
+    /// The words the HUD wants under the page's Input box (nil for none); handed over by {@link MirrorPage.refresh}.
+    var sendLine: String?
+    /// The words last handed to the page: `.none` until a page has any (a page that loaded anew gets them again).
+    private var sendLineHanded: String?? = .none
+    /// The Quick answers handed to the page so far, by id: each is marked in the timing log once.
+    private var quickHanded: Set<String> = []
 
     /// The user sent a Prompt from the Input box.
     var onSubmit: ((String) -> Void)?
@@ -67,6 +93,8 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var onFocusDispatched: (() -> Void)?
     /// The Input box went from empty to holding a draft or back.
     var onDraft: ((Bool) -> Void)?
+    /// A Quick answer was handed to the page for the first time (the HUD marks `quick.shown` in the timing log).
+    var onQuickShown: (() -> Void)?
 
     private static let externalSchemes: Set<String> = ["http", "https", "phpstorm", "jetbrains", "vscode", "cursor"]
 
@@ -134,6 +162,7 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
         hand(mirrorTranscriptPath, to: "receiveTranscript", stamp: &transcriptStamp)
         hand(mirrorLivePath, to: "receiveLive", stamp: &liveStamp)
+        handSendLine()
     }
 
     /// Give one document to the page when its file changed. The file is JSON, which is a JavaScript
@@ -141,9 +170,32 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private func hand(_ path: String, to receiver: String, stamp: inout Date?) {
         let modified = mtime(path)
         guard modified != stamp, let data = FileManager.default.contents(atPath: path),
-              (try? JSONSerialization.jsonObject(with: data)) != nil, let json = String(data: data, encoding: .utf8) else { return }
+              let document = try? JSONSerialization.jsonObject(with: data), let json = String(data: data, encoding: .utf8) else { return }
         stamp = modified
         webView.evaluateJavaScript("window.dwMirror && window.dwMirror.\(receiver)(\(json))")
+        // The live document carries the Quick answers: the moment one first reaches the page is its timing mark
+        if receiver == "receiveLive" { noteQuickAnswers(in: document) }
+    }
+
+    /// Mark each Quick answer of the live document that the page is handed for the first time.
+    ///
+    /// @param live - The live document as parsed: its `quick` list holds the answers (`QuickAnswer` in packages/protocol).
+    private func noteQuickAnswers(in live: Any) {
+        guard let entries = (live as? [String: Any])?["quick"] as? [[String: Any]] else { return }
+        for id in entries.compactMap({ $0["id"] as? String }) where !quickHanded.contains(id) {
+            quickHanded.insert(id)
+            onQuickShown?()
+        }
+    }
+
+    /// Give the page the line under its Input box when it changed. A page from before the line has no receiver for it.
+    private func handSendLine() {
+        guard sendLineHanded != .some(sendLine) else { return }
+        sendLineHanded = .some(sendLine)
+        // A string or null as JSON is a JavaScript expression as it stands
+        let argument = sendLine.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "null"
+        webView.evaluateJavaScript("window.dwMirror && window.dwMirror.receiveSendLine && window.dwMirror.receiveSendLine(\(argument))")
     }
 
     /// Put the keyboard in the page's Input box (the user summoned the Mirror, clicked its chat button, or pressed stop).
@@ -192,6 +244,7 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         transcriptStamp = nil
         liveStamp = nil
         zoomSent = 0
+        sendLineHanded = .none
     }
 
     /// What the page posts: that it is ready, a Prompt, an interrupt, a release of the keyboard, the
@@ -215,6 +268,7 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             transcriptStamp = nil
             liveStamp = nil
             zoomSent = 0
+            sendLineHanded = .none
             // A page that just loaded has an empty Input box without the keyboard: what the page
             // before it said no longer holds
             hasDraft = false

@@ -809,6 +809,23 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(named, ids.map { Optional($0) }, "ids")
         expect.equal(refused, others.map { _ in String?.none }, "what is no id")
     }
+
+    // Value: protects=issue 80: the HUD's mark of a Quick answer handed to the Mirror's page is a line of the closed
+    //   lists that dw timing reads ("a Mirror question → the quick answer" ends there), with no detail: the answer's
+    //   words never reach the log, which goes into the Walkthrough Record;
+    //   fails_when=the event is spelled otherwise than scripts/dw's timing_lines lets through (the line would be dropped
+    //   and the row never measured), or it carries a detail;
+    //   seam=the rule alone; no_claim=that the HUD marks each answer once when it hands it over (W141 in
+    //   hud-acting-check), and dw's reading of it (scripts/dw-check)
+    report.test("U341", "the mark of a Quick answer handed to the Mirror's page is a time and quick.shown, with no detail") { expect in
+        // Arrange
+        let at = Date(timeIntervalSince1970: 1_797_340_004_200.0 / 1000)
+        // Act
+        let line = TimingRule.line(.quickShown, detail: .none, at: at)
+        // Assert
+        expect.equal(line, "1797340004200\tquick.shown\t\n", "the line of a Quick answer on screen")
+        expect.equal(TimingEvent.quickShown.rawValue, "quick.shown", "the event's name, as dw timing reads it")
+    }
 }
 
 /// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).

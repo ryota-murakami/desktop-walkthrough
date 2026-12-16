@@ -301,6 +301,8 @@ extension HUD {
         }
         mirrorPage.canFocusPendingInput = { [weak self] in self?.canFocusMirror() ?? false }
         mirrorPage.onDraft = { [weak self] _ in self?.updateTypingFlag() }
+        // For dw timing: "a Mirror question → the quick answer" ends when the page is handed the answer
+        mirrorPage.onQuickShown = { timingMark(.quickShown) }
 
         mirrorGrip.toolTip = "ドラッグでミラーを移動"
         mirrorGrip.onDragEnd = { [weak self] in self?.handleMirrorDragged() }
@@ -591,8 +593,59 @@ extension HUD {
             if paged { input.previousApp = nil } else { mirrorPreviousApp = nil }
             applyMirrorOpacity()
         }
-        if paged { mirrorPage.refresh(zoom: zoom) }
+        if paged {
+            updateMirrorSendLine()
+            mirrorPage.refresh(zoom: zoom)
+        }
         return paged
+    }
+
+    /// Follow the Prompt sent last from the Mirror through the bar's own stages, and put its line under the page's
+    /// Input box: `送信中…` while it is on its way, `<agent> に届きました` for 4 s from the moment the session took it,
+    /// then nothing. A send the bar calls late, and one that failed, show nothing there: the bar's orange line says it.
+    ///
+    /// Why it exists: the user looks at the Input box as they send, not at the bar (issue 80). It reads the state the
+    /// HUD keeps for the bar (`pendingInput`, hud/Pending.swift) and keeps the moment of arrival, which the bar forgets
+    /// once the agent reacted. Called by {@link HUD.submitPrompt} and on every refresh of the page
+    /// ({@link HUD.updateMirrorPage}).
+    func updateMirrorSendLine() {
+        guard var send = mirrorPage.send else {
+            mirrorPage.sendLine = nil
+            return
+        }
+        let now = actingClock()
+        // The bar's own record of this Prompt: the pending input that carries its send time
+        let pending = pendingInput.flatMap { $0.route == .message && $0.at == send.sentAt ? $0 : nil }
+        if send.deliveredAt == nil, pending?.delivered != nil { send.deliveredAt = now }
+        if let deliveredAt = send.deliveredAt {
+            let shows = now - deliveredAt < MirrorSend.deliveredShows
+            mirrorPage.send = shows ? send : nil
+            mirrorPage.sendLine = shows ? "\(agentIdentity.app) に届きました" : nil
+        } else if let pending {
+            // On its way, until the bar calls it late or it could not be written
+            mirrorPage.send = send
+            mirrorPage.sendLine = !pending.notSent && Date().timeIntervalSince(pending.at) <= MirrorSend.lateAfter ? "送信中…" : nil
+        } else {
+            // The bar no longer follows it (another press took its place, or it was given up): nothing to say here
+            mirrorPage.send = nil
+            mirrorPage.sendLine = nil
+        }
+    }
+
+    /// What the user looks at as they send a Prompt: the Explainer's page and the open Note, each only while its
+    /// panel is on screen (ordered in and drawn, as the timing log counts a Note on screen).
+    ///
+    /// Why it exists: the Bridge answers a question about them at once from a small model (a Quick answer, issue 80),
+    /// and only the HUD knows what is on screen: the index's current page is not always the one shown, and a Note can
+    /// be folded or closed. Called by {@link HUD.submitPrompt}, which writes it into the inbox line.
+    ///
+    /// @returns `page` (the number of the page shown) and `note` (the open Note's id), each only when on screen.
+    func lookedAt() -> [String: Any] {
+        var fields: [String: Any] = [:]
+        if explainer.shown > 0, explainer.panel.isVisible, explainer.panel.alphaValue > 0 { fields["page"] = explainer.shown }
+        let note = notePopup.currentID
+        if !note.isEmpty, notePopup.panel.isVisible, notePopup.panel.alphaValue > 0 { fields["note"] = note }
+        return fields
     }
 
     /// Give the keyboard back to the app the user came from before the page's Input box took it.
@@ -715,6 +768,9 @@ extension HUD {
     /// Hand a Prompt to the Bridge through the inbox file; it reaches the Session without any GUI step.
     /// Called for the message box ({@link HUD.sendMessage}) and for the page's Input box.
     ///
+    /// The line names the page and the Note on screen as it is sent ({@link HUD.lookedAt}): the Bridge answers from
+    /// them at once with a Quick answer.
+    ///
     /// @returns False when the inbox line could not be written: the bar says so ({@link HUD.noteNotSent}).
     @discardableResult
     func submitPrompt(_ text: String) -> Bool {
@@ -723,7 +779,7 @@ extension HUD {
         // The first Prompt after a Playground press on the open card carries the reminder to check the state
         let playgroundSince = playgroundMarkForPrompt().map { AskNotificationRule.clock($0) }
         let prompt = AskNotificationRule.promptCarryingPlayground(text.trimmingCharacters(in: .whitespacesAndNewlines), since: playgroundSince)
-        guard appendLine(inboxPath, ["text": prompt]) else {
+        guard appendLine(inboxPath, lookedAt().merging(["text": prompt]) { _, text in text }) else {
             noteNotSent("メッセージ")
             return false
         }
@@ -731,6 +787,10 @@ extension HUD {
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)
         notePending("メッセージ", route: .message, at: sentAt)
+        // The line under the page's Input box follows this Prompt from now, and says so at once
+        mirrorPage.send = MirrorSend(sentAt: sentAt)
+        updateMirrorSendLine()
+        mirrorPage.refresh(zoom: zoom)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
         return true
     }

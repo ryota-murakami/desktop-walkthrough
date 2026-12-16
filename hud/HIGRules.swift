@@ -79,6 +79,8 @@ enum TimingEvent: String {
     case cardPress = "card.press"
     /// A message left the Mirror's Input box or the message box.
     case mirrorSent = "mirror.sent"
+    /// A Quick answer (`仮の答え`) was handed to the Mirror's page for the first time.
+    case quickShown = "quick.shown"
 }
 
 /// What the HUD may say about an event of the timing log: a closed list, so that no text can be given.
