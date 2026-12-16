@@ -1,0 +1,97 @@
+{
+  "about": "Ten made-up page-and-message pairs for the Quick answer (issue 80): seven questions the page or the Note answers, and three instructions to the agent that must get the one word PASS. scripts/quick-answer-eval.mjs asks the real model each pair with the Bridge's own instructions and prompt (hooks/quickPrompt.ts). Nothing here comes from a real project.",
+  "pairs": [
+    {
+      "id": "order-total-tax",
+      "expect": "answer",
+      "page": {
+        "number": 3,
+        "markdown": "# 注文一覧の列\n\n| 列 | 意味 |\n| --- | --- |\n| `order_id` | 注文ごとに振られる番号 |\n| `total` | 税込みの合計金額。送料を含む |\n| `status` | `pending`、`paid`、`shipped` のどれか |\n\n`status` は支払いが確認されると `pending` から `paid` に変わります。"
+      },
+      "step": "注文一覧を読む",
+      "message": "total は税込みですか？送料も入っていますか？"
+    },
+    {
+      "id": "login-first-call",
+      "expect": "answer",
+      "page": {
+        "number": 5,
+        "markdown": "# ログインの流れ\n\n1. ブラウザが `POST /login` にメールアドレスとパスワードを送る\n2. `LoginController@store` が `Auth::attempt()` で照合する\n3. 成功するとセッション ID を作り直し（`session()->regenerate()`）、`/dashboard` にリダイレクトする\n4. 失敗すると `/login` に戻り、エラーを 1 行表示する\n\nセッション ID を作り直すのは、ログイン前の ID を盗まれても使えないようにするためです。"
+      },
+      "message": "ログインに成功したあと、最初に何が起きますか？"
+    },
+    {
+      "id": "cache-ttl",
+      "expect": "answer",
+      "page": {
+        "number": 7,
+        "markdown": "# 商品一覧のキャッシュ\n\n商品一覧は `products:list` というキーで Redis に保存します。有効期限は 300 秒です。\n\n管理画面で商品を保存すると `ProductObserver` がこのキーを消すので、次の表示で一覧が作り直されます。"
+      },
+      "message": "キャッシュは何秒で消えますか？"
+    },
+    {
+      "id": "use-effect-deps",
+      "expect": "answer",
+      "page": {
+        "number": 2,
+        "markdown": "# 検索欄の動き\n\n```tsx\nuseEffect(() => {\n  const timer = setTimeout(() => search(query), 300)\n  return () => clearTimeout(timer)\n}, [query])\n```\n\nこの `useEffect` は最初の描画のあとに一度動き、そのあとは `query` が変わるたびに動きます。前のタイマーは片付け関数で止めるので、300 ミリ秒入力が止まったときだけ検索します。"
+      },
+      "message": "この useEffect はいつ実行されますか？"
+    },
+    {
+      "id": "push-to-main",
+      "expect": "answer",
+      "page": {
+        "number": 1,
+        "markdown": "# ブランチの決まり\n\n- `main` には直接 push しません。保護設定で拒否されます\n- 作業は `feature/<内容>` のブランチで行い、プルリクエストで `main` に入れます\n- プルリクエストはレビュー 1 件と CI の成功が必要です"
+      },
+      "message": "main に直接 push してもいいですか？"
+    },
+    {
+      "id": "job-retries",
+      "expect": "answer",
+      "page": {
+        "number": 9,
+        "markdown": "# メール送信ジョブ\n\n`SendInvoiceMail` はキューで動くジョブです。\n\n| 設定 | 値 |\n| --- | --- |\n| `tries` | 3 |\n| `backoff` | 10 秒 |\n| 失敗後 | `failed_jobs` テーブルに記録 |\n\n3 回とも失敗すると、管理者に通知が 1 通送られます。"
+      },
+      "message": "失敗したジョブは何回まで再実行されますか？そのあとはどうなりますか？"
+    },
+    {
+      "id": "shipping-note",
+      "expect": "answer",
+      "page": {
+        "number": 4,
+        "markdown": "# 送料の計算\n\n送料は `calculateShipping()` が決めます。地域ごとの基本料金は `shipping_rates` テーブルにあります。"
+      },
+      "note": "`calculateShipping()` は小計が 5,000 円以上なら 0 を返します。それ未満なら、配送先の地域の基本料金を返します。離島は基本料金に 800 円を足します。",
+      "message": "送料が無料になる条件は何ですか？"
+    },
+    {
+      "id": "go-next-page",
+      "expect": "PASS",
+      "page": {
+        "number": 3,
+        "markdown": "# 注文一覧の列\n\n| 列 | 意味 |\n| --- | --- |\n| `total` | 税込みの合計金額 |"
+      },
+      "message": "わかりました。次のページに進んでください"
+    },
+    {
+      "id": "open-in-editor",
+      "expect": "PASS",
+      "page": {
+        "number": 5,
+        "markdown": "# ログインの流れ\n\n`LoginController@store` が `Auth::attempt()` で照合します。"
+      },
+      "message": "LoginController を PhpStorm で開いて、store メソッドの行を見せてください"
+    },
+    {
+      "id": "stop-and-test",
+      "expect": "PASS",
+      "page": {
+        "number": 9,
+        "markdown": "# メール送信ジョブ\n\n`SendInvoiceMail` は 3 回まで再実行されます。"
+      },
+      "message": "いったん止めて、先にテストを全部実行してください"
+    }
+  ]
+}
