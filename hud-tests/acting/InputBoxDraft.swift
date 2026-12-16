@@ -16,7 +16,15 @@ extension ActingCheck {
     private var inboxLineCount: Int { ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").count }
 
     /// Let the look at the text that follows an edit happen: it waits for the edit to be over.
-    private func settle() { spin(0.05) }
+    ///
+    /// The look is queued behind whatever the run loop has to do first, and `spin` runs the loop for a time, not
+    /// until that look: a pass that took longer than the time (the Mirror's page taking a new zoom) ended the wait
+    /// with the look still owed, and W165 read a box that had not seen its text (once, in the VM). So the wait
+    /// goes on until the box says no look is owed.
+    private func settle() {
+        spin(0.05)
+        reach(within: 2) { !self.hud.inputBox.syncPending }
+    }
 
     /// Move the HUD's clock and let the box's timer take the step, as it does when its moment comes.
     private func pass(_ seconds: TimeInterval) {
@@ -837,6 +845,7 @@ extension ActingCheck {
         var w165 = Expectation()
         // Arrange: zoom 1, the Mirror 700 by 520 pt, 20 lines in a box without the keyboard, the caret at the end
         settings.set("mirror.zoom", 1.0)
+        spin(0.1)
         hud.mirror.setFrame(place, display: true)
         boxKeyboard(false, window: window)
         boxText((1...20).map { "\($0)" }.joined(separator: "\n"))

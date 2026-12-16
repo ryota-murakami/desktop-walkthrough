@@ -442,8 +442,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     private var firstUnsavedChange: TimeInterval?
     /// True while the whole text carries the mark of the first Esc.
     private var escMarkShown = false
-    /// True while a look at the text after an edit is owed.
-    private var syncPending = false
+    /// True while a look at the text after an edit is owed. Read by the acting check, which waits for that look
+    /// before it reads the box (a fixed wait was over before the look when the run loop had other work first).
+    private(set) var syncPending = false
     /// The texts the second Esc cleared and the selection each had, until undo starts over ({@link setText}):
     /// each Command-Z that brings one of them back puts its caret back with it. More than one: a Draft cleared,
     /// a recalled Prompt cleared after it, and undo walks back through both. The newest last, eight at most.
