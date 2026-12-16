@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import {
+  buildRow,
   captureGroup,
   captureReply,
   captureTool,
@@ -39,15 +40,29 @@ test('a long command output reaches the Mirror as its first lines and the size o
   expect(carried).toEqual({ head: 'line 1\nline 2', lines: 5, chars: 34 })
 })
 
-test('a secret in a tool result is hidden before it reaches the Mirror', () => {
+// Value: protects=issue 113: the Mirror shows a tool's result, a Prompt and a reply as they are, also when they hold a
+//   token: nothing is masked on the HUD;
+//   fails_when=clipValue, clipText or the row builder puts a text through a masker again (the Row shows `•••`);
+//   no_claim=the bar and the feed (hooks/register.test.ts) and a Handout (scripts/handout-check)
+test('a tool result, a Prompt and a reply with a token in them reach the Mirror as they are', () => {
   // Arrange
   const result = { stdout: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me`, interrupted: false }
+  const prompt = { component: 'UserMessage', props: { text: `the key is ${TOKEN}`, origin: { kind: 'human' } } }
+  const reply = { component: 'AssistantMessage', props: { text: `I read ${TOKEN}`, isFirstOfReply: true } }
 
   // Act
   const carried = clipValue(result)
+  const rows = [buildRow('p1', prompt as never), buildRow('r1', reply as never)]
 
   // Assert
-  expect(carried).toEqual({ stdout: "curl -H 'Authorization: Bearer •••' https://api.test/me", interrupted: false })
+  expect(carried).toEqual({
+    stdout: "curl -H 'Authorization: Bearer a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4' https://api.test/me",
+    interrupted: false,
+  })
+  expect(rows).toEqual([
+    { kind: 'prompt', id: 'p1', text: 'the key is a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4', origin: 'human' },
+    { kind: 'reply', id: 'r1', text: 'I read a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4', isFirstOfReply: true },
+  ])
 })
 
 test('a long list in a tool result is cut and says how many items were left out', () => {

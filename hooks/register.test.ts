@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { waitsWhileTyping } from './commands'
-import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar } from './register'
+import { classifyTool, isStaleStopCommand, showsToolOnBar } from './register'
+import { maskSecrets } from './secrets'
 import { isSkillCommand, timingLine, timingTag, timingToolDetail } from './timing'
 
 // Fake credentials are assembled at run time so secret scanners (gitleaks, gstack-redact) do not
@@ -12,7 +13,7 @@ const GITHUB_TOKEN = ['ghp', 'y'.repeat(36)].join('_')
 const SEARCH_KEY = ['tvly', 'dev', 'z'.repeat(32)].join('-')
 const OPAQUE = ['k9f3a7c1', 'e5b2d8f6', 'a4c0'].join('')
 
-test('the mirror hides the signature of a signed verification link', () => {
+test('the Handout\'s masker hides the signature of a signed verification link', () => {
   // Arrange
   const command = `open 'https://app.test/email/verify/1/abc?expires=1&signature=${SIGNATURE}'`
 
@@ -23,7 +24,7 @@ test('the mirror hides the signature of a signed verification link', () => {
   expect(shown).toBe("open 'https://app.test/email/verify/1/abc?expires=1&signature=•••'")
 })
 
-test('the mirror hides a bearer token written into a curl command', () => {
+test('the Handout\'s masker hides a bearer token written into a curl command', () => {
   // Arrange
   const command = `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me`
 
@@ -34,7 +35,7 @@ test('the mirror hides a bearer token written into a curl command', () => {
   expect(shown).toBe("curl -H 'Authorization: Bearer •••' https://api.test/me")
 })
 
-test('the mirror keeps a command that reads its token from 1Password readable', () => {
+test('the Handout\'s masker keeps a command that reads its token from 1Password readable', () => {
   // Arrange
   const command = `API_TOKEN="$(op read 'op://Personal/item/credential')" && curl -H "Authorization: Bearer $API_TOKEN" https://api.test/me`
 
@@ -45,7 +46,7 @@ test('the mirror keeps a command that reads its token from 1Password readable', 
   expect(shown).toBe(command)
 })
 
-test('the mirror hides an Anthropic API key but keeps its prefix', () => {
+test('the Handout\'s masker hides an Anthropic API key but keeps its prefix', () => {
   // Arrange
   const text = `export ANTHROPIC_KEY_FILE=/dev/null; echo ${ANTHROPIC_KEY}`
 
@@ -56,7 +57,7 @@ test('the mirror hides an Anthropic API key but keeps its prefix', () => {
   expect(shown).toBe('export ANTHROPIC_KEY_FILE=/dev/null; echo sk-ant-•••')
 })
 
-test('the mirror hides a GitHub token pasted into a remote URL', () => {
+test('the Handout\'s masker hides a GitHub token pasted into a remote URL', () => {
   // Arrange
   const command = `git remote set-url origin https://${GITHUB_TOKEN}@github.com/acme/app.git`
 
@@ -67,7 +68,7 @@ test('the mirror hides a GitHub token pasted into a remote URL', () => {
   expect(shown).toBe('git remote set-url origin https://ghp_•••@github.com/acme/app.git')
 })
 
-test('the mirror hides a machine-made value of a secret variable and keeps its name', () => {
+test('the Handout\'s masker hides a machine-made value of a secret variable and keeps its name', () => {
   // Arrange
   const command = `SESSION_SECRET=${OPAQUE} node server.js`
 
@@ -78,7 +79,7 @@ test('the mirror hides a machine-made value of a secret variable and keeps its n
   expect(shown).toBe('SESSION_SECRET=••• node server.js')
 })
 
-test('the mirror leaves a local database password that is a plain word readable', () => {
+test('the Handout\'s masker leaves a local database password that is a plain word readable', () => {
   // Arrange
   const command = 'PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432'
 
@@ -89,7 +90,7 @@ test('the mirror leaves a local database password that is a plain word readable'
   expect(shown).toBe('PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432')
 })
 
-test('the mirror leaves the token a listing continues from readable', () => {
+test('the Handout\'s masker leaves the token a listing continues from readable', () => {
   // Arrange
   const command = `curl "https://api.test/v1/items?pageSize=50&pageToken=${OPAQUE}"`
 
@@ -100,7 +101,7 @@ test('the mirror leaves the token a listing continues from readable', () => {
   expect(shown).toBe(command)
 })
 
-test('the mirror leaves commit hashes and ordinary commands unchanged', () => {
+test('the Handout\'s masker leaves commit hashes and ordinary commands unchanged', () => {
   // Arrange
   const command = 'git show 85c2a72f1e0b9d3c4a5b6c7d8e9f0a1b2c3d4e5f --stat && php artisan test --filter=Chapter10'
 
@@ -276,7 +277,7 @@ test('looking at a file outside the skill keeps the state already shown', () => 
   expect(toolClass).toBeUndefined()
 })
 
-test('the mirror hides an API key that a link carries under the service\'s own parameter name', () => {
+test('the Handout\'s masker hides an API key that a link carries under the service\'s own parameter name', () => {
   // Arrange: what a process list shows of a server started with its key in the address
   const line = `npm exec mcp-remote https://mcp.search.test/mcp/?searchApiKey=${OPAQUE}`
 
@@ -287,7 +288,7 @@ test('the mirror hides an API key that a link carries under the service\'s own p
   expect(shown).toBe('npm exec mcp-remote https://mcp.search.test/mcp/?searchApiKey=•••')
 })
 
-test('the mirror hides a search API key wherever it stands', () => {
+test('the Handout\'s masker hides a search API key wherever it stands', () => {
   // Arrange
   const line = `export KEY_FOR_SEARCH="${SEARCH_KEY}"`
 
@@ -298,7 +299,7 @@ test('the mirror hides a search API key wherever it stands', () => {
   expect(shown).toBe('export KEY_FOR_SEARCH="tvly-dev-•••"')
 })
 
-test('the mirror leaves a page number and a sort key in a link readable', () => {
+test('the Handout\'s masker leaves a page number and a sort key in a link readable', () => {
   // Arrange
   const link = 'https://app.test/items?page=12&sortkey=created_at&zipcode=1500001'
 
@@ -2346,4 +2347,30 @@ test('an unknown word in the effort file sends the owner\'s step at medium', asy
 
   // Assert
   expect(sent?.effort).toBe('medium')
+})
+
+// Value: protects=issue 113: nothing is masked on the HUD. A command with a token in it is on the bar as the agent
+//   ran it, and a Prompt sent from the HUD's Input box is in the feed as it was typed;
+//   fails_when=the tool.call hook or pushFeed puts the text through a masker again (the bar or the feed shows `•••`);
+//   no_claim=the Rows of the Mirror (hooks/mirror.test.ts) and a Handout, which stops on such a value
+//   (scripts/handout-check)
+test('the bar and the feed show a token as it is: nothing is masked on the HUD', async ($, on) => {
+  // Arrange: this session owns a walkthrough, a turn runs, and the bridge has looked at the inbox once
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+
+  // Act: a command with a token in it, then a Prompt from the HUD with the same token
+  await $.tool.call({ tool: 'Bash', command: `gh api user -H 'Authorization: Bearer ${GITHUB_TOKEN}'` } as never)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, `${JSON.stringify({ text: `the key is ${GITHUB_TOKEN}` })}\n`)
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.readFile(`${h.home}/status.txt`)).toBe("Bash\n$ gh api user -H 'Authorization: Bearer ghp_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'")
+  const fromHud = (h.readFile(`${h.bridge}/feed.jsonl`) ?? '')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map(line => (JSON.parse(line) as { text: string }).text)
+  expect(fromHud).toEqual(['✉️ HUDから送信: the key is ghp_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'])
 })
