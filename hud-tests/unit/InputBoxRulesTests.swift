@@ -248,8 +248,9 @@ func inputBoxLayoutTests(_ report: TestReport) {
 
 /// U361: the hint row.
 func inputBoxHintTests(_ report: TestReport) {
-    // Value: protects=issue 98's design review: one hint shows, the first that holds of a fixed order, so the row
-    //   never says Return sends while a composition is open, and a failure is never covered by an everyday hint;
+    // Value: protects=issue 98's design reviews: one hint shows, the first that holds of a fixed order, so the row
+    //   never says Return sends while a composition is open, a failure never hides what the next Esc does, and a
+    //   failure is never covered by a notice or an everyday hint;
     //   fails_when=the order changes, a hint's words change, or a timed hint outlives its time;
     //   no_claim=the drawing of the row and its short form in a narrow box (W157)
     report.test("U361", "one hint shows, the first of ten that holds, and the rule says when it next changes by itself") { expect in
@@ -277,28 +278,45 @@ func inputBoxHintTests(_ report: TestReport) {
         var undone = rule
         undone.textChanged(to: "前の書きかけ")
         let afterUndo = undone.hint(text: "前の書きかけ", isComposing: false, isBusy: false, now: 23)
-        // A composition wins over the wait; a Draft that was not saved over the composition; a Prompt that was not sent over all
+        // A composition wins over the clear's notice
         let composing = rule.hint(text: "にほn", isComposing: true, isBusy: false, now: 23)
-        rule.draftNotSaved = true
-        let notSaved = rule.hint(text: "にほn", isComposing: true, isBusy: false, now: 23)
-        rule.didNotSend()
-        let notSent = rule.hint(text: "にほn", isComposing: true, isBusy: false, now: 23)
+        // The two failures: a Draft that was not saved wins over a restored Draft, a Prompt that was not sent over both
+        var failed = InputBoxRule()
+        let draft = InputBoxState(text: "送れない書きかけ", caret: 0, selectionLength: 0, isComposing: false, isBusy: false)
+        failed.didRestoreDraft()
+        failed.draftNotSaved = true
+        let notSaved = failed.hint(text: "送れない書きかけ", isComposing: false, isBusy: false, now: 1)
+        failed.didNotSend()
+        let notSent = failed.hint(text: "送れない書きかけ", isComposing: false, isBusy: false, now: 1)
+        // What the next key does wins over a failure, and the failure is back when that moment has passed
+        let composingOverFailure = failed.hint(text: "送れない書きかけにほn", isComposing: true, isBusy: false, now: 2)
+        _ = failed.action(for: .escape(isRepeat: false), state: draft, now: 30)
+        let waitingOverFailure = failed.hint(text: "送れない書きかけ", isComposing: false, isBusy: false, now: 32.9)
+        let failureAfterWait = failed.hint(text: "送れない書きかけ", isComposing: false, isBusy: false, now: 33)
+        // A clear says so for its 2 s, also while the Draft could not be saved
+        _ = failed.action(for: .escape(isRepeat: false), state: draft, now: 40)
+        _ = failed.action(for: .escape(isRepeat: false), state: draft, now: 41)
+        failed.textChanged(to: "")
+        let clearedOverNotSaved = failed.hint(text: "", isComposing: false, isBusy: false, now: 42.9)
+        let notSavedAfterClear = failed.hint(text: "", isComposing: false, isBusy: false, now: 43)
         let nothingDue = InputBoxRule().nextChange(after: 0)
         // Assert
-        expect.equal([holds, busy, idle, sent, sentOver, restored, waiting, cleared, composing, notSaved, notSent],
-                     [.holdsText, .emptyWhileBusy, .emptyWhileIdle, .sent, .emptyWhileIdle, .draftRestored, .escAgain, .cleared,
-                      .composing, .draftNotSaved, .notSent],
+        expect.equal([holds, busy, idle, sent, sentOver, restored, waiting, cleared, composing],
+                     [.holdsText, .emptyWhileBusy, .emptyWhileIdle, .sent, .emptyWhileIdle, .draftRestored, .escAgain, .cleared, .composing],
                      "the hint in each state, in the order of the test")
+        expect.equal([notSaved, notSent, composingOverFailure, waitingOverFailure, failureAfterWait, clearedOverNotSaved, notSavedAfterClear],
+                     [.draftNotSaved, .notSent, .composing, .escAgain, .notSent, .cleared, .draftNotSaved],
+                     "with a failure: a Draft not saved, then a Prompt not sent too, in a composition, in the wait for the second Esc, after that wait, right after a clear, 2 s after it")
         expect.equal([afterSent, whileWaiting, afterClear, nothingDue], [12, 23, 24, nil],
                      "the next change: after a send at 10 s, during the wait from 20 s, after a clear at 22 s, with nothing due")
         expect.equal(InputHint.allCases.map { $0.text }, [
-            "送信できませんでした · ⏎ でもう一度", "下書きを保存できませんでした", "変換中 · ⏎ で確定", "もう一度 Esc で消去",
-            "消去しました · ⌘Z で元に戻す", "下書きを復元しました", "送信しました", "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断",
+            "変換中 · ⏎ で確定", "もう一度 Esc で消去", "消去しました · ⌘Z で元に戻す", "送信できませんでした · ⏎ でもう一度",
+            "下書きを保存できませんでした", "下書きを復元しました", "送信しました", "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断",
             "⇧⏎ 改行 · Esc で戻る",
-        ], "the words of the ten hints, in their order")
+        ], "the words of the ten hints, in the order they win")
         expect.equal(afterUndo, .holdsText, "the hint 1 s after a clear that Command-Z undid")
         expect.equal(InputHint.allCases.map { $0.announcement },
-                     [nil, "下書きを保存できませんでした", nil, nil, "消去しました", "下書きを復元しました", nil, nil, nil, nil],
+                     [nil, nil, "消去しました", nil, "下書きを保存できませんでした", "下書きを復元しました", nil, nil, nil, nil],
                      "what VoiceOver hears for each of the ten hints (the bar says a Prompt that was not sent)")
         expect.equal([InputHint.holdsText.shortText, InputHint.emptyWhileBusy.shortText, InputHint.emptyWhileIdle.shortText, InputHint.composing.shortText],
                      ["Esc 2 回で消去", "Esc で中断", "Esc で戻る", "変換中 · ⏎ で確定"], "the short words of the three everyday hints, and of one that has none")

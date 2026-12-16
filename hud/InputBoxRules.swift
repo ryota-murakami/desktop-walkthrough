@@ -98,21 +98,24 @@ struct PromptHistory: Equatable {
 
 /// The one line under the text of the Input box: what the keys do now, or what just happened.
 ///
-/// Why it exists: several of these can hold at once (a Prompt that was not sent while a composition is open),
-/// and a row built case by case would say false things. The cases are in the order they win; {@link
-/// InputBoxRule.hint} gives the first that holds. Shown by `InputBox` (hud/InputBox.swift), which also gives it
-/// to VoiceOver as the box's help.
+/// Why it exists: several of these can hold at once (a Prompt that was not sent while the box waits for the
+/// second Esc), and a row built case by case would say false things. The cases are in the order they win; {@link
+/// InputBoxRule.hint} gives the first that holds. What the next key does comes first (a composition, the armed
+/// clear), then what a key just did to the text (the clear, with its way back), then the two failures, then the
+/// notices, then the everyday hints: a failure stays until it is over, so it is back as soon as the moment
+/// before it has passed, and it never hides what the next Esc or Return will do (issue 98's design review of the
+/// built box). Shown by `InputBox` (hud/InputBox.swift), which also gives it to VoiceOver as the box's help.
 enum InputHint: Equatable, CaseIterable {
-    /// A Prompt could not be written into the inbox.
-    case notSent
-    /// The Draft could not be written to its file.
-    case draftNotSaved
     /// The input method composes: Return confirms, it does not send.
     case composing
     /// The box waits for the second Esc.
     case escAgain
     /// The box was cleared a moment ago.
     case cleared
+    /// A Prompt could not be written into the inbox.
+    case notSent
+    /// The Draft could not be written to its file.
+    case draftNotSaved
     /// The text is a Draft from before this start of the HUD.
     case draftRestored
     /// A Prompt was sent a moment ago.
@@ -314,11 +317,14 @@ struct InputBoxRule: Equatable {
     /// @param isBusy - True while a turn runs.
     /// @param now - The HUD's clock, in seconds.
     func hint(text: String, isComposing: Bool, isBusy: Bool, now: TimeInterval) -> InputHint {
-        if wasNotSent { return .notSent }
-        if draftNotSaved { return .draftNotSaved }
+        // What the next key does
         if isComposing { return .composing }
         if awaitsSecondEsc(now: now) { return .escAgain }
+        // What a key just did to the text, with its way back
         if let clearedAt, now - clearedAt < Self.afterClear { return .cleared }
+        // The failures: they stay until they are over
+        if wasNotSent { return .notSent }
+        if draftNotSaved { return .draftNotSaved }
         if draftRestored { return .draftRestored }
         if let sentAt, now - sentAt < Self.sentNotice { return .sent }
         if !text.isEmpty { return .holdsText }
