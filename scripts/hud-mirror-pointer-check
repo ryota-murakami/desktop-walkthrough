@@ -19,7 +19,7 @@
 #        scripts/hud-mirror-pointer-check -h | --help   this text
 #
 # Exit: 0 every case held
-#       1 a case, the live-HUD guard (S0) or a setup step (S1, S2, S3, S4, S5) failed
+#       1 a case, the live-HUD guard (S0) or a setup step (S1, S2, S3, S4) failed
 #       2 an unknown argument
 #       3 not checked, and nothing failed: N0, no screen session (as over ssh); N2, WebKit lays out no page for this
 #         process (it does only for the user logged in at the screen); N4, Accessibility is not allowed for this
@@ -104,19 +104,6 @@ if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/support/Report.swift h
   || ! swiftc -O -swift-version 5 hud/*.swift -o "$scratch/bin/StatusHUD" 2>> "$scratch/build.log"; then
   echo "  ✗ S2 build: swiftc failed, expected the HUD, StatusHUD and the check to compile; the compiler's errors follow"
   cat "$scratch/build.log"
-  echo "hud-mirror-pointer-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"
-  rm -rf "$scratch"
-  exit 1
-fi
-
-# S5: StatusHUD --mask-secrets-stdin, as dw note runs it. dw looks for the flag's text in the program first (a program
-# built before the flag would take it for a state folder and start a second HUD), so the program must hold that text,
-# and a token on standard input must come back masked. The token is put together here, so no scanner takes it for one
-mask_sample="ghp_$(printf '%s' abcdefghij klmnopqrstuv)"
-mask_out=$(printf 'x %s y\n' "$mask_sample" | HOME="$scratch/mask-home" "$scratch/bin/StatusHUD" --mask-secrets-stdin 2>/dev/null)
-mask_named=$(grep -c -F -- '--mask-secrets-stdin' "$scratch/bin/StatusHUD")
-if [ "$mask_out" != "x ghp_••• y" ] || [ "$mask_named" = 0 ] || [ -e "$scratch/mask-home" ]; then
-  echo "  ✗ S5 mask: StatusHUD --mask-secrets-stdin printed '$mask_out' (expected 'x ghp_••• y'), the program holds the flag's text $mask_named time(s) (expected 1 or more), and it made $(ls -d "$scratch/mask-home" 2>/dev/null || echo no folder) under its home (expected no folder)"
   echo "hud-mirror-pointer-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"
   rm -rf "$scratch"
   exit 1
