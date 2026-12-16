@@ -11,6 +11,7 @@ import {
   noteThought,
   place,
   resetMirror,
+  walkthroughEffort,
 } from './mirror'
 
 // A fake credential assembled at run time, so secret scanners do not flag this public file
@@ -299,4 +300,100 @@ test('two blocks of one reply stay two rows', () => {
 
   // Assert
   expect(currentRows().map(row => (row.kind === 'reply' ? row.text : row.kind))).toEqual(['First the plan.', 'Then the result.'])
+})
+
+// Value: protects=issue 80: with no effort chosen (no agent-effort file), a walkthrough step the session sends at
+//   xhigh or max goes out at medium, where one question took 12 to 21 s instead of 38 to 40 s;
+//   fails_when=the default is another level, or a step harder than the setting is sent as it came;
+//   no_claim=that the turn.step hook sends the level (hooks/register.test.ts)
+test('a walkthrough step the session sends at xhigh or max goes out at medium when no effort was chosen', () => {
+  // Arrange
+  const noSetting = undefined
+
+  // Act
+  const fromXhigh = walkthroughEffort('xhigh', noSetting)
+  const fromMax = walkthroughEffort('max', noSetting)
+
+  // Assert
+  expect(fromXhigh).toBe('medium')
+  expect(fromMax).toBe('medium')
+})
+
+// Value: protects=issue 80: the level dw effort chose replaces a harder one: low and high as well as medium;
+//   fails_when=the file's word is not read as the level it names, or its line end is taken as part of the word;
+//   no_claim=what dw effort writes (scripts/dw-check)
+test('the effort dw effort chose replaces the harder level of a walkthrough step', () => {
+  // Arrange
+  const stepEffort = 'xhigh'
+
+  // Act
+  const chosenLow = walkthroughEffort(stepEffort, 'low\n')
+  const chosenHigh = walkthroughEffort(stepEffort, 'high\n')
+
+  // Assert
+  expect(chosenLow).toBe('low')
+  expect(chosenHigh).toBe('high')
+})
+
+// Value: protects=issue 80: dw effort session sends every step at the session's own effort, xhigh included;
+//   fails_when=session is read as an unknown word (medium) or as any level;
+//   no_claim=none beyond protects
+test('dw effort session leaves a walkthrough step at the session\'s own effort', () => {
+  // Arrange
+  const setting = 'session\n'
+
+  // Act
+  const sent = walkthroughEffort('xhigh', setting)
+
+  // Assert
+  expect(sent).toBe('xhigh')
+})
+
+// Value: protects=issue 80: the setting only lowers: a step at or below it keeps its own level, so a walkthrough
+//   never thinks harder than the session asked;
+//   fails_when=a step below the setting is raised to it;
+//   no_claim=none beyond protects
+test('a walkthrough step already at or below the chosen effort keeps its own level', () => {
+  // Arrange
+  const setting = 'high\n'
+
+  // Act
+  const fromLow = walkthroughEffort('low', setting)
+  const fromHigh = walkthroughEffort('high', setting)
+
+  // Assert
+  expect(fromLow).toBe('low')
+  expect(fromHigh).toBe('high')
+})
+
+// Value: protects=issue 80: a step with no effort (a model without levels) or a numeric one has no level to lower and
+//   goes out as it came;
+//   fails_when=such a step is given the setting's level (an effort the request did not have, or a number replaced);
+//   no_claim=none beyond protects
+test('a walkthrough step with a numeric effort or none goes out as it came', () => {
+  // Arrange
+  const setting = 'low\n'
+
+  // Act
+  const numeric = walkthroughEffort(3, setting)
+  const absent = walkthroughEffort(undefined, setting)
+
+  // Assert
+  expect(numeric).toBe(3)
+  expect(absent).toBe(undefined)
+})
+
+// Value: protects=issue 80: a word dw effort does not write (a typo, a level it does not offer, an empty file) counts
+//   as no setting: medium;
+//   fails_when=an unknown word leaves the session's xhigh, or is sent as a level;
+//   no_claim=none beyond protects
+test('an unknown word in the effort file sends a walkthrough step at medium', () => {
+  // Arrange
+  const words = ['fast\n', 'xhigh\n', '']
+
+  // Act
+  const sent = words.map(word => walkthroughEffort('xhigh', word))
+
+  // Assert
+  expect(sent).toEqual(['medium', 'medium', 'medium'])
 })

@@ -6263,6 +6263,90 @@ else
 fi
 rm -rf "$DW_HOME/timing" "$RECORDS/notes" "$DW_HOME/explain" "$DW_HOME/record_dir"
 
+echo "== dw effort: how hard the agent thinks during a walkthrough (issue 80)"
+
+# Value: protects=issue 80: dw effort with no word prints the setting in force, medium when none was chosen; each of
+#   low, medium, high and session is written to agent-effort, the file the bridge reads at every model step, and
+#   printed back; another word, or a second one, exits 2 with the usage line on standard error and leaves the file as
+#   it was, with no part of a write left beside it;
+#   fails_when=the default is not medium, a word is not written or not printed back, an unknown word is written (the
+#   bridge would take it as medium unasked) or exits 0, or the dispatcher does not reach cmd_effort;
+#   seam=scripts/dw itself, its dispatcher included, under the scratch DW_HOME;
+#   no_claim=the bridge's reading of the file (hooks/mirror.test.ts, hooks/register.test.ts)
+# Arrange
+rm -f "$DW_HOME/agent-effort"
+# Act
+before_any=$(scripts/dw effort 2>&1)
+written=""
+for word in low medium high session; do
+  written="$written|$(scripts/dw effort "$word" 2>&1):$(cat "$DW_HOME/agent-effort" 2>&1)"
+done
+scripts/dw effort fast > "$scratch/effort.out" 2> "$scratch/effort.err"
+unknown="$?:$(cat "$scratch/effort.out"):$(cat "$scratch/effort.err")"
+scripts/dw effort low high > "$scratch/effort.out" 2> "$scratch/effort.err"
+two_words="$?:$(cat "$scratch/effort.out"):$(cat "$scratch/effort.err")"
+after_refusals=$(scripts/dw effort 2>&1)
+left_beside=$(find "$DW_HOME" -maxdepth 1 -name 'agent-effort?*' | wc -l | tr -d ' ')
+# Assert
+if [ "$before_any" = "effort: medium" ] \
+  && [ "$written" = "|effort: low:low|effort: medium:medium|effort: high:high|effort: session:session" ] \
+  && [ "$unknown" = "2::usage: dw effort [low|medium|high|session]" ] \
+  && [ "$two_words" = "2::usage: dw effort [low|medium|high|session]" ] \
+  && [ "$after_refusals" = "effort: session" ] && [ "$left_beside" = 0 ]; then
+  pass "dw effort prints medium by default, writes low, medium, high and session, and refuses any other word with exit 2, leaving the setting"
+else
+  fail "dw effort: before any $before_any | written $written | unknown $unknown | two words $two_words | after the refusals $after_refusals | left beside $left_beside"
+fi
+rm -f "$DW_HOME/agent-effort" "$scratch/effort.out" "$scratch/effort.err"
+
+# The bridge's stand-in for dw start: it answers while dw start waits for it (the wait's pause), as a bridge loaded in
+# session SID does. Then the rest
+bridge_answers() {
+  local sid="$1"
+  shift
+  sleep() { printf '{"sessionId":"%s"}' "$sid" > "$BRIDGE/state.json"; }
+  "$@"
+}
+
+# Value: protects=issue 80: dw start's report says how hard the agent thinks during the walkthrough, the setting in
+#   force, on Claude Code with its bridge answering, the one that lowers the effort; with no bridge loaded in the
+#   session, and on Antigravity, whose bridge cannot lower it, it says nothing of it;
+#   fails_when=the line is missing, names another level than dw effort's, or claims an effort that nothing applies
+#   (Antigravity, or a session whose bridge is not loaded);
+#   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
+#   bridge/state.json written by a stand-in (bridge_answers), and Antigravity's bridge named in bridge/mod.log so
+#   that its start is a connected one;
+#   no_claim=that the bridge sends the level (hooks/register.test.ts), and a bridge loaded from before dw effort
+#   existed (it answers like a new one: /reload-plugins after an update is the manual's step)
+# Arrange
+mkdir -p "$DW_HOME/bridge"
+printf 'high\n' > "$DW_HOME/agent-effort"
+# Act
+CLAUDE_CODE_SESSION_ID=sess-effort in_dw start_stand_ins bridge_answers sess-effort cmd_start --name effort-start
+on_claude="$code:$(printf '%s\n' "$out" | grep '^effort:')"
+in_dw start_stand_ins cmd_end
+CLAUDE_CODE_SESSION_ID=sess-effort in_dw start_stand_ins cmd_start --name effort-start-unloaded
+not_loaded="$code:$(printf '%s\n' "$out" | grep -c '^effort:')"
+in_dw start_stand_ins cmd_end
+# Antigravity's bridge is loaded in the conversation (its line in bridge/mod.log), so dw start reports it connected:
+# the effort line is then left out for the harness alone, not for a bridge that does not answer
+printf '%s conv-effort\n' "2026-12-16T00:00:00Z" > "$DW_HOME/bridge/mod.log"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-effort in_dw start_stand_ins cmd_start --name effort-start-agy
+on_antigravity="$code:$(printf '%s\n' "$out" | grep -c '^bridge:   connected'):$(printf '%s\n' "$out" | grep -c '^effort:')"
+in_dw start_stand_ins cmd_end
+rm -f "$DW_HOME/bridge/mod.log"
+# Assert
+if [ "$on_claude" = "0:effort:   high during this walkthrough (dw effort low|medium|high|session)" ] \
+  && [ "$not_loaded" = "0:0" ] && [ "$on_antigravity" = "0:1:0" ]; then
+  pass "dw start says the effort of the walkthrough on Claude Code with its bridge answering, and nothing of it with no bridge loaded or on Antigravity"
+else
+  fail "dw start's effort line: on Claude Code $on_claude | lines with no bridge loaded $not_loaded | on Antigravity (exit:connected lines:effort lines) $on_antigravity | $out"
+fi
+rm -rf "$RECORDS/effort-start" "$RECORDS/effort-start-agy" "$DW_HOME/agent-effort" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" \
+  "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
+  "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
+  "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" "$DW_HOME/timing"
+
 echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
 # A stand-in IDE: three app bundles (a JetBrains IDE of its own, PhpStorm and a text editor that is no IDE), a
 # project, and its state in files: the file the editor shows and its caret line (set by the launcher's stand-in),

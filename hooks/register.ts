@@ -40,6 +40,7 @@ export { maskSecrets } from './secrets'
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
  * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
+ * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
  */
 const FEED_LIMIT = 300
 /** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
