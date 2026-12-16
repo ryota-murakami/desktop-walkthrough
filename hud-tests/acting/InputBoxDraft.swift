@@ -976,7 +976,9 @@ extension ActingCheck {
         settings.set("mirror.zoom", 2.5)
         spin(0.1)
         let usableNow = (hud.mirror.screen ?? NSScreen.main).map { self.hud.usableFrame(of: $0) } ?? .zero
-        let sunk = NSRect(x: place.minX, y: usableNow.minY - 70, width: 700, height: 441)
+        // Inside the usable frame from side to side on a display of any width: on CI's runner (1024 pt wide) a
+        // Mirror 700 pt wide at `place` reached past the right edge, and the cut to the frame took 188 pt of it
+        let sunk = NSRect(x: min(place.minX, usableNow.maxX - 700), y: usableNow.minY - 70, width: 700, height: 441)
         hud.mirror.setFrame(sunk, display: true)
         spin(0.1)
         let sunkTook = hud.mirror.frame
