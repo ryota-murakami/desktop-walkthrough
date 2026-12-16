@@ -418,7 +418,7 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
 | S4 | the scratch HUD drew its bar and page 1, holds no system-wide shortcut, its previews read the real pointer and the system's clock and hear clicks, and the page answered where its first code link is | read `preview.log` in the kept folder |
 | S5 | `dw`'s own `explain_build` built the three fixture pages (printed only when it fails) | `jq` is installed? then `scripts/dw-check` |
-| W1 to W56 | the running HUD's own objects and the previews' own pages, one case of the reader's each (below) | the line carries the value found and the value expected |
+| W1 to W57 | the running HUD's own objects and the previews' own pages, one case of the reader's each (below) | the line carries the value found and the value expected |
 | N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
 | N2 | not checked: WebKit lays out no page for this process (it does only for the user logged in at the screen) | the same |
 | N3 | not checked: the libraries that render a page are not as `dw` pins them and could not be fetched | run it with a network connection, or after any walkthrough has shown a page |
@@ -485,6 +485,7 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | W54 | the book button is lit while the Explainer is in sight, unlit while a window of another process (the check's program as `--cover`) lies over it with `explain.visible` still on, and a press brings the panel forward, lit, without closing it (`Explainer.isInSight`, `HUD.toggleExplainer`) |
 | W55 | a cell holding 105 beside a long identifier keeps 105 on one line in a table of an Explainer page and of a Note, while the same table with cells that break anywhere splits it (`overflow-wrap: break-word` on `th, td`) |
 | W56 | at launch the HUD has told the window server that it sets the pointer's shape while another app is active: the connection property `SetsCursorInBackground` of its own connection reads true (`allowCursorInBackground`; issue 84, the pointer that stayed an arrow over the edges and grips). The shape on screen is P15's, on a real Mac only |
+| W57 | the Code preview's text (`CodePreviews.content`) is the kept file as it is, also a line with a token in it (built at run time): nothing on the HUD is masked (issue 113) | the same |
 
 ## Checks for the layouts
 

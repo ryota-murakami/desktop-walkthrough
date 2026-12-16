@@ -104,6 +104,7 @@ final class PreviewCheck {
         isConcealedWithTheHUD()
         staysAwayWhenSwitchedOff()
         showsCodeThatArrivesLater()
+        readsAKeptFileAsItIs()
         staysWhenPinned()
         showsClearOfAPinnedOne()
         keepsFourPinned()
@@ -889,6 +890,37 @@ final class PreviewCheck {
             expect.equal(after, "0 notice rows, rows of code marked: 1,2,3,4,5", "the preview after the entry arrived")
             expect.equal(previews.unpinned === panel, true, "it is the same preview")
             expect.equal(panel?.panel.frame.height ?? 0, 144, "its height (the header's 32 and five rows of 20 with 12 around them)")
+        }
+    }
+
+    private func readsAKeptFileAsItIs() {
+        // Written for the review of issue 113's pull request (CodeRabbit).
+        // Value: protects=issue 113: the Code preview's text is the kept file as it is, also a line that holds a
+        //   token: nothing on the HUD is masked;
+        //   fails_when=the file's text is put through a masker again (`•••` in place of the token), or a line break
+        //   of the file is lost on the way to the preview;
+        //   why_new=U210 held the Swift masker and went with it; no case read back the whole text of a kept file;
+        //   seam=the file and its entry are written by the check, as dw explain keeps them; the token is put together
+        //   here, so that no file holds one;
+        //   no_claim=the rows the preview draws from this text (W2 reads rows for the fixture files)
+        report.test("W57", "the Code preview's text is the kept file as it is, also a line with a token in it") { expect in
+            // Arrange: a kept file of two lines, the first with a token-shaped value
+            startOver()
+            let kept = "const key = \"ghp_\(String(repeating: "a1B2c3D4", count: 5))\"\nsend(key)\n"
+            let file = "\(explainDir)/code/files/0010.txt", indexPath = "\(explainDir)/code/index.json"
+            try? kept.write(toFile: file, atomically: true, encoding: .utf8)
+            if let data = FileManager.default.contents(atPath: indexPath), var index = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               var files = index["files"] as? [String: Any] {
+                files["acme/shop@\(Fixture.commit):src/status/kept-as-it-is.ts"] = ["status": "ok", "file": "0010.txt", "lines": 2, "bytes": kept.utf8.count, "source": "gh"]
+                index["files"] = files
+                try? JSONSerialization.data(withJSONObject: index).write(to: URL(fileURLWithPath: indexPath), options: .atomic)
+            }
+            // Act
+            let link = parseCodeLink("https://github.com/acme/shop/blob/\(Fixture.commit)/src/status/kept-as-it-is.ts#L1-L2")
+            let content = link.map { CodePreviews.content(for: $0, anchor: .zero) }
+            // Assert
+            expect.equal(content?.notice == nil, true, "the preview has code, no notice (the link \(link == nil ? "was not read" : "was read"))")
+            expect.equal(content?.text ?? "(no content)", kept, "the preview's text")
         }
     }
 

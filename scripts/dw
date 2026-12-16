@@ -4018,8 +4018,9 @@ cmd_note() {
     die "the Note is not shown: its text could not be read or is empty ($src)"
   fi
   # A Note is UTF-8 text: jq would put U+FFFD in place of a byte that is none, and the panel would then show
-  # another text than the record keeps (the HUD's masker refused such a file until issue 113 took the masker out)
-  if ! iconv -f UTF-8 -t UTF-8 < "$md" > /dev/null 2>&1; then
+  # another text than the record keeps (the HUD's masker refused such a file until issue 113 took the masker out).
+  # Judged as the code reader judges a file (code_judge): macOS iconv takes a value over U+10FFFF
+  if ! perl -e 'local $/; my $bytes = <STDIN>; my $copy = $bytes; exit((utf8::decode($copy) && $bytes !~ /\xED[\xA0-\xBF]|\xF4[\x90-\xBF]|[\xF5-\xFF]/) ? 0 : 1)' < "$md"; then
     rm -f "$md"; release_lock 5
     die "the Note is not shown: its text is not UTF-8 ($src)"
   fi
@@ -4842,7 +4843,11 @@ debug_page_for_readers() {
       || ! cmp -s "$got" "$scratch/page.$reader.md"; then
       rm -f "$got"
       cp "$scratch/page.handout.md" "$scratch/page.md" || return 1
-      echo "debug show: the page shows the values masked, as a Handout reads them: its text does not divide for the two readers (a code fence or an audience marker in the meaning or in the paused file)" >&2
+      # Said only for a page dw will show: a meaning whose own markers are broken leaves a page dw explain refuses,
+      # and that refusal names the meaning's marker (there is no other marker in this page)
+      if explain_filter hud "$scratch/page.md" /dev/null > /dev/null 2>&1 && explain_filter handout "$scratch/page.md" /dev/null > /dev/null 2>&1; then
+        echo "debug show: the page shows the values masked, as a Handout reads them: its text does not divide for the two readers (a code fence or an audience marker in the meaning or in the paused file)" >&2
+      fi
       return 0
     fi
   done
