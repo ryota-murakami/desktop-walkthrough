@@ -1,6 +1,7 @@
 // Unit tests of hud/InputBoxRules.swift (issue 98): what the keys of the Mirror's Input box do (U350 to U359),
-// how many lines the box shows and how low the Mirror may get (U360), which hint shows (U361), and when the
-// Draft is written (U363). U362 is the Draft restored at the HUD's start (hud/MirrorFocusRules.swift).
+// how many lines the box shows and how low the Mirror may get (U360), the sizes of its text and hint (U367),
+// which hint shows (U361), and when the Draft is written (U363). U362 is the Draft restored at the HUD's start
+// (hud/MirrorFocusRules.swift).
 // Each test is named by observable behavior and compares with hard-coded values.
 import Foundation
 
@@ -254,6 +255,25 @@ func inputBoxLayoutTests(_ report: TestReport) {
                      "the Mirror's least height with a line of 5 pt, of 21 pt (100 %), and of 47 pt at 250 %")
         expect.equal(stored, [8, 3, 12, nil, nil], "the user's least lines read from 8, 2, 40, a word, nothing")
         expect.equal(heights, [111, 95], "the box's height with its grip: 3 lines of 21 pt, 1 line of 47 pt")
+    }
+}
+
+/// U367: the sizes of the box's text and of its hint.
+func inputBoxTextSizeTests(_ report: TestReport) {
+    // Value: protects=issue 98's design review: the text the user writes is the Explainer's 15 pt times the Mirror's
+    //   zoom and never under 12 pt, so it is never smaller than the hint under it; the hint and the button's title
+    //   stay between 11 and 14 pt, so the row keeps its height;
+    //   fails_when=at a zoom of 60 % the Prompt is 9 pt, or the hint outgrows its row at a large zoom;
+    //   no_claim=the fonts AppKit sets (W158)
+    report.test("U367", "the box's text is 15 pt times the zoom and 12 pt at least, its hint 12 pt times the zoom between 11 and 14 pt") { expect in
+        // Arrange
+        let zooms = [0.6, 0.8, 1.0, 1.2, 2.5]
+        // Act
+        let text = zooms.map { InputBoxRule.textSize(zoom: $0) }
+        let hint = zooms.map { InputBoxRule.hintSize(zoom: $0) }
+        // Assert
+        expect.equal(text, [12, 12, 15, 18, 37.5], "the text's size at a zoom of 60 %, 80 %, 100 %, 120 % and 250 %")
+        expect.equal(hint.map { ($0 * 10).rounded() / 10 }, [11, 11, 12, 14, 14], "the hint's size at the same zooms")
     }
 }
 

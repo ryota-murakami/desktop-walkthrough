@@ -451,6 +451,20 @@ extension InputBoxRule {
         max(220, fixedHeight + pageHeight(zoom: zoom) + lineHeight)
     }
 
+    /// The size of the box's text, in points: the Explainer's 15 pt times the Mirror's zoom, 12 pt at least.
+    ///
+    /// Why the least: the zoom goes down to 60 %, where 15 pt would be 9 pt: smaller than the hint under it, and
+    /// hard to read for the one text the user writes (issue 98's design review of the built box).
+    ///
+    /// @param zoom - The Mirror's zoom (`mirror.zoom`), 1 for 100 %.
+    static func textSize(zoom: Double) -> Double { max(12, 15 * zoom) }
+
+    /// The size of the hint and of the send button's title, in points: 12 pt times the zoom, held between 11 and
+    /// 14 pt, so that the row under the text keeps its 24 pt.
+    ///
+    /// @param zoom - The Mirror's zoom (`mirror.zoom`), 1 for 100 %.
+    static func hintSize(zoom: Double) -> Double { min(14, max(11, 12 * zoom)) }
+
     /// The user's least number of lines as read from `mirror-input-height`, held to what the box can show.
     ///
     /// @param stored - The file's text.

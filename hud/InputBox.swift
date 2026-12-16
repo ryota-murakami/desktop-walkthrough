@@ -847,15 +847,16 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// The attributes of the box's text: its font, its colour and lines of one height.
     private var textAttributes: [NSAttributedString.Key: Any] = [:]
 
-    /// Take the Mirror's zoom: the text is 15 pt times the zoom (the Explainer's body size), the hint and the
-    /// button's title 12 pt times the zoom, held between 11 and 14 pt. The selection stays, and so does the
-    /// first line in view.
+    /// Take the Mirror's zoom: the text is 15 pt times the zoom (the Explainer's body size) and 12 pt at least,
+    /// the hint and the button's title 12 pt times the zoom, held between 11 and 14 pt ({@link
+    /// InputBoxRule.textSize}, {@link InputBoxRule.hintSize}). The selection stays, and so does the first line in
+    /// view.
     ///
     /// Called by {@link build} and by the HUD when `mirror.zoom` changes.
     func applyZoom() {
         guard let layoutManager = textView.layoutManager, let container = textView.textContainer else { return }
-        let zoom = max(0.1, self.zoom())
-        let font = NSFont.systemFont(ofSize: 15 * zoom)
+        let zoom = Double(max(0.1, self.zoom()))
+        let font = NSFont.systemFont(ofSize: CGFloat(InputBoxRule.textSize(zoom: zoom)))
         // Every line has one height, whatever script it holds: a line of Japanese is otherwise taller than a
         // line of Latin letters, and the box could not be sized in whole lines
         lineHeight = ceil(layoutManager.defaultLineHeight(for: font)) + 3
@@ -870,7 +871,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.defaultParagraphStyle = style
         textView.typingAttributes = textAttributes
         storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
-        let small = min(14, max(11, 12 * zoom))
+        let small = CGFloat(InputBoxRule.hintSize(zoom: zoom))
         hintLabel.font = NSFont.systemFont(ofSize: small)
         sendButton.font = NSFont.systemFont(ofSize: small, weight: .semibold)
         sendButton.invalidateIntrinsicContentSize()

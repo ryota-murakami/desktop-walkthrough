@@ -501,7 +501,7 @@ extension ActingCheck {
         try? FileManager.default.removeItem(atPath: mirrorFramePath)
 
         // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
-        //   text is the Explainer's 15 pt times the Mirror's zoom, its caret is the HUD's accent, and its border says
+        //   text is the Explainer's 15 pt times the Mirror's zoom and 12 pt at least, its caret is the HUD's accent, and its border says
         //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting
         //   border and the hint are the label colour;
         //   fails_when=the box is see-through again, ignores the zoom, shows no difference with the keyboard, or
@@ -530,17 +530,24 @@ extension ActingCheck {
         boxKeyboard(true, window: window)
         spin(0.1)
         let withKeyboard = [surface.layer?.borderWidth == 2, surface.layer?.borderColor == accentColour]
+        let voiceOver = [box.textView.accessibilityLabel() ?? "", box.textView.accessibilityHelp() ?? "", box.sendButton.accessibilityLabel() ?? "",
+                         box.grip.accessibilityLabel() ?? "", box.grip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.grip.accessibilityValue() ?? "none")"]
+        let hintWords = box.hintLabel.stringValue, linesShown = box.shownLines
+        // Act: the sizes at zoom 1.2, then at the smallest zoom
+        let sizesAtZoom12 = [box.textView.font?.pointSize, box.hintLabel.font?.pointSize]
+        settings.set("mirror.zoom", 0.6)
+        spin(0.1)
+        let sizesAtZoom06 = [box.textView.font?.pointSize, box.hintLabel.font?.pointSize]
         // Assert
         w158.equal(atRest, [true, true, true, true, true],
                    "at rest: a border of 1 pt, in the separator's colour (the label's with Increase Contrast), the text background's colour, opaque, corners of 8 pt")
         w158.equal(hintColour, true, "the hint in the secondary label colour (the label colour with Increase Contrast)")
         w158.equal(withKeyboard, [true, true], "with the keyboard: a border of 2 pt, in the accent")
-        w158.equal(box.textView.font?.pointSize, 18, "the text's size at zoom 1.2")
+        w158.equal(sizesAtZoom12, [18, 14], "the text's and the hint's size at zoom 1.2")
+        w158.equal(sizesAtZoom06, [12, 11], "the text's and the hint's size at zoom 0.6: the text is 12 pt at least")
         w158.equal(box.textView.insertionPointColor == accent, true, "the caret in the accent")
-        w158.equal([box.textView.accessibilityLabel() ?? "", box.textView.accessibilityHelp() ?? "", box.sendButton.accessibilityLabel() ?? "",
-                    box.grip.accessibilityLabel() ?? "", box.grip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.grip.accessibilityValue() ?? "none")"],
-                   ["プロンプト", box.hintLabel.stringValue, "送信", "入力欄の高さ", "slider", "\(box.shownLines)"],
+        w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "\(linesShown)"],
                    "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (the lines)")
-        report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
+        report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom and 12 pt at least, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
     }
 }
