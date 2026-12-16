@@ -12432,8 +12432,8 @@ fi
 
 # Value: protects=the check itself (debug_page_for_readers): a page of two forms stays as it is when dw's filter gives
 #   each reader exactly their form, and becomes the Handout's form when it does not: a form with a fence left open,
-#   and a form whose own lines read as markers (a paused file that holds marker lines, as the outside review built
-#   one: the readers' texts would be swapped);
+#   and a form whose own lines read as markers (as the outside review built one: the readers' texts would be
+#   swapped; its markers have no partners, so dw explain refuses the page, and the check does not announce it);
 #   fails_when=a page whose filtered text differs from a form by one line is shown in two forms (the fourth page: dw's
 #   filter reads it without an error for both readers, and only the comparison can tell), a page with one form
 #   file missing is shown unchecked, or dw says a page is shown masked that dw explain then refuses (a meaning
@@ -12479,11 +12479,11 @@ broken="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch
 in_dw explain_filter hud "$scratch/forms-broken/page.md" /dev/null
 broken="$broken:$code"
 # Assert
-if [ "$divides" = "0:0:same" ] && [ "$with_fence" = "0:1:handout" ] && [ "$with_markers" = "0:1:handout" ] \
+if [ "$divides" = "0:0:same" ] && [ "$with_fence" = "0:1:handout" ] && [ "$with_markers" = "0:0:handout" ] \
   && [ "$one_line" = "00:0:1:handout" ] && [ "$half" = "0:handout" ] && [ "$broken" = "0:0:handout:1" ]; then
   pass "a Pause's page keeps its two forms only when dw's filter gives each reader exactly their form, and is the Handout's form otherwise"
 else
-  fail "debug_page_for_readers: a page that divides '$divides' (0:0:same) | a fence left open '$with_fence' (0:1:handout) | marker lines of its own '$with_markers' (0:1:handout) | one line off '$one_line' (00:0:1:handout) | a form missing '$half' (0:handout) | a marker without its partner '$broken' (0:0:handout:1: the Handout's form, not announced, and one dw explain refuses)"
+  fail "debug_page_for_readers: a page that divides '$divides' (0:0:same) | a fence left open '$with_fence' (0:1:handout) | marker lines of its own '$with_markers' (0:0:handout: not announced, dw explain refuses its markers) | one line off '$one_line' (00:0:1:handout) | a form missing '$half' (0:handout) | a marker without its partner '$broken' (0:0:handout:1: the Handout's form, not announced, and one dw explain refuses)"
 fi
 
 # Value: protects=a Pause's page lists its step only when the Note can add that step: with an earlier step's text
