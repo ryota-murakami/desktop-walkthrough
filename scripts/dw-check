@@ -9614,6 +9614,23 @@ else
   fail "中断 on a reading card: rc=$pause_rc out=$(cat "$read_home/pause.out") err=$(cat "$read_home/pause.err")"
 fi
 
+# Value: protects=issue 80: the line 中断 of a reading card prints asks the agent for nothing on the bar: the HUD shows the
+#   pause there itself, at once, and asks the user for their message; the agent still asks nothing and waits for it;
+#   fails_when=take_ask_answer asks for a dw say again ("Say it on the bar": a model round trip before the user sees that
+#   the press was taken, 64 s in the owner's walkthrough of 2026-12-16), or drops "ask nothing" or "wait for their message";
+#   seam=the line the case above printed (pause.out);
+#   no_claim=what the HUD shows after the press (W135 and W136 in hud-acting-check); what the agent does with the line (the
+#   manual's eval question pause-reading)
+# Arrange: the run of the case above
+# Act
+pause_line=$(head -n 1 "$read_home/pause.out")
+# Assert
+if [ "$pause_line" = "⏸ 中断: the user paused the reading: ask nothing and wait for their message" ]; then
+  pass "中断 on a reading card asks the agent for nothing on the bar: ask nothing and wait for their message"
+else
+  fail "the pause line of 中断 on a reading card: '$pause_line', expected '⏸ 中断: the user paused the reading: ask nothing and wait for their message'"
+fi
+
 # Value: protects=dw wait-user --wait, on a reading card left open (exit 75), reads the card back from ask.json
 #   and answers its 中断 with the pause line and exit 1;
 #   fails_when=--wait forgets that the open card is a reading card and prints the ❌ line;
@@ -9820,7 +9837,7 @@ wait "$PLAY_PID"; play_pause_rc=$?
 play_pause_lines=$(head -n 2 "$play_home/play.out")
 if [ "$play_next_rc" = 0 ] && [ "$play_next_lines" = "✅ 次へ: the user answered yes / finished
 $play_line" ] && [ "$play_next_mark" = used ] \
-  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "⏸ 中断: the user paused the reading: ask nothing. Say it on the bar and wait for their message
+  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "⏸ 中断: the user paused the reading: ask nothing and wait for their message
 $play_line" ] && [ ! -e "$play_home/ask-playground" ]; then
   pass "after a Playground press, 次へ and 中断 print the reminder on the line after ✅ and ⏸, and use the mark up"
 else

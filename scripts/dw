@@ -1543,9 +1543,10 @@ take_ask_answer() {
     exit 0
   fi
   journal "  → 「${no_label}」"
-  # 中断 on a reading card is a break: a question would come from the mirror, so the agent asks nothing
+  # 中断 on a reading card is a break: a question would come from the mirror, so the agent asks nothing. The HUD says the
+  # pause on the bar itself and asks the user for the message: a dw say of it would only cost a model round trip
   if [ "$reading" = true ]; then
-    echo "⏸ ${no_label}: the user paused the reading: ask nothing. Say it on the bar and wait for their message"
+    echo "⏸ ${no_label}: the user paused the reading: ask nothing and wait for their message"
   else
     echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
   fi
