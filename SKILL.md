@@ -108,6 +108,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 
 - A wait that may outlast a foreground call runs as a background task whose last command is the wait itself with `--until-answered` (`$DW wait-user --read "…" --until-answered`), and nothing after it: it has no time limit, and the task's exit status is then the answer. Read it in a call that does nothing else, then act. After a 76, wait again the same way: `$DW wait-user --wait --until-answered`. Write notes for the record's `README.md` before you start a wait; once it runs, end the turn, with no command after it.
 - Answer a question from the user in text first, in two to five sentences, before any command; a demonstration on the app comes after, when it adds something.
+- `[HUD] ミラーに仮の答えを表示しました` means the user has read a small model's answer to their question: open yours with 「仮の答えは合っています。」 or 「仮の答えを直します：」 and write only what it missed or got wrong; if you already answered, write again only to correct an error.
 - A walkthrough runs in a session of its own; on Claude Code `$DW effort` sets how hard you think during it (`medium` by default).
 - A press is acknowledged for you: the bar shows it on its way, then that it arrived, and its line completes at your first tool call. Make that first action a quick `$DW say` of what you understood, before any long preparation.
 

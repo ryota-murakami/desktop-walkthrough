@@ -128,6 +128,10 @@ _Avoid_: message box, text box, prompt box
 What the user sends to the Session to start or steer a turn.
 _Avoid_: message (every Row is a message of some kind)
 
+**Quick answer**:
+An answer to a Prompt sent from the Mirror, made within seconds by a small model from what the user looked at as they sent it (the Explainer's page, the open Note) and shown under that Prompt as `仮の答え` while the Session's own answer is on its way. The Session then confirms or corrects it. A Prompt that is an instruction, or that the page and the Note do not answer, gets none.
+_Avoid_: draft answer (a Draft is unsent text), preview, preliminary answer
+
 **Draft**:
 Text in the Input box that has not been sent. While the box has the keyboard, and for 30 s after a Draft lost it, the agent's screen steps wait (`typing`); after that the Mirror's button carries a dot.
 _Avoid_: unsent message, pending input (that is a press on its way to the Session)

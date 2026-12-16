@@ -28,6 +28,12 @@ While `dw` narrates or acts, the bar shows `<Agent> using Mac` (`Claude` or `Ant
 
 While the user writes in the Mirror's Input box, `dw` waits before it acts on the screen (`typing`). A draft they leave there (another app came to the front, the box lost the keyboard) holds `dw` for 30 s more, and the bar says 「ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）」; after that `dw` goes on and the Mirror's button carries a dot until the draft is sent, cleared or typed in again. Nothing is held while the Mirror is concealed or the HUD hidden.
 
+## A question from the Mirror
+
+Under the Mirror's Input box a dim line follows the Prompt just sent, in the bar's words: `送信中…`, then `Claude Code に届きました` (the agent's app) for 4 s. A send that is late or failed shows nothing there: the bar's orange line says it.
+
+A question about the page on the Explainer or the open Note gets a Quick answer from a small model within a few seconds, while you work on your own: under the question's row, hung with `⎿` and without `⏺`, labelled in the suggestion colour with what it was made from (`仮の答え（ページ 3 から）`, `仮の答え（メモから）`, `仮の答え（ページ 3 とメモから）`), its text drawn like a reply. When your answer begins it dims and its label reads `仮の答え（Claude の答えは下）`. An instruction to you, a question the page and the Note do not answer, an answer that would come after yours, and a Stop show none. You are told of a shown one in a `[HUD] ミラーに仮の答えを表示しました` message. `$DW quick-answer off` turns them off (Claude Code only).
+
 ## Reading marks
 
 Each block has a 読んだ ▼ button and notes have 理解した (HUD plays sounds, updates `✓ 4/9`, shows achievements and clear banners). `$DW explain --progress` prints what was marked.

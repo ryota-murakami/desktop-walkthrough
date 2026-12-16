@@ -329,7 +329,7 @@ The past incidents of `references/pitfalls.md` (issue 84): each row there names 
 | W128 | no window of the HUD lies above the status bar's level but the effects layer, one above it, and the Mirror is no non-activating panel and can take the keyboard | the same |
 | W129 | the first frame `note-shown.json` holds for a Note is the Note panel's frame one second later, for a Note that opens the panel and for a longer one that takes its place, both with the page `dw note` writes | `dw note` prints that frame at its first look (every 0.05 s): a frame reported before the Note was placed, or one the measure on screen then changes, would send the agent to a rectangle the Note has left (issue 80) |
 
-The Quick answer of issue 80 (`hud-tests/acting/QuickAnswer.swift`): what the HUD sends with a Prompt from the Mirror and what it hands the Mirror's page. The Bridge's side is held by `hooks/register.test.ts` and `hooks/quick.test.ts`, the page's by `packages/mirror/src/quickAnswer.spec.tsx`.
+The Quick answer of issue 80 (`hud-tests/acting/QuickAnswer.swift`): what the HUD sends with a Prompt from the Mirror and what it hands the Mirror's page. The Bridge's side is held by `hooks/register.test.ts` and `hooks/quick.test.ts`, the page's by `packages/mirror/src/quickAnswer.spec.tsx`. What the small model answers is asked by hand: `scripts/quick-answer-eval.mjs` sends the ten pairs of `fixtures/quick-answer/pairs.json` to the real model with the Bridge's own instructions and prompt (`hooks/quickPrompt.ts`), and prints each pair's result and time.
 
 | Id | What | When it fails |
 | --- | --- | --- |
