@@ -715,7 +715,7 @@ extension ActingCheck {
         //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting
         //   border and the hint are the label colour;
         //   fails_when=the box is see-through again, ignores the zoom, shows no difference with the keyboard, or
-        //   VoiceOver meets views without a name;
+        //   VoiceOver meets views without a name or the grip before the text;
         //   no_claim=the pixels on screen; the display setting that is not in force on this Mac
         var w158 = Expectation()
         // Arrange: the Mirror at its most see-through, zoom 1.2, the box without the keyboard
@@ -743,6 +743,15 @@ extension ActingCheck {
         let voiceOver = [box.textView.accessibilityLabel() ?? "", box.textView.accessibilityHelp() ?? "", box.sendButton.accessibilityLabel() ?? "",
                          box.grip.accessibilityLabel() ?? "", box.grip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.grip.accessibilityValue() ?? "none")"]
         let hintWords = box.hintLabel.stringValue
+        /// The roles of the accessibility elements under an element, in the order VoiceOver walks them.
+        func roles(under element: Any) -> [NSAccessibility.Role] {
+            guard let node = element as? NSAccessibilityProtocol else { return [] }
+            var found: [NSAccessibility.Role] = []
+            if node.isAccessibilityElement(), let role = node.accessibilityRole() { found.append(role) }
+            for child in node.accessibilityChildren() ?? [] { found += roles(under: child) }
+            return found
+        }
+        let order = roles(under: box).filter { [.textArea, .button, .slider].contains($0) }.map { $0.rawValue }
         // Act: the failures' colours as the light and the dark appearance resolve them, by their contrast with the
         // box's ground there (white, and the dark text background)
         func contrast(_ colour: NSColor, in name: NSAppearance.Name) -> Double {
@@ -774,6 +783,7 @@ extension ActingCheck {
         w158.equal(sizesAtZoom12, [18, 14], "the text's and the hint's size at zoom 1.2")
         w158.equal(sizesAtZoom06, [12, 11], "the text's and the hint's size at zoom 0.6: the text is 12 pt at least")
         w158.equal(box.textView.insertionPointColor == accent, true, "the caret in the accent")
+        w158.equal(order, ["AXTextArea", "AXButton", "AXSlider"], "the order VoiceOver walks the box's elements in: the text, the send button, the grip")
         w158.equal(failureContrast, [true, true, true, true, true, true, true, true],
                    "4.5 : 1 at least against the box's ground: the words of a Prompt not sent and of a Draft not saved, in the light and the dark appearance, each also with Increase Contrast")
         w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "3"],
