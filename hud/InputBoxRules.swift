@@ -443,8 +443,15 @@ enum DraftSaveRule {
     static let pause: TimeInterval = 0.5
     /// The longest a change of the committed text waits for its write, in seconds.
     static let longestWait: TimeInterval = 2
-    /// The largest Draft file that is read back, in bytes.
+    /// The largest Draft that is written and read back, in bytes of UTF-8.
     static let largestFile = 1_048_576
+
+    /// True for a Draft the file may hold. One that is larger is not written: the HUD's next start would not
+    /// read it back (a file of that size at the Draft's path is nothing the box wrote), and the box would come
+    /// up empty with no word about it.
+    ///
+    /// @param text - The committed text.
+    static func fits(_ text: String) -> Bool { text.utf8.count <= largestFile }
 
     /// The committed text after a change.
     ///

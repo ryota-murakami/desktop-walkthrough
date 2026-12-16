@@ -1,5 +1,5 @@
 // Phase L of the acting check (issue 98): the Mirror's Input box as the HUD's own text view. The Draft on disk
-// (W150 to W155), one HUD for one state folder (W156), the box's sizes (W157) and its look (W158), read from the
+// (W150 to W155, W163), one HUD for one state folder (W156), the box's sizes (W157) and its look (W158), read from the
 // HUD's own views and files on the check's clock. Text goes into the box without a key, as a dictation tool puts
 // it there, and the box's keys are pressed through `InputBox.press`, which is what the text view calls for a real
 // key. Real keys, a real input method and real clicks are hud-mirror-pointer-check's (P5 to P17).
@@ -24,7 +24,7 @@ extension ActingCheck {
         hud.inputBox.tick()
     }
 
-    /// W150 to W158.
+    /// W150 to W158, and the cases the design review of the built box added (W163 on).
     func phaseInputBox() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -203,6 +203,33 @@ extension ActingCheck {
         w153.equal(log.contains("書けない下書き"), false, "the log holds the Draft's text")
         w153.equal(recovered, ["書ける下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the next change, the file writable")
         report.record("W153", "a Draft that cannot be written is said in the box and to VoiceOver, named in the log without its text, and written at the next change", w153)
+
+        // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
+        //   written: the row says the Draft is not saved and the file keeps the last text that fit;
+        //   fails_when=a Draft over 1 MB goes to the file, and the next HUD starts with an empty box and no word about it;
+        //   seam=a text of 1 MB and one byte put into the box without a key;
+        //   no_claim=what the next HUD shows (W151 reads a Draft back), and how fast AppKit lays out such a text
+        var w163 = Expectation()
+        // Arrange: a Draft on file
+        boxText("ファイルにある下書き")
+        settle()
+        pass(0.6)
+        let onFileBefore = draftOnFile ?? "(no file)"
+        // Act: a text of 1 MB and one byte, and its write comes due
+        boxText(String(repeating: "a", count: 1_048_577))
+        settle()
+        pass(0.6)
+        let tooLarge = [draftOnFile ?? "(no file)", boxHint]
+        // Act: a text that fits again
+        boxText("収まる下書き")
+        settle()
+        pass(0.6)
+        let fitsAgain = [draftOnFile ?? "(no file)", boxHint]
+        // Assert
+        w163.equal(onFileBefore, "ファイルにある下書き", "the Draft file before the large text")
+        w163.equal(tooLarge, ["ファイルにある下書き", "下書きを保存できませんでした"], "the Draft file and the hint with 1,048,577 bytes in the box")
+        w163.equal(fitsAgain, ["収まる下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint with a short text in the box again")
+        report.record("W163", "a Draft over 1 MB is not written: the box says it is not saved, and the file keeps the last text that fit", w163)
 
         // W154. Value: protects=issue 98: text that reaches the box without a key (a dictation tool's insertText,
         //   accessibility) counts like typed text for `typing`, the Draft file, the hint and the send button; and one Esc

@@ -750,7 +750,8 @@ final class InputBox: NSView, NSTextViewDelegate {
     ///
     /// Called when the Draft is due, when a Prompt was sent, and by {@link flushDraft}. A write that fails shows
     /// its hint and leaves one line in `hud.log` that names the error and never the text; the next change tries
-    /// again.
+    /// again. A Draft over 1 MB counts as such a failure ({@link DraftSaveRule.fits}): the file keeps the last
+    /// text that fit.
     ///
     /// @returns False when the file could not be written or removed.
     @discardableResult
@@ -762,6 +763,8 @@ final class InputBox: NSView, NSTextViewDelegate {
             if committedText.isEmpty {
                 if exists(mirrorDraftPath) { try FileManager.default.removeItem(atPath: mirrorDraftPath) }
             } else {
+                // A Draft the next start would not read back is not written
+                guard DraftSaveRule.fits(committedText) else { throw POSIXError(.EFBIG) }
                 try Self.writePrivately(committedText, to: mirrorDraftPath)
             }
             savedText = committedText

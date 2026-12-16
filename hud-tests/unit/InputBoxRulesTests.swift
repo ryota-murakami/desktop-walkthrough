@@ -354,8 +354,9 @@ func inputBoxDraftTests(_ report: TestReport) {
     // Value: protects=issue 98's review: the Draft file follows the committed text 0.5 s after its last change and
     //   2 s after its first unsaved change at the latest, and a composition (also one over committed text) neither
     //   reaches the file nor holds the write back;
-    //   fails_when=typing without a pause never writes, or a conversion done again drops a part of the text from the file;
-    //   no_claim=the write itself and its moments in the running HUD (W150, P17)
+    //   fails_when=typing without a pause never writes, a conversion done again drops a part of the text from the file,
+    //   or the size a Draft is written up to differs from the size it is read back up to;
+    //   no_claim=the write itself and its moments in the running HUD (W150, W163, P17)
     report.test("U363", "the committed text is written 0.5 s after its last change and 2 s after its first at the latest, and a composition never reaches it") { expect in
         // Arrange & Act: what counts as committed
         let typed = DraftSaveRule.committed(text: "日本語を", isComposing: false, previous: "日本語")
@@ -366,10 +367,15 @@ func inputBoxDraftTests(_ report: TestReport) {
         let whileTyping = DraftSaveRule.due(lastChange: 11.8, firstUnsaved: 10)
         let atTheCap = DraftSaveRule.due(lastChange: 12.3, firstUnsaved: 10)
         let saved = DraftSaveRule.due(lastChange: nil, firstUnsaved: nil)
+        // What the file may hold: 1 MB of UTF-8, and a Japanese letter is three bytes of it
+        let fits = [String(repeating: "a", count: 1_048_576), String(repeating: "a", count: 1_048_577),
+                    String(repeating: "あ", count: 349_525), String(repeating: "あ", count: 349_526)].map { DraftSaveRule.fits($0) }
         // Assert
         expect.equal([typed, composing, convertingAgain], ["日本語を", "日本語を", "日本語を"],
                      "the committed text after typing, during a composition, during a conversion of committed text again")
         expect.equal([afterOneChange, whileTyping, atTheCap, saved], [10.5, 12, 12, nil],
                      "the write is due: after one change at 10 s, with changes up to 11.8 s, up to 12.3 s, with nothing unsaved")
+        expect.equal(fits, [true, false, true, false],
+                     "the file may hold a Draft of 1,048,576 bytes, of one more, of 349,525 Japanese letters (1,048,575 bytes), of one more letter")
     }
 }
