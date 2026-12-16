@@ -8492,7 +8492,8 @@ fi
 #   with exit 2 and the option's name on standard error; a relative --tree names a folder of the caller's;
 #   fails_when=the option's `shift 2` shifts nothing and the script reads the same word for ever: a CI job with a
 #   mistyped call would hang until its time limit; or --tree is looked up beside the script after it changed folder,
-#   and the bench measures another checkout or refuses a good one;
+#   and the bench measures another checkout or refuses a good one; or a --tree that cannot be entered is taken for
+#   none, and the bench measures its own checkout without a word;
 #   why_new=the cases above pass a mistyped option, never one whose value is missing;
 #   seam=a copy of the script; a limit of 10 s ends a script that reads on for ever (exit 142);
 #   no_claim=that the bench measures anything (that needs a screen session: CI's HUD job runs it)
@@ -8510,15 +8511,23 @@ bench_tree_code=$?
 # Act: a relative --tree that is no folder where the caller stands
 (cd "$scratch" && perl -e 'alarm 10; exec @ARGV' arguments/scripts/hud-typing-bench --tree scripts-of-nowhere > /dev/null 2> "$scratch/arguments/bench-no-tree.err")
 bench_no_tree_code=$?
+# Act: a --tree that is a folder nobody may enter (root enters every folder: there the answer is taken as given)
+mkdir -p "$scratch/arguments/closed"
+chmod 000 "$scratch/arguments/closed"
+(cd "$scratch" && perl -e 'alarm 10; exec @ARGV' arguments/scripts/hud-typing-bench --tree arguments/closed > /dev/null 2> "$scratch/arguments/bench-closed-tree.err")
+bench_closed_tree="exit $?, $(head -n 1 "$scratch/arguments/bench-closed-tree.err")"
+chmod 700 "$scratch/arguments/closed"
+[ "$(id -u)" != 0 ] || bench_closed_tree="exit 1, hud-typing-bench: --tree arguments/closed cannot be entered"
 # Assert
 if [ "$bench_lines" = "--tree: exit 2, hud-typing-bench: --tree takes a value; --keys: exit 2, hud-typing-bench: --keys takes a value; --load: exit 2, hud-typing-bench: --load takes a value; --box: exit 2, hud-typing-bench: --box takes a value; --rows: exit 2, hud-typing-bench: --rows takes a value; --shape: exit 2, hud-typing-bench: --shape takes a value; --typing: exit 2, hud-typing-bench: --typing takes a value; " ] \
   && [ "$bench_tree_code" = 1 ] \
   && [ "$(head -n 1 "$scratch/arguments/bench-tree.err")" = "hud-typing-bench: $scratch/arguments has no hud/ or no packages/mirror/dist/index.html" ] \
   && [ "$bench_no_tree_code" = 1 ] \
-  && [ "$(head -n 1 "$scratch/arguments/bench-no-tree.err")" = "hud-typing-bench: --tree scripts-of-nowhere is no folder" ]; then
+  && [ "$(head -n 1 "$scratch/arguments/bench-no-tree.err")" = "hud-typing-bench: --tree scripts-of-nowhere is no folder" ] \
+  && [ "$bench_closed_tree" = "exit 1, hud-typing-bench: --tree arguments/closed cannot be entered" ]; then
   pass "an option of scripts/hud-typing-bench without its value stops the bench with exit 2, named on standard error, and a relative --tree is the caller's folder"
 else
-  fail "hud-typing-bench options without a value: $bench_lines; a relative --tree: exit $bench_tree_code, $(head -n 1 "$scratch/arguments/bench-tree.err"); one that is no folder: exit $bench_no_tree_code, $(head -n 1 "$scratch/arguments/bench-no-tree.err")"
+  fail "hud-typing-bench options without a value: $bench_lines; a relative --tree: exit $bench_tree_code, $(head -n 1 "$scratch/arguments/bench-tree.err"); one that is no folder: exit $bench_no_tree_code, $(head -n 1 "$scratch/arguments/bench-no-tree.err"); one that cannot be entered: $bench_closed_tree"
 fi
 
 # Written for the review before issue 98's pull request.

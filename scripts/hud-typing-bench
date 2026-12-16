@@ -83,7 +83,9 @@ case "$typing" in plain|japanese) ;; *) echo "hud-typing-bench: --typing takes p
 # run: after the change of folder its name could be another checkout's, beside the script
 if [ -n "$tree" ]; then
   [ -d "$tree" ] || { echo "hud-typing-bench: --tree $tree is no folder" >&2; exit 1; }
-  tree=$(cd "$tree" && pwd)
+  # A folder that cannot be entered would leave nothing here, and the run would measure this checkout in its place
+  entered=$(cd "$tree" 2>/dev/null && pwd) || { echo "hud-typing-bench: --tree $tree cannot be entered" >&2; exit 1; }
+  tree="$entered"
 fi
 cd "$(dirname "$0")/.." || exit 1
 here=$(pwd)
