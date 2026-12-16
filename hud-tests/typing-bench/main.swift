@@ -96,20 +96,43 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
         return answer as? String == "ok"
     }
 
-    /// What taking one Transcript cost the page, in milliseconds: inside `receiveTranscript`, and until the next frame.
-    private(set) var takes: [(inCall: Double, toFrame: Double)] = []
+    /// What taking one Transcript cost the page, in milliseconds from the start of `receiveTranscript`: to its
+    /// return, to the end of the page's own drawing pass (the microtasks queued by the call), and to the next frame.
+    private(set) var takes: [(inCall: Double, drawn: Double, toFrame: Double)] = []
 
     /// Wrap the page's `receiveTranscript` so that it reports how long each Transcript took it.
     func timeTranscripts() {
         let code = "(function(){var m=window.dwMirror;if(!m||m.benchWrapped)return;var take=m.receiveTranscript;m.benchWrapped=true;"
-            + "m.receiveTranscript=function(d){var a=performance.now();var r=take(d);var b=performance.now();"
-            + "requestAnimationFrame(function(){window.webkit.messageHandlers.typingBench.postMessage({inCall:b-a,toFrame:performance.now()-a})});return r}})()"
+            + "m.receiveTranscript=function(d){var a=performance.now();var r=take(d);var b=performance.now();var c=b;"
+            + "Promise.resolve().then(function(){c=performance.now()});"
+            + "requestAnimationFrame(function(){window.webkit.messageHandlers.typingBench.postMessage({inCall:b-a,drawn:c-a,toFrame:performance.now()-a})});return r}})()"
         hud.mirrorPage.webView.evaluateJavaScript(code, completionHandler: nil)
+    }
+
+    /// Start a watch of the page's main thread: a timer every 5 ms, whose late ticks say how long the thread was busy.
+    func watchThread() {
+        let code = "(function(){var n=performance.now();var w=window.dwBenchWatch={last:n,start:n,busy:0,worst:0};"
+            + "setInterval(function(){var t=performance.now(),g=t-w.last;w.last=t;if(g>25){w.busy+=g-5;if(g>w.worst)w.worst=g}},5)})()"
+        hud.mirrorPage.webView.evaluateJavaScript(code, completionHandler: nil)
+    }
+
+    /// How busy the page's main thread was since {@link watchThread}: its share of the time, and its longest stall in ms.
+    func threadWatch() -> (share: Double, worst: Double)? {
+        var answer: Any?
+        var done = false
+        hud.mirrorPage.webView.evaluateJavaScript("(function(){var w=window.dwBenchWatch;return [w.busy/(performance.now()-w.start),w.worst]})()") { value, _ in
+            answer = value
+            done = true
+        }
+        _ = reach(within: 5) { done }
+        guard let pair = answer as? [NSNumber], pair.count == 2 else { return nil }
+        return (pair[0].doubleValue, pair[1].doubleValue)
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if let cost = message.body as? [String: Any] {
-            takes.append(((cost["inCall"] as? NSNumber)?.doubleValue ?? 0, (cost["toFrame"] as? NSNumber)?.doubleValue ?? 0))
+            func number(_ key: String) -> Double { (cost[key] as? NSNumber)?.doubleValue ?? 0 }
+            takes.append((number("inCall"), number("drawn"), number("toFrame")))
             return
         }
         length = (message.body as? NSNumber)?.intValue ?? length
@@ -151,6 +174,34 @@ final class NativeBox: NSObject, TypingBox {
 
     func hasKeyboard() -> Bool {
         hud.mirror.isKeyWindow && hud.mirror.firstResponder is NSTextView && hud.input.currentEditor() != nil
+    }
+}
+
+/// Watches the HUD's main thread: a ping every 5 ms from another thread, whose wait on the main queue says how long
+/// the thread was busy.
+///
+/// Why it exists: a key reaches the page through the HUD's main thread, and the page's frame comes back through it,
+/// so a key can wait for either thread. The bench reports both, and the fix goes where the time is.
+final class MainThreadWatch {
+    /// How long each ping waited, in ms. Read and written on the main thread only.
+    private var waits: [Double] = []
+    private var isRunning = true
+
+    func start() {
+        Thread.detachNewThread { [weak self] in
+            while self?.isRunning == true {
+                let sent = ProcessInfo.processInfo.systemUptime
+                DispatchQueue.main.async { self?.waits.append((ProcessInfo.processInfo.systemUptime - sent) * 1000) }
+                usleep(5000)
+            }
+        }
+    }
+
+    /// The share of pings that waited over 10 ms (each stands for 5 ms of time), and the longest wait in ms.
+    func stop() -> (share: Double, worst: Double) {
+        isRunning = false
+        guard !waits.isEmpty else { return (0, 0) }
+        return (Double(waits.filter { $0 > 10 }.count) / Double(waits.count), waits.max() ?? 0)
     }
 }
 
@@ -237,6 +288,9 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     guard reach(within: 10, { box.hasKeyboard() }) else { fail("the box did not take the keyboard within 10 s") }
     writer.start(perSecond: boxKind == "page" ? updatesPerSecond : 0)
     spin(1.0)
+    let mainThread = MainThreadWatch()
+    mainThread.start()
+    (box as? PageBox)?.watchThread()
 
     let source = CGEventSource(stateID: .hidSystemState)
     var times: [Double] = []
@@ -267,11 +321,15 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         return String(format: "%.0f", times[min(times.count - 1, Int((Double(times.count) * share).rounded(.down)))])
     }
     let size = ((try? FileManager.default.attributesOfItem(atPath: "\(scratchFolder)/bridge/mirror-transcript.json"))?[.size] as? NSNumber)?.intValue ?? 0
-    var cost = ""
+    // Which thread the keys waited for: the page's, read before the HUD's watch stops
+    let pageThread = (box as? PageBox)?.threadWatch()
+    let hudThread = mainThread.stop()
+    var cost = String(format: "\tHUD main thread busy=%.0f%% (longest %.0f ms)", hudThread.share * 100, hudThread.worst)
+    if let pageThread { cost += String(format: "\tpage thread busy=%.0f%% (longest %.0f ms)", pageThread.share * 100, pageThread.worst) }
     if let page = box as? PageBox, !page.takes.isEmpty {
-        let inCall = page.takes.map(\.inCall).sorted(), toFrame = page.takes.map(\.toFrame).sorted()
-        cost = String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms to the next frame (medians)",
-                      page.takes.count, inCall[inCall.count / 2], toFrame[toFrame.count / 2])
+        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        cost += String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms drawn, %.0f ms to the next frame (medians)",
+                       page.takes.count, median(page.takes.map(\.inCall)), median(page.takes.map(\.drawn)), median(page.takes.map(\.toFrame)))
     }
     print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB\(cost)")
     exit(0)
