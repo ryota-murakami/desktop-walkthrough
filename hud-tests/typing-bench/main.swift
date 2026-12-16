@@ -1,8 +1,11 @@
 // Entry point of the typing bench (issue 98), built and run by scripts/hud-typing-bench. Compiled with every
 // hud/*.swift but hud/main.swift, hud-tests/mirror-pointer/Driver.swift and hud-tests/typing-bench/*.swift.
 //
-// Usage: hud-typing-bench <scratch state folder> --box page|native [--keys N] [--updates N] [--reply-blocks N] [--label TEXT]
-//   --reply-blocks N  how many blocks (a paragraph, a code block and a table each) the reply that grows holds (default 18)
+// Usage: hud-typing-bench <scratch state folder> --box page|native [--keys N] [--updates N] [--rows N]
+//                         [--shape walkthrough|tables] [--label TEXT]
+//   --rows N   how many Rows the Transcript holds before the rewrites begin (default 560, about 600 KB)
+//   --shape    walkthrough (default): Rows in the mix of a real walkthrough, each rewrite a tool call that begins or ends;
+//              tables: replies of 18 code blocks and 18 tables each, the last reply growing (what tables cost the page)
 //   The folder is always the first argument: the HUD takes its state folder from it. HUD_TYPING_BENCH_RUN names
 //   this run, and the folder must hold a marker with the same name.
 // It prints one line: the label, the box, how many keys, and the median, the 95th percentile and the worst time
@@ -26,7 +29,8 @@ func option(_ name: String, _ fallback: String) -> String {
 let boxKind = option("--box", "page")
 let keyCount = max(1, Int(option("--keys", "40")) ?? 40)
 let updatesPerSecond = max(0, Double(option("--updates", "0")) ?? 0)
-let replyBlocks = max(0, Int(option("--reply-blocks", "18")) ?? 18)
+let rowCount = max(2, Int(option("--rows", "560")) ?? 560)
+let transcriptShape = option("--shape", "walkthrough")
 let label = option("--label", "\(boxKind)")
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
@@ -230,40 +234,124 @@ final class MainThreadWatch {
     }
 }
 
-/// Rewrites the Transcript and the live state as a Bridge does while the agent writes: the last reply grows.
+/// Rewrites the Transcript and the live state as a Bridge does while the agent works.
+///
+/// Why it has two shapes: what a Transcript costs the page depends on what its Rows hold. `walkthrough` is the mix
+/// of a real walkthrough (read off the Transcript of one on 2026-12-16: 94 Rows in 103 KB, of them 47 tool calls
+/// holding three quarters of the bytes, 20 prompts, 16 short replies with one table between them, 11 turn ends),
+/// and each rewrite is a tool call that begins or ends, which is when a Bridge rewrites the file. `tables` is
+/// replies of 18 code blocks and 18 tables each with the last reply growing: it shows what tables cost the page.
 final class TranscriptWriter {
     private let folder: String
     private var timer: DispatchSourceTimer?
+    /// `tables`: what the last reply grew by.
     private var tail = ""
+    /// `walkthrough`: the tool calls added by the rewrites; the last one may still run.
+    private var calls: [[String: Any]] = []
     private var written = 5200
     let rows: Int
+    let shape: String
 
-    init(folder: String, rows: Int) {
+    init(folder: String, rows: Int, shape: String) {
         self.folder = folder
         self.rows = rows
+        self.shape = shape
     }
 
-    /// One long Transcript: prompts and replies with a code block and a table each.
-    func document() -> String {
+    /// A text of the last Row the first Transcript holds: once the page shows it, the whole Transcript is drawn.
+    var lastText: String { shape == "tables" ? "以上です（\(rows / 2 - 1)）" : "ここまでが最後の返事です" }
+
+    /// What a shell command printed: lines of a log, about `bytes` long.
+    private func printed(_ bytes: Int) -> [String: Any] {
+        let line = "storage/logs/app.log:42 INFO 利用者 17 をグループ 3 に追加しました (membership.created)\n"
+        return ["stdout": String(repeating: line, count: bytes / 60), "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false]
+    }
+
+    /// One shell call that ended, with a command about `command` bytes long and about `output` bytes printed.
+    private func shellCall(_ id: String, command: Int, output: Int) -> [String: Any] {
+        ["kind": "tool", "id": id, "tool": "Bash",
+         "input": ["command": String(repeating: "php artisan test --filter=Membership && ", count: max(1, command / 40)), "description": "テストを実行して結果を見る"],
+         "isRunning": false, "isErrored": false, "isInterrupted": false, "ranMs": 1840, "output": printed(output)]
+    }
+
+    /// Rows in the mix of a real walkthrough: per turn a prompt, five tool calls, two short replies and the turn's end.
+    private func walkthroughRows() -> [[String: Any]] {
+        let prose = "この関数は、利用者とグループを結ぶ行を作ります。`membership` の行が無いと、権限の計算は先へ進みません。まず `attach` を呼び、次に `sync` で余分な行を消します。"
+        var items: [[String: Any]] = []
+        var turn = 0
+        while items.count < rows - 1 {
+            items.append(["kind": "prompt", "id": "p\(turn)", "text": "質問 \(turn): メンバーシップの行はどこで作られますか？", "origin": "composer"])
+            items.append(shellCall("t\(turn)a", command: 600, output: 280))
+            items.append(["kind": "tool", "id": "t\(turn)b", "tool": "Read", "input": ["file_path": "/srv/app/Models/Membership.php"],
+                          "isRunning": false, "isErrored": false, "isInterrupted": false, "ranMs": 12,
+                          "output": ["type": "text", "file": ["filePath": "/srv/app/Models/Membership.php", "numLines": 34, "startLine": 1, "totalLines": 34,
+                                                             "content": String(repeating: "    public function attach(User $user, Group $group): void\n", count: 34)]]])
+            items.append(shellCall("t\(turn)c", command: 1700, output: 4000))
+            items.append(["kind": "reply", "id": "r\(turn)a", "text": prose + "\n\n- 一つ目: 行を作る\n- 二つ目: 余分な行を消す\n- 三つ目: 権限を計算し直す", "isFirstOfReply": true])
+            items.append(shellCall("t\(turn)d", command: 190, output: 1000))
+            items.append(shellCall("t\(turn)e", command: 120, output: 0))
+            var answer = prose + prose + "\n\n" + prose
+            // One reply in four holds a code block, one in eight a table
+            if turn % 4 == 0 { answer += "\n\n```php\nforeach ($members as $member) {\n    $this->attach($member, $group);\n}\n```" }
+            if turn % 8 == 0 { answer += "\n\n| 列 | 意味 |\n| --- | --- |\n| user_id | 利用者 |\n| group_id | グループ |" }
+            items.append(["kind": "reply", "id": "r\(turn)b", "text": answer, "isFirstOfReply": true])
+            items.append(["kind": "turn-duration", "id": "d\(turn)", "word": "Churned", "durationMs": 48_000 + turn])
+            turn += 1
+        }
+        items.append(["kind": "reply", "id": "r-last", "text": "ここまでが最後の返事です。", "isFirstOfReply": true])
+        return items + calls
+    }
+
+    /// Prompts and replies with 18 code blocks and 18 tables each; the last reply grows.
+    private func tableRows() -> [[String: Any]] {
         let block = "この関数は、利用者とグループを結ぶ行を作ります。`membership` の行が無いと、権限の計算は先へ進みません。\n\n"
             + "```php\nforeach ($members as $member) {\n    $this->attach($member, $group);\n}\n```\n\n| 列 | 意味 |\n| --- | --- |\n| user_id | 利用者 |\n| group_id | グループ |\n"
         var items: [[String: Any]] = []
         for index in 0..<(rows / 2) {
             items.append(["kind": "prompt", "id": "p\(index)", "text": "質問 \(index): メンバーシップって何？", "origin": "composer"])
-            // The last reply is the one that grows; it holds as many blocks as the run asks for
-            let isLast = index == rows / 2 - 1
-            let text = String(repeating: block, count: isLast ? replyBlocks : 18) + "\n\n以上です（\(index)）。" + (isLast ? tail : "")
+            let text = String(repeating: block, count: 18) + "\n\n以上です（\(index)）。" + (index == rows / 2 - 1 ? tail : "")
             items.append(["kind": "reply", "id": "r\(index)", "text": text, "isFirstOfReply": true])
         }
-        // The Session's id comes first, as a Bridge writes it: the HUD reads it from the document's first bytes
-        let rowsJSON = String(data: (try? JSONSerialization.data(withJSONObject: items)) ?? Data(), encoding: .utf8) ?? "[]"
-        return "{\"v\":1,\"sessionId\":\"typing-bench-session\",\"dropped\":0,\"rows\":\(rowsJSON)}"
+        return items
     }
 
+    /// The Transcript as the file holds it, and how many Rows it has.
+    func document() -> (json: String, rows: Int) {
+        let items = shape == "tables" ? tableRows() : walkthroughRows()
+        // The Session's id comes first, as a Bridge writes it: the HUD reads it from the document's first bytes
+        let rowsJSON = String(data: (try? JSONSerialization.data(withJSONObject: items)) ?? Data(), encoding: .utf8) ?? "[]"
+        return ("{\"v\":1,\"sessionId\":\"typing-bench-session\",\"dropped\":0,\"rows\":\(rowsJSON)}", items.count)
+    }
+
+    /// How many Rows the Transcript last written holds.
+    private(set) var rowsWritten = 0
+
     func write() {
-        try? document().write(toFile: "\(folder)/bridge/mirror-transcript.json", atomically: true, encoding: .utf8)
-        let live = "{\"v\":1,\"isBusy\":true,\"startedAt\":1795000000000,\"spinner\":{\"word\":\"Puzzling\",\"suffix\":\"…\",\"mode\":\"responding\"},\"responseLength\":\(written),\"effort\":\"medium\",\"hint\":\"esc to interrupt\"}"
+        let now = document()
+        rowsWritten = now.rows
+        try? now.json.write(toFile: "\(folder)/bridge/mirror-transcript.json", atomically: true, encoding: .utf8)
+        let live = "{\"v\":1,\"isBusy\":true,\"startedAt\":1795000000000,\"spinner\":{\"word\":\"Puzzling\",\"suffix\":\"…\",\"mode\":\"responding\"},\"responseLength\":\(written),\"effort\":\"medium\",\"hints\":[\"esc to interrupt\"]}"
         try? live.write(toFile: "\(folder)/bridge/mirror-live.json", atomically: true, encoding: .utf8)
+    }
+
+    /// What one rewrite changes: a tool call begins, or the one that runs ends with what it printed (`walkthrough`);
+    /// the last reply grows by a sentence (`tables`).
+    private func step() {
+        written += 40
+        guard shape != "tables" else {
+            tail += " 続きの文です。"
+            return
+        }
+        if var last = calls.last, last["isRunning"] as? Bool == true {
+            last["isRunning"] = false
+            last["ranMs"] = 950
+            last["output"] = printed(1800)
+            calls[calls.count - 1] = last
+        } else {
+            calls.append(["kind": "tool", "id": "live\(calls.count)", "tool": "Bash",
+                          "input": ["command": "php artisan test --filter=Membership", "description": "テストを実行して結果を見る"],
+                          "isRunning": true, "isErrored": false, "isInterrupted": false])
+        }
     }
 
     /// Write again `perSecond` times a second, off the main thread, as another process would.
@@ -273,8 +361,7 @@ final class TranscriptWriter {
         source.schedule(deadline: .now() + 1 / perSecond, repeating: 1 / perSecond)
         source.setEventHandler { [weak self] in
             guard let self else { return }
-            self.tail += " 続きの文です。"
-            self.written += 40
+            self.step()
             self.write()
         }
         source.resume()
@@ -286,7 +373,7 @@ let hud = startHUD()
 hud.speak = { _ in }
 
 Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
-    let writer = TranscriptWriter(folder: scratchFolder, rows: 200)
+    let writer = TranscriptWriter(folder: scratchFolder, rows: rowCount, shape: transcriptShape)
     let box: TypingBox
     if boxKind == "page" {
         writer.write()
@@ -296,7 +383,7 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         // The long Transcript has reached the page once its last Row is drawn
         var drawn = false
         _ = reach(within: 30) {
-            hud.mirrorPage.webView.evaluateJavaScript("document.body.innerText.indexOf('以上です（99）')>=0") { value, _ in drawn = (value as? NSNumber)?.boolValue ?? false }
+            hud.mirrorPage.webView.evaluateJavaScript("document.body.innerText.indexOf('\(writer.lastText)')>=0") { value, _ in drawn = (value as? NSNumber)?.boolValue ?? false }
             return drawn
         }
         guard drawn else { fail("the page did not draw the long Transcript within 30 s") }
@@ -361,7 +448,7 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         cost += String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms drawn, %.0f ms to the next frame (medians)",
                        page.takes.count, median(page.takes.map(\.inCall)), median(page.takes.map(\.drawn)), median(page.takes.map(\.toFrame)))
     }
-    print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB\(cost)")
+    print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB in \(writer.rowsWritten) Rows\(cost)")
     exit(0)
 }
 NSApplication.shared.run()

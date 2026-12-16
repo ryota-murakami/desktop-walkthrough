@@ -10,14 +10,18 @@
 # It types into a scratch HUD and loads every core for some seconds: run it only in CI, in a macOS VM, or with hands
 # off a Mac nobody uses. It refuses while a walkthrough's HUD runs.
 #
-# Usage: scripts/hud-typing-bench [--tree <checkout>] [--keys <n>] [--load <n>] [--only page|native] [--reply-blocks <n>] [--keep]
+# Usage: scripts/hud-typing-bench [--tree <checkout>] [--keys <n>] [--load <n>] [--only page|native] [--rows <n>]
+#                                 [--shape walkthrough|tables] [--keep]
 #          --tree <checkout>  build the HUD and take the Mirror's page from this checkout (default: this one), so
 #                             the same bench measures two versions
 #          --keys <n>         keys typed in each row (default 40)
 #          --load <n>         busy loops in the starved rows (default: twice the number of cores)
 #          --only page|native measure one box only
-#          --reply-blocks <n> how many blocks (a paragraph, a code block and a table each) the reply that grows
-#                             holds (default 18): 0 shows what a Transcript costs the page when almost nothing changed
+#          --rows <n>         Rows of the Transcript before the rewrites begin (default 560, about 600 KB, the
+#                             largest seen on 2026-12-16; the one read for the mix held 94 in 103 KB)
+#          --shape <name>     walkthrough (default): Rows in the mix of a real walkthrough, each rewrite a tool call
+#                             that begins or ends; tables: replies of 18 code blocks and 18 tables each, the last
+#                             one growing (what tables cost the page)
 #          --keep             keep the scratch folders
 #        scripts/hud-typing-bench -h | --help   this text
 #
@@ -31,14 +35,15 @@
 # The header comment above is the usage text. It is read before the folder changes below
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
 
-tree=""; keys=40; load=""; only=""; keep=""; reply_blocks=18
+tree=""; keys=40; load=""; only=""; keep=""; rows=560; shape=walkthrough
 while [ $# -gt 0 ]; do
   case "$1" in
     --tree) tree="${2:-}"; shift 2 ;;
     --keys) keys="${2:-}"; shift 2 ;;
     --load) load="${2:-}"; shift 2 ;;
     --only) only="${2:-}"; shift 2 ;;
-    --reply-blocks) reply_blocks="${2:-}"; shift 2 ;;
+    --rows) rows="${2:-}"; shift 2 ;;
+    --shape) shape="${2:-}"; shift 2 ;;
     --keep) keep=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "hud-typing-bench: unknown argument: $1" >&2; exit 2 ;;
@@ -46,7 +51,8 @@ while [ $# -gt 0 ]; do
 done
 case "$keys" in ''|*[!0-9]*) echo "hud-typing-bench: --keys takes a whole number" >&2; exit 2 ;; esac
 case "$only" in ''|page|native) ;; *) echo "hud-typing-bench: --only takes page or native" >&2; exit 2 ;; esac
-case "$reply_blocks" in ''|*[!0-9]*) echo "hud-typing-bench: --reply-blocks takes a whole number" >&2; exit 2 ;; esac
+case "$rows" in ''|*[!0-9]*) echo "hud-typing-bench: --rows takes a whole number" >&2; exit 2 ;; esac
+case "$shape" in walkthrough|tables) ;; *) echo "hud-typing-bench: --shape takes walkthrough or tables" >&2; exit 2 ;; esac
 
 cd "$(dirname "$0")/.." || exit 1
 here=$(pwd)
@@ -129,7 +135,7 @@ JSON
     loads="$loads $!"
   done
   env -u DW_CLAUDE_WINDOW -u DW_OWNER_PID HUD_TYPING_BENCH_RUN="$run" \
-    "$work/hud-typing-bench" "$scratch" --box "$box" --keys "$keys" --updates "$updates" --reply-blocks "$reply_blocks" --label "$label" 2> "$scratch/bench.log"
+    "$work/hud-typing-bench" "$scratch" --box "$box" --keys "$keys" --updates "$updates" --rows "$rows" --shape "$shape" --label "$label" 2> "$scratch/bench.log"
   status=$?
   # shellcheck disable=SC2086
   [ -z "$loads" ] || { kill $loads 2>/dev/null; wait $loads 2>/dev/null; }
@@ -137,7 +143,7 @@ JSON
   return "$status"
 }
 
-echo "hud-typing-bench: tree $(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo "$tree"), macOS $(sw_vers -productVersion), $cores cores, $keys keys a row, $load busy loops in the starved rows"
+echo "hud-typing-bench: tree $(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo "$tree"), macOS $(sw_vers -productVersion), $cores cores, $keys keys a row, a Transcript of $rows Rows ($shape), $load busy loops in the starved rows"
 failed=0
 if [ "$only" != native ]; then
   row "page box, idle" page 0 0 || failed=$?
