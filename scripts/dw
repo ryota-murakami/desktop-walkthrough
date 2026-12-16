@@ -1574,12 +1574,18 @@ release_ask_waiter() {
 }
 
 # Wait until the HUD that was asked to quit is gone, TICKS twentieths of a second at most. Why: a fixed wait
-# made every restart and every end as long as the slowest HUD; the HUD quits in a fraction of that. Called by
-# cmd_start (a HUD an earlier walkthrough left) and cmd_end, which kill a HUD that is still there afterwards
+# made every restart and every end as long as the slowest HUD; the HUD quits in a fraction of that. Gone means
+# its process has ended, not only that hud.pid is gone: a HUD that quits removes that file first and ends a
+# moment later, and the next HUD must not start beside it. Called by cmd_start (a HUD an earlier walkthrough
+# left) and cmd_end, right after they wrote the quit file; they kill a HUD that is still there afterwards
 wait_hud_gone() {
-  local ticks="$1" i
+  local ticks="$1" pid i
+  # The process to see end: read now, while the HUD still names itself
+  pid=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
   for ((i = 0; i < ticks; i++)); do
-    hud_alive || return 0
+    if ! hud_alive; then
+      [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+    fi
     sleep 0.05
   done
   return 0

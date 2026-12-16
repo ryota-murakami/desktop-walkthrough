@@ -8857,6 +8857,33 @@ else
   fail "dw end and the HUD: one that quits when asked '$asked' (kills listed) | one that ignores it '$killed'"
 fi
 
+# Real pauses for a case of in_dw (which takes dw's pauses out): the case reads what dw does while time passes. Then "$@"
+real_pauses() { sleep() { command sleep "$@"; }; "$@"; }
+
+# Value: protects=issue 80: dw end and dw start no longer wait a fixed time for the HUD to go; they wait until it is
+#   gone. A HUD that quits removes hud.pid first and ends a moment later: dw end returns only once that process has
+#   ended, and does not kill it;
+#   fails_when=dw end returns as soon as hud.pid is gone (the HUD's windows are still there, and a dw start that
+#   follows launches the next HUD beside it), or kills a HUD that was about to end by itself;
+#   why_new=the wait was a fixed 0.5 s after the file went, which hid the difference;
+#   seam=dw's own cmd_end with real pauses, and a process that does what the HUD does at the quit file: it removes
+#   hud.pid, ends 0.4 s later and leaves a file that says it ended by itself; no_claim=how long the real HUD needs
+# Arrange
+late_home="$scratch/end-waits-for-the-process"
+mkdir -p "$late_home/bridge"
+late_pid=$(bash -c '( while [ ! -e "$1/quit" ]; do sleep 0.02; done; rm -f "$1/hud.pid"; sleep 0.4; : > "$1/ended-by-itself" ) > /dev/null 2>&1 & echo $!' _ "$late_home")
+printf '%s\n' "$late_pid" > "$late_home/hud.pid"
+# Act
+DW_HOME="$late_home" in_dw real_pauses hud_by_pid cmd_end
+late="$code:$(kill -0 "$late_pid" 2>/dev/null && echo still-running || echo ended):$([ -e "$late_home/ended-by-itself" ] && echo by-itself || echo not-by-itself)"
+kill "$late_pid" 2>/dev/null
+# Assert
+if [ "$late" = "0:ended:by-itself" ]; then
+  pass "dw end returns once the HUD's process has ended, not when its hud.pid goes, and does not kill a HUD that is ending"
+else
+  fail "dw end with a HUD that removes hud.pid 0.4 s before it ends: $late"
+fi
+
 # Value: protects=cmd_focus_chat focuses the Antigravity window via agent-desktop focus-window and falls back to open -a Antigravity;
 #   fails_when=Antigravity focus-chat dies with terminal tty error or skips open -a fallback;
 #   no_claim=real macOS window activation
