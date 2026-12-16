@@ -265,6 +265,11 @@ func inputBoxHintTests(_ report: TestReport) {
         let sent = rule.hint(text: "", isComposing: false, isBusy: false, now: 11.9)
         let sentOver = rule.hint(text: "", isComposing: false, isBusy: false, now: 12)
         let afterSent = rule.nextChange(after: 10.5)
+        // The next Prompt begun within those 2 s: the row is about the new text at once
+        var typedOn = rule
+        typedOn.textChanged(to: "次")
+        let sentThenTyped = typedOn.hint(text: "次", isComposing: false, isBusy: false, now: 10.5)
+        let nothingDueAfterTyping = typedOn.nextChange(after: 10.5)
         // A restored Draft wins over a sent Prompt; a clear over it; the wait over the clear
         rule.didRestoreDraft()
         let restored = rule.hint(text: "前の書きかけ", isComposing: false, isBusy: false, now: 11)
@@ -315,6 +320,8 @@ func inputBoxHintTests(_ report: TestReport) {
             "⇧⏎ 改行 · Esc で戻る",
         ], "the words of the ten hints, in the order they win")
         expect.equal(afterUndo, .holdsText, "the hint 1 s after a clear that Command-Z undid")
+        expect.equal(sentThenTyped, .holdsText, "the hint over a text typed 0.5 s after a Prompt was sent")
+        expect.equal(nothingDueAfterTyping, nil, "the next change by itself once that text is there")
         expect.equal(InputHint.allCases.map { $0.announcement },
                      [nil, nil, "消去しました", nil, "下書きを保存できませんでした", "下書きを復元しました", nil, nil, nil, nil],
                      "what VoiceOver hears for each of the ten hints (the bar says a Prompt that was not sent)")

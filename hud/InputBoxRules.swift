@@ -272,13 +272,18 @@ struct InputBoxRule: Equatable {
     ///
     /// Called by `InputBox` for every change of the text storage. It ends the wait for the second Esc, makes a
     /// recalled Prompt the user's own once it differs, and takes the notices of a Prompt that was not sent and
-    /// of a restored Draft away.
+    /// of a restored Draft away. Text in the box ends the notices of a clear and of a sent Prompt: they are
+    /// about an empty box.
     ///
     /// @param text - The text now.
     mutating func textChanged(to text: String) {
         escWaitEnds = nil
-        // Text is there again (the clear was undone, or the user typed on): the box no longer says it was cleared
-        if !text.isEmpty { clearedAt = nil }
+        // Text is there again (the clear was undone, the user typed on, a Prompt was recalled): the row no longer
+        // says the box was cleared, and `送信しました` never stands under a text that was not sent
+        if !text.isEmpty {
+            clearedAt = nil
+            sentAt = nil
+        }
         // The text the history itself put in is no edit
         if let recalled, text == recalled { return }
         recalled = nil
