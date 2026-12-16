@@ -102,10 +102,11 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | 1 | the second answer (キャンセル, できない・中断) | `$DW focus-chat` and ask in the chat what they need. 中断 of a `--read` card is a pause: ask nothing, no `focus-chat`; say it on the bar and wait for their message. When they ask to go on, open the `--read` card again |
 | 75 | still unanswered, or the user started typing / sent a message mid-command | wait (`$DW ask --wait` / `$DW wait-user --wait` / `$DW gate`), read any message, then re-run the command (e.g. `dw front`, whose target may or may not be in front). If you end the turn on an unanswered prompt, a later click arrives as a message |
 | 76 | a HUD message was queued while the question was open (may be unconfirmed if ack timed out) | if the message reached the session, read and answer it first; otherwise check `bridge/errors.txt` or ask in chat. The question stays on the HUD — run `$DW ask --wait` / `$DW wait-user --wait` afterwards |
+| 77 | the card of an `--until-answered` wait is gone (another `dw start`, `dw end`, or a newer card took its place) | do not wait for it again; go on from what the HUD shows now |
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
 
-- A wait that may outlast a foreground call runs as a background task whose last command is the wait itself, with nothing after it: the task's exit status is then the answer. Read it in a call that does nothing else, then act.
+- A wait that may outlast a foreground call runs as a background task whose last command is the wait itself with `--until-answered` (`$DW wait-user --read "…" --until-answered`), and nothing after it: it has no time limit, and the task's exit status is then the answer. Read it in a call that does nothing else, then act. After a 76, wait again the same way: `$DW wait-user --wait --until-answered`.
 - A press is acknowledged for you: the bar shows it on its way, then that it arrived, and its line completes at your first tool call. Make that first action a quick `$DW say` of what you understood, before any long preparation.
 
 ## Rules for acting

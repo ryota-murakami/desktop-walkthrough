@@ -6987,7 +6987,7 @@ with_counted_sleep() {
   "$@"
 }
 
-# Value: protects=issue 22: a HUD that stays alive past launch_hud's 10 s limit (50 × 0.2 s) without writing
+# Value: protects=issue 22: a HUD that stays alive past launch_hud's 10 s limit (200 × 0.05 s) without writing
 #   its first heartbeat is reported as not started (exit 1), and cmd_start reports it as NOT started instead of
 #   claiming it is running;
 #   fails_when=launch_hud falls back to hud_alive after 50 ticks, or cmd_start ignores launch_hud's exit status;
@@ -7001,7 +7001,7 @@ rm -f "$DW_HOME/hud.alive" "$DW_HOME/hud.pid" "$DW_HOME/quit"
 # Act 1: launch_hud directly
 in_dw with_counted_sleep launch_hud
 hang_code="$code"
-hang_ticks=$(grep -c '^0\.2$' "$scratch/launch-sleeps" || true)
+hang_ticks=$(grep -c '^0\.05$' "$scratch/launch-sleeps" || true)
 touch "$DW_HOME/quit"
 command sleep 0.3
 rm -f "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive"
@@ -7023,9 +7023,9 @@ start_out="$out"
 touch "$DW_HOME/quit"
 command sleep 0.3
 # Assert
-if [ "$hang_code" = 1 ] && [ "$hang_ticks" = 50 ] \
+if [ "$hang_code" = 1 ] && [ "$hang_ticks" = 200 ] \
   && grep -q '^hud:.*NOT started.*no heartbeat within 10 s' <<< "$start_out"; then
-  pass "launch_hud returns 1 after 50 × 0.2 s (10 s) without a heartbeat, and cmd_start reports NOT started"
+  pass "launch_hud returns 1 after 200 × 0.05 s (10 s) without a heartbeat, and cmd_start reports NOT started"
 else
   fail "hanging HUD: launch_hud code '$hang_code' ticks '$hang_ticks' / cmd_start hud line '$(grep '^hud:' <<< "$start_out")'"
 fi
@@ -8105,6 +8105,40 @@ else
   fail "the Held by check on a title and a pass sentence with quotes in them: $quoted"
 fi
 
+# Value: protects=issue 84: a question holds a row only when its written answers prove its patterns: the good answer
+#   passes and the mistake of the incident fails. An entry with no mistake ("bad": [], "bad": "", or no bad at all)
+#   proves nothing, and the check says so; a blank among several mistakes is named by its place;
+#   fails_when=skill-eval.mjs answers counts an entry without a bad answer as complete (an empty list was looped
+#   over and nothing was checked), or calls a list with one blank in it "no bad answer";
+#   seam=a copy of scripts/skill-eval.mjs in a scratch folder with a tasks.json and an answers.json of the case's own
+#   (the script reads the fixtures beside itself); no_claim=what a model answers (scripts/skill-eval.mjs run)
+# Arrange
+mkdir -p "$scratch/eval-root/scripts" "$scratch/eval-root/fixtures/skill-evals"
+cp scripts/skill-eval.mjs "$scratch/eval-root/scripts/"
+cat > "$scratch/eval-root/fixtures/skill-evals/tasks.json" <<'EOF'
+[{"id": "whole", "prompt": "p", "must": ["dw say"]}, {"id": "empty-list", "prompt": "p", "must": ["dw say"]},
+ {"id": "empty-text", "prompt": "p", "must": ["dw say"]}, {"id": "no-bad", "prompt": "p", "must": ["dw say"]},
+ {"id": "blank-in-a-list", "prompt": "p", "must": ["dw say"]}]
+EOF
+cat > "$scratch/eval-root/fixtures/skill-evals/answers.json" <<'EOF'
+[{"id": "whole", "good": "dw say hello", "bad": ["nothing", "dw front"]}, {"id": "empty-list", "good": "dw say hello", "bad": []},
+ {"id": "empty-text", "good": "dw say hello", "bad": ""}, {"id": "no-bad", "good": "dw say hello"},
+ {"id": "blank-in-a-list", "good": "dw say hello", "bad": ["nothing", ""]}]
+EOF
+# Act
+no_mistake=$(node "$scratch/eval-root/scripts/skill-eval.mjs" answers 2>&1; echo "exit $?")
+# Assert
+if [ "$no_mistake" = 'empty-list: it has no bad answer: write the mistake its question is for
+empty-text: it has no bad answer: write the mistake its question is for
+no-bad: it has no bad answer: write the mistake its question is for
+blank-in-a-list: its bad answer 2 is empty: write the mistake or take the entry out
+skill-eval answers: 5 questions, 4 problem(s)
+exit 1' ]; then
+  pass "skill-eval.mjs answers takes an entry with a good answer and a list of mistakes, and says an entry that has no bad answer or a blank one among its mistakes"
+else
+  fail "skill-eval.mjs answers on entries without a bad answer: $no_mistake"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and
@@ -8826,6 +8860,62 @@ else
   fail "dw end and the HUD: one that quits when asked '$asked' (kills listed) | one that ignores it '$killed'"
 fi
 
+# Real pauses for a case of in_dw (which takes dw's pauses out): the case reads what dw does while time passes. Then "$@"
+real_pauses() { sleep() { command sleep "$@"; }; "$@"; }
+
+# Value: protects=issue 80: dw end and dw start no longer wait a fixed time for the HUD to go; they wait until it is
+#   gone. A HUD that quits removes hud.pid first and ends a moment later: dw end returns only once that process has
+#   ended, and does not kill it;
+#   fails_when=dw end returns as soon as hud.pid is gone (the HUD's windows are still there, and a dw start that
+#   follows launches the next HUD beside it), or kills a HUD that was about to end by itself;
+#   why_new=the wait was a fixed 0.5 s after the file went, which hid the difference;
+#   seam=dw's own cmd_end with real pauses, and a process that does what the HUD does at the quit file: it removes
+#   hud.pid, ends 0.4 s later and leaves a file that says it ended by itself; no_claim=how long the real HUD needs
+# Arrange
+late_home="$scratch/end-waits-for-the-process"
+mkdir -p "$late_home/bridge"
+late_pid=$(bash -c '( while [ ! -e "$1/quit" ]; do sleep 0.02; done; rm -f "$1/hud.pid"; sleep 0.4; : > "$1/ended-by-itself" ) > /dev/null 2>&1 & echo $!' _ "$late_home")
+printf '%s\n' "$late_pid" > "$late_home/hud.pid"
+# Act
+DW_HOME="$late_home" in_dw real_pauses hud_by_pid cmd_end
+late="$code:$(kill -0 "$late_pid" 2>/dev/null && echo still-running || echo ended):$([ -e "$late_home/ended-by-itself" ] && echo by-itself || echo not-by-itself)"
+kill "$late_pid" 2>/dev/null
+# Assert
+if [ "$late" = "0:ended:by-itself" ]; then
+  pass "dw end returns once the HUD's process has ended, not when its hud.pid goes, and does not kill a HUD that is ending"
+else
+  fail "dw end with a HUD that removes hud.pid 0.4 s before it ends: $late"
+fi
+
+# Value: protects=issue 80: a HUD that was asked to quit, removed hud.pid and then stays (it hangs while it ends) is
+#   ended by dw end all the same, by the pid dw end read before it asked: no HUD is left beside the next one;
+#   fails_when=dw end looks for the pid in hud.pid after the wait, finds no file, and leaves the process running
+#   (a point of the CodeRabbit CLI review of pull request 92);
+#   seam=dw's own cmd_end with real pauses, and a process that removes hud.pid at the quit file and then sleeps;
+#   no_claim=why a real HUD would hang while it ends
+# Arrange
+stays_home="$scratch/end-kills-a-hud-that-stays"
+mkdir -p "$stays_home/bridge"
+stays_pid=$(bash -c '( while [ ! -e "$1/quit" ]; do sleep 0.02; done; rm -f "$1/hud.pid"; sleep 60 ) > /dev/null 2>&1 & echo $!' _ "$stays_home")
+printf '%s\n' "$stays_pid" > "$stays_home/hud.pid"
+# Act
+DW_HOME="$stays_home" in_dw real_pauses hud_by_pid cmd_end
+stays="$code"
+stays_state=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  stays_state=$(ps -o stat= -p "$stays_pid" 2>/dev/null | tr -d ' ')
+  case "$stays_state" in Z*|"") break ;; esac
+  sleep 0.05
+done
+case "$stays_state" in Z*|"") stays="$stays:ended" ;; *) stays="$stays:still running" ;; esac
+kill "$stays_pid" 2>/dev/null
+# Assert
+if [ "$stays" = "0:ended" ]; then
+  pass "dw end ends a HUD that removed its hud.pid and stays, by the pid it read before it asked the HUD to quit"
+else
+  fail "dw end with a HUD that removes hud.pid and stays: $stays"
+fi
+
 # Value: protects=cmd_focus_chat focuses the Antigravity window via agent-desktop focus-window and falls back to open -a Antigravity;
 #   fails_when=Antigravity focus-chat dies with terminal tty error or skips open -a fallback;
 #   no_claim=real macOS window activation
@@ -9163,6 +9253,74 @@ if [ "$back" = "0:110:✅ 続ける: the user answered yes / finished" ] \
   pass "dw ask keeps waiting while the HUD is gone for 10 s and takes the answer after it, and ends with exit 3 after 15 s"
 else
   fail "dw ask while the HUD is gone: back after 100 looks '$back' | gone for good '$gone'"
+fi
+
+# Value: protects=issue 80, "dw wait-user in the background waits until there is an answer": with --until-answered
+#   the wait passes its time limit and takes the answer that comes later (exit 0); the card of a wait that ended at
+#   its limit is waited for again the same way (dw wait-user --wait --until-answered), and that wait still ends at
+#   once with a stop (exit 130); without the flag the same wait ends after its limit (exit 75);
+#   fails_when=a wait that runs as a background task gives up after its limit and wakes the agent only to wait
+#   again (four times in the run issue 80 measured), --wait takes the limit back, or a wait without a limit does
+#   not hear a stop;
+#   seam=the limit is 1 s (DW_ASK_WAIT), the answer is written 2.5 s after the card (ask-answer.<id> directly);
+#   no_claim=the press on the real card (the acting check holds that)
+# Arrange
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
+# Act: the answer comes after the limit
+DW_HOME="$ask_home" DW_ASK_WAIT=1 scripts/dw wait-user "読んでください" --until-answered > "$ask_home/until.out" 2> "$ask_home/until.err" &
+until_pid=$!
+for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
+sleep 2.5
+still_waits=$(kill -0 "$until_pid" 2>/dev/null && echo waits || echo ended)
+answer_card "$ask_home" ok
+wait "$until_pid"; until_rc=$?
+# Act: a wait with the limit ends at it and leaves its card; the same card is waited for again without a limit
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter"
+DW_HOME="$ask_home" DW_ASK_WAIT=1 scripts/dw wait-user "読んでください" > "$ask_home/until-limit.out" 2> "$ask_home/until-limit.err"
+until_limit_rc=$?
+DW_HOME="$ask_home" DW_ASK_WAIT=1 scripts/dw wait-user --wait --until-answered > "$ask_home/until-stop.out" 2> "$ask_home/until-stop.err" &
+until_stop_pid=$!
+for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && break; sleep 0.02; done
+sleep 1.3
+again_waits=$(kill -0 "$until_stop_pid" 2>/dev/null && echo waits || echo ended)
+# Act: a stop ends the wait without a limit
+printf 'on' > "$ask_home/bridge/stop"
+wait "$until_stop_pid"; until_stop_rc=$?
+rm -f "$ask_home/bridge/stop"
+# Assert
+if [ "$still_waits" = waits ] && [ "$until_rc" = 0 ] && [ "$until_limit_rc" = 75 ] && [ "$again_waits" = waits ] && [ "$until_stop_rc" = 130 ]; then
+  pass "dw wait-user --until-answered waits past its time limit for the answer, also for a card it waits for again, and ends at once with a stop"
+else
+  fail "dw wait-user --until-answered: 2.5 s after a limit of 1 s it $still_waits, answer rc=$until_rc ($(cat "$ask_home/until.err")); with the limit rc=$until_limit_rc; --wait 1.3 s after it $again_waits, stop rc=$until_stop_rc ($(cat "$ask_home/until-stop.err"))"
+fi
+
+# Value: protects=issue 80: a wait without a limit ends when nobody can answer its card any more: once ask.json is
+#   gone for three looks in a row (another dw start or dw end removed it) the wait ends with exit 77 and says so; a
+#   press that takes ask.json away for a moment and puts it back does not end it;
+#   fails_when=the background task of a walkthrough that was replaced waits for ever (found in the first review of
+#   pull request 92: with the limit the wait ended at it), or a card the HUD took for one call ends the wait;
+#   seam=ask.json renamed away for 0.5 s and put back as the HUD's press does, then removed as dw start removes it;
+#   no_claim=a newer card under the same name with another id (the same branch of the loop), and a wait with its limit
+# Arrange
+rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
+DW_HOME="$ask_home" scripts/dw wait-user "読んでください" --until-answered > "$ask_home/gone.out" 2> "$ask_home/gone.err" &
+gone_pid=$!
+for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
+# Act: the card is taken for half a second and put back, as a press does that could not be written
+mv "$ask_home/ask.json" "$ask_home/.ask-pressed.json"; sleep 0.5; mv "$ask_home/.ask-pressed.json" "$ask_home/ask.json"
+sleep 3.5
+after_a_press=$(kill -0 "$gone_pid" 2>/dev/null && echo waits || echo ended)
+# Act: the card is removed, as dw start and dw end remove it
+gone_started=$(ask_ms)
+rm -f "$ask_home/ask.json" "$ask_home/ask-waiter"
+wait "$gone_pid"; gone_rc=$?
+gone_elapsed=$(( $(ask_ms) - gone_started ))
+# Assert
+if [ "$after_a_press" = waits ] && [ "$gone_rc" = 77 ] && [ "$gone_elapsed" -le 6000 ] \
+  && grep -q "the card of this wait is gone" "$ask_home/gone.err"; then
+  pass "dw wait-user --until-answered ends with exit 77 once its card is gone, and keeps waiting through a press that puts the card back"
+else
+  fail "dw wait-user --until-answered and a card that goes: after the press it $after_a_press, rc=$gone_rc after ${gone_elapsed} ms ($(cat "$ask_home/gone.err"))"
 fi
 
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;

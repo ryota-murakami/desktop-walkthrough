@@ -188,6 +188,7 @@ function usage() {
  * Check the questions themselves, with no model: for every entry of fixtures/skill-evals/answers.json the
  * `good` answer (one a headless Claude gave with the manual) has to pass its question and the `bad` one (the
  * mistake of the past incident the question is for; a list when there are several ways of making it) has to fail it.
+ * An entry with no mistake written (no `bad`, an empty list, an empty text) is a problem too: it proves nothing.
  *
  * Why it exists: a question is only asked by hand, and its patterns can drift both ways unseen: so narrow that a
  * right answer fails (a placeholder where a ref was expected), or so wide that the mistake passes. scripts/check
@@ -209,8 +210,23 @@ function answers(args) {
     const goodFails = failures(task, entry.good)
     if (goodFails.length > 0) problems.push(`${entry.id}: its good answer fails (${goodFails.join('; ')})`)
     // One mistake, or several ways of making it
-    for (const [index, bad] of [entry.bad].flat().entries()) {
-      if (failures(task, bad).length === 0) problems.push(`${entry.id}: its bad answer ${index + 1} passes`)
+    const mistakes = [entry.bad ?? []].flat()
+    // An entry with no mistake written (none, an empty list, an empty text) proves nothing about its question
+    if (mistakes.length === 0) {
+      problems.push(`${entry.id}: it has no bad answer: write the mistake its question is for`)
+      continue
+    }
+    for (const [index, bad] of mistakes.entries()) {
+      // A blank among several mistakes is named by its place: "no bad answer" would send the reader to add one
+      if (typeof bad !== 'string' || bad.trim() === '') {
+        problems.push(
+          mistakes.length === 1
+            ? `${entry.id}: it has no bad answer: write the mistake its question is for`
+            : `${entry.id}: its bad answer ${index + 1} is empty: write the mistake or take the entry out`,
+        )
+      } else if (failures(task, bad).length === 0) {
+        problems.push(`${entry.id}: its bad answer ${index + 1} passes`)
+      }
     }
   }
   const requiredFor = args[0] === '--require-for' ? args[1] : undefined
