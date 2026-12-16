@@ -213,9 +213,12 @@ final class SendButton: NSButton {
     /// The first click sends, also while the Mirror is not the key window.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// The title's look: white on the accent, and the secondary label colour on the muted face of a button
+    /// that is off (the tertiary one had 1.9 : 1 against it: the words that name the key were hard to read in
+    /// an empty box).
     private var titleAttributes: [NSAttributedString.Key: Any] {
         [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .semibold),
-         .foregroundColor: isEnabled ? NSColor.white : NSColor.tertiaryLabelColor]
+         .foregroundColor: isEnabled ? NSColor.white : NSColor.secondaryLabelColor]
     }
 
     /// As wide as the title needs, 56 pt at least, and as high as the row.
@@ -718,8 +721,8 @@ final class InputBox: NSView, NSTextViewDelegate {
         if hintLabel.stringValue != words { hintLabel.stringValue = words }
         let colour: NSColor
         switch hint {
-        case .notSent: colour = .systemRed
-        case .draftNotSaved: colour = .systemOrange
+        case .notSent: colour = Self.notSentColour
+        case .draftNotSaved: colour = Self.draftNotSavedColour
         default: colour = DisplayOptions.increaseContrast ? .labelColor : .secondaryLabelColor
         }
         hintLabel.textColor = colour
@@ -727,6 +730,30 @@ final class InputBox: NSView, NSTextViewDelegate {
         shownHint = hint
         textView.setAccessibilityHelp(hint.text)
         if let words = hint.announcement { announce(words) }
+    }
+
+    /// The colour of the words of a Prompt that was not sent, and of a Draft that was not saved.
+    static let notSentColour = failureColour(.systemRed)
+    static let draftNotSavedColour = failureColour(.systemOrange)
+
+    /// A system colour for 12 pt words on the box's ground: as it is in the dark appearance, and darker by two
+    /// fifths in the light one.
+    ///
+    /// Why it exists: the box's ground is white there, and the system's orange has 2.3 : 1 against it, its red
+    /// 3.6 : 1, with Increase Contrast too (measured on macOS 26): too weak for the two lines that say something
+    /// went wrong (issue 98's design review of the built box). Darkened they have 5.0 : 1 and 7.1 : 1.
+    ///
+    /// @param base - `NSColor.systemRed` or `NSColor.systemOrange`.
+    private static func failureColour(_ base: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            // Dark, with or without Increase Contrast: the system's colour is strong enough on the dark ground
+            guard appearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua else { return base }
+            var darker = base
+            appearance.performAsCurrentDrawingAppearance {
+                darker = base.usingColorSpace(.sRGB)?.blended(withFraction: 0.4, of: .black) ?? base
+            }
+            return darker
+        }
     }
 
     /// Mark the whole text while the box waits for the second Esc, and take the mark off when the wait is over.

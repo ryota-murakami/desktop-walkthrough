@@ -153,7 +153,7 @@ extension ActingCheck {
         hud.inputBox.press(.enter(shift: false, option: false))
         let kept = [hud.inputBox.text, NSStringFromRange(hud.inputBox.textView.selectedRange()),
                     "first responder \(hud.mirror.firstResponder === hud.inputBox.textView)", draftOnFile ?? "(no file)", boxHint,
-                    "red \(hud.inputBox.hintLabel.textColor == NSColor.systemRed)", "\(inboxLineCount - linesBeforeFailure) line"]
+                    "red \(hud.inputBox.hintLabel.textColor == InputBox.notSentColour)", "\(inboxLineCount - linesBeforeFailure) line"]
         // Act: an edit, then the inbox writable again and Return
         hud.inputBox.textView.insertText("。", replacementRange: NSRange(location: 9, length: 0))
         settle()
@@ -187,7 +187,7 @@ extension ActingCheck {
         boxText("書けない下書き W153")
         settle()
         pass(0.6)
-        let failed = [boxHint, "orange \(hud.inputBox.hintLabel.textColor == NSColor.systemOrange)"]
+        let failed = [boxHint, "orange \(hud.inputBox.hintLabel.textColor == InputBox.draftNotSavedColour)"]
         let said = spoken[spokenBefore...].filter { $0 == "下書きを保存できませんでした" }
         let log = (try? String(contentsOfFile: "\(scratch)/acting.log", encoding: .utf8)) ?? ""
         // Act: the folder is gone and the text changes
@@ -694,6 +694,24 @@ extension ActingCheck {
         let voiceOver = [box.textView.accessibilityLabel() ?? "", box.textView.accessibilityHelp() ?? "", box.sendButton.accessibilityLabel() ?? "",
                          box.grip.accessibilityLabel() ?? "", box.grip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.grip.accessibilityValue() ?? "none")"]
         let hintWords = box.hintLabel.stringValue, linesShown = box.shownLines
+        // Act: the failures' colours as the light and the dark appearance resolve them, by their contrast with the
+        // box's ground there (white, and the dark text background)
+        func contrast(_ colour: NSColor, in name: NSAppearance.Name) -> Double {
+            var ratio = 0.0
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                func luminance(_ c: NSColor) -> Double {
+                    guard let s = c.usingColorSpace(.sRGB) else { return 0 }
+                    func linear(_ v: CGFloat) -> Double { let x = Double(v); return x <= 0.03928 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+                    return 0.2126 * linear(s.redComponent) + 0.7152 * linear(s.greenComponent) + 0.0722 * linear(s.blueComponent)
+                }
+                let a = luminance(colour), b = luminance(.textBackgroundColor)
+                ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            }
+            return ratio
+        }
+        let failureContrast = [NSAppearance.Name.aqua, .accessibilityHighContrastAqua, .darkAqua, .accessibilityHighContrastDarkAqua].flatMap {
+            [contrast(InputBox.notSentColour, in: $0), contrast(InputBox.draftNotSavedColour, in: $0)]
+        }.map { $0 >= 4.5 }
         // Act: the sizes at zoom 1.2, then at the smallest zoom
         let sizesAtZoom12 = [box.textView.font?.pointSize, box.hintLabel.font?.pointSize]
         settings.set("mirror.zoom", 0.6)
@@ -707,6 +725,8 @@ extension ActingCheck {
         w158.equal(sizesAtZoom12, [18, 14], "the text's and the hint's size at zoom 1.2")
         w158.equal(sizesAtZoom06, [12, 11], "the text's and the hint's size at zoom 0.6: the text is 12 pt at least")
         w158.equal(box.textView.insertionPointColor == accent, true, "the caret in the accent")
+        w158.equal(failureContrast, [true, true, true, true, true, true, true, true],
+                   "4.5 : 1 at least against the box's ground: the words of a Prompt not sent and of a Draft not saved, in the light and the dark appearance, each also with Increase Contrast")
         w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "\(linesShown)"],
                    "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (the lines)")
         report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom and 12 pt at least, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
