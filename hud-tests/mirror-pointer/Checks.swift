@@ -352,8 +352,9 @@ final class MirrorPointerCheck {
         p11.equal(secondEsc.text, "", "the text after the second Esc")
         p11.equal(hintAfterClear, "消去しました · ⌘Z で元に戻す", "the hint row after the second Esc")
         p11.equal(undone.text, draftText, "the text after Command-Z")
+        p11.equal([undone.start, undone.end], [8, 8], "the selection after Command-Z: the caret where it was, nothing selected (\(undone))")
         p11.equal(systemHoldsAModifier(), false, "a modifier held by the system after Command-Z (flags \(systemFlags()))")
-        report.record("P11", "Esc on a box with text marks it all and leaves the caret where it was, with もう一度 Esc で消去 under it; Esc again empties it, and Command-Z brings it back", p11)
+        report.record("P11", "Esc on a box with text marks it all and leaves the caret where it was, with もう一度 Esc で消去 under it; Esc again empties it, and Command-Z brings it back with the caret where it was", p11)
     }
 
     // MARK: P16

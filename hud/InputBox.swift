@@ -335,6 +335,10 @@ final class InputBox: NSView, NSTextViewDelegate {
     private var escMarkShown = false
     /// True while a look at the text after an edit is owed.
     private var syncPending = false
+    /// Where the caret was when the second Esc cleared the box, until the text is back or the user types on.
+    private var selectionBeforeClear: NSRange?
+    /// True when the edit now looked at was an undo.
+    private var editWasUndo = false
     /// The one timer of the box, set to the moment its hint or its Draft next needs a look.
     private var timer: Timer?
     private var lastWidth: CGFloat = 0
@@ -467,7 +471,9 @@ final class InputBox: NSView, NSTextViewDelegate {
         // accessibility. The look at the text waits for the edit to be over
         editingObserver = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification,
                                                                  object: storage, queue: nil) { [weak self] _ in
-            guard let self, !self.syncPending else { return }
+            guard let self else { return }
+            if self.undo.isUndoing { self.editWasUndo = true }
+            guard !self.syncPending else { return }
             self.syncPending = true
             DispatchQueue.main.async { [weak self] in self?.syncAfterEdit() }
         }
@@ -506,6 +512,7 @@ final class InputBox: NSView, NSTextViewDelegate {
             // take back, and as a step of undo of its own, not joined to the typing before it: one Command-Z
             // brings back the text as it was at the second Esc
             textView.breakUndoCoalescing()
+            selectionBeforeClear = selection
             let all = NSRange(location: 0, length: storage.length)
             if textView.shouldChangeText(in: all, replacementString: "") {
                 textView.replaceCharacters(in: all, with: "")
@@ -579,11 +586,18 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// to call when nothing changed.
     private func syncAfterEdit() {
         syncPending = false
+        let wasUndo = editWasUndo
+        editWasUndo = false
         let text = textView.string
         if text != syncedText {
             let wasEmpty = syncedText.isEmpty
             syncedText = text
             rule.textChanged(to: text)
+            // The box cleared by the second Esc is filled again: by Command-Z, or by the user typing on
+            if wasEmpty, let saved = selectionBeforeClear {
+                selectionBeforeClear = nil
+                restoreSelection(saved, afterUndo: wasUndo)
+            }
             if text.isEmpty != wasEmpty {
                 // The placeholder comes or goes, and so does the Draft that holds the agent back
                 textView.needsDisplay = true
@@ -593,6 +607,16 @@ final class InputBox: NSView, NSTextViewDelegate {
         noteDraft(text: text, isComposing: textView.hasMarkedText(), now: clock())
         layoutLines()
         refresh()
+    }
+
+    /// Command-Z after a clear brings the text back with the caret where it was. AppKit selects what an undo
+    /// brought back, which here is the whole text: the next letter would replace the Draft the user just saved.
+    ///
+    /// @param saved - The selection as it was when the second Esc cleared the box.
+    /// @param afterUndo - True when an undo filled the box again; false when the user typed on, which keeps its own caret.
+    private func restoreSelection(_ saved: NSRange, afterUndo: Bool) {
+        guard afterUndo, saved.location + saved.length <= storage.length else { return }
+        textView.setSelectedRange(saved)
     }
 
     /// Show what the rule says now: the hint, the send button, the mark of the first Esc; and set the timer to

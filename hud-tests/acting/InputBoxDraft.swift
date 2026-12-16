@@ -207,9 +207,9 @@ extension ActingCheck {
         // W154. Value: protects=issue 98: text that reaches the box without a key (a dictation tool's insertText,
         //   accessibility) counts like typed text for `typing`, the Draft file, the hint and the send button; and one Esc
         //   selects nothing, so such text then goes in at the caret and replaces nothing; two Esc clear and undo brings
-        //   the text back;
-        //   fails_when=only keys feed the Draft and the hold, or the first Esc selects everything and the next
-        //   insertion replaces the Draft;
+        //   the text back, with the caret where it was and nothing selected;
+        //   fails_when=only keys feed the Draft and the hold, or the first Esc or the undo selects everything and
+        //   the next insertion replaces the Draft;
         //   no_claim=real keys and a real composition (P11, P15, P16); that undo after typing takes back the clear
         //   alone (the app's event loop ends each event's undo group; this check's one callback does not)
         var w154 = Expectation()
@@ -246,7 +246,7 @@ extension ActingCheck {
         let cleared = [hud.inputBox.text, boxHint] + Array(spoken[spokenBeforeClear...])
         hud.inputBox.textView.undoManager?.undo()
         settle()
-        let undone = [hud.inputBox.text, boxHint]
+        let undone = [hud.inputBox.text, boxHint, NSStringFromRange(hud.inputBox.textView.selectedRange())]
         // Assert
         w154.equal(dictatedHolds, true, "typing on file after a text was inserted without a key")
         w154.equal(dictated, ["音声で入れた文", "⇧⏎ 改行 · Esc 2 回で消去", "send true"], "the Draft file, the hint and the send button after that text")
@@ -254,7 +254,7 @@ extension ActingCheck {
         w154.equal(armed, ["mark true", "もう一度 Esc で消去", "{3, 0}", "消さない下書き"], "the mark, the hint, the selection and the text after one Esc")
         w154.equal(afterInsertion, ["消さないい下書き", "mark false", "⇧⏎ 改行 · Esc 2 回で消去"], "the text, the mark and the hint after an insertion at the caret")
         w154.equal(cleared, ["", "消去しました · ⌘Z で元に戻す", "消去しました"], "the text and the hint after two Esc, and what VoiceOver heard")
-        w154.equal(undone, ["消さないい下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the text and the hint after undo")
+        w154.equal(undone, ["消さないい下書き", "⇧⏎ 改行 · Esc 2 回で消去", "{4, 0}"], "the text, the hint and the selection after undo (the caret where it was, nothing selected)")
         report.record("W154", "text put in without a key counts for typing, the Draft, the hint and the button; one Esc selects nothing; two Esc clear and undo brings the text back", w154)
 
         // W155. Value: protects=issue 98 with the Draft part of issue 91: the Draft is the HUD's, not the page's: the
