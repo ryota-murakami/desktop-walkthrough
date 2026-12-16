@@ -71,20 +71,6 @@ final class ReadingPanel: NSPanel {
 final class ReadingWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// The id of the process WebKit runs this view's page in; 0 while it has started none.
-    ///
-    /// Why it exists: the HUD starts the processes of the Explainer and of the Note at its launch
-    /// (`warmUp`), and the acting check holds that. WebKit has no public way to ask for the process, so
-    /// this reads WebKit's own property by name at run time. Called by `Explainer.webProcessID` and
-    /// `NotePopup.webProcessID`, which only the acting check reads.
-    ///
-    /// @returns The process id; 0 before the view's first load, and on a WebKit that has no such property.
-    var webProcessID: Int32 {
-        let name = "_webProcessIdentifier"
-        guard responds(to: Selector(name)) else { return 0 }
-        return (value(forKey: name) as? NSNumber)?.int32Value ?? 0
-    }
-
     /// A rectangle of the page on screen.
     ///
     /// Why it exists: the explainer's code links and a code preview's release give places in CSS px
@@ -796,25 +782,6 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             return ExplainPage(n: n, title: entry["title"] as? String ?? "", step: entry["step"] as? String ?? "", file: file)
         }
         return (object["current"] as? NSNumber)?.intValue ?? 0
-    }
-
-    /// The process id of the Explainer's web view, 0 while WebKit has started none (read by the acting check).
-    var webProcessID: Int32 { webView.webProcessID }
-
-    /// Start the web view's process before the first page, so that the first page waits for its own text only.
-    ///
-    /// Why it exists: WebKit starts a web view's process at the view's first load. The first page of a
-    /// walkthrough paid for it (issue 80, measured in the VM: `dw explain` waited 1.0 s for page 1 and 0.15 to
-    /// 0.35 s for the pages after it). An empty document starts the same process while the agent still writes
-    /// the page. Called once by the HUD at the end of its launch.
-    ///
-    /// @returns True when the empty document was loaded; false when a page is on screen or loading already
-    ///   (pages of an earlier session), which started the process itself.
-    @discardableResult
-    func warmUp() -> Bool {
-        guard shown == 0, !isLoadingPage else { return false }
-        webView.loadHTMLString("", baseURL: nil)
-        return true
     }
 
     /// Put page `n` on screen; an unknown number (the pages were cleared) empties the panel.

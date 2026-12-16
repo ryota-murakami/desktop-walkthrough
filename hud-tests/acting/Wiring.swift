@@ -52,8 +52,6 @@ final class ActingCheck {
     ///
     /// @returns Why assertions were not made (N1), or nil when everything asked for was checked.
     func run() -> String? {
-        // First: every later phase may load a page or a Note
-        phaseWarmWebViews()
         phaseAtRest()
         phaseTakingTheMac()
         phaseSettings()
