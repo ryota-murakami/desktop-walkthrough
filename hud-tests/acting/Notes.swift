@@ -330,14 +330,17 @@ extension ActingCheck {
 
         // Value: protects=issue 80: the frame dw note prints is the one the Note rests at, so the agent points at the
         //   Note without a screenshot: the first frame note-shown.json holds for a Note equals the panel's frame one
-        //   second later, for a Note that opens the panel and for a shorter one that takes its place (a fold runs);
-        //   fails_when=the HUD reports a frame of a placement or a fold that still runs, or reports before the page
-        //   was measured, and dw note prints a rectangle the Note has left;
+        //   second later, for a Note that opens the panel and for a longer one that takes its place. The pages are
+        //   dw's own (explainer/note.html with a text that wraps), so the page is measured as a real Note is: before
+        //   the panel shows, and again once it is on screen;
+        //   fails_when=the HUD reports a frame before the panel was placed for this Note, or one whose height the
+        //   measure on screen then changes, and dw note prints a rectangle the Note has left;
         //   why_new=dw note returns with the report now (it looks every 0.05 s, not every 0.25 s): a frame that only
         //   settled within the old quarter of a second would be read too early;
-        //   seam=note.json written as dw note writes it (note-shown.json removed first); the file read at the first
-        //   look that names the Note, as dw note reads it;
-        //   no_claim=dw printing what the file says (scripts/dw-check), and a Note the user drags meanwhile
+        //   seam=note.html filled as dw note fills it and note.json written as dw note writes it (note-shown.json
+        //   removed first); the file read at the first look that names the Note, as dw note reads it;
+        //   no_claim=dw printing what the file says (scripts/dw-check), a page with the libraries in explain/vendor
+        //   (a picture that loads late is not here), and a Note the user drags meanwhile
         report.test("W129", "the frame the HUD reports for a Note is where the Note panel rests one second later") { expect in
             // The frame note-shown.json holds for Note `id`, floored as dw note prints it; nil while it names another
             func reported(_ id: String) -> [Double]? {
@@ -351,26 +354,37 @@ extension ActingCheck {
                 let frame = self.hud.notePopup.panel.frame
                 return [frame.minX, frame.minY, frame.width, frame.height].map { Double($0).rounded(.down) }
             }
+            // A Note without --keep as dw note writes it: note-shown.json goes, the real page with its text, the file last
+            func realNote(_ id: String, seq: Int, title: String, markdown: String) {
+                guard let template = try? String(contentsOfFile: "explainer/note.html", encoding: .utf8),
+                      let data = try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown]),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                try? FileManager.default.removeItem(atPath: noteShownPath)
+                try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: json.replacingOccurrences(of: "<", with: "\\u003c"))
+                    .write(toFile: notePagePath, atomically: true, encoding: .utf8)
+                try? "{\"id\": \"\(id)\", \"title\": \"\(title)\", \"width\": 460, \"seq\": \(seq), \"anchor\": [200, 200, 300, 40]}"
+                    .write(toFile: notePath, atomically: true, encoding: .utf8)
+            }
+            let paragraph = "`Rule::exists(...)` は、条件を満たすレコードがあれば true を返します。この行は 460 pt の幅で何度も折り返すだけの長さがあり、メモの高さは折り返しの数で決まります。"
             // Arrange
             clearNotes()
             // Act: a Note that opens the panel
             var first: [Double]?
-            try? FileManager.default.removeItem(atPath: noteShownPath)
-            plainNote("f1", seq: 20, title: "最初のメモ", height: 240)
+            realNote("f1", seq: 20, title: "最初のメモ", markdown: paragraph)
             reach(within: 5) { first = reported("f1"); return first != nil }
             spin(1.0)
             let firstRests = rests()
-            // Act: a shorter Note takes its place, so the panel folds to a new height
+            // Act: a longer Note takes its place
             var second: [Double]?
-            try? FileManager.default.removeItem(atPath: noteShownPath)
-            plainNote("f2", seq: 21, title: "次のメモ", height: 90)
+            realNote("f2", seq: 21, title: "次のメモ", markdown: Array(repeating: paragraph, count: 4).joined(separator: "\n\n"))
             reach(within: 5) { second = reported("f2"); return second != nil }
             spin(1.0)
             let secondRests = rests()
             // Assert
             expect.equal(first ?? [], firstRests, "the frame reported for the Note that opened the panel, and the panel's frame 1 s later")
             expect.equal(second ?? [], secondRests, "the frame reported for the Note that took its place, and the panel's frame 1 s later")
-            expect.isTrue(firstRests != secondRests, found: "the same frame for both Notes (\(firstRests))", expected: "a panel that changed its height between them")
+            expect.isTrue((secondRests.last ?? 0) > (firstRests.last ?? 0) + 40, found: "heights \(firstRests.last ?? 0) and \(secondRests.last ?? 0)",
+                          expected: "a panel that is higher for four paragraphs than for one")
         }
 
         captureNotes()
