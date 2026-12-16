@@ -644,11 +644,11 @@ func stopControlRuleTests(_ report: TestReport) {
         expect.equal(withBlank, ["cmd": "stop"], "stop record with blank turnId omits turnId")
     }
 
-    // Value: protects=issues #7 and #28: .stop and .resendStop apply MirrorFocusRule open/focus (or cancel when concealed),
-    //   .resume cancels pending focus without opening/focusing, and .ignore returns nil (no Mirror action);
+    // Value: protects=issues #7 and #28: .stop and .resendStop apply MirrorFocusRule open/focus (open alone when concealed),
+    //   .resume neither opens nor focuses, and .ignore returns nil (no Mirror action);
     //   fails_when=.resendStop is misclassified as resume because bridge/stop is already on, or .ignore touches the Mirror;
     //   no_claim=AppKit window ordering (covered by W60 to W63 and W70 to W71 in hud-acting-check)
-    report.test("U180", "MirrorFocusRule.stopPlan(for:) maps stop and resendStop to open/focus, resume to cancel-only, and ignore to nil") { expect in
+    report.test("U180", "MirrorFocusRule.stopPlan(for:) maps stop and resendStop to open/focus, resume to neither, and ignore to nil") { expect in
         // Arrange & Act
         let stopClear = MirrorFocusRule.stopPlan(for: .stop, hudHidden: false, mirrorSuspended: false, claudeInFront: false)
         let resendClear = MirrorFocusRule.stopPlan(for: .resendStop, hudHidden: false, mirrorSuspended: false, claudeInFront: false)
@@ -656,14 +656,14 @@ func stopControlRuleTests(_ report: TestReport) {
         let resumeClear = MirrorFocusRule.stopPlan(for: .resume, hudHidden: false, mirrorSuspended: false, claudeInFront: false)
         let ignoreClear = MirrorFocusRule.stopPlan(for: .ignore, hudHidden: false, mirrorSuspended: false, claudeInFront: false)
         // Assert
-        expect.equal(stopClear, StopMirrorPlan(openMirror: true, focusInput: true, cancelPendingFocus: false),
+        expect.equal(stopClear, StopMirrorPlan(openMirror: true, focusInput: true),
                      "stop plan for .stop while unconcealed")
-        expect.equal(resendClear, StopMirrorPlan(openMirror: true, focusInput: true, cancelPendingFocus: false),
+        expect.equal(resendClear, StopMirrorPlan(openMirror: true, focusInput: true),
                      "stop plan for .resendStop while unconcealed")
-        expect.equal(resendHidden, StopMirrorPlan(openMirror: true, focusInput: false, cancelPendingFocus: true),
+        expect.equal(resendHidden, StopMirrorPlan(openMirror: true, focusInput: false),
                      "stop plan for .resendStop while concealed")
-        expect.equal(resumeClear, StopMirrorPlan(openMirror: false, focusInput: false, cancelPendingFocus: true),
-                     "stop plan for .resume cancels pending focus without opening or focusing")
+        expect.equal(resumeClear, StopMirrorPlan(openMirror: false, focusInput: false),
+                     "stop plan for .resume neither opens nor focuses")
         expect.equal(ignoreClear, nil, "stop plan for .ignore performs no Mirror action")
     }
 }

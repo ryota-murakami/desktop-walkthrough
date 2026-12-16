@@ -1,8 +1,9 @@
 // Phase K of the acting check (issue 77): what a draft in the Mirror's Input box holds back, read from the HUD's own
-// `typing` file, status line and Mirror button, on the check's clock. The box's keyboard and draft are the page's own
-// messages handed to `MirrorPage.handlePageMessage`, the key window is the check's (`HUD.mirrorIsKey`): the scratch
-// HUD never takes the keyboard from the user's app (W100 to W105, W115, W116). Real clicks on the real page are
-// hud-mirror-pointer-check's.
+// `typing` file, status line and Mirror button, on the check's clock. The box is the HUD's own text view (issue 98):
+// the check makes it the Mirror's first responder and puts text into it without a key, and the key window is the
+// check's (`HUD.mirrorIsKey`), so the scratch HUD never takes the keyboard from the user's app (W100, W101, W103 to
+// W105, W115, W116). W102 held the older message box that was hidden under the page; it went when one box took
+// the place of both. Real clicks and keys on the real box are hud-mirror-pointer-check's.
 import AppKit
 
 /// Whether the Mirror is the key window, as the check says it is.
@@ -27,15 +28,23 @@ extension ActingCheck {
         "typing \(exists(typingPath)), line \(hud.label.stringValue), dot \(hud.mirrorButton.badgeColor == nil ? "none" : "orange")"
     }
 
-    /// The page's Input box takes or loses the keyboard, as its page and the key window say.
-    private func boxKeyboard(_ has: Bool, window: KeyWindowStandIn) {
+    /// The Input box takes or loses the keyboard: it becomes or stops being the Mirror's first responder, and the
+    /// Mirror the key window as the check says it is.
+    func boxKeyboard(_ has: Bool, window: KeyWindowStandIn) {
         window.isKey = has
-        hud.mirrorPage.handlePageMessage(["type": "focus", "isFocused": has])
+        hud.mirror.makeFirstResponder(has ? hud.inputBox.textView : nil)
+        // The key window is the check's own: the HUD hears of its change as it hears of AppKit's
+        hud.mirrorKeyChanged(isKey: has)
         // The box remembers the app the user came from: a scratch HUD gives the keyboard back to none
         hud.mirrorPreviousApp = nil
     }
 
-    /// W100 to W105, W115 and W116.
+    /// Put a text into the Input box in place of what it holds, as a dictation tool does: no key is pressed.
+    func boxText(_ text: String) {
+        hud.inputBox.textView.insertText(text, replacementRange: NSRange(location: 0, length: (hud.inputBox.text as NSString).length))
+    }
+
+    /// W100, W101, W103 to W105, W115 and W116.
     func phaseMirrorDraft() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -45,8 +54,8 @@ extension ActingCheck {
             hud.mirrorIsKey = savedIsKey
             try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
             if hudHidden { hud.toggleHidden() }
-            hud.input.stringValue = ""
-            hud.mirrorPage.handlePageMessage(["type": "ready"])
+            hud.mirror.makeFirstResponder(nil)
+            boxText("")
             try? FileManager.default.removeItem(atPath: mirrorPageDir)
             try? FileManager.default.removeItem(atPath: mirrorTranscriptPath)
             try? FileManager.default.removeItem(atPath: mirrorOwnerPath)
@@ -54,7 +63,7 @@ extension ActingCheck {
             hud.pendingInput = nil
             hud.pendingBar.removeFromSuperlayer()
             hud.reloadFeed(force: true)
-            reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil }
+            reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil && !exists(mirrorDraftPath) }
         }
         // The Mirror open with its page shown, as when a user writes: a stub page that the check tells it is ready (as in phase J)
         settings.set("mirror.visible", 1)
@@ -72,7 +81,7 @@ extension ActingCheck {
         var w100 = Expectation()
         w100.isTrue(paged, found: "the page hidden", expected: "the Mirror's page shown")
         boxKeyboard(true, window: window)
-        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": true])
+        boxText("この処理が失敗する理由を")
         w100.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line while the box has the keyboard")
         boxKeyboard(false, window: window)
         w100.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the draft's notice once the box lost the keyboard")
@@ -96,42 +105,23 @@ extension ActingCheck {
         spin(0.5)
         w101.isTrue(exists(typingPath) && hud.label.stringValue == typingLine, found: draftSeen(), expected: "typing 40 s later while the box has the keyboard")
         boxKeyboard(false, window: window)
-        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": false])
+        boxText("")
         w101.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil }, found: draftSeen(), expected: "no typing and no dot once the box is empty without the keyboard")
         report.record("W101", "the box with the keyboard keeps typing past 30 s, the keyboard back takes the dot away, and an empty box holds nothing", w101)
-
-        // W102. Value: protects=issue 77: text left in the older message box, hidden while the page is shown, holds
-        //   nothing back; once the page is gone that box is the one shown, and its draft counts with the same 30 s;
-        //   fails_when=a hidden field holds the agent for good (as before), or the shown one stops counting;
-        //   no_claim=how the user got text into the hidden field
-        var w102 = Expectation()
-        hud.input.stringValue = "left in the hidden box"
-        spin(0.6)
-        w102.isTrue(!exists(typingPath), found: draftSeen(), expected: "no typing for text in the hidden message box while the page is shown")
-        try? FileManager.default.removeItem(atPath: mirrorTranscriptPath)
-        w102.isTrue(reach { self.hud.mirrorPage.webView.isHidden }, found: "the page shown", expected: "the older feed and its message box shown once the Transcript is gone")
-        w102.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice for the shown message box's draft")
-        clock.now += 31
-        w102.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == .systemOrange }, found: draftSeen(), expected: "no typing and the dot 31 s later")
-        hud.input.stringValue = ""
-        w102.isTrue(reach { self.hud.mirrorButton.badgeColor == nil }, found: draftSeen(), expected: "no dot once the message box is empty")
-        try? "{\"sessionId\":\"issue-77-session\",\"rows\":[]}\n".write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
-        w102.isTrue(reach { !self.hud.mirrorPage.webView.isHidden }, found: "the page hidden", expected: "the page shown again")
-        report.record("W102", "the hidden message box holds nothing while the page is shown; shown again, its draft counts with the same 30 s", w102)
 
         // W103. Value: protects=issue 77, finding 9 of the plan: hiding the HUD gives the box's keyboard back and lowers
         //   typing, but the draft is still in the box: shown again, it holds the agent with the notice;
         //   fails_when=giving the keyboard back is taken for emptying the box (typing off after hide and show, as seen in
-        //   CI before the fix); no_claim=the page's own blur (it posts its focus when it really loses it)
+        //   CI before the fix); no_claim=a real key window (P12 of the pointer check)
         var w103 = Expectation()
-        hud.mirrorPage.handlePageMessage(["type": "ready"])
         boxKeyboard(true, window: window)
-        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": true])
+        boxText("もう少し詳しく説明してください")
         w103.isTrue(reach { exists(typingPath) }, found: draftSeen(), expected: "typing while the box has the keyboard and a draft")
         hud.toggleHidden()
         window.isKey = false
         w103.equal(exists(typingPath), false, "typing right after the HUD was hidden")
-        w103.equal(hud.mirrorPage.isFocused, false, "the box has the keyboard after the HUD was hidden")
+        w103.equal(hud.mirror.firstResponder === hud.inputBox.textView, false, "the box is the Mirror's first responder after the HUD was hidden")
+        w103.equal(hud.inputBox.text, "もう少し詳しく説明してください", "the box's text after the HUD was hidden")
         hud.toggleHidden()
         w103.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(),
                     expected: "typing and the notice for the draft still in the box once the HUD is shown again")
@@ -147,30 +137,31 @@ extension ActingCheck {
         w104.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice once the Mirror is back")
         report.record("W104", "a Mirror concealed for a click holds nothing; back within 30 s, the draft holds again", w104)
 
-        // W105. Value: protects=issue 77: a sent Prompt lowers typing at once, before the page's own message that its box
-        //   is empty; a page that loaded again has an empty box, so its draft no longer holds;
-        //   fails_when=typing stays up after a Prompt until the page's next message, or a reloaded page keeps a draft;
-        //   no_claim=what the Bridge does with the Prompt
+        // W105. Value: protects=issue 77: a sent Prompt lowers typing at once: the box is empty and has given the
+        //   keyboard back before the next look of the HUD's timer;
+        //   fails_when=typing stays up after a Prompt until the timer's next look, or the sent text stays in the box;
+        //   no_claim=what the Bridge does with the Prompt; that the page loading again keeps a Draft (W155)
         var w105 = Expectation()
         boxKeyboard(true, window: window)
         reach { exists(typingPath) }
-        hud.mirrorPage.handlePageMessage(["type": "submit", "text": "go on"])
+        let linesBefore = ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").count
+        hud.inputBox.press(.enter(shift: false, option: false))
         window.isKey = false
         w105.equal(exists(typingPath), false, "typing right after the Prompt was sent")
-        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": true])
+        w105.equal(hud.inputBox.text, "", "the box's text right after the Prompt was sent")
+        w105.equal(((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").count - linesBefore, 1, "lines the Prompt added to the inbox")
+        boxText("次の書きかけ")
         w105.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice for a new draft without the keyboard")
-        hud.mirrorPage.handlePageMessage(["type": "ready"])
-        w105.isTrue(reach { !exists(typingPath) }, found: draftSeen(), expected: "no typing once the page loaded again")
-        report.record("W105", "a sent Prompt lowers typing at once, and a page that loaded again holds no draft", w105)
+        hud.pendingInput = nil
+        hud.pendingBar.removeFromSuperlayer()
+        report.record("W105", "a sent Prompt empties the box and lowers typing at once, and a new draft without the keyboard holds with the notice", w105)
 
         // W115. Value: protects=issue 71 with issue 77: while the box holds a draft (typing is on), a press on a Prompt card
         //   that could not be written is said on the bar ahead of the typing line: the card takes no keyboard from the
         //   box, so typing stays on; fails_when=the typing line hides the line of a press that was not sent (HUD.refresh
         //   read it in the default branch only); no_claim=the 6 s the line shows (W92)
         var w115 = Expectation()
-        hud.mirrorPage.handlePageMessage(["type": "ready"])
         boxKeyboard(true, window: window)
-        hud.mirrorPage.handlePageMessage(["type": "draft", "hasDraft": true])
         w115.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line")
         for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
         try? "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w115-1\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"このまま進めますか\"}".write(toFile: askPath, atomically: true, encoding: .utf8)

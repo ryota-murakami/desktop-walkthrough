@@ -7,7 +7,9 @@
 //                         the one a run found back when the run could not)
 //        hud-typing-bench --load-only <threads>   keep the machine busy until killed (the script runs it beside
 //                         a starved row): see runLoad
-//   --typing   plain (default): the key `a`, which goes into the box as it is; japanese: `nihongo`, Space, Return
+//   --box      page: the Input box of the Mirror's page (a tree from before issue 98); native: the HUD's own box
+//              (with -D NATIVE_INPUT_BOX the Input box of hud/InputBox.swift, without it the older message box)
+//   --typing   plain (default): the keys `a`, `b`, `c` and Delete in turn; japanese: `nihongo`, Space, Return
 //              through the system's Japanese input method (romaji), as a message is written in a walkthrough
 //   --rows N   how many Rows the Transcript holds before the rewrites begin (default 560, about 600 KB)
 //   --shape    walkthrough (default): Rows in the mix of a real walkthrough, each rewrite a tool call that begins or ends;
@@ -15,11 +17,16 @@
 //   The folder is always the first argument: the HUD takes its state folder from it. HUD_TYPING_BENCH_RUN names
 //   this run, and the folder must hold a marker with the same name.
 // It prints one line: the label, the box, how many keys, and the median, the 95th percentile and the worst time
-// from a key posted at the HID event tap to the box showing what it did, in milliseconds, and how many keys
-// showed nothing within 5 s.
+// from a key posted at the HID event tap to the box showing what it did, in milliseconds, how many keys showed
+// nothing within 5 s (`lost=`), and whether the box's text at the end is what the keys make (`text=ok`).
+// Both boxes are timed at the same end: the frame after the change. The page says so itself (its next animation
+// frame); the HUD's own box is looked at on each tick of the Mirror's display link.
+// Whenever the Mirror's page is there it is shown with the Transcript, also under the HUD's own box, so both
+// boxes are measured beside the same work; a row with rewrites in which the page took no Transcript fails.
 // Japanese typing wants the input method's Live Conversion off (as a user who converts with Space has it): with
 // it on, Space after `nihongo` changes nothing that can be seen, and counts as lost.
-// Exit: 0 measured; 1 the HUD or the box did not come up; 3 not measured (no screen, or Accessibility not allowed).
+// Exit: 0 measured; 1 the HUD or the box did not come up, or the page took none of the rewrites; 3 not measured
+// (no screen, or Accessibility not allowed).
 import AppKit
 import ApplicationServices
 import Carbon
@@ -41,43 +48,6 @@ let updatesPerSecond = max(0, Double(option("--updates", "0")) ?? 0)
 let rowCount = max(2, Int(option("--rows", "560")) ?? 560)
 let transcriptShape = option("--shape", "walkthrough")
 let typingKind = option("--typing", "plain")
-
-/// The system's input sources, by id.
-enum InputSource {
-    /// Romaji typing of the Japanese input method, in its Hiragana mode.
-    static let japanese = "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"
-
-    /// The id of the keyboard input source in use.
-    static func current() -> String? {
-        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-              let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
-        return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
-    }
-
-    /// An installed input source by its id, enabled or not.
-    private static func installed(_ id: String) -> TISInputSource? {
-        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
-        return (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first
-    }
-
-    /// Select an input source by its id, enabling it first when the user had not. A mode of an input method
-    /// (`….RomajiTyping.Japanese`) can be selected only once its input method (`….RomajiTyping`) is enabled.
-    ///
-    /// @returns False when the system has no such input source, or refused to select it.
-    static func select(_ id: String) -> Bool {
-        guard let source = installed(id) else { return false }
-        if id.hasPrefix("com.apple.inputmethod."), let method = installed(id.split(separator: ".").dropLast().joined(separator: ".")) {
-            TISEnableInputSource(method)
-        }
-        TISEnableInputSource(source)
-        // The system takes a moment to list a source it has just enabled
-        for _ in 0..<10 {
-            if TISSelectInputSource(source) == noErr, current() == id { return true }
-            usleep(200_000)
-        }
-        return false
-    }
-}
 
 // The script calls this after a run that could not put the input source back itself
 if arguments.count > 2, arguments[1] == "--select-input" {
@@ -184,11 +154,14 @@ protocol TypingBox: AnyObject {
     func hasKeyboard() -> Bool
 }
 
-/// The Input box of the Mirror's page. The page reports each change after the frame that draws it.
+/// The Mirror's page as the bench sees it: its Input box, in a tree whose page has one, and what a Transcript
+/// costs it, in every tree. The page reports each change of its box after the frame that draws it.
 ///
 /// Why it exists: the page runs in a process of its own, so the bench cannot read its box in the instant a key
 /// lands. A listener put into the page posts the box's length once the browser has produced the next frame, and
 /// the time that message reaches the HUD's process is what the user waits for, less the window server's own frame.
+/// Under the HUD's own box the page still takes every Transcript: the bench counts them, so that both boxes are
+/// measured beside the same work.
 final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
     private let hud: HUD
     private(set) var changes = 0
@@ -324,8 +297,9 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
     }
 }
 
-/// The HUD's own text field (the Mirror's message box). The bench looks at its editor between events: a change
-/// is there as soon as the event that made it was handled, and is drawn in the same pass of the run loop.
+/// The HUD's own box: the Input box of hud/InputBox.swift, or in a tree from before it the older message box.
+/// The bench looks at its text on each tick of the Mirror's display link: a change made since the last tick is on
+/// screen with that frame, which is the same end the page's box is timed at.
 final class NativeBox: NSObject, TypingBox {
     private let hud: HUD
     private(set) var changes = 0
@@ -334,14 +308,31 @@ final class NativeBox: NSObject, TypingBox {
     private(set) var text = ""
     /// The text and the marked range last seen: either one changing is a change the user sees.
     private var marked = NSRange(location: NSNotFound, length: 0)
+    private var link: CADisplayLink?
 
     init(hud: HUD) {
         self.hud = hud
         super.init()
+        if let view = hud.mirror.contentView {
+            let link = view.displayLink(target: self, selector: #selector(frame))
+            // Also while the bench takes events itself
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
     }
 
-    func poll() {
-        guard let editor = hud.input.currentEditor() as? NSTextView else { return }
+    /// The text view the user types into.
+    private var editor: NSTextView? {
+        #if NATIVE_INPUT_BOX
+        return hud.inputBox.textView
+        #else
+        return hud.input.currentEditor() as? NSTextView
+        #endif
+    }
+
+    /// A frame of the Mirror's display: what changed since the last one counts as shown now.
+    @objc private func frame() {
+        guard let editor else { return }
         let nowText = editor.string, nowMarked = editor.markedRange()
         guard nowText != text || !NSEqualRanges(nowMarked, marked) else { return }
         text = nowText
@@ -351,8 +342,15 @@ final class NativeBox: NSObject, TypingBox {
         changedAt = ProcessInfo.processInfo.systemUptime
     }
 
+    /// The display link reports by itself.
+    func poll() {}
+
     func hasKeyboard() -> Bool {
-        hud.mirror.isKeyWindow && hud.mirror.firstResponder is NSTextView && hud.input.currentEditor() != nil
+        #if NATIVE_INPUT_BOX
+        return hud.mirror.isKeyWindow && hud.mirror.firstResponder === hud.inputBox.textView
+        #else
+        return hud.mirror.isKeyWindow && hud.mirror.firstResponder is NSTextView && hud.input.currentEditor() != nil
+        #endif
     }
 }
 
@@ -525,7 +523,9 @@ hud.speak = { _ in }
 Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     let writer = TranscriptWriter(folder: scratchFolder, rows: rowCount, shape: transcriptShape)
     let box: TypingBox
-    if boxKind == "page" {
+    // The page as it is in this row: shown with the Transcript whenever the script put it there, whichever box is typed into
+    var page: PageBox?
+    if exists(mirrorPagePath) {
         writer.write()
         guard reach(within: 30, { hud.panel.isVisible && hud.mirror.isVisible && hud.mirrorPage.isReady && !hud.mirrorPage.webView.isHidden }) else {
             fail("the Mirror's page did not come up within 30 s")
@@ -537,17 +537,16 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
             return drawn
         }
         guard drawn else { fail("the page did not draw the long Transcript within 30 s") }
-        let page = PageBox(hud: hud)
-        guard page.listen() else { fail("the page has no Input box") }
-        page.timeTranscripts()
-        box = page
+        let shown = PageBox(hud: hud)
+        shown.timeTranscripts()
+        page = shown
         // --watch N: type nothing; say every 2 s for N s what priority the page's process runs at and how the
         // window server counts the HUD's windows, with the Mirror as the walkthrough left it (not summoned)
         if let seconds = Int(option("--watch", "")), seconds > 0 {
             for tick in 0..<(seconds / 2) {
                 spin(2)
                 let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
-                print("watch t=\((tick + 1) * 2)s priority=\(page.schedulingPriority()) front=\(front) active=\(NSApp.isActive) mirror: key=\(hud.mirror.isKeyWindow) visible=\(hud.mirror.occlusionState.contains(.visible)) page hidden=\(hud.mirrorPage.webView.isHiddenOrHasHiddenAncestor)")
+print("watch t=\((tick + 1) * 2)s priority=\(shown.schedulingPriority()) front=\(front) active=\(NSApp.isActive) mirror: key=\(hud.mirror.isKeyWindow) visible=\(hud.mirror.occlusionState.contains(.visible)) page hidden=\(hud.mirrorPage.webView.isHiddenOrHasHiddenAncestor)")
             }
             for window in NSApp.windows where window.isVisible {
                 print("window \(type(of: window)) level=\(window.level.rawValue) opaque=\(window.isOpaque) alpha=\(window.alphaValue) frame=\(window.frame) visible=\(window.occlusionState.contains(.visible))")
@@ -555,19 +554,25 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
             exit(0)
         }
     } else {
-        // No Transcript: the HUD shows its own feed and message box
-        guard reach(within: 20, { hud.panel.isVisible && hud.mirror.isVisible && !hud.input.isHidden }) else {
-            fail("the Mirror's message box did not come up within 20 s")
+        // No page: the HUD shows its feed
+        guard reach(within: 20, { hud.panel.isVisible && hud.mirror.isVisible }) else {
+            fail("the Mirror did not come up within 20 s")
         }
+    }
+    if boxKind == "page" {
+        guard let page, page.listen() else { fail("the page has no Input box: this tree's box is the HUD's own (--box native)") }
+        box = page
+    } else {
         box = NativeBox(hud: hud)
     }
     hud.summonMirror()
     guard reach(within: 10, { box.hasKeyboard() }) else { fail("the box did not take the keyboard within 10 s") }
-    writer.start(perSecond: boxKind == "page" ? updatesPerSecond : 0)
+    // The rewrites reach a page only: without one there is nothing to rewrite for
+    writer.start(perSecond: page == nil ? 0 : updatesPerSecond)
     spin(1.0)
     let mainThread = MainThreadWatch()
     mainThread.start()
-    (box as? PageBox)?.watchThread()
+    page?.watchThread()
 
     // Japanese: the romaji of にほんご, Space to convert, Return to confirm, through the system's input method
     let isJapanese = typingKind == "japanese"
@@ -584,10 +589,11 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
         // The input method starts with the first key that needs it
         spin(1.0)
     }
+    // Plain typing deletes too: Delete was the key that took 3 s in the report of issue 98
     let sequence: [CGKeyCode] = isJapanese
         ? [CGKeyCode(kVK_ANSI_N), CGKeyCode(kVK_ANSI_I), CGKeyCode(kVK_ANSI_H), CGKeyCode(kVK_ANSI_O), CGKeyCode(kVK_ANSI_N), CGKeyCode(kVK_ANSI_G),
            CGKeyCode(kVK_ANSI_O), CGKeyCode(kVK_Space), CGKeyCode(kVK_Return)]
-        : [CGKeyCode(kVK_ANSI_A)]
+        : [CGKeyCode(kVK_ANSI_A), CGKeyCode(kVK_ANSI_B), CGKeyCode(kVK_ANSI_C), CGKeyCode(kVK_Delete)]
     var sawComposition = false
     let source = CGEventSource(stateID: .hidSystemState)
     var times: [Double] = []
@@ -595,7 +601,7 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     // The priority of the page's process, read at every tenth key
     var priorities: [String] = []
     for key in 0..<keyCount {
-        if key % 10 == 0, let page = box as? PageBox { priorities.append(page.schedulingPriority()) }
+        if key % 10 == 0, let page { priorities.append(page.schedulingPriority()) }
         let code = sequence[key % sequence.count]
         box.poll()
         let before = box.changes
@@ -631,14 +637,14 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     }
     let size = ((try? FileManager.default.attributesOfItem(atPath: "\(scratchFolder)/bridge/mirror-transcript.json"))?[.size] as? NSNumber)?.intValue ?? 0
     // Which thread the keys waited for: the page's, read before the HUD's watch stops
-    let pageThread = (box as? PageBox)?.threadWatch()
+    let pageThread = page?.threadWatch()
     let hudThread = mainThread.stop()
     var cost = String(format: "\tHUD main thread busy=%.0f%% (longest %.0f ms)", hudThread.share * 100, hudThread.worst)
     if let pageThread {
         let share = pageThread.share.map { String(format: "%.0f%% of a processor", $0 * 100) } ?? "unread"
         cost += "\tpage's process=\(share) (longest gap between frames \(String(format: "%.0f", pageThread.worst)) ms)"
     }
-    if box is PageBox {
+    if page != nil {
         let seen = hud.mirror.occlusionState.contains(.visible) ? "visible" : "not visible"
         cost += "\tpage's process priority=\(Set(priorities).sorted().joined(separator: ",")), Mirror's window \(seen) to the window server"
         // Every window of the HUD, for the run's log: which one covers the Mirror when it is not counted as visible
@@ -646,14 +652,30 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
             FileHandle.standardError.write(Data("window \(type(of: window)) level=\(window.level.rawValue) opaque=\(window.isOpaque) alpha=\(window.alphaValue) frame=\(window.frame) visible=\(window.occlusionState.contains(.visible))\n".utf8))
         }
     }
-    if let page = box as? PageBox, !page.takes.isEmpty {
+    if let page, !page.takes.isEmpty {
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
         cost += String(format: "\ttranscripts taken=%d, each: %.0f ms in the call, %.0f ms drawn, %.0f ms to the next frame (medians)",
                        page.takes.count, median(page.takes.map(\.inCall)), median(page.takes.map(\.drawn)), median(page.takes.map(\.toFrame)))
     }
     restore()
-    if isJapanese { cost = "\ttext=\(String(reflecting: String(box.text.prefix(12))))" + cost }
-    print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB in \(writer.rowsWritten) Rows\(cost)")
+    // A row with rewrites measures nothing unless the page took them
+    if updatesPerSecond > 0, page?.takes.isEmpty ?? true {
+        fail("\(label): the page took no Transcript while the keys were typed: the row does not show what the rewrites cost")
+    }
+    // What the keys make: a, b, c and Delete leave "ab" each round; each whole round of the Japanese keys leaves 日本語
+    // (a round cut off leaves a composition after them, which is not compared)
+    var made = ""
+    if isJapanese {
+        made = String(repeating: "日本語", count: keyCount / sequence.count)
+    } else {
+        for key in 0..<keyCount {
+            if key % 4 == 3 { made.removeLast() } else { made.append(["a", "b", "c"][key % 4]) }
+        }
+    }
+    let shown = box.text
+    let isRight = isJapanese ? shown.hasPrefix(made) : shown == made
+    let verdict = isRight ? "ok" : "wrong (\(String(reflecting: String(shown.suffix(16)))), expected \(String(reflecting: String(made.suffix(16)))))"
+    print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttext=\(verdict)\ttranscript=\(size / 1024) KB in \(writer.rowsWritten) Rows\(cost)")
     exit(0)
 }
 NSApplication.shared.run()

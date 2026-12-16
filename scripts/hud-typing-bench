@@ -4,52 +4,64 @@
 # Why it exists: on 2026-12-16 a Delete took about 3 s in the Mirror's Input box and the input method's conversion
 # took seconds, while the Mac ran many other jobs. No test said how long a key takes. This bench starts the real HUD
 # on a scratch state folder, posts keys at the HID event tap as a keyboard does, and times each key from the post
-# to the box showing what the key did. It measures the box of the Mirror's page and the HUD's own message box, each
-# idle and with the machine starved, and the page's box also while its Transcript is rewritten four times a second,
-# as a Bridge does while the agent works, with and without the starving. Starved means what a Mac is that many apps
-# keep busy: threads at the priority of an app in front that ask for twice the processor cores there are, and a
-# full-screen window behind all others whose picture changes on every frame.
+# to the frame after the box showed what the key did. It measures the box idle and with the machine busy, each also
+# while the Mirror's Transcript is rewritten four times a second, as a Bridge does while the agent works. Busy means
+# what a Mac is that many apps keep busy: threads at the priority of an app in front that ask for twice the processor
+# cores there are, and a full-screen window behind all others whose picture changes on every frame.
+# The same bench measures two versions (--tree): a tree from before issue 98, whose box is in the Mirror's page, and a
+# tree with the HUD's own Input box (hud/InputBox.swift). In both the page is shown with the Transcript and takes the
+# rewrites, so the boxes are measured beside the same work.
 # It types into a scratch HUD and loads every core for some seconds: run it only in CI, in a macOS VM, or with hands
 # off a Mac nobody uses. It refuses while a walkthrough's HUD runs.
 #
-# Usage: scripts/hud-typing-bench [--tree <checkout>] [--keys <n>] [--load <n>] [--only page|native] [--rows <n>]
-#                                 [--shape walkthrough|tables] [--typing plain|japanese] [--keep] [--notes]
+# Usage: scripts/hud-typing-bench [--tree <checkout>] [--keys <n>] [--load <n>] [--box auto|page|native] [--rows <n>]
+#                                 [--shape walkthrough|tables] [--typing plain|japanese] [--check] [--idle-only]
+#                                 [--keep] [--notes]
 #          --tree <checkout>  build the HUD and take the Mirror's page from this checkout (default: this one), so
 #                             the same bench measures two versions
 #          --keys <n>         keys typed in each row (default 40)
-#          --load <n>         busy threads in the starved rows, each busy half of the time (default: four per core)
-#          --only page|native measure one box only
+#          --load <n>         busy threads in the busy rows, each busy half of the time (default: four per core)
+#          --box <which>      auto (default): the HUD's own Input box when the tree has hud/InputBox.swift, else the box
+#                             of the Mirror's page; page or native: that box (native in a tree without hud/InputBox.swift
+#                             is the older message box, measured without the page, idle and busy)
 #          --rows <n>         Rows of the Transcript before the rewrites begin (default 560, about 600 KB, the
 #                             largest seen on 2026-12-16; the one read for the mix held 94 in 103 KB)
 #          --shape <name>     walkthrough (default): Rows in the mix of a real walkthrough, each rewrite a tool call
 #                             that begins or ends; tables: replies of 18 code blocks and 18 tables each, the last
 #                             one growing (what tables cost the page)
-#          --typing <kind>    plain (default): the key `a`; japanese: `nihongo`, Space, Return through the system's
-#                             Japanese input method (romaji), which the run selects and puts back
+#          --typing <kind>    plain (default): the keys a, b, c and Delete in turn; japanese: `nihongo`, Space, Return
+#                             through the system's Japanese input method (romaji), which the run selects and puts back
+#          --check            end with 1 when an idle row lost a key, shows a wrong text at the end, has a median over
+#                             50 ms or a 95th percentile over 100 ms; busy rows are printed and never fail the run
+#          --idle-only        leave the busy rows out
 #          --keep             keep the scratch folders
 #          --notes            print each run's notes under its row: the HUD's windows as the window server counts them
 #        scripts/hud-typing-bench -h | --help   this text
 #
-# Prints one row per condition: median, 95th percentile and worst, in milliseconds, and the keys that never arrived.
+# Prints one row per condition: median, 95th percentile and worst, in milliseconds, the keys that never arrived
+# (lost=) and whether the box's text at the end is what the keys make (text=ok).
 # What a row does not include: the window server's own frame after the box has drawn.
-# Exit: 0 measured
-#       1 a setup step failed (a live HUD, the build, the HUD or its box not coming up)
+# Exit: 0 measured (with --check: and every idle row within its limits)
+#       1 a setup step failed (a live HUD, the build, the HUD or its box not coming up, a row with rewrites whose page
+#         took none), or with --check an idle row is over a limit
 #       2 an unknown argument
 #       3 not measured: no screen session, or Accessibility is not allowed for this terminal
 
 # The header comment above is the usage text. It is read before the folder changes below
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
 
-tree=""; keys=40; load=""; only=""; keep=""; rows=560; shape=walkthrough; notes=""; typing=plain
+tree=""; keys=40; load=""; box=auto; keep=""; rows=560; shape=walkthrough; notes=""; typing=plain; check=""; idle_only=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --tree) tree="${2:-}"; shift 2 ;;
     --keys) keys="${2:-}"; shift 2 ;;
     --load) load="${2:-}"; shift 2 ;;
-    --only) only="${2:-}"; shift 2 ;;
+    --box) box="${2:-}"; shift 2 ;;
     --rows) rows="${2:-}"; shift 2 ;;
     --shape) shape="${2:-}"; shift 2 ;;
     --typing) typing="${2:-}"; shift 2 ;;
+    --check) check=1; shift ;;
+    --idle-only) idle_only=1; shift ;;
     --keep) keep=1; shift ;;
     --notes) notes=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -57,7 +69,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$keys" in ''|*[!0-9]*) echo "hud-typing-bench: --keys takes a whole number" >&2; exit 2 ;; esac
-case "$only" in ''|page|native) ;; *) echo "hud-typing-bench: --only takes page or native" >&2; exit 2 ;; esac
+case "$box" in auto|page|native) ;; *) echo "hud-typing-bench: --box takes auto, page or native" >&2; exit 2 ;; esac
 case "$rows" in ''|*[!0-9]*) echo "hud-typing-bench: --rows takes a whole number" >&2; exit 2 ;; esac
 case "$shape" in walkthrough|tables) ;; *) echo "hud-typing-bench: --shape takes walkthrough or tables" >&2; exit 2 ;; esac
 case "$typing" in plain|japanese) ;; *) echo "hud-typing-bench: --typing takes plain or japanese" >&2; exit 2 ;; esac
@@ -67,6 +79,11 @@ here=$(pwd)
 tree="${tree:-$here}"
 [ -d "$tree/hud" ] && [ -f "$tree/packages/mirror/dist/index.html" ] \
   || { echo "hud-typing-bench: $tree has no hud/ or no packages/mirror/dist/index.html" >&2; exit 1; }
+# A tree with the HUD's own Input box: the program reads that box, and the page under it has none
+own_box=""
+defines=()
+if [ -f "$tree/hud/InputBox.swift" ]; then own_box=1; defines=(-D NATIVE_INPUT_BOX); fi
+if [ "$box" = auto ]; then box=$([ -n "$own_box" ] && echo native || echo page); fi
 cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
 load="${load:-$((cores * 4))}"
 case "$load" in ''|*[!0-9]*) echo "hud-typing-bench: --load takes a whole number" >&2; exit 2 ;; esac
@@ -101,24 +118,29 @@ sources=()
 for file in "$tree"/hud/*.swift; do
   [ "$(basename "$file")" = main.swift ] || sources+=("$file")
 done
-if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/mirror-pointer/Driver.swift hud-tests/typing-bench/*.swift \
+if ! swiftc -O -swift-version 5 ${defines[@]+"${defines[@]}"} "${sources[@]}" hud-tests/mirror-pointer/Driver.swift hud-tests/typing-bench/*.swift \
   -o "$work/hud-typing-bench" 2> "$work/build.log"; then
   echo "hud-typing-bench: the build failed; the compiler's errors follow" >&2
   cat "$work/build.log" >&2
   exit 1
 fi
 
+# The number after NAME= in a row's line ("median=12 ms"), or nothing
+field() { sed -n "s/.*[[:space:]]$1=\\([0-9][0-9]*\\).*/\\1/p" <<< "$2"; }
+
 # One row: a scratch state folder, the stand-ins of a Bridge, then the program
 #   $1 label, $2 page|native, $3 Transcript rewrites a second, $4 busy threads of the load (0: none)
+# Status: the program's own, or 1 when --check finds an idle row over a limit
 row() {
-  local label="$1" box="$2" updates="$3" busy="$4" scratch run status
+  local label="$1" which="$2" updates="$3" busy="$4" scratch run status line median p95 lost over
   scratch="$work/state-$RANDOM"
   mkdir -p "$scratch/bridge" "$scratch/mirror"
   printf 'typing-bench-session' > "$scratch/bridge/owner"
   printf '{"busy": true}\n' > "$scratch/bridge/state.json"
   printf 'The typing bench is running' > "$scratch/status.txt"
-  # The page and a Transcript make the HUD show the page; without them it shows its own message box
-  if [ "$box" = page ]; then cp "$tree/packages/mirror/dist/index.html" "$scratch/mirror/index.html"; fi
+  # The page and a Transcript make the HUD show the page. Only the older message box is measured without it: that
+  # HUD hides its box while the page is shown
+  if [ "$which" = page ] || [ -n "$own_box" ]; then cp "$tree/packages/mirror/dist/index.html" "$scratch/mirror/index.html"; fi
   cat > "$scratch/settings.json" <<'JSON'
 {
   "ask.notify": 0,
@@ -144,9 +166,10 @@ JSON
     loads="$!"
     sleep 1
   fi
-  env -u DW_CLAUDE_WINDOW -u DW_OWNER_PID HUD_TYPING_BENCH_RUN="$run" \
-    "$work/hud-typing-bench" "$scratch" --box "$box" --keys "$keys" --updates "$updates" --rows "$rows" --shape "$shape" --typing "$typing" --label "$label" 2> "$scratch/bench.log"
+  line=$(env -u DW_CLAUDE_WINDOW -u DW_OWNER_PID HUD_TYPING_BENCH_RUN="$run" \
+    "$work/hud-typing-bench" "$scratch" --box "$which" --keys "$keys" --updates "$updates" --rows "$rows" --shape "$shape" --typing "$typing" --label "$label" 2> "$scratch/bench.log")
   status=$?
+  printf '%s\n' "$line"
   # A run that ended before it could put the input source back left its id here
   if [ -s "$scratch/input-source" ]; then "$work/hud-typing-bench" --select-input "$(cat "$scratch/input-source")" || true; fi
   # The run's own notes (the HUD's windows as the window server counts them) follow its row when asked for
@@ -154,19 +177,33 @@ JSON
   # shellcheck disable=SC2086
   [ -z "$loads" ] || { kill $loads 2>/dev/null; wait $loads 2>/dev/null; }
   loads=""
+  # --check: an idle row must lose no key, end with the right text, and stay within 50 ms (median) and 100 ms (95th percentile)
+  if [ "$status" = 0 ] && [ -n "$check" ] && [ "$busy" = 0 ]; then
+    median=$(field median "$line"); p95=$(field p95 "$line"); lost=$(field lost "$line"); over=""
+    [ "${lost:-1}" = 0 ] || over="$over lost=${lost:-unread}"
+    case "$line" in *"	text=ok	"*) ;; *) over="$over text" ;; esac
+    [ -n "$median" ] && [ "$median" -le 50 ] || over="$over median=${median:-unread}>50"
+    [ -n "$p95" ] && [ "$p95" -le 100 ] || over="$over p95=${p95:-unread}>100"
+    if [ -n "$over" ]; then
+      echo "hud-typing-bench: over the limit of an idle row ($label):$over"
+      status=1
+    fi
+  fi
   return "$status"
 }
 
-echo "hud-typing-bench: tree $(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo "$tree"), macOS $(sw_vers -productVersion), $cores cores, $keys keys a row, a Transcript of $rows Rows ($shape), $typing typing, $load busy threads in the starved rows"
+echo "hud-typing-bench: tree $(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo "$tree"), macOS $(sw_vers -productVersion), $cores cores, $keys keys a row, a Transcript of $rows Rows ($shape), $typing typing, $load busy threads in the busy rows, box: $box"
 failed=0
-if [ "$only" != native ]; then
-  row "page box, idle" page 0 0 || failed=$?
-  row "page box, Transcript rewritten 4 times a second" page 4 0 || failed=$?
-  row "page box, machine starved" page 0 "$load" || failed=$?
-  row "page box, rewritten 4 times a second, machine starved" page 4 "$load" || failed=$?
+if [ "$box" = page ]; then name="page's box"; elif [ -n "$own_box" ]; then name="Input box"; else name="HUD's older box, no page"; fi
+row "$name, idle" "$box" 0 0 || failed=$?
+# The older message box is hidden while the page is shown: no page, so nothing is rewritten for it
+if [ "$box" = page ] || [ -n "$own_box" ]; then
+  row "$name, Transcript rewritten 4 times a second" "$box" 4 0 || failed=$?
 fi
-if [ "$only" != page ]; then
-  row "HUD's own box, idle" native 0 0 || failed=$?
-  row "HUD's own box, machine starved" native 0 "$load" || failed=$?
+if [ -z "$idle_only" ]; then
+  row "$name, machine busy" "$box" 0 "$load" || failed=$?
+  if [ "$box" = page ] || [ -n "$own_box" ]; then
+    row "$name, rewritten 4 times a second, machine busy" "$box" 4 "$load" || failed=$?
+  fi
 fi
 exit "$failed"

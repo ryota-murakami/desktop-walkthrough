@@ -1,0 +1,477 @@
+// Phase L of the acting check (issue 98): the Mirror's Input box as the HUD's own text view. The Draft on disk
+// (W150 to W155), one HUD for one state folder (W156), the box's sizes (W157) and its look (W158), read from the
+// HUD's own views and files on the check's clock. Text goes into the box without a key, as a dictation tool puts
+// it there, and the box's keys are pressed through `InputBox.press`, which is what the text view calls for a real
+// key. Real keys, a real input method and real clicks are hud-mirror-pointer-check's (P5 to P17).
+import AppKit
+
+extension ActingCheck {
+    // MARK: L, the Input box and its Draft
+
+    /// The Draft file's text, nil when there is none.
+    private var draftOnFile: String? { try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8) }
+    /// The words of the hint the box shows.
+    private var boxHint: String { hud.inputBox.hintLabel.stringValue }
+    /// How many lines the inbox holds.
+    private var inboxLineCount: Int { ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").count }
+
+    /// Let the look at the text that follows an edit happen: it waits for the edit to be over.
+    private func settle() { spin(0.05) }
+
+    /// Move the HUD's clock and let the box's timer take the step, as it does when its moment comes.
+    private func pass(_ seconds: TimeInterval) {
+        clock.now += seconds
+        hud.inputBox.tick()
+    }
+
+    /// W150 to W158.
+    func phaseInputBox() {
+        let window = KeyWindowStandIn()
+        let savedIsKey = hud.mirrorIsKey
+        let savedFrame = hud.mirror.frame
+        let savedZoom = settings.value("mirror.zoom")
+        let savedOpacity = settings.value("mirror.opacity")
+        hud.mirrorIsKey = { window.isKey }
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
+            hud.mirror.makeFirstResponder(nil)
+            boxText("")
+            hud.inputBox.setUserLeast(nil)
+            settings.set("mirror.zoom", savedZoom)
+            settings.set("mirror.opacity", savedOpacity)
+            hud.mirror.setFrame(savedFrame, display: false)
+            settings.set("mirror.visible", 0)
+            hud.mirrorIsKey = savedIsKey
+            for path in [mirrorPageDir, mirrorTranscriptPath, mirrorOwnerPath, mirrorDraftPath, mirrorInputHeightPath] {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+            hud.mirrorPreviousApp = nil
+            hud.pendingInput = nil
+            hud.pendingBar.removeFromSuperlayer()
+            hud.reloadFeed(force: true)
+            reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil && !self.hud.mirror.isVisible }
+        }
+        settings.set("mirror.visible", 1)
+        reach { self.hud.mirror.isVisible }
+
+        // W150. Value: protects=issue 98: what the user typed is on disk 0.5 s after a pause and, while they type on
+        //   without one, 2 s after the first change at the latest, in a file only they can read; a sent Prompt and an
+        //   emptied box take the file away;
+        //   fails_when=typing without a pause never writes (each key put the write off), the file is written at
+        //   every key, is readable by others, or outlives the Prompt it became;
+        //   no_claim=the moments on the real clock (the box's timer is stepped here); real keys (P16)
+        var w150 = Expectation()
+        // Arrange
+        boxKeyboard(true, window: window)
+        // Act: a text, a pause of 0.4 s, then of 0.6 s
+        boxText("この処理が失敗する理由を")
+        settle()
+        pass(0.4)
+        let afterShortPause = draftOnFile
+        pass(0.2)
+        let afterPause = draftOnFile
+        let mode = ((try? FileManager.default.attributesOfItem(atPath: mirrorDraftPath))?[.posixPermissions] as? NSNumber)?.intValue
+        // Act: typing on, a change every 0.4 s for 2 s
+        var whileTyping: [String?] = []
+        for more in ["a", "ab", "abc", "abcd", "abcde"] {
+            boxText("この処理が失敗する理由を" + more)
+            settle()
+            pass(0.4)
+            whileTyping.append(draftOnFile)
+        }
+        // Act: Return sends the Prompt
+        let linesBefore = inboxLineCount
+        hud.inputBox.press(.enter(shift: false, option: false))
+        window.isKey = false
+        let afterSend = [draftOnFile ?? "(no file)", hud.inputBox.text, "\(inboxLineCount - linesBefore) line", boxHint]
+        // The 2 s of that hint pass
+        pass(2.1)
+        let hintLater = boxHint
+        // Act: a new Draft on file, then the box emptied
+        boxText("消す下書き")
+        settle()
+        pass(0.6)
+        let beforeEmptying = draftOnFile
+        boxText("")
+        settle()
+        let afterEmptying = draftOnFile
+        // Assert
+        w150.equal(afterShortPause, nil, "the Draft file 0.4 s after the text was put in")
+        w150.equal(afterPause, "この処理が失敗する理由を", "the Draft file 0.6 s after the text was put in")
+        w150.equal(mode, 0o600, "the Draft file's mode")
+        w150.equal(whileTyping, ["この処理が失敗する理由を", "この処理が失敗する理由を", "この処理が失敗する理由を", "この処理が失敗する理由を", "この処理が失敗する理由をabcde"],
+                   "the Draft file 0.4 s after each of five changes made 0.4 s apart")
+        w150.equal(afterSend, ["(no file)", "", "1 line", "送信しました"], "the Draft file, the box, the inbox and the hint right after Return")
+        w150.equal(hintLater, "⇧⏎ 改行 · Esc で戻る", "the hint 2.1 s after Return, the box empty and no turn running")
+        w150.equal(beforeEmptying, "消す下書き", "the Draft file of the next Draft")
+        w150.equal(afterEmptying, nil, "the Draft file once the box was emptied")
+        report.record("W150", "the Draft is on file 0.5 s after a pause and 2 s into typing without one, readable by the user alone, and gone once sent or emptied", w150)
+        hud.pendingInput = nil
+        hud.pendingBar.removeFromSuperlayer()
+
+        // W151. Value: protects=issue 98 with the Draft part of issue 91: a HUD that starts finds the Draft and the
+        //   box's height an earlier HUD left, shows them, says where the text is from, and holds the agent back for no
+        //   second: no `typing`, a dot on the Mirror's button;
+        //   fails_when=a restart loses the Draft or the height, or every start with a Draft keeps `dw` waiting 30 s;
+        //   no_claim=what VoiceOver hears at the start (the HUD speaks before the check holds its voice)
+        var w151 = Expectation()
+        // Arrange: a state folder as an earlier HUD left it, the Mirror open
+        let restored = firstLaunchFolder("restored-draft", appliedBefore: true, frames: earlierFrames())
+        if let quiet = try? String(contentsOfFile: "\(restored)/settings.json", encoding: .utf8) {
+            try? quiet.replacingOccurrences(of: "\"mirror.visible\": 0", with: "\"mirror.visible\": 1")
+                .write(toFile: "\(restored)/settings.json", atomically: true, encoding: .utf8)
+        }
+        try? "この処理が失敗する理由を\nもう少し詳しく".write(toFile: "\(restored)/mirror-draft.txt", atomically: true, encoding: .utf8)
+        try? "8\n".write(toFile: "\(restored)/mirror-input-height", atomically: true, encoding: .utf8)
+        // Act: a HUD starts on it
+        let launched = firstLaunch(in: restored)
+        // Assert
+        w151.equal(launched?.inputText, "この処理が失敗する理由を\nもう少し詳しく", "the box's text after the start")
+        w151.equal(launched?.inputHint, "下書きを復元しました", "the box's hint after the start")
+        w151.equal(launched?.inputLines, 8, "the lines the box shows after the start (the Mirror is 400 pt high)")
+        w151.equal(launched?.typing, false, "typing on file after the start")
+        w151.equal(launched?.mirrorDot, true, "the dot on the Mirror's button after the start")
+        w151.equal(try? String(contentsOfFile: "\(restored)/mirror-draft.txt", encoding: .utf8), "この処理が失敗する理由を\nもう少し詳しく", "the Draft file after that HUD")
+        report.record("W151", "a HUD that starts shows the Draft and the box's height an earlier HUD left, says so, and raises no typing", w151)
+
+        // W152. Value: protects=issue 98: a Prompt that could not be written into the inbox is lost nowhere: the text,
+        //   the selection, the keyboard and the Draft file stay, the box says so until the next edit, and Return sends it
+        //   once the inbox takes it;
+        //   fails_when=the box is emptied or gives the keyboard back although nothing was sent, or says nothing;
+        //   seam=bridge/inbox.jsonl made read-only (0444); no_claim=the bar's own line (W92)
+        var w152 = Expectation()
+        // Arrange: a Draft on file with a selection, the inbox not writable
+        boxKeyboard(true, window: window)
+        boxText("送れないプロンプト")
+        settle()
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 2, length: 3))
+        pass(0.6)
+        if !FileManager.default.fileExists(atPath: inboxPath) { FileManager.default.createFile(atPath: inboxPath, contents: nil) }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
+        let linesBeforeFailure = inboxLineCount
+        // Act: Return
+        hud.inputBox.press(.enter(shift: false, option: false))
+        let kept = [hud.inputBox.text, NSStringFromRange(hud.inputBox.textView.selectedRange()),
+                    "first responder \(hud.mirror.firstResponder === hud.inputBox.textView)", draftOnFile ?? "(no file)", boxHint,
+                    "red \(hud.inputBox.hintLabel.textColor == NSColor.systemRed)", "\(inboxLineCount - linesBeforeFailure) line"]
+        // Act: an edit, then the inbox writable again and Return
+        hud.inputBox.textView.insertText("。", replacementRange: NSRange(location: 9, length: 0))
+        settle()
+        let hintAfterEdit = boxHint
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
+        hud.inputBox.press(.enter(shift: false, option: false))
+        window.isKey = false
+        let afterRetry = [hud.inputBox.text, "\(inboxLineCount - linesBeforeFailure) line", boxHint, draftOnFile ?? "(no file)"]
+        // The 2 s of that hint pass before the next case
+        pass(2.1)
+        // Assert
+        w152.equal(kept, ["送れないプロンプト", "{2, 3}", "first responder true", "送れないプロンプト", "送信できませんでした · ⏎ でもう一度", "red true", "0 line"],
+                   "the box's text, selection and keyboard, the Draft file, the hint and the inbox after a Return that could not be written")
+        w152.equal(hintAfterEdit, "⇧⏎ 改行 · Esc 2 回で消去", "the hint after the next edit")
+        w152.equal(afterRetry, ["", "1 line", "送信しました", "(no file)"], "the box, the inbox, the hint and the Draft file after Return with the inbox writable")
+        report.record("W152", "a Prompt that could not be written keeps its text, selection, keyboard and Draft file, and the box says so until the next edit", w152)
+        hud.pendingInput = nil
+        hud.pendingBar.removeFromSuperlayer()
+
+        // W153. Value: protects=issue 98: a Draft that cannot be written is said in the box and to VoiceOver, named in
+        //   the HUD's log without a word of the text, and written at the next change once the disk takes it;
+        //   fails_when=a failed write is silent, the user's text lands in hud.log, or the box stops trying;
+        //   seam=a folder where the Draft file goes; the check's own standard error (acting.log) stands in for hud.log;
+        //   no_claim=a full disk
+        var w153 = Expectation()
+        // Arrange: a folder that is not empty where the file goes
+        boxKeyboard(true, window: window)
+        try? FileManager.default.createDirectory(atPath: "\(mirrorDraftPath)/held", withIntermediateDirectories: true)
+        let spokenBefore = spoken.count
+        // Act: a text, and its write comes due
+        boxText("書けない下書き W153")
+        settle()
+        pass(0.6)
+        let failed = [boxHint, "orange \(hud.inputBox.hintLabel.textColor == NSColor.systemOrange)"]
+        let said = spoken[spokenBefore...].filter { $0 == "下書きを保存できませんでした" }
+        let log = (try? String(contentsOfFile: "\(scratch)/acting.log", encoding: .utf8)) ?? ""
+        // Act: the folder is gone and the text changes
+        try? FileManager.default.removeItem(atPath: mirrorDraftPath)
+        boxText("書ける下書き")
+        settle()
+        pass(0.6)
+        let recovered = [draftOnFile ?? "(no file)", boxHint]
+        // Assert
+        w153.equal(failed, ["下書きを保存できませんでした", "orange true"], "the hint and its colour after a Draft that could not be written")
+        w153.equal(said, ["下書きを保存できませんでした"], "what VoiceOver heard about the Draft, once")
+        w153.equal(log.contains("the Draft could not be written to \(mirrorDraftPath)"), true, "the log names the Draft that could not be written")
+        w153.equal(log.contains("書けない下書き"), false, "the log holds the Draft's text")
+        w153.equal(recovered, ["書ける下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the next change, the file writable")
+        report.record("W153", "a Draft that cannot be written is said in the box and to VoiceOver, named in the log without its text, and written at the next change", w153)
+
+        // W154. Value: protects=issue 98: text that reaches the box without a key (a dictation tool's insertText,
+        //   accessibility) counts like typed text for `typing`, the Draft file, the hint and the send button; and one Esc
+        //   selects nothing, so such text then goes in at the caret and replaces nothing; two Esc clear and undo brings
+        //   the text back;
+        //   fails_when=only keys feed the Draft and the hold, or the first Esc selects everything and the next
+        //   insertion replaces the Draft;
+        //   no_claim=real keys and a real composition (P11, P15, P16); that undo after typing takes back the clear
+        //   alone (the app's event loop ends each event's undo group; this check's one callback does not)
+        var w154 = Expectation()
+        // Arrange: an empty box without the keyboard
+        boxText("")
+        settle()
+        boxKeyboard(false, window: window)
+        // Act: a dictation tool inserts text; then accessibility sets the value
+        hud.inputBox.textView.insertText("音声で入れた文", replacementRange: NSRange(location: 0, length: 0))
+        let dictatedHolds = reach { exists(typingPath) }
+        pass(0.6)
+        let dictated = [draftOnFile ?? "(no file)", boxHint, "send \(hud.inputBox.sendButton.isEnabled)"]
+        hud.inputBox.textView.setAccessibilityValue("アクセシビリティで入れた文")
+        settle()
+        pass(0.6)
+        let viaAccessibility = [hud.inputBox.text, draftOnFile ?? "(no file)"]
+        // Act: one Esc, then an insertion at the caret
+        boxKeyboard(true, window: window)
+        boxText("消さない下書き")
+        settle()
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 3, length: 0))
+        hud.inputBox.press(.escape(isRepeat: false))
+        let armed = ["mark \(hud.inputBox.showsEscMark)", boxHint, NSStringFromRange(hud.inputBox.textView.selectedRange()), hud.inputBox.text]
+        hud.inputBox.textView.insertText("い", replacementRange: hud.inputBox.textView.selectedRange())
+        settle()
+        let afterInsertion = [hud.inputBox.text, "mark \(hud.inputBox.showsEscMark)", boxHint]
+        // Act: Esc twice, then undo. The undo manager groups what one event changed, and this check runs in one
+        // callback of the run loop, where no event ever ends (measured: its group stays open across the passes of
+        // spin): the stack is emptied first, so that undo takes back what follows alone
+        hud.inputBox.textView.undoManager?.removeAllActions()
+        let spokenBeforeClear = spoken.count
+        hud.inputBox.press(.escape(isRepeat: false))
+        hud.inputBox.press(.escape(isRepeat: false))
+        let cleared = [hud.inputBox.text, boxHint] + Array(spoken[spokenBeforeClear...])
+        hud.inputBox.textView.undoManager?.undo()
+        settle()
+        let undone = [hud.inputBox.text, boxHint]
+        // Assert
+        w154.equal(dictatedHolds, true, "typing on file after a text was inserted without a key")
+        w154.equal(dictated, ["音声で入れた文", "⇧⏎ 改行 · Esc 2 回で消去", "send true"], "the Draft file, the hint and the send button after that text")
+        w154.equal(viaAccessibility, ["アクセシビリティで入れた文", "アクセシビリティで入れた文"], "the box and the Draft file after accessibility set the value")
+        w154.equal(armed, ["mark true", "もう一度 Esc で消去", "{3, 0}", "消さない下書き"], "the mark, the hint, the selection and the text after one Esc")
+        w154.equal(afterInsertion, ["消さないい下書き", "mark false", "⇧⏎ 改行 · Esc 2 回で消去"], "the text, the mark and the hint after an insertion at the caret")
+        w154.equal(cleared, ["", "消去しました · ⌘Z で元に戻す", "消去しました"], "the text and the hint after two Esc, and what VoiceOver heard")
+        w154.equal(undone, ["消さないい下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the text and the hint after undo")
+        report.record("W154", "text put in without a key counts for typing, the Draft, the hint and the button; one Esc selects nothing; two Esc clear and undo brings the text back", w154)
+
+        // W155. Value: protects=issue 98 with the Draft part of issue 91: the Draft is the HUD's, not the page's: the
+        //   Mirror's page loading again leaves the box's text, its selection, the Draft file and the hold as they were;
+        //   fails_when=a page that loads again empties the box or lowers typing (W105 held that before the box moved);
+        //   seam=a stub page whose file gets another time, and the check says it is ready; no_claim=a real page's own load
+        var w155 = Expectation()
+        // Arrange: the page in the feed's place; a Draft with a selection on file; the box without the keyboard
+        try? FileManager.default.createDirectory(atPath: mirrorPageDir, withIntermediateDirectories: true)
+        try? "<!doctype html><html><body></body></html>\n".write(toFile: mirrorPagePath, atomically: true, encoding: .utf8)
+        try? "issue-98-session\n".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+        try? "{\"sessionId\":\"issue-98-session\",\"rows\":[]}\n".write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+        let paged = reach { !self.hud.mirrorPage.webView.isHidden }
+        hud.mirrorPage.handlePageMessage(["type": "ready"])
+        boxText("ページが読み直されても残る")
+        settle()
+        hud.inputBox.textView.setSelectedRange(NSRange(location: 4, length: 2))
+        pass(0.6)
+        boxKeyboard(false, window: window)
+        let heldBefore = reach { exists(typingPath) }
+        // Act: the page's file is another one, so the HUD loads it again; then the page says it is ready
+        try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: mirrorPagePath)
+        let loadedAgain = reach { !self.hud.mirrorPage.isReady }
+        hud.mirrorPage.handlePageMessage(["type": "ready"])
+        spin(0.5)
+        let afterReload = [hud.inputBox.text, NSStringFromRange(hud.inputBox.textView.selectedRange()), draftOnFile ?? "(no file)",
+                     "typing \(exists(typingPath))", "box shown \(!hud.inputBox.isHidden)"]
+        // Assert
+        w155.equal([paged, heldBefore, loadedAgain], [true, true, true], "the page shown, typing on for the Draft, and the page loaded again")
+        w155.equal(afterReload, ["ページが読み直されても残る", "{4, 2}", "ページが読み直されても残る", "typing true", "box shown true"],
+                   "the box's text and selection, the Draft file, typing and the box after the page loaded again")
+        report.record("W155", "the Mirror's page loading again leaves the box's text, its selection, the Draft file and the hold as they were", w155)
+        for path in [mirrorPageDir, mirrorTranscriptPath, mirrorOwnerPath] { try? FileManager.default.removeItem(atPath: path) }
+        reach { self.hud.mirrorPage.webView.isHidden }
+
+        // W156. Value: protects=issue 98's review: one HUD for one state folder: a HUD that runs holds the lock of its
+        //   folder, and a HUD started on a folder whose lock is held ends with status 0, says why, and changes nothing
+        //   there, so two HUDs never write or remove the same Draft;
+        //   fails_when=the HUD takes no lock, or a second HUD starts all the same (it writes hud.pid and exits 7 here);
+        //   seam=the check holds the lock of a folder of its own, as a running HUD holds it; no_claim=what `dw` does
+        //   with a HUD that ended at once (scripts/dw-check)
+        var w156 = Expectation()
+        // Arrange: the lock of the check's own HUD, tried from another descriptor
+        let probe = open(hudLockPath, O_RDWR)
+        let ownLockTaken = probe >= 0 && flock(probe, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
+        if probe >= 0 { close(probe) }
+        // Arrange: a folder with a Draft of its own, its lock held
+        let second = firstLaunchFolder("second-hud", appliedBefore: true, frames: earlierFrames())
+        try? "二つ目の HUD が触らない下書き".write(toFile: "\(second)/mirror-draft.txt", atomically: true, encoding: .utf8)
+        let held = open("\(second)/hud.lock", O_CREAT | O_RDWR, 0o600)
+        let lockHeld = held >= 0 && flock(held, LOCK_EX | LOCK_NB) == 0
+        func listing() -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: second)) ?? []).filter { $0 != ".hud-acting-check" }.sorted().map { name in
+                let size = ((try? FileManager.default.attributesOfItem(atPath: "\(second)/\(name)"))?[.size] as? NSNumber)?.intValue ?? -1
+                return "\(name) \(size)"
+            }
+        }
+        let filesBefore = listing()
+        // Act: a HUD is started on that folder
+        let run = ProcessInfo.processInfo.environment["HUD_ACTING_CHECK_RUN"] ?? ""
+        try? "\(run)\n".write(toFile: "\(second)/.hud-acting-check", atomically: true, encoding: .utf8)
+        for name in ["second-hud.out", "second-hud.err"] { FileManager.default.createFile(atPath: "\(scratch)/\(name)", contents: nil) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+        process.arguments = [second, "--second-hud"]
+        process.standardOutput = FileHandle(forWritingAtPath: "\(scratch)/second-hud.out")
+        process.standardError = FileHandle(forWritingAtPath: "\(scratch)/second-hud.err")
+        let started = (try? process.run()) != nil
+        reach(within: 30) { !process.isRunning }
+        if process.isRunning { process.terminate() }
+        let status = started && !process.isRunning ? Int(process.terminationStatus) : -1
+        let saidWhy = ((try? String(contentsOfFile: "\(scratch)/second-hud.err", encoding: .utf8)) ?? "")
+            .contains("another HUD runs on \(second): this one ends and changes nothing")
+        let filesAfter = listing()
+        if held >= 0 { close(held) }
+        // Assert
+        w156.equal(ownLockTaken, true, "the lock of the check's own HUD is taken")
+        w156.equal(lockHeld, true, "the check holds the lock of the second folder")
+        w156.equal(status, 0, "the exit status of a HUD started on a folder whose lock is held")
+        w156.equal(saidWhy, true, "that HUD said on its standard error that another HUD runs there")
+        w156.equal(filesAfter, filesBefore, "the files of that folder and their sizes after that HUD")
+        w156.equal(exists("\(second)/hud.pid"), false, "that HUD wrote hud.pid")
+        w156.equal(try? String(contentsOfFile: "\(second)/mirror-draft.txt", encoding: .utf8), "二つ目の HUD が触らない下書き", "the Draft of that folder")
+        report.record("W156", "a HUD that runs holds the lock of its state folder, and a HUD started on a folder whose lock is held ends with 0 and changes nothing", w156)
+
+        // W157. Value: protects=issue 98: the box is 3 lines high when empty, grows with its text to 12 lines and then
+        //   scrolls with the caret in view; the grip's choice holds and is on file; in a low Mirror the box gives way to
+        //   the conversation's 120 pt down to one whole line, and at the largest zoom the Mirror cannot be made lower
+        //   than both need; at 380 and 360 pt wide the hint's words are whole beside a whole send button, and in a
+        //   narrower box the hint keeps its last part;
+        //   fails_when=the box grows without end, shows no whole line, squeezes the conversation out, or the hint and
+        //   the button run into each other;
+        //   no_claim=a real drag of the grip (its handler's callback is called here); the pixels (W158 reads colours)
+        var w157 = Expectation()
+        // Arrange: the Mirror 700 by 520 pt, zoom 1, an empty box that follows its text
+        let place = NSRect(x: savedFrame.minX, y: savedFrame.minY, width: 700, height: 520)
+        hud.mirror.setFrame(place, display: true)
+        settings.set("mirror.zoom", 1.0)
+        boxKeyboard(true, window: window)
+        hud.inputBox.setUserLeast(nil)
+        boxText("")
+        settle()
+        let box = hud.inputBox
+        let line = Double(box.lineHeight)
+        /// The room between the Mirror's header and the box's grip, in points.
+        func conversationRoom() -> CGFloat {
+            hud.mirrorRoot.layoutSubtreeIfNeeded()
+            return hud.mirror.frame.height - CGFloat(InputBoxRule.headerHeight) - box.frame.maxY
+        }
+        // Act: no text, 5 lines, 20 lines
+        var shown: [Int] = [box.shownLines]
+        boxText("1\n2\n3\n4\n5")
+        settle()
+        shown.append(box.shownLines)
+        boxText((1...20).map { "\($0)" }.joined(separator: "\n"))
+        settle()
+        shown.append(box.shownLines)
+        hud.mirrorRoot.layoutSubtreeIfNeeded()
+        let heightAtTwelve = Double(box.frame.height)
+        var caretInView = false
+        if let layoutManager = box.textView.layoutManager {
+            let last = layoutManager.lineFragmentRect(forGlyphAt: max(0, layoutManager.numberOfGlyphs - 1), effectiveRange: nil)
+            caretInView = box.textView.visibleRect.intersects(last.offsetBy(dx: box.textView.textContainerOrigin.x, dy: box.textView.textContainerOrigin.y))
+        }
+        // Act: the grip asks for 8 lines of an empty box, then gives the height back to the text
+        boxText("")
+        settle()
+        box.grip.onDrag?(8)
+        let afterGrip = ["\(box.shownLines) lines", ((try? String(contentsOfFile: mirrorInputHeightPath, encoding: .utf8)) ?? "(no file)").trimmingCharacters(in: .whitespacesAndNewlines)]
+        box.grip.onReset?()
+        let afterReset = ["\(box.shownLines) lines", exists(mirrorInputHeightPath) ? "file" : "(no file)"]
+        // Act: a Mirror of 240 pt, with 10 lines of text
+        boxText((1...10).map { "\($0)" }.joined(separator: "\n"))
+        settle()
+        hud.mirror.setFrame(NSRect(x: place.minX, y: place.minY, width: 700, height: 240), display: true)
+        spin(0.1)
+        let low = ["\(box.shownLines) lines", "conversation \(conversationRoom() >= 120)"]
+        // Act: the largest zoom, and the Mirror dragged to 100 pt
+        hud.mirror.setFrame(place, display: true)
+        settings.set("mirror.zoom", 2.5)
+        spin(0.1)
+        let largeLine = Double(box.lineHeight)
+        hud.resizeMirror(to: NSRect(x: place.minX, y: place.minY, width: 700, height: 100))
+        spin(0.1)
+        let atLargestZoom = [Double(hud.mirror.frame.height) == InputBoxRule.mirrorLeastHeight(lineHeight: largeLine), box.shownLines == 1,
+                             conversationRoom() >= 120, Double(box.frame.height) == InputBoxRule.height(lines: 1, lineHeight: largeLine)]
+        // Act: the hint and the send button at three widths, zoom 1.2, a box that holds text
+        settings.set("mirror.zoom", 1.2)
+        boxText("書きかけ")
+        settle()
+        var rows: [String] = []
+        for width in [380, 360, 250] {
+            hud.mirror.setFrame(NSRect(x: place.minX, y: place.minY, width: CGFloat(width), height: 520), display: true)
+            hud.mirrorRoot.layoutSubtreeIfNeeded()
+            spin(0.15)
+            hud.mirrorRoot.layoutSubtreeIfNeeded()
+            let hint = box.hintLabel.frame, button = box.sendButton.frame
+            let whole = box.hintLabel.intrinsicContentSize.width <= hint.width + 0.5
+            let apart = hint.maxX <= button.minX
+            let buttonWhole = box.surface.bounds.contains(button) && button.width >= 56 && button.height == 24
+            rows.append("\(width): \(box.hintLabel.stringValue) / hint whole \(whole), apart \(apart), button whole \(buttonWhole)")
+        }
+        // Assert
+        w157.equal(shown, [3, 5, 12], "the lines the box shows with no text, 5 lines and 20 lines")
+        w157.equal(heightAtTwelve, InputBoxRule.height(lines: 12, lineHeight: line), "the box's height at 12 lines")
+        w157.equal(caretInView, true, "the last line, where the caret is, in view with 20 lines of text")
+        w157.equal(afterGrip, ["8 lines", "8"], "the box and mirror-input-height after the grip asked for 8 lines")
+        w157.equal(afterReset, ["3 lines", "(no file)"], "the box and mirror-input-height after the grip's double click")
+        w157.equal(low, ["1 lines", "conversation true"], "the box with 10 lines of text in a Mirror 240 pt high, and the conversation's 120 pt")
+        w157.equal(atLargestZoom, [true, true, true, true],
+                   "at zoom 2.5, a Mirror dragged to 100 pt: its height is the least height, the box shows 1 line, the conversation keeps 120 pt, the box is 1 line high")
+        w157.equal(rows, ["380: ⇧⏎ 改行 · Esc 2 回で消去 / hint whole true, apart true, button whole true",
+                          "360: ⇧⏎ 改行 · Esc 2 回で消去 / hint whole true, apart true, button whole true",
+                          "250: Esc 2 回で消去 / hint whole true, apart true, button whole true"],
+                   "the hint and the send button in a Mirror 380, 360 and 250 pt wide at zoom 1.2")
+        report.record("W157", "the box shows 3 to 12 lines by its text and the grip, gives way to the conversation down to one line, and its hint and send button stay whole and apart", w157)
+
+        // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
+        //   text is the Explainer's 15 pt times the Mirror's zoom, its caret is the HUD's accent, and its border says
+        //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting
+        //   border and the hint are the label colour;
+        //   fails_when=the box is see-through again, ignores the zoom, shows no difference with the keyboard, or
+        //   VoiceOver meets views without a name;
+        //   no_claim=the pixels on screen; the display setting that is not in force on this Mac
+        var w158 = Expectation()
+        // Arrange: the Mirror at its most see-through, zoom 1.2, the box without the keyboard
+        hud.mirror.setFrame(place, display: true)
+        settings.set("mirror.opacity", 0.3)
+        boxKeyboard(false, window: window)
+        // The layer takes its look when the view is next displayed
+        spin(0.1)
+        let surface = box.surface
+        var separator: CGColor?, label: CGColor?, accentColour: CGColor?, ground: CGColor?
+        surface.effectiveAppearance.performAsCurrentDrawingAppearance {
+            separator = NSColor.separatorColor.cgColor
+            label = NSColor.labelColor.cgColor
+            accentColour = accent.cgColor
+            ground = NSColor.textBackgroundColor.cgColor
+        }
+        // Act: read the box at rest, then with the keyboard
+        let atRest = [surface.layer?.borderWidth == 1, surface.layer?.borderColor == (increaseContrast ? label : separator),
+                      surface.layer?.backgroundColor == ground, surface.layer?.backgroundColor?.alpha == 1, surface.layer?.cornerRadius == 8]
+        let hintColour = box.hintLabel.textColor == (increaseContrast ? NSColor.labelColor : NSColor.secondaryLabelColor)
+        boxKeyboard(true, window: window)
+        spin(0.1)
+        let withKeyboard = [surface.layer?.borderWidth == 2, surface.layer?.borderColor == accentColour]
+        // Assert
+        w158.equal(atRest, [true, true, true, true, true],
+                   "at rest: a border of 1 pt, in the separator's colour (the label's with Increase Contrast), the text background's colour, opaque, corners of 8 pt")
+        w158.equal(hintColour, true, "the hint in the secondary label colour (the label colour with Increase Contrast)")
+        w158.equal(withKeyboard, [true, true], "with the keyboard: a border of 2 pt, in the accent")
+        w158.equal(box.textView.font?.pointSize, 18, "the text's size at zoom 1.2")
+        w158.equal(box.textView.insertionPointColor == accent, true, "the caret in the accent")
+        w158.equal([box.textView.accessibilityLabel() ?? "", box.textView.accessibilityHelp() ?? "", box.sendButton.accessibilityLabel() ?? "",
+                    box.grip.accessibilityLabel() ?? "", box.grip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.grip.accessibilityValue() ?? "none")"],
+                   ["プロンプト", box.hintLabel.stringValue, "送信", "入力欄の高さ", "slider", "\(box.shownLines)"],
+                   "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (the lines)")
+        report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
+    }
+}

@@ -29,6 +29,13 @@ struct FirstLaunchReport {
     let explainerShownAtLaunch: Bool
     /// Whether it was on screen at the end, after the actions.
     let explainerShown: Bool
+    /// The Mirror's Input box at the end: its text, the hint it shows and the lines it shows (issue 98).
+    let inputText: String
+    let inputHint: String
+    let inputLines: Int
+    /// Whether `typing` was on file at the end, and whether the Mirror's button carried its dot.
+    let typing: Bool
+    let mirrorDot: Bool
 }
 
 /// Run as the second form of the program: one first launch of the real HUD on the folder the acting
@@ -86,6 +93,11 @@ func runFirstLaunch(folder: String) -> Never {
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
             "explainerShownAtLaunch": explainerShownAtLaunch,
             "explainerShown": hud.explainer.panel.isVisible,
+            "inputText": hud.inputBox.text,
+            "inputHint": hud.inputBox.hintLabel.stringValue,
+            "inputLines": hud.inputBox.shownLines,
+            "typing": exists(typingPath),
+            "mirrorDot": hud.mirrorButton.badgeColor != nil,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: report) {
             try? data.write(to: URL(fileURLWithPath: "\(folder)/first-launch.json"), options: .atomic)
@@ -169,7 +181,10 @@ extension ActingCheck {
                                  screen: rect("screen"), visible: rect("visible"),
                                  statusLine: object["statusLine"] as? String ?? "", spoken: object["spoken"] as? [String] ?? [],
                                  pid: object["pid"] as? Int ?? 0, explainerShownAtLaunch: object["explainerShownAtLaunch"] as? Bool ?? false,
-                                 explainerShown: object["explainerShown"] as? Bool ?? false)
+                                 explainerShown: object["explainerShown"] as? Bool ?? false,
+                                 inputText: object["inputText"] as? String ?? "", inputHint: object["inputHint"] as? String ?? "",
+                                 inputLines: object["inputLines"] as? Int ?? 0, typing: object["typing"] as? Bool ?? true,
+                                 mirrorDot: object["mirrorDot"] as? Bool ?? false)
     }
 
     /// The saved frames an earlier version left: the bar 1000 × 60 pt low on the main screen, the Explainer as
