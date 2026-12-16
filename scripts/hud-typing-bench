@@ -6,7 +6,7 @@
 # on a scratch state folder, posts keys at the HID event tap as a keyboard does, and times each key from the post
 # to the box holding its character. It measures the box of the Mirror's page and the HUD's own message box, each
 # idle and with the machine starved (busy loops on every core, twice over), and the page's box also while its
-# Transcript is rewritten four times a second, as a Bridge does while the agent writes.
+# Transcript is rewritten four times a second, as a Bridge does while the agent writes, with and without the starving.
 # It types into a scratch HUD and loads every core for some seconds: run it only in CI, in a macOS VM, or with hands
 # off a Mac nobody uses. It refuses while a walkthrough's HUD runs.
 #
@@ -138,6 +138,7 @@ failed=0
 if [ "$only" != native ]; then
   row "page box, idle" page 0 0 || failed=$?
   row "page box, Transcript rewritten 4 times a second" page 4 0 || failed=$?
+  row "page box, machine starved" page 0 "$load" || failed=$?
   row "page box, rewritten 4 times a second, machine starved" page 4 "$load" || failed=$?
 fi
 if [ "$only" != page ]; then
