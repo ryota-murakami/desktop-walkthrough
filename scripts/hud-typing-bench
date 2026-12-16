@@ -11,7 +11,7 @@
 # off a Mac nobody uses. It refuses while a walkthrough's HUD runs.
 #
 # Usage: scripts/hud-typing-bench [--tree <checkout>] [--keys <n>] [--load <n>] [--only page|native] [--rows <n>]
-#                                 [--shape walkthrough|tables] [--keep]
+#                                 [--shape walkthrough|tables] [--keep] [--notes]
 #          --tree <checkout>  build the HUD and take the Mirror's page from this checkout (default: this one), so
 #                             the same bench measures two versions
 #          --keys <n>         keys typed in each row (default 40)
@@ -23,6 +23,7 @@
 #                             that begins or ends; tables: replies of 18 code blocks and 18 tables each, the last
 #                             one growing (what tables cost the page)
 #          --keep             keep the scratch folders
+#          --notes            print each run's notes under its row: the HUD's windows as the window server counts them
 #        scripts/hud-typing-bench -h | --help   this text
 #
 # Prints one row per condition: median, 95th percentile and worst, in milliseconds, and the keys that never arrived.
@@ -35,7 +36,7 @@
 # The header comment above is the usage text. It is read before the folder changes below
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
 
-tree=""; keys=40; load=""; only=""; keep=""; rows=560; shape=walkthrough
+tree=""; keys=40; load=""; only=""; keep=""; rows=560; shape=walkthrough; notes=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --tree) tree="${2:-}"; shift 2 ;;
@@ -45,6 +46,7 @@ while [ $# -gt 0 ]; do
     --rows) rows="${2:-}"; shift 2 ;;
     --shape) shape="${2:-}"; shift 2 ;;
     --keep) keep=1; shift ;;
+    --notes) notes=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "hud-typing-bench: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -137,6 +139,8 @@ JSON
   env -u DW_CLAUDE_WINDOW -u DW_OWNER_PID HUD_TYPING_BENCH_RUN="$run" \
     "$work/hud-typing-bench" "$scratch" --box "$box" --keys "$keys" --updates "$updates" --rows "$rows" --shape "$shape" --label "$label" 2> "$scratch/bench.log"
   status=$?
+  # The run's own notes (the HUD's windows as the window server counts them) follow its row when asked for
+  [ -z "$notes" ] || sed 's/^/    /' "$scratch/bench.log"
   # shellcheck disable=SC2086
   [ -z "$loads" ] || { kill $loads 2>/dev/null; wait $loads 2>/dev/null; }
   loads=""

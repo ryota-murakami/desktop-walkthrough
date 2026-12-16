@@ -132,6 +132,20 @@ final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
         return Double(usage.ri_user_time + usage.ri_system_time) * Double(timebase.numer) / Double(timebase.denom) / 1e9
     }
 
+    /// The scheduling priority `ps` shows for the page's process right now: 47 for a page the system counts as in
+    /// front of the user, 20 or 4 for one it counts as in the background. Empty when it cannot be read.
+    func schedulingPriority() -> String {
+        guard let pid = (hud.mirrorPage.webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return "" }
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-o", "pri=", "-p", "\(pid)"]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        guard (try? ps.run()) != nil else { return "" }
+        ps.waitUntilExit()
+        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
     /// Start a watch of the page: the processor time its process uses, and the longest gap between two of its frames.
     /// (A timer in the page would not do: WebKit holds a page's timers back, frames come at the display's rate.)
     func watchThread() {
@@ -409,7 +423,10 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     let source = CGEventSource(stateID: .hidSystemState)
     var times: [Double] = []
     var lost = 0
-    for _ in 0..<keyCount {
+    // The priority of the page's process, read at every tenth key
+    var priorities: [String] = []
+    for key in 0..<keyCount {
+        if key % 10 == 0, let page = box as? PageBox { priorities.append(page.schedulingPriority()) }
         let before = box.length
         let posted = ProcessInfo.processInfo.systemUptime
         // The key "a", pressed and released, as a keyboard makes it
@@ -442,6 +459,14 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
     if let pageThread {
         let share = pageThread.share.map { String(format: "%.0f%% of a processor", $0 * 100) } ?? "unread"
         cost += "\tpage's process=\(share) (longest gap between frames \(String(format: "%.0f", pageThread.worst)) ms)"
+    }
+    if box is PageBox {
+        let seen = hud.mirror.occlusionState.contains(.visible) ? "visible" : "not visible"
+        cost += "\tpage's process priority=\(Set(priorities).sorted().joined(separator: ",")), Mirror's window \(seen) to the window server"
+        // Every window of the HUD, for the run's log: which one covers the Mirror when it is not counted as visible
+        for window in NSApp.windows where window.isVisible {
+            FileHandle.standardError.write(Data("window \(type(of: window)) level=\(window.level.rawValue) opaque=\(window.isOpaque) alpha=\(window.alphaValue) frame=\(window.frame) visible=\(window.occlusionState.contains(.visible))\n".utf8))
+        }
     }
     if let page = box as? PageBox, !page.takes.isEmpty {
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
