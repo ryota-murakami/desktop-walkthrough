@@ -4098,7 +4098,9 @@ cmd_note() {
   # The popup reports back once it is on screen
   # Looked for every 0.05 s, 4 s at most: the command returns with the report, not with the next quarter of a second
   for ((i = 0; i < 80; i++)); do
-    [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" = "$id" ] && break
+    # The HUD writes the file once the Note is on screen (it was removed above, or is new): no jq is started for a
+    # look that finds no file, so twenty looks a second cost the page that is being drawn nothing
+    [ -f "$shown" ] && [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" = "$id" ] && break
     sleep 0.05
   done
   if [ "$(jq -r '.id // ""' "$shown" 2>/dev/null)" != "$id" ]; then
