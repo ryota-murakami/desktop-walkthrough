@@ -5985,6 +5985,44 @@ else
   fail "dw timing on the fixture log: --tsv $measured | table (exit $code): $out"
 fi
 
+# Value: protects=issue 80: dw timing measures "a Mirror question → the quick answer" from the message that left the
+#   Mirror to the HUD's mark of its Quick answer handed to the Mirror's page (quick.shown), beside the row to the first
+#   line of the session's answer and against the same limit of 5 s; a mark with no question before it, a second mark
+#   for one question and a question that got no Quick answer measure nothing;
+#   fails_when=dw timing drops the HUD's quick.shown (the row would never be measured), measures it from another moment,
+#   counts a stray or second mark, or prints no row for it;
+#   seam=a log written by hand in the HUD's and a Bridge's files; no_claim=that the HUD writes the mark (U341, W141 in
+#   hud-acting-check) and that the Bridge makes the answer (hooks/register.test.ts)
+# Arrange: a stray mark, a question at T with its Quick answer 4.2 s later (and a second mark) and the session's first
+#   line 12 s later; a second question that got no Quick answer, answered 10 s later
+rm -rf "$DW_HOME/timing"
+mkdir -p "$DW_HOME/timing"
+quick_T=1797340000000
+printf 'd1ad5422' > "$DW_HOME/timing/walkthrough"
+printf '%s\t%s\t%s\n' "$((quick_T - 1000))" quick.shown "" "$quick_T" mirror.sent "" "$((quick_T + 4200))" quick.shown "" \
+  "$((quick_T + 4300))" quick.shown "" "$((quick_T + 60000))" mirror.sent "" > "$DW_HOME/timing/hud.tsv"
+printf '%s\t%s\t%s\n' "$((quick_T + 100))" turn.start "" "$((quick_T + 12000))" reply.first "" "$((quick_T + 13000))" turn.end "" \
+  > "$DW_HOME/timing/turn-d1ad5422-$((quick_T + 100))-1.tsv"
+printf '%s\t%s\t%s\n' "$((quick_T + 60100))" turn.start "" "$((quick_T + 70000))" reply.first "" \
+  > "$DW_HOME/timing/turn-d1ad5422-$((quick_T + 60100))-2.tsv"
+# Act
+in_dw cmd_timing --tsv
+measured="$code:$out"
+in_dw cmd_timing
+rows_in_order=$(printf '%s\n' "$out" | sed -n 's/^.*  \(a Mirror question → .*\)$/\1/p' | tr '\n' '|')
+# Assert
+if [ "$measured" = "0:quick	4200	0	4200
+question	12000	0	12000
+question	10000	0	10000" ] && [ "$code" = 0 ] \
+  && printf '%s\n' "$out" | grep -q '^  1     4.2 s     4.2 s     0.0 s     4.2 s    5 s  ok  a Mirror question → the quick answer$' \
+  && printf '%s\n' "$out" | grep -q '^  2    12.0 s    12.0 s     0.0 s    12.0 s    5 s  ✗   a Mirror question → the first line of the answer$' \
+  && [ "$rows_in_order" = "a Mirror question → the first line of the answer|a Mirror question → the quick answer|" ]; then
+  pass "dw timing measures a Mirror question to its Quick answer on the Mirror's page, beside the first line of the answer"
+else
+  fail "dw timing's quick answer row: --tsv $measured | rows $rows_in_order | table (exit $code): $out"
+fi
+rm -rf "$DW_HOME/timing"
+
 # Value: protects=what ends "次へ → the next Note or page" and "the first page", and what never does: a kept answer
 #   Note ends a question and no press; a page that rendered before the press ends no press, though its dw explain
 #   returned after it (the stretch would be negative); the step's own Note ends the press; a tool call that began
@@ -6341,6 +6379,42 @@ rm -rf "$RECORDS/effort-start" "$RECORDS/effort-start-agy" "$DW_HOME/agent-effor
   "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
   "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
   "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" "$DW_HOME/timing"
+
+echo "== dw quick-answer: a Quick answer from a small model while the agent answers (issue 80)"
+
+# Value: protects=issue 80: dw quick-answer with no word prints the setting in force, on when none was chosen; on and
+#   off are written to quick-answer, the file the bridge reads for each question from the mirror, and printed back;
+#   another word, or a second one, exits 2 with the usage line on standard error and leaves the file as it was, with
+#   no part of a write left beside it;
+#   fails_when=the default is not on, a word is not written or not printed back, an unknown word is written or exits 0,
+#   or the dispatcher does not reach cmd_quick_answer;
+#   seam=scripts/dw itself, its dispatcher included, under the scratch DW_HOME;
+#   no_claim=the bridge's reading of the file (hooks/register.test.ts)
+# Arrange
+rm -f "$DW_HOME/quick-answer"
+# Act
+before_any=$(scripts/dw quick-answer 2>&1)
+written=""
+for word in off on off; do
+  written="$written|$(scripts/dw quick-answer "$word" 2>&1):$(cat "$DW_HOME/quick-answer" 2>&1)"
+done
+scripts/dw quick-answer maybe > "$scratch/quick.out" 2> "$scratch/quick.err"
+unknown="$?:$(cat "$scratch/quick.out"):$(cat "$scratch/quick.err")"
+scripts/dw quick-answer on off > "$scratch/quick.out" 2> "$scratch/quick.err"
+two_words="$?:$(cat "$scratch/quick.out"):$(cat "$scratch/quick.err")"
+after_refusals=$(scripts/dw quick-answer 2>&1)
+left_beside=$(find "$DW_HOME" -maxdepth 1 -name 'quick-answer?*' | wc -l | tr -d ' ')
+# Assert
+if [ "$before_any" = "quick-answer: on" ] \
+  && [ "$written" = "|quick-answer: off:off|quick-answer: on:on|quick-answer: off:off" ] \
+  && [ "$unknown" = "2::usage: dw quick-answer [on|off]" ] \
+  && [ "$two_words" = "2::usage: dw quick-answer [on|off]" ] \
+  && [ "$after_refusals" = "quick-answer: off" ] && [ "$left_beside" = 0 ]; then
+  pass "dw quick-answer prints on by default, writes on and off, and refuses any other word with exit 2, leaving the setting"
+else
+  fail "dw quick-answer: before any $before_any | written $written | unknown $unknown | two words $two_words | after the refusals $after_refusals | left beside $left_beside"
+fi
+rm -f "$DW_HOME/quick-answer" "$scratch/quick.out" "$scratch/quick.err"
 
 echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
 # A stand-in IDE: three app bundles (a JetBrains IDE of its own, PhpStorm and a text editor that is no IDE), a

@@ -22,6 +22,9 @@
 #                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
 #                                  each model step of the walkthrough's session at that level, never harder than the
 #                                  session's own; session leaves every step as the session sends it. No word: print it
+#   quick-answer [on|off]          whether a question from the mirror about the page or Note on screen gets a Quick
+#                                  answer (仮の答え) from a small model while the agent answers (default on; Claude Code
+#                                  only). No word: print it
 #   clear                          end + close every idle walkthrough terminal (what /desktop-walkthrough clear runs)
 #   step "<name>"                  set the step name shown as a prefix in the HUD
 #   say "<what and why>"           show the current action in the HUD (honors stop first; waits while the user types)
@@ -183,8 +186,8 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 # never what a command was given or printed, a prompt's words, a title or a path. dw timing reads it (cmd_timing).
 # One file a writer in <state>/timing (the owner's alone), so that no two programs write one file:
 #   dw.tsv               dw: dw.start, dw.hud, dw.page, dw.note
-#   hud.tsv              the HUD, at the moment the user sees it: hud.shown, note.shown, card.press, mirror.sent
-#                        (hud/HIGRules.swift TimingEvent)
+#   hud.tsv              the HUD, at the moment the user sees it: hud.shown, note.shown, card.press, mirror.sent,
+#                        quick.shown (hud/HIGRules.swift TimingEvent)
 #   turn-<tag>-<n>.tsv   a Bridge: prompt, turn.start, turn.end, tool.start, tool.end, reply.first. Claude Code's
 #                        writes one file a turn (hooks/timing.ts), Antigravity's one file (turn-<tag>-agy.tsv,
 #                        packages/agy-bridge)
@@ -328,7 +331,7 @@ timing_lines() {
       glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
     my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "ok read", "ok card", "no read", "no card");
     my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note hud.shown note.shown card.press mirror.sent
-      prompt turn.start turn.end tool.start tool.end reply.first);
+      quick.shown prompt turn.start turn.end tool.start tool.end reply.first);
     my @lines;
     for my $path (@files) {
       for my $line (split /\n/, $read->($path)) {
@@ -350,6 +353,7 @@ first-page	20000	/desktop-walkthrough → the first page or Note
 next-prepared	3000	次へ → the next Note or page, prepared
 next	10000	次へ → the next Note or page, not prepared
 question	5000	a Mirror question → the first line of the answer
+quick	5000	a Mirror question → the quick answer
 ROWS
 }
 
@@ -363,6 +367,8 @@ ROWS
 #   in between: the command that showed it was waiting for the press already
 # - question: from a message that left the Mirror to the first text of the reply, or to the answer's kept Note
 #   when that comes first
+# - quick: from a message that left the Mirror to its Quick answer (仮の答え) handed to the Mirror's page; a message
+#   that got none (an instruction, the setting off, the session answered first) is not measured
 # What counts as a page or Note that came on screen:
 # - a page that a dw explain of the walkthrough put in front (dw.page: its time is the moment the HUD saw that
 #   command's own build render for the first time, see timing_page_shown). A page the reader turns back to, a
@@ -382,6 +388,7 @@ timing_measure() {
     my ($start, $start_busy, $hud_done, $page_done);
     my ($press, $press_busy, $began_between);
     my ($asked, $asked_busy);
+    my ($quick_asked, $quick_busy);
     my $own_start = 0;
     # A stretch that began at $from (with $from_busy of commands before it) ended at $t
     my $emit = sub { my ($row, $t, $from, $from_busy) = @_;
@@ -422,7 +429,8 @@ timing_measure() {
       elsif ($event eq "card.press") {
         if ($detail eq "ok read") { ($press, $press_busy, $began_between) = ($t, $busy, 0) } else { undef $press }
       }
-      elsif ($event eq "mirror.sent") { ($asked, $asked_busy) = ($t, $busy) }
+      elsif ($event eq "mirror.sent") { ($asked, $asked_busy) = ($t, $busy); ($quick_asked, $quick_busy) = ($t, $busy) }
+      elsif ($event eq "quick.shown") { if (defined $quick_asked) { $emit->("quick", $t, $quick_asked, $quick_busy); undef $quick_asked } }
       elsif ($event eq "reply.first") { if (defined $asked) { $emit->("question", $t, $asked, $asked_busy); undef $asked } }
     }'
 }
@@ -5280,6 +5288,27 @@ effort_setting() {
   esac
 }
 
+# dw quick-answer [on|off]: whether a question from the mirror about the page or Note on screen gets a Quick answer
+# (仮の答え) from a small model while the agent answers (issue 80). With a word: write it to quick-answer, which the
+# bridge reads for each question (hooks/quick.ts); then, as with no word, print the setting in force: off when the
+# file says off, else on. Any other argument exits 2 with the usage line on standard error and writes nothing
+cmd_quick_answer() {
+  local usage="usage: dw quick-answer [on|off]" part="$DW_HOME/quick-answer.part.$$" word
+  if [ $# -gt 1 ]; then echo "$usage" >&2; return 2; fi
+  case "${1:-}" in
+    "") ;;
+    on|off)
+      # Written under another name and renamed into place: the bridge never reads half a word
+      if ! { printf '%s\n' "$1" > "$part" && mv -f "$part" "$DW_HOME/quick-answer"; } 2>/dev/null; then
+        rm -f "$part"
+        die "the setting was not changed ($DW_HOME/quick-answer could not be written)"
+      fi ;;
+    *) echo "$usage" >&2; return 2 ;;
+  esac
+  word=$(read_trimmed "$DW_HOME/quick-answer")
+  if [ "$word" = off ]; then echo "quick-answer: off"; else echo "quick-answer: on"; fi
+}
+
 # dw effort [low|medium|high|session]: how hard the agent thinks during a walkthrough (issue 80). Every model step of
 # the walkthrough's session waits on the model, and the session's own xhigh took 25 to 30 s a step. With a word: write
 # it for the bridge, which reads it at the next step; then, as with no word, print the setting in force. Any other
@@ -6185,6 +6214,7 @@ case "${1:-}" in
   handout)  shift; cmd_handout "$@" ;;
   end)      cmd_end ;;
   effort)   shift; cmd_effort "$@" ;;
+  quick-answer) shift; cmd_quick_answer "$@" ;;
   clear)    cmd_clear ;;
   step)     shift; cmd_step "$*" ;;
   say)      shift; cmd_say "$*" ;;
