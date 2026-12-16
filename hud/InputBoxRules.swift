@@ -101,15 +101,18 @@ struct PromptHistory: Equatable {
 /// Why it exists: several of these can hold at once (a Prompt that was not sent while the box waits for the
 /// second Esc), and a row built case by case would say false things. The cases are in the order they win; {@link
 /// InputBoxRule.hint} gives the first that holds. What the next key does comes first (a composition, the armed
-/// clear), then what a key just did to the text (the clear, with its way back), then the two failures, then the
-/// notices, then the everyday hints: a failure stays until it is over, so it is back as soon as the moment
-/// before it has passed, and it never hides what the next Esc or Return will do (issue 98's design review of the
-/// built box). Shown by `InputBox` (hud/InputBox.swift), which also gives it to VoiceOver as the box's help.
+/// clear, a Return that breaks the line), then what a key just did to the text (the clear, with its way back),
+/// then the two failures, then the notices, then the everyday hints: a failure stays until it is over, so it is
+/// back as soon as the moment before it has passed, and it never hides what the next Esc or Return will do
+/// (issue 98's design review of the built box). Shown by `InputBox` (hud/InputBox.swift), which also gives it to
+/// VoiceOver as the box's help.
 enum InputHint: Equatable, CaseIterable {
     /// The input method composes: Return confirms, it does not send.
     case composing
     /// The box waits for the second Esc.
     case escAgain
+    /// The caret stands right after a backslash: Return breaks the line there, and the send button sends.
+    case returnBreaksLine
     /// The box was cleared a moment ago.
     case cleared
     /// A Prompt could not be written into the inbox.
@@ -134,6 +137,7 @@ enum InputHint: Equatable, CaseIterable {
         case .draftNotSaved: return "下書きを保存できませんでした"
         case .composing: return "変換中 · ⏎ で確定"
         case .escAgain: return "もう一度 Esc で消去"
+        case .returnBreaksLine: return "\\ の直後 · ⏎ で改行 · 送信はボタン"
         case .cleared: return "消去しました · ⌘Z で元に戻す"
         case .draftRestored: return "下書きを復元しました"
         case .sent: return "送信しました"
@@ -143,9 +147,11 @@ enum InputHint: Equatable, CaseIterable {
         }
     }
 
-    /// The words for a box too narrow for {@link text}: the three everyday hints keep the part after ` · `.
+    /// The words for a box too narrow for {@link text}: the three everyday hints keep the part after ` · `, and
+    /// the hint of a Return that breaks the line loses how to send.
     var shortText: String {
         switch self {
+        case .returnBreaksLine: return "\\ の直後 · ⏎ で改行"
         case .holdsText: return "Esc 2 回で消去"
         case .emptyWhileBusy: return "Esc で中断"
         case .emptyWhileIdle: return "Esc で戻る"
@@ -234,7 +240,7 @@ struct InputBoxRule: Equatable {
             escWaitEnds = nil
             if shift || option { return .newline(removingBackslash: false) }
             // A backslash before the caret turns Return into a line break, as in the terminal
-            if state.selectionLength == 0, Self.endsWithBackslash(state.text, before: state.caret) {
+            if Self.returnBreaksLine(text: state.text, caret: state.caret, selectionLength: state.selectionLength) {
                 return .newline(removingBackslash: true)
             }
             let text = state.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -315,16 +321,29 @@ struct InputBoxRule: Equatable {
     /// The box was filled with the Draft of an earlier run. Called by `InputBox` once, at the HUD's start.
     mutating func didRestoreDraft() { draftRestored = true }
 
+    /// True when a plain Return breaks the line in place of the backslash before the caret, as in the terminal:
+    /// nothing is selected and the caret stands right after a backslash. Asked by {@link action} for the key and
+    /// by `InputBox.refresh` for the hint, so the row never says Return sends while it does not.
+    ///
+    /// @param text - The box's text.
+    /// @param caret - The caret's place, in UTF-16 units.
+    /// @param selectionLength - The length of the selection, 0 for a caret.
+    static func returnBreaksLine(text: String, caret: Int, selectionLength: Int) -> Bool {
+        selectionLength == 0 && endsWithBackslash(text, before: caret)
+    }
+
     /// The hint to show: the first of {@link InputHint}'s cases that holds.
     ///
     /// @param text - The box's text.
     /// @param isComposing - True while the input method holds text that is not confirmed.
     /// @param isBusy - True while a turn runs.
+    /// @param returnBreaksLine - True while a plain Return would break the line ({@link returnBreaksLine}).
     /// @param now - The HUD's clock, in seconds.
-    func hint(text: String, isComposing: Bool, isBusy: Bool, now: TimeInterval) -> InputHint {
+    func hint(text: String, isComposing: Bool, isBusy: Bool, returnBreaksLine: Bool = false, now: TimeInterval) -> InputHint {
         // What the next key does
         if isComposing { return .composing }
         if awaitsSecondEsc(now: now) { return .escAgain }
+        if returnBreaksLine { return .returnBreaksLine }
         // What a key just did to the text, with its way back
         if let clearedAt, now - clearedAt < Self.afterClear { return .cleared }
         // The failures: they stay until they are over

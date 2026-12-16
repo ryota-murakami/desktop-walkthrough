@@ -60,11 +60,17 @@ func inputBoxKeyTests(_ report: TestReport) {
         let elsewhere = rule.action(for: enter, state: box("a\\b"), now: 10)
         let withSelection = rule.action(for: enter, state: box("a\\", caret: 2, selection: 0), now: 10)
         let selected = rule.action(for: enter, state: box("a\\", caret: 0, selection: 2), now: 10)
+        // What the hint row asks before the key: the same answer as the key gets
+        let asked = [("一行目\\", 4, 0), ("a\\b", 2, 0), ("a\\b", 3, 0), ("a\\", 0, 2), ("", 0, 0)].map {
+            InputBoxRule.returnBreaksLine(text: $0.0, caret: $0.1, selectionLength: $0.2)
+        }
         // Assert
         expect.equal([atCaret, inTheMiddle, elsewhere, withSelection, selected],
                      [.newline(removingBackslash: true), .newline(removingBackslash: true), .send("a\\b"),
                       .newline(removingBackslash: true), .send("a\\")],
                      "backslash before the caret at the end, in the middle, not before the caret, with no selection, with all selected")
+        expect.equal(asked, [true, true, false, false, false],
+                     "a plain Return breaks the line: backslash before the caret at the end, in the middle, not before the caret, all selected, an empty box")
     }
 
     // Value: protects=issue 77 and 98: the first Esc on a box with text only marks it, the second within 3 s clears
@@ -280,11 +286,11 @@ func inputBoxTextSizeTests(_ report: TestReport) {
 /// U361: the hint row.
 func inputBoxHintTests(_ report: TestReport) {
     // Value: protects=issue 98's design reviews: one hint shows, the first that holds of a fixed order, so the row
-    //   never says Return sends while a composition is open, a failure never hides what the next Esc does, and a
-    //   failure is never covered by a notice or an everyday hint;
+    //   never says Return sends while a composition is open or the caret stands right after a backslash, a failure
+    //   never hides what the next Esc or Return does, and a failure is never covered by a notice or an everyday hint;
     //   fails_when=the order changes, a hint's words change, or a timed hint outlives its time;
     //   no_claim=the drawing of the row and its short form in a narrow box (W157)
-    report.test("U361", "one hint shows, the first of ten that holds, and the rule says when it next changes by itself") { expect in
+    report.test("U361", "one hint shows, the first of eleven that holds, and the rule says when it next changes by itself") { expect in
         // Arrange
         var rule = InputBoxRule()
         // Act: the three everyday hints
@@ -336,7 +342,18 @@ func inputBoxHintTests(_ report: TestReport) {
         let clearedOverNotSaved = failed.hint(text: "", isComposing: false, isBusy: false, now: 42.9)
         let notSavedAfterClear = failed.hint(text: "", isComposing: false, isBusy: false, now: 43)
         let nothingDue = InputBoxRule().nextChange(after: 0)
+        // Right after a backslash Return breaks the line: the row says so, also over a Prompt that was not sent,
+        // and a composition and the wait for the second Esc still come first
+        var afterBackslash = InputBoxRule()
+        let breaksLine = afterBackslash.hint(text: "一行目\\", isComposing: false, isBusy: false, returnBreaksLine: true, now: 1)
+        afterBackslash.didNotSend()
+        let breaksLineNotSent = afterBackslash.hint(text: "一行目\\", isComposing: false, isBusy: false, returnBreaksLine: true, now: 1)
+        let breaksLineComposing = afterBackslash.hint(text: "一行目\\にほn", isComposing: true, isBusy: false, returnBreaksLine: true, now: 1)
+        _ = afterBackslash.action(for: .escape(isRepeat: false), state: InputBoxState(text: "一行目\\", caret: 4, selectionLength: 0, isComposing: false, isBusy: false), now: 5)
+        let breaksLineWaiting = afterBackslash.hint(text: "一行目\\", isComposing: false, isBusy: false, returnBreaksLine: true, now: 6)
         // Assert
+        expect.equal([breaksLine, breaksLineNotSent, breaksLineComposing, breaksLineWaiting], [.returnBreaksLine, .returnBreaksLine, .composing, .escAgain],
+                     "with the caret right after a backslash: alone, over a Prompt that was not sent, in a composition, in the wait for the second Esc")
         expect.equal([holds, busy, idle, sent, sentOver, restored, waiting, cleared, composing],
                      [.holdsText, .emptyWhileBusy, .emptyWhileIdle, .sent, .emptyWhileIdle, .draftRestored, .escAgain, .cleared, .composing],
                      "the hint in each state, in the order of the test")
@@ -346,18 +363,20 @@ func inputBoxHintTests(_ report: TestReport) {
         expect.equal([afterSent, whileWaiting, afterClear, nothingDue], [12, 23, 24, nil],
                      "the next change: after a send at 10 s, during the wait from 20 s, after a clear at 22 s, with nothing due")
         expect.equal(InputHint.allCases.map { $0.text }, [
-            "変換中 · ⏎ で確定", "もう一度 Esc で消去", "消去しました · ⌘Z で元に戻す", "送信できませんでした · ⏎ でもう一度",
-            "下書きを保存できませんでした", "下書きを復元しました", "送信しました", "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断",
-            "⇧⏎ 改行 · Esc で戻る",
-        ], "the words of the ten hints, in the order they win")
+            "変換中 · ⏎ で確定", "もう一度 Esc で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン", "消去しました · ⌘Z で元に戻す",
+            "送信できませんでした · ⏎ でもう一度", "下書きを保存できませんでした", "下書きを復元しました", "送信しました",
+            "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断", "⇧⏎ 改行 · Esc で戻る",
+        ], "the words of the eleven hints, in the order they win")
         expect.equal(afterUndo, .holdsText, "the hint 1 s after a clear that Command-Z undid")
         expect.equal(sentThenTyped, .holdsText, "the hint over a text typed 0.5 s after a Prompt was sent")
         expect.equal(nothingDueAfterTyping, nil, "the next change by itself once that text is there")
         expect.equal(InputHint.allCases.map { $0.announcement },
-                     [nil, nil, "消去しました", nil, "下書きを保存できませんでした", "下書きを復元しました", nil, nil, nil, nil],
-                     "what VoiceOver hears for each of the ten hints (the bar says a Prompt that was not sent)")
-        expect.equal([InputHint.holdsText.shortText, InputHint.emptyWhileBusy.shortText, InputHint.emptyWhileIdle.shortText, InputHint.composing.shortText],
-                     ["Esc 2 回で消去", "Esc で中断", "Esc で戻る", "変換中 · ⏎ で確定"], "the short words of the three everyday hints, and of one that has none")
+                     [nil, nil, nil, "消去しました", nil, "下書きを保存できませんでした", "下書きを復元しました", nil, nil, nil, nil],
+                     "what VoiceOver hears for each of the eleven hints (the bar says a Prompt that was not sent)")
+        expect.equal([InputHint.holdsText.shortText, InputHint.emptyWhileBusy.shortText, InputHint.emptyWhileIdle.shortText,
+                      InputHint.returnBreaksLine.shortText, InputHint.composing.shortText],
+                     ["Esc 2 回で消去", "Esc で中断", "Esc で戻る", "\\ の直後 · ⏎ で改行", "変換中 · ⏎ で確定"],
+                     "the short words of the three everyday hints, of the hint after a backslash, and of one that has none")
     }
 }
 

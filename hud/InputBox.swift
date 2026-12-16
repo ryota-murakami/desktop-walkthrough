@@ -401,6 +401,8 @@ final class InputBox: NSView, NSTextViewDelegate {
     private var selectionBeforeClear: NSRange?
     /// True when the edit now looked at was an undo.
     private var editWasUndo = false
+    /// What the hint row was last told about a plain Return: true while it would break the line.
+    private var returnBreaksLine = false
     /// The one timer of the box, set to the moment its hint or its Draft next needs a look.
     private var timer: Timer?
     private var lastWidth: CGFloat = 0
@@ -694,7 +696,8 @@ final class InputBox: NSView, NSTextViewDelegate {
         let now = clock()
         let text = textView.string
         let isComposing = textView.hasMarkedText()
-        show(rule.hint(text: text, isComposing: isComposing, isBusy: isBusy(), now: now))
+        returnBreaksLine = returnWouldBreakLine
+        show(rule.hint(text: text, isComposing: isComposing, isBusy: isBusy(), returnBreaksLine: returnBreaksLine, now: now))
         let canSend = !isComposing && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if sendButton.isEnabled != canSend {
             sendButton.isEnabled = canSend
@@ -1019,7 +1022,22 @@ final class InputBox: NSView, NSTextViewDelegate {
         }
     }
 
+    /// True while a plain Return would break the line in place of the backslash before the caret
+    /// ({@link InputBoxRule.returnBreaksLine}). Only for a box that has the keyboard: no Return reaches one
+    /// that has not, and its row has other things to say (a Draft that came back, say).
+    private var returnWouldBreakLine: Bool {
+        guard hasFirstResponder, !textView.hasMarkedText() else { return false }
+        let selection = textView.selectedRange()
+        return InputBoxRule.returnBreaksLine(text: textView.string, caret: selection.location, selectionLength: selection.length)
+    }
+
     // MARK: NSTextViewDelegate
 
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+    /// The caret moved with no edit (an arrow, a click): the hint row follows when what Return does changed
+    /// with it. An edit brings its own look at the text ({@link syncAfterEdit}).
+    func textViewDidChangeSelection(_ notification: Notification) {
+        if returnWouldBreakLine != returnBreaksLine { refresh() }
+    }
 }

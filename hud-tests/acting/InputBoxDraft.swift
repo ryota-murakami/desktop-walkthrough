@@ -572,6 +572,49 @@ extension ActingCheck {
                    "the pointer's shape with the Mirror not key: over a line of the text, over the upper padding, over the hint, over the send button")
         report.record("W166", "the pointer is the I-beam over the box's text and padding also while the Mirror is not the key window, and the arrow over the hint and the send button", w166)
 
+        // W167. Value: protects=issue 98's design review: with the caret right after a backslash, where Return breaks
+        //   the line as in the terminal, the row says so and names the way to send; the send button then sends the
+        //   text with its backslash;
+        //   fails_when=the row keeps its everyday words while Return does not send, or the button's send drops the backslash;
+        //   seam=the caret set without a key; the button pressed through its action; no_claim=real keys (P16)
+        var w167 = Expectation()
+        // Arrange: a short box with the keyboard, a text that ends in a backslash
+        boxKeyboard(true, window: window)
+        boxText("C:\\Users\\")
+        settle()
+        // Act: read the row with the caret at the end, then with the caret at the start, then at the end again
+        let atBackslash = boxHint
+        box.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        let atStart = boxHint
+        box.textView.setSelectedRange(NSRange(location: 9, length: 0))
+        let atBackslashAgain = boxHint
+        // Act: the keyboard leaves the box and comes back: a box that no Return reaches says its everyday words
+        boxKeyboard(false, window: window)
+        let withoutKeyboard = boxHint
+        boxKeyboard(true, window: window)
+        let withKeyboardAgain = boxHint
+        // Act: Return, then the text again and the send button
+        let linesBeforeReturn = inboxLineCount
+        box.press(.enter(shift: false, option: false))
+        settle()
+        let afterReturn = [box.text, "\(inboxLineCount - linesBeforeReturn) line"]
+        boxText("C:\\Users\\")
+        settle()
+        box.sendButton.performClick(nil)
+        settle()
+        let lastLine = ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").last.map(String.init) ?? ""
+        let afterButton = [box.text, "\(inboxLineCount - linesBeforeReturn) line", "\(lastLine.contains("C:\\\\Users\\\\"))"]
+        window.isKey = false
+        pass(2.1)
+        // Assert
+        w167.equal([atBackslash, atStart, atBackslashAgain], ["\\ の直後 · ⏎ で改行 · 送信はボタン", "⇧⏎ 改行 · Esc 2 回で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン"],
+                   "the hint with the caret right after the last backslash, at the text's start, and after the backslash again")
+        w167.equal([withoutKeyboard, withKeyboardAgain], ["⇧⏎ 改行 · Esc 2 回で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン"],
+                   "the hint with the caret after the backslash once the box lost the keyboard, and once it has it again")
+        w167.equal(afterReturn, ["C:\\Users\n", "0 line"], "the text and the inbox after Return there: a line break in the backslash's place, nothing sent")
+        w167.equal(afterButton, ["", "1 line", "true"], "the box, the inbox, and its last line holding C:\\Users\\ (as JSON) after the send button")
+        report.record("W167", "right after a backslash the row says Return breaks the line and the button sends, and the send button sends the text with its backslash", w167)
+
         // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
         //   text is the Explainer's 15 pt times the Mirror's zoom and 12 pt at least, its caret is the HUD's accent, and its border says
         //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting
