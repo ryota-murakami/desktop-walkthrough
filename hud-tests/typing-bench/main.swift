@@ -50,14 +50,28 @@ enum InputSource {
         return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
     }
 
-    /// Select an input source by its id, enabling it first when the user had not.
+    /// An installed input source by its id, enabled or not.
+    private static func installed(_ id: String) -> TISInputSource? {
+        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        return (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first
+    }
+
+    /// Select an input source by its id, enabling it first when the user had not. A mode of an input method
+    /// (`….RomajiTyping.Japanese`) can be selected only once its input method (`….RomajiTyping`) is enabled.
     ///
     /// @returns False when the system has no such input source, or refused to select it.
     static func select(_ id: String) -> Bool {
-        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
-        guard let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource], let source = sources.first else { return false }
+        guard let source = installed(id) else { return false }
+        if id.hasPrefix("com.apple.inputmethod."), let method = installed(id.split(separator: ".").dropLast().joined(separator: ".")) {
+            TISEnableInputSource(method)
+        }
         TISEnableInputSource(source)
-        return TISSelectInputSource(source) == noErr
+        // The system takes a moment to list a source it has just enabled
+        for _ in 0..<10 {
+            if TISSelectInputSource(source) == noErr, current() == id { return true }
+            usleep(200_000)
+        }
+        return false
     }
 }
 
