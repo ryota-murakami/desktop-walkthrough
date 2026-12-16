@@ -952,7 +952,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// Called when the Draft is due, when a Prompt was sent, and by {@link flushDraft}. A write that fails shows
     /// its hint and leaves one line in `hud.log` that names the error and never the text; the next change tries
     /// again. A Draft over 1 MB counts as such a failure ({@link DraftSaveRule.fits}): the file keeps the last
-    /// text that fit. A value that looks like a secret is written as its mask ({@link maskCodeSecrets}).
+    /// text that fit.
     ///
     /// @returns False when the file could not be written or removed.
     @discardableResult
@@ -990,10 +990,7 @@ final class InputBox: NSView, NSTextViewDelegate {
                 // A Draft the next start would not read back is not written: the file is not touched
                 guard DraftSaveRule.fits(committedText) else { throw POSIXError(.EFBIG) }
                 fileUntouched = false
-                // What looks like a secret never lies on disk as it is: the file holds its mask, as every other
-                // text the HUD keeps does, and a Draft that comes back after a restart shows the mask where the
-                // value was. The box itself keeps what the user typed
-                try Self.writePrivately(maskCodeSecrets(committedText), to: mirrorDraftPath)
+                try Self.writePrivately(committedText, to: mirrorDraftPath)
             }
             savedText = committedText
             savedTextIsKnown = true
