@@ -4,9 +4,11 @@
 # Why it exists: on 2026-12-16 a Delete took about 3 s in the Mirror's Input box and the input method's conversion
 # took seconds, while the Mac ran many other jobs. No test said how long a key takes. This bench starts the real HUD
 # on a scratch state folder, posts keys at the HID event tap as a keyboard does, and times each key from the post
-# to the box holding its character. It measures the box of the Mirror's page and the HUD's own message box, each
-# idle and with the machine starved (busy loops on every core, twice over), and the page's box also while its
-# Transcript is rewritten four times a second, as a Bridge does while the agent writes, with and without the starving.
+# to the box showing what the key did. It measures the box of the Mirror's page and the HUD's own message box, each
+# idle and with the machine starved, and the page's box also while its Transcript is rewritten four times a second,
+# as a Bridge does while the agent works, with and without the starving. Starved means what a Mac is that many apps
+# keep busy: threads at the priority of an app in front that ask for twice the processor cores there are, and a
+# full-screen window behind all others whose picture changes on every frame.
 # It types into a scratch HUD and loads every core for some seconds: run it only in CI, in a macOS VM, or with hands
 # off a Mac nobody uses. It refuses while a walkthrough's HUD runs.
 #
@@ -15,7 +17,7 @@
 #          --tree <checkout>  build the HUD and take the Mirror's page from this checkout (default: this one), so
 #                             the same bench measures two versions
 #          --keys <n>         keys typed in each row (default 40)
-#          --load <n>         busy loops in the starved rows (default: twice the number of cores)
+#          --load <n>         busy threads in the starved rows, each busy half of the time (default: four per core)
 #          --only page|native measure one box only
 #          --rows <n>         Rows of the Transcript before the rewrites begin (default 560, about 600 KB, the
 #                             largest seen on 2026-12-16; the one read for the mix held 94 in 103 KB)
@@ -66,7 +68,7 @@ tree="${tree:-$here}"
 [ -d "$tree/hud" ] && [ -f "$tree/packages/mirror/dist/index.html" ] \
   || { echo "hud-typing-bench: $tree has no hud/ or no packages/mirror/dist/index.html" >&2; exit 1; }
 cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
-load="${load:-$((cores * 2))}"
+load="${load:-$((cores * 4))}"
 case "$load" in ''|*[!0-9]*) echo "hud-typing-bench: --load takes a whole number" >&2; exit 2 ;; esac
 
 # No walkthrough's HUD may run: the bench posts real keys
@@ -107,9 +109,9 @@ if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/mirror-pointer/Driver.
 fi
 
 # One row: a scratch state folder, the stand-ins of a Bridge, then the program
-#   $1 label, $2 page|native, $3 Transcript rewrites a second, $4 busy loops
+#   $1 label, $2 page|native, $3 Transcript rewrites a second, $4 busy threads of the load (0: none)
 row() {
-  local label="$1" box="$2" updates="$3" busy="$4" scratch run i status
+  local label="$1" box="$2" updates="$3" busy="$4" scratch run status
   scratch="$work/state-$RANDOM"
   mkdir -p "$scratch/bridge" "$scratch/mirror"
   printf 'typing-bench-session' > "$scratch/bridge/owner"
@@ -136,10 +138,12 @@ JSON
   run="$(date +%s)-$$-$RANDOM"
   printf '%s\n' "$run" > "$scratch/.hud-typing-bench"
   loads=""
-  for ((i = 0; i < busy; i++)); do
-    ( while :; do :; done ) &
-    loads="$loads $!"
-  done
+  if [ "$busy" -gt 0 ]; then
+    # The load of a Mac that many apps keep busy (runLoad in the program), up before the HUD starts
+    "$work/hud-typing-bench" --load-only "$busy" > /dev/null 2>&1 &
+    loads="$!"
+    sleep 1
+  fi
   env -u DW_CLAUDE_WINDOW -u DW_OWNER_PID HUD_TYPING_BENCH_RUN="$run" \
     "$work/hud-typing-bench" "$scratch" --box "$box" --keys "$keys" --updates "$updates" --rows "$rows" --shape "$shape" --typing "$typing" --label "$label" 2> "$scratch/bench.log"
   status=$?
@@ -153,7 +157,7 @@ JSON
   return "$status"
 }
 
-echo "hud-typing-bench: tree $(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo "$tree"), macOS $(sw_vers -productVersion), $cores cores, $keys keys a row, a Transcript of $rows Rows ($shape), $typing typing, $load busy loops in the starved rows"
+echo "hud-typing-bench: tree $(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo "$tree"), macOS $(sw_vers -productVersion), $cores cores, $keys keys a row, a Transcript of $rows Rows ($shape), $typing typing, $load busy threads in the starved rows"
 failed=0
 if [ "$only" != native ]; then
   row "page box, idle" page 0 0 || failed=$?

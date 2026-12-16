@@ -5,6 +5,8 @@
 //                         [--shape walkthrough|tables] [--typing plain|japanese] [--label TEXT]
 //        hud-typing-bench --select-input <input source id>   select that input source and exit (the script puts
 //                         the one a run found back when the run could not)
+//        hud-typing-bench --load-only <threads>   keep the machine busy until killed (the script runs it beside
+//                         a starved row): see runLoad
 //   --typing   plain (default): the key `a`, which goes into the box as it is; japanese: `nihongo`, Space, Return
 //              through the system's Japanese input method (romaji), as a message is written in a walkthrough
 //   --rows N   how many Rows the Transcript holds before the rewrites begin (default 560, about 600 KB)
@@ -80,6 +82,60 @@ enum InputSource {
 // The script calls this after a run that could not put the input source back itself
 if arguments.count > 2, arguments[1] == "--select-input" {
     exit(InputSource.select(arguments[2]) ? 0 : 1)
+}
+/// Keep this machine as busy as a Mac on which many apps draw at once, until the process is killed.
+///
+/// Why it exists: the Mac issue 98 was reported from ran some eighty browser processes and its window server used
+/// a whole processor. Busy loops at the default priority do not show that: the threads of an app in front run
+/// above them. This load is threads at the priority of an app in front, each busy half of the time, and a
+/// full-screen window behind every other one whose picture changes on every frame, so the window server draws
+/// all the time and what lies behind the see-through Mirror keeps changing. Run by scripts/hud-typing-bench.
+///
+/// @param threads - How many busy threads; four per processor core ask for two cores' worth each core.
+func runLoad(threads: Int) -> Never {
+    for _ in 0..<threads {
+        let thread = Thread {
+            while true {
+                let end = ProcessInfo.processInfo.systemUptime + 0.004
+                while ProcessInfo.processInfo.systemUptime < end {}
+                usleep(4000)
+            }
+        }
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    var window: NSWindow?
+    if let screen = NSScreen.main {
+        let behind = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        behind.ignoresMouseEvents = true
+        behind.isReleasedWhenClosed = false
+        let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        view.wantsLayer = true
+        let gradient = CAGradientLayer()
+        gradient.frame = view.bounds
+        gradient.colors = [NSColor.systemBlue.cgColor, NSColor.systemPink.cgColor, NSColor.systemYellow.cgColor]
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        let move = CABasicAnimation(keyPath: "locations")
+        move.fromValue = [0, 0.1, 0.2]
+        move.toValue = [0.8, 0.9, 1]
+        move.duration = 1.5
+        move.autoreverses = true
+        move.repeatCount = .infinity
+        gradient.add(move, forKey: "move")
+        view.layer?.addSublayer(gradient)
+        behind.contentView = view
+        behind.orderBack(nil)
+        window = behind
+    }
+    withExtendedLifetime(window) { app.run() }
+    exit(0)
+}
+
+if arguments.count > 2, arguments[1] == "--load-only" {
+    runLoad(threads: max(1, Int(arguments[2]) ?? 8))
 }
 /// Puts back what the run changed outside its scratch folder; called on every way out.
 var restore: () -> Void = {}
