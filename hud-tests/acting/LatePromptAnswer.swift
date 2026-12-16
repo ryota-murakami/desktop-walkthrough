@@ -66,6 +66,8 @@ extension ActingCheck {
             for path in [askPath, askWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
             removeAnswerFiles()
             hud.pendingInput = nil
+            hud.messageAsk = nil
+            hud.retiredStatus = nil
             hud.pendingBar.removeFromSuperlayer()
             hud.refresh()
             reach { !self.hud.askPanel.isVisible }

@@ -114,6 +114,8 @@ struct AskAnswerOut {
     let journalLine: String
     /// True when the late answer carries the Playground reminder: `ask-playground` goes once it is sent.
     let carriesPlayground: Bool
+    /// True for 中断 of a reading card: the late answer, too, has the bar ask for the user's message once it arrived.
+    let asksForMessage: Bool
 }
 
 extension HUD {
@@ -251,6 +253,8 @@ extension HUD {
                 askPinnedOpen = false
                 askArrivedAt = Date()
                 askOutOfSightSince = nil
+                // A new card ends the bar's request for a message after 中断
+                messageAsk = nil
                 if askSummoned {
                     askSummoned = false
                     if askPanel.isVisible { askPanel.orderOut(nil) }
@@ -755,7 +759,7 @@ extension HUD {
         // a moment ago would be on screen by then, and would get the mark of a press it never had
         let pressedCard = askID
         if isPlaygroundButton(label) { notePlaygroundPress(on: pressedCard, at: sentAt) }
-        notePending(label, route: .message, at: sentAt)
+        notePending(label, route: .message, at: sentAt, spokenAtPress: true)
         // Another card took its place meanwhile: its buttons show nothing of this press
         guard askID == pressedCard else { return }
         feedbackPressed(sender)
@@ -800,6 +804,8 @@ extension HUD {
                                                 doubleClickInterval: NSEvent.doubleClickInterval) else { return }
         let cardID = askID
         let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
+        // The second answer of a reading card is a pause: once it arrived, the bar asks for the user's message
+        let asksForMessage = answer != "ok" && askIsReadingCard
         // dw may have rewritten or removed ask.json since the last refresh: the card it holds now decides.
         // Taken whole, so that dw cannot write a card between the read and the removal
         let held = AskHandover.take(askPath, holdingAt: askHeldPath)
@@ -824,7 +830,7 @@ extension HUD {
                 askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
                                             journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
                                                                                                    route: .lateAnswer, replacedByAnotherCard: false),
-                                            carriesPlayground: playgroundSince != nil)
+                                            carriesPlayground: playgroundSince != nil, asksForMessage: asksForMessage)
             }
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
@@ -865,10 +871,12 @@ extension HUD {
         askNotifiedID = nil
         raiseAsk()
         setAskButton(shown: false)
-        // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
-        // because its refresh reads ask.json: a card dw put in place of this one shows at once. That refresh
+        // What status.txt holds now is the card's own line: the bar does not show it again until the file changes
+        retiredStatus = RetiredStatus(stamp: mtime(statusPath))
+        // Until the agent reacts, the bar shows that the press is on its way and when it arrived, and VoiceOver hears it
+        // once. Last, because its refresh reads ask.json: a card dw put in place of this one shows at once. That refresh
         // also looks at the waiter once more, now that the answer is written ({@link HUD.followAskAnswer})
-        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
+        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt, asksForMessage: asksForMessage, spokenAtPress: true)
     }
 
     /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`
@@ -898,7 +906,7 @@ extension HUD {
             }
             appendJournal(out.journalLine)
             if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
-            notePending(out.label, route: .message, at: sentAt)
+            notePending(out.label, route: .message, at: sentAt, asksForMessage: out.asksForMessage)
         }
     }
 

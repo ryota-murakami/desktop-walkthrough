@@ -329,6 +329,17 @@ The past incidents of `references/pitfalls.md` (issue 84): each row there names 
 | W128 | no window of the HUD lies above the status bar's level but the effects layer, one above it, and the Mirror is no non-activating panel and can take the keyboard | the same |
 | W129 | the first frame `note-shown.json` holds for a Note is the Note panel's frame one second later, for a Note that opens the panel and for a longer one that takes its place, both with the page `dw note` writes | `dw note` prints that frame at its first look (every 0.05 s): a frame reported before the Note was placed, or one the measure on screen then changes, would send the agent to a rectangle the Note has left (issue 80) |
 
+The receipt of a press (issue 80): what the HUD shows by itself, with no model, once the user pressed a button of a Prompt card. `BarLineRule` in `hud/BarLineRules.swift` picks the Status bar's line, and U331 to U335 in `hud-tests/unit/BarLineRulesTests.swift` hold it:
+
+| Id | What | When it fails |
+| --- | --- | --- |
+| U331 | while the user types, a press's line stands over the typing line and the Draft's notice for 4 s after the press, then the typing line comes back (`BarLineRule.line`) | a rule changed: change the function and its test together, on purpose |
+| U332 | after 中断 of a reading card the line that asks for a message stays with no time limit, and stands over the typing line for 4 s after the press | the same |
+| U333 | a card's own line from before its answer does not come back: the press's last line stands in until `status.txt` changes | the same |
+| U334 | the bar shows Stop first, then a press's line, a notice, the request for a message and the agent's line, in that order | the same |
+| U335 | the line after 中断 asks for a message from the Mirror's Input box and names the shortcut that summons it, when one is set (`BarLineRule.messageAskText`) | the same |
+
+
 ## Checks for the code preview
 
 A code preview shows only while a reader's pointer rests on a code link of an explainer page, and the code it shows was read by `dw explain` before that. Four checks cover its four parts, without a walkthrough and without a reader.

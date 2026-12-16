@@ -1,6 +1,6 @@
 // Unit and render tests of the HUD's rules, run by scripts/hud-unit: the plain functions of
 // hud/ActingRules.swift, hud/BorderGlow.swift, hud/PopupFrame.swift, hud/CodePreviewRules.swift,
-// hud/LayoutRules.swift, hud/MirrorFocusRules.swift and hud/ModifierRelease.swift (the U tests), and the
+// hud/LayoutRules.swift, hud/MirrorFocusRules.swift, hud/ModifierRelease.swift and hud/BarLineRules.swift (the U tests), and the
 // acting label drawn off screen (the V tests). No screen and no permission are needed. Exit status: 0 when
 // every test passed, 1 otherwise.
 import Foundation
@@ -75,4 +75,5 @@ askStageRuleTests(report)
 barChangeEffectTests(report)
 shortcutCaptureTests(report)
 askStepAsideTests(report)
+barLineRuleTests(report)
 exit(report.finish())

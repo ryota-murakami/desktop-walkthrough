@@ -435,6 +435,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
+    /// The bar's request for the user's message after 中断 of a reading card (see Pending.swift).
+    var messageAsk: MessageAsk?
+    /// What `status.txt` held when a card was answered: the bar does not show it again (see Pending.swift).
+    var retiredStatus: RetiredStatus?
+    /// True from a press on a card or on its notification until the next refresh, which has VoiceOver say the bar's
+    /// line for it once ({@link HUD.notePending}).
+    var pressLineToSpeak = false
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()
@@ -1153,18 +1160,21 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         syncModState()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let m = mode
-        // The symbol before the line says what kind of line it is; the agent's own narration has none
-        let status: (symbol: String?, tint: NSColor, text: String)
-        switch m {
-        case "stopped": status = ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
-        // What a press of the user's just did is said ahead of the typing line: a card or the settings card takes no
-        // keyboard from the Mirror's Input box, so `typing` is still on then
-        case "typing": status = notSentStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) }
-            ?? ("keyboard", .labelColor, typingStatusText())
-        // An input on its way to the session is said first; the agent's next line takes over when it reacts.
-        // At the first launch with layouts, the line says for a moment that Default Layout was applied
-        default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)
-        }
+        // status.txt changed since a card was answered: what it holds now is the agent's line again
+        if let retired = retiredStatus, mtime(statusPath) != retired.stamp { retiredStatus = nil }
+        let press = pressLine(), ask = messageAskLine()
+        // The press's last line stands in for the retired one; a line of a press that never left the HUD goes after its 6 s
+        if retiredStatus != nil, pendingInput?.notSent != true, let last = press?.line ?? ask?.line { retiredStatus?.lastLine = last }
+        // The symbol before the line says what kind of line it is; the agent's own narration has none. A press's line
+        // stands over the typing line for its first seconds: a card or the settings card takes no keyboard from the
+        // Mirror's Input box, so `typing` is still on then. At the first launch with layouts, a notice says for a moment
+        // that Default Layout was applied
+        let notice: BarLine? = (layoutNoticeLine() ?? noteNoticeLine()).map { (nil, .labelColor, $0) }
+        let status: BarLine = BarLineRule.line(
+            mode: BarMode(rawValue: m) ?? .running, press: press, notice: notice, messageAsk: ask,
+            typing: ("keyboard", .labelColor, typingStatusText()),
+            stopped: ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します"),
+            agent: (nil, .labelColor, raw), agentRetired: retiredStatus != nil, lastPress: retiredStatus?.lastLine)
         let line = (status.symbol ?? "") + "\u{1F}" + status.text
         // The first line after launch is not a change of mode
         let modeChanged = !lastMode.isEmpty && m != lastMode
@@ -1182,8 +1192,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainer.refresh()
         notePopup.refresh()
         codePreviews.refresh()
-        // A changed mode's line is spoken there, in one sentence with a change of hands
-        applyActivity(currentActivity(), modeLine: modeChanged ? status.text : nil)
+        // A changed mode's line is spoken there, in one sentence with a change of hands; so is the line of a press on a
+        // card, once, at the press
+        let pressSpoken = pressLineToSpeak
+        pressLineToSpeak = false
+        applyActivity(currentActivity(), modeLine: modeChanged || pressSpoken ? status.text : nil)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward

@@ -918,7 +918,7 @@ extension HUD {
     ///
     /// @param activity - The session's state ({@link HUD.currentActivity}).
     /// @param modeLine - The status line of a mode that changed in this refresh (stopped, typing,
-    ///   running again); nil when the mode did not change.
+    ///   running again), or the line of a press on a card made since the last refresh; nil otherwise.
     func applyActivity(_ activity: Activity, modeLine: String?) {
         let changed = activity != lastActivity
         lastActivity = activity

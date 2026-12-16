@@ -120,7 +120,11 @@ extension ActingCheck {
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
             for path in [askPlaygroundPath, recordDirPath] { try? FileManager.default.removeItem(atPath: path) }
             hud.pendingInput = nil
+            hud.messageAsk = nil
+            hud.retiredStatus = nil
             hud.pendingBar.removeFromSuperlayer()
+            // W122 wrote the agent's next line: the fixture's line again, for the cases that read it
+            try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
             hud.refresh()
             reach { !self.hud.askPanel.isVisible }
         }
@@ -567,9 +571,10 @@ extension ActingCheck {
         // Value: protects=issue 84, the user could not tell whether a press had registered (nothing changed for three to
         //   five seconds): right after 次へ on a reading card, with no dw waiting and then with one, the bar says 「次へ」を送信中…; once the
         //   session took it (bridge/ack), that it arrived and the HUD waits for the agent; at the agent's first reaction
-        //   (bridge/tool-at) the line goes and the bar says the agent's own line again;
+        //   (bridge/tool-at) the press is done, and the bar keeps its last line until the agent's next line in status.txt
+        //   (issue 80: what status.txt held at the press belongs to the card);
         //   fails_when=pendingStatus says nothing for a press of an answer or a message, keeps saying 送信中 after the
-        //   ack (a message) or after dw took the answer file (an answer), or keeps its line after the agent reacted;
+        //   ack (a message) or after dw took the answer file (an answer), or the press is not done after the agent reacted;
         //   why_new=only Stop's delivery was read (W70, W71);
         //   seam=bridge/ack and bridge/tool-at written as the Bridge writes them; the card's own button; the bar's line read back;
         //   no_claim=the progress line's width and colour, and Antigravity's ack of a matching kind (U141)
@@ -588,12 +593,14 @@ extension ActingCheck {
             Session.ack("inbox")
             reach { self.hud.pendingInput?.delivered != nil && self.hud.label.stringValue != sending }
             let arrived = hud.label.stringValue
-            // Act: the agent's first tool call
+            // Act: the agent's first tool call, then its next line
             spin(0.05)
             try? "\(Int(Date().timeIntervalSince1970 * 1000))\n".write(toFile: toolAtPath, atomically: true, encoding: .utf8)
             let gone = reach { self.hud.pendingInput == nil }
             let after = hud.label.stringValue
             try? FileManager.default.removeItem(atPath: toolAtPath)
+            try? "解説 22 を開きます".write(toFile: statusPath, atomically: true, encoding: .utf8)
+            let narrated = reach { self.hud.label.stringValue == "解説 22 を開きます" }
             // Arrange: now a dw waits for the next card (this process stands in for it)
             waitAsThisProcess(for: "w122-2")
             removeAnswerFiles()
@@ -618,7 +625,9 @@ extension ActingCheck {
             expect.equal(sending, "「次へ」を送信中…", "the bar's line right after 次へ")
             expect.equal(arrived, "「次へ」が \(hud.agentIdentity.app) に届きました。応答を待っています…", "the bar's line once the session took the press")
             expect.equal(gone, true, "the press is done once the agent called a tool")
-            expect.isTrue(!after.hasPrefix("「次へ」"), found: "the bar's line after the agent's first tool call: \(after)", expected: "the agent's own line again")
+            expect.equal(after, "「次へ」が \(hud.agentIdentity.app) に届きました。応答を待っています…",
+                         "the bar's line after the agent's first tool call, while status.txt still holds its line from before the press")
+            expect.equal(narrated, true, "the agent's next line in status.txt on the bar")
             expect.equal(openedWaited, true, "the second reading card came up with both answers enabled")
             expect.equal(wayWaited, "answer", "how 次へ travels with a dw waiting")
             expect.equal(sendingWaited, "「次へ」を送信中…", "the bar's line right after 次へ with a dw waiting")
