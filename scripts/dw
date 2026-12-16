@@ -4908,7 +4908,8 @@ debug_show() {
     note_now=$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)
     case "$note_now" in
       "$note_before"|"") ;;
-      *-"$$"-*) ( umask 077; printf '%s %s %s\n' "$name" "$note_now" "$file:$line" > "$DEBUG_HOME/note-pause" ) ;;
+      # Session and Note id on the first line, the place alone on the second: a file's name keeps every byte
+      *-"$$"-*) ( umask 077; printf '%s %s\n%s\n' "$name" "$note_now" "$file:$line" > "$DEBUG_HOME/note-pause" ) ;;
     esac
     [ "$part" = 0 ] || [ "$status" != 0 ] || status=$part
   fi
@@ -4974,19 +4975,33 @@ debug_wait_sliced() {
 # the session and the id of the Note it wrote (note-pause). Asked by dw debug resume NAME, which leaves
 # such a Note; a Note nobody recorded, or one written since, is not another session's
 debug_note_of_another_session() {
-  local shown_by="" note_id="" shown_place=""
+  local shown_by="" note_id="" shown_place="" first_line_place=""
   [ -f "$DEBUG_HOME/note-pause" ] || return 1
-  # The place is the rest of the line: a file's name can hold spaces
-  read -r shown_by note_id shown_place < "$DEBUG_HOME/note-pause" || true
+  # The first line names the session and the Note; the second is the place, as it is (a file's name can begin
+  # with a space). A file an earlier dw wrote has the place on the first line, or none
+  {
+    read -r shown_by note_id first_line_place || true
+    IFS= read -r shown_place || true
+  } < "$DEBUG_HOME/note-pause"
+  [ -n "$shown_place" ] || shown_place="$first_line_place"
   [ -n "$shown_by" ] && [ "$shown_by" != "$1" ] && [ -n "$note_id" ] \
     && [ "$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)" = "$note_id" ] || return 1
   # That session may run on by now, or sit at another line (the user resumed it in the IDE): its Note then shows
   # a Pause that is over. The IDE is asked, as dw debug status asks it: the session is paused, and at the place
   # the Note was written for (a note-pause of an earlier dw names no place: paused is enough for that one)
-  # A session whose IDE does not answer now is not known to be over: its Note stays (unreachable)
-  debug_run status 2>/dev/null | awk -v name="$shown_by" -v place="$shown_place" '
-    $1 == name && $2 == "paused" && (place == "" || index($0, name " paused " place " ") == 1) { found = 1 }
-    $1 == name && $2 == "unreachable" { found = 1 }
+  # A session whose IDE does not answer now is not known to be over: its Note stays (unreachable). So does the
+  # Note of a session that is paused without a place in its status (the IDE gave none: the place is not known).
+  # Name and place go through the environment: awk reads -v values with their backslashes as escapes
+  debug_run status 2>/dev/null | NOTE_SESSION="$shown_by" NOTE_PLACE="$shown_place" awk '
+    BEGIN { name = ENVIRON["NOTE_SESSION"]; place = ENVIRON["NOTE_PLACE"]; paused = name " paused " }
+    index($0, name " unreachable ") == 1 { found = 1 }
+    index($0, paused) == 1 {
+      rest = substr($0, length(paused) + 1)
+      # Without a place the IDE comes next: phpstorm "<configuration>" …. A line that has a place has :<line>
+      # before the IDE, also when the file is named like an IDE
+      if (rest ~ /^(phpstorm|webstorm) "/ && rest !~ /:[0-9]+ (phpstorm|webstorm) "/) found = 1
+      else if (place == "" || index(rest, place " ") == 1) found = 1
+    }
     END { exit !found }'
 }
 

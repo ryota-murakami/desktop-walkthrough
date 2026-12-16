@@ -4,6 +4,8 @@
 // hud/main.swift, whose place this file takes.
 //
 // Usage: hud-preview-check <scratch state folder> [--captures] [--keep]
+//        hud-preview-check <scratch state folder> --cover <x> <y> <width> <height> <parent pid>   (started by the check
+//                                                     itself: a window of another process over the Explainer, W54)
 //   The folder is always the first argument: the HUD takes its state folder from it and falls back
 //   to the real one when it is missing or begins with "--". HUD_PREVIEW_CHECK_RUN names this run;
 //   the folder must hold a marker file with the same name.
@@ -15,6 +17,10 @@ let report = TestReport(script: "hud-preview-check")
 let arguments = CommandLine.arguments
 let scratchFolder = arguments.count > 1 ? arguments[1] : ""
 let flags = Array(arguments.dropFirst(2))
+
+// The third form: a plain window of another process over a frame, for W54 (Panels.swift). It reads and writes no
+// state folder, so it runs before S3
+if flags.first == "--cover" { runCoverMode(Array(flags.dropFirst())) }
 
 /// S3: the folder is the one the script made for this run, nobody else's HUD lives in it, and its
 /// settings keep the scratch HUD off the keyboard. Checked before the HUD exists, so a wrong

@@ -2,8 +2,8 @@
 // once more on a scratch folder of its own (`hud-acting-check <folder> --first-launch`), which starts the
 // real HUD as hud/main.swift does, writes what that HUD shows into `first-launch.json` and ends. The
 // HUD of the check itself cannot start a second time: its state folder is fixed for its process.
-// W41 to W43, W46 to W49, W51, W52, W56, W76, W77 and the second half of W39 read those reports and the files the HUD left
-// in the folder.
+// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124 and the second half of W39 read those reports and the files the HUD
+// left in the folder.
 import AppKit
 
 /// What one first launch reported: the HUD's own objects a moment after it started.
@@ -25,6 +25,10 @@ struct FirstLaunchReport {
     let spoken: [String]
     /// The process the HUD ran in.
     let pid: Int
+    /// Whether the Explainer's panel was on screen after the launch's first refreshes, before any action ran.
+    let explainerShownAtLaunch: Bool
+    /// Whether it was on screen at the end, after the actions.
+    let explainerShown: Bool
 }
 
 /// Run as the second form of the program: one first launch of the real HUD on the folder the acting
@@ -49,6 +53,7 @@ func runFirstLaunch(folder: String) -> Never {
         }
         // The first refreshes: the status line, and what the launch said
         spin(0.6)
+        let explainerShownAtLaunch = hud.explainer.panel.isVisible
         // The settings' actions the check asked for after the launch (`first-launch-then`, one a line), in their order,
         // as the card's controls call them
         let actions = ((try? String(contentsOfFile: "\(folder)/first-launch-then", encoding: .utf8)) ?? "")
@@ -57,6 +62,11 @@ func runFirstLaunch(folder: String) -> Never {
             if action == "drag-bar" {
                 let b = hud.panel.frame
                 hud.panel.setFrameOrigin(NSPoint(x: b.minX + 40, y: b.minY - 80))
+            } else if action == "add-page" {
+                // A page `dw explain` adds while the HUD runs: page 2, named as the current page in the index
+                try? "<!doctype html><meta charset=\"utf-8\"><body>2</body>".write(toFile: "\(explainDir)/pages/002.html", atomically: true, encoding: .utf8)
+                try? "{\"current\":2,\"pages\":[{\"n\":1,\"title\":\"1\",\"step\":\"\",\"file\":\"pages/001.html\"},{\"n\":2,\"title\":\"2\",\"step\":\"\",\"file\":\"pages/002.html\"}]}"
+                    .write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
             } else {
                 settings.perform(action)
             }
@@ -74,6 +84,8 @@ func runFirstLaunch(folder: String) -> Never {
             "statusLine": hud.label.stringValue,
             "spoken": spoken,
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
+            "explainerShownAtLaunch": explainerShownAtLaunch,
+            "explainerShown": hud.explainer.panel.isVisible,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: report) {
             try? data.write(to: URL(fileURLWithPath: "\(folder)/first-launch.json"), options: .atomic)
@@ -124,7 +136,8 @@ extension ActingCheck {
     ///
     /// @param folder - A folder made by {@link ActingCheck.firstLaunchFolder}.
     /// @param actions - The settings' actions that HUD performs once it has started (`bar.reset`, `layout.name`), in
-    ///   their order, as the settings card's controls call them; the report is read after them. None without one.
+    ///   their order, as the settings card's controls call them, or `drag-bar` and `add-page` (a page `dw explain`
+    ///   adds); the report is read after them. None without one.
     /// @returns The report, or nil when the launch wrote none within 30 s.
     func firstLaunch(in folder: String, then actions: String...) -> FirstLaunchReport? {
         let run = ProcessInfo.processInfo.environment["HUD_ACTING_CHECK_RUN"] ?? ""
@@ -155,7 +168,8 @@ extension ActingCheck {
         return FirstLaunchReport(bar: rect("bar"), layoutBar: rect("layoutBar"), explainer: rect("explainer"), mirror: rect("mirror"),
                                  screen: rect("screen"), visible: rect("visible"),
                                  statusLine: object["statusLine"] as? String ?? "", spoken: object["spoken"] as? [String] ?? [],
-                                 pid: object["pid"] as? Int ?? 0)
+                                 pid: object["pid"] as? Int ?? 0, explainerShownAtLaunch: object["explainerShownAtLaunch"] as? Bool ?? false,
+                                 explainerShown: object["explainerShown"] as? Bool ?? false)
     }
 
     /// The saved frames an earlier version left: the bar 1000 × 60 pt low on the main screen, the Explainer as
@@ -609,6 +623,36 @@ extension ActingCheck {
             // Assert 2
             expect.equal([gotLock, started, keptWhileLocked], [true, true, false], "child waited for .layout-lock before writing .kept")
             expect.equal(exists("\(locked)/layout-before/.kept") && exists("\(locked)/layout-before/.applied"), true, "child completed after unlock")
+        }
+        pagesAtLaunch()
+    }
+
+    /// W124: pages that are there when a HUD starts open nothing; a page added while it runs does.
+    private func pagesAtLaunch() {
+        // Value: protects=issue 84, a new HUD build reopened the Explainer the user had closed, on the desktop they were
+        //   working on: a HUD that starts with a page in explain/index.json and explain.visible 0 leaves the panel closed
+        //   after its first refreshes; a page dw explain adds while it runs opens it;
+        //   fails_when=Explainer.attach counts the pages present at launch as new (no announced, no indexStamp), so the
+        //   first refresh sets explain.visible and shows the panel, or a new page no longer opens it;
+        //   why_new=no case started a HUD with pages already in the index;
+        //   seam=a first launch of this program on a folder of its own (settings with explain.visible 0, layout.applied 1),
+        //   an index and a page written as dw explain writes them, and the add-page action for the page added after;
+        //   no_claim=which desktop the panel opens on (no case switches desktops), and dw resume (scripts/dw-check)
+        report.test("W124", "a HUD that starts with pages in the index leaves the closed Explainer closed, and a page added afterwards opens it") { expect in
+            // Arrange: a folder with page 1 in the index and the Explainer switched off
+            let folder = firstLaunchFolder("pages-at-launch", appliedBefore: true, frames: [:])
+            try? FileManager.default.createDirectory(atPath: "\(folder)/explain/pages", withIntermediateDirectories: true)
+            try? "<!doctype html><meta charset=\"utf-8\"><body>1</body>".write(toFile: "\(folder)/explain/pages/001.html", atomically: true, encoding: .utf8)
+            try? "{\"current\":1,\"pages\":[{\"n\":1,\"title\":\"1\",\"step\":\"\",\"file\":\"pages/001.html\"}]}"
+                .write(toFile: "\(folder)/explain/index.json", atomically: true, encoding: .utf8)
+            // Act: the launch, then a page added while that HUD runs
+            let launched = firstLaunch(in: folder, then: "add-page")
+            // Assert
+            expect.isTrue(launched != nil, found: "no report from the launch (see \(folder))", expected: "its report")
+            if let launched {
+                expect.equal(launched.explainerShownAtLaunch, false, "the Explainer on screen after the launch's first refreshes")
+                expect.equal(launched.explainerShown, true, "the Explainer on screen after a page was added")
+            }
         }
     }
 

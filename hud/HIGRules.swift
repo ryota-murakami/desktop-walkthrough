@@ -405,6 +405,42 @@ enum ShortcutConflictRule {
     }
 }
 
+/// What the shortcut recorder holds of the modifier keys while it records (`ShortcutRecorder`).
+struct ModifierCapture: Equatable {
+    /// Every modifier key held since all of them were last up (`ModifierKeys` bits): the shortcut, if
+    /// they are let go without a key.
+    var chord = 0
+    /// True after a key was pressed until every modifier is up again: those modifiers belonged to that
+    /// key press and are no shortcut of their own.
+    var spent = false
+}
+
+/// How the shortcut recorder takes a shortcut of modifier keys alone.
+///
+/// Why it exists: the recorder took modifier keys alone only when two or more had been held, so Right
+/// Option by itself could not be recorded as the shortcut that hides the HUD: it showed `右⌥…` and went
+/// back to waiting. One modifier key let go by itself is a shortcut too. Read by
+/// `ShortcutRecorder.flagsChanged`, which validates the chord ({@link ShortcutConflictRule.validate}).
+enum ShortcutCaptureRule {
+    /// Follow one change of the modifier keys while the recorder records.
+    ///
+    /// @param held - The modifier keys down now (`ModifierKeys` bits); 0 once all are up.
+    /// @param capture - What the recorder held before the change.
+    /// @returns What it holds after the change, and the keys of the shortcut when every modifier was let
+    ///   go with no key pressed meanwhile (one key or several), nil otherwise.
+    static func flagsChanged(held: Int, capture: ModifierCapture) -> (capture: ModifierCapture, chord: Int?) {
+        // Keys still down: each one joins the chord, unless a key press spent this hold
+        if held != 0 {
+            var next = capture
+            if !capture.spent { next.chord |= held }
+            return (next, nil)
+        }
+        // Every modifier is up again: the keys that were held are a shortcut, also a single one (right Option by itself)
+        let chord = capture.spent ? 0 : capture.chord
+        return (ModifierCapture(), chord.nonzeroBitCount >= 1 ? chord : nil)
+    }
+}
+
 // MARK: - The Prompt Card's ask.json Taken at a Press
 
 /// A card a press took from `ask.json`, held under a name only the HUD uses until it is removed or put back.
@@ -1100,5 +1136,112 @@ enum ParkedPromptRule {
         }
         let nextArmed = revealArmed || !onStrip
         return (nextArmed && onStrip, nextArmed)
+    }
+}
+
+// MARK: - Where the Prompt Card Shows
+
+/// Where the Prompt card of an open question shows: with the Note or the page it asks about, and
+/// whether the hand button on the bar is lit or carries a dot.
+///
+/// Why it exists: a question appeared on whichever desktop was active when `dw` asked or when the HUD
+/// launched, apart from its page, and sat over the user's chat on one desktop while the page it asked
+/// to read was open on another. The card now goes where its Note or page is and shows only there; on
+/// other desktops the hand button carries a dot and calls it. Read by `HUD.askStage`, `HUD.updateAsk`
+/// and `HUD.askInSight`.
+enum AskStageRule {
+    /// The surface a question is about.
+    enum Stage: Equatable {
+        /// The Note beside the code it explains.
+        case note
+        /// The Explainer's page.
+        case page
+    }
+
+    /// What the card does on the desktop the user is looking at, at a refresh.
+    enum Showing: Equatable {
+        /// Put away with the hand button: on no desktop until the next press or the next question.
+        case putAway
+        /// Its Note or page is open on another desktop: the card waits there, and this desktop stays clear.
+        case waitsWithStage
+        /// On this desktop: with its Note or page here, standing alone, or called here with the hand button.
+        case shown
+    }
+
+    /// The surface the open question belongs with.
+    ///
+    /// @param noteOpen - True while the Note panel is on screen (on any desktop).
+    /// @param pageOpen - True while the Explainer is on screen (on any desktop).
+    /// @returns The Note before the page; nil while neither is open: the question then stands alone and
+    ///   appears where the user is looking.
+    static func stage(noteOpen: Bool, pageOpen: Bool) -> Stage? {
+        if noteOpen { return .note }
+        if pageOpen { return .page }
+        return nil
+    }
+
+    /// What the card does on the active desktop.
+    ///
+    /// @param putAway - True after the hand button put the card away.
+    /// @param summoned - True after the hand button called the card to a desktop other than its stage's.
+    /// @param stageOnAnotherSpace - True while its Note or page is open on a desktop the user is not looking at.
+    /// @returns Put away before anything else; waiting with its stage unless called here; shown otherwise.
+    static func showing(putAway: Bool, summoned: Bool, stageOnAnotherSpace: Bool) -> Showing {
+        if putAway { return .putAway }
+        if !summoned, stageOnAnotherSpace { return .waitsWithStage }
+        return .shown
+    }
+
+    /// True while the card of the open question is before the user in full.
+    ///
+    /// @param questionOpen - True while a question is open (`ask.json` read).
+    /// @param hudHidden - True while the user has hidden the whole HUD.
+    /// @param cardVisible - True while the card's window is on screen (on any desktop).
+    /// @param cardOnActiveSpace - True while that window is on the desktop the user is looking at.
+    /// @param tucked - True while a click in the Explainer has sent the card behind it.
+    /// @param shownInFull - False while a parked card shows its strip alone ({@link ParkedPromptRule.isShownInFull}).
+    /// @returns True only when every one of those says the user can read and press the card.
+    static func inSight(questionOpen: Bool, hudHidden: Bool, cardVisible: Bool, cardOnActiveSpace: Bool,
+                        tucked: Bool, shownInFull: Bool) -> Bool {
+        questionOpen && !hudHidden && cardVisible && cardOnActiveSpace && !tucked && shownInFull
+    }
+
+    /// The hand button's look, like the book and chat buttons beside it: lit while its card is before the
+    /// user, a dot on the unlit button while the question waits out of sight.
+    ///
+    /// @param inSight - {@link AskStageRule.inSight}.
+    /// @returns Whether the button is lit, and whether it carries the dot.
+    static func handButton(inSight: Bool) -> (lit: Bool, dot: Bool) { (inSight, !inSight) }
+}
+
+// MARK: - The Status Bar's Change Effect
+
+/// One animation the Status bar plays when its line changes.
+enum BarChangeAnimation: Equatable {
+    /// The new line and its symbol fade in over these seconds.
+    case fade(seconds: Double)
+    /// The bar's tint flashes the new mode's colour and comes back over these seconds.
+    case flash(seconds: Double)
+}
+
+/// What the Status bar plays when its line changes.
+///
+/// Why it exists: the bar is at the edge of the user's vision all day and its line changes many times a
+/// minute. Every change played a slide, a flash and a sweep, and the bar kept moving. A new line now
+/// only fades in; the bar flashes only when the mode changes (stopped, typing), and nothing flashes
+/// while "Reduce motion" is on. Read by `HUD.playChangeEffect`, which plays exactly what this returns.
+enum BarChangeEffectRule {
+    /// The animations of one change of the line, in the order `HUD.playChangeEffect` adds them (they start together).
+    ///
+    /// @param modeChanged - True when the mode changed (stopped, the user typing), not the text alone.
+    /// @param flashSettingOn - The setting `bar.flash`.
+    /// @param reduceMotion - The system's "Reduce motion".
+    /// @returns A fade always (0.2 s, 0.15 s with Reduce motion); a flash of 0.3 s with it only for a
+    ///   changed mode with the setting on and Reduce motion off.
+    static func animations(modeChanged: Bool, flashSettingOn: Bool, reduceMotion: Bool) -> [BarChangeAnimation] {
+        var animations: [BarChangeAnimation] = [.fade(seconds: reduceMotion ? 0.15 : 0.2)]
+        // A flash moves the whole bar: for a change of mode only, and never with Reduce motion
+        if modeChanged, flashSettingOn, !reduceMotion { animations.append(.flash(seconds: 0.3)) }
+        return animations
     }
 }

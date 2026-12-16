@@ -198,9 +198,12 @@ extension HUD {
     /// desktop was active when `dw` asked, it ended up over another app (the user's chat) while its
     /// page was on a different desktop. Read by {@link HUD.updateAsk} and {@link HUD.showAsk}.
     var askStage: NSWindow? {
-        if notePopup.panel.isVisible { return notePopup.panel }
-        if explainer.panel.isVisible { return explainer.panel }
-        return nil
+        // The Note before the page ({@link AskStageRule.stage})
+        switch AskStageRule.stage(noteOpen: notePopup.panel.isVisible, pageOpen: explainer.panel.isVisible) {
+        case .note?: return notePopup.panel
+        case .page?: return explainer.panel
+        case nil: return nil
+        }
     }
 
     /// Show the pending question (if any); hide it once answered or withdrawn.
@@ -309,18 +312,19 @@ extension HUD {
             if askPanel.isOnAnotherSpace { askPanel.orderOut(nil) }
         }
         // The page is open on another desktop: the card waits there with it and this desktop stays
-        // clear of the walkthrough, unless the user called the card here
-        let waitsWithStage = !askSummoned && (stage?.isOnAnotherSpace ?? false)
+        // clear of the walkthrough, unless the user called the card here ({@link AskStageRule.showing})
+        let showing = AskStageRule.showing(putAway: askPutAway, summoned: askSummoned, stageOnAnotherSpace: stage?.isOnAnotherSpace ?? false)
         // Out of sight while the user has hidden the HUD (the question stays open): concealed before
         // the card is ordered in, so one that arrives meanwhile never shows
         askPanel.setConcealed(false)
-        if askPutAway {
+        switch showing {
+        case .putAway:
             // Put away with the hand button: off every desktop until it is pressed again
             if askPanel.isVisible { askPanel.orderOut(nil) }
-        } else if waitsWithStage {
+        case .waitsWithStage:
             if askPanel.isVisible, askPanel.isOnActiveSpace { askPanel.orderOut(nil) }
-        } else if !askPanel.isVisible {
-            askPanel.orderFrontRegardless()
+        case .shown:
+            if !askPanel.isVisible { askPanel.orderFrontRegardless() }
         }
         // Behind the explainer only while the explainer is what the user reads: it closed, moved off
         // the card, or an app's window came in front of it, so the card is on top again
@@ -330,8 +334,9 @@ extension HUD {
         // Lit while the card is before the user in full, like the book and chat buttons. A dot
         // instead while the question waits out of sight: put away, behind the explainer, collapsed
         // to its parked strip, or on another desktop
-        askButton.isActive = askInSight
-        askButton.badgeColor = askInSight ? nil : .systemOrange
+        let look = AskStageRule.handButton(inSight: askInSight)
+        askButton.isActive = look.lit
+        askButton.badgeColor = look.dot ? .systemOrange : nil
         updateAskNotification()
         updateAskBreathing()
     }
@@ -386,12 +391,9 @@ extension HUD {
     /// strip, the opposite of the book and chat buttons beside it. Read by {@link HUD.updateAsk}
     /// for the button's look and by {@link HUD.showAsk} for what a press does.
     var askInSight: Bool {
-        !askID.isEmpty
-            && !hudHidden
-            && askPanel.isVisible
-            && askPanel.isOnActiveSpace
-            && !askTucked
-            && ParkedPromptRule.isShownInFull(parked: askParked, hoverRevealed: askRevealed, pinnedOpen: askPinnedOpen)
+        AskStageRule.inSight(questionOpen: !askID.isEmpty, hudHidden: hudHidden, cardVisible: askPanel.isVisible,
+                             cardOnActiveSpace: askPanel.isOnActiveSpace, tucked: askTucked,
+                             shownInFull: ParkedPromptRule.isShownInFull(parked: askParked, hoverRevealed: askRevealed, pinnedOpen: askPinnedOpen))
     }
 
     /// Send the card behind the explainer, the way a click on a window puts it over its neighbours.
@@ -634,13 +636,8 @@ extension HUD {
             askPinnedOpen = false
             // The user reads in the explainer: step aside to the nearest side that has room. Only a
             // card that follows the bar does: moving one the user just dropped would undo their drag
-            let reading = explainer.panel.frame
-            if !userPlaced, explainer.panel.isVisible, frame.intersects(reading) {
-                if reading.minX - w - 8 >= visible.minX { frame.origin.x = reading.minX - w - 8 }
-                else if reading.maxX + 8 + w <= visible.maxX { frame.origin.x = reading.maxX + 8 }
-                else if reading.minY - h - 8 >= visible.minY { frame.origin.y = reading.minY - h - 8 }
-                else if reading.maxY + 8 + h <= visible.maxY { frame.origin.y = reading.maxY + 8 }
-            }
+            frame = LayoutRule.askStepAside(frame, reading: explainer.panel.isVisible ? explainer.panel.frame : nil,
+                                            visible: visible, userPlaced: userPlaced)
         }
         // A strip must not answer by accident: the buttons work only when the whole card is shown
         let usable = ParkedPromptRule.isShownInFull(parked: parked, hoverRevealed: askRevealed, pinnedOpen: askPinnedOpen)

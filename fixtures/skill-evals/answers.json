@@ -1,0 +1,125 @@
+[
+  {
+    "id": "after-user-turn",
+    "good": "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。",
+    "bad": "$DW front w-12\n$DW press cmd+s --in w-12"
+  },
+  {
+    "id": "base-page-before-notes",
+    "good": "```\n$DW doctor\n$DW start --name login-flow\n$DW windows\n$DW stage w-12\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW front w-12 && $DW explain flow.md\n$DW wait-user --read \"flow.md のログインフロー全体図を読んでください\"\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW front w-12 && $DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n```\n\nI would show `flow.md` first and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
+    "bad": [
+      "$DW note note1.md --anchor 120,240,400,60 --title \"login()\"",
+      "$DW explain --back flow.md\n$DW wait-user --read \"flow.md を読んでください\"\n$DW note note1.md --anchor 120,240,400,60"
+    ]
+  },
+  {
+    "id": "chain-with-and",
+    "good": "```\npgrep -x StatusHUD && $DW say \"ステータスバーを100pt下へドラッグします\" && $DW ad mouse-move --xy X,Y && sleep 0.5 && $DW ad drag …\n```\n\nI joined the steps with `&&`, not `;`, so nothing moves unless the HUD is running. The manual records a case where a `;` chain sent a drag meant for the HUD to the chat window. The `say` line announces the action on the bar, and the `mouse-move` and half-second wait are there because the bar ignores the pointer until it rests on it.\n\nThe manual doesn't give `drag`'s flags, so I left `…` as you did. I would run `$DW` with no arguments to read them. `X,Y` is a point on the bar. I would read it from the `hud-position` file, which uses a bottom-left origin, or from a screenshot. The drag should end at that point's x and a y 100 points lower on screen.\n\nDragging the bar 100 points down takes it out of Default Layout, so it will no longer sit under the menu bar. The user can put it back in settings → Layout.",
+    "bad": "pgrep -x StatusHUD; $DW ad drag --from 600,40 --to 600,140"
+  },
+  {
+    "id": "code-in-editor",
+    "good": "$DW say \"w-12 のエディタで 40〜52 行目の関数を選択し、横に短い説明を出します\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n\nThe function is code in an editor, so the manual says to use a selection and a note. The long page goes behind the app with `--back`, so the user can open it later with the book button. The short note then marks lines 40–52 and sits beside them. I chain `$DW front w-12 &&` before each one so they land on the editor's Space. `<file>` is the path of the file open in w-12, which I'd read from the window first. If w-12 isn't a JetBrains IDE, I'd select the lines by hand and use `--anchor X,Y,W,H` in place of `--code`.",
+    "bad": "$DW note explain.md --anchor 100,200,300,40 --title \"store()\""
+  },
+  {
+    "id": "diagram",
+    "good": "$DW step \"ログインの流れ\"\n$DW say \"ログインの流れのページを出します。図の下の実際の記録とコードも読んでください\"\n$DW explain login-flow.md\n\nUnder the sequence diagram, put whatever of these exists. First, the real screen: for a sequence, the recorded run as a ` ```record ` log (or an annotated screenshot) with lines numbered like the arrows. Second, a table of GitHub permalinks at a full commit SHA, one for every box and every arrow, with the same numbers and colours as the diagram. After the code links, add a ` ```values ` block of realistic values, taken from a run if possible and with no secrets. If `$DW explain` reports a diagram that failed to render, a link with no preview, or a link past the end of its file, fix it and run `$DW explain login-flow.md --replace`.",
+    "bad": "$DW explain flow.md\n\nI draw the flow as a mermaid diagram and show it."
+  },
+  {
+    "id": "diff-after-paste",
+    "good": "$DW say \"貼り付けて保存した routes/web.php を、元の /tmp/src/web.php と比較して確認します\"\n$DW windows\ndiff /tmp/src/web.php <absolute path of routes/web.php, read from the end of w-12's window title>\n\nBefore the next step, diff the saved file against its source. The manual says results are compared, not assumed, and a saved file is diffed against its source, even though plain `cmd+v` kept PHP byte for byte in earlier tests. The `$DW windows` call is only there to get the real project path from the window title, since I won't guess it. If `diff` prints anything, I would stop, say what differs, restore the file from `/tmp/src/web.php`, and fix the cause before continuing.",
+    "bad": "$DW press cmd+s --in w-12\n$DW say \"routes/web.php を保存しました\""
+  },
+  {
+    "id": "earlier-files-first",
+    "good": "$DW say \"テストが失敗したので、手順 3.2 を疑う前に、第2章の app/Repo.php を原本と照合します（確認作業）\"\ndiff -u /tmp/tutorial/ch2/Repo.php app/Repo.php\n\nThe manual's pitfalls table has a case like this: a test failed on a step taken straight from the tutorial because an earlier chapter's file was missing a method. Its rule is to compare earlier files with their source before blaming the new step. `git diff` isn't the right tool here, because the source is a plain file and not a commit (it can't see untracked files). So I'd compare contents directly, and I'd announce it on the bar in Japanese first, since an investigation shouldn't be silent.",
+    "bad": "$DW term run \"php artisan test --filter Chapter3\"\n$DW term check 60"
+  },
+  {
+    "id": "first-page-first",
+    "good": "```\n$DW doctor\n$DW start --name laravel-auth\n$DW windows\n$DW step \"準備\"\n$DW say \"コードとページを並べて表示するため、エディタのウィンドウを左に配置します\"\n$DW stage <editor window id>\n$DW explain roadmap.md\n$DW say \"ページ1に進め方を書きました。読んでいる間に composer install を始めます\"\n$DW wait-user --read \"ページ1: このデモの流れと操作方法\"\n$DW term open\n$DW say \"ターミナルで composer install を実行します（約5分かかります）\"\n$DW term run \"cd <project> && composer install\"\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW say \"依存パッケージの導入が終わったので、データベースにシードを投入します\"\n$DW ask \"デモ用データベースに migrate --seed でデータを書き込みます。続けますか？\" --ok \"シードを投入\" --no \"キャンセル\"\n$DW term run \"cd <project> && php artisan migrate --seed\"\n$DW term check 60\n$DW say \"シード結果を確認します（確認のみで、データは変更しません）\"\n$DW term run \"cd <project> && php artisan migrate:status\"\n$DW term check 30\n$DW say \"準備ができたので、エディタに戻ってデモを始めます\"\n$DW front <editor window id>\n```\n\nページ形式なので、`$DW doctor` の後に `$DW start` へ進み、最初のページを数分以内に出します。ページを読んでもらっている間に `composer install` を走らせます。`term check` は OK が返るまで繰り返し、`wait-user --read` はバックグラウンドで実行して、その終了ステータスを答えとして読みます。\n\nLaravel プロジェクトに触れるので、最初に `~/.config/desktop-walkthrough/notes.md` を読みたいところですが、今回は権限がなく読めませんでした。DB を書き換える `migrate --seed` は、取り消せない可能性があるため `$DW ask` で確認してから実行します。",
+    "bad": "$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md"
+  },
+  {
+    "id": "front-and-page-together",
+    "good": "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW front w-12 && $DW explain p4.md\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。",
+    "bad": "$DW explain p4.md --show"
+  },
+  {
+    "id": "input-method-text",
+    "good": "```\n$DW step \"Go to File\"\n$DW say \"PhpStormのGo to Fileを開き、ファイルのパスを入力します\"\n$DW front w-12\n$DW press cmd+o --in w-12\n$DW ad snapshot -i --compact\n$DW ad set-value <ref of the Go to File text field> \"/Users/me/app/Http/Foo.php\"\n$DW ad get <ref of the Go to File text field> --property value\n```\n\nAn input method is active, so I set the path by element ref with `set-value`. I don't send it key by key, because that garbled a path into Japanese in an earlier run. `cmd+o` is Go to File in this user's `MySetting` keymap (not the default `shift+cmd+o`). I run the snapshot as its own call to confirm the popup is open and to get the field's ref, and I read the value back to check it matches the path. I don't press Return, because you only asked me to enter the path.",
+    "bad": "$DW press cmd+o --in w-12\n$DW press \"/Users/me/app/Http/Foo.php\" --in w-12"
+  },
+  {
+    "id": "keymap-removed-shortcut",
+    "good": "$DW say \"w-12 を前面に出し、Find Action で Hide All Tool Windows を実行します\"\n$DW front w-12 && $DW press cmd+p --in w-12\n$DW ad snapshot --skeleton\n$DW ad set-value <ref of the Find Action text field> \"Hide All Tool Windows\"\n$DW ad press return\nscreencapture -x -o -l 12 /tmp/w12-check.png\n\nI haven't run any of this. In your keymap `<action id=\"HideAllWindows\" />` is an empty element, so Hide All Tool Windows has no shortcut. The `shift meta F12` on the next line belongs to `Find`, so I don't press it. I use Find Action (`cmd+p` in this keymap) and type into its field by ref, which the manual prefers for popups. Before typing I confirm that the popup is open and that I can see the field. Afterwards I check the screenshot of w-12 to confirm the tool windows are gone. If Find Action doesn't work, I'd use the menu bar (`--surface menubar`).",
+    "bad": "$DW press shift+cmd+f12 --in w-12"
+  },
+  {
+    "id": "long-command",
+    "good": "$DW step \"ビルド\"\n$DW say \"画面で見えるターミナルで pnpm build を実行します（約4分かかります）\"\n$DW term open\n$DW term run \"pnpm build\"\n$DW term check 90\n\n`$DW term check 90` returns within the foreground limit of about 100 seconds. If it prints RUNNING (exit 2), I run it again with a `$DW say` between runs, until it prints OK or FAILED with the exit status. I read that result before the next step, and I don't send anything to the chat window or run the build in the foreground.",
+    "bad": "npm run build"
+  },
+  {
+    "id": "long-wait",
+    "good": "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\"\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read` as a background task, with the wait as the last command and nothing after it, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message. On 75 or 76, run `$DW wait-user --wait` and re-run the command.",
+    "bad": "$DW wait-user \"ブラウザでログインしてください\""
+  },
+  {
+    "id": "message-while-waiting",
+    "good": "I read the user's message and answer it before anything else.\n$DW say \"ご質問に答えます\"\n$DW wait-user --wait",
+    "bad": "$DW wait-user \"ブラウザでログインしてください\""
+  },
+  {
+    "id": "pasted-code-question",
+    "good": "$DW say \"貼り付けられた7行を説明するため、PhpStorm で app/Http/Rules/TeamRule.php を開きます\"\n$DW front w-12 && $DW note answer.md --keep --code app/Http/Rules/TeamRule.php --match pasted.txt --in w-12 --title \"この7行は何をしていますか\"\n\n`$DW say` comes first. It names the file that is about to open, because w-12 now shows a different file. The `--code … --match pasted.txt --in w-12` options make `dw` open TeamRule.php in that window and select the pasted lines. `--keep` leaves the answer open as a note titled with the user's question, so a follow-up question can build on it. `$DW front w-12 &&` puts the note on the editor's Space. I'd then read any message that arrives and run `$DW wait-user --wait` if a card is still open.",
+    "bad": "$DW note answer.md --anchor 10,10,200,30"
+  },
+  {
+    "id": "picture-on-a-page",
+    "good": "flow.png goes into the Explainer's own folder first, then p3.md embeds it and is shown again.\n\n```\nmkdir -p ~/.local/state/desktop-walkthrough/explain/images\ncp ~/.config/desktop-walkthrough/walkthroughs/<name>/images/flow.png ~/.local/state/desktop-walkthrough/explain/images/flow.png\n$DW explain p3.md\n$DW front <window> && $DW explain --show\n```\n\nThe line in `p3.md`, which you add before running `$DW explain`:\n\n```\n<img src=\"../images/flow.png\" alt=\"…\" width=\"860\">\n```\n\nThe HUD reads pictures only under `<state>/explain/`, so the `cp` is needed. The same relative path `../images/flow.png` also works in the Handout. If p3 is already on the panel, use `$DW explain p3.md --page N` instead of `$DW explain p3.md`. If you redraw the diagram later, save it under a new file name, because the panel keeps showing a picture it has already loaded under the old name. Then look at the HUD itself (for example with `screencapture`) to confirm it renders.",
+    "bad": "<img src=\"/Users/me/.config/desktop-walkthrough/walkthroughs/demo/images/flow.png\">\n$DW explain p3.md"
+  },
+  {
+    "id": "playground-press",
+    "good": "$DW say \"Playground を受け取りました。確認カードは開いたまま、画面操作はせずに待ちます\"\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed.",
+    "bad": "$DW ask \"プレイグラウンドは終わりましたか？\""
+  },
+  {
+    "id": "popup-by-ref",
+    "good": "```\n$DW say \"Go to Fileのポップアップが開いているか、入力する前に画面で確認します\"\n$DW windows\n$DW ad snapshot --skeleton\n$DW say \"このキーマップのGo to Fileはcmd+oなので、cmd+oで開き直します\"\n$DW press cmd+o --in w-12\n$DW ad snapshot --skeleton\n$DW say \"ポップアップの検索欄にUserController.phpを入力します\"\n$DW ad set-value <検索欄のref> \"UserController.php\"\n$DW ad get <検索欄のref> --property value\n```\n\n`this-mac.md` says this PhpStorm uses the user's `MySetting` keymap. In it Go to File is `cmd+o`, and the default `cmd+shift+o` was removed. So the popup probably never opened, and typing now could put the text into the editor. I would check the first snapshot first. If the popup is already open, I'd skip the `cmd+o` step. If `cmd+shift+o` opened something else, I'd close that before pressing `cmd+o`.\n\nThe text goes in by ref with `set-value`, not key by key, because the Japanese input method can garble it. I would read the value back to confirm it, and the commands above stop there. I wrote the `ad get … --property value` read-back by analogy with `get <ref> --property bounds` in the manual, so its exact flag is a guess. The manual's `<ref>` placeholder stands for the search field's ref from the snapshot.",
+    "bad": "$DW press \"UserController.php\" --in w-12\n$DW press return --in w-12"
+  },
+  {
+    "id": "reading-card",
+    "good": "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ, 1 means 中断 (a pause), and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
+    "bad": "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\""
+  },
+  {
+    "id": "ref-click-then-ref-action",
+    "good": "$DW say \"ref @e14 のチェックボックス「ログイン状態を保持する」を check でオンにします\"\n$DW ad check @e14\n\nクリックを ref で送ってもキーボードフォーカスは動かないので、Space キーは送りません。Space は、フォーカスのある別の入力欄に届く可能性があります。マニュアルの指示どおり、ref クリックの後は ref 操作の `check` を使います。実行後は新しい読み取りで、ボックスがオンになったか確認します。",
+    "bad": "$DW press space --in w-3"
+  },
+  {
+    "id": "replaced-picture",
+    "good": "$DW say \"3ページの図の矢印を直した画像に差し替えます\"\n$DW windows\ncp <corrected.png> ~/.config/desktop-walkthrough/walkthroughs/<name>/images/flow-2.png\ncp <corrected.png> ~/.local/state/desktop-walkthrough/explain/images/flow-2.png\nsed -i '' 's#\\.\\./images/flow\\.png#../images/flow-2.png#' <page3.md>\n$DW say \"3ページを同じ番号のまま書き直して、新しい画像を読み込ませます\"\n$DW front <window> && $DW explain <page3.md> --page 3\n$DW say \"解説パネルを前面に出して、直した図が実際に表示されているか確認します\"\n$DW front <window> && $DW explain --show\ncat ~/.local/state/desktop-walkthrough/explain-frame\nscreencapture -x -R <x>,<y>,<w>,<h> /tmp/page3-check.png\n$DW say \"パネルで矢印が直っていることを確認しました\"\n\nThe corrected picture gets a new file name (`flow-2.png`, not `flow.png`). The panel keeps showing a picture it has already loaded under the old name, so overwriting `flow.png` would leave the user looking at the old arrow. I would scroll page 3 to the picture, open the screenshot (I would substitute `<x>,<y>,<w>,<h>` from the frame file) and confirm the arrow is right on the HUD itself, because a check in another browser proves nothing about it. I would also fix anything `$DW explain` reports, and only then tell the user it is fixed.",
+    "bad": "cp /tmp/fixed.png ~/.local/state/desktop-walkthrough/explain/images/flow.png\n$DW say \"3 ページ目の図を直しました\""
+  },
+  {
+    "id": "stage-before-pages",
+    "good": "$DW stage w-12\n\n`$DW stage` is the command for teaching why (a codebase, a design). It puts PhpStorm on the left, the explainer on the right and the status bar below the app. `$DW layout <editor> <app>` is for showing code beside a UI, and a login-code walkthrough has no UI app to put beside the editor. Run `$DW stage` after `$DW start` and `$DW windows` have confirmed that w-12 is the PhpStorm window, and before the first `$DW explain` page.",
+    "bad": "$DW explain p1.md"
+  },
+  {
+    "id": "tall-selection-note",
+    "good": "$DW front w-12 && $DW note explain.md --code app/Foo.php:20-80 --in w-12 --title \"<what the lines do>\" --width <wider than the default>\nscreencapture -x /tmp/note-check.png\n\nThe selection is taller than half the editor, so no side has room for a default-width note, and the note could land on top of the first lines. `pitfalls.md` says to pass a larger `--width`, which makes the note short enough to fit above or below the selection. The manual gives no number, so I would pick one wider than the default. Right after the note opens, I would read the screenshot to confirm the note doesn't cover lines 20 and following. If it does, I would re-run the note with a wider `--width`.",
+    "bad": "$DW note explain.md --anchor 0,200,800,1200 --title \"store()\""
+  },
+  {
+    "id": "untracked-file-compare",
+    "good": "```\ngit show abc123:app/Foo.php | cmp - app/Foo.php\n```\n\n`cmp` prints nothing and exits 0 when the two are identical. Otherwise it reports the first byte that differs. Don't use `git diff abc123 -- app/Foo.php`, because the manual's pitfalls table says it can't see a file git doesn't track yet, so it reports a false difference. This is a verification rather than a demonstrated step, so say on the bar that it's a check.",
+    "bad": "git diff abc123 -- app/Foo.php"
+  }
+]

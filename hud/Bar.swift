@@ -148,11 +148,9 @@ extension HUD {
 
     /// Part of the status text that a display notch would hide (in the label's coordinates, origin
     /// at its top left), when the bar sits beside a notch; nil on displays without one or with the bar elsewhere.
+    /// The span is {@link ActingRule.notchHole}'s.
     func notchHole() -> NSRect? {
-        let text = screenRect(of: label)
-        guard let notch = notchRects().first(where: { text.intersects($0) }) else { return nil }
-        let margin = CGFloat(ActingRule.notchMargin)
-        return NSRect(x: notch.minX - margin - text.minX, y: text.maxY - notch.maxY, width: notch.width + margin * 2, height: notch.height)
+        ActingRule.notchHole(text: screenRect(of: label), notches: notchRects())
     }
 
     func buildStatusBar() {
@@ -1078,23 +1076,31 @@ extension HUD {
     /// @param base - The bar's tint after the change.
     func playChangeEffect(modeChanged: Bool, flashColor: NSColor, base: NSColor) {
         guard let layer = box.layer else { return }
-        let fade = CATransition()
-        fade.type = .fade
-        fade.duration = DisplayOptions.reduceMotion ? 0.15 : 0.2
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        label.layer?.add(fade, forKey: "change")
-        statusIcon.layer?.add(fade, forKey: "change")
+        // Which animations play is the rule's (BarChangeEffectRule): this applies them
+        let animations = BarChangeEffectRule.animations(modeChanged: modeChanged, flashSettingOn: settings.isOn("bar.flash"),
+                                                        reduceMotion: DisplayOptions.reduceMotion)
+        // The new line and its symbol fade in
+        for case let .fade(seconds) in animations {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = seconds
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            label.layer?.add(fade, forKey: "change")
+            statusIcon.layer?.add(fade, forKey: "change")
+        }
         layer.backgroundColor = base.cgColor
         if let glass = barGlass, barUsesGlass {
             updateBarGlassView(glass, cornerRadius: barCornerRadius, tintColor: barGlassTintColor(stopped: isStopOn()))
         }
-        guard modeChanged, settings.isOn("bar.flash"), !DisplayOptions.reduceMotion else { return }
-        let flash = CABasicAnimation(keyPath: "backgroundColor")
-        flash.fromValue = flashColor.withAlphaComponent(0.45).resolvedCG(for: hudDarkAppearance)
-        flash.toValue = base.cgColor
-        flash.duration = 0.3
-        flash.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(flash, forKey: "flash")
+        // A changed mode flashes the tint once, from the new mode's colour back to the bar's
+        for case let .flash(seconds) in animations {
+            let flash = CABasicAnimation(keyPath: "backgroundColor")
+            flash.fromValue = flashColor.withAlphaComponent(0.45).resolvedCG(for: hudDarkAppearance)
+            flash.toValue = base.cgColor
+            flash.duration = seconds
+            flash.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(flash, forKey: "flash")
+        }
     }
 
     /// Say a change of the bar's state to VoiceOver. Used for the changes that matter (stopped, the

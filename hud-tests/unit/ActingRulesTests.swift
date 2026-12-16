@@ -860,3 +860,30 @@ func actingFollowupTests(_ report: TestReport) {
                      "bar below the notch keeps full slot with zero offsets")
     }
 }
+
+/// U324: the span of the status line a display notch hides (`ActingRule.notchHole`).
+func notchHoleTests(_ report: TestReport) {
+    // Value: protects=issue 84, the status line under the MacBook's notch: with the bar at the top of the screen the
+    //   status line leaves the notch's span and 10 pt on either side empty and goes on after it, on the display whose
+    //   notch the text crosses, and leaves no hole on a bar clear of every notch;
+    //   fails_when=the hole loses its margin or its place (the text runs under the camera again), a notch the text does
+    //   not cross makes a hole, or a bar beside a second display's notch gets none;
+    //   why_new=W17 checks the hole only on a display with a notch, which the VM and CI have none of;
+    //   seam=rectangles as numbers, as HUD.notchHole hands them over;
+    //   no_claim=how StatusLabel draws around the hole, and AppKit's notch areas (auxiliaryTopLeftArea)
+    report.test("U324", "the status line leaves a display notch's span and 10 pt on either side empty, and no span on a bar clear of the notch") { expect in
+        // Arrange: a notch 200 pt wide at the top of a display 1117 pt high, and a status line in the bar's row
+        let notch = CGRect(x: 812, y: 1085, width: 200, height: 32)
+        let text = CGRect(x: 500, y: 1090, width: 700, height: 20)
+        let belowTheNotch = CGRect(x: 500, y: 1000, width: 700, height: 20)
+        let otherDisplay = CGRect(x: -1200, y: 1085, width: 200, height: 32)
+        // Act
+        let hole = ActingRule.notchHole(text: text, notches: [notch])
+        let none = ActingRule.notchHole(text: belowTheNotch, notches: [notch])
+        let secondDisplay = ActingRule.notchHole(text: text, notches: [otherDisplay, notch])
+        // Assert: x = 812 - 10 - 500, the text's top 7 pt under the notch's top, 200 + 10 + 10 wide
+        expect.equal(hole, CGRect(x: 302, y: -7, width: 220, height: 32), "the hole of a line crossing the notch, in the label's coordinates")
+        expect.equal(none, nil, "the hole of a line below the notch")
+        expect.equal(secondDisplay, CGRect(x: 302, y: -7, width: 220, height: 32), "the hole when the bar touches a display whose notch the line does not cross")
+    }
+}

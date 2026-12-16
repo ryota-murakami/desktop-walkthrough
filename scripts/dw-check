@@ -314,6 +314,47 @@ else
   fail "dw say puts the line on the status bar (exit $code: $out)"
 fi
 
+# dw's own note_owner and ensure_hud in place of in_dw's no-ops, a HUD that is gone, an agent-desktop that answers
+# every call with success, and a launch_hud that writes a line into $scratch/launches for each launch. Then "$@"
+owner_and_relaunch() {
+  eval "$(sed -n '/^note_owner() {$/,/^}$/p; /^ensure_hud() {$/,/^}$/p' "$scratch/dwlib")"
+  hud_alive() { return 1; }
+  ad() { echo '{"ok":true}'; }
+  launch_hud() { echo launched >> "$scratch/launches"; }
+  "$@"
+}
+
+# Value: protects=the HUD follows the agent process of its session: the agent CLI restarted under the same session
+#   (a model or effort change) runs with a new pid, and dw say writes that pid into owner.pid, so the HUD does not quit
+#   with the old process while the narration goes on; dw say and dw ad start a HUD that is gone again, and a HUD the
+#   user quit from its settings stays closed, with a line that says so;
+#   fails_when=note_owner stops writing owner.pid, or ensure_hud stops starting the HUD, or starts one the user closed;
+#   seam=note_owner and ensure_hud are dw's own (owner_and_relaunch); the HUD is gone (hud_alive) and launch_hud only
+#   counts; no_claim=the HUD's 10 minutes of waiting for a missing owner (hud/HUD.swift)
+# Arrange: a walkthrough of session sess-owner, whose HUD was started from the process 1111 and is gone
+owner_home="$scratch/owner-follows"
+mkdir -p "$owner_home/bridge"
+printf 'sess-owner' > "$owner_home/bridge/owner"
+printf '1111' > "$owner_home/owner.pid"
+: > "$scratch/launches"
+# Act: dw say from the restarted agent (pid 4242), then dw ad, then dw say once the user quit the HUD
+CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_say "次の手順へ進みます"
+said="$code:$(cat "$owner_home/owner.pid"):$(grep -c '' "$scratch/launches"):$out"
+CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_ad list-windows
+acted="$code:$(grep -c '' "$scratch/launches"):$out"
+: > "$owner_home/hud-closed-by-user"
+CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_say "次の手順へ進みます"
+closed="$code:$(grep -c '' "$scratch/launches"):$out"
+# Assert
+if [ "$said" = "0:4242:1:dw: the HUD was not running: relaunched it" ] \
+  && [ "$acted" = '0:2:dw: the HUD was not running: relaunched it
+{"ok":true}' ] \
+  && [ "$closed" = "0:2:dw: note: the user quit the HUD from its settings; it stays closed until 'dw start'" ]; then
+  pass "dw say writes the agent's current pid into owner.pid, and dw say and dw ad start a HUD that is gone, but not one the user quit"
+else
+  fail "dw say and dw ad with a HUD that is gone: say '$said' | ad '$acted' | after the user quit it '$closed'"
+fi
+
 dir=$(two_page_record steps)
 printf '%s' "$dir" > "$DW_HOME/record_dir"
 in_dw cmd_step "設定"
@@ -951,6 +992,90 @@ else
   fail "dw click-xy yield (exit $code, suspend=$(ls "$DW_HOME/mirror-suspend" 2>/dev/null)): $out"
 fi
 
+# Two windows of one app as dw's own focus check sees them (windows_json over a stand-in agent-desktop): Google
+# Chrome's w-1 is focused and its w-2 is not. Every call of agent-desktop but list-windows is a line of
+# $scratch/two-windows-calls. Then "$@"
+two_windows_of_one_app() {
+  hud_alive() { return 0; }
+  ad() {
+    if [ "$1" = list-windows ]; then
+      echo '{"data":[{"id":"w-1","app_name":"Google Chrome","is_focused":true,"bounds":{"height":800}},{"id":"w-2","app_name":"Google Chrome","is_focused":false,"bounds":{"height":800}}]}'
+      return 0
+    fi
+    printf '%s\n' "$*" >> "$scratch/two-windows-calls"
+    echo '{"ok":true}'
+  }
+  "$@"
+}
+
+# Value: protects=a key or a click meant for one window of an app never goes to another window of the same app that
+#   has the focus (a comment posted from the browser window of the wrong account): dw press and dw click-xy --in w-2
+#   look the window up by its id, refuse while w-1 of the same app is focused, name that window, and send nothing;
+#   --in w-1 sends;
+#   fails_when=the focus check of require_focus is dropped, or matches the app of the window named instead of its id;
+#   seam=dw's own require_focus, is_focused, focused_brief and windows_json over a stand-in agent-desktop that lists two
+#   Chrome windows (two_windows_of_one_app); no_claim=which account a window is signed in as (read on the screen)
+# Arrange
+two_windows_home="$scratch/two-windows"
+mkdir -p "$two_windows_home"
+: > "$scratch/two-windows-calls"
+# Act
+DW_HOME="$two_windows_home" in_dw two_windows_of_one_app cmd_press cmd+return --in w-2
+refused_press="$code:$out"
+DW_HOME="$two_windows_home" in_dw two_windows_of_one_app cmd_click_xy 640,480 --in w-2
+refused_click="$code:$out"
+refused_calls=$(tr '\n' ';' < "$scratch/two-windows-calls")
+refused_suspend=$([ -e "$two_windows_home/mirror-suspend" ] && echo left)
+DW_HOME="$two_windows_home" in_dw two_windows_of_one_app cmd_press cmd+return --in w-1
+sent="$code:$out:$(tr '\n' ';' < "$scratch/two-windows-calls")"
+# Assert
+if [ "$refused_press" = "1:dw: refused: w-2 is not focused (focused: w-1 Google Chrome). Run: dw front w-2" ] \
+  && [ "$refused_click" = "1:dw: refused: w-2 is not focused (focused: w-1 Google Chrome). Run: dw front w-2" ] \
+  && [ -z "$refused_calls" ] && [ -z "$refused_suspend" ] \
+  && [ "$sent" = '0:{"ok":true,"error":null}:press cmd+return --window-id w-1;' ]; then
+  pass "dw press and dw click-xy refuse a window while another window of the same app is focused, name that one, and send nothing"
+else
+  fail "dw press and dw click-xy with two windows of one app: press '$refused_press' | click '$refused_click' | sent while refused '$refused_calls' $refused_suspend | to w-1 '$sent'"
+fi
+
+# A click through a stand-in agent-desktop that writes into $scratch/click-saw whether mirror-suspend was there when the
+# click went out; the focus check passes and the HUD lives. Then "$@"
+click_sees_suspend() {
+  hud_alive() { return 0; }
+  is_focused() { return 0; }
+  ad() {
+    if [ -e "$DW_HOME/mirror-suspend" ]; then
+      printf '%s with mirror-suspend\n' "$*" > "$scratch/click-saw"
+    else
+      printf '%s without mirror-suspend\n' "$*" > "$scratch/click-saw"
+    fi
+    echo '{"ok":true}'
+  }
+  "$@"
+}
+
+# Value: protects=a click by coordinates lands on the page and not on the Mirror or a Note, which float above every
+#   app: dw click-xy writes mirror-suspend before the click (the HUD hides what floats while the file is there) and
+#   removes it after the click, so the user's input box comes back;
+#   fails_when=the click goes out without mirror-suspend, or the file stays after it;
+#   why_new=the case above looks at the file after a click that did not happen only;
+#   seam=a stand-in agent-desktop that notes whether the file is there when the click goes out (click_sees_suspend);
+#   no_claim=that the HUD hides its floating surfaces while the file is there (W9 of the preview check)
+# Arrange
+suspend_home="$scratch/click-suspend"
+mkdir -p "$suspend_home"
+rm -f "$scratch/click-saw"
+# Act
+DW_HOME="$suspend_home" in_dw click_sees_suspend cmd_click_xy 100,200 --in TextEdit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = '{"ok":true,"error":null}' ] \
+  && [ "$(cat "$scratch/click-saw" 2>/dev/null)" = "--headed mouse-click --xy 100,200 with mirror-suspend" ] \
+  && [ ! -e "$suspend_home/mirror-suspend" ]; then
+  pass "dw click-xy hides the Mirror and the Note for the click (mirror-suspend) and shows them again after it"
+else
+  fail "dw click-xy and mirror-suspend (exit $code): $out | $(cat "$scratch/click-saw" 2>&1) | left: $(ls "$suspend_home/mirror-suspend" 2>/dev/null)"
+fi
+
 # layout & stage: yield after slow looks / resize without touching windows or writing place.json
 rm -f "$DW_HOME/typing" "$DW_HOME/place.json" "$scratch/moved"
 in_dw bash -c '
@@ -1021,6 +1146,211 @@ else
   fail "dw term run yield (exit $code): $out"
 fi
 rm -rf "$DW_HOME/typing" "$DW_HOME/keycast" "$DW_HOME/record_dir" "$DW_HOME/term" "$DW_HOME/place.json" "$scratch/press-sent" "$scratch/clicked" "$scratch/moved" "$scratch/term-sent"
+
+# The walkthrough terminal main, whose window is still open, with a stand-in osascript that writes the arguments it
+# got into $scratch/osa-argv (one a line) and the script on its standard input into $scratch/osa-script. Then "$@"
+terminal_by_window_id() {
+  hud_alive() { return 0; }
+  term_exists() { return 0; }
+  osascript() { printf '%s\n' "$@" > "$scratch/osa-argv"; cat > "$scratch/osa-script"; }
+  "$@"
+}
+# The shell of the walkthrough terminal has a child process: a command runs there. Then "$@"
+terminal_busy() { term_busy() { return 0; }; "$@"; }
+
+# Value: protects=what the user types into the walkthrough terminal never merges with a command of the agent's, and
+#   no command goes into another program (the user's typing and a pasted command once started another program):
+#   dw term run sends by Terminal's window id, with no focus, clipboard or keys, puts Control-U (ASCII 21, which clears
+#   the prompt line) before the command, and refuses while a command runs;
+#   fails_when=term_send drops the Control-U or the window id (the focused window takes it), or dw term run sends
+#   while the shell runs a command;
+#   seam=dw's own cmd_term_run and term_send, with osascript, term_exists and term_busy as stand-ins
+#   (terminal_by_window_id, terminal_busy); no_claim=what Terminal does with the script (its scripting interface)
+# Arrange: the terminal main is window 42
+term_home="$scratch/term-by-id"
+mkdir -p "$term_home/term/main"
+printf '42\n' > "$term_home/term/main/window"
+rm -f "$scratch/osa-argv" "$scratch/osa-script"
+# Act
+DW_HOME="$term_home" in_dw terminal_by_window_id cmd_term_run "php artisan migrate"
+sent="$code:$out:$(tr '\n' '|' < "$scratch/osa-argv" 2>/dev/null)"
+script=$(cat "$scratch/osa-script" 2>/dev/null)
+rm -f "$scratch/osa-argv" "$scratch/osa-script"
+DW_HOME="$term_home" in_dw terminal_by_window_id terminal_busy cmd_term_run "php artisan migrate"
+busy="$code:$out:$([ -e "$scratch/osa-argv" ] && echo osascript-called)"
+# Assert
+if [ "$sent" = "0:started: php artisan migrate:-|42|php artisan migrate|" ] \
+  && grep -qF 'tell application "Terminal" to do script ((ASCII character 21) & (item 2 of argv)) in window id ((item 1 of argv) as integer)' <<< "$script" \
+  && [ "$busy" = "1:dw: terminal 'main' is busy with a running command: dw term check:" ]; then
+  pass "dw term run sends the command to its window by id after Control-U, and refuses while a command runs"
+else
+  fail "dw term run: sent '$sent' with '$script' | while busy '$busy'"
+fi
+
+# The walkthrough terminal main (window 42) as dw term run and dw term check see it, with stand-ins for Terminal: its
+# shell has a child process while DW_CHECK_TERM_BUSY is 1 (a command runs), and its text is the last command and a line
+# of its output. Every call of term_busy, term_send, term_text and sleep is a line of $scratch/term-calls; past 40 calls
+# the case is cut off (exit 99), so a wait without end fails instead of hanging. Then "$@"
+terminal_stand_ins() {
+  hud_alive() { return 0; }
+  term_exists() { return 0; }
+  term_call() {
+    printf '%s\n' "$1" >> "$scratch/term-calls"
+    if [ "$(grep -c '' "$scratch/term-calls")" -gt 40 ]; then echo "dw-check: call loop cut off" >&2; exit 99; fi
+  }
+  term_busy() { term_call busy; [ "${DW_CHECK_TERM_BUSY:-0}" = 1 ]; }
+  term_send() { term_call "send $1"; }
+  term_text() { term_call text; printf '$ %s\n(output)\n' "$(cat "$(term_dir)/last_cmd" 2>/dev/null)"; }
+  sleep() { term_call "sleep $1"; }
+  "$@"
+}
+# A new Terminal window 99 on /dev/ttys042 whose login shell is $DW_CHECK_SHELL, as dw term open asks Terminal
+# (osascript) and ps about it; the text dw term open sends there goes into $scratch/term-hook. Then "$@"
+new_terminal_with_shell() {
+  hud_alive() { return 0; }
+  osascript() {
+    case "$*" in
+      *'do script ""'*) echo "tab 1 of window id 99" ;;
+      *'return tty'*) echo "/dev/ttys042" ;;
+    esac
+  }
+  ps() {
+    case "$*" in
+      "-t ttys042 -o pid=,comm=") echo "4242 -$DW_CHECK_SHELL" ;;
+      "-o comm= -p 4242") echo "-$DW_CHECK_SHELL" ;;
+    esac
+  }
+  term_send() { printf '%s' "$1" > "$scratch/term-hook"; }
+  "$@"
+}
+
+# Value: protects=a failed build is seen at once, not after a wait for a success pattern that never comes: dw term open
+#   installs a hook in fish, zsh and bash that writes each command's exit status into the terminal's status file, and
+#   dw term check, once the shell has no command running, reads that file and answers FAILED with the status (exit 1)
+#   without a single wait;
+#   fails_when=the hook of a shell is gone, or dw term check guesses the result from the text or waits on;
+#   seam=dw's own cmd_term_open and cmd_term_check, with Terminal, ps and the shell as stand-ins (new_terminal_with_shell,
+#   terminal_stand_ins); no_claim=that each shell runs its hook (fish_postexec, precmd_functions, PROMPT_COMMAND)
+# Arrange
+failed_home="$scratch/term-failed"
+mkdir -p "$failed_home/term/main"
+status_file="$failed_home/term/main/status"
+hooks=""
+# Act: dw term open with each shell
+for shell in fish zsh bash; do
+  rm -f "$scratch/term-hook"
+  DW_CHECK_SHELL=$shell DW_HOME="$failed_home" in_dw new_terminal_with_shell cmd_term_open /tmp
+  hooks="$hooks$code:$out:$(cat "$scratch/term-hook" 2>/dev/null)
+"
+done
+# Act: the command ended with status 2, which the hook wrote
+printf 'make build' > "$failed_home/term/main/last_cmd"
+printf '2\n' > "$status_file"
+: > "$scratch/term-calls"
+DW_HOME="$failed_home" in_dw terminal_stand_ins cmd_term_check
+checked="$code|$out|$(tr '\n' ';' < "$scratch/term-calls")"
+# Assert
+if [ "$hooks" = "0:terminal[main]: w-99 /dev/ttys042 shell=fish pid=4242 (exit-status hook installed):cd /tmp; function __dw_status --on-event fish_postexec; echo \$status > $status_file; end; clear
+0:terminal[main]: w-99 /dev/ttys042 shell=zsh pid=4242 (exit-status hook installed):cd /tmp; __dw_status() { echo \$? > $status_file }; precmd_functions=(__dw_status \$precmd_functions); clear
+0:terminal[main]: w-99 /dev/ttys042 shell=bash pid=4242 (exit-status hook installed):cd /tmp; PROMPT_COMMAND='echo \$? > $status_file;'\"\${PROMPT_COMMAND:-}\"; clear
+" ] && [ "$checked" = "1|\$ make build
+(output)
+❌ FAILED (exit 2): make build|busy;text;busy;" ]; then
+  pass "dw term open hooks the exit status of fish, zsh and bash into a file, and dw term check answers FAILED from it at once (exit 1)"
+else
+  fail "dw term open and dw term check on a failed command: hooks '$hooks' | check '$checked'"
+fi
+
+# Value: protects=the session never waits for a command: dw term run returns once the command is sent, and dw term
+#   check looks for the seconds it was given only (two looks a second), then answers RUNNING (exit 2) with the last lines;
+#   fails_when=dw term run waits for the command, or dw term check waits past its seconds (until the command ends);
+#   why_new=the cases above send nothing, or check a command that is done;
+#   seam=dw's own cmd_term_run and cmd_term_check with Terminal and the shell as stand-ins (terminal_stand_ins);
+#   no_claim=how long a tool call may take (the manual's 100 seconds)
+# Arrange
+running_home="$scratch/term-running"
+mkdir -p "$running_home/term/main"
+printf '42\n' > "$running_home/term/main/window"
+: > "$scratch/term-calls"
+# Act
+DW_HOME="$running_home" in_dw terminal_stand_ins cmd_term_run "pnpm build"
+ran="$code|$out|$(tr '\n' ';' < "$scratch/term-calls")"
+: > "$scratch/term-calls"
+DW_CHECK_TERM_BUSY=1 DW_HOME="$running_home" in_dw terminal_stand_ins cmd_term_check 1
+checked="$code|$out|$(tr '\n' ';' < "$scratch/term-calls")"
+# Assert
+if [ "$ran" = "0|started: pnpm build|busy;send pnpm build;" ] \
+  && [ "$checked" = "2|\$ pnpm build
+(output)
+⏳ RUNNING: pnpm build|busy;sleep 0.5;busy;sleep 0.5;text;busy;" ]; then
+  pass "dw term run returns once the command is sent, and dw term check looks for its seconds only, then answers RUNNING (exit 2)"
+else
+  fail "dw term run and dw term check on a command that runs on: run '$ran' | check '$checked'"
+fi
+
+# Terminal for dw term close, where window 42 is gone: Terminal runs when DW_CHECK_TERMINAL_RUNS is 1 (pgrep finds it),
+# else not. Every call of pgrep and osascript is a line of $scratch/close-calls; osascript answers with a failure, as
+# Terminal does for a window that is gone. Then "$@"
+terminal_window_gone() {
+  pgrep() { echo "pgrep $*" >> "$scratch/close-calls"; [ "${DW_CHECK_TERMINAL_RUNS:-0}" = 1 ]; }
+  osascript() { echo "osascript $*" >> "$scratch/close-calls"; return 1; }
+  "$@"
+}
+
+# Value: protects=a walkthrough terminal the user closed is forgotten, and Terminal is not started to ask: dw term close
+#   (dw clear runs it for every terminal) removes its record and says so, with Terminal running or not, and sends no close;
+#   fails_when=the record stays (every later dw clear answered "terminal 'main' no longer exists"), or Terminal is asked
+#   while it does not run (the question starts it), or a close is sent to a window that is gone;
+#   seam=dw's own cmd_term_close and term_exists over stand-ins for pgrep and osascript (terminal_window_gone);
+#   no_claim=what Terminal answers on a real Mac for a window that is gone
+# Arrange
+closed_home="$scratch/term-closed-by-user"
+closed_said="terminal 'main' was already closed: its record is removed"
+mkdir -p "$closed_home/term/main"
+printf '42\n' > "$closed_home/term/main/window"
+: > "$scratch/close-calls"
+# Act: Terminal does not run, and dw term close is run by itself
+DW_HOME="$closed_home" in_dw terminal_window_gone cmd_term_close
+not_running="$code:$out:$(tr '\n' ';' < "$scratch/close-calls"):$([ -e "$closed_home/term/main" ] && echo record-kept)"
+# Act: Terminal runs without the window, and dw clear runs dw term close
+mkdir -p "$closed_home/term/main"
+printf '42\n' > "$closed_home/term/main/window"
+: > "$scratch/close-calls"
+DW_CLEAR_CLOSING=1 DW_CHECK_TERMINAL_RUNS=1 DW_HOME="$closed_home" in_dw terminal_window_gone cmd_term_close
+running="$code:$out:$(tr '\n' ';' < "$scratch/close-calls"):$([ -e "$closed_home/term/main" ] && echo record-kept)"
+# Assert
+if [ "$not_running" = "0:$closed_said:pgrep -axq Terminal;:" ] \
+  && [ "$running" = "0:$closed_said:pgrep -axq Terminal;osascript -e tell application \"Terminal\" to return id of window id 42;:" ]; then
+  pass "dw term close forgets a terminal whose window is gone, without starting Terminal or sending it a close"
+else
+  fail "dw term close of a window that is gone: Terminal not running '$not_running' | running '$running'"
+fi
+
+# The lines of the bash file $1 where pgrep looks for a process by its exact name (-x) without -a, "<line>: <text>"
+# each. Why: macOS pgrep leaves out the processes it runs under unless -a is given, and the agent runs inside Terminal
+# or an IDE: dw term run once found no Terminal while its window answered. Comments are not calls. Run by the case below
+pgrep_without_a() {
+  perl -ne 'next if /^\s*#/; while (/\bpgrep((?:\s+-[A-Za-z]+)+)/g) { my $flags = $1; $flags =~ s/[\s-]//g; if ($flags =~ /x/ && $flags !~ /a/) { print "$.: $_"; last } }' "$1"
+}
+
+# Value: protects=every process dw looks for by its exact name is found when the agent runs inside it: each pgrep -x
+#   of scripts/dw carries -a (Terminal for term_exists and window_for_tty);
+#   fails_when=a pgrep -x without -a comes back (dw term run then answered "terminal no longer exists" with its window
+#   open); seam=scripts/dw read as text, and a file of the case's own that holds such a call, so the reader is seen to
+#   find one; no_claim=a process looked for some other way (ps, a pid file)
+# Arrange
+printf '%s\n' '# pgrep -xq Terminal in a comment is no call' 'term_busy() { pgrep -P "$pid" >/dev/null 2>&1; }' \
+  'term_exists() { pgrep -xq Terminal && osascript -e "return 1"; }' 'chat() { pgrep -a -x Terminal || return 0; }' \
+  > "$scratch/pgrep-calls.sh"
+# Act
+dw_lines=$(pgrep_without_a scripts/dw 2>&1)
+fixture_lines=$(pgrep_without_a "$scratch/pgrep-calls.sh" 2>&1)
+# Assert
+if [ -z "$dw_lines" ] && [ "$fixture_lines" = '3: term_exists() { pgrep -xq Terminal && osascript -e "return 1"; }' ]; then
+  pass "every pgrep -x of scripts/dw carries -a, which finds a Terminal or an IDE the agent runs inside"
+else
+  fail "pgrep -x without -a: in scripts/dw '$dw_lines' | in the case's own file '$fixture_lines'"
+fi
 
 echo "== records"
 dir="$RECORDS/hundred"
@@ -1982,6 +2312,45 @@ else
 fi
 rm -rf "$DW_HOME/explain"
 
+# dw doctor with only its look at agent-desktop and the tools: dw debug, the copies of the plugin, the cleared pages and
+# agy say nothing here. agent-desktop is the stand-in program the case puts first on PATH. Then "$@"
+doctor_of_agent_desktop() {
+  doctor_debug() { :; }
+  doctor_installs() { :; }
+  doctor_cleared() { :; }
+  agy() { :; }
+  "$@"
+}
+
+# Value: protects=an agent-desktop installed without its postinstall (npm left the Node launcher, a script, in place of
+#   the native binary: the cursor overlay drew nothing while reporting success, and clipboard commands failed) is named
+#   by dw doctor with the command that repairs it, and dw doctor fails; a native binary is reported as one;
+#   fails_when=dw doctor no longer looks at the first bytes of the program agent-desktop runs, or its finding stops
+#   failing it;
+#   seam=two stand-in programs named agent-desktop first on PATH: a script (#!) and a file without #! that answers the
+#   same; no_claim=that the printed command repairs a real install (upstream issue 385)
+# Arrange
+mkdir -p "$scratch/doctor-launcher" "$scratch/doctor-native"
+printf '#!/bin/bash\n# The npm launcher of agent-desktop: a script\ncase "$1" in version) echo %s ;; permissions) echo %s ;; esac\nexit 0\n' \
+  "'{\"data\":{\"version\":\"0.0.0\"}}'" "'{\"data\":{}}'" > "$scratch/doctor-launcher/agent-desktop"
+# The native binary's stand-in: the same answers, without #! at its start
+tail -n +2 "$scratch/doctor-launcher/agent-desktop" > "$scratch/doctor-native/agent-desktop"
+chmod +x "$scratch/doctor-launcher/agent-desktop" "$scratch/doctor-native/agent-desktop"
+# Act
+PATH="$scratch/doctor-launcher:$PATH" in_dw doctor_of_agent_desktop cmd_doctor
+launcher="$code"
+launcher_lines=$(printf '%s\n' "$out" | head -n 2)
+PATH="$scratch/doctor-native:$PATH" in_dw doctor_of_agent_desktop cmd_doctor
+native_line=$(printf '%s\n' "$out" | head -n 1)
+# Assert
+if [ "$launcher" = 1 ] && [[ "$launcher_lines" == "✗ agent-desktop is the Node launcher: its postinstall did not run
+  fix: (cd \""*"/doctor-launcher/..\" && node scripts/postinstall.js)" ]] \
+  && [ "$native_line" = "✓ agent-desktop native binary (0.0.0)" ] && ! grep -q 'Node launcher' <<< "$out"; then
+  pass "dw doctor names an agent-desktop that is the Node launcher with the command that repairs it, and fails"
+else
+  fail "dw doctor and the agent-desktop launcher: exit $launcher '$launcher_lines' | native '$native_line'"
+fi
+
 # Without a scratch file dw explain reads and builds nothing, and says why
 in_dw without_scratch cmd_explain "$scratch/shown.md"
 if [ "$code" = 1 ] && grep -q 'no scratch file could be made' <<< "$out" && [ ! -e "$DW_HOME/explain/pages/001.md" ]; then
@@ -1990,6 +2359,38 @@ else
   fail "dw explain without a scratch file (exit $code: $out)"
 fi
 rm -rf "$DW_HOME/explain"
+
+# Value: protects=after a detour the agent can tell how far the reader got: dw explain --progress prints, page by page,
+#   the blocks the reader marked as read out of the page's blocks, which page is on screen and its title, the notes
+#   understood and the achievements, and says so when nothing is marked; the line dw wait-user prints after a
+#   hand-over says it for the page on screen (reading_brief);
+#   fails_when=--progress prints nothing or loses a page, the page on screen is not named, or reading_brief goes quiet;
+#   seam=progress.json and index.json written as the HUD writes them (hud/Reading.swift);
+#   no_claim=the HUD marking a block as read (the frame, its button, the sound)
+# Arrange: page 1 read through, page 2 on screen with two of its five blocks marked, one note understood
+progress_home="$scratch/progress"
+mkdir -p "$progress_home/explain"
+printf '%s\n' '{"current":2,"pages":[{"n":1,"title":"全体の流れ","file":"pages/001.html"},{"n":2,"title":"ログインの処理","file":"pages/002.html"}]}' \
+  > "$progress_home/explain/index.json"
+printf '%s\n' '{"pages":{"2":{"read":[1,3],"total":5},"1":{"read":[1,2,3,4],"total":4}},"notes":1}' > "$progress_home/explain/progress.json"
+# Act
+DW_HOME="$progress_home" in_dw cmd_explain --progress
+progress="$code|$out"
+DW_HOME="$progress_home" in_dw reading_brief
+brief="$code|$out"
+rm -f "$progress_home/explain/progress.json"
+DW_HOME="$progress_home" in_dw cmd_explain --progress
+nothing="$code|$out"
+# Assert
+if [ "$progress" = "0|page 1 [全体の流れ]: 4/4 blocks marked as read
+page 2 (on screen) [ログインの処理]: 2/5 blocks marked as read
+notes understood: 1
+achievements: 0 (0 G)" ] && [ "$brief" = "0|📖 page 2: 2/5 blocks marked as read (dw explain --progress shows every page)" ] \
+  && [ "$nothing" = "0|reading: nothing marked yet" ]; then
+  pass "dw explain --progress says how far each page was read and which page is on screen, and so does dw wait-user's line for that page"
+else
+  fail "dw explain --progress: '$progress' | reading_brief '$brief' | nothing marked '$nothing'"
+fi
 
 dir=$(two_page_record locked-explain)
 printf '%s' "$dir" > "$DW_HOME/record_dir"
@@ -6786,6 +7187,39 @@ else
 fi
 rm -rf "$linked" "$DW_HOME/explain" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$dir"
 
+# dw start's stand-ins (start_stand_ins), with a launch_hud that writes into $scratch/pages-at-launch how many pages the
+# Explainer's index lists at the moment the HUD starts ("no index" when there is none). Then "$@"
+pages_seen_at_launch() {
+  launch_hud() {
+    jq '.pages | length' "$DW_HOME/explain/index.json" > "$scratch/pages-at-launch" 2>/dev/null \
+      || echo "no index" > "$scratch/pages-at-launch"
+  }
+  "$@"
+}
+
+# Value: protects=dw resume does not open the Explainer the user had closed, on the chat's Space: the record's pages are
+#   back in the Explainer's index before the HUD starts, so the HUD loads them as pages that were there at launch and
+#   leaves the panel open or closed as the user left it;
+#   fails_when=the pages are put back after launch_hud (the HUD then takes each one for a new page and opens the panel);
+#   why_new=the resume cases of the code links check that the HUD starts before the links are read, not when the pages
+#   come back; seam=dw start's screen, agent-desktop and HUD are stand-ins (start_stand_ins), launch_hud reads the
+#   index; no_claim=that the HUD leaves the panel closed for pages there at launch (hud/Explainer.swift)
+# Arrange: a record of two pages, an Explainer with none
+dir=$(two_page_record resume-before-hud)
+resume_home="$scratch/resume-before-hud"
+mkdir -p "$resume_home"
+rm -f "$scratch/pages-at-launch"
+# Act
+DW_HOME="$resume_home" in_dw start_stand_ins pages_seen_at_launch cmd_resume resume-before-hud
+# Assert
+if [ "$code" = 0 ] && [ "$(cat "$scratch/pages-at-launch" 2>/dev/null)" = 2 ] \
+  && grep -q '^resumed:  2 page(s) back in the explainer' <<< "$out"; then
+  pass "dw resume puts the record's pages back into the Explainer before the HUD starts"
+else
+  fail "dw resume and the HUD's start (exit $code): pages at launch '$(cat "$scratch/pages-at-launch" 2>&1)' | $out"
+fi
+rm -rf "$dir"
+
 echo "== CLAUDE.md: Default Layout way back copies before removing and stops on copy failure"
 # Value: protects=issue 22: the sh command under ## Default Layout in CLAUDE.md copies kept files before
 #   removing current ones, stops non-zero without removing current files if a copy fails, handles an empty
@@ -7495,6 +7929,182 @@ else
   fail "indexed_cases on calls that are no cases: '$not_a_case_index'"
 fi
 
+echo "== scripts/check: every row of references/pitfalls.md names the check that holds it"
+# pitfalls_held_by, the check of scripts/check that each row of the tables of references/pitfalls.md names in its Held by
+# cell a check that exists, cut out of scripts/check and run on the table file $1 of a case, in this repository (the
+# suites, scripts/dw-check, the specs and the questions it looks names up in are this repository's). Prints what the
+# check printed, then "exit" and its status
+pitfalls_held_by_lint() {
+  # shellcheck source=/dev/null
+  (source "$scratch/pitfalls-held-by.sh" && pitfalls_held_by "$1" 2>&1; printf 'exit %s' "$?")
+}
+
+# Value: protects=issue 84: scripts/check fails when a row of references/pitfalls.md does not name what holds it: an
+#   empty Held by cell, one still pending, a name that is no check (a test id no suite has, a sentence no case of
+#   scripts/dw-check passes with, a title no spec has, a question tasks.json does not ask), each said with its row; a
+#   table whose every row names real checks of each kind (a sentence of a pass line with a variable among them), or
+#   says why none can, passes;
+#   fails_when=pitfalls_held_by passes an empty or pending cell, or looks a name up nowhere (every name passes), or
+#   reads a "\|" inside a cell as the end of the cell;
+#   seam=pitfalls_held_by cut out of scripts/check by sed and run on tables of the case's own, with this repository's
+#   suites, scripts/dw-check, specs and questions to look names up in; no_claim=that a check named for a row fails when
+#   its incident comes back (shown once for each when it was written)
+# Arrange
+sed -n '/^pitfalls_held_by() {$/,/^}$/p' scripts/check > "$scratch/pitfalls-held-by.sh"
+held_hint="name in the Held by cell of each row the check that fails when its incident comes back, or none: and why no check can"
+mkdir -p "$scratch/pitfalls"
+cat > "$scratch/pitfalls/held.md" <<'EOF'
+# Pitfalls
+
+## Held
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A modifier stayed set | An event with the flag alone | `dw ad` releases it | U318; P14; dw-check: "dw ad releases the modifiers after an action that names them and after a batch, also when it failed, and not after another action" |
+| dw front took another window | A window on this desktop | `git show <c>:<p> \| cmp - <p>` | dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait |
+| The bar showed Read for minutes | Every tool call replaced the line | `showsToolOnBar` | spec: "the bar keeps the narration while the agent only reads a file" |
+| A label was cut | One line of 360 pt | Narration on the HUD | none: dw writes no label, so no check of dw can see it |
+EOF
+cat > "$scratch/pitfalls/empty.md" <<'EOF'
+## Empty
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A row that names nothing | Nobody wrote it | Write it |  |
+EOF
+cat > "$scratch/pitfalls/unknown.md" <<'EOF'
+## Unknown
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A row with a lost name | A case was renamed | Name the new one | U318; W99999; dw-check: "no case passes with this"; spec: "no test has this title"; skill-eval: no-such-question |
+EOF
+cat > "$scratch/pitfalls/pending.md" <<'EOF'
+## Pending
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| A row still waiting | Its check is to come | Write the check | pending: (a) |
+EOF
+# Act
+held_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/held.md")
+empty_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/empty.md")
+unknown_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/unknown.md")
+pending_lint=$(pitfalls_held_by_lint "$scratch/pitfalls/pending.md")
+# Assert
+unknown_row="$scratch/pitfalls/unknown.md, \"Unknown\", the row \"A row with a lost name\""
+if [ -s "$scratch/pitfalls-held-by.sh" ] && [ "$held_lint" = "exit 0" ] \
+  && [ "$empty_lint" = "$scratch/pitfalls/empty.md, \"Empty\", the row \"A row that names nothing\": its Held by cell is empty
+$held_hint
+exit 1" ] \
+  && [ "$unknown_lint" = "$unknown_row: no case of hud-tests/ has the id W99999
+$unknown_row: no pass line of scripts/dw-check prints \"no case passes with this\"
+$unknown_row: no test of hooks/ or packages/ has the title \"no test has this title\"
+$unknown_row: fixtures/skill-evals/tasks.json has no question no-such-question
+$held_hint
+exit 1" ] \
+  && [ "$pending_lint" = "$scratch/pitfalls/pending.md, \"Pending\", the row \"A row still waiting\": its Held by cell is still pending: (a)
+$held_hint
+exit 1" ]; then
+  pass "scripts/check's Held by check passes rows that name real checks and fails an empty cell, a pending one and a name no check has, each with its row"
+else
+  fail "pitfalls_held_by: held '$held_lint' | empty '$empty_lint' | unknown '$unknown_lint' | pending '$pending_lint'"
+fi
+
+# Value: protects=issue 84: only a test that runs holds a row, and no table is passed over: a row that names a test
+#   which is skipped (test.skip) or commented out fails like a name no test has, a title with // in it is still
+#   found, a dw-check line that only writes a fixture (inside quotes, or in a heredoc's body) holds no row, and a
+#   table written without | at both ends of its rows is said (its rows are not read);
+#   fails_when=a test is switched off and the row it held goes on passing, a sentence that no case passes with is
+#   taken from a fixture's text, or the rows of a table without outer pipes are never looked at;
+#   seam=pitfalls_held_by cut out of scripts/check and run in a scratch folder that has a spec, a dw-check and a
+#   tasks.json of the case's own; no_claim=a test switched off in another way (an early return, a describe.skip)
+# Arrange
+mkdir -p "$scratch/held-root/scripts" "$scratch/held-root/hooks" "$scratch/held-root/fixtures/skill-evals" "$scratch/held-root/references"
+# A pass in command position is a case; one inside quotes (a fixture's line) or a heredoc's body is not
+cat > "$scratch/held-root/scripts/dw-check" <<'EOF'
+pass "a real case"
+printf 'pass "a fixture line"\n' > elsewhere
+cat > elsewhere <<'INNER'
+pass "a line of a heredoc"
+INNER
+EOF
+printf '[]\n' > "$scratch/held-root/fixtures/skill-evals/tasks.json"
+cat > "$scratch/held-root/hooks/a.test.ts" <<'EOF'
+test('a test that runs', () => {})
+test.skip('a test that is skipped', () => {})
+// test('a test that is commented out', () => {})
+test('a title with // in it', () => {})
+EOF
+cat > "$scratch/held-root/references/p.md" <<'EOF'
+## With pipes
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| runs | c | r | spec: "a test that runs" |
+| slashes | c | r | spec: "a title with // in it" |
+| skipped | c | r | spec: "a test that is skipped" |
+| commented | c | r | spec: "a test that is commented out" |
+| real | c | r | dw-check: "a real case" |
+| fixture | c | r | dw-check: "a fixture line" |
+| heredoc | c | r | dw-check: "a line of a heredoc" |
+
+## Without outer pipes
+
+What happened | Cause | Rule | Held by
+--- | --- | --- | ---
+bare | c | r | spec: "a test that does not exist"
+EOF
+# Act
+switched_off=$(cd "$scratch/held-root" && . "$scratch/pitfalls-held-by.sh" && { pitfalls_held_by references/p.md; echo "exit $?"; })
+# Assert
+if [ "$switched_off" = 'references/p.md, "With pipes", the row "skipped": no test of hooks/ or packages/ has the title "a test that is skipped"
+references/p.md, "With pipes", the row "commented": no test of hooks/ or packages/ has the title "a test that is commented out"
+references/p.md, "With pipes", the row "fixture": no pass line of scripts/dw-check prints "a fixture line"
+references/p.md, "With pipes", the row "heredoc": no pass line of scripts/dw-check prints "a line of a heredoc"
+references/p.md, "Without outer pipes": a table without | at both ends of its rows is not read: write its rows with them
+'"$held_hint"'
+exit 1' ]; then
+  pass "scripts/check's Held by check takes no skipped or commented-out test and no fixture or heredoc line of dw-check for a check, and says a table it cannot read"
+else
+  fail "the Held by check beside tests that do not run, dw-check lines that are no case and a table without outer pipes: $switched_off"
+fi
+
+# Value: protects=issue 84: a row can name a test whose title, or a case whose pass sentence, has a quote in it: the
+#   cell writes the quote as \" and the check reads it as the title and the sentence are printed;
+#   fails_when=the backslash stays in the name the check looks up, so a row that names a real test with a quote in
+#   its title (or a real case with one in its sentence) fails as a name no check has;
+#   seam=pitfalls_held_by cut out of scripts/check and run in a scratch folder that has a spec, a dw-check and a
+#   tasks.json of the case's own; no_claim=a backslash before a character other than a quote or a backslash
+# Arrange
+mkdir -p "$scratch/held-quotes/scripts" "$scratch/held-quotes/hooks" "$scratch/held-quotes/fixtures/skill-evals" "$scratch/held-quotes/references"
+cat > "$scratch/held-quotes/scripts/dw-check" <<'EOF'
+pass "a case that says \"no\""
+EOF
+printf '[]\n' > "$scratch/held-quotes/fixtures/skill-evals/tasks.json"
+cat > "$scratch/held-quotes/hooks/a.test.ts" <<'EOF'
+test('a title that says "no"', () => {})
+EOF
+cat > "$scratch/held-quotes/references/p.md" <<'EOF'
+## Quotes
+
+| What happened | Cause | Rule | Held by |
+| --- | --- | --- | --- |
+| a quoted title | c | r | spec: "a title that says \"no\"" |
+| a quoted sentence | c | r | dw-check: "a case that says \"no\"" |
+| another title | c | r | spec: "a title that says \"yes\"" |
+EOF
+# Act
+quoted=$(cd "$scratch/held-quotes" && . "$scratch/pitfalls-held-by.sh" && { pitfalls_held_by references/p.md; echo "exit $?"; })
+# Assert: the two rows that name what exists pass; the third is told with the quotes its title would be printed with
+if [ "$quoted" = 'references/p.md, "Quotes", the row "another title": no test of hooks/ or packages/ has the title "a title that says "yes""
+'"$held_hint"'
+exit 1' ]; then
+  pass "scripts/check's Held by check reads a quote written with a backslash in a cell as the quote of a test's title and of a pass sentence"
+else
+  fail "the Held by check on a title and a pass sentence with quotes in them: $quoted"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and
@@ -8128,6 +8738,94 @@ else
   fail "cmd_end cleanup failed: exit $code"
 fi
 
+# dw start's and dw end's stand-ins (start_stand_ins), with dw's own end_ad_session and a stand-in agent-desktop that
+# writes "<its session> <arguments>" into $scratch/ad-sessions for every call and answers a session start with the
+# session new-2. Then "$@"
+ad_sessions_logged() {
+  eval "$(sed -n '/^end_ad_session() {$/,/^}$/p' "$scratch/dwlib")"
+  unset AGENT_DESKTOP_SESSION
+  agent-desktop() {
+    printf '%s %s\n' "${AGENT_DESKTOP_SESSION:-}" "$*" >> "$scratch/ad-sessions"
+    case "$*" in "session start"*) echo '{"data":{"session_id":"new-2"}}' ;; esac
+  }
+  "$@"
+}
+
+# Value: protects=no cursor overlay outlives its walkthrough (an arrow with a label stayed for hours, seven overlay
+#   processes were alive after one day): dw start ends the session an earlier walkthrough left open, its overlay first,
+#   before it starts its own, and dw end ends the walkthrough's session the same way and forgets it;
+#   fails_when=dw start starts a session over an open one, dw end leaves it open, or the overlay is not turned off;
+#   seam=dw's own end_ad_session, cmd_start and cmd_end, with agent-desktop as a stand-in that logs (ad_sessions_logged)
+#   and the screen and the HUD as in start_stand_ins; no_claim=that the HUD turns the overlay off when it is quit from
+#   its settings (hud/HUD.swift)
+# Arrange: an earlier walkthrough left its session old-1 open
+ad_home="$scratch/ad-sessions-home"
+mkdir -p "$ad_home"
+printf 'old-1\n' > "$ad_home/ad_session"
+: > "$scratch/ad-sessions"
+# Act
+CLAUDE_CODE_SESSION_ID=sess-ad DW_HOME="$ad_home" in_dw start_stand_ins ad_sessions_logged cmd_start --name ad-sessions
+started="$code:$(tr '\n' ';' < "$scratch/ad-sessions"):$(cat "$ad_home/ad_session" 2>/dev/null)"
+: > "$scratch/ad-sessions"
+CLAUDE_CODE_SESSION_ID=sess-ad DW_HOME="$ad_home" in_dw start_stand_ins ad_sessions_logged cmd_end
+ended="$code:$(tr '\n' ';' < "$scratch/ad-sessions"):$([ -e "$ad_home/ad_session" ] && echo kept)"
+# Assert
+if [ "$started" = "0:old-1 cursor-overlay disable;old-1 session end; session start --cursor --name desktop-walkthrough;:new-2" ] \
+  && [ "$ended" = "0:new-2 cursor-overlay disable;new-2 session end;:" ]; then
+  pass "dw start ends the agent-desktop session an earlier walkthrough left open, overlay first, and dw end ends its own"
+else
+  fail "agent-desktop sessions of dw start and dw end: start '$started' | end '$ended'"
+fi
+rm -rf "$RECORDS/ad-sessions"
+
+# For dw end: a HUD that quits once the quit file is there (hud_alive says so), a kill that only writes what it was
+# asked into $scratch/hud-killed, and no agent-desktop session. Then "$@"
+hud_that_quits() {
+  hud_alive() { [ ! -e "$DW_HOME/quit" ]; }
+  kill() { echo "kill $*" >> "$scratch/hud-killed"; }
+  end_ad_session() { :; }
+  "$@"
+}
+# For dw end: no agent-desktop session; the HUD is the process hud.pid names. Then "$@"
+hud_by_pid() { end_ad_session() { :; }; "$@"; }
+
+# Value: protects=the HUD does not stay after the work ended: dw end asks it to quit (the quit file) and kills it only
+#   when it is still there after that, so a HUD that ignores the request goes too, and dw end removes both files;
+#   fails_when=dw end no longer writes quit (a HUD that would quit is killed, or stays), or no longer kills a HUD that
+#   stays (it stayed on screen after the work);
+#   why_new=the dw end case above runs with no HUD; seam=dw's own cmd_end, with a HUD whose life is the quit file
+#   (hud_that_quits), then a real process that ignores quit (a sleep, its pid in hud.pid); no_claim=that the HUD quits
+#   on the quit file, or with its owner (hud/HUD.swift)
+# Arrange
+quit_home="$scratch/end-quits-hud"
+mkdir -p "$quit_home/bridge"
+rm -f "$scratch/hud-killed"
+# Act: a HUD that quits when asked
+DW_HOME="$quit_home" in_dw hud_that_quits cmd_end
+asked="$code:$([ -e "$scratch/hud-killed" ] && cat "$scratch/hud-killed"):$([ -e "$quit_home/quit" ] && echo quit-left)"
+# Act: a HUD that does not quit when asked. It is no job of this shell's (its parent ends at once), so its end is
+# reported by nobody
+hud_stand_in=$(bash -c 'sleep 60 > /dev/null 2>&1 & echo $!')
+printf '%s\n' "$hud_stand_in" > "$quit_home/hud.pid"
+DW_HOME="$quit_home" in_dw hud_by_pid cmd_end
+killed="$code"
+# The stand-in ends a moment after the signal: until then ps shows it running
+stand_in_state=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  stand_in_state=$(ps -o stat= -p "$hud_stand_in" 2>/dev/null | tr -d ' ')
+  case "$stand_in_state" in Z*|"") break ;; esac
+  sleep 0.05
+done
+case "$stand_in_state" in Z*|"") killed="$killed:ended" ;; *) killed="$killed:still running" ;; esac
+kill "$hud_stand_in" 2>/dev/null
+killed="$killed:$([ -e "$quit_home/hud.pid" ] && echo hud.pid-left)$([ -e "$quit_home/quit" ] && echo quit-left)"
+# Assert
+if [ "$asked" = "0::" ] && [ "$killed" = "0:ended:" ]; then
+  pass "dw end asks the HUD to quit, kills it only when it stays, and leaves no HUD running"
+else
+  fail "dw end and the HUD: one that quits when asked '$asked' (kills listed) | one that ignores it '$killed'"
+fi
+
 # Value: protects=cmd_focus_chat focuses the Antigravity window via agent-desktop focus-window and falls back to open -a Antigravity;
 #   fails_when=Antigravity focus-chat dies with terminal tty error or skips open -a fallback;
 #   no_claim=real macOS window activation
@@ -8421,6 +9119,50 @@ if [ "$lim_rc" = 75 ] && [ -f "$ask_home/ask.json" ] && [ "$t_lim_elapsed" -ge 1
   pass "DW_ASK_WAIT=2 dw ask ends with exit 75 after ~2 s (${t_lim_elapsed} ms)"
 else
   fail "DW_ASK_WAIT=2 dw ask: rc=$lim_rc elapsed=${t_lim_elapsed}ms ask_exists=$([ -f "$ask_home/ask.json" ] && echo yes || echo no)"
+fi
+
+# A HUD that goes away while a question is open, for dw ask with its 0.1 s pauses taken out (in_dw): hud_alive counts
+# its calls in DW_CHECK_HUD_CALLS and writes the count into $scratch/ask-hud-calls. The first call (before the card goes
+# out) finds the HUD, the next DW_CHECK_GONE_FOR calls do not, and every later one does again; at call
+# DW_CHECK_ANSWER_AT the card is answered with its first answer, as the HUD writes it. Then "$@"
+hud_away_for_a_while() {
+  DW_CHECK_HUD_CALLS=0
+  hud_alive() {
+    local id
+    DW_CHECK_HUD_CALLS=$((DW_CHECK_HUD_CALLS + 1))
+    printf '%s' "$DW_CHECK_HUD_CALLS" > "$scratch/ask-hud-calls"
+    if [ "$DW_CHECK_HUD_CALLS" = "${DW_CHECK_ANSWER_AT:-0}" ]; then
+      id=$(jq -r .id "$DW_HOME/ask.json")
+      printf '%s ok\n' "$id" > "$DW_HOME/ask-answer.$id"
+    fi
+    [ "$DW_CHECK_HUD_CALLS" = 1 ] || [ "$DW_CHECK_HUD_CALLS" -gt $((${DW_CHECK_GONE_FOR:-0} + 1)) ]
+  }
+  "$@"
+}
+
+# Value: protects=a wait for the user's answer survives a HUD replaced by a new build while the question is open: the
+#   HUD gone for 100 looks (10 s) and back, then the answer, ends the wait with the answer (exit 0); only a HUD gone for
+#   150 looks in a row (15 s) ends it with exit 3 and the line that says so;
+#   fails_when=dw ask ends with exit 3 as soon as the HUD is not there (the wait ended by itself while the user read), or
+#   never gives up on a HUD that stays gone;
+#   seam=dw's own cmd_ask with its pauses taken out and a hud_alive that counts (hud_away_for_a_while);
+#   no_claim=how long a new build of the HUD takes to start
+# Arrange
+away_home="$scratch/ask-hud-away"
+mkdir -p "$away_home/bridge"
+# Act: the HUD is gone for 100 looks, then back, and the user answers at look 110
+DW_CHECK_GONE_FOR=100 DW_CHECK_ANSWER_AT=110 DW_HOME="$away_home" in_dw hud_away_for_a_while cmd_ask "続けますか"
+back="$code:$(cat "$scratch/ask-hud-calls" 2>/dev/null):$out"
+rm -f "$away_home/ask.json" "$away_home"/ask-answer.* "$away_home/ask-waiter"
+# Act: the HUD stays gone
+DW_CHECK_GONE_FOR=100000 DW_HOME="$away_home" in_dw hud_away_for_a_while cmd_ask "続けますか"
+gone="$code:$(cat "$scratch/ask-hud-calls" 2>/dev/null):$out"
+# Assert
+if [ "$back" = "0:110:✅ 続ける: the user answered yes / finished" ] \
+  && [ "$gone" = "3:151:❓ the HUD closed before an answer: ask in the chat instead" ]; then
+  pass "dw ask keeps waiting while the HUD is gone for 10 s and takes the answer after it, and ends with exit 3 after 15 s"
+else
+  fail "dw ask while the HUD is gone: back after 100 looks '$back' | gone for good '$gone'"
 fi
 
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;
@@ -11326,7 +12068,7 @@ debug_scene_change ide '.sessions["sess-2"] = .sessions["sess-1"]'
 debug_dw wait s
 debug_dw wait t
 debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
-shown=$(cut -d' ' -f1 "$debug_home/debug/note-pause" 2>/dev/null)
+shown=$(head -n 1 "$debug_home/debug/note-pause" 2>/dev/null | cut -d' ' -f1)
 # Act
 debug_dw resume s
 after_other="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays)"
@@ -11397,7 +12139,7 @@ debug_scene_change ide '.sessions["sess-2"] = .sessions["sess-1"]'
 debug_dw wait s
 debug_dw wait t
 debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
-noted_place=$(cut -d' ' -f3- "$debug_home/debug/note-pause" 2>/dev/null)
+noted_place=$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)
 # Act: s is resumed while t sits where its Note says; then t sits at another line, and s is resumed once more
 debug_dw resume s
 at_its_place="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
@@ -11438,6 +12180,89 @@ else
   fail "the Note of a session whose IDE does not answer (exit $code): $([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone) | $out"
 fi
 jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+
+# Value: protects=the place of another session's Pause is compared as it is: a file whose name begins with a space
+#   keeps its Note while its session sits there, and a session the IDE reports as paused without a place (the place
+#   is not known) keeps its Note too;
+#   fails_when=the place loses its first space on the way into note-pause, or a Pause without a reported place counts
+#   as another place: the Note of a session that still sits at its Pause goes;
+#   seam=the stand-in IDE's second session sits in a file named " lead.ts", then reports its Pause without a position
+#   (the Note's place came from the frame); no_claim=a file's name with a line break in it
+# Arrange: s paused at a.ts:3, t paused at " lead.ts":3, and the Note of t's Pause on screen
+debug_attached
+jq '.t = (.s | .sessionId = "sess-2")' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_pauses
+cp "$debug_web/a.ts" "$debug_web/ lead.ts"
+debug_scene_change ide --arg file "file://$debug_web/ lead.ts" \
+  '.sessions["sess-2"] = (.sessions["sess-1"] | .position = {filePath: $file, line: 3})
+   | .frames = [{presentation: "submit(),  lead.ts:3", index: 0, file: $file, line: 3, isCurrent: true}]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+noted_place=$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)
+# Act: s is resumed while t sits in that file; then t reports its Pause without a place, and s is resumed again
+debug_dw resume s
+name_with_space="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+debug_pauses
+debug_scene_change ide '.sessions["sess-2"].position = null'
+debug_dw wait s
+debug_dw resume s
+without_place="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+# Assert
+if [ "$noted_place" = " lead.ts:3" ] && [ "$name_with_space" = "0:stays" ] && [ "$without_place" = "0:stays" ]; then
+  pass "dw debug resume keeps another session's Note for a file whose name begins with a space, and for a Pause reported without a place"
+else
+  fail "the Note of another session's Pause: noted place '$noted_place' | a name that begins with a space $name_with_space | a Pause without a place $without_place | $out"
+fi
+rm -f "$debug_web/ lead.ts"
+jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" 2>/dev/null \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+
+# Value: protects=a Pause in a file whose name begins like the IDE's word (phpstorm "demo".ts) is read as a place:
+#   another session's Note stays while that session sits at the place the Note shows, and goes once it sits there
+#   after its Note was written for another place;
+#   fails_when=a status line whose place begins with phpstorm " counts as a Pause reported without a place (the
+#   Note of a session that moved on stays);
+#   seam=the stand-in IDE's second session sits in a file named 'phpstorm "demo".ts'; no_claim=a file's name with
+#   a line break
+# Arrange: s paused at a.ts:3, t paused at 'phpstorm "demo".ts':3, and the Note of t's Pause on screen
+debug_attached
+jq '.t = (.s | .sessionId = "sess-2")' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_pauses
+ide_named='phpstorm "demo".ts'
+cp "$debug_web/a.ts" "$debug_web/$ide_named"
+debug_scene_change ide --arg file "file://$debug_web/$ide_named" \
+  '.sessions["sess-2"] = (.sessions["sess-1"] | .position = {filePath: $file, line: 3})
+   | .frames = [{presentation: "submit(), demo.ts:3", index: 0, file: $file, line: 3, isCurrent: true}]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+noted_place=$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)
+# Act: s is resumed while t sits at the place its Note shows; then t's Note is written for a.ts:3, t moves on to
+# the file named like the IDE, and s is resumed again
+debug_dw resume s
+at_its_place="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+debug_pauses
+debug_scene_change ide --arg file "file://$debug_web/a.ts" \
+  '.sessions["sess-2"].position = {filePath: $file, line: 3}
+   | .frames = [{presentation: "submit(), a.ts:3", index: 0, file: $file, line: 3, isCurrent: true}]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+debug_scene_change ide --arg file "file://$debug_web/$ide_named" '.sessions["sess-2"].position = {filePath: $file, line: 3}'
+debug_dw resume s
+moved_on="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+# Assert
+if [ "$noted_place" = "$ide_named:3" ] && [ "$at_its_place" = "0:stays" ] && [ "$moved_on" = "0:gone" ]; then
+  pass "dw debug resume reads a Pause in a file named like the IDE as a place: another session's Note stays there, and goes once that session moved there from the Note's place"
+else
+  fail "the Note of another session's Pause in a file named like the IDE: noted place '$noted_place' | at its place $at_its_place | moved on $moved_on | $out"
+fi
+rm -f "$debug_web/$ide_named"
+jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" 2>/dev/null \
   && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
 
 # Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own

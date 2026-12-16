@@ -8,7 +8,7 @@
 //   2. Check runner:   `hud-preview-pointer-check <scratch> [--captures] [--keep]`
 //      Enforces S3 guards (scratch marker, no live scratch HUD, no live walkthrough HUD, quiet
 //      settings, no running StatusHUD), verifies screen (N0) and Accessibility permission (N4),
-//      starts the inert backdrop child, starts the real HUD with no mocked seams, runs P1 to P4,
+//      starts the inert backdrop child, starts the real HUD with no mocked seams, runs P1 to P4 and P15,
 //      and restores the clipboard, pointer position and screen before exiting.
 import AppKit
 import ApplicationServices

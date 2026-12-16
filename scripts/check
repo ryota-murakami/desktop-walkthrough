@@ -226,6 +226,124 @@ indexed_cases() {
   '
 }
 
+# Every row of the tables of $1 (references/pitfalls.md: what went wrong in real runs) names in its Held by cell the
+# check that fails when the incident comes back, or why no check can (issue 84). A cell holds checks separated by "; ":
+# a test id of the HUD's suites (U123, W17, P8, S3), read as indexed_cases reads them (a string id that opens a
+# report.test or report.record call, or a tuple that opens a line, in hud-tests/*/*.swift without comments); a case of
+# scripts/dw-check by the sentence it passes with (dw-check: "…"; $name, ${…} and $(…) in a pass line stand for any
+# text); a test of hooks/ or packages/ by its title (spec: "…"); a question of fixtures/skill-evals/tasks.json by its
+# id (skill-eval: <id>). Or the cell is "none: <why no check can hold it>". "\|" is a pipe inside a cell, and \" a quote inside a sentence or a title. Prints each
+# row whose cell is empty, pending or names what does not exist, and each table without the column. Run by this
+# script on references/pitfalls.md; scripts/dw-check cuts it out with sed and runs it on tables of its own
+pitfalls_held_by() {
+  perl -e '
+    use strict;
+    use warnings;
+    use File::Find;
+    use JSON::PP;
+    my $file = shift @ARGV;
+    local $/;
+    # The test ids of every suite of the HUD, as indexed_cases reads them
+    my %ids;
+    for my $swift (glob "hud-tests/*/*.swift") {
+      open my $source, "<", $swift or die "$swift: $!\n";
+      my $code = <$source>;
+      $code =~ s{("(?:[^"\\\n]|\\.)*")|//[^\n]*|(/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?2))*+\*/)}{defined $1 ? $1 : ""}gse;
+      $ids{$1} = 1 while $code =~ /\breport\.(?:test|record)\(\s*"([A-Z]\d+)"\s*,/g;
+      $ids{$1} = 1 while $code =~ /^[ \t]*\(\s*"([A-Z]\d+)"\s*,/mg;
+    }
+    # The sentences scripts/dw-check passes with, each a pattern: a variable or a command in it stands for any text
+    my @sentences;
+    open my $check, "<", "scripts/dw-check" or die "scripts/dw-check: $!\n";
+    my $dw_check = <$check>;
+    # The body of a heredoc is text a case writes, not a case: it goes first (a here-string, <<<, is no heredoc)
+    $dw_check =~ s/(?<!<)<<(?!<)-?[ \t]*(["\x27]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$//gsm;
+    # A pass in command position only: at the start of a line, or after then, else, do, ;, &&, || or the ) of a case pattern.
+    # A pass inside quotes (a line a fixture is written with) is no case
+    while ($dw_check =~ /(?:^|[;&|)]|\bthen|\belse|\bdo)[ \t]*pass "((?:[^"\\\n]|\\.)*)"/mg) {
+      my $pattern = join "", map {
+        /^\$/ ? ".+" : quotemeta(s/\\(["\\\$\x60])/$1/gr)
+      } split /(\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*)/, $1;
+      push @sentences, qr/^$pattern$/;
+    }
+    # The titles of the tests of hooks/ and packages/ (it or test, quoted with any of the three quotes)
+    my %titles;
+    find({ no_chdir => 1, wanted => sub {
+      if (-d && m{/(?:node_modules|dist)$}) { $File::Find::prune = 1; return }
+      return if !/\.(?:test|spec)\.tsx?$/;
+      open my $spec, "<", $_ or die "$_: $!\n";
+      my $code = <$spec>;
+      # Comments go first (strings stay, so a title with // in it is whole): a test that is commented out holds nothing
+      $code =~ s{("(?:[^"\\\n]|\\.)*"|\x27(?:[^\x27\\\n]|\\.)*\x27|\x60(?:[^\x60\\]|\\.)*\x60)|//[^\n]*|/\*.*?\*/}{defined $1 ? $1 : ""}gse;
+      # A test that is skipped or still to do does not run: only it(, test( and their .only count
+      while ($code =~ /\b(?:it|test)(?:\.only)?\(\s*(["\x27\x60])((?:(?!\1)[^\\]|\\.)*)\1/g) {
+        $titles{ $2 =~ s/\\(.)/$1/gr } = 1;
+      }
+    } }, grep { -d } "hooks", "packages");
+    # The ids of the questions
+    open my $questions, "<", "fixtures/skill-evals/tasks.json" or die "fixtures/skill-evals/tasks.json: $!\n";
+    my %question = map { $_->{id} => 1 } @{ decode_json(<$questions>) };
+    open my $pitfalls, "<", $file or die "$file: $!\n";
+    my ($hit, $heading, $column, $in_table) = (0, "", undef, 0);
+    for my $line (split /\n/, <$pitfalls>) {
+      if ($line =~ /^#+\s+(.*?)\s*$/) { $heading = $1; next }
+      # A table written without its outer pipes is not read here: said, so that its rows are not passed over
+      if ($line =~ /^\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+$/) {
+        print "$file, \"$heading\": a table without | at both ends of its rows is not read: write its rows with them\n";
+        $hit = 1;
+      }
+      # A line that is no row ends the table
+      if ($line !~ /^\s*\|/) { $in_table = 0; next }
+      my $row = $line =~ s/^\s*\|//r =~ s/(?<!\\)\|\s*$//r;
+      my @cells = map { s/^\s+|\s+$//gr } split /(?<!\\)\|/, $row, -1;
+      # The first row of a table is its header: where the column is
+      if (!$in_table) {
+        $in_table = 1;
+        ($column) = grep { $cells[$_] eq "Held by" } 0 .. $#cells;
+        if (!defined $column) { print "$file, \"$heading\": the table has no Held by column\n"; $hit = 1 }
+        next;
+      }
+      # The delimiter row, and the rows of a table without the column
+      next if !defined $column || $line =~ /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/;
+      my $what = "$file, \"$heading\", the row \"$cells[0]\"";
+      my $cell = $cells[$column] // "";
+      if ($cell eq "") { print "$what: its Held by cell is empty\n"; $hit = 1; next }
+      if ($cell =~ /^pending:/) { print "$what: its Held by cell is still $cell\n"; $hit = 1; next }
+      if ($cell =~ /^none:\s*(.*)$/) {
+        if ($1 eq "") { print "$what: none: says no why\n"; $hit = 1 }
+        next;
+      }
+      # Check by check, from the start of the cell
+      my $rest = $cell =~ s/\\\|/|/gr;
+      while (length $rest) {
+        if ($rest =~ s/^dw-check: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
+          # A quote or a backslash inside the reference is written with a backslash: read as dw-check prints the sentence
+          my $sentence = $1 =~ s/\\(.)/$1/gr;
+          next if grep { $sentence =~ $_ } @sentences;
+          print "$what: no pass line of scripts/dw-check prints \"$sentence\"\n";
+        } elsif ($rest =~ s/^spec: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
+          # The same for a title: the titles are kept as the test runner prints them
+          my $title = $1 =~ s/\\(.)/$1/gr;
+          next if $titles{$title};
+          print "$what: no test of hooks/ or packages/ has the title \"$title\"\n";
+        } elsif ($rest =~ s/^skill-eval: ([A-Za-z0-9_-]+)\s*(?:;\s*|$)//) {
+          next if $question{$1};
+          print "$what: fixtures/skill-evals/tasks.json has no question $1\n";
+        } elsif ($rest =~ s/^([A-Z]\d+)\s*(?:;\s*|$)//) {
+          next if $ids{$1};
+          print "$what: no case of hud-tests/ has the id $1\n";
+        } else {
+          print "$what: \"$rest\" names no check: a test id, dw-check: \"<pass sentence>\", spec: \"<test title>\", skill-eval: <id>, or none: <why>\n";
+          $rest = "";
+        }
+        $hit = 1;
+      }
+    }
+    print "name in the Held by cell of each row the check that fails when its incident comes back, or none: and why no check can\n" if $hit;
+    exit $hit;
+  ' "$1"
+}
+
 # Manifest and hooks module as the engine reads them; only problems are printed
 validate_plugin() {
   local out status
@@ -390,6 +508,15 @@ run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
+run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
+# A question for a headless agent is asked by hand only: its patterns are held here, with no model, against a
+# written good answer and the mistake of the incident it is for (fixtures/skill-evals/answers.json)
+if command -v node >/dev/null 2>&1; then
+  run "skill-evals: each question a past incident is held by passes its good answer and fails the mistake" \
+    node scripts/skill-eval.mjs answers --require-for references/pitfalls.md
+else
+  echo "== skill-evals: skipped (node is not installed)"
+fi
 run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
 run "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
