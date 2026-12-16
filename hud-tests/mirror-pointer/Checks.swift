@@ -345,8 +345,19 @@ final class MirrorPointerCheck {
         if wantsCaptures { capture(hud.mirror, as: "mirror-esc-again-to-clear", in: scratch) }
         hands.key(CGKeyCode(kVK_Escape), flags: [])
         let secondEsc = box(), hintAfterClear = hintRow()
+        // The HUD's own watch releases a modifier left set for a second (P14): off from these keys until the
+        // system's state is read, so that a Command the keys left set is seen and not put right behind the check
+        hud.healsStuckModifiers = false
         hands.commandZ()
         let undone = box()
+        // The window server takes the release of Command when it gets to it: read 0.2 s after the key, the flag was
+        // still set once on a CI runner (macOS 26) and gone before the next case clicked. With the watch off a
+        // release that did not take stays for good, so the check waits for it up to 3 s and says how long it took
+        let releasedAt = Date()
+        let noModifier = reach(within: 3) { !systemHoldsAModifier() }
+        let releaseTook = String(format: "%.2f", Date().timeIntervalSince(releasedAt))
+        let flagsAfterUndo = systemFlags()
+        hud.healsStuckModifiers = true
         p11.equal([firstEsc.start, firstEsc.end], [8, 8], "the selection after the first Esc (\(firstEsc))")
         p11.equal(marked, true, "the whole text marked after the first Esc")
         p11.equal(hint, "もう一度 Esc で消去", "the hint row after the first Esc")
@@ -354,7 +365,8 @@ final class MirrorPointerCheck {
         p11.equal(hintAfterClear, "消去しました · ⌘Z で元に戻す", "the hint row after the second Esc")
         p11.equal(undone.text, draftText, "the text after Command-Z")
         p11.equal([undone.start, undone.end], [8, 8], "the selection after Command-Z: the caret where it was, nothing selected (\(undone))")
-        p11.equal(systemHoldsAModifier(), false, "a modifier held by the system after Command-Z (flags \(systemFlags()))")
+        p11.isTrue(noModifier, found: "flags \(flagsAfterUndo) 3 s after Command-Z, the HUD's own watch off",
+                   expected: "no modifier held by the system within 3 s of Command-Z (it took \(releaseTook) s more than the keys' own 0.2 s)")
         report.record("P11", "Esc on a box with text marks it all and leaves the caret where it was, with もう一度 Esc で消去 under it; Esc again empties it, and Command-Z brings it back with the caret where it was", p11)
     }
 
