@@ -12172,6 +12172,51 @@ rm -f "$debug_web/ lead.ts"
 jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" 2>/dev/null \
   && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
 
+# Value: protects=a Pause in a file whose name begins like the IDE's word (phpstorm "demo".ts) is read as a place:
+#   another session's Note stays while that session sits at the place the Note shows, and goes once it sits there
+#   after its Note was written for another place;
+#   fails_when=a status line whose place begins with phpstorm " counts as a Pause reported without a place (the
+#   Note of a session that moved on stays);
+#   seam=the stand-in IDE's second session sits in a file named 'phpstorm "demo".ts'; no_claim=a file's name with
+#   a line break
+# Arrange: s paused at a.ts:3, t paused at 'phpstorm "demo".ts':3, and the Note of t's Pause on screen
+debug_attached
+jq '.t = (.s | .sessionId = "sess-2")' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+debug_pauses
+ide_named='phpstorm "demo".ts'
+cp "$debug_web/a.ts" "$debug_web/$ide_named"
+debug_scene_change ide --arg file "file://$debug_web/$ide_named" \
+  '.sessions["sess-2"] = (.sessions["sess-1"] | .position = {filePath: $file, line: 3})
+   | .frames = [{presentation: "submit(), demo.ts:3", index: 0, file: $file, line: 3, isCurrent: true}]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+noted_place=$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)
+# Act: s is resumed while t sits at the place its Note shows; then t's Note is written for a.ts:3, t moves on to
+# the file named like the IDE, and s is resumed again
+debug_dw resume s
+at_its_place="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+debug_pauses
+debug_scene_change ide --arg file "file://$debug_web/a.ts" \
+  '.sessions["sess-2"].position = {filePath: $file, line: 3}
+   | .frames = [{presentation: "submit(), a.ts:3", index: 0, file: $file, line: 3, isCurrent: true}]'
+debug_dw wait s
+debug_dw wait t
+debug_dw show t --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
+debug_scene_change ide --arg file "file://$debug_web/$ide_named" '.sessions["sess-2"].position = {filePath: $file, line: 3}'
+debug_dw resume s
+moved_on="$code:$([ -f "$debug_home/explain/note.json" ] && echo stays || echo gone)"
+# Assert
+if [ "$noted_place" = "$ide_named:3" ] && [ "$at_its_place" = "0:stays" ] && [ "$moved_on" = "0:gone" ]; then
+  pass "dw debug resume reads a Pause in a file named like the IDE as a place: another session's Note stays there, and goes once that session moved there from the Note's place"
+else
+  fail "the Note of another session's Pause in a file named like the IDE: noted place '$noted_place' | at its place $at_its_place | moved on $moved_on | $out"
+fi
+rm -f "$debug_web/$ide_named"
+jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.part" 2>/dev/null \
+  && mv "$debug_home/debug/sessions.part" "$debug_home/debug/sessions.json"
+
 # Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own
 #   ActivateProjectToolWindow: debug.mjs ide-action calls invoke_ide_action with the action and the project's folder,
 #   and a usage without an action is refused before the IDE hears of it;
