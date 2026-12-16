@@ -287,7 +287,11 @@ extension ActingCheck {
         //   no_claim=a full disk or another reason a copy fails (each throws the same way); a check run as root, which
         //   can write the folder all the same
         report.test("W43", "a first launch that cannot keep the earlier frames in layout-before/ leaves the bar where it was and tries again next time") { expect in
-            // Arrange: the earlier frames, and layout-before/ that cannot be written
+            // Arrange: the earlier frames, and layout-before/ that cannot be written. The Mirror's frame is 225 pt
+            // high, lower than the least height the launch holds it at (235 pt at 100 %): that launch must not
+            // write the held frame over the file it still owes its copy (the review before issue 98's pull request)
+            var earlier = earlier
+            earlier["mirror-frame"] = "\(Int(NSScreen.main?.frame.minX ?? 0) + 40),\(Int(NSScreen.main?.frame.minY ?? 0) + 120),700,225"
             let refused = firstLaunchFolder("first-launch-refused", appliedBefore: false, frames: earlier)
             try? FileManager.default.createDirectory(atPath: "\(refused)/layout-before", withIntermediateDirectories: true)
             try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: "\(refused)/layout-before")

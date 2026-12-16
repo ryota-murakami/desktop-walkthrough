@@ -1510,6 +1510,8 @@ extension HUD {
             // the bar has left the layout: worked out before the move, it would end under the bar's old strip
             if case .byDefault = plan.explainer { self.explainer.reapplyDefaultFrame() }
             if case .byDefault = plan.mirror { self.reapplyDefaultMirrorFrame() }
+            // A frame kept at a smaller zoom may be too low for the zoom now
+            self.holdMirrorLeastHeight()
             self.notePopup.placeAgain()
             self.showLayoutNotice(.turnedOff)
             self.announce(LayoutNotice.turnedOff.spoken)
@@ -1561,8 +1563,8 @@ extension HUD {
     }
 
     /// Move the Explainer, the Mirror and a Prompt card the user placed out from under a bar's strip
-    /// ({@link LayoutRule.cleared}: the Explainer keeps 240 pt at least, the Mirror 220, the card its
-    /// own height), and update saved frame files for surfaces that already have one (leaving default-
+    /// ({@link LayoutRule.cleared}: the Explainer keeps 240 pt at least, the Mirror the least height of
+    /// its zoom, the card its own height), and update saved frame files for surfaces that already have one (leaving default-
     /// frame surfaces without a file so they continue to follow display/Dock changes). A surface the
     /// strip does not touch is neither moved nor saved again; an open Note is placed again once they
     /// have moved ({@link NotePopup.placeAgain}).
@@ -1579,7 +1581,8 @@ extension HUD {
         let explainTarget = LayoutRule.cleared(explainer.panel.frame, of: bar, minHeight: 240, inLayout: true)
         let explainMoves = explainTarget != explainer.panel.frame
         if explainMoves { moves.append((explainer.panel, explainTarget)) }
-        let mirrorTarget = LayoutRule.cleared(mirror.frame, of: bar, minHeight: 220, inLayout: true)
+        // Cleared of the strip, the Mirror keeps the least height of its zoom ({@link mirrorLeastHeight})
+        let mirrorTarget = LayoutRule.cleared(mirror.frame, of: bar, minHeight: Double(mirrorLeastHeight), inLayout: true)
         let mirrorMoves = mirrorTarget != mirror.frame
         if mirrorMoves { moves.append((mirror, mirrorTarget)) }
         // A Prompt card the user placed keeps its place unless the strip covers it; one that follows

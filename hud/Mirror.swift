@@ -394,8 +394,9 @@ extension HUD {
     /// Why it exists: the least height grows with the zoom, and only a drag of the Mirror's edge held it
     /// ({@link resizeMirror}). A zoom of 250 % in a Mirror sized at 100 % left the conversation no room (issue
     /// 98's design review of the built box). Called when `mirror.zoom` changes, once at launch after the saved
-    /// frame was applied, and when a layout's frames are put back. The frame goes to `mirror-frame` only when the
-    /// user's own frame is there already: a frame the HUD derives is derived again at the next launch.
+    /// frame was applied, when a layout's frames are put back or Default Layout is turned off, and after the
+    /// Mirror took its default frame. The frame goes to `mirror-frame` only when the user's own frame is there
+    /// already: a frame the HUD derives is derived again at the next launch.
     func holdMirrorLeastHeight() {
         let least = mirrorLeastHeight
         var r = mirror.frame
@@ -411,7 +412,9 @@ extension HUD {
         suppressMirrorMoveSave = true
         mirror.setFrame(r, display: true)
         suppressMirrorMoveSave = false
-        if exists(mirrorFramePath) { saveMirrorFrame() }
+        // Not while the first launch still owes the earlier frames their copy ({@link HUD.framesOwed}): the
+        // next launch keeps the file as the user left it
+        if exists(mirrorFramePath), !framesOwed { saveMirrorFrame() }
     }
 
     /// Edge or corner drag: apply the dragged frame, keeping the side opposite the drag in place,
@@ -437,6 +440,8 @@ extension HUD {
         suppressMirrorMoveSave = true
         mirror.setFrame(defaultMirrorFrame(on: screen), display: true)
         suppressMirrorMoveSave = false
+        // Half a low screen is less than the least height of a high zoom
+        holdMirrorLeastHeight()
     }
 
     /// Re-apply the default mirror frame after a display or Dock change when no custom frame is saved.
@@ -445,6 +450,7 @@ extension HUD {
         suppressMirrorMoveSave = true
         mirror.setFrame(defaultMirrorFrame(on: screen), display: true)
         suppressMirrorMoveSave = false
+        holdMirrorLeastHeight()
     }
 
     /// Tint and outline of the mirror: follows system Light/Dark appearance for the plain feed,
