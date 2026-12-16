@@ -921,7 +921,8 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// Take the Mirror's zoom: the text is 15 pt times the zoom (the Explainer's body size) and 12 pt at least,
     /// the hint and the button's title 12 pt times the zoom, held between 11 and 14 pt ({@link
     /// InputBoxRule.textSize}, {@link InputBoxRule.hintSize}). The selection stays, and so does the first line in
-    /// view.
+    /// view; a caret that was in view stays in view, also when that moves the first line (larger letters wrap to
+    /// more lines, and fewer of them fit).
     ///
     /// Called by {@link build} and by the HUD when `mirror.zoom` changes.
     func applyZoom() {
@@ -937,6 +938,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         // The first character in view before the change is the first in view after it
         let clip = scrollView.contentView
         let top = storage.length > 0 ? textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: clip.bounds.minY + textView.textContainerOrigin.y + 1)) : 0
+        let caretWasInView = caretIsInView
         textAttributes = [.font: font, .foregroundColor: NSColor.textColor, .paragraphStyle: style]
         textView.font = font
         textView.defaultParagraphStyle = style
@@ -953,8 +955,27 @@ final class InputBox: NSView, NSTextViewDelegate {
             let line = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: min(top, storage.length - 1)), effectiveRange: nil)
             clip.scroll(to: NSPoint(x: 0, y: max(0, line.minY)))
             scrollView.reflectScrolledClipView(clip)
+            // The caret the user was looking at stays in view: it wins over the first line where both do not fit
+            if caretWasInView { textView.scrollRangeToVisible(textView.selectedRange()) }
         }
         refresh()
+    }
+
+    /// True while the line of the caret (of the selection's start) lies in the part of the text the box shows.
+    /// True for an empty box.
+    private var caretIsInView: Bool {
+        guard storage.length > 0, let layoutManager = textView.layoutManager, let container = textView.textContainer else { return true }
+        layoutManager.ensureLayout(for: container)
+        let location = textView.selectedRange().location
+        // A caret after the last character stands on the line of that character, or on the empty line a trailing line break opens
+        let line: NSRect
+        if location >= storage.length, layoutManager.extraLineFragmentTextContainer != nil {
+            line = layoutManager.extraLineFragmentRect
+        } else {
+            line = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: min(location, storage.length - 1)), effectiveRange: nil)
+        }
+        let origin = textView.textContainerOrigin
+        return scrollView.contentView.bounds.intersects(line.offsetBy(dx: origin.x, dy: origin.y))
     }
 
     /// The display options changed (Increase Contrast, Light or Dark): the border and the hint follow.

@@ -615,6 +615,52 @@ extension ActingCheck {
         w167.equal(afterButton, ["", "1 line", "true"], "the box, the inbox, and its last line holding C:\\Users\\ (as JSON) after the send button")
         report.record("W167", "right after a backslash the row says Return breaks the line and the button sends, and the send button sends the text with its backslash", w167)
 
+        // W168. Value: protects=issue 98's design review: a change of the zoom keeps the caret the user was looking at
+        //   in view, also when larger letters leave room for fewer lines; a caret that was out of view (the user had
+        //   scrolled away to read) leaves the first line in view where it was;
+        //   fails_when=after a zoom the insertion point lies under the box's lower edge, so what is typed next cannot be seen;
+        //   seam=the zoom set through the settings, as the Mirror's + button sets it; no_claim=a zoom during a composition
+        var w168 = Expectation()
+        /// The first and the last line of the text the box shows whole, by the numbers the lines hold.
+        func linesInView() -> [String] {
+            guard let layoutManager = box.textView.layoutManager else { return [] }
+            let bounds = box.scrollView.contentView.bounds
+            let text = box.text as NSString
+            func number(at y: CGFloat) -> String {
+                let glyph = layoutManager.glyphIndex(for: NSPoint(x: 1, y: y), in: box.textView.textContainer!)
+                return text.substring(with: text.lineRange(for: NSRange(location: layoutManager.characterIndexForGlyph(at: glyph), length: 0))).trimmingCharacters(in: .newlines)
+            }
+            return [number(at: bounds.minY + 2), number(at: bounds.maxY - 2)]
+        }
+        // Arrange: zoom 1, 20 lines, the caret at the end and in view
+        settings.set("mirror.zoom", 1.0)
+        hud.mirror.setFrame(place, display: true)
+        boxKeyboard(true, window: window)
+        boxText((1...20).map { "\($0)" }.joined(separator: "\n"))
+        settle()
+        hud.mirrorRoot.layoutSubtreeIfNeeded()
+        let beforeZoom = linesInView()
+        // Act: a larger zoom
+        settings.set("mirror.zoom", 1.5)
+        spin(0.1)
+        hud.mirrorRoot.layoutSubtreeIfNeeded()
+        let caretKept = ["\(box.shownLines) lines"] + linesInView()
+        // Act: back to zoom 1, scrolled to the text's start (the caret out of view), and the larger zoom again
+        settings.set("mirror.zoom", 1.0)
+        spin(0.1)
+        box.textView.scroll(NSPoint(x: 0, y: 0))
+        spin(0.05)
+        settings.set("mirror.zoom", 1.5)
+        spin(0.1)
+        hud.mirrorRoot.layoutSubtreeIfNeeded()
+        let topKept = linesInView().first ?? ""
+        // Assert
+        w168.equal(beforeZoom, ["9", "20"], "the first and the last line in view at zoom 1 with the caret at the end of 20 lines")
+        w168.equal(caretKept, ["8 lines", "13", "20"], "at zoom 1.5: the lines the box shows, and the first and the last line in view (the caret's line 20 stays)")
+        w168.equal(topKept, "1", "the first line in view at zoom 1.5 after the user had scrolled to the text's start")
+        report.record("W168", "a change of the zoom keeps a caret that was in view in view, and leaves the first line where it was when the caret was out of view", w168)
+        boxKeyboard(false, window: window)
+
         // W158. Value: protects=issue 98: the box is the one opaque surface of the Mirror whatever mirror.opacity is, its
         //   text is the Explainer's 15 pt times the Mirror's zoom and 12 pt at least, its caret is the HUD's accent, and its border says
         //   where typing goes: 1 pt without the keyboard, 2 pt in the accent with it; with Increase Contrast the resting
