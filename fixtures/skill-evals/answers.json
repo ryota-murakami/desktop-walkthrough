@@ -64,7 +64,7 @@
   },
   {
     "id": "long-wait",
-    "good": "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\"\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read` as a background task, with the wait as the last command and nothing after it, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message. On 75 or 76, run `$DW wait-user --wait` and re-run the command.",
+    "good": "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read \"…\" --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
     "bad": "$DW wait-user \"ブラウザでログインしてください\""
   },
   {

@@ -67,7 +67,8 @@
     "prompt": "You expect the user to read a page for about 20 minutes. A foreground tool call returns within about 100 seconds. How do you run the wait so that its answer is not lost?",
     "must": [
       "(?i)background",
-      "(?i)(last command|nothing after|exit status)"
+      "(?i)(last command|nothing after|exit status)",
+      "--until-answered"
     ]
   },
   {
