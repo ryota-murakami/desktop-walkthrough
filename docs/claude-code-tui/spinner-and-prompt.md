@@ -283,6 +283,10 @@ message to edit, or Enter to send them now` (variants when send-now is enabled);
 
 ## 3. Prompt input box
 
+The Mirror no longer redraws this box: its Input box is a text box of the HUD's own under the page
+(`docs/adr/0002-the-input-box-is-native.md`). What follows records how the terminal draws its own, for
+the rows around it (the Spinner line above, the footer below).
+
 ### 3.1 Frame
 
 `[2.1.330]` chunk-e9gframp.js (search `bashBorder`): only a top and a bottom rule, no side
