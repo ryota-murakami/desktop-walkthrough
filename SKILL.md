@@ -105,7 +105,9 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
 
-- A wait that may outlast a foreground call runs as a background task whose last command is the wait itself with `--until-answered` (`$DW wait-user --read "…" --until-answered`), and nothing after it: it has no time limit, and the task's exit status is then the answer. Read it in a call that does nothing else, then act. After a 76, wait again the same way: `$DW wait-user --wait --until-answered`.
+- A wait that may outlast a foreground call runs as a background task whose last command is the wait itself with `--until-answered` (`$DW wait-user --read "…" --until-answered`), and nothing after it: it has no time limit, and the task's exit status is then the answer. Read it in a call that does nothing else, then act. After a 76, wait again the same way: `$DW wait-user --wait --until-answered`. Write notes for the record's `README.md` before you start a wait; once it runs, end the turn, with no command after it.
+- Answer a question from the user in text first, in two to five sentences, before any command; a demonstration on the app comes after, when it adds something.
+- A walkthrough runs in a session of its own; `$DW effort` sets how hard you think during it (`medium` by default).
 - A press is acknowledged for you: the bar shows it on its way, then that it arrived, and its line completes at your first tool call. Make that first action a quick `$DW say` of what you understood, before any long preparation.
 
 ## Rules for acting
