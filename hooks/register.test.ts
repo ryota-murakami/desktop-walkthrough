@@ -1728,6 +1728,16 @@ test('only the commands that act on another app are named as waiting while the p
     // A backslash before a newline joins two lines: the program is the word after it
     'cd /tmp && \\\n  agent-desktop click @e1',
     'cd /tmp && \\\n  "$DW" press Return --in w-42',
+    // The program comes after a word the shell reads before a command, or after a redirection
+    'for i in 1 2 3; do "$DW" press Down --in w-42; done',
+    'if ! agent-desktop wait --text OK; then agent-desktop click @e1; fi',
+    '{ agent-desktop click @e1; } 2>&1',
+    '2>/dev/null agent-desktop click @e1',
+    '2>&1 "$DW" ad click @e1 | tail -1',
+    '> /tmp/out.txt agent-desktop press Return',
+    // A backtick substitution, bare and inside double quotes
+    'echo `agent-desktop click @e1`',
+    'echo "done: `$DW front w-42`"',
   ]
   const showing = [
     '$DW say "答えを右のページに出しました"',
@@ -1748,6 +1758,10 @@ test('only the commands that act on another app are named as waiting while the p
     "printf '%s\\n' 'dw ad click @e1'",
     'command "$DW" say "答えを右のページに出しました"',
     '$DW say "答えを出しました" \\\n  && $DW step "答えの節"',
+    'if $DW explain /tmp/a.md --title "答え" 2>&1; then $DW say "ページを出しました"; fi',
+    'for f in a b; do $DW note /tmp/$f.md --title "$f" --keep; done',
+    '$DW explain /tmp/a.md --title "答え" > /tmp/out.txt 2>&1 &',
+    'echo "次は `date` に dw press を使います"',
   ]
 
   // Act
@@ -1797,6 +1811,30 @@ test('while the person types, a line for the bar runs at once and a click waits 
   expect(duringTyping).toEqual({ sayDone: true, writeDone: true, clickDone: false })
   expect(refusals).toEqual([undefined, undefined])
   expect(clickDone).toBe(true)
+})
+
+// Value: protects=a click that waited while the person typed writes nothing onto the bar once another session took
+//   the walkthrough over during the wait: the bar and its state badge belong to the new owner;
+//   fails_when=the hook reads the owner only before the wait and writes this call's tool class and line afterwards;
+//   no_claim=what the new owner's own hooks write (their own tests)
+test('a click that waited through the typing leaves the bar alone once another session owns the walkthrough', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/typing`, '1')
+
+  // Act: the click waits; another session takes the walkthrough over; the typing ends
+  const pending = $.tool.call({ tool: 'Bash', command: 'agent-desktop click @e1' } as never)
+  await h.clock.advance(100)
+  h.writeFile(`${h.bridge}/owner`, 'sess-other')
+  h.files.delete(`${h.bridge}/tool-class`)
+  h.files.delete(`${h.home}/status.txt`)
+  h.files.delete(`${h.home}/typing`)
+  await h.clock.advance(500)
+  await pending
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/tool-class`)).toBeUndefined()
+  expect(h.readFile(`${h.home}/status.txt`)).toBeUndefined()
 })
 
 /**

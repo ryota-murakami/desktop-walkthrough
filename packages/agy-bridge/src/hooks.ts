@@ -498,7 +498,8 @@ export function handleHookEvent(
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
     const isGui = isGuiToolCall(toolName, args)
-    // Only what acts on another app waits for a user who types; what only shows something on the HUD does not
+    // Only what acts on another app, or closes the HUD or starts it anew, waits for a user who types; what only
+    // shows something on the HUD does not
     const holdsForTyping = holdsWhileTyping(toolName, args)
     const toolClass = classifyAntigravityTool(toolName, args)
 

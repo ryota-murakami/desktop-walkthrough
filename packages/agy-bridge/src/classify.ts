@@ -75,7 +75,9 @@ export function isGuiToolCall(tool: string, args: Record<string, unknown>): bool
 }
 
 /**
- * True when a tool call acts on another app: only such a call waits while the user types in the HUD.
+ * True when a tool call acts on another app, or closes the HUD or starts it anew (`dw end`, `dw clear`, `dw start`,
+ * `dw resume`: the text being typed would go with its Input box): only such a call waits while the user types in
+ * the HUD.
  *
  * Why it exists: `PreToolUse` once held every `dw` command while the user typed, also `dw say`, `dw explain` and
  * `dw note`, which only show something (issue 96). The rule is the shared one ({@link waitsWhileTyping} of

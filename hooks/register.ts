@@ -1001,10 +1001,14 @@ export const register: Register = on => {
       // What acts on another app waits while the person types a message in the HUD; what only shows something
       // on the HUD does not (waitsWhileTyping)
       if (waitsWhileTyping(command)) {
+        let waited = false
         while (await shouldWait($)) {
+          waited = true
           await $.clock.sleep(500, { signal: next.signal })
           if (await isStopOn($)) return { deny: `${$.plugin.name}: stopped from the HUD while waiting.` }
         }
+        // Another session may have taken the walkthrough over during the wait: its bar is not this call's to write
+        if (waited && !(await isOwner($))) return next(e)
       }
       // `dw say` narrates in the person's language; only un-narrated tools get this generic line,
       // never over an open question and never for a tool that only looks

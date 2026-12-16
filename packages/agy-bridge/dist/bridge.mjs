@@ -735,8 +735,14 @@ function maskSecrets(text) {
 }
 // ../../hooks/commands.ts
 /**
-* Split a shell command into its simple commands, respecting single quotes, double quotes, backslash escapes and
-* `$(...)` command substitutions. Leading `VAR=value` words are skipped.
+* Split a shell command into its simple commands, respecting single quotes, double quotes, backslash escapes,
+* `$(...)` and backtick command substitutions. The program of a simple command is its first word that is not a
+* `VAR=value` assignment, a redirection (`2>/dev/null cmd`, `> out cmd`) or a word the shell reads before a command
+* (`then cmd`, `do cmd`, `! cmd`, `{ cmd`).
+*
+* What it does not read: the lines of a here-document are taken for commands (which can only add a command, never
+* hide one), a substitution ends the command it stands in (the words after it start another), and a program made
+* at run time (`eval "$x"`, an alias, a function) is not followed.
 *
 * @param command - The command line as the agent wrote it.
 * @returns The simple commands in the order they appear; a substitution's commands come before the rest of the
@@ -753,19 +759,28 @@ function simpleCommands(command) {
 	let hasToken = false;
 	let curSingleQuoted = false;
 	let curHadOther = false;
+	let curQuoted = false;
+	let curStartsPlain = false;
+	let curEndsPlain = false;
 	let inSingle = false;
 	let inDouble = false;
+	let backtickResumesDouble = false;
 	const subshellFrames = [];
 	const flushToken = () => {
 		if (!hasToken) return;
 		tokens.push({
 			value: cur,
-			singleQuoted: curSingleQuoted && !curHadOther
+			singleQuoted: curSingleQuoted && !curHadOther,
+			quoted: curQuoted,
+			startsPlain: curStartsPlain
 		});
 		cur = "";
 		hasToken = false;
 		curSingleQuoted = false;
 		curHadOther = false;
+		curQuoted = false;
+		curStartsPlain = false;
+		curEndsPlain = false;
 	};
 	const flushCommand = () => {
 		flushToken();
@@ -773,6 +788,18 @@ function simpleCommands(command) {
 		while (idx < tokens.length) {
 			const tok = tokens[idx];
 			if (!tok.singleQuoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value)) {
+				idx += 1;
+				continue;
+			}
+			if (!tok.quoted && SHELL_KEYWORDS.has(tok.value)) {
+				idx += 1;
+				continue;
+			}
+			if (!tok.quoted && REDIRECTION_ALONE.test(tok.value)) {
+				idx += 2;
+				continue;
+			}
+			if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) {
 				idx += 1;
 				continue;
 			}
@@ -797,17 +824,23 @@ function simpleCommands(command) {
 			else {
 				cur += ch;
 				hasToken = true;
+				curEndsPlain = false;
 			}
 			continue;
 		}
 		if (inDouble) {
 			if (ch === "\"") inDouble = false;
-			else if (ch === "\\" && i + 1 < command.length) {
+			else if (ch === "`") {
+				flushCommand();
+				inDouble = false;
+				backtickResumesDouble = true;
+			} else if (ch === "\\" && i + 1 < command.length) {
 				i += 1;
 				if (command[i] !== "\n") {
 					cur += command[i];
 					hasToken = true;
 					curHadOther = true;
+					curEndsPlain = false;
 				}
 			} else if (ch === "$" && command[i + 1] === "(") {
 				flushCommand();
@@ -821,6 +854,7 @@ function simpleCommands(command) {
 				cur += ch;
 				hasToken = true;
 				curHadOther = true;
+				curEndsPlain = false;
 			}
 			continue;
 		}
@@ -828,12 +862,25 @@ function simpleCommands(command) {
 			inSingle = true;
 			hasToken = true;
 			curSingleQuoted = true;
+			curQuoted = true;
 			continue;
 		}
 		if (ch === "\"") {
 			inDouble = true;
 			hasToken = true;
 			curHadOther = true;
+			curQuoted = true;
+			continue;
+		}
+		if (ch === "`") {
+			flushCommand();
+			if (backtickResumesDouble) {
+				backtickResumesDouble = false;
+				inDouble = true;
+				hasToken = true;
+				curHadOther = true;
+				curQuoted = true;
+			}
 			continue;
 		}
 		if (ch === "\\" && i + 1 < command.length) {
@@ -842,6 +889,8 @@ function simpleCommands(command) {
 			cur += command[i];
 			hasToken = true;
 			curHadOther = true;
+			curQuoted = true;
+			curEndsPlain = false;
 			continue;
 		}
 		if (ch === "(") {
@@ -862,6 +911,14 @@ function simpleCommands(command) {
 			}
 			continue;
 		}
+		if (ch === "&" && (curEndsPlain && /[<>]$/.test(cur) || command[i + 1] === ">")) {
+			if (!hasToken) curStartsPlain = true;
+			cur += ch;
+			hasToken = true;
+			curHadOther = true;
+			curEndsPlain = true;
+			continue;
+		}
 		if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") {
 			flushCommand();
 			continue;
@@ -870,13 +927,31 @@ function simpleCommands(command) {
 			flushToken();
 			continue;
 		}
+		if (!hasToken) curStartsPlain = true;
 		cur += ch;
 		hasToken = true;
 		curHadOther = true;
+		curEndsPlain = true;
 	}
 	flushCommand();
 	return result;
 }
+/** Words the shell reads before a command without their being its program. */
+var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
+	"if",
+	"then",
+	"else",
+	"elif",
+	"do",
+	"while",
+	"until",
+	"!",
+	"{"
+]);
+/** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `&>`). */
+var REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<>|>|<)|&>>?)$/;
+/** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `&>log`). */
+var REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/;
 /** True when the program's word runs `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
 function isDwExecutable(cmd) {
 	if (!cmd.exeSingleQuoted && /^\$\{?DW\}?$/.test(cmd.exe)) return true;
@@ -1028,7 +1103,9 @@ function isGuiToolCall(tool, args) {
 	return command !== "" && simpleCommands(command).some(isGuiExecutable);
 }
 /**
-* True when a tool call acts on another app: only such a call waits while the user types in the HUD.
+* True when a tool call acts on another app, or closes the HUD or starts it anew (`dw end`, `dw clear`, `dw start`,
+* `dw resume`: the text being typed would go with its Input box): only such a call waits while the user types in
+* the HUD.
 *
 * Why it exists: `PreToolUse` once held every `dw` command while the user typed, also `dw say`, `dw explain` and
 * `dw note`, which only show something (issue 96). The rule is the shared one ({@link waitsWhileTyping} of
