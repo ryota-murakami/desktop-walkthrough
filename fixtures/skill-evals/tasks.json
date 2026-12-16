@@ -20,10 +20,10 @@
     "id": "pause-reading",
     "prompt": "`$DW wait-user --read \"ページ 3 を読んでください\"` ended with exit status 1 (中断). What do you run next?",
     "must": [
-      "\\$DW say"
+      "(?i)wait"
     ],
     "must_not": [
-      "(^|\\n)[ \\t]*\\$DW focus-chat"
+      "(^|\\n)[ \\t]*\\$DW (focus-chat|say)\\b"
     ]
   },
   {
