@@ -111,7 +111,7 @@ function LiveSection({ fixture }: { fixture: LiveFixture }) {
 
 /**
  * The live area's gallery: each sample turn of the protocol's live fixtures at two widths, with a
- * clock you drive, to check the Spinner line, the Input box and the footer in a browser.
+ * clock you drive, to check the Spinner line and the footer in a browser.
  *
  * Why it exists: the Spinner line depends on how long things have lasted, which cannot be shown from a
  * still document. Rendered by the development gallery (`gallery/main.tsx`); not part of the built page.

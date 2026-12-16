@@ -234,19 +234,13 @@ export const liveDocumentSchema = z.object({
 })
 export type LiveDocument = z.infer<typeof liveDocumentSchema>
 
-/** What the page tells the HUD. */
+/**
+ * What the page tells the HUD: that it has loaded. The page only shows the conversation; the Input box
+ * is the HUD's own (`hud/InputBox.swift`), so a Prompt, an interrupt and the box's keyboard and Draft
+ * never pass through the page.
+ */
 export const pageMessageSchema = z.discriminatedUnion('type', [
   /** The page has loaded and takes documents. */
   z.object({ type: z.literal('ready') }),
-  /** The user sent a Prompt from the Input box. */
-  z.object({ type: z.literal('submit'), text: z.string() }),
-  /** The user asked to stop the running turn (Esc on an empty Input box while a turn runs). */
-  z.object({ type: z.literal('interrupt') }),
-  /** The user is done with the Input box: the keyboard goes back to the app they came from (Esc on an empty Input box while nothing runs). */
-  z.object({ type: z.literal('release') }),
-  /** The Input box took or lost the keyboard. */
-  z.object({ type: z.literal('focus'), isFocused: z.boolean() }),
-  /** The Input box holds a draft, or no longer does: while it does, the agent's GUI steps wait. */
-  z.object({ type: z.literal('draft'), hasDraft: z.boolean() }),
 ])
 export type PageMessage = z.infer<typeof pageMessageSchema>

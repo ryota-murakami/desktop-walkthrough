@@ -1,5 +1,5 @@
 import type { LiveDocument } from '@dw/protocol'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { LiveArea } from './LiveArea'
@@ -16,11 +16,6 @@ function busy(fields: Partial<LiveDocument>): LiveDocument {
     hint: 'esc to interrupt',
     ...fields,
   }
-}
-
-/** What the page has told the HUD since the last reset, without the `ready` message. */
-function posted() {
-  return window.dwMirrorPosted ?? []
 }
 
 beforeEach(() => {
@@ -191,10 +186,10 @@ test('does not turn red while a tool runs, however quiet it is', () => {
   expect(container.querySelector('.spinner-line')?.getAttribute('data-stall')).toBe('0')
 })
 
-test('shows the terminal hint and the mode labels under the box', () => {
+test('shows what the terminal hint says about the Session and the mode labels', () => {
   // Arrange
   const live = busy({
-    hint: '⏵⏵ bypass permissions on · esc to interrupt',
+    hint: '⏵⏵ bypass permissions on · 2 background tasks · esc to interrupt',
     modes: ['focus', 'memory paused'],
   })
 
@@ -203,382 +198,59 @@ test('shows the terminal hint and the mode labels under the box', () => {
 
   // Assert
   expect(container.querySelector('.footer-hint')?.textContent).toBe(
-    '⏵⏵ bypass permissions on · esc to interrupt',
+    '⏵⏵ bypass permissions on · 2 background tasks',
   )
   expect(container.querySelector('.footer-modes')?.textContent).toBe('focus & memory paused')
 })
 
-test('hides the hint about interrupting while the box holds a draft and brings it back when emptied', () => {
+test("never draws the terminal's hints about its own input", () => {
   // Arrange
-  const { container } = render(<LiveArea live={busy({ hint: '⏵⏵ accept edits on · esc to interrupt' })} />)
-  const box = screen.getByLabelText('Prompt')
+  const live = busy({ hint: '⏵⏵ accept edits on · esc to interrupt · ? for shortcuts' })
 
   // Act
-  fireEvent.change(box, { target: { value: 'draft' } })
-  const withDraft = container.querySelector('.footer-hint')?.textContent
-  fireEvent.change(box, { target: { value: '' } })
-  const emptied = container.querySelector('.footer-hint')?.textContent
+  const { container } = render(<LiveArea live={live} />)
 
   // Assert
-  expect(withDraft).toBe('⏵⏵ accept edits on')
-  expect(emptied).toBe('⏵⏵ accept edits on · esc to interrupt')
+  expect(container.querySelector('.footer-hint')?.textContent).toBe('⏵⏵ accept edits on')
 })
 
-test('window.dwMirror.focusInput puts the keyboard in the box', async () => {
+test('draws no footer when the terminal hint is about its own input alone', () => {
   // Arrange
-  render(<LiveArea live={undefined} />)
+  const live = busy({ hint: 'esc to interrupt' })
+
+  // Act
+  const { container } = render(<LiveArea live={live} />)
+
+  // Assert
+  expect(container.querySelector('.footer')).toBeNull()
+})
+
+test("holds no text box: the HUD's Input box is the one place to type", () => {
+  // Arrange
+  const live = busy({ hint: '⏵⏵ accept edits on · esc to interrupt' })
+
+  // Act
+  const { container } = render(<LiveArea live={live} />)
+
+  // Assert
+  expect(container.querySelector('textarea, input, [contenteditable]')).toBeNull()
+  expect(screen.queryByLabelText('Prompt')).toBeNull()
+})
+
+test('offers the HUD the transcript, the live state and the scroll, and no way to focus a box', async () => {
+  // Arrange
   const { installHost } = await import('../host')
+
+  // Act
   installHost()
 
-  // Act
-  act(() => {
-    window.dwMirror?.focusInput()
-  })
-
   // Assert
-  expect(document.activeElement).toBe(screen.getByLabelText('Prompt'))
-})
-
-test('tells the HUD when the box takes and loses the keyboard', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText('Prompt')
-
-  // Act
-  fireEvent.focus(box)
-  fireEvent.blur(box)
-
-  // Assert
-  expect(posted()).toEqual([
-    { type: 'focus', isFocused: true },
-    { type: 'focus', isFocused: false },
+  expect(Object.keys(window.dwMirror ?? {}).toSorted()).toEqual([
+    'receiveLive',
+    'receiveTranscript',
+    'scrollToBottom',
   ])
-})
-
-test('tells the HUD about a draft once when the box goes from empty to not empty, not on every key', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText('Prompt')
-
-  // Act
-  fireEvent.change(box, { target: { value: 'h' } })
-  fireEvent.change(box, { target: { value: 'he' } })
-  fireEvent.change(box, { target: { value: 'hel' } })
-  fireEvent.change(box, { target: { value: '' } })
-
-  // Assert
-  expect(posted()).toEqual([
-    { type: 'draft', hasDraft: true },
-    { type: 'draft', hasDraft: false },
-  ])
-})
-
-test('Enter sends the prompt and empties the box', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Prompt')
-  fireEvent.change(box, { target: { value: 'run the tests' } })
-  window.dwMirrorPosted = []
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Enter' })
-
-  // Assert
-  expect(posted()).toEqual([
-    { type: 'submit', text: 'run the tests' },
-    { type: 'draft', hasDraft: false },
-  ])
-  expect(box.value).toBe('')
-})
-
-test('Enter in an empty box sends nothing', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText('Prompt')
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Enter' })
-
-  // Assert
-  expect(posted()).toEqual([])
-})
-
-test('Enter while converting Japanese text does not send the prompt', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Prompt')
-  fireEvent.change(box, { target: { value: 'にほんご' } })
-  window.dwMirrorPosted = []
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
-  fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 })
-
-  // Assert
-  expect(posted()).toEqual([])
-  expect(box.value).toBe('にほんご')
-})
-
-test('Shift+Enter does not send the prompt', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText('Prompt')
-  fireEvent.change(box, { target: { value: 'line one' } })
-  window.dwMirrorPosted = []
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Enter', shiftKey: true })
-
-  // Assert
-  expect(posted()).toEqual([])
-})
-
-test('Option+Enter adds a new line instead of sending', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Prompt')
-  fireEvent.change(box, { target: { value: 'one' } })
-  box.setSelectionRange(3, 3)
-  window.dwMirrorPosted = []
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Enter', altKey: true })
-
-  // Assert
-  expect(box.value).toBe('one\n')
-  expect(posted()).toEqual([])
-})
-
-test('Esc on an empty box stops the running turn', () => {
-  // Arrange
-  render(<LiveArea live={busy({})} />)
-
-  // Act
-  fireEvent.keyDown(screen.getByLabelText('Prompt'), { key: 'Escape' })
-
-  // Assert
-  expect(posted()).toEqual([{ type: 'interrupt' }])
-})
-
-test('Esc on an empty box gives the keyboard back when nothing runs', () => {
-  // Arrange
-  render(<LiveArea live={{ v: 1, isBusy: false }} />)
-
-  // Act
-  fireEvent.keyDown(screen.getByLabelText('Prompt'), { key: 'Escape' })
-
-  // Assert
-  expect(posted()).toEqual([{ type: 'release' }])
-})
-
-/**
- * Stand in for WebKit's editing command: `document.execCommand('delete')` removes the selected text through the
- * box's own editing, which WebKit puts on its undo stack, and fires an input event. The test environment has no
- * editing commands. Returns the commands asked for, each with the selection it was asked for over.
- */
-function standInForEditing(box: HTMLTextAreaElement) {
-  const asked: { command: string; selected: string }[] = []
-  Object.defineProperty(document, 'execCommand', {
-    configurable: true,
-    value: (command: string) => {
-      asked.push({ command, selected: box.value.slice(box.selectionStart, box.selectionEnd) })
-      if (command !== 'delete') return false
-      const start = box.selectionStart
-      const kept = box.value.slice(0, start) + box.value.slice(box.selectionEnd)
-      // Editing changes the text under React's own setter, as WebKit's does: React then sees the input event's change
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, kept)
-      box.setSelectionRange(start, start)
-      box.dispatchEvent(new Event('input', { bubbles: true }))
-      return true
-    },
-  })
-  return asked
-}
-
-afterEach(() => {
-  Reflect.deleteProperty(document, 'execCommand')
-})
-
-/** The box with a draft and the caret in it, the HUD's messages read from here on. */
-function boxWithDraft(text: string) {
-  const view = render(<LiveArea live={busy({ hint: '⏵⏵ accept edits on · esc to interrupt' })} />)
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Prompt')
-  fireEvent.change(box, { target: { value: text } })
-  box.setSelectionRange(4, 4)
-  window.dwMirrorPosted = []
-  return { ...view, box, hint: () => view.container.querySelector('.footer-hint')?.textContent }
-}
-
-test('Esc on a box with text selects all of it, says Esc again to clear under the box, and stops nothing', () => {
-  // Arrange
-  const { box, hint } = boxWithDraft('half written')
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Escape' })
-
-  // Assert
-  expect(posted()).toEqual([])
-  expect(box.value).toBe('half written')
-  expect([box.selectionStart, box.selectionEnd]).toEqual([0, 12])
-  expect(hint()).toBe('Esc again to clear')
-})
-
-test('a second Esc empties the box through its own editing, so that undo brings the text back', () => {
-  // Arrange
-  const { box, hint } = boxWithDraft('half written')
-  const asked = standInForEditing(box)
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Escape' })
-  fireEvent.keyDown(box, { key: 'Escape' })
-
-  // Assert
-  expect(asked).toEqual([{ command: 'delete', selected: 'half written' }])
-  expect(box.value).toBe('')
-  expect(posted()).toEqual([{ type: 'draft', hasDraft: false }])
-  expect(hint()).toBe('⏵⏵ accept edits on · esc to interrupt')
-})
-
-test('another key, a click, a lost focus or 3 s end the wait for the second Esc, and the next Esc selects again', () => {
-  // Arrange
-  const { box, hint } = boxWithDraft('half written')
-  const asked = standInForEditing(box)
-  const endings: [string, () => void][] = [
-    ['another key', () => fireEvent.keyDown(box, { key: 'ArrowLeft' })],
-    ['a click', () => fireEvent.mouseDown(box)],
-    ['a lost focus', () => fireEvent.blur(box)],
-    ['3 s', () => act(() => vi.advanceTimersByTime(3000))],
-  ]
-
-  // Act
-  const seen = endings.map(([name, end]) => {
-    fireEvent.keyDown(box, { key: 'Escape' })
-    end()
-    const hintAfter = hint()
-    fireEvent.keyDown(box, { key: 'Escape' })
-    const hintAgain = hint()
-    end()
-    return `${name}: ${hintAfter} / ${hintAgain}`
-  })
-
-  // Assert
-  expect(seen).toEqual([
-    'another key: ⏵⏵ accept edits on / Esc again to clear',
-    'a click: ⏵⏵ accept edits on / Esc again to clear',
-    'a lost focus: ⏵⏵ accept edits on / Esc again to clear',
-    '3 s: ⏵⏵ accept edits on / Esc again to clear',
-  ])
-  expect(asked).toEqual([])
-  expect(box.value).toBe('half written')
-})
-
-test('text selected with Command-A is not cleared by one Esc', () => {
-  // Arrange
-  const { box, hint } = boxWithDraft('half written')
-  const asked = standInForEditing(box)
-  box.select()
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Escape' })
-
-  // Assert
-  expect(asked).toEqual([])
-  expect(box.value).toBe('half written')
-  expect(hint()).toBe('Esc again to clear')
-})
-
-test('for 2 s after a clear Esc stops nothing, so a third press does not stop the turn', () => {
-  // Arrange
-  const { box } = boxWithDraft('half written')
-  standInForEditing(box)
-  fireEvent.keyDown(box, { key: 'Escape' })
-  fireEvent.keyDown(box, { key: 'Escape' })
-  window.dwMirrorPosted = []
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Escape' })
-  const atOnce = posted()
-  act(() => vi.advanceTimersByTime(2000))
-  fireEvent.keyDown(box, { key: 'Escape' })
-
-  // Assert
-  expect(atOnce).toEqual([])
-  expect(posted()).toEqual([{ type: 'interrupt' }])
-})
-
-test('a held Esc counts as one press: it selects the text and never clears it, and stops a turn once', () => {
-  // Arrange
-  const { box, hint } = boxWithDraft('half written')
-  const asked = standInForEditing(box)
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Escape' })
-  fireEvent.keyDown(box, { key: 'Escape', repeat: true })
-  fireEvent.keyDown(box, { key: 'Escape', repeat: true })
-  const held = { value: box.value, hint: hint(), asked: [...asked] }
-  fireEvent.change(box, { target: { value: '' } })
-  window.dwMirrorPosted = []
-  fireEvent.keyDown(box, { key: 'Escape' })
-  fireEvent.keyDown(box, { key: 'Escape', repeat: true })
-
-  // Assert
-  expect(held).toEqual({ value: 'half written', hint: 'Esc again to clear', asked: [] })
-  expect(posted()).toEqual([{ type: 'interrupt' }])
-})
-
-test("Esc while an input method converts is the input method's: nothing is selected or cleared", () => {
-  // Arrange
-  const { box, hint } = boxWithDraft('にほんご')
-  const asked = standInForEditing(box)
-
-  // Act
-  fireEvent.keyDown(box, { key: 'Escape', isComposing: true })
-  fireEvent.keyDown(box, { key: 'Escape', keyCode: 229 })
-
-  // Assert
-  expect([box.selectionStart, box.selectionEnd]).toEqual([4, 4])
-  expect(asked).toEqual([])
-  expect(hint()).toBe('⏵⏵ accept edits on')
-  expect(posted()).toEqual([])
-})
-
-test('Up and Down walk through the prompts sent from this page and back to the draft', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Prompt')
-  for (const text of ['first', 'second']) {
-    fireEvent.change(box, { target: { value: text } })
-    fireEvent.keyDown(box, { key: 'Enter' })
-  }
-  fireEvent.change(box, { target: { value: 'typing' } })
-
-  // Act
-  fireEvent.keyDown(box, { key: 'ArrowUp' })
-  const afterUp1 = box.value
-  fireEvent.keyDown(box, { key: 'ArrowUp' })
-  const afterUp2 = box.value
-  fireEvent.keyDown(box, { key: 'ArrowDown' })
-  const afterDown1 = box.value
-  fireEvent.keyDown(box, { key: 'ArrowDown' })
-  const afterDown2 = box.value
-
-  // Assert
-  expect([afterUp1, afterUp2, afterDown1, afterDown2]).toEqual(['second', 'first', 'second', 'typing'])
-})
-
-test('Up does not leave a text of several lines: the arrow moves the caret', () => {
-  // Arrange
-  render(<LiveArea live={undefined} />)
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Prompt')
-  fireEvent.change(box, { target: { value: 'sent' } })
-  fireEvent.keyDown(box, { key: 'Enter' })
-  fireEvent.change(box, { target: { value: 'one\ntwo' } })
-
-  // Act
-  fireEvent.keyDown(box, { key: 'ArrowUp' })
-
-  // Assert
-  expect(box.value).toBe('one\ntwo')
+  expect(window.dwMirrorPosted).toEqual([{ type: 'ready' }])
 })
 
 test('opens the hint line with the pill of the permission mode', () => {
@@ -589,20 +261,18 @@ test('opens the hint line with the pill of the permission mode', () => {
   const { container } = render(<LiveArea live={live} />)
 
   // Assert
-  expect(container.querySelector('.footer-hint')?.textContent).toBe(
-    '⏵⏵ bypass permissions on · 2 shells · esc to interrupt',
-  )
+  expect(container.querySelector('.footer-hint')?.textContent).toBe('⏵⏵ bypass permissions on · 2 shells')
 })
 
 test('shows no pill in the default permission mode', () => {
   // Arrange
-  const live = busy({ permissionMode: 'default', hint: 'esc to interrupt' })
+  const live = busy({ permissionMode: 'default', hint: '2 shells · esc to interrupt' })
 
   // Act
   const { container } = render(<LiveArea live={live} />)
 
   // Assert
-  expect(container.querySelector('.footer-hint')?.textContent).toBe('esc to interrupt')
+  expect(container.querySelector('.footer-hint')?.textContent).toBe('2 shells')
 })
 
 test('writes the note of the permission pill right after it, as the terminal does', () => {
@@ -614,6 +284,6 @@ test('writes the note of the permission pill right after it, as the terminal doe
 
   // Assert
   expect(container.querySelector('.footer-hint')?.textContent).toBe(
-    '⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt',
+    '⏵⏵ bypass permissions on (shift+tab to cycle)',
   )
 })
