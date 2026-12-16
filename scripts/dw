@@ -5429,8 +5429,11 @@ cmd_start() {
   elif [ "$harness" = "antigravity" ]; then echo "bridge:   not loaded in this session: enable desktop-walkthrough in Antigravity Plugins Manager and start a new conversation. The status bar and its settings work without it; the mirror, the message box and stopping mid-command do not"
   elif [ -n "$sid" ] && grep -q "$sid" "$BRIDGE/mod.log" 2>/dev/null; then echo "bridge:   loaded in this session but not answering yet: check $BRIDGE/state.json in a few seconds"
   else echo "bridge:   not loaded in this session: ask the user to run /reload-plugins (or restart the session). The status bar and its settings work without it; the mirror, the message box and stopping mid-command do not"; fi
-  # Only Claude Code's bridge sends a step at another effort: on Antigravity the line would not be true
-  [ "$harness" = antigravity ] || echo "effort:   $(effort_setting) during this walkthrough (dw effort low|medium|high|session)"
+  # Only Claude Code's bridge sends a step at another effort, and only one that is loaded in this session: on
+  # Antigravity, or with no bridge answering, the line would not be true
+  if [ "$harness" != antigravity ] && [ "$bridge" = connected ]; then
+    echo "effort:   $(effort_setting) during this walkthrough (dw effort low|medium|high|session)"
+  fi
   if defaults read com.apple.HIToolbox AppleSelectedInputSources 2>/dev/null | grep -q inputmethod; then
     echo "ime:      an input method is active: enter text by ref (type / set-value) or clipboard, never key by key"
   fi
