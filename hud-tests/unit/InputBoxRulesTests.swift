@@ -46,7 +46,7 @@ func inputBoxKeyTests(_ report: TestReport) {
     // Value: protects=issue 98, its second point: a Return that confirms a conversion never sends, and an Esc that
     //   cancels one never clears or stops, also when the input method forwards the key after it confirmed;
     //   fails_when=a key that began in a composition sends, clears, interrupts or recalls a Prompt;
-    //   no_claim=that the text view notes the composition at key-down (P15)
+    //   no_claim=that the text view notes the composition at key-down (P19)
     report.test("U351", "a Return, an Esc or an arrow that began in a composition is the input method's") { expect in
         // Arrange
         var rule = InputBoxRule()

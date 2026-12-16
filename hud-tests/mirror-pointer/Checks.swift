@@ -5,8 +5,8 @@
 // a draft the user left, on the bar (P12); and a drag of the bar that rests before the release (P13, #75).
 // Issue 98: the box is the HUD's own text view, so the cases read it from the HUD and no longer from the page; and
 // real keys on it: Return, Shift+Return, Option+Return, a backslash and Return, Esc and a letter (P16), the system's
-// Japanese input method (P15), a conversion done again over committed text (P17) and a phrase confirmed by typing
-// on (P18).
+// Japanese input method (P19), a conversion done again over committed text (P17) and a phrase confirmed by typing
+// on (P18). There is no P15 here: that id is hud-preview-pointer-check's (issue 84).
 import AppKit
 import Carbon.HIToolbox
 
@@ -409,7 +409,7 @@ final class MirrorPointerCheck {
         //   whole text, empties the box and gives the keyboard back to TextEdit;
         //   fails_when=a line break sends a half-written Prompt, a held Return sends what the first press left, a key
         //   after Esc replaces the Draft, or Return leaves the HUD in front;
-        //   no_claim=an input method that composes (P15)
+        //   no_claim=an input method that composes (P19)
         var p16 = Expectation()
         leaveDraft("", caret: 0, focused: false)
         other.bringToFront()
@@ -445,7 +445,7 @@ final class MirrorPointerCheck {
         report.record("P16", "Shift+Return, Option+Return and backslash with Return break the line and send nothing; a letter after one Esc replaces nothing; Return sends it all as one Prompt and gives the keyboard back", p16)
     }
 
-    // MARK: P15, P17, P18
+    // MARK: P19, P17, P18
 
     /// Rewrite the Transcript 4 times a second, as a running turn does, until the timer it returns is invalidated.
     func rewriteTranscript() -> Timer {
@@ -458,20 +458,20 @@ final class MirrorPointerCheck {
         }
     }
 
-    /// P15, P17 and P18: the system's Japanese input method on the box, with real keys. Without that input method, or
+    /// P19, P17 and P18: the system's Japanese input method on the box, with real keys. Without that input method, or
     /// with its Live Conversion on (Space then converts nothing), the three cases print `not checked`.
     func japaneseTyping() {
-        let p15Name = "with the Japanese input method, Return confirms a conversion and never sends; three lines joined by Shift+Return go out as one Prompt at the Return after them, while the Transcript is rewritten"
+        let p19Name = "with the Japanese input method, Return confirms a conversion and never sends; three lines joined by Shift+Return go out as one Prompt at the Return after them, while the Transcript is rewritten"
         let p17Name = "while committed text is converted again, the Draft file holds the whole text from before the conversion"
         let p18Name = "a phrase the input method confirmed as the user typed on is in the Draft file while the next phrase is still being composed"
         let before = InputSource.current()
         // Live Conversion is on unless the user turned it off: typing then converts by itself and Space picks nothing
         let liveConversion = CFPreferencesCopyAppValue("JIMPrefLiveConversionKey" as CFString, "com.apple.inputmethod.Kotoeri" as CFString) as? Bool ?? true
         guard !liveConversion, InputSource.select(InputSource.japanese) else {
-            report.notChecked("P15", p15Name)
+            report.notChecked("P19", p19Name)
             report.notChecked("P17", p17Name)
             report.notChecked("P18", p18Name)
-            print("P15, P17, P18: not checked because \(liveConversion ? "Live Conversion is on (com.apple.inputmethod.Kotoeri JIMPrefLiveConversionKey)" : "this system has no Japanese input method (\(InputSource.japanese))")")
+            print("P19, P17, P18: not checked because \(liveConversion ? "Live Conversion is on (com.apple.inputmethod.Kotoeri JIMPrefLiveConversionKey)" : "this system has no Japanese input method (\(InputSource.japanese))")")
             if let before { _ = InputSource.select(before) }
             return
         }
@@ -486,7 +486,7 @@ final class MirrorPointerCheck {
         //   fails_when=a confirming Return sends, at once or by its repeats, a key is lost while the page is redrawn,
         //   or the Prompt is cut;
         //   no_claim=other input methods; how long a key takes (scripts/hud-typing-bench)
-        var p15 = Expectation()
+        var p19 = Expectation()
         leaveDraft("", caret: 0, focused: false)
         other.bringToFront()
         let linesBefore = inboxTexts().count
@@ -508,17 +508,17 @@ final class MirrorPointerCheck {
         hands.key(CGKeyCode(kVK_Return), flags: [])
         let sent = Array(inboxTexts().dropFirst(linesBefore)), afterSend = box()
         rewriting.invalidate()
-        p15.equal(composing.0, true, "a composition open after n, i, h, o, n, g, o")
-        p15.equal(composing.1, "変換中 · ⏎ で確定", "the hint row while the composition is open")
-        p15.equal(composing.2, false, "the send button enabled while the composition is open")
-        p15.equal(confirmed.text, "日本語", "the text after Space and a held Return that confirms (\(confirmed))")
-        p15.equal(sentByConfirming, 0, "inbox lines written by the held Return that confirms")
-        p15.equal(hintAfterConfirming, "⇧⏎ 改行 · Esc 2 回で消去", "the hint row after the conversion was confirmed")
-        p15.equal(threeLines.text, "日本語\n日本語\n日本語", "the text after two more lines joined by Shift+Return (\(threeLines))")
-        p15.equal(sentByThreeLines, 0, "inbox lines written before the last Return")
-        p15.equal(sent, ["日本語\n日本語\n日本語"], "the inbox lines the last Return wrote")
-        p15.equal(afterSend.text, "", "the box's text after the last Return")
-        report.record("P15", p15Name, p15)
+        p19.equal(composing.0, true, "a composition open after n, i, h, o, n, g, o")
+        p19.equal(composing.1, "変換中 · ⏎ で確定", "the hint row while the composition is open")
+        p19.equal(composing.2, false, "the send button enabled while the composition is open")
+        p19.equal(confirmed.text, "日本語", "the text after Space and a held Return that confirms (\(confirmed))")
+        p19.equal(sentByConfirming, 0, "inbox lines written by the held Return that confirms")
+        p19.equal(hintAfterConfirming, "⇧⏎ 改行 · Esc 2 回で消去", "the hint row after the conversion was confirmed")
+        p19.equal(threeLines.text, "日本語\n日本語\n日本語", "the text after two more lines joined by Shift+Return (\(threeLines))")
+        p19.equal(sentByThreeLines, 0, "inbox lines written before the last Return")
+        p19.equal(sent, ["日本語\n日本語\n日本語"], "the inbox lines the last Return wrote")
+        p19.equal(afterSend.text, "", "the box's text after the last Return")
+        report.record("P19", p19Name, p19)
 
         // Value: protects=issue 98's review: the Draft file is the only copy across a restart, and a conversion done
         //   again over committed text (Control+Shift+R) must not take that text out of it: for the 3 s the conversion

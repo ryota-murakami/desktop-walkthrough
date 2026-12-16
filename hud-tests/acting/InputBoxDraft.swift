@@ -368,7 +368,7 @@ extension ActingCheck {
         //   fails_when=only keys feed the Draft and the hold, a tool's new line sends a Prompt half spoken, the first
         //   Esc or the undo selects everything and the next insertion replaces the Draft, or Esc, Command-A, Esc
         //   clears the Draft;
-        //   no_claim=real keys and a real composition (P11, P15, P16); that undo after typing takes back the clear
+        //   no_claim=real keys and a real composition (P11, P16, P19); that undo after typing takes back the clear
         //   alone (the app's event loop ends each event's undo group; this check's one callback does not)
         var w154 = Expectation()
         // Arrange: an empty box without the keyboard
@@ -520,7 +520,7 @@ extension ActingCheck {
         //   why_new=P17 and P18 show it with the system's Japanese input method, where one is installed; nothing
         //   showed it on a system without one, and nothing typed over a selection;
         //   seam=the input method's own calls, made by the check: setMarkedText and insertText of NSTextInputClient;
-        //   no_claim=which calls the system's input method makes for its keys (P15, P17, P18)
+        //   no_claim=which calls the system's input method makes for its keys (P17 to P19)
         var w173 = Expectation()
         let composed = hud.inputBox.textView
         let noRange = NSRange(location: NSNotFound, length: 0)

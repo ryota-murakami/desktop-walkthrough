@@ -148,7 +148,8 @@ jobs:
 
       # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
       # the Transcript being rewritten: no key lost, the right text at the end, a median of 50 ms and a 95th
-      # percentile of 100 ms at most. Idle rows only: a runner's busy rows say nothing a Mac's would
+      # percentile of 100 ms at most (a row whose times alone are over is measured twice more and the middle run of
+      # the three counts). Idle rows only: a runner's busy rows say nothing a Mac's would
       - name: The Input box's typing bench
         run: scripts/hud-typing-bench --keys 30 --check --idle-only
 
