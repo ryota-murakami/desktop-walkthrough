@@ -42,7 +42,8 @@ test('a long command output reaches the Mirror as its first lines and the size o
 
 // Value: protects=issue 113: the Mirror shows a tool's result, a Prompt and a reply as they are, also when they hold a
 //   token: nothing is masked on the HUD;
-//   fails_when=clipValue, clipText or the row builder puts a text through a masker again (the Row shows `•••`);
+//   fails_when=clipValue, clipText or the row builder puts a text through a masker again (the Row shows `•••`), for a
+//   Prompt, a reply, or a tool's input and output (the output handed with the row, and the one kept from the result);
 //   no_claim=the bar and the feed (hooks/register.test.ts) and a Handout (scripts/handout-check)
 test('a tool result, a Prompt and a reply with a token in them reach the Mirror as they are', () => {
   // Arrange
@@ -58,10 +59,38 @@ test('a tool result, a Prompt and a reply with a token in them reach the Mirror 
     component: 'AssistantMessage',
     props: { text: `I sent Authorization: Bearer ${TOKEN}`, isFirstOfReply: true },
   }
+  // A call whose output the terminal hands with the row, and one whose output the Bridge kept from the result
+  const shown = {
+    component: 'ToolUse',
+    props: {
+      tool: 'Bash',
+      input: { command: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me` },
+      isRunning: false,
+      isInterrupted: false,
+      isErrored: false,
+      output: { stdout: `Authorization: Bearer ${TOKEN}` },
+    },
+  }
+  const kept = {
+    component: 'ToolUse',
+    props: {
+      tool: 'Bash',
+      input: { command: 'env' },
+      isRunning: false,
+      isInterrupted: false,
+      isErrored: false,
+    },
+    result: { output: { stdout: `API_KEY=${TOKEN}` } },
+  }
 
   // Act
   const carried = clipValue(result)
-  const rows = [buildRow('p1', prompt as never), buildRow('r1', reply as never)]
+  const rows = [
+    buildRow('p1', prompt as never),
+    buildRow('r1', reply as never),
+    buildRow('t1', shown as never),
+    buildRow('t2', kept as never),
+  ]
 
   // Assert
   expect(carried).toEqual({
@@ -71,6 +100,26 @@ test('a tool result, a Prompt and a reply with a token in them reach the Mirror 
   expect(rows).toEqual([
     { kind: 'prompt', id: 'p1', text: `send Authorization: Bearer ${TOKEN}`, origin: 'human' },
     { kind: 'reply', id: 'r1', text: `I sent Authorization: Bearer ${TOKEN}`, isFirstOfReply: true },
+    {
+      kind: 'tool',
+      id: 't1',
+      tool: 'Bash',
+      input: { command: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me` },
+      isRunning: false,
+      isErrored: false,
+      isInterrupted: false,
+      output: { stdout: `Authorization: Bearer ${TOKEN}` },
+    },
+    {
+      kind: 'tool',
+      id: 't2',
+      tool: 'Bash',
+      input: { command: 'env' },
+      isRunning: false,
+      isErrored: false,
+      isInterrupted: false,
+      output: { stdout: `API_KEY=${TOKEN}` },
+    },
   ])
 })
 
