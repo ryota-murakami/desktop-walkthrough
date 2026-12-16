@@ -733,31 +733,54 @@ function maskSecrets(text) {
 		});
 	}, text);
 }
-// src/classify.ts
+// ../../hooks/commands.ts
 /**
-* Split a shell command string into simple commands (executable + first arg) while respecting
-* single quotes, double quotes, backslash escapes, and `$(...)` command substitutions.
+* Split a shell command into its simple commands, respecting single quotes, double quotes, backslash escapes,
+* `$(...)` and backtick command substitutions. The program of a simple command is its first word that is not a
+* `VAR=value` assignment, a redirection (`2>/dev/null cmd`, `> out cmd`) or a word the shell reads before a command
+* (`then cmd`, `do cmd`, `! cmd`, `{ cmd`).
+*
+* What it does not read: the lines of a here-document are taken for commands (which can only add a command, never
+* hide one), a substitution ends the command it stands in (the words after it start another), and a program made
+* at run time (`eval "$x"`, an alias, a function) is not followed.
+*
+* @param command - The command line as the agent wrote it.
+* @returns The simple commands in the order they appear; a substitution's commands come before the rest of the
+*   command that holds it.
+*
+* @example
+* simpleCommands('cd a && "$DW" say "use dw press"')
+* // [{ exe: 'cd', … }, { exe: '$DW', firstArg: 'say', words: ['say', 'use dw press'], … }]
 */
-function extractSimpleCommands(command) {
+function simpleCommands(command) {
 	const result = [];
 	let tokens = [];
 	let cur = "";
 	let hasToken = false;
 	let curSingleQuoted = false;
 	let curHadOther = false;
+	let curQuoted = false;
+	let curStartsPlain = false;
+	let curEndsPlain = false;
 	let inSingle = false;
 	let inDouble = false;
+	let backtickResumesDouble = false;
 	const subshellFrames = [];
 	const flushToken = () => {
 		if (!hasToken) return;
 		tokens.push({
 			value: cur,
-			singleQuoted: curSingleQuoted && !curHadOther
+			singleQuoted: curSingleQuoted && !curHadOther,
+			quoted: curQuoted,
+			startsPlain: curStartsPlain
 		});
 		cur = "";
 		hasToken = false;
 		curSingleQuoted = false;
 		curHadOther = false;
+		curQuoted = false;
+		curStartsPlain = false;
+		curEndsPlain = false;
 	};
 	const flushCommand = () => {
 		flushToken();
@@ -765,6 +788,18 @@ function extractSimpleCommands(command) {
 		while (idx < tokens.length) {
 			const tok = tokens[idx];
 			if (!tok.singleQuoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value)) {
+				idx += 1;
+				continue;
+			}
+			if (!tok.quoted && SHELL_KEYWORDS.has(tok.value)) {
+				idx += 1;
+				continue;
+			}
+			if (!tok.quoted && REDIRECTION_ALONE.test(tok.value)) {
+				idx += 2;
+				continue;
+			}
+			if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) {
 				idx += 1;
 				continue;
 			}
@@ -776,7 +811,8 @@ function extractSimpleCommands(command) {
 			result.push({
 				exe: exeTok.value,
 				exeSingleQuoted: exeTok.singleQuoted,
-				...argTok ? { firstArg: argTok.value } : {}
+				...argTok ? { firstArg: argTok.value } : {},
+				words: tokens.slice(idx + 1).map((tok) => tok.value)
 			});
 		}
 		tokens = [];
@@ -788,16 +824,24 @@ function extractSimpleCommands(command) {
 			else {
 				cur += ch;
 				hasToken = true;
+				curEndsPlain = false;
 			}
 			continue;
 		}
 		if (inDouble) {
 			if (ch === "\"") inDouble = false;
-			else if (ch === "\\" && i + 1 < command.length) {
+			else if (ch === "`") {
+				flushCommand();
+				inDouble = false;
+				backtickResumesDouble = true;
+			} else if (ch === "\\" && i + 1 < command.length) {
 				i += 1;
-				cur += command[i];
-				hasToken = true;
-				curHadOther = true;
+				if (command[i] !== "\n") {
+					cur += command[i];
+					hasToken = true;
+					curHadOther = true;
+					curEndsPlain = false;
+				}
 			} else if (ch === "$" && command[i + 1] === "(") {
 				flushCommand();
 				subshellFrames.push({
@@ -810,6 +854,7 @@ function extractSimpleCommands(command) {
 				cur += ch;
 				hasToken = true;
 				curHadOther = true;
+				curEndsPlain = false;
 			}
 			continue;
 		}
@@ -817,19 +862,35 @@ function extractSimpleCommands(command) {
 			inSingle = true;
 			hasToken = true;
 			curSingleQuoted = true;
+			curQuoted = true;
 			continue;
 		}
 		if (ch === "\"") {
 			inDouble = true;
 			hasToken = true;
 			curHadOther = true;
+			curQuoted = true;
+			continue;
+		}
+		if (ch === "`") {
+			flushCommand();
+			if (backtickResumesDouble) {
+				backtickResumesDouble = false;
+				inDouble = true;
+				hasToken = true;
+				curHadOther = true;
+				curQuoted = true;
+			}
 			continue;
 		}
 		if (ch === "\\" && i + 1 < command.length) {
 			i += 1;
+			if (command[i] === "\n") continue;
 			cur += command[i];
 			hasToken = true;
 			curHadOther = true;
+			curQuoted = true;
+			curEndsPlain = false;
 			continue;
 		}
 		if (ch === "(") {
@@ -850,6 +911,14 @@ function extractSimpleCommands(command) {
 			}
 			continue;
 		}
+		if (ch === "&" && (curEndsPlain && /[<>]$/.test(cur) || command[i + 1] === ">")) {
+			if (!hasToken) curStartsPlain = true;
+			cur += ch;
+			hasToken = true;
+			curHadOther = true;
+			curEndsPlain = true;
+			continue;
+		}
 		if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") {
 			flushCommand();
 			continue;
@@ -858,22 +927,138 @@ function extractSimpleCommands(command) {
 			flushToken();
 			continue;
 		}
+		if (!hasToken) curStartsPlain = true;
 		cur += ch;
 		hasToken = true;
 		curHadOther = true;
+		curEndsPlain = true;
 	}
 	flushCommand();
 	return result;
 }
-/** True when a command executable token invokes `dw` (bare, path-qualified, or `$DW` / `${DW}`). */
+/** Words the shell reads before a command without their being its program. */
+var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
+	"if",
+	"then",
+	"else",
+	"elif",
+	"do",
+	"while",
+	"until",
+	"!",
+	"{"
+]);
+/** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `&>`). */
+var REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<>|>|<)|&>>?)$/;
+/** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `&>log`). */
+var REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/;
+/** True when the program's word runs `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
 function isDwExecutable(cmd) {
 	if (!cmd.exeSingleQuoted && /^\$\{?DW\}?$/.test(cmd.exe)) return true;
 	return cmd.exe.slice(cmd.exe.lastIndexOf("/") + 1) === "dw";
 }
+/** True when the program's word runs `agent-desktop`, by its name or by its path. */
+function isAgentDesktopExecutable(cmd) {
+	return cmd.exe.slice(cmd.exe.lastIndexOf("/") + 1) === "agent-desktop";
+}
+/**
+* The `dw` commands that wait for a user who types: those that bring a window forward, send keys or clicks, or drive
+* Terminal and the IDE, and those that close the HUD or start it anew (`start`, `resume`, `end`, `clear`), which
+* would take the Mirror's Input box away with the text being typed in it.
+*/
+var HELD_SUBCOMMANDS = /* @__PURE__ */ new Set([
+	"ad",
+	"press",
+	"click-xy",
+	"front",
+	"stage",
+	"code",
+	"term",
+	"debug",
+	"keycast",
+	"layout",
+	"focus-chat",
+	"start",
+	"resume",
+	"end",
+	"clear"
+]);
+/** Programs that run another command given to them as words or as text: what they run cannot be read off the words. */
+var OPAQUE_PROGRAMS = /* @__PURE__ */ new Set([
+	"eval",
+	"sh",
+	"bash",
+	"zsh",
+	"sudo",
+	"env",
+	"command",
+	"exec",
+	"nohup",
+	"time",
+	"xargs",
+	"npx",
+	"bunx",
+	"pnpm"
+]);
+/**
+* In a command that cannot be read word by word: text that looks like a command that waits. `dw` is found by its
+* name or by the manual's `$DW` / `${DW}` (so `command "$DW" front w-42` waits), with the quote that closes it.
+*/
+var ACTING_TEXT = /agent-desktop|(?:(?:^|[\s;&|(/"'`])dw|\$\{?DW\}?)["']?\s+(?:(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)|note\s[^;&|\n]*--code(?:[\s=]|$))/;
+/** True when the simple command acts on another app, or closes the HUD or starts it anew. */
+function actsOnAnotherApp(cmd) {
+	if (isAgentDesktopExecutable(cmd)) return true;
+	if (!isDwExecutable(cmd)) return false;
+	if (HELD_SUBCOMMANDS.has(cmd.firstArg ?? "")) return true;
+	return cmd.firstArg === "note" && cmd.words.some((word) => word === "--code" || word.startsWith("--code="));
+}
+/** True when what the simple command runs is not in its words: a variable as the program, or a program that runs another. */
+function isOpaque(cmd) {
+	if (isDwExecutable(cmd)) return false;
+	if (!cmd.exeSingleQuoted && cmd.exe.startsWith("$")) return true;
+	return OPAQUE_PROGRAMS.has(cmd.exe.slice(cmd.exe.lastIndexOf("/") + 1));
+}
+/**
+* True for a shell command that acts on another app, or that closes the HUD or starts it anew: only such a command
+* waits while the user types a message.
+*
+* Why it exists: the wait once held every command with `dw` or `desktop-walkthrough` in its text. A line on the bar
+* (`dw say`), a page (`dw explain`), a Note (`dw note`) and even a file written into the record folder waited while
+* the user typed, and the answer to their question was not shown (issue 96; 41 s and 7 s of a 64 s wait measured
+* on 2026-12-16). What only shows something on the HUD takes no keyboard and does not wait.
+* Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`, before a command runs.
+*
+* @param command - The command's text.
+* @returns
+* - True: a simple command that runs `agent-desktop`, or `dw` with `ad`, `press`, `click-xy`, `front`, `stage`,
+*   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, `start`, `resume`, `end`, `clear`, or `note` with a
+*   `--code` word
+* - True: a command whose program cannot be read off its words (`$AD click`, `bash -c "…"`, `sudo …`) and whose
+*   text names `agent-desktop` or an acting `dw` command: a click must not slip through while the user types
+* - False: every other command, also one that only names such a command inside a quoted sentence, or a file of
+*   the skill
+*
+* @example
+* waitsWhileTyping('$DW ad click @e1')                                  // true
+* waitsWhileTyping('/opt/homebrew/bin/agent-desktop press Return')      // true
+* waitsWhileTyping('$DW say "次は dw press Return を使います"')            // false
+* waitsWhileTyping('cat >> ~/.config/desktop-walkthrough/x/README.md')  // false
+*/
+function waitsWhileTyping(command) {
+	const commands = simpleCommands(command);
+	if (commands.some(actsOnAnotherApp)) return true;
+	return commands.some(isOpaque) && ACTING_TEXT.test(command);
+}
+// src/classify.ts
+/**
+* Antigravity tool classification and status-bar formatting, mirroring `hooks/register.ts`.
+*
+* Why it exists: the HUD decides whether the bar shows `<Agent> using Mac`, `スキル更新中`,
+* `待機中`, or `その他作業中`, and whether an un-narrated tool replaces the status line.
+*/
 /** True when a command executable token invokes `dw` or `agent-desktop`. */
 function isGuiExecutable(cmd) {
-	if (isDwExecutable(cmd)) return true;
-	return cmd.exe.slice(cmd.exe.lastIndexOf("/") + 1) === "agent-desktop";
+	return isDwExecutable(cmd) || isAgentDesktopExecutable(cmd);
 }
 /** Files belonging to this skill's own source or private notes. */
 var SKILL_FILE = /(skills|plugins|repository)\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/;
@@ -881,7 +1066,7 @@ var SKILL_FILE = /(skills|plugins|repository)\/desktop-walkthrough\/|\.config\/d
 var SKILL_COMMAND = /desktop-walkthrough\/(hud|hooks|packages|explainer|references|\.claude-plugin|\.antigravity-plugin|hooks\.json|SKILL\.md|README\.md|scripts\/(check|agy-hook|hud-unit|hud-acting-check|hud-preview-check|dw-check|handout-check))|cd\s+\S*(skills|plugins|repository)\/desktop-walkthrough(?![\w/.-])|\bStatusHUD\b|\bDW_HOME=/;
 /** True when any simple command in `command` runs `dw wait-user` or `dw ask`. */
 function isWaitCommand(command) {
-	return extractSimpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "wait-user" || cmd.firstArg === "ask"));
+	return simpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "wait-user" || cmd.firstArg === "ask"));
 }
 /** Antigravity tools that exist solely to wait for the user or a timer. */
 var WAITING_TOOLS = /* @__PURE__ */ new Set(["ask_question", "schedule"]);
@@ -906,15 +1091,33 @@ function commandOfTool(tool, args) {
 	return typeof args.CommandLine === "string" ? args.CommandLine : "";
 }
 /**
-* True when a tool call drives the Mac GUI through `dw` or `agent-desktop`.
+* True when a tool call runs `dw` or `agent-desktop`: such a call narrates through `dw say`, so the bar shows no
+* line of its own for it ({@link showsToolOnBar}).
 *
 * @param tool - Tool name from `PreToolUse`.
 * @param args - Tool arguments object.
-* @returns Whether `PreToolUse` should hold the call while the user types in the HUD.
+* @returns Whether the call is one of the skill's own commands.
 */
 function isGuiToolCall(tool, args) {
 	const command = commandOfTool(tool, args);
-	return command !== "" && extractSimpleCommands(command).some(isGuiExecutable);
+	return command !== "" && simpleCommands(command).some(isGuiExecutable);
+}
+/**
+* True when a tool call acts on another app, or closes the HUD or starts it anew (`dw end`, `dw clear`, `dw start`,
+* `dw resume`: the text being typed would go with its Input box): only such a call waits while the user types in
+* the HUD.
+*
+* Why it exists: `PreToolUse` once held every `dw` command while the user typed, also `dw say`, `dw explain` and
+* `dw note`, which only show something (issue 96). The rule is the shared one ({@link waitsWhileTyping} of
+* hooks/commands.ts), so both harnesses hold the same commands. Called by `PreToolUse` in hooks.ts.
+*
+* @param tool - Tool name from `PreToolUse`.
+* @param args - Tool arguments object.
+* @returns False for a tool that runs no shell command, and for a command that only shows something on the HUD.
+*/
+function holdsWhileTyping(tool, args) {
+	const command = commandOfTool(tool, args);
+	return command !== "" && waitsWhileTyping(command);
 }
 /**
 * Whether an Antigravity tool call may replace `status.txt` on the bar with its own description.
@@ -2299,9 +2502,10 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
 		const isGui = isGuiToolCall(toolName, args);
+		const holdsForTyping = holdsWhileTyping(toolName, args);
 		const toolClass = classifyAntigravityTool(toolName, args);
 		while (true) {
-			if (isGui) {
+			if (holdsForTyping) {
 				while (shouldWait(p, now())) {
 					if (!isSameOwnership(p, sid, initialGen)) return {
 						stdout: null,
@@ -2328,7 +2532,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				exitCode: 0
 			};
 			const statusText = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask)) ? maskSecrets(describeAntigravityTool(toolName, args)) : void 0;
-			const checkTyping = isGui && now() - started < TYPING_WAIT_LIMIT_MS;
+			const checkTyping = holdsForTyping && now() - started < TYPING_WAIT_LIMIT_MS;
 			let commitOutcome = "committed";
 			try {
 				commitOutcome = commitHud(p, {

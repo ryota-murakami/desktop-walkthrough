@@ -12,7 +12,7 @@ import path from 'node:path'
 import { liveDocumentSchema, transcriptDocumentSchema } from '@dw/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { classifyAntigravityTool, isGuiToolCall, showsToolOnBar } from './classify'
+import { classifyAntigravityTool, holdsWhileTyping, isGuiToolCall, showsToolOnBar } from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   atomicWrite,
@@ -341,6 +341,59 @@ describe('PreToolUse hook gate and tool classification', () => {
     })
   })
 
+  it('lets a command that only shows something on the HUD run at once while the user types, and holds one that acts', () => {
+    // Value: protects=issue 96 on Antigravity: a line for the bar, a page and a Note are shown while the user types a message (the answer to a question is not held back), and a command that acts on another app still waits; fails_when=PreToolUse holds every dw command while the typing flag is there again (dw say waited up to 90 s), or lets a click through; seam=handleHookEvent with an injected clock and sleep, the typing flag written as the HUD writes it; no_claim=dw's own check inside the acting commands (scripts/dw-check)
+    // Arrange
+    let clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    atomicWrite(paths.typing, '1')
+    const decisions: Array<string | undefined> = []
+    const sleepsOf = (commandLine: string): number => {
+      let sleeps = 0
+      const response = handleHookEvent(
+        'PreToolUse',
+        {
+          conversationId: 'conv-owner',
+          toolCall: { name: 'run_command', args: { CommandLine: commandLine } },
+        },
+        paths,
+        {
+          now: () => clock,
+          sleepMs: (ms) => {
+            clock += ms
+            sleeps += 1
+            // The user stops typing at the third look, so a held command ends
+            if (sleeps === 3) fs.unlinkSync(paths.typing)
+          },
+        },
+      )
+      // A refused call answers with `decision: 'deny'`; an allowed one names no decision
+      decisions.push((response.stdout as { decision?: string } | null)?.decision)
+      if (!fs.existsSync(paths.typing)) atomicWrite(paths.typing, '1')
+      return sleeps
+    }
+
+    // Act
+    const say = sleepsOf('$DW say "答えを右のページに出しました"')
+    const explain = sleepsOf('$DW explain /tmp/answer.md --title "dw press の使い方"')
+    const note = sleepsOf('$DW note /tmp/answer.md --title "質問の答え" --keep')
+    const click = sleepsOf('$DW ad click @e1')
+    const noteWithCode = sleepsOf('$DW note /tmp/a.md --title t --code src/a.php:12 --in w-42')
+
+    // Assert
+    expect({ say, explain, note }).toEqual({ say: 0, explain: 0, note: 0 })
+    expect({ click, noteWithCode }).toEqual({ click: 3, noteWithCode: 3 })
+    expect(decisions).toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(
+      holdsWhileTyping('run_command', { CommandLine: '/opt/homebrew/bin/agent-desktop press Return' }),
+    ).toBe(true)
+    expect(
+      holdsWhileTyping('run_command', { CommandLine: '$DW say "次は dw press Return を使います"' }),
+    ).toBe(false)
+    expect(holdsWhileTyping('read_file', { AbsolutePath: '/tmp/dw press' })).toBe(false)
+  })
+
   it('holds GUI commands while user is typing in the HUD and denies if stop arrives during wait', () => {
     // Value: protects=GUI actions yield keyboard focus while the user types in the HUD and stop immediately if ⏹ Stop is clicked mid-wait; fails_when=GUI command executes during typing or ignores stop arriving while waiting; no_claim=real wall-clock sleep (uses deterministic clock/sleep injection)
     // Arrange
@@ -383,7 +436,7 @@ describe('PreToolUse hook gate and tool classification', () => {
       'PreToolUse',
       {
         conversationId: 'conv-owner',
-        toolCall: { name: 'run_command', args: { CommandLine: 'dw click e4' } },
+        toolCall: { name: 'run_command', args: { CommandLine: 'dw ad click e4' } },
       },
       paths,
       {
@@ -1479,7 +1532,7 @@ describe('CodeRabbit review hardening regressions', () => {
       {
         conversationId: 'conv-owner',
         rootConversationId: 'conv-owner',
-        toolCall: { name: 'run_command', args: { CommandLine: '$DW click @e1' } },
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW ad click @e1' } },
       },
       paths,
       {
@@ -1698,7 +1751,7 @@ describe('CodeRabbit review hardening regressions', () => {
       {
         conversationId: 'conv-A',
         rootConversationId: 'conv-A',
-        toolCall: { name: 'run_command', args: { CommandLine: '$DW say "A action"' } },
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW ad click @a1' } },
       },
       paths,
       {
@@ -1946,7 +1999,7 @@ describe('CodeRabbit review hardening regressions', () => {
       {
         conversationId: 'conv-to',
         rootConversationId: 'conv-to',
-        toolCall: { name: 'run_command', args: { CommandLine: '$DW click @e1' } },
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW ad click @e1' } },
       },
       pTimeout,
       {

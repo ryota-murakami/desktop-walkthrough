@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { waitsWhileTyping } from './commands'
 import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar } from './register'
 import { isSkillCommand, timingLine, timingTag, timingToolDetail } from './timing'
 
@@ -1662,7 +1663,7 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   h.writeFile(`${h.home}/typing`, '1')
 
   // Act: start a GUI tool call while typing is on; advance 100 ms so it has written tool-at and entered the 500 ms sleep
-  const pending = $.tool.call({ tool: 'Bash', command: 'dw click @e1' } as never)
+  const pending = $.tool.call({ tool: 'Bash', command: 'dw ad click @e1' } as never)
   await h.clock.advance(100)
   const toolAtDuringWait = h.readFile(`${h.bridge}/tool-at`)
   const toolClassDuringWait = h.readFile(`${h.bridge}/tool-class`)
@@ -1680,6 +1681,160 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   expect(toolClassAfterWait).toBe('other')
   expect(writesDuringWait).toBe(1)
   expect(writesAfterWait).toBe(1)
+})
+
+// Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line
+//   on the bar, a page, a Note, a card and a file written into the record folder go through at once, also when
+//   their quoted text names an acting command; a program called by its path, a command whose program cannot be
+//   read off its words but whose text names an acting command, and the commands that close the HUD or start it
+//   anew (the text being typed would go with its Input box) wait;
+//   fails_when=the wait matches every command with dw or desktop-walkthrough in its text again (the answer to a
+//   question was held back while its reader typed the next message), words inside a quoted sentence count as a
+//   command, or a command that sends keys stops waiting;
+//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check); the same rule on Antigravity
+//   (packages/agy-bridge/src/bridge.spec.ts)
+test('only the commands that act on another app are named as waiting while the person types', () => {
+  // Arrange
+  const acting = [
+    'agent-desktop click @e1',
+    '$DW ad click @e1',
+    'DW=~/.claude/skills/desktop-walkthrough/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
+    '~/.claude/skills/desktop-walkthrough/scripts/dw front w-42 PhpStorm',
+    'dw press cmd+return --in w-42',
+    '$DW click-xy 10,20 --in w-42',
+    '$DW code src/a.php:12-14 --in w-42',
+    '$DW note a.md --title t --code src/a.php:12 --in w-42',
+    '$DW term run "pnpm test"',
+    '$DW debug resume s',
+    '$DW stage w-42',
+    '$DW focus-chat',
+    // Closing the HUD, or starting it anew, would take the Input box away with the text being typed
+    '$DW end',
+    '$DW clear',
+    '$DW start --name "次の説明"',
+    '$DW resume "前の説明"',
+    // A program called by its path, bare or quoted
+    '/opt/homebrew/bin/agent-desktop press Return',
+    '"/opt/homebrew/bin/agent-desktop" click @e1',
+    '"$DW" note a.md --title t --code=src/a.php:12',
+    // What runs cannot be read off the words, and the text names an acting command: held, so no click slips through
+    'AD="npx -y agent-desktop@1.4.1"; $AD mouse-click --xy 1,2',
+    'bash -c "dw front w-42"',
+    'echo "$(dw press cmd+return --in w-42)"',
+    // The manual's $DW behind a program that runs its words
+    'command "$DW" front w-42',
+    'time $DW ad click @e1',
+    'env LANG=C "${DW}" note a.md --title t --code src/a.php:12',
+    // A backslash before a newline joins two lines: the program is the word after it
+    'cd /tmp && \\\n  agent-desktop click @e1',
+    'cd /tmp && \\\n  "$DW" press Return --in w-42',
+    // The program comes after a word the shell reads before a command, or after a redirection
+    'for i in 1 2 3; do "$DW" press Down --in w-42; done',
+    'if ! agent-desktop wait --text OK; then agent-desktop click @e1; fi',
+    '{ agent-desktop click @e1; } 2>&1',
+    '2>/dev/null agent-desktop click @e1',
+    '2>&1 "$DW" ad click @e1 | tail -1',
+    '> /tmp/out.txt agent-desktop press Return',
+    // A backtick substitution, bare and inside double quotes
+    'echo `agent-desktop click @e1`',
+    'echo "done: `$DW front w-42`"',
+  ]
+  const showing = [
+    '$DW say "答えを右のページに出しました"',
+    '~/.claude/skills/desktop-walkthrough/scripts/dw say "次へ進みます" 2>&1 | tail -1',
+    '$DW step "答えの節"',
+    '$DW explain /tmp/answer.md --title "質問の答え"',
+    '$DW note /tmp/answer.md --title "質問の答え" --keep',
+    '$DW wait-user --read --step "読んでください" --until-answered',
+    '$DW ask "続けますか"',
+    'cat >> "$HOME/.config/desktop-walkthrough/walkthroughs/x/README.md" <<EOF\nnote\nEOF',
+    'tail -5 /private/tmp/claude-501/tasks/abc.output',
+    'git status --short',
+    // Words inside a quoted sentence are no command
+    '$DW say "次は dw press Return を使います"',
+    '$DW note /tmp/a.md --title "--code の使い方"',
+    '$DW explain /tmp/a.md --title "dw front と agent-desktop の違い"',
+    'echo "agent-desktop click @e1"',
+    "printf '%s\\n' 'dw ad click @e1'",
+    'command "$DW" say "答えを右のページに出しました"',
+    '$DW say "答えを出しました" \\\n  && $DW step "答えの節"',
+    'if $DW explain /tmp/a.md --title "答え" 2>&1; then $DW say "ページを出しました"; fi',
+    'for f in a b; do $DW note /tmp/$f.md --title "$f" --keep; done',
+    '$DW explain /tmp/a.md --title "答え" > /tmp/out.txt 2>&1 &',
+    'echo "次は `date` に dw press を使います"',
+  ]
+
+  // Act
+  const actingResults = acting.map(command => waitsWhileTyping(command))
+  const showingResults = showing.map(command => waitsWhileTyping(command))
+
+  // Assert
+  expect(actingResults).toEqual(acting.map(() => true))
+  expect(showingResults).toEqual(showing.map(() => false))
+})
+
+// Value: protects=issue 96: while the person types, a `dw say` and a file written into the record folder run at
+//   once, and a command that clicks still waits until the typing ends;
+//   fails_when=the tool.call hook holds a command that only shows something (64 s without a sign on 2026-12-16),
+//   or lets a click through while the person types;
+//   no_claim=what the HUD shows for the line (the HUD's own tests)
+test('while the person types, a line for the bar runs at once and a click waits for the typing to end', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/typing`, '1')
+  let sayDone = false
+  let writeDone = false
+  let clickDone = false
+
+  // Act: three commands start while typing is on; 600 ms pass (more than one look of the wait)
+  const say = $.tool.call({ tool: 'Bash', command: '$DW say "答えを右のページに出しました"' } as never).then(result => {
+    sayDone = true
+    return result
+  })
+  const write = $.tool
+    .call({ tool: 'Bash', command: 'cat >> ~/.config/desktop-walkthrough/walkthroughs/x/README.md' } as never)
+    .then(result => {
+      writeDone = true
+      return result
+    })
+  const click = $.tool.call({ tool: 'Bash', command: '$DW ad click @e1' } as never).then(() => (clickDone = true))
+  await h.clock.advance(600)
+  const duringTyping = { sayDone, writeDone, clickDone }
+  // The typing ends
+  h.files.delete(`${h.home}/typing`)
+  await h.clock.advance(500)
+  const [sayResult, writeResult] = await Promise.all([say, write, click])
+  // A call that was refused carries the reason under `deny`
+  const refusals = [sayResult, writeResult].map(result => (result as { deny?: string } | undefined)?.deny)
+
+  // Assert
+  expect(duringTyping).toEqual({ sayDone: true, writeDone: true, clickDone: false })
+  expect(refusals).toEqual([undefined, undefined])
+  expect(clickDone).toBe(true)
+})
+
+// Value: protects=a click that waited while the person typed writes nothing onto the bar once another session took
+//   the walkthrough over during the wait: the bar and its state badge belong to the new owner;
+//   fails_when=the hook reads the owner only before the wait and writes this call's tool class and line afterwards;
+//   no_claim=what the new owner's own hooks write (their own tests)
+test('a click that waited through the typing leaves the bar alone once another session owns the walkthrough', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/typing`, '1')
+
+  // Act: the click waits; another session takes the walkthrough over; the typing ends
+  const pending = $.tool.call({ tool: 'Bash', command: 'agent-desktop click @e1' } as never)
+  await h.clock.advance(100)
+  h.writeFile(`${h.bridge}/owner`, 'sess-other')
+  h.files.delete(`${h.bridge}/tool-class`)
+  h.files.delete(`${h.home}/status.txt`)
+  h.files.delete(`${h.home}/typing`)
+  await h.clock.advance(500)
+  await pending
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/tool-class`)).toBeUndefined()
+  expect(h.readFile(`${h.home}/status.txt`)).toBeUndefined()
 })
 
 /**

@@ -126,9 +126,10 @@ pointer_moves_meanwhile() {
 }
 
 # The pointer moved to $DW_CHECK_OTHER while dw explain waits for its turn at the panel: after its
-# first look at the record, before it holds the explainer's lock (the gate runs in between). Then "$@"
+# first look at the record, before it holds the explainer's lock (its stop check runs in between: stop_gate,
+# which dw explain calls there since a page no longer waits for a user who types). Then "$@"
 pointer_moves_at_the_gate() {
-  gate() { printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"; }
+  stop_gate() { printf '%s' "$DW_CHECK_OTHER" > "$DW_HOME/record_dir"; }
   "$@"
 }
 
@@ -312,6 +313,65 @@ if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/status.txt" 2>/dev/null)" = "準備が�
   pass "dw say puts the line on the status bar"
 else
   fail "dw say puts the line on the status bar (exit $code: $out)"
+fi
+
+# For a case of in_dw: a HUD runs and the user is typing a message in its Mirror (the typing flag), and dw's own gate
+# stands where in_dw puts a stand-in, so a command that goes through the gate waits here as it does for the user.
+# Then "$@"
+user_is_typing() {
+  eval "$(sed -n '/^gate() {$/,/^}$/p' "$scratch/dwlib")"
+  hud_alive() { return 0; }
+  : > "$DW_HOME/typing"
+  "$@"
+}
+
+# Value: protects=issue 96: what only shows something on the HUD is shown also while the user types a message: dw say
+#   puts its line on the bar, dw step starts its section, dw note writes its Note and dw explain writes its page, none
+#   of them waiting for the typing to end and none ending with exit 75; stop still ends each of the four (exit 130)
+#   before it writes anything: the bar's line and the section stay as they were, no Note and no page is written;
+#   fails_when=dw say, dw step, dw note or dw explain waits at the typing check (the answer to a question waited
+#   100 s there and was then dropped when the user's next message was sent), or stop no longer ends one of the
+#   four, or one of them writes what it was given although Stop is on;
+#   seam=dw's own commands and dw's own gate with the typing flag of a HUD that runs (user_is_typing; the pauses are
+#   taken out, so a command that waits at the gate reaches its limit at once and ends with 75); the Note's and the page's report
+#   from the HUD are not there, so dw note and dw explain end with 3 after they wrote what they were given;
+#   no_claim=the HUD drawing them while its Mirror has the keyboard (the acting check), and dw note --code, which
+#   marks lines in the IDE and still waits
+# Arrange
+printf 'メモの本文\n' > "$scratch/typing-note.md"
+printf '# 答え\n\n本文\n' > "$scratch/typing-page.md"
+rm -rf "$DW_HOME/explain"
+# Act
+in_dw user_is_typing cmd_say "答えを右のページに出しました"
+typing_say="$code:$(cat "$DW_HOME/status.txt" 2>/dev/null)"
+in_dw user_is_typing cmd_step "答えの節"
+typing_step="$code:$(cat "$DW_HOME/step" 2>/dev/null)"
+in_dw user_is_typing cmd_note "$scratch/typing-note.md" --title "答え"
+typing_note="$code:$([ -f "$DW_HOME/explain/note.json" ] && echo written)"
+in_dw user_is_typing cmd_explain "$scratch/typing-page.md"
+typing_page="$code:$([ -f "$DW_HOME/explain/pages/001.html" ] && echo written)"
+# Under Stop: each of the four ends with 130 and leaves what was there: the bar's line (the one dw step wrote for its
+# section), the section, no Note, no page
+rm -rf "$DW_HOME/explain"
+mkdir -p "$DW_HOME/bridge"; echo on > "$DW_HOME/bridge/stop"
+in_dw user_is_typing cmd_say "止まっているはず"
+stopped_say="$code:$(cat "$DW_HOME/status.txt" 2>/dev/null)"
+in_dw user_is_typing cmd_step "止まっている節"
+stopped_step="$code:$(cat "$DW_HOME/step" 2>/dev/null)"
+in_dw user_is_typing cmd_note "$scratch/typing-note.md" --title "止まっているメモ"
+stopped_note="$code:$([ -f "$DW_HOME/explain/note.json" ] && echo written || echo nothing)"
+in_dw user_is_typing cmd_explain "$scratch/typing-page.md"
+stopped_page="$code:$([ -f "$DW_HOME/explain/pages/001.html" ] && echo written || echo nothing)"
+rm -f "$DW_HOME/bridge/stop" "$DW_HOME/typing" "$DW_HOME/step"
+rm -rf "$DW_HOME/explain"
+# Assert
+if [ "$typing_say" = "0:答えを右のページに出しました" ] && [ "$typing_step" = "0:答えの節" ] \
+  && [ "$typing_note" = "3:written" ] && [ "$typing_page" = "3:written" ] \
+  && [ "$stopped_say" = "130:【答えの節】 答えの節" ] && [ "$stopped_step" = "130:答えの節" ] \
+  && [ "$stopped_note" = "130:nothing" ] && [ "$stopped_page" = "130:nothing" ]; then
+  pass "dw say, dw step, dw note and dw explain show what they were given while the user types a message, and stop still ends them"
+else
+  fail "showing commands while the user types: say '$typing_say' | step '$typing_step' | note '$typing_note' | explain '$typing_page' | under stop: say '$stopped_say' | step '$stopped_step' | note '$stopped_note' | explain '$stopped_page'"
 fi
 
 # dw's own note_owner and ensure_hud in place of in_dw's no-ops, a HUD that is gone, an agent-desktop that answers
@@ -5846,10 +5906,12 @@ fi
 #   section it belongs to;
 #   fails_when=a stopped dw step, or one that could not write the section, still removes the steps (the next step
 #   was step 1);
-#   seam=gate replaced by one that ends the command as Stop does (exit 130); the section's file made a folder, which
-#   no write replaces; no_claim=the real gate (its own cases)
+#   seam=dw step's stop check (stop_gate, which it calls since a section no longer waits for a user who types)
+#   replaced by one that ends the command as Stop does (exit 130); the section's file made a folder, which no write
+#   replaces; no_claim=the real stop check (the case "dw say, dw step, dw note and dw explain show what they were
+#   given while the user types a message, and stop still ends them")
 # Arrange
-stopped() { gate() { exit 130; }; "$@"; }
+stopped() { stop_gate() { exit 130; }; "$@"; }
 steps_fresh "止めた節"
 in_dw hud_shows_notes cmd_note "一つ目" --step "one"
 # Act

@@ -2,6 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { maskSecrets } from './secrets'
+import { waitsWhileTyping } from './commands'
 import {
   awaitTimingReply,
   dropTimingPrompt,
@@ -45,9 +46,8 @@ export { maskSecrets } from './secrets'
 const FEED_LIMIT = 300
 /** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
 const HUD_STALE_MS = 8000
-/** Bash commands that drive the GUI: these wait while the person has taken over the Mac. */
+/** Bash commands of the skill (`dw`, agent-desktop): they narrate through `dw say`, so the bar shows no line for them. */
 const GUI_COMMAND = /agent-desktop|desktop-walkthrough|(^|[\s;&|(])dw\s/
-
 /** Maximum consecutive delivery failures for one inbox line before skipping it. */
 const MAX_INBOX_RETRIES = 5
 
@@ -998,12 +998,17 @@ export const register: Register = on => {
       // Write tool-at BEFORE waiting for typing so a call that started before a new HUD message
       // never clears that message's pending "応答を待っています…" bar once the wait ends
       if (await isHudAlive($)) await $.fs.write(p.toolAt, String(Date.now())).catch(() => undefined)
-      // GUI automation waits while the person types a message in the HUD
-      if (isGuiCommand) {
+      // What acts on another app waits while the person types a message in the HUD; what only shows something
+      // on the HUD does not (waitsWhileTyping)
+      if (waitsWhileTyping(command)) {
+        let waited = false
         while (await shouldWait($)) {
+          waited = true
           await $.clock.sleep(500, { signal: next.signal })
           if (await isStopOn($)) return { deny: `${$.plugin.name}: stopped from the HUD while waiting.` }
         }
+        // Another session may have taken the walkthrough over during the wait: its bar is not this call's to write
+        if (waited && !(await isOwner($))) return next(e)
       }
       // `dw say` narrates in the person's language; only un-narrated tools get this generic line,
       // never over an open question and never for a tool that only looks
