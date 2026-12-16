@@ -943,14 +943,18 @@ final class InputBox: NSView, NSTextViewDelegate {
             }
             return true
         }
+        // False once the disk was asked for something: a failure after that says the path is not as the box left it
+        var fileUntouched = true
         do {
             if committedText.isEmpty {
+                fileUntouched = false
                 try Self.removePlainFile(mirrorDraftPath)
                 // A part file an earlier HUD left when it was ended in the middle of a write holds text too
                 unlink(Self.partPath(of: mirrorDraftPath))
             } else {
-                // A Draft the next start would not read back is not written
+                // A Draft the next start would not read back is not written: the file is not touched
                 guard DraftSaveRule.fits(committedText) else { throw POSIXError(.EFBIG) }
+                fileUntouched = false
                 try Self.writePrivately(committedText, to: mirrorDraftPath)
             }
             savedText = committedText
@@ -967,8 +971,9 @@ final class InputBox: NSView, NSTextViewDelegate {
             }
             rule.draftNotSaved = true
             // The path holds something this box did not put there (a folder, a file it may not write): the text
-            // it last wrote is not on file for sure. Undo back to that text then still counts as a change to write
-            savedTextIsKnown = false
+            // it last wrote is not on file for sure. Undo back to that text then still counts as a change to write.
+            // A Draft that was refused for its size never reached the disk: the file still holds what it held
+            if !fileUntouched { savedTextIsKnown = false }
             refresh()
             return false
         }
