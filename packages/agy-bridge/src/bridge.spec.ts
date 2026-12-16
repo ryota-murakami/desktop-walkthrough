@@ -1842,7 +1842,7 @@ describe('CodeRabbit review hardening regressions', () => {
   })
 
   it('clips tool text as it is, bounds feed/notices, avoids false errors, and scopes isRunning to current turn', () => {
-    // Value: protects=long credentials are never partially retained, read_file/stdout text never triggers false isErrored, old unfinished calls are not marked running, and feed/notice strings are bounded; fails_when=any of these four transcript invariants break; no_claim=Mirror WebView CSS truncation
+    // Value: protects=a long text is cut to its head as it is (issue 113: nothing is masked on the HUD), read_file/stdout text never triggers false isErrored, old unfinished calls are not marked running, and feed/notice strings are bounded; fails_when=any of these four transcript invariants break; no_claim=Mirror WebView CSS truncation
     // Arrange — a key-shaped text far longer than the cut (assembled at runtime)
     const longSecret = ['sk', 'proj', `${'a'.repeat(400)}9`].join('-')
     const clipped = clipText(`token=${longSecret}`, 40, 60)
@@ -2758,19 +2758,12 @@ describe('Incremental transcript conversion under bridge.lock', () => {
     // Act 3 — Corrupt JSON, wrong schema version, and invariant-violating cache all trigger clean rebuild
     fs.writeFileSync(paths.transcriptCache, '{not-valid-json', 'utf8')
     expect(syncTranscript(paths, 'conv-reset', transcriptPath, false, now + 300)).toBe(true)
-    expect(parseTranscriptCache(readJson<unknown>(paths.transcriptCache))?.v).toBe(2)
+    expect(parseTranscriptCache(readJson<unknown>(paths.transcriptCache))?.v).toBe(1)
 
     const badVersion = { ...readJson<TranscriptCache>(paths.transcriptCache), v: 99 }
     fs.writeFileSync(paths.transcriptCache, JSON.stringify(badVersion), 'utf8')
     expect(syncTranscript(paths, 'conv-reset', transcriptPath, false, now + 350)).toBe(true)
-    expect(readJson<TranscriptCache>(paths.transcriptCache)?.v).toBe(2)
-
-    // A cache from before issue 113 (version 1) held masked rows: it is not read, so the rows are built again as they are
-    const olderVersion = { ...readJson<TranscriptCache>(paths.transcriptCache), v: 1 }
-    expect(parseTranscriptCache(olderVersion)).toBeUndefined()
-    fs.writeFileSync(paths.transcriptCache, JSON.stringify(olderVersion), 'utf8')
-    expect(syncTranscript(paths, 'conv-reset', transcriptPath, false, now + 380)).toBe(true)
-    expect(readJson<TranscriptCache>(paths.transcriptCache)?.v).toBe(2)
+    expect(readJson<TranscriptCache>(paths.transcriptCache)?.v).toBe(1)
 
     // Invariant violation: activePlanner pointing at prompt row index 0
     const badInvariant = {

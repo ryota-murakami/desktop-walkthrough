@@ -164,7 +164,7 @@ test('for a frame that lists no values, the names on the paused line are evaluat
 })
 
 // Value: protects=PHP's superglobals are never picked unasked (they preview the environment, cookies and request data), and an asked-for $_ENV, $_SERVER, $_COOKIE or $_SESSION, or anything below or around one, is masked;
-//   fails_when=a Pause in PHP shows the server's environment or a cookie on the Note, the page or the Handout;
+//   fails_when=a Pause in PHP puts the server's environment or a cookie into a Handout;
 //   no_claim=secrets in an application's own variables under a name that says nothing
 test("PHP's superglobals are never picked unasked, and the secret ones are masked for a Handout when asked for", async () => {
   // Arrange: a PHP frame as PhpStorm lists it, superglobals first
@@ -198,8 +198,8 @@ test("PHP's superglobals are never picked unasked, and the secret ones are maske
   ])
 })
 
-// Value: protects=a value whose name says it is a secret is never shown, whatever its text;
-//   fails_when=a token-named value is shown on the Note, the page or the Handout;
+// Value: protects=a value whose name says it is a secret is never in a Handout, whatever its text;
+//   fails_when=a token-named value is in the Handout's form of a Pause's page;
 //   no_claim=a secret under a name that says nothing (the next test covers its shape)
 test('a value with a secret-sounding name is masked for a Handout', () => {
   // Arrange
@@ -231,7 +231,7 @@ test('a value with a secret-sounding name is masked for a Handout', () => {
 })
 
 // Value: protects=a secret-named field inside a value's preview is masked although the value's own name is harmless: an object's password, a PHP array's "token" key, a nested session;
-//   fails_when=`body = Object {password: "hunter2"}` reaches the Note, the page and a Handout as it is (dw picks `body` unasked when the paused line names it);
+//   fails_when=`body = Object {password: "hunter2"}` reaches a Handout as it is (dw picks `body` unasked when the paused line names it);
 //   no_claim=every preview format of every debugger (JavaScript object previews and PHP arrays, as PhpStorm 2026.3.1 prints them)
 test('a secret-named field inside a preview is masked for a Handout', () => {
   // Act
@@ -353,8 +353,8 @@ test('a value is written on one line of 80 characters at most', () => {
   expect([...longLine]).toHaveLength(80)
 })
 
-// Value: protects=`pass` and `auth` standing as a name of their own are secret in any case: a value named `Auth`, `Pass`, `AUTH` or `user_Auth` is never shown;
-//   fails_when=a credential under a variable named `Auth` reaches the Note, the page and a Handout as it is, or a name that only begins or ends like them (`Author`, `Passed`, `compass`) is hidden;
+// Value: protects=`pass` and `auth` standing as a name of their own are secret in any case: a value named `Auth`, `Pass`, `AUTH` or `user_Auth` is never in a Handout;
+//   fails_when=a credential under a variable named `Auth` reaches a Handout as it is, or a name that only begins or ends like them (`Author`, `Passed`, `compass`) is hidden;
 //   no_claim=every name a team may give a secret
 test('a value named Auth or Pass is masked for a Handout in any case', () => {
   // Act
@@ -434,7 +434,7 @@ test("the HUD's line shows a secret-named value and a token as they are, cut lik
   expect(lines.slice(0, 3)).toEqual([
     'session = "alice-42"',
     '$_SERVER = array(2)',
-    'note = "ghp_a1B2c3D4e5F6a1B2c3D4e5F6a1B2c3D4e5F6"',
+    `note = "${tokenShaped}"`,
   ])
   expect(lines[3]).toBe(`long = ${'x'.repeat(72)}…`)
   expect(forHandout).toBe(`long = ${'x'.repeat(72)}…`)

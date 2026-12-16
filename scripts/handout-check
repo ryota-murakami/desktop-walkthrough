@@ -394,6 +394,48 @@ else
   fail "secret in a hud-only block: export and matches in the file '$for_hud' (expected 0:0) | below a block: exit $code: $out"
 fi
 
+# Value: protects=a page written for two readers never reaches a Handout with the HUD's form in it: when a code fence
+#   left open in the HUD's form swallows the closing marker, the export stops (HANDOUT_MARKER) and no file is written.
+#   The value here has no shape a scan knows (a session name), so only the markers keep it out;
+#   fails_when=the first marker stands below the free text (the open fence then takes every marker for code, both
+#   forms reach the Handout and the export succeeds), or dw reads a block that is never closed as closed;
+#   why_new=the outside review of issue 113's pull request made this export succeed with the value in the file, on
+#   the first shape of the page (a marked pair below the meaning);
+#   seam=the real dw handout, renderer and builder; a page as dw debug show writes it for a Pause whose meaning ends
+#   inside a fence in a list item (dw debug show itself refuses the plain case before it writes a page)
+new_record open-fence
+cat >> "$RECORDS/open-fence/pages/01-書き出しの流れ.md" <<'MD'
+
+<!-- hud-only -->
+
+- 途中で止めたときの値です。
+
+  ~~~text
+  閉じていないフェンス
+
+```values
+source: run
+1: session = "alice-42"
+```
+
+<!-- /hud-only -->
+
+<!-- handout-only -->
+
+```values
+source: run
+1: session = •••
+```
+
+<!-- /handout-only -->
+MD
+export_record open-fence
+if [ "$code" = 1 ] && grep -q 'HANDOUT_MARKER' <<< "$out" && ! grep -q 'alice-42' <<< "$out" && [ ! -e "$RECORDS/open-fence/handout.html" ]; then
+  pass "a page whose HUD form leaves a code fence open stops the export (HANDOUT_MARKER) and no Handout is written"
+else
+  fail "a page for two readers with a fence left open: exit $code: $out | handout: $([ -e "$RECORDS/open-fence/handout.html" ] && grep -c 'alice-42' "$RECORDS/open-fence/handout.html")"
+fi
+
 new_record bad-diagram
 printf '\n```mermaid\nflowchart LR\n  A --> \n```\n' >> "$RECORDS/bad-diagram/pages/02-判定の仕組み.md"
 export_record bad-diagram

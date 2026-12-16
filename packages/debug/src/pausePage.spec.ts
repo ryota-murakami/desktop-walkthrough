@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest'
 
-import { maskSecrets } from '../../../hooks/secrets'
 import {
   excerpt,
   forTwoReaders,
   handoutExcerpt,
   noteMarkdown,
+  openFenceLine,
   pageMarkdown,
   stepsBlock,
   type PauseSnapshot,
@@ -249,8 +249,8 @@ test('a note holds the meaning and the values as inline code', () => {
   expect(bare).toBe('カートを送る。\n')
 })
 
-// Value: protects=a credential written in the source beside the paused line is masked in the page's code, like one among the values;
-//   fails_when=the excerpt is copied as it is: a token in the file reaches the record's page and handbook before any Handout check;
+// Value: protects=a credential written in the source beside the paused line is masked in the code a Handout gets, like one among the values, and the HUD's code is the file as it is;
+//   fails_when=the Handout's excerpt is copied as it is (a token in the file reaches a Handout), or the HUD's excerpt is masked;
 //   no_claim=which shapes count as a secret (hooks/secrets.ts decides; a GitHub token shape is used here)
 test('a secret-shaped text in the code around the paused line is masked for a Handout and shown to the HUD', () => {
   // Arrange: built here so that no token-shaped text stands in this file
@@ -326,8 +326,8 @@ test('a private key that begins above the excerpt is masked for a Handout, and a
   expect(page).toContain('`send <b>x</b>`')
 })
 
-// Value: protects=a secret whose key stands on the line above its value is masked in the page's code, as it would be on one line;
-//   fails_when=the code is masked one line at a time: `"token":` on one line and the credential on the next reach the record's page;
+// Value: protects=a secret whose key stands on the line above its value is masked in the page's code, as it would be on one line (the Handout's form);
+//   fails_when=the code is masked one line at a time: `"token":` on one line and the credential on the next reach a Handout;
 //   no_claim=a value more than one line below its key
 test('a credential on the line below its key is masked for a Handout', () => {
   // Arrange: built here so that no credential-shaped text stands in this file
@@ -366,7 +366,7 @@ test('a credential on the line below its key is masked for a Handout', () => {
 })
 
 // Value: protects=a credential on the line below its key is masked also when that line holds a second credential the masker finds by itself;
-//   fails_when=the two lines are read together only when the value's line was left as it was: the second credential is masked and the first one reaches the record's page;
+//   fails_when=the two lines are read together only when the value's line was left as it was: the second credential is masked and the first one reaches a Handout;
 //   no_claim=a value more than one line below its key
 test('a credential below its key is masked for a Handout beside a second credential on its line', () => {
   // Arrange: built here so that no credential-shaped text stands in this file
@@ -396,8 +396,8 @@ test('a credential below its key is masked for a Handout beside a second credent
   expect(page).toContain('send(config)')
 })
 
-// Value: protects=a secret-shaped text quoted in the Pause's explanation is masked on the page and on the Note, like the values;
-//   fails_when=the `--meaning` text is copied as it is: a token quoted from the paused program reaches the record, the Note and a Handout;
+// Value: protects=a secret-shaped text quoted in the Pause's explanation is masked in what a Handout gets, like the values, and the HUD's page and the Note show it as written;
+//   fails_when=the `--meaning` text is copied as it is into the Handout's form (a token quoted from the paused program reaches a Handout), or the Note is masked;
 //   no_claim=a secret with no shape the masker knows
 test('a credential quoted in the meaning is masked for a Handout, and the HUD and the Note show it', () => {
   // Arrange: built here so that no credential-shaped text stands in this file
@@ -417,8 +417,8 @@ test('a credential quoted in the meaning is masked for a Handout, and the HUD an
   // Assert
   expect(textFor('handout', page)).not.toContain(credential)
   expect(textFor('handout', page)).toContain('ここで `ghp_•••` を送る。')
-  expect(textFor('hud', page)).toContain('ここで `ghp_a1B2c3D4a1B2c3D4a1B2c3D4` を送る。')
-  expect(note).toBe('ここで `ghp_a1B2c3D4a1B2c3D4a1B2c3D4` を送る。\n')
+  expect(textFor('hud', page)).toContain(`ここで \`${credential}\` を送る。`)
+  expect(note).toBe(`ここで \`${credential}\` を送る。\n`)
 })
 
 // Value: protects=a Pause page is built for code that holds one very long line of backtick runs (generated code);
@@ -496,7 +496,7 @@ test('a run without a plan counts without a total, and a page without steps star
   expect(pageWithoutSteps.startsWith('送る。\n\n**止まった位置**')).toBe(true)
 })
 
-// Value: protects=a step's name is the agent's words: markup in it is shown as text on the page, and a secret-shaped value in it is masked like the page's other text;
+// Value: protects=a step's name is the agent's words: markup in it is shown as text on the page, and a secret-shaped value in it is masked for a Handout like the page's other text;
 //   fails_when=a name is put into the list as HTML, or a key in a name reaches the page and the record;
 //   no_claim=the sanitizer of the Explainer page, and the Note's Stepper (packages/codepreview/src/note.spec.ts)
 test('a step name with markup is escaped, and a secret-shaped value in it is masked for a Handout', () => {
@@ -510,10 +510,10 @@ test('a step name with markup is escaped, and a secret-shaped value in it is mas
 
   // Act
   const block = stepsBlock(run)
-  const forHandout = stepsBlock(run, maskSecrets)
+  const forHandout = stepsBlock(run, 'handout')
 
   // Assert
-  expect(block).toContain('&lt;b&gt;fetch&lt;/b&gt; with sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789')
+  expect(block).toContain(`&lt;b&gt;fetch&lt;/b&gt; with ${shaped}`)
   expect(forHandout).toContain('&lt;b&gt;fetch&lt;/b&gt;')
   expect(forHandout).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789')
 })
@@ -537,37 +537,35 @@ test('a step name with a blank line in it is one line of the list', () => {
   )
 })
 
-// Value: protects=issue 113: a page is one file for two readers. A block that reads the same for both is written once,
-//   so a page with nothing to mask is what it was before; a block that a mask changes is written as the HUD's form in
-//   a hud-only block and the Handout's form in a handout-only block, each marker on a line of its own;
-//   fails_when=the markers are written around a block whose forms are equal (every page would grow), the two forms
-//   share a line with a marker (dw would read the marker as text and show both), or the Handout's form comes first;
-//   or a block that holds a marker line of its own is put inside another block (dw refuses to show such a page);
+// Value: protects=issue 113: a page is one file for two readers. A page that reads the same for both is written once, so
+//   a page with nothing to mask is what it was before; a page that a mask changes is written as the HUD's form in a
+//   hud-only block and the Handout's form in a handout-only block, each marker on a line of its own; and a page whose
+//   own text holds a marker line is written once, in the Handout's form;
+//   fails_when=the markers are written around a page whose forms are equal (every page would double), a form shares
+//   a line with a marker (dw would read the marker as text and show both), the Handout's form comes first, or a page
+//   that holds a marker line of its own is put inside another block (dw refuses to show a block inside a block);
 //   no_claim=that dw leaves the other reader's block out (scripts/dw-check, scripts/handout-check)
-test('a block is written once when both readers get the same, and as a marked pair when a mask changes it', () => {
+test('a page is written once when both readers get the same, and as a marked pair when a mask changes it', () => {
   // Arrange / Act
-  const once = forTwoReaders(['count = 3', 'count = 3'])
-  const pair = forTwoReaders(['key = abc', 'key = •••'])
-
-  // A meaning the agent wrote with a marker of its own, and a mask that changes it
-  const withMarker = forTwoReaders([
-    'key = abc\n\n<!-- hud-only -->\n\nfor the user\n\n<!-- /hud-only -->',
-    'key = •••\n\n<!-- hud-only -->\n\nfor the user\n\n<!-- /hud-only -->',
-  ])
+  const once = forTwoReaders(['count = 3', 'count = 3'], false)
+  const pair = forTwoReaders(['key = abc', 'key = •••'], false)
+  // The agent wrote the meaning with a marker of its own, and a mask changes the page
+  const withMarker = forTwoReaders(['key = abc', 'key = •••'], true)
 
   // Assert
   expect(once).toBe('count = 3')
   expect(pair).toBe(
     '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->',
   )
-  // A block inside a block is one dw refuses to show: the form both readers may see is written once
-  expect(withMarker).toBe('key = •••\n\n<!-- hud-only -->\n\nfor the user\n\n<!-- /hud-only -->')
+  expect(withMarker).toBe('key = •••')
 })
 
 // Value: protects=issue 113, criterion 3: at a Pause the user sees a value as it is, and a Handout gets it masked. The
-//   code and its values stay one block, so each reader's values fence follows that reader's code;
-//   fails_when=the page holds one fence only (the HUD shows `•••`, or a Handout shows the value), the raw fence is
-//   outside the hud-only block, or the values fence is parted from its code by a marker;
+//   whole page is written once for each reader, and the first marker stands above every free text: a code fence the
+//   meaning leaves open then swallows the closing marker, and dw refuses the page, where a marker further down would
+//   itself be taken for code and both forms would reach a Handout (the outside review of the pull request);
+//   fails_when=the page holds one form only (the HUD shows `•••`, or a Handout shows the value), the page begins with
+//   free text and a marker follows it, or a values fence is parted from its code;
 //   no_claim=the mask's own rules (values.spec.ts) and what a Handout does with the page (scripts/handout-check)
 test('a value that a mask changes is on the page as it is for the HUD and masked for a Handout', () => {
   // Arrange: a session id as the debugger read it, and what a Handout shows for it
@@ -587,16 +585,92 @@ test('a value that a mask changes is on the page as it is for the HUD and masked
   // Assert
   expect(page).toBe(
     [
+      '<!-- hud-only -->',
       'カートを送る。',
       '**止まった位置** `src/CartForm.tsx:2`（`onSubmit (CartForm.tsx:10)`・fe）',
-      '<!-- hud-only -->',
       '```tsx\nconst a = 1\nsend(a)\n```\n\n```values\nsource: run\n2: count = 3\n2: session = "alice-42"\n```',
       '<!-- /hud-only -->',
       '<!-- handout-only -->',
+      'カートを送る。',
+      '**止まった位置** `src/CartForm.tsx:2`（`onSubmit (CartForm.tsx:10)`・fe）',
       '```tsx\nconst a = 1\nsend(a)\n```\n\n```values\nsource: run\n2: count = 3\n2: session = •••\n```',
       '<!-- /handout-only -->',
     ].join('\n\n') + '\n',
   )
+})
+
+// Value: protects=a meaning that the agent wrote with an audience marker of its own still gives a page dw shows: with a
+//   value that a mask changes, the page is written once, in the Handout's form (the one both readers may see);
+//   fails_when=the page is written as a marked pair around the meaning's own block (a block inside a block: dw
+//   refuses the page, and the Pause shows nothing);
+//   no_claim=a meaning that only quotes a marker inside a code fence (it is treated the same: the HUD sees the mask)
+test("a page whose meaning holds a marker of its own is written once, in the Handout's form", () => {
+  // Arrange / Act
+  const page = pageMarkdown({
+    meaning: 'カートを送る。\n\n<!-- hud-only -->\n\n右の画面で確かめます。\n\n<!-- /hud-only -->',
+    title: '送信',
+    snapshot: { ...snapshot, valueLines: ['session = "alice-42"'], handoutValueLines: ['session = •••'] },
+    source: null,
+    picture: null,
+  })
+
+  // Assert
+  expect(page).toBe(
+    [
+      'カートを送る。\n\n<!-- hud-only -->\n\n右の画面で確かめます。\n\n<!-- /hud-only -->',
+      '**止まった位置** `src/CartForm.tsx:10`（`onSubmit (CartForm.tsx:10)`・fe）',
+      '- `session = •••`',
+    ].join('\n\n') + '\n',
+  )
+})
+
+// Value: protects=dw debug show says that a meaning ends inside a code fence before it writes the page: such a meaning
+//   takes the rest of its page for code;
+//   fails_when=a fence left open is not found (a backtick or a tilde fence, with an info word, indented up to three
+//   spaces), or a closed one is reported (a longer closing fence, a fence of the other character inside it, backticks
+//   on one line);
+//   no_claim=a fence inside a list item or a quote (dw's own filter reads those; a page with such a fence left open
+//   and a masked value is refused by dw, scripts/handout-check)
+test('the line of a code fence a meaning never closes is found, and closed fences are not', () => {
+  // Arrange / Act
+  const found = [
+    openFenceLine('a\n```ts\nconst a = 1\n'),
+    openFenceLine('a\n\n   ~~~text\nb\n'),
+    openFenceLine('```\na\n```\n\n```\nb'),
+    openFenceLine('a\n```ts\nconst a = 1\n```\n'),
+    openFenceLine('```\n~~~\n````\n'),
+    openFenceLine('`a` and ```b``` on one line\n'),
+    openFenceLine('no fence at all'),
+  ]
+
+  // Assert
+  expect(found).toEqual([2, 3, 5, null, null, null, null])
+})
+
+// Value: protects=a plan's step names are masked for a Handout as one text, as dw masked the plan's file before issue
+//   113: a key on one line of the plan and its value on the next are read together, so the value does not reach a
+//   Handout under a name of its own; the HUD's steps show the names as they are;
+//   fails_when=each planned name is masked by itself (the value's line alone has no shape a rule knows);
+//   no_claim=names of steps already explained (each is masked by itself, as before)
+test("a plan's names are masked together for a Handout, and shown as they are to the HUD", () => {
+  // Arrange: built here so that no credential-shaped text stands in this file
+  const value = `"${'a1b2c3d4'.repeat(2)}"`
+  const run = {
+    current: 1,
+    steps: [{ n: 1, name: 'Initialize', place: null }],
+    planned: ['Initialize', '"token":', value],
+  }
+
+  // Act
+  const forHud = stepsBlock(run)
+  const forHandout = stepsBlock(run, 'handout')
+
+  // Assert
+  expect(forHud).toContain(
+    `<li>&quot;token&quot;:（これから）</li>\n<li>${value.replace(/"/g, '&quot;')}（これから）</li>`,
+  )
+  expect(forHandout).not.toContain('a1b2c3d4')
+  expect(forHandout).toContain('<li>&quot;token&quot;:（これから）</li>')
 })
 
 // Value: protects=the excerpt the HUD shows is the file's own lines, and the one a Handout gets has the same rows;

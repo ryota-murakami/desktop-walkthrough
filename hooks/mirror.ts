@@ -351,8 +351,8 @@ function dropEarlierDrawing(props: RenderPropsOf['UserMessage']) {
 /**
  * Keep what the terminal just drew for one row.
  *
- * Called by every drawing hook of {@link registerMirror}. It only stores references: cutting and
- * masking wait for {@link flushMirror}, so a Session without a HUD pays next to nothing.
+ * Called by every drawing hook of {@link registerMirror}. It only stores references: cutting waits
+ * for {@link flushMirror}, so a Session without a HUD pays next to nothing.
  */
 function capture(id: string, captured: Captured, now = Date.now()) {
   const known = M.captured.get(id)
@@ -572,8 +572,8 @@ export function captureTool(id: string, props: RenderPropsOf['ToolUse'], now = D
 /**
  * The Rows as they stand now, oldest first.
  *
- * Called by {@link flushMirror} when the Transcript changed. Cutting and masking happen here, for
- * the rows whose data changed since the last call.
+ * Called by {@link flushMirror} when the Transcript changed. Cutting happens here, for the rows
+ * whose data changed since the last call.
  */
 export function currentRows(): Row[] {
   for (const id of M.stale) {

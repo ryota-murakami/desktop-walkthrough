@@ -5,7 +5,7 @@
  * Why it exists: Antigravity has no `on('ui.render')` terminal drawing hook; instead it appends
  * structured JSONL records per step to `transcriptPath`. Both full rebuilds and incremental byte-cursor
  * syncs run through the same single-pass reducer so incremental appends stay O(delta) under `bridge.lock`
- * while guaranteeing byte-identical Mirror output and secret masking via `hooks/secrets.ts`.
+ * while guaranteeing byte-identical Mirror output.
  */
 import fs from 'node:fs'
 
@@ -235,7 +235,7 @@ function buildFallbackLive(isBusy: boolean): LiveDocument {
 }
 
 /** Current on-disk schema version of `bridge/transcript-cache.json`. */
-const TRANSCRIPT_CACHE_VERSION = 2
+const TRANSCRIPT_CACHE_VERSION = 1
 
 /** Converted Mirror documents and plain feed derived from one Antigravity transcript snapshot. */
 export interface ConvertedTranscript {
@@ -436,7 +436,7 @@ function reconcileRunningFlags(state: TranscriptAccumulator, isBusy: boolean): b
  * Advance `state` by one ordered batch of newly parsed `TranscriptStep` records.
  *
  * Preserves associative equivalence (`apply(apply(empty, A), B) === apply(empty, A ++ B)`),
- * ordered `PLANNER_RESPONSE` -> contiguous `GENERIC` pairing across batches, secret masking,
+ * ordered `PLANNER_RESPONSE` -> contiguous `GENERIC` pairing across batches,
  * and `ROW_LIMIT` / `FEED_LIMIT` truncation.
  */
 function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly TranscriptStep[]): ApplyMutation {

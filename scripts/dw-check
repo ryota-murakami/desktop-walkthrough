@@ -5739,6 +5739,25 @@ else
   fail "dw note and a token-shaped title and text (exit $code): $out | looks for the program: $(cat "$scratch/hud-program.looks" 2>/dev/null | wc -l | tr -d ' ') | kept '$kept' $(cat "$DW_HOME/explain/kept/$kept.json" 2>&1) | $(cat "$RECORDS/notes/journal.md" 2>&1 | tail -n 2)"
 fi
 
+# Value: protects=a Note whose file is no UTF-8 text is not shown, and nothing of it is written: jq would put U+FFFD in
+#   place of the byte, and the panel would show another text than the record keeps (the HUD's masker refused such a
+#   file as a side effect; the outside review of issue 113's pull request found the refusal gone with the masker);
+#   fails_when=dw note shows the Note with a replacement character, or writes the file into the record;
+#   seam=a file with the byte 0xFF; the HUD's frame reported by hud_shows_notes; no_claim=text in another encoding
+#   that happens to be valid UTF-8
+# Arrange
+notes_fresh
+printf 'hello\n\377\n' > "$scratch/not-utf8.md"
+# Act
+in_dw hud_shows_notes cmd_note "$scratch/not-utf8.md" --title "題"
+# Assert
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'its text is not UTF-8' && [ ! -e "$DW_HOME/explain/note.json" ] \
+  && [ -z "$(find "$RECORDS/notes/notes" -type f 2>/dev/null)" ]; then
+  pass "dw note shows no Note whose file is not UTF-8 text, and writes nothing of it"
+else
+  fail "dw note and a file that is no UTF-8 text (exit $code): $out | $(find "$DW_HOME/explain" "$RECORDS/notes" -type f 2>&1 | tr '\n' ' ')"
+fi
+
 echo "== dw note --step: the steps of a run, drawn above the Note (issue 81)"
 
 # A fresh explainer and record, in the section SECTION (dw step writes its name there)
@@ -12281,7 +12300,11 @@ debug_attached
 debug_pauses
 debug_dw wait
 debug_browser_record
-# Act
+# Act: first with a meaning that ends inside a code fence (it would take the rest of its page for code, the audience
+# markers too), then with the real one
+printf 'カートを送る。\n\n~~~text\n閉じていないフェンス\n' > "$debug_dir/open-fence.md"
+debug_dw show s --title "送信" --meaning "$debug_dir/open-fence.md"
+open_fence="$code:$(printf '%s' "$out" | grep -c 'ends inside a code fence (opened at line 3)'):$(find "$debug_record/pages" -name '*.md' 2>/dev/null | wc -l | tr -d ' ')"
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md"
 show_code=$code
 show_out=$out
@@ -12302,6 +12325,17 @@ if [ "$show_code" = 3 ] && grep -qx 'source: run' "$page" && grep -qx '3: count 
   pass "dw debug show writes the Pause's page, picture, Note and journal line: a value as it is for the HUD, masked for a Handout"
 else
   fail "dw debug show (exit $show_code): $show_out | page: $(cat "$page" 2>&1) | for a Handout: $for_handout"
+fi
+# Value: protects=a Pause whose meaning ends inside a code fence shows nothing and says where the fence opens: the fence
+#   would take the rest of the page for code, the markers of the two readers too;
+#   fails_when=dw debug show writes the page (a Handout made from it would carry the values as they are), or ends
+#   without naming the line;
+#   seam=the stand-in IDE's Pause; no_claim=a fence inside a list item or a quote (scripts/handout-check holds that
+#   dw refuses such a page)
+if [ "$open_fence" = "1:1:0" ]; then
+  pass "dw debug show refuses a meaning that ends inside a code fence, names the line and writes no page"
+else
+  fail "dw debug show with a meaning that ends inside a code fence: '$open_fence' (expected exit 1, the message once, no page)"
 fi
 
 # Value: protects=issue 81: a Pause shown with dw debug show is a step of the run: its name the title, its place the

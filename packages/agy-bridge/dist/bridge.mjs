@@ -1295,7 +1295,7 @@ function buildFallbackLive(isBusy) {
 	};
 }
 /** Current on-disk schema version of `bridge/transcript-cache.json`. */
-var TRANSCRIPT_CACHE_VERSION = 2;
+var TRANSCRIPT_CACHE_VERSION = 1;
 /** Create a clean empty transcript reducer accumulator. */
 function createEmptyAccumulator() {
 	return {
@@ -1433,7 +1433,7 @@ function reconcileRunningFlags(state, isBusy) {
 * Advance `state` by one ordered batch of newly parsed `TranscriptStep` records.
 *
 * Preserves associative equivalence (`apply(apply(empty, A), B) === apply(empty, A ++ B)`),
-* ordered `PLANNER_RESPONSE` -> contiguous `GENERIC` pairing across batches, secret masking,
+* ordered `PLANNER_RESPONSE` -> contiguous `GENERIC` pairing across batches,
 * and `ROW_LIMIT` / `FEED_LIMIT` truncation.
 */
 function applyTranscriptSteps(state, steps) {

@@ -4017,6 +4017,12 @@ cmd_note() {
     rm -f "$md"; release_lock 5
     die "the Note is not shown: its text could not be read or is empty ($src)"
   fi
+  # A Note is UTF-8 text: jq would put U+FFFD in place of a byte that is none, and the panel would then show
+  # another text than the record keeps (the HUD's masker refused such a file until issue 113 took the masker out)
+  if ! iconv -f UTF-8 -t UTF-8 < "$md" > /dev/null 2>&1; then
+    rm -f "$md"; release_lock 5
+    die "the Note is not shown: its text is not UTF-8 ($src)"
+  fi
   if [ -n "$step" ]; then
     # Before anything is marked in the IDE: a step the run cannot take (a --replace of no step, a plan on a later
     # step, a 41st step, a text over the limit) is refused here, and the editor stays as it is

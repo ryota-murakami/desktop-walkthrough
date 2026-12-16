@@ -135,7 +135,7 @@ $DW handout                          # running record, else last one → <record
 $DW handout <record> --out <path>    # another record (dw records lists them), another path
 ```
 
-Run it as a background command and read its last line (`handout: written <path> (N pages, M diagrams, K warnings)` on exit `0`). Send `handout.html`; `handbook.md` is raw Markdown. A failure exits `1` with a `HANDOUT_*` code and writes nothing: `references/handout.md` has the fix for each code, the audience markers and what a Handout may carry. A Handout goes to other people: a value that must not leave stands in a `hud-only` block. Review screenshots yourself before sharing: pixels are not scanned for secrets.
+Run it as a background command and read its last line (`handout: written <path> (N pages, M diagrams, K warnings)` on exit `0`). Send `handout.html`; `handbook.md` is raw Markdown. A failure exits `1` with a `HANDOUT_*` code and writes nothing: `references/handout.md` has the fix for each code, the audience markers and what a Handout may carry. A Handout goes to other people: a value that must not leave stands in a `hud-only` block (the markers around whole fenced blocks, never inside a fence). Review screenshots yourself before sharing: pixels are not scanned for secrets.
 
 ## Debug
 

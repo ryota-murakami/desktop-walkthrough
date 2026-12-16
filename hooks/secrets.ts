@@ -271,8 +271,8 @@ export interface SecretFinding {
  * Find every literal secret in a text, by shape name and position, without carrying any value.
  *
  * Why it exists: `dw handout` refuses to export a page that holds a secret (DX D8), and names the
- * page, line and shape so the agent can fix the source. It must find exactly what the Mirror masks,
- * so it walks the same {@link SECRET_PATTERNS}: a match that overlaps one of an earlier shape is not
+ * page, line and shape so the agent can fix the source. It must find exactly what {@link maskSecrets}
+ * masks, so it walks the same {@link SECRET_PATTERNS}: a match that overlaps one of an earlier shape is not
  * counted again, as {@link maskSecrets} never re-masks what an earlier shape already hid. The
  * Handout builder (packages/handout) bundles this file at build time.
  *

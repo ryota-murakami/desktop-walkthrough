@@ -53,7 +53,7 @@ import { closeLeftoverIdeBrowser, realHost, type IdeBrowserHost, type IdeBrowser
 import { JetBrainsBackend, missingFromToolset } from './jetbrains'
 import { debugLayout } from './layout'
 import { McpClient, McpUnreachableError } from './mcp'
-import { noteMarkdown, pageMarkdown, type PauseSnapshot, type PauseSteps } from './pausePage'
+import { noteMarkdown, openFenceLine, pageMarkdown, type PauseSnapshot, type PauseSteps } from './pausePage'
 import {
   DebugState,
   withDebuggerSession,
@@ -1328,6 +1328,13 @@ async function showMarkdown(context: Context, args: string[]): Promise<number> {
   const stepsFile = textOption(values, 'steps')
   const { source, ...snapshot } = shownPause(scratch)
   const meaning = fs.readFileSync(meaningFile, 'utf8')
+  // A meaning that ends inside a code fence would take the rest of its page for code
+  const openFence = openFenceLine(meaning)
+  if (openFence !== null) {
+    throw new UsageError(
+      `debug show: ${meaningFile} ends inside a code fence (opened at line ${openFence}): close the fence, then run the command again`,
+    )
+  }
   const page = path.join(scratch, 'page.md')
   const note = path.join(scratch, 'note.md')
   fs.writeFileSync(
