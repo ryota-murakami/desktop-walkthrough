@@ -83,7 +83,8 @@ function withoutQuotes(text: string, count: number): string {
  * never a fence, and a backtick fence with a backtick after it on its line (```x```)
  * is code inside the text.
  *
- * @param markdown - A page's original source (both audiences).
+ * @param markdown - A page's source with its own line numbers: the original, or the Handout audience's
+ *   text as dw handout hands it over (an empty line for every line of a `hud-only` block).
  * @returns 1-based line numbers; index K-1 is the line of diagram K.
  *
  * @example

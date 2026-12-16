@@ -1,7 +1,15 @@
 import { expect, test } from 'vitest'
 
 import { maskSecrets } from '../../../hooks/secrets'
-import { excerpt, forTwoReaders, handoutExcerpt, noteMarkdown, pageMarkdown, stepsBlock, type PauseSnapshot } from './pausePage'
+import {
+  excerpt,
+  forTwoReaders,
+  handoutExcerpt,
+  noteMarkdown,
+  pageMarkdown,
+  stepsBlock,
+  type PauseSnapshot,
+} from './pausePage'
 
 /** A file of `count` lines: `line 1` … `line <count>`. */
 function fileOf(count: number): string {
@@ -80,8 +88,14 @@ test('the position line keeps a frame label as code, and leaves an empty one out
   const page = { meaning: '', title: 't', source: null, picture: null }
 
   // Act
-  const withLabel = pageMarkdown({ ...page, snapshot: { ...phpFrame, valueLines: [], handoutValueLines: [] } })
-  const withoutLabel = pageMarkdown({ ...page, snapshot: { ...noLabel, valueLines: [], handoutValueLines: [] } })
+  const withLabel = pageMarkdown({
+    ...page,
+    snapshot: { ...phpFrame, valueLines: [], handoutValueLines: [] },
+  })
+  const withoutLabel = pageMarkdown({
+    ...page,
+    snapshot: { ...noLabel, valueLines: [], handoutValueLines: [] },
+  })
 
   // Assert
   expect(withLabel).toBe(

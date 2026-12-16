@@ -99,7 +99,12 @@ function excerptOf(
   if (!Number.isInteger(line) || line < 1 || line > lines.length) return null
   const firstLine = Math.max(1, line - EXCERPT_CONTEXT_LINES)
   const lastLine = Math.min(lines.length, line + EXCERPT_CONTEXT_LINES)
-  return { code: shownLines(lines).slice(firstLine - 1, lastLine).join('\n'), row: line - firstLine + 1 }
+  return {
+    code: shownLines(lines)
+      .slice(firstLine - 1, lastLine)
+      .join('\n'),
+    row: line - firstLine + 1,
+  }
 }
 
 /** A file's lines with every credential masked, read with the whole file in view. */
@@ -161,7 +166,11 @@ export function pageMarkdown(page: {
     [page.meaning.trim(), maskSecrets(page.meaning).trim()],
     [positionLine(snapshot, (text) => text), positionLine(snapshot, maskSecrets)],
     [
-      codeWithValues(snapshot, snapshot.valueLines, page.source === null ? null : excerpt(page.source, snapshot.line)),
+      codeWithValues(
+        snapshot,
+        snapshot.valueLines,
+        page.source === null ? null : excerpt(page.source, snapshot.line),
+      ),
       codeWithValues(
         snapshot,
         snapshot.handoutValueLines,
@@ -233,7 +242,14 @@ function codeWithValues(
   const fence = fenceFor(around.code)
   const blocks = [`${fence}${languageOf(snapshot.file)}\n${around.code}\n${fence}`]
   if (valueLines.length > 0) {
-    blocks.push(['```values', 'source: run', ...valueLines.map((valueLine) => `${around.row}: ${valueLine}`), '```'].join('\n'))
+    blocks.push(
+      [
+        '```values',
+        'source: run',
+        ...valueLines.map((valueLine) => `${around.row}: ${valueLine}`),
+        '```',
+      ].join('\n'),
+    )
   }
   return blocks.join('\n\n')
 }

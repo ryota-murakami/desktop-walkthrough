@@ -1,17 +1,16 @@
 /**
- * Secrets never reach the HUD: every text the Bridge writes for it passes {@link maskSecrets}. They
- * never reach a Handout either: `dw handout` stops on any {@link findSecrets} finds in a page.
+ * The masker of a Handout, the one file of a walkthrough that goes to other people: `dw handout` stops
+ * on any shape {@link findSecrets} finds in what the Handout carries, and a Pause's page gets its
+ * Handout form from {@link maskSecrets} (packages/debug: `values.ts`, `pausePage.ts`).
  *
- * Why it is a file of its own: the feed, the status line and the Mirror's documents are written by
- * different parts of the Bridge, and all of them must hide the same values the same way; the Handout
- * builder (packages/handout) bundles this file at build time, so an export refuses what the Mirror hides.
+ * Nothing else imports this file. The HUD, the Mirror, Notes, records and logs show every text as it
+ * is: the plugin has one user, who sees them (issue 113, the owner's rule of 2026-12-17). `scripts/check`
+ * ("masks: only the Handout's builder and a Pause's Handout form import the masker") fails on another
+ * import. The file stays in hooks/ because both users bundle it from here at build time.
  *
  * The shapes are those of the `secret-guard` plugin (github.com/laststance/claude-plugins, the file
- * plugins/secret-guard/hooks/constants.ts). That plugin keeps the same values out of the conversation
- * itself: it refuses a shell command that spells one out and masks them in what tools return, so with
- * it installed most of what reaches the Bridge is masked already. What the person types is not, and
- * not everyone has the plugin, so the Bridge masks on its own. A hooks module may import only its
- * own files: the list here is a copy, and a change to one is made in the other too.
+ * plugins/secret-guard/hooks/constants.ts). The list here is a copy, and a change to one is made in the
+ * other too.
  */
 
 /** What a masked value is replaced with. A prefix or a name that says what it was stays in front of it. */
@@ -231,12 +230,12 @@ const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
 ]
 
 /**
- * Hide every literal secret in a text shown on the HUD (see {@link SECRET_PATTERNS}).
+ * Hide every literal secret in a text that a Handout would carry (see {@link SECRET_PATTERNS}).
  *
- * Called by {@link pushFeed} for every mirror entry, by the `tool.call` hook for the status line and
- * by the Mirror's row builder, so no path to the screen skips it.
+ * Called by packages/debug for the Handout form of a Pause's values, code and words, and by the Handout's
+ * builder for the messages it prints. Nothing on the HUD passes through it (issue 113).
  *
- * @param text - A prompt, an agent message, a tool call or its result.
+ * @param text - A value's line, a line of code, a meaning, or a message of the export.
  * @returns The same text with each secret value replaced by `•••`.
  *
  * @example

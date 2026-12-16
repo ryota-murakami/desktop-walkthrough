@@ -53,8 +53,8 @@ source: run
 - Row numbers are 1-based file line numbers. When the reader hovers or pins that link, the Code preview renders those values inline at the end of the matching rows and prints the source label (`値：実行時の値` / `値：テストの値` / `値：例の値`) in its header note.
 - In a Handout (where hover previews do not exist), an `@` `values` block stays on the page as a compact inline value list linked to the file.
 
-### Choosing values and avoiding secrets
+### Choosing values
 
 - Prefer real values observed during the walkthrough (`source: run`) first, then values from the repo's tests/seeds/fixtures (`source: test`), and fall back to realistic domain-shaped values matching the type/schema (`source: example`) — never `foo`, `bar`, `123`, or `"test"`.
-- Never put real credentials, tokens, passwords, or PII in a `values` block (`dw handout` secret scan checks `values` blocks and rendered attributes too). Keep each row short (80 characters inline, truncated to `79 + …`; up to 200 characters in `title`, truncated to `199 + …`) and focused on the key variables (at most 500 values per page).
+- A `values` block is shown as written. A Handout stops on a secret shape in what it shows (`HANDOUT_SECRET`), `values` blocks and rendered attributes too: a row that must not leave goes into a `hud-only` block. Keep each row short (80 characters inline, truncated to `79 + …`; up to 200 characters in `title`, truncated to `199 + …`) and focused on the key variables (at most 500 values per page).
 - Missing `source:` lines, invalid `@` blob URLs, malformed rows, row 0, out-of-range code-block rows, orphan blocks (no code block above), and over-cap blocks are reported in `rendered.json` (`errors[]`) when `dw explain` shows the page — fix them before showing the page. A `dw explain <file> --page N` rewrite of a page that is not on screen reports nothing, so show that page to collect its problems.

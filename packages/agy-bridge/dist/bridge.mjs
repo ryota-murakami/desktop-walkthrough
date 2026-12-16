@@ -534,205 +534,6 @@ function logBridgeError(p, context, error) {
 		fs.appendFileSync(p.errors, `${(/* @__PURE__ */ new Date()).toISOString()} [agy-bridge] ${context}: ${String(error)}\n`);
 	} catch {}
 }
-// ../../hooks/secrets.ts
-/**
-* Secrets never reach the HUD: every text the Bridge writes for it passes {@link maskSecrets}. They
-* never reach a Handout either: `dw handout` stops on any {@link findSecrets} finds in a page.
-*
-* Why it is a file of its own: the feed, the status line and the Mirror's documents are written by
-* different parts of the Bridge, and all of them must hide the same values the same way; the Handout
-* builder (packages/handout) bundles this file at build time, so an export refuses what the Mirror hides.
-*
-* The shapes are those of the `secret-guard` plugin (github.com/laststance/claude-plugins, the file
-* plugins/secret-guard/hooks/constants.ts). That plugin keeps the same values out of the conversation
-* itself: it refuses a shell command that spells one out and masks them in what tools return, so with
-* it installed most of what reaches the Bridge is masked already. What the person types is not, and
-* not everyone has the plugin, so the Bridge masks on its own. A hooks module may import only its
-* own files: the list here is a copy, and a change to one is made in the other too.
-*/
-/** What a masked value is replaced with. A prefix or a name that says what it was stays in front of it. */
-var MASK = "•••";
-/** A value that stands for a secret without being one: a variable, a command substitution, a placeholder. */
-var REFERENCE = "(?![$`{<%])";
-/**
-* A name that ends in `token` and is no secret: the place to continue a listing from
-* (`nextPageToken`, `continuation_token`, `sync-token`).
-*/
-var NOT_A_PAGE_TOKEN = "(?![A-Za-z0-9_.-]*(?:page|next|continuation|cursor|sync)[_-]?token\\b)";
-/** The characters a value takes in a link's query. Anything else (a bracket, a pipe) is code, not a link. */
-var URL_VALUE = "[A-Za-z0-9._~%+/=-]";
-/**
-* The characters of a value that only its variable's name gives away. A bracket, a dot or a backslash
-* means the text is code, which is shown as it is.
-*/
-var NAMED_VALUE = "[A-Za-z0-9_+/=~@%!^#*-]";
-/** A value that looks made by a machine: it has a letter and a digit. Words such as `postgres` or `changeme` do not. */
-var mixed = (chars) => `(?=${chars}*\\d)(?=${chars}*[A-Za-z])`;
-/**
-* A value in a link's query that stands for a secret without being one. A `%` followed by two
-* hexadecimal digits is an escaped character of the value itself (`%2B` is `+`, which a signature
-* may begin with); any other `%` starts a placeholder (`%s`, `%TOKEN%`).
-*/
-var URL_REFERENCE = "(?![$`{<]|%(?![0-9A-Fa-f]{2}))";
-/** The characters of an Authorization header's credential. */
-var CREDENTIAL = "[A-Za-z0-9._~+/=-]";
-/**
-* A credential of sixteen characters or more, taken up to its last character that is no full stop:
-* a full stop after it ends the sentence, and stays readable. The sixteen are counted with that full
-* stop, as they were when it was masked too, so a token of fifteen characters that ends a sentence
-* is still a credential.
-*/
-var LONG_CREDENTIAL = `(?=${CREDENTIAL}{16})${CREDENTIAL}*[A-Za-z0-9_~+/=-]`;
-/**
-* A credential that looks made by a machine: it has a digit, or, letters alone, two capitals at most
-* one small letter apart beside small letters (random letters, `AbCd`, `dXNl`). A word of prose after
-* `Bearer` has neither, and neither has a camelCase placeholder (`YourGitHubTokenHere`), whose capitals
-* each start a word. Each look reads the credential once from where it starts, so a long run of
-* letters costs as much as reading it, never its square.
-*/
-var machineMade = `(?:(?=${CREDENTIAL}*\\d)|(?=${CREDENTIAL}*?[A-Z][a-z]?[A-Z])(?=[A-Z0-9._~+/=-]*[a-z]))`;
-/**
-* The credential of an explicit `Authorization: Basic` header, at any length: base64 of
-* `user:password`, whole groups of four with their padding, and not followed by more of a word (a
-* full stop that ends the sentence may follow).
-* `a:b` encodes to four characters, so no length floor applies. It must look encoded (a digit, `+`,
-* `/` or `=`, or, letters alone, two capitals at most one small letter apart beside small letters):
-* a word of prose (`Basic auth`, `Basic Auth`, `Basic AuthData`) does not.
-*/
-var BASIC_CREDENTIAL = "(?:(?=[A-Za-z]*[0-9+/=])|(?=[A-Za-z0-9+/]*?[A-Z][a-z]?[A-Z])(?=[A-Z0-9+/=]*[a-z]))(?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])";
-/**
-* Whether the credential of an `Authorization: Basic` header is base64 of `user:password`: printable
-* characters with a colon among them. Either side of the colon may be empty: a token is sent as
-* `:token` or as `token:` where there is no user name or no password. A credential of letters alone
-* that does not look encoded (`YjphYmdh`) is one all the same, and a word of prose (`auth`,
-* `AuthData`) decodes to no such pair. Called for the shape `authorization-header` that goes by what
-* the credential decodes to.
-*
-* @param credential - The header's credential: whole groups of four base64 characters, padded or not.
-* @returns Whether it decodes to a user name, a colon and a password.
-*
-* @example
-* decodesToUserAndPassword('YjphYmdh') // true: `b:abga`
-* decodesToUserAndPassword('OmlhYmdh') // true: `:iabga`, no user name
-* decodesToUserAndPassword('AuthData') // false
-*/
-function decodesToUserAndPassword(credential) {
-	try {
-		return /^[\x20-\x7e]*:[\x20-\x7e]*$/.test(atob(credential));
-	} catch {
-		return false;
-	}
-}
-/** A word as a pattern that matches it in any case (HTTP header names and schemes are case-insensitive). */
-var anyCase = (word) => word.replace(/[A-Za-z]/g, (letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`);
-/**
-* The shapes a secret takes in text, each with what is shown in its place (`$1`, `$2` are the
-* pattern's groups), in the order they are applied: a later one never matches what an earlier one left.
-*
-* Why it exists: the Mirror shows every command and result of the Session, and a signed
-* email-verification link once reached it inside a command. A reference such as `$TOKEN`,
-* `"$(op read …)"` or `op://…` does not match, so a command that fetches a secret stays readable.
-* Shapes that go only by a name (`PASSWORD=`, `"token":`) ask for a value that looks made by a
-* machine, so a local `POSTGRES_PASSWORD=postgres` stays readable. Applied by {@link maskSecrets};
-* searched by {@link findSecrets}, which reports a shape by its name (the first element), a stable
-* word a message can print where the value must not be.
-*/
-var SECRET_PATTERNS = [
-	[
-		"private-key",
-		/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?-----END \1PRIVATE KEY-----/g,
-		`-----BEGIN $1PRIVATE KEY-----${MASK}-----END $1PRIVATE KEY-----`
-	],
-	[
-		"private-key-head",
-		/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[A-Za-z0-9+/=\s]{40,}/g,
-		`-----BEGIN $1PRIVATE KEY-----${MASK}`
-	],
-	[
-		"authorization-header",
-		new RegExp(`\\b(?:(${anyCase("Bearer")})[ \\t]+${REFERENCE}${machineMade}${LONG_CREDENTIAL}|(${anyCase("Authorization")}:[ \\t]*${anyCase("Basic")})[ \\t]+${REFERENCE}(?:${BASIC_CREDENTIAL}|${machineMade}${LONG_CREDENTIAL}))`, "g"),
-		`$1$2 ${MASK}`
-	],
-	[
-		"authorization-header",
-		new RegExp(`\\b(${anyCase("Authorization")}:[ \\t]*${anyCase("Basic")})[ \\t]+${REFERENCE}((?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])`, "g"),
-		`$1 ${MASK}`,
-		(groups) => decodesToUserAndPassword(groups[2] ?? "")
-	],
-	[
-		"json-web-token",
-		/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-		`eyJ${MASK}`
-	],
-	[
-		"prefixed-api-key",
-		/\b(gh[pousr]_|npm_|hf_|gsk_|r8_|lin_api_|ntn_|sbp_|phx_|shp(?:at|ss|ca|pa)_|whsec_|(?:sk|rk)_(?:live|test)_|tvly-(?:dev-)?|xai-|pplx-|dop_v1_)[A-Za-z0-9]{20,}/g,
-		`$1${MASK}`
-	],
-	[
-		"prefixed-api-key-with-dashes",
-		/\b(sk-(?:ant-|proj-|svcacct-)?|github_pat_|glpat-|xox[abeprs]-|ops_eyJ|sntry[su]_|figd_)([A-Za-z0-9_-]{20,})/g,
-		`$1${MASK}`,
-		(groups) => /\d/.test(groups[2] ?? "")
-	],
-	[
-		"short-prefix-api-key",
-		/\b(AIza(?=[0-9A-Za-z_-]{35})|ya29\.(?=[A-Za-z0-9._-]{30})|SG\.(?=[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16})|re_(?=[A-Za-z0-9]{6,}_[A-Za-z0-9]{16}))[A-Za-z0-9._-]{16,}/g,
-		`$1${MASK}`
-	],
-	[
-		"aws-access-key-id",
-		/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g,
-		`$1${MASK}`
-	],
-	[
-		"webhook-url",
-		/(https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/|https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/)[A-Za-z0-9_-]{20,}/g,
-		`$1${MASK}`
-	],
-	[
-		"signed-url-parameter",
-		new RegExp(`([?&]${NOT_A_PAGE_TOKEN}[A-Za-z0-9_.-]*(?:signature|sig|token|api[_-]?key|secret|password|passwd|credentials?)=)${URL_REFERENCE}${mixed(URL_VALUE)}${URL_VALUE}{16,}`, "gi"),
-		`$1${MASK}`
-	],
-	[
-		"connection-string-password",
-		new RegExp(`(\\b[a-z][a-z0-9+.-]{0,31}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed("[^\\s@/]")}[^\\s@/]{8,}(@)`, "gi"),
-		`$1${MASK}$2`
-	],
-	[
-		"secret-variable",
-		new RegExp(`\\b(?![A-Za-z0-9_]*(?:PAGE|NEXT|CONTINUATION|CURSOR|SYNC)_?TOKEN=)([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?))=(["']?)${REFERENCE}${mixed(NAMED_VALUE)}${NAMED_VALUE}{12,}\\2(?=$|[\\s;&|)\\]},])`, "gm"),
-		`$1=$2${MASK}$2`
-	],
-	[
-		"json-secret-field",
-		new RegExp(`("${NOT_A_PAGE_TOKEN}[A-Za-z0-9_.-]*(?:api[_-]?key|private[_-]?key|token|secret|password|passwd|credentials?)"\\s*:\\s*")${REFERENCE}${mixed("[^\"\\s]")}[^"\\s]{12,}(")`, "gi"),
-		`$1${MASK}$2`
-	]
-];
-/**
-* Hide every literal secret in a text shown on the HUD (see {@link SECRET_PATTERNS}).
-*
-* Called by {@link pushFeed} for every mirror entry, by the `tool.call` hook for the status line and
-* by the Mirror's row builder, so no path to the screen skips it.
-*
-* @param text - A prompt, an agent message, a tool call or its result.
-* @returns The same text with each secret value replaced by `•••`.
-*
-* @example
-* maskSecrets('open https://app.test/verify?expires=1&signature=0f3a9c…') // '…&signature=•••'
-*/
-function maskSecrets(text) {
-	return SECRET_PATTERNS.reduce((shown, [, pattern, replacement, accepts]) => {
-		if (accepts === void 0) return shown.replace(pattern, replacement);
-		return shown.replace(pattern, (...found) => {
-			const groups = found.slice(0, found.findIndex((part) => typeof part === "number")).map((part) => typeof part === "string" ? part : "");
-			if (!accepts(groups)) return groups[0] ?? "";
-			return replacement.replace(/\$(\d)/g, (_reference, group) => groups[Number(group)] ?? "");
-		});
-	}, text);
-}
 // ../../hooks/commands.ts
 /**
 * Split a shell command into its simple commands, respecting single quotes, double quotes, backslash escapes,
@@ -1318,14 +1119,14 @@ var TEXT_CHARS = 6e4;
 /** Maximum array items retained in clipped tool values (matches `hooks/mirror.ts`). */
 var LIST_ITEMS = 200;
 /**
-* Cut a long text down to its head while preserving whole-text counts and masking secrets.
+* Cut a long text down to its head while preserving whole-text counts. The text is kept as it is (issue 113).
 *
 * Mirrors `clipText` in `hooks/mirror.ts`.
 *
 * @param text - Raw string from a tool input or output.
 * @param maxLines - Maximum lines to retain.
 * @param maxChars - Maximum characters to retain.
-* @returns Masked string when short, otherwise a {@link Text} clipped descriptor.
+* @returns The string itself when short, otherwise a {@link Text} clipped descriptor.
 */
 function clipText(text, maxLines = HEAD_LINES, maxChars = HEAD_CHARS) {
 	let lines = 1;
@@ -1334,30 +1135,20 @@ function clipText(text, maxLines = HEAD_LINES, maxChars = HEAD_CHARS) {
 		if (lines === maxLines && origCut === -1) origCut = at;
 		lines += 1;
 	}
-	const masked = maskSecrets(text);
-	if (origCut === -1 && text.length <= maxChars && masked.length <= maxChars) return masked;
-	let maskedCut = -1;
-	let maskedLines = 1;
-	for (let at = masked.indexOf("\n"); at !== -1; at = masked.indexOf("\n", at + 1)) {
-		if (maskedLines === maxLines && maskedCut === -1) {
-			maskedCut = at;
-			break;
-		}
-		maskedLines += 1;
-	}
-	const end = Math.min(maskedCut === -1 ? masked.length : maskedCut, maxChars);
+	if (origCut === -1 && text.length <= maxChars) return text;
+	const end = Math.min(origCut === -1 ? text.length : origCut, maxChars);
 	return {
-		head: masked.slice(0, end),
+		head: text.slice(0, end),
 		lines,
 		chars: text.length
 	};
 }
 /**
-* Recursively clip and mask an arbitrary tool argument or output value for the Mirror.
+* Recursively clip an arbitrary tool argument or output value for the Mirror.
 *
 * @param value - Unstructured value from transcript JSON.
 * @param depth - Current recursion depth guard.
-* @returns Safe, bounded, secret-masked value.
+* @returns The value, bounded in depth, list length and text length.
 */
 function clipValue(value, depth = 0) {
 	if (typeof value === "string") return clipText(value);
@@ -1369,27 +1160,17 @@ function clipValue(value, depth = 0) {
 		return kept;
 	}
 	const out = {};
-	for (const [rawKey, item] of Object.entries(value)) {
-		const maskedKey = maskSecrets(rawKey);
-		let key = maskedKey;
-		if (Object.hasOwn(out, key)) {
-			let suffix = 2;
-			while (Object.hasOwn(out, `${maskedKey}#${suffix}`)) suffix += 1;
-			key = `${maskedKey}#${suffix}`;
-		}
-		Object.defineProperty(out, key, {
-			value: clipValue(item, depth + 1),
-			enumerable: true,
-			writable: true,
-			configurable: true
-		});
-	}
+	for (const [key, item] of Object.entries(value)) Object.defineProperty(out, key, {
+		value: clipValue(item, depth + 1),
+		enumerable: true,
+		writable: true,
+		configurable: true
+	});
 	return out;
 }
-/** Mask and bound a prompt, reply, notice, or feed summary text block. */
+/** Bound a prompt, reply, notice, or feed summary text block. */
 function rowText(text, maxChars = TEXT_CHARS) {
-	const masked = maskSecrets(text);
-	return masked.length > maxChars ? `${masked.slice(0, maxChars)}…` : masked;
+	return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
 }
 /**
 * Unwrap Antigravity's JSON-stringified tool argument fields (e.g., `"\"echo hi\""` -> `"echo hi"`,
@@ -1514,7 +1295,7 @@ function buildFallbackLive(isBusy) {
 	};
 }
 /** Current on-disk schema version of `bridge/transcript-cache.json`. */
-var TRANSCRIPT_CACHE_VERSION = 1;
+var TRANSCRIPT_CACHE_VERSION = 2;
 /** Create a clean empty transcript reducer accumulator. */
 function createEmptyAccumulator() {
 	return {
@@ -2531,7 +2312,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				stdout: null,
 				exitCode: 0
 			};
-			const statusText = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask)) ? maskSecrets(describeAntigravityTool(toolName, args)) : void 0;
+			const statusText = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask)) ? describeAntigravityTool(toolName, args) : void 0;
 			const checkTyping = holdsForTyping && now() - started < TYPING_WAIT_LIMIT_MS;
 			let commitOutcome = "committed";
 			try {

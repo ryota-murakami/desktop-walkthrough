@@ -105,8 +105,10 @@ export const handoutPageSchema = z.object({
   /** Section name from sections.tsv column 2; empty when the page has none. */
   section: z.string(),
   /**
-   * The page's original source, both audiences: what the secret scan reads and where an image's line
-   * is found. Line numbers in every message count lines of this text.
+   * The page's source as the Handout's audience reads it, line for line: an empty line stands for every
+   * line of a `hud-only` block and for every marker line, so a line number here is the line of the
+   * record's file. What the secret scan reads and where an image's line is found (issue 113: a value
+   * the user sees in a `hud-only` block is not in a Handout, and does not stop its export).
    */
   markdown: z.string(),
   /** Path of the page built for the Handout audience, relative to `explainDir`: `pages/007.html`. */

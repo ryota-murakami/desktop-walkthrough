@@ -117,6 +117,23 @@ usable_frame_only() {
   ' hud/*.swift
 }
 
+# A value is masked only when the Explainer is exported as a Handout (issue 113, the owner's rule of 2026-12-17):
+# the plugin has one user, who sees every text as it is. So the masker (hooks/secrets.ts) is imported only by the
+# Handout's builder and by the two files of packages/debug that make a Pause's Handout form, and no shell or Swift
+# masker exists. Prints each line that breaks the rule. ROOT (default: the working folder) is the tree that is read
+masks_only_for_a_handout() {
+  local root="${1:-.}" hit=0 found
+  # An import of the masker outside its two users (tests of the masker itself and of its users may import it)
+  found=$(cd "$root" && grep -rnE "from '[./]*/hooks/secrets'|from '\./secrets'" hooks packages/*/src 2>/dev/null \
+    | grep -vE '^(packages/handout/src/|packages/debug/src/(values|pausePage)(\.spec)?\.ts:|hooks/(secrets|register)\.test\.ts:)')
+  if [ -n "$found" ]; then printf '%s\n' "$found"; hit=1; fi
+  # A masker of dw's or the HUD's own
+  found=$(cd "$root" && grep -nE 'mask_secrets|mask-secrets-stdin|maskCodeSecrets|CodeSecretMasker|maskSecretsOfInput' scripts/dw hud/*.swift hooks/*.ts 2>/dev/null \
+    | grep -vE '^hooks/[a-z]+\.test\.ts:')
+  if [ -n "$found" ]; then printf '%s\n' "$found"; hit=1; fi
+  [ "$hit" = 0 ] || { echo "values are masked only for a Handout (issue 113): take the mask out, or make the Handout's form in packages/debug"; return 1; }
+}
+
 # references/developing.md is the index of the HUD's test cases, where an agent finds a free id and what a case covers
 # (issue 66). Every id that hud-tests/unit/, acting/ and preview/ report is named in a section of the guide that indexes
 # its suite: anywhere in it, by itself (U268) or inside a range with one letter at both ends (U268 to U270), and outside
@@ -508,6 +525,7 @@ run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
+run "masks: only the Handout's builder and a Pause's Handout form import the masker" masks_only_for_a_handout
 run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
 # A question for a headless agent is asked by hand only: its patterns are held here, with no model, against a
 # written good answer and the mistake of the incident it is for (fixtures/skill-evals/answers.json)
