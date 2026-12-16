@@ -1,0 +1,256 @@
+// Entry point of the typing bench (issue 98), built and run by scripts/hud-typing-bench. Compiled with every
+// hud/*.swift but hud/main.swift, hud-tests/mirror-pointer/Driver.swift and hud-tests/typing-bench/*.swift.
+//
+// Usage: hud-typing-bench <scratch state folder> --box page|native [--keys N] [--updates N] [--label TEXT]
+//   The folder is always the first argument: the HUD takes its state folder from it. HUD_TYPING_BENCH_RUN names
+//   this run, and the folder must hold a marker with the same name.
+// It prints one line: the label, the box, how many keys, and the median, the 95th percentile and the worst time
+// from a key posted at the HID event tap to the box holding its character, in milliseconds, and how many keys
+// never arrived within 15 s.
+// Exit: 0 measured; 1 the HUD or the box did not come up; 3 not measured (no screen, or Accessibility not allowed).
+import AppKit
+import ApplicationServices
+import WebKit
+
+let arguments = CommandLine.arguments
+let scratchFolder = arguments.count > 1 ? arguments[1] : ""
+let environment = ProcessInfo.processInfo.environment
+
+/// The value after a flag, or the fallback.
+func option(_ name: String, _ fallback: String) -> String {
+    guard let at = arguments.firstIndex(of: name), at + 1 < arguments.count else { return fallback }
+    return arguments[at + 1]
+}
+
+let boxKind = option("--box", "page")
+let keyCount = max(1, Int(option("--keys", "40")) ?? 40)
+let updatesPerSecond = max(0, Double(option("--updates", "0")) ?? 0)
+let label = option("--label", "\(boxKind)")
+
+func fail(_ message: String, code: Int32 = 1) -> Never {
+    print("hud-typing-bench: \(message)")
+    exit(code)
+}
+
+// The same guard as the Mirror's pointer check: only the folder the script made for this run, and no live HUD
+guard arguments.count > 1, !scratchFolder.hasPrefix("--"), stateDir == scratchFolder else {
+    fail("the scratch folder must be the first argument; run scripts/hud-typing-bench, not this program")
+}
+let marker = "\(scratchFolder)/.hud-typing-bench"
+let run = environment["HUD_TYPING_BENCH_RUN"] ?? ""
+guard !run.isEmpty, (try? String(contentsOfFile: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == run else {
+    fail("no marker of this run in \(scratchFolder); run scripts/hud-typing-bench, which makes a new folder each time")
+}
+try? FileManager.default.removeItem(atPath: marker)
+
+// A run that hangs ends itself
+signal(SIGALRM) { _ in _exit(1) }
+alarm(240)
+
+_ = NSApplication.shared
+guard NSScreen.main != nil else { fail("no screen to draw on (no window server session): nothing was measured", code: 3) }
+guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+    fail("Accessibility is not allowed for this terminal (needed to post keys): nothing was measured", code: 3)
+}
+
+/// What the bench types into, and how it learns that a character arrived.
+protocol TypingBox: AnyObject {
+    /// How many characters the box holds, as last reported.
+    var length: Int { get }
+    /// When the last change was reported, on the system's uptime clock.
+    var changedAt: TimeInterval { get }
+    /// True when the box has the keyboard.
+    func hasKeyboard() -> Bool
+}
+
+/// The Input box of the Mirror's page. The page reports each change after the frame that draws it.
+///
+/// Why it exists: the page runs in a process of its own, so the bench cannot read its box in the instant a key
+/// lands. A listener put into the page posts the box's length once the browser has produced the next frame, and
+/// the time that message reaches the HUD's process is what the user waits for, less the window server's own frame.
+final class PageBox: NSObject, TypingBox, WKScriptMessageHandler {
+    private let hud: HUD
+    private(set) var length = 0
+    private(set) var changedAt: TimeInterval = 0
+
+    init(hud: HUD) {
+        self.hud = hud
+        super.init()
+        hud.mirrorPage.webView.configuration.userContentController.add(self, name: "typingBench")
+    }
+
+    /// Put the listener on the page's Input box.
+    ///
+    /// @returns False when the page has no Input box.
+    func listen() -> Bool {
+        var answer: Any?
+        var done = false
+        let code = "(function(){var a=document.querySelector('textarea');if(!a)return 'none';"
+            + "a.addEventListener('input',function(){var n=a.value.length;requestAnimationFrame(function(){"
+            + "window.webkit.messageHandlers.typingBench.postMessage(n)})});return 'ok'})()"
+        hud.mirrorPage.webView.evaluateJavaScript(code) { value, _ in
+            answer = value
+            done = true
+        }
+        _ = reach(within: 5) { done }
+        return answer as? String == "ok"
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        length = (message.body as? NSNumber)?.intValue ?? length
+        changedAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    func hasKeyboard() -> Bool {
+        var answer: Any?
+        var done = false
+        hud.mirrorPage.webView.evaluateJavaScript("document.activeElement===document.querySelector('textarea')&&document.hasFocus()") { value, _ in
+            answer = value
+            done = true
+        }
+        _ = reach(within: 5) { done }
+        return (answer as? NSNumber)?.boolValue ?? false
+    }
+}
+
+/// The HUD's own text field (the Mirror's message box). A change is reported after the pass that draws it.
+final class NativeBox: NSObject, TypingBox {
+    private let hud: HUD
+    private(set) var length = 0
+    private(set) var changedAt: TimeInterval = 0
+
+    init(hud: HUD) {
+        self.hud = hud
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(textChanged), name: NSControl.textDidChangeNotification, object: hud.input)
+    }
+
+    @objc private func textChanged() {
+        let now = hud.input.stringValue.count
+        // After this turn of the run loop the field has drawn the character
+        DispatchQueue.main.async { [weak self] in
+            self?.length = now
+            self?.changedAt = ProcessInfo.processInfo.systemUptime
+        }
+    }
+
+    func hasKeyboard() -> Bool {
+        hud.mirror.isKeyWindow && hud.mirror.firstResponder is NSTextView && hud.input.currentEditor() != nil
+    }
+}
+
+/// Rewrites the Transcript and the live state as a Bridge does while the agent writes: the last reply grows.
+final class TranscriptWriter {
+    private let folder: String
+    private var timer: DispatchSourceTimer?
+    private var tail = ""
+    private var written = 5200
+    let rows: Int
+
+    init(folder: String, rows: Int) {
+        self.folder = folder
+        self.rows = rows
+    }
+
+    /// One long Transcript: prompts and replies with a code block and a table each.
+    func document() -> String {
+        let block = "この関数は、利用者とグループを結ぶ行を作ります。`membership` の行が無いと、権限の計算は先へ進みません。\n\n"
+            + "```php\nforeach ($members as $member) {\n    $this->attach($member, $group);\n}\n```\n\n| 列 | 意味 |\n| --- | --- |\n| user_id | 利用者 |\n| group_id | グループ |\n"
+        var items: [[String: Any]] = []
+        for index in 0..<(rows / 2) {
+            items.append(["kind": "prompt", "id": "p\(index)", "text": "質問 \(index): メンバーシップって何？", "origin": "composer"])
+            let text = String(repeating: block, count: 18) + "\n\n以上です（\(index)）。" + (index == rows / 2 - 1 ? tail : "")
+            items.append(["kind": "reply", "id": "r\(index)", "text": text, "isFirstOfReply": true])
+        }
+        let document: [String: Any] = ["v": 1, "sessionId": "typing-bench-session", "dropped": 0, "rows": items]
+        return String(data: (try? JSONSerialization.data(withJSONObject: document)) ?? Data(), encoding: .utf8) ?? "{}"
+    }
+
+    func write() {
+        try? document().write(toFile: "\(folder)/bridge/mirror-transcript.json", atomically: true, encoding: .utf8)
+        let live = "{\"v\":1,\"isBusy\":true,\"startedAt\":1795000000000,\"spinner\":{\"word\":\"Puzzling\",\"suffix\":\"…\",\"mode\":\"responding\"},\"responseLength\":\(written),\"effort\":\"medium\",\"hint\":\"esc to interrupt\"}"
+        try? live.write(toFile: "\(folder)/bridge/mirror-live.json", atomically: true, encoding: .utf8)
+    }
+
+    /// Write again `perSecond` times a second, off the main thread, as another process would.
+    func start(perSecond: Double) {
+        guard perSecond > 0 else { return }
+        let source = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        source.schedule(deadline: .now() + 1 / perSecond, repeating: 1 / perSecond)
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.tail += " 続きの文です。"
+            self.written += 40
+            self.write()
+        }
+        source.resume()
+        timer = source
+    }
+}
+
+let hud = startHUD()
+hud.speak = { _ in }
+
+Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
+    let writer = TranscriptWriter(folder: scratchFolder, rows: 200)
+    let box: TypingBox
+    if boxKind == "page" {
+        writer.write()
+        guard reach(within: 30, { hud.panel.isVisible && hud.mirror.isVisible && hud.mirrorPage.isReady && !hud.mirrorPage.webView.isHidden }) else {
+            fail("the Mirror's page did not come up within 30 s")
+        }
+        // The long Transcript has reached the page once its last Row is drawn
+        var drawn = false
+        _ = reach(within: 30) {
+            hud.mirrorPage.webView.evaluateJavaScript("document.body.innerText.indexOf('以上です（99）')>=0") { value, _ in drawn = (value as? NSNumber)?.boolValue ?? false }
+            return drawn
+        }
+        guard drawn else { fail("the page did not draw the long Transcript within 30 s") }
+        let page = PageBox(hud: hud)
+        guard page.listen() else { fail("the page has no Input box") }
+        box = page
+    } else {
+        // No Transcript: the HUD shows its own feed and message box
+        guard reach(within: 20, { hud.panel.isVisible && hud.mirror.isVisible && !hud.input.isHidden }) else {
+            fail("the Mirror's message box did not come up within 20 s")
+        }
+        box = NativeBox(hud: hud)
+    }
+    hud.summonMirror()
+    guard reach(within: 10, { box.hasKeyboard() }) else { fail("the box did not take the keyboard within 10 s") }
+    writer.start(perSecond: boxKind == "page" ? updatesPerSecond : 0)
+    spin(1.0)
+
+    let source = CGEventSource(stateID: .hidSystemState)
+    var times: [Double] = []
+    var lost = 0
+    for _ in 0..<keyCount {
+        let before = box.length
+        let posted = ProcessInfo.processInfo.systemUptime
+        // The key "a", pressed and released, as a keyboard makes it
+        CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)?.post(tap: .cghidEventTap)
+        CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)?.post(tap: .cghidEventTap)
+        let end = Date().addingTimeInterval(15)
+        while Date() < end, !(box.length > before && box.changedAt >= posted) {
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.002), inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+        }
+        if box.length > before && box.changedAt >= posted {
+            times.append((box.changedAt - posted) * 1000)
+        } else {
+            lost += 1
+        }
+        // A person's pace: about seven keys a second
+        spin(0.15)
+    }
+    times.sort()
+    func at(_ share: Double) -> String {
+        guard !times.isEmpty else { return "-" }
+        return String(format: "%.0f", times[min(times.count - 1, Int((Double(times.count) * share).rounded(.down)))])
+    }
+    let size = ((try? FileManager.default.attributesOfItem(atPath: "\(scratchFolder)/bridge/mirror-transcript.json"))?[.size] as? NSNumber)?.intValue ?? 0
+    print("\(label)\tbox=\(boxKind)\tkeys=\(keyCount)\tmedian=\(at(0.5)) ms\tp95=\(at(0.95)) ms\tworst=\(at(1.0)) ms\tlost=\(lost)\ttranscript=\(size / 1024) KB")
+    exit(0)
+}
+NSApplication.shared.run()
