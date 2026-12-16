@@ -212,12 +212,21 @@ function answers(args) {
     // One mistake, or several ways of making it
     const mistakes = [entry.bad ?? []].flat()
     // An entry with no mistake written (none, an empty list, an empty text) proves nothing about its question
-    if (mistakes.length === 0 || mistakes.some((bad) => typeof bad !== 'string' || bad.trim() === '')) {
+    if (mistakes.length === 0) {
       problems.push(`${entry.id}: it has no bad answer: write the mistake its question is for`)
       continue
     }
     for (const [index, bad] of mistakes.entries()) {
-      if (failures(task, bad).length === 0) problems.push(`${entry.id}: its bad answer ${index + 1} passes`)
+      // A blank among several mistakes is named by its place: "no bad answer" would send the reader to add one
+      if (typeof bad !== 'string' || bad.trim() === '') {
+        problems.push(
+          mistakes.length === 1
+            ? `${entry.id}: it has no bad answer: write the mistake its question is for`
+            : `${entry.id}: its bad answer ${index + 1} is empty: write the mistake or take the entry out`,
+        )
+      } else if (failures(task, bad).length === 0) {
+        problems.push(`${entry.id}: its bad answer ${index + 1} passes`)
+      }
     }
   }
   const requiredFor = args[0] === '--require-for' ? args[1] : undefined

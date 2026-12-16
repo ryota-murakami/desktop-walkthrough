@@ -63,6 +63,7 @@
 #                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
+#                                  (it ends with 77 when its card is gone: another dw start, dw end or a newer card)
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
@@ -1581,18 +1582,30 @@ release_ask_waiter() {
 # made every restart and every end as long as the slowest HUD; the HUD quits in a fraction of that. Gone means
 # its process has ended, not only that hud.pid is gone: a HUD that quits removes that file first and ends a
 # moment later, and the next HUD must not start beside it. Called by cmd_start (a HUD an earlier walkthrough
-# left) and cmd_end, right after they wrote the quit file; they kill a HUD that is still there afterwards
+# left) and cmd_end, right after they wrote the quit file, with the pid they read before they wrote it (PID: once
+# asked, the HUD may remove hud.pid before this function could read it). Status 1 when the HUD is still there at
+# the limit: the callers then end the process by that pid
 wait_hud_gone() {
-  local ticks="$1" pid i
-  # The process to see end: read now, while the HUD still names itself
-  pid=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
+  local ticks="$1" pid="${2:-}" i
   for ((i = 0; i < ticks; i++)); do
     if ! hud_alive; then
       [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
     fi
     sleep 0.05
   done
-  return 0
+  # Still there at the limit: the caller ends it, by the pid it read (hud.pid may be gone by now)
+  return 1
+}
+
+# True when ask.json is there and names card ID. Read with the shell alone: a wait without a limit asks this once a
+# second for as long as the user reads, and must start no program for it. Called by cmd_ask (--until-answered)
+ask_names() {
+  local line
+  [ -f "$DW_HOME/ask.json" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *"\"id\": \"$1\""*|*"\"id\":\"$1\""*) return 0 ;; esac
+  done 2>/dev/null < "$DW_HOME/ask.json"
+  return 1
 }
 
 # Say that this dw waits for card ID: `<pid> <card id>` in ask-waiter, written under a name of its own and renamed
@@ -1607,7 +1620,7 @@ publish_ask_waiter() {
 # "dw ask --wait" keeps waiting for the same question. With --until-answered (for a wait that runs as a
 # background task) the wait has no limit of its own.
 cmd_ask() {
-  local text="" id card waited=0 gone=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless=""
+  local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
@@ -1771,6 +1784,18 @@ cmd_ask() {
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       echo "❓ the HUD closed before an answer: ask in the chat instead" >&2
       exit 3
+    fi
+    # A wait without a limit ends when its card is gone: another dw start or dw end removed it, or another card took
+    # its place, and nobody can answer it any more. Looked at once a second; a press takes ask.json away for the
+    # length of one call and may put it back, so the card counts as gone at the third look in a row without it
+    if [ -n "$endless" ] && [ $((waited % 10)) = 9 ]; then
+      if ask_names "$id"; then lost=0; else lost=$((lost + 1)); fi
+      if [ "$lost" -ge 3 ]; then
+        release_ask_waiter
+        take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
+        echo "⏭ the card of this wait is gone (another dw start, dw end or a newer card took its place): do not wait for it again" >&2
+        exit 77
+      fi
     fi
     if [ -z "$endless" ] && { [ "$waited" -ge $((limit * 10)) ] || { [ "$waited" -ge $((limit * 6)) ] && [ $(($(now_ms) - start_ms)) -ge $((limit * 1000)) ]; }; }; then
       release_ask_waiter
@@ -5278,7 +5303,7 @@ cmd_effort() {
 cmd_start() {
   need agent-desktop; need jq
   local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
-  local harness agent_label agent_app watch_gen now_ms began_ms
+  local harness agent_label agent_app watch_gen now_ms began_ms old_hud
   began_ms=$(now_ms)
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -5296,7 +5321,13 @@ cmd_start() {
   # the new log starts once this session is the owner (timing_begin below), with the time this command began
   timing_archive
   # A previous HUD must not keep running beside the new one
-  if hud_alive; then touch "$DW_HOME/quit"; wait_hud_gone 30; hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null; fi
+  if hud_alive; then
+    # Read before the HUD is asked: it removes hud.pid a moment before its process ends
+    old_hud=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
+    touch "$DW_HOME/quit"
+    # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
+    wait_hud_gone 30 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
+  fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
@@ -5514,7 +5545,7 @@ cmd_resume() {
 }
 
 cmd_end() {
-  local i debug_left=0 debug_ended=""
+  local i debug_left=0 debug_ended="" old_hud
   mkdir -p "$BRIDGE"
   # A program left paused would hang its page or its request after the walkthrough: the Debug sessions
   # and the Debug browser end first. What could not be ended is said, the walkthrough ends all the same,
@@ -5541,9 +5572,11 @@ cmd_end() {
   timing_archive
   rm -f "$DW_HOME/record_dir"
   if hud_alive; then
+    # Read before the HUD is asked: it removes hud.pid a moment before its process ends
+    old_hud=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
     touch "$DW_HOME/quit"
-    wait_hud_gone 60
-    hud_alive && kill "$(cat "$DW_HOME/hud.pid")" 2>/dev/null
+    # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
+    wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
