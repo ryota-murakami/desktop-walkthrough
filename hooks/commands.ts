@@ -71,6 +71,8 @@ interface Scanned {
   commands: SimpleCommand[]
   /** True when a single or a double quote was still open at the text's end. */
   endsInsideAQuote: boolean
+  /** Where the comments of the line stand: for each, the index of its `#` and the index right behind it. */
+  comments: Array<[number, number]>
 }
 
 /**
@@ -137,6 +139,19 @@ function scanned(command: string, isBody = false): Scanned {
   const substitutions: Substitution[] = []
   // The here-documents that are open: the body of each begins at the end of the line of the command it stands in
   let heredocs: Heredoc[] = []
+  const comments: Array<[number, number]> = []
+  // The plain delimiters for which no line was found, each with the place the look began at: a look from further
+  // on finds none either. After sixty-four such looks no more are made (each reads the rest of the text), and
+  // the lines are read as the commands they may be
+  const missingFrom = new Map<string, number>()
+  let failedLooks = 0
+  // Every line of the text, made at the first look: a delimiter that is no line of the text has no body, and is
+  // not looked for
+  let lines: Set<string> | undefined
+  const isALine = (delimiter: string): boolean => {
+    lines ??= linesOf(command)
+    return lines.has(delimiter)
+  }
 
   const flushToken = (): void => {
     if (!hasToken) return
@@ -189,10 +204,14 @@ function scanned(command: string, isBody = false): Scanned {
     }
     const exeTok = tokens[idx]
     if (exeTok) {
-      // `esac` ends the `case` that is open at this depth of the substitution: a `)` there closes again
       const top = substitutions[substitutions.length - 1]
-      if (!exeTok.quoted && exeTok.value === 'esac' && top?.kind === 'paren' && top.caseAt[top.caseAt.length - 1] === top.parenDepth) {
-        top.caseAt.pop()
+      if (top?.kind === 'paren' && !exeTok.quoted) {
+        // `esac` ends the `case` that is open at this depth of the substitution: a `)` there closes again
+        if (exeTok.value === 'esac' && top.caseAt[top.caseAt.length - 1] === top.parenDepth) top.caseAt.pop()
+        // `case x in`: until its `esac`, a `)` at this depth ends a pattern, also one on a later line
+        if (exeTok.value === 'case' && tokens.some((tok, at) => at > idx && !tok.quoted && tok.value === 'in')) {
+          top.caseAt.push(top.parenDepth)
+        }
       }
       // The words the program gets: the shell takes a redirection out wherever it stands (`dw 2>/dev/null front w-42`)
       const words: string[] = []
@@ -339,8 +358,15 @@ function scanned(command: string, isBody = false): Scanned {
     }
     // `# …` where a word would begin: a comment to the line's end. An apostrophe in it opens no quote
     if (ch === '#' && !hasToken) {
-      const lineEnd = command.indexOf('\n', i)
-      i = (lineEnd === -1 ? command.length : lineEnd) - 1
+      const newline = command.indexOf('\n', i)
+      let end = newline === -1 ? command.length : newline
+      // The shell takes a backtick substitution's text up to its closing backtick first: a comment in it ends there
+      if (substitutions.some((frame) => frame.kind === 'backtick')) {
+        const closing = command.indexOf('`', i)
+        if (closing !== -1 && closing < end) end = closing
+      }
+      comments.push([i, end])
+      i = end - 1
       continue
     }
     // `$'It\'s'`, `$'a\nb'`: a string in which a backslash keeps a quote inside and writes a new line
@@ -365,8 +391,8 @@ function scanned(command: string, isBody = false): Scanned {
         openSubstitution('paren', '(…)', false)
         continue
       }
-      // `((x << 2))` where a command would begin: arithmetic, in which `<<` opens no here-document
-      if (!hasToken && tokens.length === 0 && command[i + 1] === '(') {
+      // `((x << 2))`, `if ((x << 2)); then`: arithmetic, in which `<<` opens no here-document
+      if (!hasToken && command[i + 1] === '(') {
         openSubstitution('paren', '', false, true)
         continue
       }
@@ -379,12 +405,8 @@ function scanned(command: string, isBody = false): Scanned {
       flushToken()
       const top = substitutions[substitutions.length - 1]
       if (top?.kind === 'paren') {
-        // `$(case x in a) …;; esac)`: the parenthesis behind a pattern does not end the substitution
-        const first = tokens[0]
-        if (first && !first.quoted && first.value === 'case' && tokens.some((tok) => !tok.quoted && tok.value === 'in')) {
-          top.caseAt.push(top.parenDepth)
-        }
         flushCommand()
+        // `$(case x in a) …;; esac)`: the parenthesis behind a pattern does not end the substitution
         if (top.caseAt[top.caseAt.length - 1] === top.parenDepth) continue
         top.parenDepth -= 1
         if (top.parenDepth === 0) closeSubstitution()
@@ -429,14 +451,26 @@ function scanned(command: string, isBody = false): Scanned {
       if (due.length > 0) {
         heredocs = heredocs.filter((heredoc) => heredoc.depth !== substitutions.length)
         for (const heredoc of due) {
-          const body = bodyOfHeredoc(command, i + 1, heredoc)
+          const key = `${heredoc.stripTabs ? '-' : ''}${heredoc.delimiter}`
+          const knownMissingFrom = heredoc.literal ? undefined : missingFrom.get(key)
+          const isKnownMissing =
+            !heredoc.literal &&
+            ((knownMissingFrom !== undefined && i + 1 >= knownMissingFrom) || failedLooks >= 64 || !isALine(heredoc.delimiter))
+          const body = isKnownMissing ? undefined : bodyOfHeredoc(command, i + 1, heredoc)
           // No line holds the delimiter: this was no here-document, and the lines are read as what they may be
-          if (body === undefined) break
+          if (body === undefined) {
+            if (!isKnownMissing) {
+              failedLooks += 1
+              missingFrom.set(key, i + 1)
+            }
+            break
+          }
           // The shell expands a body behind a plain delimiter: what it runs there are the substitutions
           if (!heredoc.literal) {
             const inBody = scanned(command.slice(i + 1, body.end), true)
             for (const inner of inBody.commands) result.push(inner)
             if (inBody.endsInsideAQuote) bodyEndsInsideAQuote = true
+            for (const [from, to] of inBody.comments) comments.push([i + 1 + from, i + 1 + to])
           }
           i = body.resume
         }
@@ -466,7 +500,7 @@ function scanned(command: string, isBody = false): Scanned {
   while (substitutions.length > 0) closeSubstitution()
   // What is left of a body is its text, which is no command
   if (!isBody) flushCommand()
-  return { commands: result, endsInsideAQuote }
+  return { commands: result, endsInsideAQuote, comments }
 }
 
 /** What a backslash and a letter stand for in a `$'…'` string. */
@@ -551,6 +585,36 @@ function heredocAt(command: string, from: number): Omit<Heredoc, 'depth'> | unde
   return delimiter === '' ? undefined : { delimiter, stripTabs, literal }
 }
 
+/** True when a line ends with a backslash that joins it to the next line: an odd count of them. */
+function endsWithAJoiningBackslash(line: string): boolean {
+  let count = 0
+  for (let at = line.length - 1; at >= 0 && line[at] === '\\'; at -= 1) count += 1
+  return count % 2 === 1
+}
+
+/**
+ * Every line a here-document's delimiter could stand on: each line of the text, the line each one makes with
+ * the lines a backslash joins to it (up to the length a delimiter has), and each of these without its leading
+ * tabs. A delimiter that is none of them has no body in this text.
+ *
+ * @param command - The command line.
+ */
+function linesOf(command: string): Set<string> {
+  const lines = new Set<string>()
+  const physical = command.split('\n')
+  for (let at = 0; at < physical.length; at += 1) {
+    let line = physical[at]!
+    lines.add(line)
+    lines.add(line.replace(/^\t+/, ''))
+    for (let next = at + 1; next < physical.length && line.length <= 200 && endsWithAJoiningBackslash(line); next += 1) {
+      line = line.slice(0, -1) + physical[next]!
+      lines.add(line)
+      lines.add(line.replace(/^\t+/, ''))
+    }
+  }
+  return lines
+}
+
 /**
  * Find the body of a here-document.
  *
@@ -563,14 +627,25 @@ function heredocAt(command: string, from: number): Omit<Heredoc, 'depth'> | unde
  *   one undefined, since `<<` then was most likely no here-document.
  */
 function bodyOfHeredoc(command: string, from: number, heredoc: Omit<Heredoc, 'depth'>): { end: number; resume: number } | undefined {
+  /** The index of the new line that ends the line which begins at `start`, or the command's length. */
+  const endOfLine = (start: number): number => {
+    const newline = command.indexOf('\n', start)
+    return newline === -1 ? command.length : newline
+  }
   let lineStart = from
   while (lineStart <= command.length) {
-    const newline = command.indexOf('\n', lineStart)
-    const lineEnd = newline === -1 ? command.length : newline
-    const line = command.slice(lineStart, lineEnd)
+    let lineEnd = endOfLine(lineStart)
+    let line = command.slice(lineStart, lineEnd)
+    // Behind a plain delimiter the shell joins a line that ends with a backslash to the next one before it
+    // looks for the delimiter (`EO\` and `F` on two lines are the delimiter EOF)
+    while (!heredoc.literal && lineEnd < command.length && endsWithAJoiningBackslash(line)) {
+      const nextEnd = endOfLine(lineEnd + 1)
+      line = line.slice(0, -1) + command.slice(lineEnd + 1, nextEnd)
+      lineEnd = nextEnd
+    }
     if ((heredoc.stripTabs ? line.replace(/^\t+/, '') : line) === heredoc.delimiter) return { end: lineStart, resume: lineEnd }
-    if (newline === -1) break
-    lineStart = newline + 1
+    if (lineEnd >= command.length) break
+    lineStart = lineEnd + 1
   }
   return heredoc.literal ? { end: command.length, resume: command.length } : undefined
 }
@@ -721,9 +796,21 @@ function unwrapped(cmd: SimpleCommand, depth = 0): SimpleCommand {
   if (!WRAPPERS.has(wrapper) || depth > 5) return cmd
   // `command -v agent-desktop` asks where a program is: it runs nothing
   if (wrapper === 'command' && (cmd.firstArg === '-v' || cmd.firstArg === '-V')) return cmd
-  // `env -S "dw front w-42"`: the command is the text behind -S, which is read as a shell's text is ({@link shellTexts})
-  if (wrapper === 'env' && cmd.words.some((word) => /^(?:-S|--split-string)/.test(word))) return cmd
   const at = wrappedProgramAt(wrapper, cmd.words)
+  if (wrapper === 'env') {
+    // `env -S "dw front w-42" x`: env splits the text into the command's first words, and the words behind it
+    // are passed on as they are
+    const split = envSplit(cmd.words, at)
+    const first = split === undefined ? undefined : simpleCommands(split.text)[0]
+    if (split !== undefined && first === undefined) return cmd
+    if (split !== undefined && first !== undefined) {
+      const splitWords = [...first.words, ...split.rest]
+      return unwrapped(
+        { exe: first.exe, exeSingleQuoted: false, ...(splitWords.length > 0 ? { firstArg: splitWords[0]! } : {}), words: splitWords },
+        depth + 1,
+      )
+    }
+  }
   if (at === -1) return cmd
   const words = cmd.words.slice(at + 1)
   return unwrapped(
@@ -738,36 +825,48 @@ function unwrapped(cmd: SimpleCommand, depth = 0): SimpleCommand {
 }
 
 /**
- * The texts a command hands to a shell to run: the first word behind the options of `sh`, `bash` or `zsh` when
- * `-c` is among them (also among other letters of one option: `-lc`), the words of `eval` put together, and the
- * text `env -S` splits into a command.
+ * The text `env -S` splits into a command, and the words behind it.
  *
- * The options are read as the shell reads them: `-o` and `-O` take the next word, and with `-s` the shell is
- * taken to read its commands from its input, whatever stands behind (`bash -s -- -c x <<EOF`).
+ * @param words - env's words.
+ * @param programAt - The index of the word env would run without `-S` ({@link wrappedProgramAt}), or -1: `-S` counts
+ *   only before it, among env's own options (`env agent-desktop type '-Save as draft'` has none).
+ * @returns The text and the words behind it; undefined when `-S` is not among env's options.
+ */
+function envSplit(words: string[], programAt: number): { text: string; rest: string[] } | undefined {
+  const ownWords = programAt === -1 ? words.length : programAt
+  for (let at = 0; at < ownWords; at += 1) {
+    const word = words[at]!
+    const joined = /^(?:-S|--split-string=)(.+)$/.exec(word)
+    if (joined) return { text: joined[1]!, rest: words.slice(at + 1) }
+    if ((word === '-S' || word === '--split-string') && words[at + 1] !== undefined) {
+      return { text: words[at + 1]!, rest: words.slice(at + 2) }
+    }
+  }
+  return undefined
+}
+
+/**
+ * What a command hands to a shell to run: the first word behind the options of `sh`, `bash` or `zsh` when `-c`
+ * is among them (also among other letters of one option: `-lc`), and the words of `eval` put together.
+ *
+ * The options are read as the shell reads them: `-o` and `-O` take the next word. Without `-c` the shell reads a
+ * file or its input, and with `-s` it may read its input besides.
  *
  * @param run - A simple command, its wrappers taken off ({@link unwrapped}).
- * @returns The texts; none for a command that is no shell, and for a shell that reads a file or its input.
+ * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
+ *   file or its input, which this reader does not see.
  */
-function shellTexts(run: SimpleCommand): string[] {
+function shellTexts(run: SimpleCommand): { texts: string[]; readsMore: boolean } {
   const program = baseName(run.exe)
-  if (program === 'eval') return [run.words.join(' ')]
-  if (program === 'env') {
-    // `env -S "dw front w-42"`, `env -S"…"`, `env --split-string="…"`: env runs the text's words as a command
-    for (const [at, word] of run.words.entries()) {
-      const joined = /^(?:-S|--split-string=)(.+)$/.exec(word)
-      if (joined) return [[joined[1]!, ...run.words.slice(at + 1)].join(' ')]
-      if (word === '-S' || word === '--split-string') return [run.words.slice(at + 1).join(' ')]
-    }
-    return []
-  }
-  if (!SHELLS.has(program)) return []
+  if (program === 'eval') return { texts: [run.words.join(' ')], readsMore: false }
+  if (!SHELLS.has(program)) return { texts: [], readsMore: false }
   let hasCommandOption = false
   let readsInput = false
   for (let at = 0; at < run.words.length; at += 1) {
     const word = run.words[at]!
     const isOptions = /^[-+][A-Za-z]+$/.test(word)
     // The first word that is no option: the text behind -c, or the file the shell reads
-    if (!isOptions && !word.startsWith('--')) return hasCommandOption && !readsInput ? [word] : []
+    if (!isOptions && !word.startsWith('--')) return { texts: hasCommandOption ? [word] : [], readsMore: !hasCommandOption || readsInput }
     if (word === '--rcfile' || word === '--init-file') at += 1
     if (!isOptions) continue
     if (word.startsWith('-') && word.includes('c')) hasCommandOption = true
@@ -775,7 +874,7 @@ function shellTexts(run: SimpleCommand): string[] {
     // `-o pipefail`, `-O extglob`: the option's name is the next word
     if (/[oO]$/.test(word)) at += 1
   }
-  return []
+  return { texts: [], readsMore: true }
 }
 
 /**
@@ -792,7 +891,7 @@ function commandsOf(command: string, depth = 0): SimpleCommand[] {
     const run = unwrapped(cmd)
     commands.push(run)
     if (depth >= 3) continue
-    for (const text of shellTexts(run)) {
+    for (const text of shellTexts(run).texts) {
       for (const inner of commandsOf(text, depth + 1)) commands.push(inner)
     }
   }
@@ -824,9 +923,9 @@ function runsWhatCannotBeRead(command: string, depth = 0): boolean {
     if (!run.exeSingleQuoted && name.includes('$')) return true
     if (name === 'source' || name === '.') return true
     if (!SHELLS.has(name)) continue
-    const texts = shellTexts(run)
-    if (texts.length === 0 || depth >= 3) return true
-    if (texts.some((text) => runsWhatCannotBeRead(text, depth + 1))) return true
+    const shell = shellTexts(run)
+    if (shell.readsMore || depth >= 3) return true
+    if (shell.texts.some((text) => runsWhatCannotBeRead(text, depth + 1))) return true
   }
   return false
 }
@@ -858,22 +957,69 @@ function actingText(subcommands: Iterable<string>): RegExp {
   return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:${names})${NAME_END}`)
 }
 
-/**
- * Text that looks like `dw note` with `--code` behind it in the same command. The stretch between the two is
- * bounded, and the pattern is asked only of a text that holds `--code` at all ({@link looksActing}): a long text
- * that names `dw note` over and over is not read again from each of them to its line's end.
- */
-const NOTE_CODE_TEXT = new RegExp(`${DW_IN_TEXT}note["']?\\s[^;&|\\n]{0,2000}--code(?:[\\s="']|$)`)
+/** Text that looks like the beginning of a Note: `dw note` and a blank. */
+const NOTE_TEXT = new RegExp(`${DW_IN_TEXT}note["']?\\s`, 'g')
 
-/** Text that looks like a command that waits while the user types (a Note with `--code` apart: {@link NOTE_CODE_TEXT}). */
+/**
+ * True when the text looks like `dw note` with `--code` behind it in the same command (before the next `;`, `&`,
+ * `|` or new line).
+ *
+ * Why it is no pattern: one pattern for both read the text again from every `dw note` to its line's end, which
+ * took seconds on a long text that names the command over and over. Here the next `--code` and the next end of a
+ * command are each looked for from where the last look ended, so the text is read once.
+ *
+ * @param text - A command's text.
+ */
+function looksLikeANoteWithCode(text: string): boolean {
+  if (!text.includes('--code')) return false
+  const code = /--code(?:[\s="']|$)/g
+  const commandEnd = /[;&|\n]/g
+  let codeAt = -1
+  let endAt = -1
+  for (const note of text.matchAll(NOTE_TEXT)) {
+    const from = note.index + note[0].length
+    if (codeAt < from) {
+      code.lastIndex = from
+      const found = code.exec(text)
+      if (found === null) return false
+      codeAt = found.index
+    }
+    if (endAt !== text.length && endAt < from) {
+      commandEnd.lastIndex = from
+      endAt = commandEnd.exec(text)?.index ?? text.length
+    }
+    if (codeAt < endAt) return true
+  }
+  return false
+}
+
+/** Text that looks like a command that waits while the user types (a Note with `--code` apart: {@link looksLikeANoteWithCode}). */
 const ACTING_TEXT = actingText(HELD_SUBCOMMANDS)
 
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
 const APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)))
 
+/**
+ * A command line's text as the patterns for a line that cannot be read look at it: without its comments (a
+ * comment that names a command is none), and with the lines a backslash joins put together (`dw \` and
+ * `front w-42` on two lines are `dw front w-42`).
+ *
+ * @param command - The command line.
+ */
+function textToLookAt(command: string): string {
+  let text = ''
+  let from = 0
+  for (const [start, end] of scanned(command).comments) {
+    text += command.slice(from, start)
+    from = end
+  }
+  return (text + command.slice(from)).replace(/\\\n/g, '')
+}
+
 /** True when the text looks like a command the pattern names, or like a Note with `--code`. */
 function looksActing(command: string, pattern: RegExp): boolean {
-  return pattern.test(command) || (command.includes('--code') && NOTE_CODE_TEXT.test(command))
+  const text = textToLookAt(command)
+  return pattern.test(text) || looksLikeANoteWithCode(text)
 }
 
 /** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
@@ -884,11 +1030,11 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
   if (isAgentDesktopExecutable(cmd)) return true
   if (!isDwExecutable(cmd)) return false
   if (HELD_SUBCOMMANDS.has(cmd.firstArg ?? '')) return true
-  // A Note takes no keyboard, except with --code, which marks the lines in the IDE with keys. A word that holds
-  // the flag inside an expansion may put it there at run time (`${ref:+--code="$ref"}`)
+  // A Note takes no keyboard, except with --code, which marks the lines in the IDE with keys. An expansion
+  // that holds the flag may put it there at run time (`${ref:+--code="$ref"}`)
   return (
     cmd.firstArg === 'note' &&
-    cmd.words.some((word) => word === '--code' || word.startsWith('--code=') || (word.includes('--code') && word.includes('$')))
+    cmd.words.some((word) => word === '--code' || word.startsWith('--code=') || /\$\{[^}]*--code/.test(word))
   )
 }
 
@@ -975,7 +1121,7 @@ export function startsAWalkthrough(command: string): boolean {
   // What runs cannot be read off the words (a variable as the program, a shell that reads its input): the text
   // is looked at, as for a command that acts. A test runner's own argument
   // (`pnpm test --grep "dw start && dw front"`) is no such text
-  return runsWhatCannotBeRead(command) && STARTING_TEXT.test(command)
+  return runsWhatCannotBeRead(command) && STARTING_TEXT.test(textToLookAt(command))
 }
 
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */

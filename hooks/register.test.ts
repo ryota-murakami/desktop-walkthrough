@@ -2039,6 +2039,7 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     'function press { agent-desktop press Return; }; press',
     // A here-document whose delimiter's line is missing: its lines are read as what they may be
     'cat <<EOF\nnote\nagent-desktop click @e1',
+    'cat <<EOF\nfirst\nEOF\ncat <<EOF\nsecond, never ended\nagent-desktop click @e1',
     // A quote that is left open inside a body's substitution: the text is looked at
     "cat <<EOF\n$(echo it's; agent-desktop click @e1)\nEOF",
     // A # inside a word begins no comment
@@ -2049,6 +2050,23 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     "bash -s -c 'printf ready' <<'EOF'\nagent-desktop snapshot\nEOF",
     // A word the shell reads before a command
     'coproc agent-desktop click @e1',
+    // The second outside review of this change
+    // A case whose patterns stand on the lines behind its first
+    'echo $(case x in\n  x) agent-desktop snapshot ;;\nesac)',
+    // A comment inside a backtick substitution ends where the substitution does
+    'echo `printf ready # capture`; agent-desktop snapshot',
+    // -S counts among env's own options, not among the words of the program it runs
+    "env agent-desktop type -- @s1:e1 '-Save as draft'",
+    'env -S dw front w-42',
+    // A backslash joins two lines, also in a text that cannot be read word by word
+    'bash <<EOF\ndw \\\n  front w-42\nEOF',
+    "bash -s -c 'dw \\\n  front w-42'",
+    // Arithmetic behind a word of the shell
+    "if ((1 << 2)); then\n  agent-desktop snapshot\nfi\ncat <<'EOF'\n2\nEOF",
+    // Behind a plain delimiter a backslash joins the delimiter's own line too
+    "cat <<EOF\nlabel\nEO\\\nF\nagent-desktop snapshot\ncat <<'EXAMPLE'\nEOF\nEXAMPLE",
+    // A Note's --code far behind its name, in a text that cannot be read
+    `printf '%s\\n' "dw note '${'x'.repeat(2020)}' --code a.ts:3 --in w-42" | bash`,
     // A flag an expansion may put there at run time
     'ref=a.ts:3; dw note /tmp/note.md ${ref:+--code="$ref"}',
   ]
@@ -2088,6 +2106,15 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     // In a here-document's body a double quote and an apostrophe are characters like any other
     'cat > n.md <<EOF\nHe said "it\'s the dw front w-42 command"\nEOF\n$DW explain n.md',
     'env -S "printf ready" dw front',
+    // The second outside review of this change
+    // A comment is no text to look at, also on a line that runs what cannot be read
+    'source .venv/bin/activate # agent-desktop snapshot is optional',
+    // The words behind the text env splits are passed on as they are
+    "env -S 'printf %s\\n' '; agent-desktop snapshot'",
+    // A Note in a text that cannot be read, and --code in the command behind it
+    "echo 'dw note a.md; echo --code' | sh",
+    // A word in single quotes that names --code and a variable
+    "dw note 'Use `$DW` and `--code` here.'",
     "bash -o pipefail -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
     'echo "$(case x in a) echo one;; esac) agent-desktop click @e1"',
   ]
@@ -2105,21 +2132,32 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
 //   seconds, and is asked of every Bash call of every session;
 //   fails_when=a line with very many commands in a substitution overflows the stack (the commands of an inner
 //   text were spread into one call), or a long text that names `dw note` over and over is read again from each
-//   of them (the pattern for a Note's --code ran before the line was read, and took three seconds);
-//   no_claim=the time on another machine: the limit is two hundred times what the line takes here
-test('a very long command line is read without an overflow and within a second', () => {
+//   of them (the pattern for a Note's --code ran before the line was read, and took three seconds), or every
+//   here-document whose delimiter's line is missing reads the rest of the text (fifteen seconds for 40,000);
+//   no_claim=the time on another machine: the limit is three times what these lines take in this runner, and
+//   a fifth of what the slowest of the three defects took
+test('a very long command line is read without an overflow and within three seconds', () => {
   // Arrange
   const manyCommands = `cat <<EOF\n$(:${';:'.repeat(125_000)})\nEOF`
   const manyNotes = `cat <<'EOF'\n${'dw note '.repeat(25_000)}\nEOF`
+  const manyNotesUnreadable = `${'dw note '.repeat(25_000)}| sh`
+  const manyDelimiters = Array.from({ length: 20_000 }, (_, at) => `cat <<D${at}`).join('\n')
+  const manyDelimitersAndAJoinedLine = `echo a \\\n b\n${manyDelimiters}`
 
   // Act
   const startedAt = performance.now()
-  const results = [waitsWhileTyping(manyCommands), waitsWhileTyping(manyNotes)]
+  const results = [
+    waitsWhileTyping(manyCommands),
+    waitsWhileTyping(manyNotes),
+    waitsWhileTyping(manyNotesUnreadable),
+    waitsWhileTyping(manyDelimiters),
+    waitsWhileTyping(manyDelimitersAndAJoinedLine),
+  ]
   const elapsed = performance.now() - startedAt
 
   // Assert
-  expect(results).toEqual([false, false])
-  expect(elapsed).toBeLessThan(1000)
+  expect(results).toEqual([false, false, false, false, false])
+  expect(elapsed).toBeLessThan(3000)
 })
 
 // Value: protects=issue 96: while the person types, a `dw say` and a file written into the record folder run at
