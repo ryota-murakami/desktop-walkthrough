@@ -8363,7 +8363,7 @@ measured_windows() {
         echo "$*" >> "$scratch/stage-moves"
         if [ "$scenario" = stop ]; then echo on > "$BRIDGE/stop"; fi
         if [ "$scenario" = off ]; then layout_file "" "$$" true; fi
-        if [ "$scenario" = refused ]; then return 0; fi
+        if [ "$scenario" = refused ] || [ "$scenario:$1" = fixed:resize-window ]; then return 0; fi
         jq --arg id "$3" --arg call "$1" --argjson a "$5" --argjson b "$7" \
           '(.data[] | select(.id == $id).bounds) += (if $call == "move-window" then {x:$a,y:$b} else {width:$a,height:$b} end)' \
           "$scratch/windows" > "$scratch/windows.next" && mv "$scratch/windows.next" "$scratch/windows" ;;
@@ -8431,6 +8431,18 @@ if [ "$stopped" = "130 1" ] && [ "$off" = 1 ] && [ "$refused" = 1 ] && [ "$code"
   pass "dw front respects Stop and 解除, reports a refused frame and ignores invalid measurements"
 else
   fail "dw front: Stop $stopped, 解除 $off calls, refusal $refused, invalid measurement $code $out | $(cat "$scratch/stage-moves")"
+fi
+
+# Value: protects=issue 104: an app with a minimum height fits after moving down, even if it cannot shrink;
+#   fails_when=dw treats the old lower edge of a short window as the Dock;
+#   why_new=the refused window above cannot move at all;
+#   seam=measured_windows keeps the app's height, like a window at its minimum size
+in_dw measured_windows fixed fit_window w-7
+if [ "$code" = 0 ] && [ "$(jq -c '.data[0].bounds' "$scratch/windows")" = '{"x":920,"y":60,"width":730,"height":522}' ] \
+    && [ "$(wc -l < "$scratch/stage-moves" | tr -d ' ')" = 2 ]; then
+  pass "a window at its minimum height fits under the Status bar on the first move"
+else
+  fail "a window at its minimum height (exit $code): $out | $(cat "$scratch/windows" "$scratch/stage-moves")"
 fi
 rm -f "$DW_HOME/layout.json" "$DW_HOME/hud.pid" "$DW_HOME/place.json"
 

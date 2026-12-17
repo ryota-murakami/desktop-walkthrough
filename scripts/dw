@@ -2642,7 +2642,7 @@ fit_window() {
   [ -n "$frame" ] || return 0
   [ "$frame" != missing ] || die "cannot locate $1 for Default Layout"
   id=${frame%% *}
-  place_window "$id" "${frame#* }" "$edges" || exit 1
+  place_window "$id" "${frame#* }" "$edges" layout "$bottom" || exit 1
 }
 
 # True (exit 0) when the running HUD's layout.json says the bar is in Default Layout on a display other
@@ -5245,8 +5245,11 @@ debug_cookie() {
 # Move a named window to "x y width height" in top-left screen points. fit_window, stage and layout
 # check the measured space under the bar. Debug layout also needs a precise frame for its Note.
 place_window() {
-  local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured=""
+  local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured="" limit
   read -r x y width height <<< "$2"
+  # fit_window prefers the old lower edge but allows a minimum height down to the Dock.
+  # Explicit placement must stay within the requested frame (the Debug browser has a Note below).
+  limit="${5:-$((y + height))}"
   if [[ "$edges" == *" "* ]]; then
     measured=1
     [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock"
@@ -5270,11 +5273,11 @@ place_window() {
       [ "$mode" = layout ] && return 0
     fi
     frame=$(ad list-windows 2>/dev/null | jq -r --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
-      --arg measured "$measured" --arg mode "$mode" \
+      --arg measured "$measured" --arg mode "$mode" --argjson limit "$limit" \
       '[.data[]? | select(.id == $id)][0].bounds
        | if . == null then "gone"
          elif ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2
-           and ($measured == "" or (.y >= $y and .y + .height <= $y + $h))
+           and ($measured == "" or (.y >= $y and .y + .height <= $limit))
            and (if $mode == "layout" then ((.width - $w) | fabs) <= 12 and .height >= ($h - 24)
                 else ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 end) then "ok"
          else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end')
