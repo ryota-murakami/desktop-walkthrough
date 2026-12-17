@@ -14,6 +14,9 @@ _Avoid_: the process, the engine, the real one
 One guided tour of a piece of work, performed by a Session's agent for one user, from its start to a pause or its end.
 _Avoid_: demo, tour
 
+**Demonstration**:
+The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
+
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
 

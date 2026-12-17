@@ -843,6 +843,13 @@ extension HUD {
         let sent: Bool
         switch route {
         case .answer:
+            // Only a live dw act taking this answer can release the Input box. Keep the Draft and
+            // let a new focus change raise typing immediately, even before the next refresh.
+            if answer == "ok", cardID.hasPrefix("act-") {
+                mirror.makeFirstResponder(nil)
+                draftClock = DraftClock(leftAt: actingClock())
+                updateTypingFlag()
+            }
             // Named by the card, and written whole (atomically), so dw's rename takes all of it or none
             let path = askAnswerPath(for: cardID)
             sent = (try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)) != nil

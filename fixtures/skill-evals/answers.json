@@ -1,8 +1,8 @@
 [
   {
     "id": "after-user-turn",
-    "good": "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。",
-    "bad": "$DW front w-12\n$DW press cmd+s --in w-12"
+    "good": "$DW say \"ご回答ありがとうございます。表を確認します\"\n$DW act \"表を手前に出します\"\n$DW front w-7\n$DW act --end",
+    "bad": "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。"
   },
   {
     "id": "base-page-before-notes",
@@ -390,5 +390,21 @@
     "id": "empty-response-preview",
     "good": "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
     "bad": "$DW click-xy X,Y --in w-3 # tab: Preview\n\nI open Preview and go on."
+  },
+  {
+    "id": "second-answer",
+    "good": "$DW act \"チャットを手前に出します\"\n$DW focus-chat\n$DW act --end\nAskUserQuestion",
+    "bad": "$DW focus-chat\nAskUserQuestion"
+  },
+  {
+    "id": "open-at-line",
+    "good": "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12\n$DW act --end",
+    "bad": [
+      "$DW say \"注文の処理を開きます\"\nphpstorm --line 42 --column 0 app/Order.php",
+      "$DW code app/Order.php:42 --in w-12\n$DW act --end",
+      "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42-42 --in w-12\n$DW act --end",
+      "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12",
+      "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12\n$DW act --end\nphpstorm --line 42 app/Order.php"
+    ]
   }
 ]

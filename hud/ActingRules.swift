@@ -260,7 +260,7 @@ enum SettingsValueRule {
 /// Here, with Foundation only, so the unit tests can replay a sequence of states through
 /// {@link ActivityRule}. {@link HUD.currentActivity} works it out on every refresh tick.
 enum Activity: String {
-    /// The walkthrough itself is acting (narrating, clicking, typing, selecting): the stop button shows.
+    /// A demonstration is in progress. The stop button shows.
     case performing
     /// The user pressed stop.
     case stopped
@@ -272,23 +272,16 @@ enum Activity: String {
     case thinking
     /// The agent is working on something else (reading, checking).
     case other
-    /// The agent prepares the next stretch of a walkthrough: other work or thinking after a dw action, once the
-    /// hold of {@link ActivityRule.holdSeconds} has ended. The Mac is the user's: no border, no stop button.
+    /// The agent prepares the next stretch of a walkthrough: other work or thinking after a dw action. The Mac is the user's: no border, no stop button.
     case preparing
 }
 
 /// Which state the bar shows, from the state the files say and when the walkthrough last acted.
 ///
-/// Why it exists: the raw file decision, the hold after a dw action, the preparing state, and the
+/// Why it exists: the raw file decision, the preparing state, and the
 /// badge settle timer depend on what came before, and a check must be able to replay a sequence
 /// without a HUD or a clock. Called by {@link HUD.currentActivity} on every refresh tick.
 enum ActivityRule {
-    /// Seconds the acting state holds past the last dw action or narration. Between two performed
-    /// steps the agent often reads or checks something for a second or two, and a stop button and a
-    /// border that blink off and on would say "you may use the Mac" when the next key press is a
-    /// moment away.
-    static let holdSeconds = 6.0
-
     /// Seconds a change between `.thinking` and `.other` must persist unbroken before switching badges.
     static let settleSeconds = 2.0
 
@@ -300,32 +293,21 @@ enum ActivityRule {
     ///   - toolRunning: `true`/`false` from `bridge/tool-running` when the Bridge reports `tools: true`,
     ///     or `nil` for an older Bridge without `tools: true` (preserves pre-tool-running rules).
     ///   - toolClass: Trimmed contents of `bridge/tool-class` (`"skill"`, `"waiting"`, `"other"`, or `""`).
-    ///   - actedSinceTool: True when `activity-action` was written at or after `bridge/tool-class`.
-    ///   - narratedSinceTool: True when `activity-narration` was written at or after `bridge/tool-class`.
-    ///   - recentWithoutBridge: True when `dw` acted or narrated within the last 15 s without a bridge.
-    ///   - askOpen: True when `ask.json` exists.
+    ///   - demonstrating: A current demonstration request from dw act.
+    ///   - askOpen: True when a Prompt card is open.
     static func raw(stopped: Bool, busy: Bool?, toolRunning: Bool?, toolClass: String,
-                    actedSinceTool: Bool, narratedSinceTool: Bool,
-                    recentWithoutBridge: Bool, askOpen: Bool) -> Activity {
+                    demonstrating: Bool, askOpen: Bool) -> Activity {
         if stopped { return .stopped }
-        guard let busy else {
-            return recentWithoutBridge ? .performing : (askOpen ? .waiting : .other)
-        }
-        if !busy { return .waiting }
-        // New Bridge with no tool call currently running: the model is thinking or writing
+        if askOpen || busy == false { return .waiting }
+        if demonstrating { return .performing }
+        guard busy == true else { return .other }
         if toolRunning == false { return .thinking }
-        // Tool call running (or older Bridge without `tools: true`): keys/clicks outrank everything
-        if actedSinceTool { return .performing }
         if toolClass == "skill" { return .skill }
         if toolClass == "waiting" { return .waiting }
-        return narratedSinceTool ? .performing : .other
+        return .other
     }
 
-    /// One refresh: the state to show, when the walkthrough last acted, and when the stretch last ended.
-    ///
-    /// Why `actedAt` is taken here: the 6 s hold counts from when `dw` actually wrote its action or
-    /// narration stamp, not from when the HUD's refresh timer noticed it — so a brief `dw say` that
-    /// began and ended between two refreshes still starts its 6 s hold at `actedAt`.
+    /// One refresh: a recent step or narration can show preparing, never acting.
     ///
     /// @param raw - The state the files say this instant ({@link ActivityRule.raw}).
     /// @param lastPerformingAt - When the walkthrough last acted since the last wait or stop; nil if never.
@@ -341,7 +323,7 @@ enum ActivityRule {
                      now: Date, bridge: Bool, turnChanged: Bool = false, turnStartedAt: Date? = nil)
         -> (shown: Activity, lastPerformingAt: Date?, lastEndedAt: Date?) {
         // A queued turn started within one refresh of the previous turn's end: the prior stretch ended
-        // even though no tick observed `.waiting`, so never carry its 6 s hold into the new turn.
+        // even though no tick observed `.waiting`, so never carry its preparing state into the new turn.
         let priorPerforming = turnChanged ? nil : lastPerformingAt
         let effectiveEndedAt: Date? = {
             guard turnChanged else { return lastEndedAt }
@@ -369,9 +351,6 @@ enum ActivityRule {
         }()
         switch raw {
         case .performing:
-            // Count the hold from the last refresh that saw performing (preserving legacy bridges and
-            // long-running dw actions); short dw calls that end between refreshes arrive as .thinking
-            // and anchor their 6 s hold at freshActed via stretchStart above.
             return (.performing, now, effectiveEndedAt)
         // Waiting and stopped mean it: the agent will not touch the screen until the user acts. They
         // end the stretch too: other work or thinking after them is no pause between two performed steps,
@@ -381,10 +360,6 @@ enum ActivityRule {
         case .skill, .other, .thinking, .preparing:
             let plain: Activity = raw == .skill ? .skill : (raw == .thinking ? .thinking : .other)
             guard let last = stretchStart else { return (plain, nil, effectiveEndedAt) }
-            // Within the hold the walkthrough still acts
-            if now.timeIntervalSince(last) < holdSeconds { return (.performing, last, effectiveEndedAt) }
-            // Past it, other work or thinking is the agent preparing the next stretch. Without the bridge
-            // there is no turn, so nothing would ever end the stretch: the plain state stays
             return ((plain == .other || plain == .thinking) && bridge ? .preparing : plain, last, effectiveEndedAt)
         }
     }

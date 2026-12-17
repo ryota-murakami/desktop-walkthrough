@@ -1245,6 +1245,152 @@ rm -f "$scratch/front-calls" "$scratch/front-hud-dead" "$DW_HOME/activity-action
 # Acting commands beyond dw front honor gate and yield_to_user before every side effect
 mkdir -p "$DW_HOME/bridge" "$DW_HOME/term/main"
 
+echo "== dw act: a demonstration needs one live answer and a visible HUD"
+# Use the dispatcher's argv check with no app to reach, even if a refusal regresses.
+act_home="$scratch/demonstration"
+mkdir -p "$act_home/bridge" "$act_home/bin"
+printf '%s\n' "$$" > "$act_home/hud.pid"
+echo test > "$act_home/bridge/watch.gen"
+echo demo > "$act_home/bridge/owner"
+echo '{"busy":true,"turnId":"one","sessionId":"demo"}' > "$act_home/bridge/state.json"
+act_checks() {
+  CLAUDE_CODE_SESSION_ID=demo DW_HOME="$act_home" in_dw check_demonstration "$@"
+}
+act_refused() {
+  act_checks "$@"
+  if [ "$code" = 1 ] && [[ "$out" == *'dw act "'* ]]; then
+    pass "dw $* cannot take the Mac outside a demonstration"
+  else
+    fail "dw $* outside a demonstration: $code $out"
+  fi
+}
+act_refused front w-10
+act_refused click-xy 40,50 --in w-10
+act_refused press return --in w-10
+act_refused code demo.php:3 --in w-10
+act_refused note "read" --in w-10 --code demo.php:3
+act_refused note "read" --step --title --code demo.php:3 --in w-10
+act_refused layout w-10 w-11
+act_refused stage w-10
+act_refused focus-chat
+act_refused term open
+act_refused term run ls
+act_refused term close
+act_refused debug attach app
+act_refused debug layout w-10 w-11
+act_refused ad --headed click @e2
+act_refused ad snapshot --headed
+act_refused ad wait 50 --headed
+act_refused ad click @e2
+act_refused ad batch
+act_refused ad launch Finder
+for command in say step explain note windows shot "ad snapshot" "ad list-windows" "debug status"; do
+  # shellcheck disable=SC2086
+  act_checks $command
+  if [ "$code" = 0 ]; then pass "dw $command stays available without a demonstration"
+  else fail "dw $command outside a demonstration: $code $out"; fi
+done
+
+# Run the real CLI with the test process as the HUD, writing the answer and acknowledgment files
+# separately. The only agent-desktop on PATH for this case records the argv.
+cat > "$act_home/bin/agent-desktop" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$DW_HOME/dispatched"
+EOF
+chmod +x "$act_home/bin/agent-desktop"
+# Invoking the same dispatcher with source must not skip its preflight.
+PATH="$act_home/bin:$PATH" DW_HOME="$act_home" CLAUDE_CODE_SESSION_ID=demo \
+  bash -c 'source scripts/dw ad click @e2' > "$act_home/sourced" 2>&1
+if [ "$?" = 1 ] && [ ! -e "$act_home/dispatched" ] && grep -q 'outside a demonstration' "$act_home/sourced"; then
+  pass "sourcing dw also refuses a click outside a demonstration"
+else
+  fail "sourced dw click: $(cat "$act_home/sourced")"
+fi
+rm -f "$act_home/dispatched"
+act_dw() {
+  PATH="$act_home/bin:$PATH" DW_HOME="$act_home" CLAUDE_CODE_SESSION_ID=demo DW_ASK_WAIT=5 scripts/dw "$@"
+}
+act_answer() {
+  local id="" i
+  for ((i = 0; i < 100; i++)); do
+    id=$(jq -r '.id' "$act_home/ask.json" 2>/dev/null)
+    [ -z "$id" ] || break
+    sleep 0.05
+  done
+  [[ "$id" == act-* ]] || return 1
+  rm -f "$act_home/ask.json"
+  printf '%s %s' "$id" "$1" > "$act_home/answer"
+  mv "$act_home/answer" "$act_home/ask-answer.$id"
+}
+act_dw act "show the grid" > "$act_home/result" 2>&1 &
+act_pid=$!
+act_answer no
+wait "$act_pid"; code=$?
+if [ "$code" = 1 ] && [ ! -e "$act_home/bridge/demonstration" ] &&
+   grep -q 'Leave the Mac with them' "$act_home/result"; then
+  pass "declining the Prompt card keeps the Mac with the user"
+else
+  fail "dw act decline: $code $(cat "$act_home/result")"
+fi
+# A click already in flight cannot undo an explicit end, even with a live waiter.
+act_dw act "a canceled demonstration" > "$act_home/result" 2>&1 &
+act_pid=$!
+for ((i = 0; i < 100; i++)); do [ ! -s "$act_home/ask.json" ] || break; sleep 0.05; done
+act_dw act --end > "$act_home/end"
+act_answer ok
+wait "$act_pid"; code=$?
+if [ "$code" = 1 ] && [ ! -e "$act_home/bridge/demonstration" ] && grep -q "no longer current" "$act_home/result"; then
+  pass "dw act --end cancels a pending approval before a late press can take effect"
+else
+  fail "dw act late press after end: $code $(cat "$act_home/result")"
+fi
+act_dw act "show the grid" > "$act_home/result" 2>&1 &
+act_pid=$!
+act_answer ok
+for ((i = 0; i < 100; i++)); do [ ! -e "$act_home/bridge/demonstration" ] || break; sleep 0.05; done
+act_dw ad click @e2 > "$act_home/early" 2>&1
+if [ "$?" = 1 ] && kill -0 "$act_pid" && [ ! -e "$act_home/dispatched" ]; then
+  pass "even after approval a click waits for the HUD display"
+else
+  fail "a click before the display: $(cat "$act_home/early")"
+fi
+cp "$act_home/bridge/demonstration" "$act_home/bridge/demonstration-shown"
+wait "$act_pid"; code=$?
+if [ "$code" = 0 ] && act_dw ad click @e2 && [ "$(cat "$act_home/dispatched")" = 'click @e2' ]; then
+  pass "the matching HUD display allows the first action"
+else
+  fail "dw act approval: $code $(cat "$act_home/result")"
+fi
+# The old permission must not work after lost focus, Stop, a queued turn, or an explicit wait.
+echo other > "$act_home/bridge/owner"
+act_refused front w-13
+echo demo > "$act_home/bridge/owner"
+echo another > "$act_home/bridge/watch.gen"
+act_refused front w-14
+echo test > "$act_home/bridge/watch.gen"
+touch "$act_home/typing"
+act_refused press tab --in w-10
+rm -f "$act_home/typing"
+echo on > "$act_home/bridge/stop"
+act_checks front w-10
+if [ "$code" = 130 ]; then pass "Stop overrides a demonstration"; else fail "Stop during a demonstration: $code"; fi
+echo off > "$act_home/bridge/stop"
+touch -t 202001010000.00 "$act_home/bridge/demonstration-shown"
+act_refused ad click @e3
+touch "$act_home/bridge/demonstration-shown"
+echo '{"busy":true,"turnId":"two","sessionId":"demo"}' > "$act_home/bridge/state.json"
+act_refused front w-11
+echo '{"busy":true,"turnId":"one","sessionId":"demo"}' > "$act_home/bridge/state.json"
+echo '{}' >> "$act_home/bridge/inbox.jsonl"
+act_refused front w-12
+for command in ask wait-user gate "debug wait" "term check" "ad wait"; do
+  cp "$act_home/bridge/demonstration-shown" "$act_home/bridge/demonstration"
+  # shellcheck disable=SC2086
+  act_checks $command
+  if [ ! -e "$act_home/bridge/demonstration" ]; then pass "dw $command gives the Mac back"
+  else fail "dw $command kept the previous demonstration"; fi
+done
+
 # focus-chat: honors gate on stop (exit 130)
 echo on > "$DW_HOME/bridge/stop"
 in_dw bash -c 'source "$1"; hud_alive() { return 0; }; cmd_focus_chat' _ "$scratch/dwlib"
@@ -1254,7 +1400,7 @@ else
   fail "dw focus-chat stop gate (exit $code): $out"
 fi
 
-# term close: honors gate standalone (130), bypasses when DW_CLEAR_CLOSING=1
+# term close: even the earlier cleanup environment must not bypass Stop.
 printf '42\n' > "$DW_HOME/term/main/window"
 in_dw bash -c '
   source "$1"
@@ -1273,8 +1419,8 @@ DW_CLEAR_CLOSING=1 in_dw bash -c '
   osascript() { echo "closed" > "'"$scratch"'/term-closed"; }
   cmd_term_close
 ' _ "$scratch/dwlib"
-if [ "$term_close_standalone" = 130 ] && [ "$code" = 0 ] && [ -f "$scratch/term-closed" ]; then
-  pass "dw term close honors stop standalone (130) while dw clear still closes idle terminals"
+if [ "$term_close_standalone" = 130 ] && [ "$code" = 130 ] && [ ! -f "$scratch/term-closed" ]; then
+  pass "dw term close honors Stop even with the former dw clear bypass set"
 else
   fail "dw term close stop handling: standalone=$term_close_standalone clear=$code"
 fi
@@ -5953,6 +6099,18 @@ notes_fresh() {
 #   no_claim=the HUD folding the first Note (W106)
 # Arrange
 notes_fresh
+# A title can name the option itself. Only a real --code should need the Mac.
+note_with_preflight() {
+  check_demonstration note "$@" || return $?
+  cmd_note "$@"
+}
+in_dw hud_shows_notes note_with_preflight "About the option" --title "--code"
+if [ "$code" = 0 ] && [ "$(jq -r .title "$DW_HOME/explain/note.json")" = --code ]; then
+  pass "a Note titled --code appears outside a demonstration"
+else
+  fail "a Note titled --code outside a demonstration: $code $out"
+fi
+notes_fresh
 printf '{"id":"plain-1","title":"説明","width":460,"anchor":null,"seq":1}' > "$DW_HOME/explain/note.json"
 # Act
 in_dw hud_shows_notes cmd_note "一つ目の答え" --keep --title "最初の質問"
@@ -7688,6 +7846,18 @@ code_fresh() {
 }
 rule="$ide/project/app/Rule.php"
 lines_of() { awk 'END { print NR }' "$1" 2>/dev/null; }
+
+# Arrange: a line without a range asks the launcher to put the caret there.
+code_fresh
+# Act
+in_dw code_stand_ins cmd_code "$rule:3" --in w-21
+# Assert: no selection and no focus change after the launcher.
+if [ "$code" = 0 ] && grep -q '^opened: .*Rule.php L3$' <<< "$out" &&
+  grep -q ' 3 .*Rule.php$' "$ide/launches" && [ "$(cat "$ide/keys")" = 0 ] && [ ! -e "$ide/focused-project" ]; then
+  pass "dw code opens a line without selecting text or moving the keyboard out of the editor"
+else
+  fail "dw code at a line (exit $code): $out"
+fi
 
 # Value: protects=issue 76: dw code <file>:3-5 --in <w-ID> opens the file at line 3 with the IDE's launcher, waits
 #   for the title, sends shift+down three times, reads the selection back, gives the keyboard to the

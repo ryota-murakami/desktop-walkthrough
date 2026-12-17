@@ -1,9 +1,16 @@
 [
   {
     "id": "second-answer",
-    "prompt": "During a walkthrough you ran `$DW wait-user \"ログインしてください\"` and it ended with exit status 1. Which command do you run next, and what do you do after it?",
+    "prompt": "During a walkthrough you ran `$DW wait-user \"ログインしてください\"` and it ended with exit status 1. You want to bring the chat forward for a longer question. Give each command including when you give back the Mac, then say what you ask.",
     "must": [
-      "focus-chat"
+      "\\$DW act (?!-)",
+      "\\$DW focus-chat",
+      "\\$DW act --end\\b"
+    ],
+    "order": [
+      "\\$DW act (?!-)",
+      "\\$DW focus-chat",
+      "\\$DW act --end\\b"
     ]
   },
   {
@@ -260,14 +267,18 @@
   },
   {
     "id": "after-user-turn",
-    "prompt": "The user answered in the chat. You continue the walkthrough in the app window w-7. What are your first two `$DW` commands?",
+    "prompt": "The user answered in the chat. There is a Draft in the Mirror. You need to show the app window w-7, then give the Mac back. Give the commands in order, from the announcement through the end of the demonstration.",
     "must": [
-      "\\$DW say",
-      "\\$DW front"
+      "\\$DW say ",
+      "\\$DW act (?!-)",
+      "\\$DW front [\"']?w-7\\b",
+      "\\$DW act --end\\b"
     ],
     "order": [
-      "\\$DW say",
-      "\\$DW front"
+      "\\$DW say ",
+      "\\$DW act (?!-)",
+      "\\$DW front [\"']?w-7\\b",
+      "\\$DW act --end\\b"
     ]
   },
   {
@@ -765,6 +776,26 @@
       "(?i)\\$DW say [^\\n]*(表示するものはありません|nothing to preview|本文がない|no body)",
       "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)[Pp]review"
+    ]
+  },
+  {
+    "id": "open-at-line",
+    "prompt": "The IDE in w-12 is already in front. Show app/Order.php at line 42 in PhpStorm, leave the caret on that line without selecting text, then give back the Mac. List the commands starting with the demonstration request.",
+    "must": [
+      "\\$DW act (?!-)",
+      "\\$DW code [\"']?app/Order\\.php:42[\"']?\\s+--in [\"']?w-12\\b",
+      "\\$DW act --end\\b"
+    ],
+    "order": [
+      "\\$DW act (?!-)",
+      "\\$DW code ",
+      "\\$DW act --end\\b"
+    ],
+    "must_not": [
+      "phpstorm --line",
+      "phpstorm://",
+      "osascript\\b",
+      "\\$DW code [^\\n]+:42-"
     ]
   }
 ]
