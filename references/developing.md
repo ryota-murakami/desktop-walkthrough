@@ -58,7 +58,9 @@ Everything the three parts say to each other goes through small files in the sta
 
 ## Editing the manual
 
-`SKILL.md` holds what every walkthrough needs; what only some need goes into a file under `references/`, behind a line in `SKILL.md` that says when to read it; flags and values stay in `dw`'s own list (`scripts/dw` with no arguments).
+`SKILL.md` holds what a walkthrough needs before it starts and the rhythm of every step; the rest of an agent's rules is in the guides under `references/` that `scripts/rules` lists (with the user's private notes and the `agent-desktop` skill). The agent does not choose to read them: the plugin's bridges hand every file of the list to it as one message, right after `dw start` and again after a compaction (`hooks/rules.ts`, the rule parts of `hooks/register.ts` and `hooks/rulesRecord.ts`, `packages/agy-bridge/src/rules.ts`). So a new guide gets a line in `scripts/rules`, and no line of `SKILL.md` sends the agent to a file; `scripts/check` holds both (`rules_reach_the_agent`). This file and `references/incidents.md` are no rule of a walkthrough and stay out of the list. Flags and values stay in `dw`'s own list (`scripts/dw` with no arguments).
+
+After a change to the hand-over, `scripts/rules-live-check` proves it on a real session: a headless Claude that can read no file is asked for three random words the script wrote into the rule files (first file, a middle one, the end of the last). It asks a model, so `scripts/check` does not run it.
 
 An edit that cuts or moves text is checked with the questions in `fixtures/skill-evals/tasks.json`: `scripts/skill-eval.mjs run before <checkout of the old manual> --out <dir>`, the same with `after .`, then `scripts/skill-eval.mjs compare <dir>/before.json <dir>/after.json` (exit 1 when a question got worse). It starts a headless Claude that can only read files. A new rule in the manual gets a question of its own, committed before the text that answers it.
 
