@@ -243,7 +243,7 @@ indexed_cases() {
   '
 }
 
-# Every row of the tables of $1 (references/pitfalls.md: what went wrong in real runs) names in its Held by cell the
+# Every row of the tables of $1 (references/pitfalls.md and references/incidents.md: what went wrong in real runs) names in its Held by cell the
 # check that fails when the incident comes back, or why no check can (issue 84). A cell holds checks separated by "; ":
 # a test id of the HUD's suites (U123, W17, P8, S3), read as indexed_cases reads them (a string id that opens a
 # report.test or report.record call, or a tuple that opens a line, in hud-tests/*/*.swift without comments); a case of
@@ -531,6 +531,8 @@ run "HUD: unit and render tests of the acting UI and the code preview" scripts/h
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
 run "masks: only the Handout's builder and a Pause's Handout form import the masker" masks_only_for_a_handout
 run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
+# The rows the plugin holds by itself (issue 101): no rule of a walkthrough, and held by their checks all the same
+run "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md
 # A question for a headless agent is asked by hand only: its patterns are held here, with no model, against a
 # written good answer and the mistake of the incident it is for (fixtures/skill-evals/answers.json)
 if command -v node >/dev/null 2>&1; then

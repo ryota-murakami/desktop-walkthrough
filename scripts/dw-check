@@ -8227,7 +8227,7 @@ else
   fail "indexed_cases on calls that are no cases: '$not_a_case_index'"
 fi
 
-echo "== scripts/check: every row of references/pitfalls.md names the check that holds it"
+echo "== scripts/check: every row of references/pitfalls.md and references/incidents.md names the check that holds it"
 # pitfalls_held_by, the check of scripts/check that each row of the tables of references/pitfalls.md names in its Held by
 # cell a check that exists, cut out of scripts/check and run on the table file $1 of a case, in this repository (the
 # suites, scripts/dw-check, the specs and the questions it looks names up in are this repository's). Prints what the
@@ -8406,6 +8406,23 @@ if [ "$quoted" = "$quoted_expected" ] && [ "$quoted_system" = "$quoted_expected"
   pass "scripts/check's Held by check reads a quote written with a backslash in a cell as the quote of a test's title and of a pass sentence"
 else
   fail "the Held by check on a title and a pass sentence with quotes in them: with the PATH's perl '$quoted' | with the system's perl '$quoted_system'"
+fi
+
+# Value: protects=issue 101: the rows the plugin holds by itself moved to references/incidents.md, and every row of
+#   both files still names a check that exists;
+#   fails_when=a row of references/incidents.md names a check that is gone and nothing says so (the step is run on
+#   references/pitfalls.md alone), or scripts/check runs the step on one of the two files only;
+#   seam=pitfalls_held_by cut out of scripts/check and run on this repository's two files;
+#   no_claim=that a row stands in the right one of the two files (judged by what its rule asks of the agent)
+# Act
+held_pitfalls=$(pitfalls_held_by_lint references/pitfalls.md)
+held_incidents=$(pitfalls_held_by_lint references/incidents.md)
+held_runs=$(grep -cE '^run "references/(pitfalls|incidents)\.md: every row names the check that holds it" pitfalls_held_by references/(pitfalls|incidents)\.md$' scripts/check)
+# Assert
+if [ "$held_pitfalls" = "exit 0" ] && [ "$held_incidents" = "exit 0" ] && [ "$held_runs" = 2 ]; then
+  pass "every row of references/pitfalls.md and of references/incidents.md names a check that exists, and scripts/check runs the step on both"
+else
+  fail "the Held by step on the two files: pitfalls.md '$held_pitfalls' | incidents.md '$held_incidents' | lines of scripts/check that run it: $held_runs (2)"
 fi
 
 # Value: protects=issue 84: a question holds a row only when its written answers prove its patterns: the good answer

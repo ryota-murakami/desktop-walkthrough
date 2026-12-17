@@ -192,8 +192,8 @@ reviews:
         These documents are read by agents and by people. Check them against the code in the
         same pull request: flag a command, a flag, a file path or an error code the code does not
         have, and a behavior the code no longer shows. Do not ask for more words. Skip
-        references/this-mac.md and references/pitfalls.md except for facts the diff changes:
-        they are dated notes of what was seen.
+        references/this-mac.md, references/pitfalls.md and references/incidents.md except for
+        facts the diff changes: they are notes of what was seen.
 
     - path: '{.claude-plugin/**,.antigravity-plugin/**,hooks.json}'
       instructions: |
