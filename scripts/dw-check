@@ -6516,8 +6516,9 @@ echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 #   walkthrough of one session gets no second message), and the agent's own dw rules calls when no bridge is loaded;
 #   fails_when=the line is missing, promises a hand-over no bridge can make (none is loaded, or the one that
 #   answers was loaded before the plugin handed rules over: the session then waits for a message that never comes),
-#   tells a session that holds the rules to expect them again, or dw end or dw start removes the record of the
-#   hand-over;
+#   tells a session that holds the rules to expect them again, says "in your conversation" of a message that still
+#   waits for a request or that Antigravity's bridge hands over again (older than two hours), or dw end or dw start
+#   removes the record of the hand-over;
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
 #   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
 #   no_claim=that a bridge hands the rules over (hooks/register.test.ts, packages/agy-bridge's bridge.spec.ts)
@@ -6541,7 +6542,19 @@ TZ=UTC CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_hands_rule
 rules_held="$code:$(printf '%s\n' "$out" | grep '^rules:')"
 in_dw start_stand_ins cmd_end
 rules_record_kept=$(cat "$DW_HOME/bridge/rules.json" 2>/dev/null)
-rm -f "$DW_HOME/bridge/rules.json"
+# The record of a message that still waits for a request, and on Antigravity one handed over more than two hours
+# ago and one handed over now: the line itself, asked of dw's rules_line with a bridge that answers
+printf '%s\n' '{"sessionId":"sess-rules","rules":true}' > "$DW_HOME/bridge/state.json"
+printf '%s\n' '{"session":"sess-rules","state":"handed","at":1797476642664,"why":"start","files":[],"missing":[]}' > "$DW_HOME/bridge/rules.json"
+CLAUDE_CODE_SESSION_ID=sess-rules in_dw rules_line connected sess-rules
+rules_waiting="$code:$out"
+printf '{"session":"conv-rules","state":"in force","at":%s,"why":"start","files":[],"missing":[]}\n' "$(( ($(date +%s) - 7260) * 1000 ))" > "$DW_HOME/bridge/rules.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_old_on_antigravity="$code:$out"
+printf '{"session":"conv-rules","state":"in force","at":%s000,"why":"start","files":[],"missing":[]}\n' "$(date +%s)" > "$DW_HOME/bridge/rules.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_fresh_on_antigravity="$code:${out%% since *}"
+rm -f "$DW_HOME/bridge/rules.json" "$DW_HOME/bridge/state.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_answers sess-rules cmd_start --name rules-start
 rules_old_bridge="$code:$(printf '%s\n' "$out" | grep '^rules:')"
 in_dw start_stand_ins cmd_end
@@ -6553,11 +6566,14 @@ rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, h
 if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
   && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
   && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
+  && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
+  && [ "$rules_old_on_antigravity" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_fresh_on_antigravity" = "0:rules:    in your conversation" ] \
   && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $rules_names" ] \
   && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $rules_names" ]; then
   pass "dw start says who hands the rules to the agent: the plugin with its next message, the conversation that already holds them, or dw rules with an older bridge or none"
 else
-  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
+  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | Antigravity after two hours '$rules_old_on_antigravity' | Antigravity now '$rules_fresh_on_antigravity' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
 fi
 rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/rules.json" \
   "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \

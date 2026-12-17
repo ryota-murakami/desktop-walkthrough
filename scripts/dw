@@ -6214,17 +6214,22 @@ cmd_rules() {
 # dw start's line about the rules: who gives them to the agent, and when.
 # $1 = "connected" when a bridge of this session answers, $2 = the session's id.
 rules_line() {
-  local bridge="$1" sid="$2" count names
+  local bridge="$1" sid="$2" count names harness
   [ -f "$SKILL_DIR/scripts/rules" ] || { echo "rules:    the list of rule files is missing ($SKILL_DIR/scripts/rules): dw doctor"; return 0; }
   count=$(rules_list | awk 'END { print NR }')
   names=$(rules_list | cut -f1 | paste -sd, - | sed 's/,/, /g')
+  harness=$(detect_harness)
   if [ "$bridge" != connected ]; then
     echo "rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $names"
   # Claude Code's bridge runs inside the session and stays as it was loaded: one from before the hand-over
   # answers too, and hands over nothing (Antigravity's bridge is started anew for every hook)
-  elif [ "$(detect_harness)" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
+  elif [ "$harness" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
-  elif [ -n "$sid" ] && [ "$(jq -r '.session // empty' "$BRIDGE/rules.json" 2>/dev/null)" = "$sid" ]; then
+  # The record says the conversation holds them only when a request carried the message ("in force"), and on
+  # Antigravity only for two hours (RULES_AGE_LIMIT_MS of hooks/rules.ts): after that its bridge hands them over again
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg harness "$harness" \
+      '.session == $sid and .state == "in force" and ($harness != "antigravity" or (now * 1000 - (.at // 0)) <= 7200000)' \
+      "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
     echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"

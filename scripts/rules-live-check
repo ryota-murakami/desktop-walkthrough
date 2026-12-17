@@ -96,12 +96,12 @@ run_session() {
 }
 
 # What a session's stream says, as "key=value" lines: answer, tools (the commands it ran, one a line as
-# tool=<command>), after_ms (from the result of its first command to its last line: the request that carried the
+# tool=<command>, a new line in a command written as \n so that two commands never read as one), after_ms (from the result of its first command to its last line: the request that carried the
 # rules), total_ms.
 read_session() {
   local state="$1"
   cut -f2- "$state/stream.tsv" | jq -r 'select(.type == "result") | "answer=" + ((.result // "") | gsub("\n"; " "))' 2>/dev/null | tail -n 1
-  cut -f2- "$state/stream.tsv" | jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | "tool=" + (.name // "?") + " " + ((.input.command // (.input | tostring)) | gsub("\n"; " "))' 2>/dev/null
+  cut -f2- "$state/stream.tsv" | jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | "tool=" + (.name // "?") + " " + ((.input.command // (.input | tostring)) | gsub("\n"; "\\n"))' 2>/dev/null
   perl -F'\t' -lane '
     $first //= $F[0];
     $tool_result //= $F[0] if $F[1] =~ /"type":"user"/ && $F[1] =~ /"tool_result"/;
