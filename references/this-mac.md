@@ -5,9 +5,9 @@ The skill is used on one machine by one person, so what was learned about that m
 ## Screen and shell
 
 - One display, 1728 × 1117 points (Retina 2x). The Dock hides itself.
-- The display has a notch (built-in Liquid Retina XDR, 3456 × 2234): x 771.5–956.5 points, 32 points high (`NSScreen.safeAreaInsets.top`, `auxiliaryTopLeftArea`, `auxiliaryTopRightArea`). The user keeps the status bar directly under the menu bar, across the whole screen (Default Layout, asked for on 2026-12-07; before that it lay up there, beside the menu bar and the notch); a screenshot does not show the notch, so judge by coordinates.
+- The display has a notch (built-in Liquid Retina XDR, 3456 × 2234): x 771.5–956.5 points, 32 points high (`NSScreen.safeAreaInsets.top`, `auxiliaryTopLeftArea`, `auxiliaryTopRightArea`). The user keeps the status bar directly under the menu bar, across the whole screen (Default Layout); a screenshot does not show the notch, so judge by coordinates.
 - Terminal.app opens `fish`. `dw term` installs its exit-status hook for it.
-- The chat can run inside herdr (a terminal multiplexer) in a Terminal.app tab (seen on 2026-11-26). The agent's tty is then herdr's, so `dw focus-chat` finds no tab with it and answers `the chat is not in Terminal.app`: say in the chat that a reply is wanted there, and keep everything a button can answer on the HUD.
+- The chat can run inside herdr (a terminal multiplexer) in a Terminal.app tab. The agent's tty is then herdr's, so `dw focus-chat` finds no tab with it and answers `the chat is not in Terminal.app`: say in the chat that a reply is wanted there, and keep everything a button can answer on the HUD.
 - The Bash tool runs `zsh`: `local path=…` empties `PATH` inside a function (`path` is tied to it). Write helper scripts for `/bin/bash` and run them as files.
 - `agent-desktop list-windows` does not list the HUD's own panels (bar, mirror, explainer, prompt). Look at them with `screencapture -x -R x,y,w,h file.png`; their frames are in the state folder (`hud-position`, `explain-frame`, `ask-position`, bottom-left origin).
 
@@ -46,16 +46,16 @@ The skill is used on one machine by one person, so what was learned about that m
 - The IDE does not reopen the last project at startup (`reopenLastProject` is false in `options/ide.general.xml`): after a restart it shows `PhpStorm Home`, the project's window is gone and every window id is new. `phpstorm <project folder>` opens the project again in a window of its own, with its tabs, on the desktop that is active at that moment; the home window closes.
 - With lines selected the IDE shows a floating toolbar (Ask AI, Extract, Surround) under the last selected line for a while: a note placed right under the selection has its title covered. Make the anchor about 46 points taller than the selection.
 
-**HTTP Client** (`.http` files; worked on 2026-11-21)
+**HTTP Client** (`.http` files)
 
 1. Open the file with `phpstorm --line N --column 0 <path>`. The environment is chosen in the editor's own toolbar: click `Run with: No Environment`, then the environment's name in the list that opens.
 2. Run a request with the green triangle in the gutter beside its method line. A menu opens (`Run with '<env>' environment` / `PHP Debug with …`): click the first item. The response appears in the Services tool window at the bottom (status line, folded headers, body); its `Request` tab shows the request headers, the token among them, so leave it closed.
 3. The list and the menu are windows of their own (layer 101), not part of the project window: `agent-desktop screenshot --window-id` does not show them, and while one is open `dw click-xy --in` refuses (`focused: none`). Find them with `CGWindowListCopyWindowInfo` (owner `PhpStorm`: id, layer, bounds), capture one with `screencapture -x -o -l <id>`, and click in it with `dw ad mouse-click --xy X,Y --headed` chained with `&&` to two checks: PhpStorm is the front app (`lsappinfo front`) and the popup's window is still there.
 4. Read click positions from `screencapture -x -o -l <CGWindowID>` of the project window (no shadow: half the pixel position is the point inside the window; add the window's origin). `agent-desktop screenshot --window-id` includes the window's shadow, whose margins are not the same from one capture to the next.
-5. On 2026-11-27 a click on `local` in the environment list, and on `Run with 'local' environment` in the gutter menu, did not select the item (the list stayed or closed with nothing chosen). The keyboard did: with the popup open, `dw ad press down` then `dw ad press return` (show them with `dw keycast`). Try the keys first.
+5. A click on an item of the environment list or of the gutter menu may select nothing (the list stays, or closes with nothing chosen). The keyboard does: with the popup open, `dw ad press down` then `dw ad press return` (show them with `dw keycast`). Try the keys first.
 6. After a restart the project window opened maximized with the Services tool window over the bottom half, leaving a few editor lines. Put it away with its `—` button before selecting code.
 
-**Committing in the IDE** (worked on 2026-11-19)
+**Committing in the IDE**
 
 1. Open the commit view with the toolbar button `Commit…` (click by ref). Here it is the `Local Changes` tab of the Git tool window at the bottom left.
 2. New files sit under `Unversioned Files`, unticked. Tick the checkbox with a physical click at a place read from a screenshot (the rows have no bounds). Do not press Space: focus is in the message field.
@@ -64,49 +64,30 @@ The skill is used on one machine by one person, so what was learned about that m
 
 ## Debuggers an agent can call (`dw debug`)
 
-Checked on 2026-12-09. `dw doctor` says what answers right now.
+`dw doctor` says what answers right now. Only PhpStorm (2026.3.1) has a debugger `dw debug` can call: its built-in MCP server with the Debugger MCP Toolset. WebStorm (2026.3.1) has the server without that toolset; Cursor, VS Code and Zed have none. The steps are in `references/debug.md`.
 
-| IDE | Version | What `dw debug` talks to | Seen |
-| --- | --- | --- | --- |
-| PhpStorm | 2026.3.1 | Its built-in MCP server (Streamable HTTP at `http://127.0.0.1:64442/stream`, no token) with the bundled Debugger MCP Toolset: 16 `xdebug_*` tools among 90 | Called live: `initialize`, `tools/list`, sessions for JavaScript and PHP |
-| WebStorm | 2026.3.1 | Built-in MCP server, but no Debugger MCP Toolset | The app's `plugins/` folder |
-| Cursor | 3.34.3 | None (the backend for its Debug MCP Bridge was removed: its attach never got past the editor, issue 51) | |
-| VS Code | 1.149.1 | None | |
-| Zed | 1.31.0 | None | |
-
-PhpStorm 2026.3.1, as it behaved:
-
-- Its MCP port is 64342 plus an offset per IDE (PhpStorm 100, WebStorm 200) unless `mcpServerPort` is set in `~/Library/Application Support/JetBrains/PhpStorm2026.3/options/mcpServer.xml`. A second listener (64542) is a restricted server that answers 401.
-- Starting a run configuration for an MCP client opens a dialog, "Confirm Command Execution", on every start, unless brave mode is on (Settings | Tools | MCP Server).
-- A page's JavaScript pauses only with a "JavaScript Debug" run configuration: the IDE opens a Chrome of its own (profile under `~/Library/Caches/JetBrains/PhpStorm2026.3/JavaScriptDebugger/chrome-profiles/`). "Attach to Node.js/Chrome" attaches and never pauses.
-- A run configuration file written to disk is listed only after "Reload All from Disk"; one written with the IDE's `create_new_file` at once.
-- `xdebug_get_frame_values` is empty for a JavaScript frame (values come from `xdebug_evaluate_expression`) and a text tree for a PHP frame.
-- Requests to other ports of the IDE can break it: a POST to its embedded browser's port ended that browser until the IDE was restarted.
-- A breakpoint the IDE knows when a page session starts pauses for certain: line 10 (the first statement) and line 14 (after an `await`) of one click handler paused in 6 of 6 runs (Next.js 16.5.1 dev with Turbopack, Chrome 159, seen 2026-12-10). One added later with `dw debug break` paused in code that loaded afterwards (a file of a page reached by a navigation), and not always in code the page had loaded already: line 10 never in 2 runs while line 14 did, and none of three lines in 1 run. Hence `dw debug attach --break`, and the warning `dw debug break` prints for a page session.
-  - Ruled out by those runs: the IDE refusing the breakpoint (`xdebug_set_breakpoints` answered `success: true` with an id every time), the IDE holding it as disabled or failed (`xdebug_list_breakpoints` listed it enabled, `breakpointErrorsTail` was empty), and a page reload as the step that binds it (the result was the same after one).
-  - Not ruled out, for want of runs: Turbopack's sectioned source maps (no run with a webpack dev build), a plain script without a source map, and PHP (PHP breakpoints were only set at `attach`).
-- `STOP` does not always close the Chrome the IDE opened (three of six runs left it). The next start of that configuration then stops at a dialog, "Another Browser Process Is Already Running", and the MCP server answers nothing until it is closed; so does a start over the `SingletonLock` a killed Chrome left in the profile. `Browser.close` on that Chrome's debugging port ends it and takes the lock files with it.
+- Send no request to another port of the IDE: a POST to its embedded browser's port ended that browser until the IDE was restarted.
+- A dialog "Another Browser Process Is Already Running" stops the start of a page session, and the IDE's MCP server answers nothing until it is closed: a Chrome the IDE opened earlier is still there. `dw debug attach` and `dw debug end` close that Chrome themselves; when the dialog shows all the same, close it and that Chrome.
 - The "Confirm Command Execution" dialog shows on PhpStorm's own desktop, and is in the accessibility tree only while PhpStorm is on the current desktop and not hidden: `dw front <its window>` before `attach`, so the user sees it. It is the user's to answer.
 - `screencapture -x -o -l <n>` pictures the window whose agent-desktop id is `w-<n>`, whatever lies over it (the id is the window's CGWindowID); for an id that is no window it writes no file.
-- The IDE's MCP server answers `DELETE` with the session's id by 200 and forgets the session (a later request with that id gets 404).
 - A project is opened in a running PhpStorm with its launcher (`phpstorm <dir>`); `open -a PhpStorm --args <dir>` reaches only one that is not running.
-- Right after a move, PhpStorm drops a resize (its window kept the old size once in two layouts); a second resize takes.
+- Right after a move, PhpStorm drops a resize: a second resize takes.
 - agent-desktop lists, for Chrome and for PhpStorm, a 500 x 500 pt window that is not on screen before the real one (`visible: false`).
 
 ## Obsidian (1.15) and Grok Bot (1.2.3)
 
-- Obsidian CLI is registered as `/usr/local/bin/obsidian -> /Applications/Obsidian.app/Contents/MacOS/obsidian-cli` (2026-11-22). The toggle is Settings → General → Advanced → `Command line interface`; turning it on shows `Set up CLI to work in the terminal` → `Register`, then a macOS administrator password dialog that the user answers. `obsidian vault` is a read-only check that the running app answers.
+- Obsidian CLI is registered as `/usr/local/bin/obsidian -> /Applications/Obsidian.app/Contents/MacOS/obsidian-cli`. The toggle is Settings → General → Advanced → `Command line interface`; turning it on shows `Set up CLI to work in the terminal` → `Register`, then a macOS administrator password dialog that the user answers. `obsidian vault` is a read-only check that the running app answers.
 - Obsidian's settings toggles are `checkbox` elements whose value reads `0` in either state: judge from a screenshot or from `"cli"` in `~/Library/Application Support/obsidian/obsidian.json`.
 - Grok Bot (`com.anysphere.sand`, URL schemes `grokbot://`, `sand://`) is Electron. Its composer is `textfield 'Prompt'`: `type` by ref fails, `set-value` works (read it back), then the button `Send message`. A plugin link (`cursor.com/grok-bot/link/v1/plugin/add?id=…`) opens Chrome, asks `Open Grok Bot.app?`, then shows the plugin page in the app with `Connect` (it turns into `Uninstall` once added).
 - While the HUD is the front app, `agent-desktop screenshot --window-id` can time out (`global_window_inventory_unstable`): `screencapture -x` works.
 
 ## How the user arranges a walkthrough
 
-- PhpStorm maximized, the explainer panel over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window (asked for on 2026-11-20).
-- When code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a note popup beside the selection (the bar is too short for it: asked for on 2026-11-20). The long page stays behind and comes forward with the book button.
+- PhpStorm maximized, the explainer panel over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window.
+- When code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a note popup beside the selection (the bar is too short for it). The long page stays behind and comes forward with the book button.
 - The bar must say what is going on: the stop button only while the walkthrough acts, a state label otherwise. With the blue border around the screen the user keeps their hands off; without it they check mail or chat, also in the middle of a walkthrough.
 - Other apps are used in between (Slack, the chat). Keys are never sent while PhpStorm is not the focused window: wait for it to be in front again, or bring it forward as part of an announced step.
 - The status bar directly under the menu bar, across the whole screen and about as high as the menu bar (Default Layout). The prompt card parked at the left edge.
-- Presses 読んでいます while reading, 中断 to pause (a break, the end of the day), and Playground when they leave the pages to try things in their own editor and local environment, for long at times (asked for on 2026-12-15). Writes questions, and feedback about the HUD itself, in the mirror's Input box: the card has no button for them (asked for on 2026-12-14).
-- Asks a short question from the Mirror's Input box while reading a page (seen on 2026-11-20): answer it in a note kept with `dw note --keep` beside the page, with the question on the prompt card left open. Asks follow-ups on an answer (seen on 2026-12-15): the earlier answer stays open, folded to its header. Pastes lines of code into the question (seen on 2026-12-15): `dw note --keep --code <file> --match <pasted lines> --in <w-ID>` marks them in the editor, which may show another file until then.
-- While an answer or a fix to the skill is being prepared, moves between desktops (the chat, Slack) and quits the HUD from its settings; asks for the walkthrough to go on in the chat, which takes `dw resume <record>` (seen twice on 2026-11-20).
+- Presses 読んでいます while reading, 中断 to pause (a break, the end of the day), and Playground when they leave the pages to try things in their own editor and local environment, for long at times. Writes questions, and feedback about the HUD itself, in the mirror's Input box: the card has no button for them.
+- Asks a short question from the Mirror's Input box while reading a page: answer it in a note kept with `dw note --keep` beside the page, with the question on the prompt card left open. Asks follow-ups on an answer: the earlier answer stays open, folded to its header. Pastes lines of code into the question: `dw note <answer.md> --keep --code <file> --match <file of the pasted lines> --in <w-ID>` marks them in the editor, which may show another file until then.
+- While an answer or a fix to the skill is being prepared, moves between desktops (the chat, Slack) and quits the HUD from its settings; asks for the walkthrough to go on in the chat, which takes `dw resume <record>`.

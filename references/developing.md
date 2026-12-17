@@ -345,7 +345,7 @@ The Note panel (issue 78; `hud/NoteRules.swift` with U306 to U315 in `hud-tests/
 | W118 | × on the Note without `--keep` takes its `note-shown.json` away (the file says that the Note is on screen) and leaves `note.json`, which `dw` removes with the next Note | `dw wait-user --read --step` reads it: a closed Note is no step to read |
 | W112 | VoiceOver hears a Note that arrives with its place, a folded row is a button named `メモ 1/2、<title>` and not expanded, and after a sixth kept Note the bar says `古いメモ「…」を閉じました` for 4 s on the check's clock, then the narration again | the same |
 
-The past incidents of `references/pitfalls.md` (issue 84): each row there names the check that fails when its incident comes back, and these cases were written for rows that had none. The unit cases hold decisions moved out of the views into plain rules for it (`ActingRule.notchHole`, `AskStageRule`, `BarChangeEffectRule`, `ShortcutCaptureRule`, `LayoutRule.askStepAside`); the acting cases read the running HUD (`hud-tests/acting/Surfaces.swift`, with W119 and W121 in `Layout.swift`, W122 and W125 in `PromptCard.swift`, W124 in `FirstLaunch.swift`). The preview check's cases of the issue, W50 to W55, are in "Checks for the code preview", with the real-pointer check's P15.
+The past incidents of `references/pitfalls.md` and `references/incidents.md` (issue 84; issue 101 moved the rows the plugin holds by itself into the second): each row there names the check that fails when its incident comes back, and these cases were written for rows that had none. The unit cases hold decisions moved out of the views into plain rules for it (`ActingRule.notchHole`, `AskStageRule`, `BarChangeEffectRule`, `ShortcutCaptureRule`, `LayoutRule.askStepAside`); the acting cases read the running HUD (`hud-tests/acting/Surfaces.swift`, with W119 and W121 in `Layout.swift`, W122 and W125 in `PromptCard.swift`, W124 in `FirstLaunch.swift`). The preview check's cases of the issue, W50 to W55, are in "Checks for the code preview", with the real-pointer check's P15.
 
 | Id | What | When it fails |
 | --- | --- | --- |
@@ -628,3 +628,26 @@ What these checks do not show: a display with a notch and its 38 pt menu bar (th
 - A window at the ordinary level (the explainer) that is ordered out and in again returns to the desktop (Space) it was on; a `.transient` one comes to the active desktop. Every surface but the bar and the border is `.transient` (`stageCollectionBehavior`), and is moved only by `orderFrontOnActiveSpace`.
 - Ordering a surface out and in to hide it for a moment moves it to whichever desktop is active when it returns: hide it with `setConcealed` (invisible and click-through, still on its desktop).
 - Which desktop a window is on can be checked without switching desktops, with two private window-server calls in a throwaway Swift tool: `CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [windowNumber])` lists a window's desktops for any process (window numbers from `CGWindowListCopyWindowInfo`), and `CGSMoveWindowsToManagedSpace` moves a window to another desktop, but only the calling process's own windows: build the scratch HUD from a copy of `hud/` with a file that does it on request. Have the same file write each surface's desktop and flags to a state file, and call a button's action on request (`hud.showAsk()`): a test of the desktops then needs no screenshot, no click and no desktop switch.
+
+## PhpStorm's debugger over MCP, as it behaved
+
+What was seen of PhpStorm 2026.3.1 while `packages/debug` was written (checked on 2026-12-09 and 2026-12-10). `dw debug` handles each of these by itself; `references/this-mac.md` keeps what an agent in a walkthrough has to do.
+
+| IDE | Version | What `dw debug` talks to | Seen |
+| --- | --- | --- | --- |
+| PhpStorm | 2026.3.1 | Its built-in MCP server (Streamable HTTP at `http://127.0.0.1:64442/stream`, no token) with the bundled Debugger MCP Toolset: 16 `xdebug_*` tools among 90 | Called live: `initialize`, `tools/list`, sessions for JavaScript and PHP |
+| WebStorm | 2026.3.1 | Built-in MCP server, but no Debugger MCP Toolset | The app's `plugins/` folder |
+| Cursor | 3.34.3 | None (the backend for its Debug MCP Bridge was removed: its attach never got past the editor, issue 51) | |
+| VS Code | 1.149.1 | None | |
+| Zed | 1.31.0 | None | |
+
+- Its MCP port is 64342 plus an offset per IDE (PhpStorm 100, WebStorm 200) unless `mcpServerPort` is set in `~/Library/Application Support/JetBrains/PhpStorm2026.3/options/mcpServer.xml`. A second listener (64542) is a restricted server that answers 401.
+- Starting a run configuration for an MCP client opens a dialog, "Confirm Command Execution", on every start, unless brave mode is on (Settings | Tools | MCP Server).
+- A page's JavaScript pauses only with a "JavaScript Debug" run configuration: the IDE opens a Chrome of its own (profile under `~/Library/Caches/JetBrains/PhpStorm2026.3/JavaScriptDebugger/chrome-profiles/`). "Attach to Node.js/Chrome" attaches and never pauses.
+- A run configuration file written to disk is listed only after "Reload All from Disk"; one written with the IDE's `create_new_file` at once.
+- `xdebug_get_frame_values` is empty for a JavaScript frame (values come from `xdebug_evaluate_expression`) and a text tree for a PHP frame.
+- A breakpoint the IDE knows when a page session starts pauses for certain: line 10 (the first statement) and line 14 (after an `await`) of one click handler paused in 6 of 6 runs (Next.js 16.5.1 dev with Turbopack, Chrome 159, seen 2026-12-10). One added later with `dw debug break` paused in code that loaded afterwards (a file of a page reached by a navigation), and not always in code the page had loaded already: line 10 never in 2 runs while line 14 did, and none of three lines in 1 run. Hence `dw debug attach --break`, and the warning `dw debug break` prints for a page session.
+  - Ruled out by those runs: the IDE refusing the breakpoint (`xdebug_set_breakpoints` answered `success: true` with an id every time), the IDE holding it as disabled or failed (`xdebug_list_breakpoints` listed it enabled, `breakpointErrorsTail` was empty), and a page reload as the step that binds it (the result was the same after one).
+  - Not ruled out, for want of runs: Turbopack's sectioned source maps (no run with a webpack dev build), a plain script without a source map, and PHP (PHP breakpoints were only set at `attach`).
+- `STOP` does not always close the Chrome the IDE opened (three of six runs left it). The next start of that configuration then stops at a dialog, "Another Browser Process Is Already Running", and the MCP server answers nothing until it is closed; so does a start over the `SingletonLock` a killed Chrome left in the profile. `Browser.close` on that Chrome's debugging port ends it and takes the lock files with it.
+- The IDE's MCP server answers `DELETE` with the session's id by 200 and forgets the session (a later request with that id gets 404).

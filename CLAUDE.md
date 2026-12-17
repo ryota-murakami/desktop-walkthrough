@@ -98,7 +98,7 @@ cd ~/.local/state/desktop-walkthrough && test -e layout-before/.kept && sh -c 'f
 - **`dw debug` (per-IDE setup, the rhythm of a Pause, values, Hold limit, error codes)**: read [references/debug.md](references/debug.md) before changing `packages/debug`, `fixtures/debug/` or `cmd_debug`.
 - **Explainer Markdown, code links, and `values` syntax**: read [references/explainer-markup.md](references/explainer-markup.md).
 - **Walkthrough Records, resume, and repeat**: read [references/records.md](references/records.md).
-- **Past incidents & machine-specific notes**: read [references/pitfalls.md](references/pitfalls.md) and [references/this-mac.md](references/this-mac.md).
+- **Past incidents & machine-specific notes**: read [references/pitfalls.md](references/pitfalls.md) (what a rule asks of the agent), [references/incidents.md](references/incidents.md) (what `dw`, the HUD or a bridge now holds by itself; a new incident goes into the one that fits, with its Held by cell) and [references/this-mac.md](references/this-mac.md).
 - **Mirror architecture & Claude Code TUI reference**: read [docs/adr/0001-the-mirror-redraws-the-conversation.md](docs/adr/0001-the-mirror-redraws-the-conversation.md), [docs/adr/0002-the-input-box-is-native.md](docs/adr/0002-the-input-box-is-native.md) (why the Input box is the HUD's own) and `docs/claude-code-tui/` (`messages.md`, `spinner-and-prompt.md`, `tools.md`).
 - **TLA+ explain protocol checker**: read [.claude/skills/verify-dw-explain-protocol/SKILL.md](.claude/skills/verify-dw-explain-protocol/SKILL.md).
 - **Operating manual**: [SKILL.md](SKILL.md).
