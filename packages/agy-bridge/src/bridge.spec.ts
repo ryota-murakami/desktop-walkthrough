@@ -1309,17 +1309,24 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       answerTo('$DW start --name demo'),
     ]
     const callsWithoutNode = nodeCalls()
-    const startAndAct = answerTo('$DW start --name demo && $DW front Safari')
+    const startAndAct = [
+      answerTo('$DW start --name demo && $DW front Safari'),
+      // The start in the background, and both inside $( ): no "&&", ";" or "|" stands between the two
+      answerTo('$DW start --name demo & $DW front Safari'),
+      answerTo('echo $($DW start --name demo) $($DW front Safari)'),
+    ]
 
     // Assert
     expect(withoutNode).toEqual(['', '', '', ''])
     expect(callsWithoutNode).toBe(0)
-    expect(JSON.parse(startAndAct)).toEqual({
-      decision: 'deny',
-      reason:
-        'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
-    })
-    expect(nodeCalls()).toBe(1)
+    expect(startAndAct.map((answer) => (answer === '' ? 'ran' : JSON.parse(answer)))).toEqual(
+      Array.from({ length: 3 }, () => ({
+        decision: 'deny',
+        reason:
+          'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
+      })),
+    )
+    expect(nodeCalls()).toBe(3)
   })
 
   it("denies a command that acts from a subagent of the walkthrough's owner, and starts no Node for its other calls", () => {

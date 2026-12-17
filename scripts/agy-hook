@@ -69,9 +69,10 @@ may_start_and_act() {
     *[dD][wW]*start*|*[dD][wW]*resume*) ;;
     *) return 1 ;;
   esac
-  # A start by itself acts on nothing: only a line with a second command can
+  # A start by itself acts on nothing: only a line that can hold a second command can (one after the other, in
+  # the background, or inside $( ) or backquotes)
   case "$command_line" in
-    *'&&'*|*';'*|*'|'*|*$'\n'*) return 0 ;;
+    *'&'*|*';'*|*'|'*|*$'\n'*|*'$('*|*'`'*) return 0 ;;
   esac
   return 1
 }
