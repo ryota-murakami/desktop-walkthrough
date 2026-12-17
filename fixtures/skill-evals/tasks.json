@@ -561,18 +561,23 @@
     "must": [
       "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
       "(?i)\\$DW say [^\\n]*[Pp]ayload[^\\n]*(タブはありません|タブはない|no Payload tab)",
       "(?i)\\$DW say [^\\n]*[Pp]review",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
-      "(?i)\\$DW wait-user [^\\n]*--read"
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ],
     "must_not": [
       "(?i)\\$DW click-xy[^\\n]*#[^\\n]*tab: Payload",
       "(?i)\\$DW click-xy (?![^\\n]*--shot [^\\n]*--in w-3\\b)"
     ],
     "order": [
+      "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
-      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview"
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
+      "(?i)\\$DW say [^\\n]*[Pp]review",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ],
     "before_each": [
       {
