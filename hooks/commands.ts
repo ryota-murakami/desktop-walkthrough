@@ -27,9 +27,13 @@ export interface SimpleCommand {
  * `VAR=value` assignment, a redirection (`2>/dev/null cmd`, `> out cmd`) or a word the shell reads before a command
  * (`then cmd`, `do cmd`, `! cmd`, `{ cmd`).
  *
- * What it does not read: the lines of a here-document are taken for commands (which can only add a command, never
- * hide one), a substitution ends the command it stands in (the words after it start another), and a program made
- * at run time (`eval "$x"`, an alias, a function) is not followed.
+ * The body of a here-document whose delimiter is quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) is text the shell
+ * passes on as it is: it holds no command and is skipped, so a file or a commit message that only names commands
+ * is none.
+ *
+ * What it does not read: the lines of a here-document with a plain delimiter are taken for commands (the shell
+ * expands them, so a substitution in them does run), a substitution ends the command it stands in (the words after
+ * it start another), and a program made at run time (`eval "$x"`, an alias, a function) is not followed.
  *
  * @param command - The command line as the agent wrote it.
  * @returns The simple commands in the order they appear; a substitution's commands come before the rest of the
@@ -58,6 +62,9 @@ export function simpleCommands(command: string): SimpleCommand[] {
   // Track command substitutions launched from inside double quotes along with nested paren depth
   // so an inner `(pwd)` does not restore double quoting before the substitution's matching `)`.
   const subshellFrames: Array<{ resumeDouble: boolean; parenDepth: number }> = []
+  // The here-documents with a quoted delimiter that the line being read has opened: their bodies begin after the
+  // line's end and are skipped there
+  let literalHeredocs: Array<{ delimiter: string; stripTabs: boolean }> = []
 
   const flushToken = (): void => {
     if (!hasToken) return
@@ -240,8 +247,19 @@ export function simpleCommands(command: string): SimpleCommand[] {
       cur += ch
       continue
     }
+    // `<<'EOF'`, `<<-"EOF"`, `<< \EOF`: a here-document whose delimiter is quoted in any part. Its body is noted
+    // here and skipped at the line's end; the operator and its word are read on as the redirection they are
+    if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<' && command[i - 1] !== '<') {
+      const opened = quotedHeredoc(command, i + 2)
+      if (opened !== undefined) literalHeredocs.push(opened)
+    }
     if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
       flushCommand()
+      if (ch === '\n' && literalHeredocs.length > 0) {
+        // The bodies follow one another: each ends with the line that holds its delimiter alone
+        for (const heredoc of literalHeredocs) i = endOfHeredoc(command, i + 1, heredoc)
+        literalHeredocs = []
+      }
       continue
     }
     if (ch === ' ' || ch === '\t' || ch === '\r') {
@@ -263,6 +281,63 @@ export function simpleCommands(command: string): SimpleCommand[] {
   }
   flushCommand()
   return result
+}
+
+/**
+ * Read the delimiter of a here-document, and say whether the shell takes its body as it is.
+ *
+ * @param command - The command line.
+ * @param from - The index right behind `<<`.
+ * @returns The delimiter (quotes taken off) and whether leading tabs are stripped (`<<-`), when the delimiter is
+ *   quoted in any part; undefined for a plain delimiter, whose body the shell expands.
+ */
+function quotedHeredoc(command: string, from: number): { delimiter: string; stripTabs: boolean } | undefined {
+  let at = from
+  const stripTabs = command[at] === '-'
+  if (stripTabs) at += 1
+  while (command[at] === ' ' || command[at] === '\t') at += 1
+  let delimiter = ''
+  let isQuoted = false
+  while (at < command.length && !/[\s;&|()<>]/.test(command[at]!)) {
+    const ch = command[at]!
+    if (ch === "'" || ch === '"') {
+      const close = command.indexOf(ch, at + 1)
+      if (close === -1) return undefined
+      delimiter += command.slice(at + 1, close)
+      isQuoted = true
+      at = close + 1
+    } else if (ch === '\\' && at + 1 < command.length) {
+      delimiter += command[at + 1]!
+      isQuoted = true
+      at += 2
+    } else {
+      delimiter += ch
+      at += 1
+    }
+  }
+  return isQuoted && delimiter !== '' ? { delimiter, stripTabs } : undefined
+}
+
+/**
+ * Find where the body of a here-document ends.
+ *
+ * @param command - The command line.
+ * @param from - The index of the body's first character.
+ * @param heredoc - The delimiter, and whether leading tabs are stripped.
+ * @returns The index of the new line that ends the delimiter's line, or of the command's end when the delimiter's
+ *   line is the last or is missing: the scan goes on behind it.
+ */
+function endOfHeredoc(command: string, from: number, heredoc: { delimiter: string; stripTabs: boolean }): number {
+  let lineStart = from
+  while (lineStart <= command.length) {
+    const newline = command.indexOf('\n', lineStart)
+    const lineEnd = newline === -1 ? command.length : newline
+    const line = command.slice(lineStart, lineEnd)
+    if ((heredoc.stripTabs ? line.replace(/^\t+/, '') : line) === heredoc.delimiter) return lineEnd
+    if (newline === -1) break
+    lineStart = newline + 1
+  }
+  return command.length
 }
 
 /** Words the shell reads before a command without their being its program. */

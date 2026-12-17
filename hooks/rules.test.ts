@@ -205,6 +205,9 @@ test('a command that acts on another app is held for the rules, and one that beg
     // A here-document's operator written alone takes its delimiter with it
     '$DW << EOF front w-42',
     '$DW <<- EOF front w-42',
+    // The commands behind a here-document's body are read, and so is the body behind a plain delimiter
+    "cat > notes.md <<'EOF'\nIt's a note\nEOF\n$DW front w-42",
+    'bash <<EOF\n$DW front w-42\nEOF',
   ]
   const notActing = [
     '$DW start --name demo',
@@ -226,6 +229,10 @@ test('a command that acts on another app is held for the rules, and one that beg
     // A look for where a program is runs nothing
     'command -v agent-desktop',
     'command -V "$DW"',
+    // The body of a here-document with a quoted delimiter is text: a file or a commit message that names commands
+    "cat > notes.md <<'EOF'\n$DW front w-42\nagent-desktop click @e1\nEOF",
+    'git commit -F - <<\'EOF\'\nfix: "dw front" and $($DW front w-42) are refused\nEOF',
+    'cat <<-"EOF" > notes.md\n\t$DW press cmd+s --in w-42\n\tEOF',
   ]
 
   // Act
@@ -242,8 +249,9 @@ test('a command that acts on another app is held for the rules, and one that beg
 //   fails_when=dw start or dw resume among a call's commands is missed (also behind command, xargs or bash -c,
 //   with a quoted name, with ";" right behind it, or with a redirection before it, also one written ">|" and one
 //   inside a shell's text: CodeRabbit ran both past the check), or a sentence that only names
-//   dw start is taken for one: on the bar, or as the name of a test a session that owns nothing runs (pnpm test
-//   --grep "dw start && dw front", also behind nice);
+//   dw start is taken for one: on the bar, as the name of a test a session that owns nothing runs (pnpm test
+//   --grep "dw start && dw front", also behind nice), or in a commit message written through a here-document with
+//   a quoted delimiter (a session that works on this very repository would be refused its commit);
 //   no_claim=a start inside a script file
 test('a call that starts or resumes a walkthrough is told from one that only names the command', () => {
   // Arrange
@@ -265,11 +273,13 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     '$DW end',
     'pnpm test --grep "dw start && dw front w-42"',
     'nice pnpm test --grep "dw start && dw front w-42"',
+    // A commit message that names the commands, in a here-document with a quoted delimiter
+    'git commit -F - <<\'EOF\'\ndw start --name demo && dw front w-42 is refused\n$(dw start) $(dw front w-42)\nEOF',
   ]
 
   // Act
   const results = commands.map((command) => startsAWalkthrough(command))
 
   // Assert
-  expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false])
+  expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false])
 })

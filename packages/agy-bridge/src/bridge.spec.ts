@@ -1314,19 +1314,21 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       // The start in the background, and both inside $( ): no "&&", ";" or "|" stands between the two
       answerTo('$DW start --name demo & $DW front Safari'),
       answerTo('echo $($DW start --name demo) $($DW front Safari)'),
+      // The action inside a process substitution
+      answerTo('$DW start --name demo < <($DW front Safari)'),
     ]
 
     // Assert
     expect(withoutNode).toEqual(['', '', '', ''])
     expect(callsWithoutNode).toBe(0)
     expect(startAndAct.map((answer) => (answer === '' ? 'ran' : JSON.parse(answer)))).toEqual(
-      Array.from({ length: 3 }, () => ({
+      Array.from({ length: 4 }, () => ({
         decision: 'deny',
         reason:
           'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
       })),
     )
-    expect(nodeCalls()).toBe(3)
+    expect(nodeCalls()).toBe(4)
   })
 
   it("denies a command that acts from a subagent of the walkthrough's owner, and starts no Node for its other calls", () => {
