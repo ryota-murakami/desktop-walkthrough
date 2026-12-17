@@ -8696,7 +8696,7 @@ cat > "$scratch/pitfalls/held.md" <<'EOF'
 | --- | --- | --- | --- |
 | A modifier stayed set | An event with the flag alone | `dw ad` releases it | U318; P14; dw-check: "dw ad releases the modifiers after an action that names them and after a batch, also when it failed, and not after another action" |
 | dw front took another window | A window on this desktop | `git show <c>:<p> \| cmp - <p>` | dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait |
-| The bar showed Read for minutes | Every tool call replaced the line | `showsToolOnBar` | spec: "the bar keeps the narration while the agent only reads a file" |
+| The bar showed Read for minutes | Every tool call replaced the line | a tool call leaves status.txt | spec: "a tool call leaves status.txt byte for byte and still writes tool-at" |
 | A label was cut | One line of 360 pt | Narration on the HUD | none: dw writes no label, so no check of dw can see it |
 EOF
 cat > "$scratch/pitfalls/empty.md" <<'EOF'

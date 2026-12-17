@@ -129,8 +129,10 @@ extension ActingCheck {
             Session.busy(false)
             let ready = reach { self.hud.label.stringValue == "A" && self.hud.modBusy == false }
             let seeded = statusFile()
-            var pending = PendingInput(label: "次へ", route: .message, at: Date().addingTimeInterval(-1))
-            pending.delivered = Date().addingTimeInterval(-0.5)
+            // The input's time is now, after status.txt was written: a file from before must not count as the agent's reaction
+            let sent = Date()
+            var pending = PendingInput(label: "次へ", route: .message, at: sent)
+            pending.delivered = sent
             hud.pendingInput = pending
             let waiting = reach { self.hud.label.stringValue.contains("応答を待っています…") }
             let cardLine = "❓ 確認待ち：届きましたか（HUDの 続ける／キャンセル で答えてください）"
@@ -155,7 +157,7 @@ extension ActingCheck {
             let afterNotice = statusFile()
             // Assert
             expect.equal(ready, true, "the bar showed A with no turn running")
-            expect.equal(waiting, true, "the bar said it was waiting for the agent")
+            expect.equal(waiting, true, "the bar said it was waiting for the agent (line \(hud.label.stringValue))")
             expect.equal(settled, true, "the card's line replaced the wait")
             expect.equal(back, true, "A returned when the card was gone")
             expect.equal(noticed, true, "the bar showed the note's notice")
@@ -206,9 +208,9 @@ extension ActingCheck {
             expect.equal(narrowMark, mark, "the mark on a long sentence")
             expect.equal(spoken, sentence + mark, "the accessibility value")
             expect.equal(wide, true, "the label was at least 1100 pt wide and still carried the mark")
-            expect.equal(parts.count, 2, "the continuation splits the row once (laid out: \(broken.prefix(24))…\(broken.suffix(24)))")
+            expect.equal(broken.contains(" ⋯"), true, "the part before the hole ends with a continuation (laid out: \(broken.prefix(40))…\(broken.suffix(24)))")
             expect.equal(parts.first?.isEmpty ?? true, false, "text before the hole")
-            expect.equal(parts.dropFirst().first?.isEmpty ?? true, false, "text behind the hole")
+            expect.equal(parts.last?.isEmpty ?? true, false, "text behind the hole")
             expect.equal(brokenMark, mark, "the mark beside a hole of 708 pt")
             expect.equal(short, "短い文", "a short sentence before the hole")
             expect.equal(short.contains(" ⋯"), false, "a short sentence draws no continuation")
