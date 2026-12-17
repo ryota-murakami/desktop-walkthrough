@@ -550,6 +550,32 @@ final class ActingCheck {
         handoffSpoken.equal(saidWhenTypingBegan, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"], "lines spoken when the user left a draft")
         handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
                             "lines spoken when the user stopped typing while the agent acts")
+
+        // W207. Value: protects=issue 93, taking the keyboard ends permission at once;
+        //   fails_when=the refresh misses an empty Input box gaining and losing focus between ticks
+        var w207 = Expectation()
+        // Arrange: the demonstration just approved after W7 is visible.
+        let approved = reach { exists(demonstrationPath) && exists(demonstrationShownPath) }
+        let window = KeyWindowStandIn()
+        let savedIsKey = hud.mirrorIsKey
+        hud.mirrorIsKey = { window.isKey }
+        // Act: do not spin the run loop between these two focus changes.
+        boxKeyboard(true, window: window)
+        let typingBegan = exists(typingPath)
+        let revoked = !exists(demonstrationPath) && !exists(demonstrationShownPath)
+        boxKeyboard(false, window: window)
+        hud.mirrorIsKey = savedIsKey
+        // Assert
+        w207.equal(approved, true, "a visible demonstration before focus")
+        w207.equal(typingBegan, true, "typing as the empty Input box took the keyboard")
+        w207.equal(revoked, true, "approval and acknowledgment gone on focus")
+        w207.equal(exists(typingPath), false, "typing after the empty Input box gave the keyboard back")
+        w207.equal(exists(demonstrationPath), false, "approval after focus left")
+        w207.equal(exists(demonstrationShownPath), false, "acknowledgment after focus left")
+        report.record("W207", "an empty Input box taking and releasing the keyboard between refreshes ends the demonstration", w207)
+        // The next check presses Stop during a new demonstration.
+        Session.act()
+        reach { exists(demonstrationShownPath) }
     }
 
     // MARK: E, stopped

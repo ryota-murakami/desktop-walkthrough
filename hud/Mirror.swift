@@ -713,6 +713,8 @@ extension HUD {
         let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
+            // An empty Input box can give the keyboard back before the next refresh sees typing.
+            endDemonstration()
         } else if !typing && exists(typingPath) {
             // Focus can leave between refreshes. Step aside before dw can send the waiting click.
             if concealed { mirror.setConcealed(true) }
