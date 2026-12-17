@@ -302,12 +302,31 @@ const OPAQUE_PROGRAMS: ReadonlySet<string> = new Set([
   'pnpm',
 ])
 
+/** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
+const LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set(['start', 'resume', 'end', 'clear'])
+
 /**
- * In a command that cannot be read word by word: text that looks like a command that waits. `dw` is found by its
- * name or by the manual's `$DW` / `${DW}` (so `command "$DW" front w-42` waits), with the quote that closes it.
+ * In a command that cannot be read word by word: the pattern for text that looks like one of the given `dw`
+ * commands, or like `agent-desktop`. `dw` is found by its name or by the manual's `$DW` / `${DW}` (so
+ * `command "$DW" front w-42` is found), with the quote that closes it.
+ *
+ * Called twice below, so that the two patterns are built from one list of commands.
+ *
+ * @param subcommands - The `dw` commands to find (`note` with `--code` is always among them).
+ * @returns The pattern.
  */
-const ACTING_TEXT =
-  /agent-desktop|(?:(?:^|[\s;&|(/"'`])dw|\$\{?DW\}?)["']?\s+(?:(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)|note\s[^;&|\n]*--code(?:[\s=]|$))/
+function actingText(subcommands: Iterable<string>): RegExp {
+  const names = [...subcommands].join('|')
+  return new RegExp(
+    `agent-desktop|(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`,
+  )
+}
+
+/** Text that looks like a command that waits while the user types. */
+const ACTING_TEXT = actingText(HELD_SUBCOMMANDS)
+
+/** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
+const APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)))
 
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd: SimpleCommand): boolean {
@@ -355,4 +374,51 @@ export function waitsWhileTyping(command: string): boolean {
   const commands = simpleCommands(command)
   if (commands.some(actsOnAnotherApp)) return true
   return commands.some(isOpaque) && ACTING_TEXT.test(command)
+}
+
+/**
+ * True for a shell command that acts on another app: what the rules of a walkthrough must be in force for.
+ *
+ * Why it exists: the bridges hand the rules of a walkthrough to the agent as a message (issue 101), and a command
+ * that acts is held until the request that carries that message was sent. {@link waitsWhileTyping} also holds the
+ * commands that begin or end a walkthrough (`dw start`, `dw resume`, `dw end`, `dw clear`): those must run without
+ * the rules, or a walkthrough could neither begin nor be closed.
+ * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`, before a command runs.
+ *
+ * @param command - The command's text.
+ * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough.
+ *
+ * @example
+ * actsOnAnApp('$DW front w-42')              // true
+ * actsOnAnApp('$DW start --name demo')       // false
+ * actsOnAnApp('$DW end')                     // false
+ * actsOnAnApp('$DW say "次は dw press です"')   // false
+ */
+export function actsOnAnApp(command: string): boolean {
+  const commands = simpleCommands(command)
+  if (commands.some((cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd))) return true
+  return commands.some(isOpaque) && APP_ACTING_TEXT.test(command)
+}
+
+/**
+ * True for a shell command that begins a walkthrough: `dw start` or `dw resume` among its simple commands.
+ *
+ * Why it exists: the session that runs it becomes the walkthrough's owner inside that call, so a command that acts
+ * in the same call is checked before anyone owns the walkthrough. The bridges refuse the two together.
+ * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
+ *
+ * @param command - The command's text.
+ * @returns True when one of its simple commands is `dw start` or `dw resume`.
+ *
+ * @example
+ * startsAWalkthrough('$DW start --name demo && $DW front w-42')   // true
+ * startsAWalkthrough('$DW say "dw start は済んでいます"')            // false
+ */
+export function startsAWalkthrough(command: string): boolean {
+  return simpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))
+}
+
+/** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
+function beginsOrEndsAWalkthrough(cmd: SimpleCommand): boolean {
+  return isDwExecutable(cmd) && LIFECYCLE_SUBCOMMANDS.has(cmd.firstArg ?? '')
 }

@@ -1,0 +1,16 @@
+# The rule files of a walkthrough, in the order they are handed to the agent (issue 101).
+# One file a line: a name, a path (of this plugin, or under ~), and for a file one harness alone is given, that harness.
+# The plugin's bridges hand them over as one message (hooks/rules.ts); `dw rules` lists and prints them.
+# Not here, because they are no rule of a walkthrough: references/developing.md, references/incidents.md.
+skill                SKILL.md
+antigravity          references/antigravity.md                        antigravity
+this-mac             references/this-mac.md
+notes                ~/.config/desktop-walkthrough/notes.md
+pitfalls             references/pitfalls.md
+hud                  references/hud.md
+explainer-markup     references/explainer-markup.md
+records              references/records.md
+handout              references/handout.md
+debug                references/debug.md
+agent-desktop        ~/.claude/skills/agent-desktop/SKILL.md
+agent-desktop-macos  ~/.claude/skills/agent-desktop-macos/SKILL.md

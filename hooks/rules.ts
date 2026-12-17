@@ -1,0 +1,262 @@
+/**
+ * The rules of a walkthrough as one message (issue 101).
+ *
+ * Why it exists: a rule file the agent must choose to read is skipped, and what `dw` prints can be piped away or
+ * arrive as a preview. Only the harness can put a text into the agent's context for certain, so the plugin's two
+ * bridges hand every rule file to the agent as a message. This module holds what both of them share: the list's
+ * reader, the message's text, the record of a hand-over and the lines the agent reads when a command is held.
+ * It reads no file itself: each bridge reads with its own harness's means and passes the texts in.
+ * Called by hooks/register.ts (Claude Code) and by packages/agy-bridge (Antigravity), which bundles it.
+ */
+
+/** The harness an agent runs in. */
+export type Harness = 'claude' | 'antigravity'
+
+/** One line of `scripts/rules`: a rule file, by the name the message gives it. */
+export interface RuleFile {
+  /** Short name: the message's `===== <name>: <path> =====` line, and `dw rules <name>`. */
+  name: string
+  /** The path as the list writes it: of the plugin's folder, or under `~`. */
+  path: string
+  /** Set for a file one harness alone is given. */
+  harness?: Harness
+}
+
+/** A rule file and its text; `text` is undefined for a file that could not be read. */
+export interface RuleText {
+  file: RuleFile
+  text: string | undefined
+}
+
+/** A message ready to be handed over, with what the record says of it. */
+export interface RulesMessage {
+  /** The whole message. */
+  text: string
+  /** The files it holds, in order, with their sizes in characters. */
+  files: { name: string; chars: number }[]
+  /** The names of the files that could not be read. */
+  missing: string[]
+}
+
+/** Why the rules were handed over. */
+export type RulesWhy = 'start' | 'before acting' | 'compaction' | 'age'
+
+/**
+ * Where the rules of a session stand.
+ *
+ * `none`: not handed over, or its context was compacted since. `handed`: the message is appended and waits for the
+ * model's next request. `in force`: a request was sent after the append, so the model has the message.
+ */
+export type RulesState = 'none' | 'handed' | 'in force'
+
+/** `bridge/rules.json`: the one memory of a hand-over. Only a bridge writes it; `dw` and the checks read it. */
+export interface RulesRecord {
+  /** The session the message was handed to. */
+  session: string
+  state: Exclude<RulesState, 'none'>
+  /** When the message was handed over, in milliseconds. */
+  at: number
+  why: RulesWhy
+  files: { name: string; chars: number }[]
+  missing: string[]
+}
+
+/** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
+export const RULES_FAILURE_LIMIT = 3
+
+/** On Antigravity, whose hooks report no compaction: the rules are handed over again when the last time is older. */
+export const RULES_AGE_LIMIT_MS = 2 * 60 * 60 * 1000
+
+/**
+ * Read `scripts/rules`.
+ *
+ * @param list - The file's text: one rule file a line, as `<name> <path> [<harness>]`; `#` begins a comment.
+ * @returns The rule files in the list's order. A line without a path is passed over.
+ *
+ * @example
+ * parseRulesList('skill SKILL.md\nantigravity references/antigravity.md antigravity\n')
+ * // => [{ name: 'skill', path: 'SKILL.md' }, { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' }]
+ */
+export function parseRulesList(list: string): RuleFile[] {
+  const files: RuleFile[] = []
+  for (const line of list.split('\n')) {
+    const [name, path, harness] = line.replace(/#.*$/, '').trim().split(/\s+/)
+    // A blank line, a comment, or a name without its path
+    if (name === undefined || name === '' || path === undefined) continue
+    files.push(harness === 'antigravity' || harness === 'claude' ? { name, path, harness } : { name, path })
+  }
+  return files
+}
+
+/**
+ * The rule files one harness is given.
+ *
+ * @param files - Every file of the list.
+ * @param harness - The harness the agent runs in.
+ * @returns The files without those another harness alone is given.
+ *
+ * @example
+ * rulesFor([{ name: 'skill', path: 'SKILL.md' }, { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' }], 'claude')
+ * // => [{ name: 'skill', path: 'SKILL.md' }]
+ */
+export function rulesFor(files: readonly RuleFile[], harness: Harness): RuleFile[] {
+  return files.filter((file) => file.harness === undefined || file.harness === harness)
+}
+
+/**
+ * Where a rule file is on disk.
+ *
+ * @param file - The file of the list.
+ * @param pluginRoot - The plugin's folder, absolute.
+ * @param home - The user's home folder, absolute.
+ * @returns The absolute path: under `home` for a path that begins with `~/`, under `pluginRoot` otherwise.
+ *
+ * @example
+ * rulePath({ name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' }, '/p', '/Users/u')
+ * // => '/Users/u/.config/desktop-walkthrough/notes.md'
+ */
+export function rulePath(file: RuleFile, pluginRoot: string, home: string): string {
+  if (file.path.startsWith('~/')) return `${home}/${file.path.slice(2)}`
+  return file.path.startsWith('/') ? file.path : `${pluginRoot}/${file.path}`
+}
+
+/**
+ * Build the message that hands the rules over.
+ *
+ * Every file is in it whole, under a line that names it, between a first and a last line of the plugin's own. A
+ * file that could not be read is named where it would stand, so the agent knows what it did not get.
+ *
+ * @param texts - The files in the list's order, each with its text (undefined when it could not be read).
+ * @returns The message, the files it holds and the names of those it misses.
+ *
+ * @example
+ * rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }]).text
+ * // => '[desktop-walkthrough] The rules of this walkthrough, …\n\n===== hud: references/hud.md =====\n# The HUD\n\n[desktop-walkthrough] End of the rules: 1 file.'
+ */
+export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
+  const files: { name: string; chars: number }[] = []
+  const missing: string[] = []
+  const parts: string[] = [
+    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+  ]
+  for (const { file, text } of texts) {
+    // A file that could not be read is said, not passed over
+    if (text === undefined) {
+      missing.push(file.name)
+      parts.push(`===== ${file.name}: ${file.path} is missing =====`)
+      continue
+    }
+    files.push({ name: file.name, chars: text.length })
+    parts.push(`===== ${file.name}: ${file.path} =====\n${text.endsWith('\n') ? text : `${text}\n`}`)
+  }
+  parts.push(`[desktop-walkthrough] End of the rules: ${files.length} ${files.length === 1 ? 'file' : 'files'}.`)
+  return { text: parts.join('\n\n'), files, missing }
+}
+
+/**
+ * Where a session's rules stand, from the record on disk.
+ *
+ * @param record - `bridge/rules.json` as it was read, or undefined when there is none or it cannot be read.
+ * @param session - The session that asks.
+ * @returns
+ * - The record's state, for the session the record names
+ * - `none` for another session's record and for no record
+ *
+ * @example
+ * rulesState({ session: 'a', state: 'handed', at: 1, why: 'start', files: [], missing: [] }, 'a') // => 'handed'
+ * rulesState({ session: 'a', state: 'handed', at: 1, why: 'start', files: [], missing: [] }, 'b') // => 'none'
+ */
+export function rulesState(record: RulesRecord | undefined, session: string): RulesState {
+  return record !== undefined && record.session === session ? record.state : 'none'
+}
+
+/** True for a value that is one entry of a record's `files`. */
+function isFileEntry(value: unknown): value is RulesRecord['files'][number] {
+  return (
+    typeof value === 'object' && value !== null && 'name' in value && 'chars' in value &&
+    typeof value.name === 'string' && typeof value.chars === 'number'
+  )
+}
+
+/** True for a value that is a {@link RulesWhy}. */
+function isRulesWhy(value: unknown): value is RulesWhy {
+  return value === 'start' || value === 'before acting' || value === 'compaction' || value === 'age'
+}
+
+/**
+ * Read `bridge/rules.json`.
+ *
+ * @param text - The file's text.
+ * @returns
+ * - The record, for text that holds a session, a state and a time
+ * - undefined for anything else: a broken file counts as no hand-over, so the rules are handed over again
+ *
+ * @example
+ * parseRulesRecord('{"session":"a","state":"in force","at":5,"why":"start","files":[],"missing":[]}')?.state // => 'in force'
+ * parseRulesRecord('not json') // => undefined
+ */
+export function parseRulesRecord(text: string): RulesRecord | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (typeof value !== 'object' || value === null) return undefined
+  if (!('session' in value) || !('state' in value) || !('at' in value)) return undefined
+  if (typeof value.session !== 'string' || typeof value.at !== 'number') return undefined
+  if (value.state !== 'handed' && value.state !== 'in force') return undefined
+  return {
+    session: value.session,
+    state: value.state,
+    at: value.at,
+    why: 'why' in value && isRulesWhy(value.why) ? value.why : 'start',
+    files: 'files' in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
+    missing: 'missing' in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === 'string') : [],
+  }
+}
+
+/**
+ * The answer to a command that acts and is held: the rules were handed over just now, or wait for the next request.
+ *
+ * @param plugin - The plugin's name, as the harness shows it.
+ * @returns The line.
+ *
+ * @example
+ * rulesHandedLine('desktop-walkthrough')
+ * // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.'
+ */
+export function rulesHandedLine(plugin: string): string {
+  return `${plugin}: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.`
+}
+
+/**
+ * The answer to a call that starts a walkthrough and acts in one go.
+ *
+ * @param plugin - The plugin's name.
+ * @returns The line.
+ *
+ * @example
+ * rulesOwnCallLine('desktop-walkthrough')
+ * // => 'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.'
+ */
+export function rulesOwnCallLine(plugin: string): string {
+  return `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`
+}
+
+/**
+ * The answer to a command that acts after the hand-over failed {@link RULES_FAILURE_LIMIT} times: the command is run,
+ * and the agent is told to read the rules itself.
+ *
+ * @param plugin - The plugin's name.
+ * @param reason - Why the last hand-over failed.
+ * @param names - The names of the rule files.
+ * @returns The line.
+ *
+ * @example
+ * rulesFailedLine('desktop-walkthrough', 'session.append denied', ['skill', 'hud'])
+ * // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied). Run $DW rules <name> for each of: skill, hud, then go on.'
+ */
+export function rulesFailedLine(plugin: string, reason: string, names: readonly string[]): string {
+  return `${plugin}: the plugin could not hand you the rules (${reason}). Run $DW rules <name> for each of: ${names.join(', ')}, then go on.`
+}

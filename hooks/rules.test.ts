@@ -1,0 +1,202 @@
+import { expect, test } from 'claude-code/testing'
+import { actsOnAnApp, startsAWalkthrough } from './commands'
+import { parseRulesList, parseRulesRecord, rulePath, rulesFor, rulesMessage, rulesState } from './rules'
+
+// Value: protects=issue 101: the message the bridges hand to the agent holds every rule file whole, each under the
+//   line that names it, in the list's order, between the plugin's own first and last line;
+//   fails_when=a file is cut, two files change places, a file's line names another file, or the last line counts
+//   wrongly;
+//   no_claim=that a bridge hands the message over (hooks/register.test.ts) or that a model follows it
+test('the rules message holds every file whole, in order, between the first and the last line of the plugin', () => {
+  // Arrange
+  const texts = [
+    { file: { name: 'this-mac', path: 'references/this-mac.md' }, text: '# This Mac\n\nOne display.\n' },
+    { file: { name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' }, text: '# Notes\nno line end' },
+  ]
+
+  // Act
+  const message = rulesMessage(texts)
+
+  // Assert
+  expect(message).toEqual({
+    text: [
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '===== this-mac: references/this-mac.md =====\n# This Mac\n\nOne display.\n',
+      '===== notes: ~/.config/desktop-walkthrough/notes.md =====\n# Notes\nno line end\n',
+      '[desktop-walkthrough] End of the rules: 2 files.',
+    ].join('\n\n'),
+    files: [
+      { name: 'this-mac', chars: 25 },
+      { name: 'notes', chars: 19 },
+    ],
+    missing: [],
+  })
+})
+
+// Value: protects=issue 101: a rule file that is gone does not stop the hand-over: the agent gets the others and is
+//   told which one it did not get;
+//   fails_when=a missing file empties the message, is passed over in silence, or is counted as handed over;
+//   no_claim=that the bridge also writes the name into bridge/errors.txt (hooks/register.test.ts)
+test('a rule file that could not be read is named in the message, and the others are handed over', () => {
+  // Arrange
+  const texts = [
+    { file: { name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' }, text: undefined },
+    { file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' },
+  ]
+
+  // Act
+  const message = rulesMessage(texts)
+
+  // Assert
+  expect(message).toEqual({
+    text: [
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '===== notes: ~/.config/desktop-walkthrough/notes.md is missing =====',
+      '===== hud: references/hud.md =====\n# The HUD\n',
+      '[desktop-walkthrough] End of the rules: 1 file.',
+    ].join('\n\n'),
+    files: [{ name: 'hud', chars: 10 }],
+    missing: ['notes'],
+  })
+})
+
+// Value: protects=issue 101: scripts/rules is read as it is written: a name, a path and the harness of a file one
+//   harness alone is given, with comments and blank lines passed over;
+//   fails_when=a comment line becomes a rule file, a file loses its harness, or the order changes;
+//   no_claim=that scripts/dw reads the same list the same way (scripts/dw-check)
+test('the list of rule files is read line by line: a name, a path and a harness, comments passed over', () => {
+  // Arrange
+  const list = [
+    '# The rule files of a walkthrough',
+    'skill                SKILL.md',
+    'antigravity          references/antigravity.md                        antigravity',
+    '',
+    'notes                ~/.config/desktop-walkthrough/notes.md   # private',
+    'nameonly',
+  ].join('\n')
+
+  // Act
+  const files = parseRulesList(list)
+
+  // Assert
+  expect(files).toEqual([
+    { name: 'skill', path: 'SKILL.md' },
+    { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' },
+    { name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' },
+  ])
+})
+
+// Value: protects=issue 101: references/antigravity.md is handed to an Antigravity agent and to no other, and a
+//   path of the list is found under the home folder or under the plugin's folder;
+//   fails_when=a Claude Code agent is handed Antigravity's file, Antigravity is not, or ~ is read as a folder
+//   named "~" inside the plugin;
+//   no_claim=that the files exist there (dw doctor)
+test('a file for Antigravity alone goes to Antigravity only, and a path under ~ is under the home folder', () => {
+  // Arrange
+  const files = parseRulesList('skill SKILL.md\nantigravity references/antigravity.md antigravity\nnotes ~/.config/desktop-walkthrough/notes.md\n')
+
+  // Act
+  const forClaude = rulesFor(files, 'claude').map((file) => file.name)
+  const forAntigravity = rulesFor(files, 'antigravity').map((file) => file.name)
+  const paths = files.map((file) => rulePath(file, '/plugin', '/Users/owner'))
+
+  // Assert
+  expect(forClaude).toEqual(['skill', 'notes'])
+  expect(forAntigravity).toEqual(['skill', 'antigravity', 'notes'])
+  expect(paths).toEqual([
+    '/plugin/SKILL.md',
+    '/plugin/references/antigravity.md',
+    '/Users/owner/.config/desktop-walkthrough/notes.md',
+  ])
+})
+
+// Value: protects=issue 101: bridge/rules.json is the one memory of a hand-over: its own session reads its state,
+//   and another session's record, a broken file and no file all mean that nothing was handed over;
+//   fails_when=a session takes another session's hand-over for its own (it would act without the rules), or a
+//   broken record stops the bridge;
+//   no_claim=when the bridge writes the record (hooks/register.test.ts)
+test('a record of another session, a broken record and no record count as nothing handed over', () => {
+  // Arrange
+  const written = '{"session":"sess-1","state":"in force","at":1700000000000,"why":"compaction","files":[{"name":"hud","chars":10}],"missing":["notes"]}'
+
+  // Act
+  const record = parseRulesRecord(written)
+  const states = [
+    rulesState(record, 'sess-1'),
+    rulesState(record, 'sess-2'),
+    rulesState(parseRulesRecord('{"session":"sess-1","state":"read"'), 'sess-1'),
+    rulesState(parseRulesRecord('{"session":"sess-1","state":"read","at":1}'), 'sess-1'),
+    rulesState(undefined, 'sess-1'),
+  ]
+
+  // Assert
+  expect(record).toEqual({
+    session: 'sess-1',
+    state: 'in force',
+    at: 1700000000000,
+    why: 'compaction',
+    files: [{ name: 'hud', chars: 10 }],
+    missing: ['notes'],
+  })
+  expect(states).toEqual(['in force', 'none', 'none', 'none', 'none'])
+})
+
+// Value: protects=issue 101: the rules hold the commands that act on another app and never the ones that begin or
+//   end a walkthrough, so a walkthrough can start before its rules are handed over and can always be closed;
+//   fails_when=dw start, dw resume, dw end or dw clear is held for the rules, or a command that sends a key, a
+//   click or a focus change is not;
+//   no_claim=that the bridge asks this function before a command runs (hooks/register.test.ts)
+test('a command that acts on another app is held for the rules, and one that begins or ends a walkthrough is not', () => {
+  // Arrange
+  const acting = [
+    '$DW front w-42',
+    '$DW press cmd+s --in w-42',
+    '$DW ad click @e1',
+    '$DW note answer.md --code src/a.ts:1-3 --in w-42',
+    '$DW term run "pnpm test"',
+    '$DW debug show fe --title "送信" --meaning m.md',
+    '/opt/homebrew/bin/agent-desktop press Return',
+    'bash -c "dw front w-42"',
+    '$DW say "前に出します" && $DW front w-42',
+  ]
+  const notActing = [
+    '$DW start --name demo',
+    '$DW resume demo',
+    '$DW end',
+    '$DW clear',
+    '$DW say "次は dw press Return を使います"',
+    '$DW explain page.md',
+    '$DW note answer.md --keep',
+    'bash -c "dw end"',
+  ]
+
+  // Act
+  const actingResults = acting.map((command) => actsOnAnApp(command))
+  const notActingResults = notActing.map((command) => actsOnAnApp(command))
+
+  // Assert
+  expect(actingResults).toEqual([true, true, true, true, true, true, true, true, true])
+  expect(notActingResults).toEqual([false, false, false, false, false, false, false, false])
+})
+
+// Value: protects=issue 101: a call that starts a walkthrough is recognised, so that the bridge can refuse an
+//   action chained to it (the session does not own the walkthrough before that call);
+//   fails_when=dw start or dw resume among a call's commands is missed, or a sentence that only names dw start is
+//   taken for one;
+//   no_claim=a start hidden in a command that cannot be read word by word (bash -c "…")
+test('a call that starts or resumes a walkthrough is told from one that only names the command', () => {
+  // Arrange
+  const commands = [
+    '$DW start --name demo',
+    '$DW doctor && $DW resume demo',
+    '~/.claude/skills/desktop-walkthrough/scripts/dw start --name demo; $DW front w-42',
+    '$DW say "dw start は済んでいます"',
+    '$DW end',
+  ]
+
+  // Act
+  const results = commands.map((command) => startsAWalkthrough(command))
+
+  // Assert
+  expect(results).toEqual([true, true, true, false, false])
+})
