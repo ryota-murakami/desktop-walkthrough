@@ -125,15 +125,21 @@ final class StatusLabel: NSView {
                     let beforeWideHole = holeWidth > 300 && index == 0 && spans.count > 1
                     let rest = source.length - start
                     let fitsFull = fitCount(start, width)
-                    // The sentence fits in the part before the hole: no continuation mark
-                    if !isLast && beforeWideHole && fitsFull >= rest {
+                    // The sentence fits before the hole only when the age mark fits there too. Otherwise the
+                    // mark would be dropped and the span after the hole left empty, so the old sentence looks current
+                    let sentenceFitsWithMark: Bool = {
+                        guard fitsFull >= rest, markWidth > 0 else { return fitsFull >= rest }
+                        let shown = source.substring(with: NSRange(location: start, length: rest))
+                        return span.to - (span.from + textWidth(shown)) + 0.5 >= markWidth
+                    }()
+                    if !isLast && beforeWideHole && sentenceFitsWithMark {
                         let shown = source.substring(with: NSRange(location: start, length: rest))
                         pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
                                             width: textWidth(shown), spanEnd: span.to, truncated: false))
                         start += rest
                         continue
                     }
-                    if !isLast && beforeWideHole && fitsFull < rest {
+                    if !isLast && beforeWideHole && !sentenceFitsWithMark {
                         let budget = max(0, width - continuationWidth)
                         let count = fitCount(start, budget)
                         guard count > 0 else { continue }
