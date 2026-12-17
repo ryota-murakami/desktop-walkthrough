@@ -1458,20 +1458,28 @@ shot_stand_ins() {
     local left="${shot_left:-100}"
     # Simulate a drag while the system is looking up the element.
     if [ -f "$DW_HOME/moved" ]; then left=300; fi
-    printf '[{"id":"%s","pid":71,"visible":true,"is_focused":true,"bounds":{"x":%s,"y":60,"width":%s,"height":800}}]\n' \
-      "${shot_id:-w-1928}" "$left" "${shot_width:-1600}"
+    # An inventory can reorder JSON keys without changing the window.
+    if [ -f "$DW_HOME/captured" ]; then
+      printf '[{"id":"%s","pid":71,"visible":true,"is_focused":true,"bounds":{"width":%s,"height":801,"x":%s,"y":60}}]\n' \
+        "${shot_id:-w-1928}" "${shot_width:-1600}" "$left"
+    else
+      echo '[{"id":"w-1928","pid":71,"visible":true,"is_focused":true,"bounds":{"x":100,"y":60,"width":1600,"height":801}}]'
+    fi
   }
   screencapture() {
     [ "$*" = "-x -o -l 1928 ${*: -1}" ] || return 1
+    touch "$DW_HOME/captured"
     echo original > "${*: -1}"
+    [ ! -f "$DW_HOME/fail-capture" ]
   }
   sips() {
     if [ "$1" = -Z ]; then
       [ "$2" = 1300 ] && echo resized > "$3"
     elif grep -q resized "${*: -1}"; then
-      printf 'pixelWidth: 1300\npixelHeight: 650\n'
+      # Rounding the height means using the width's scale for both axes misses by a point.
+      printf 'pixelWidth: 1300\npixelHeight: 651\n'
     else
-      printf 'pixelWidth: 3200\npixelHeight: 1600\n'
+      printf 'pixelWidth: 3200\npixelHeight: 1602\n'
     fi
   }
   hud_binary() {
@@ -1491,7 +1499,7 @@ shot_home="$scratch/shot home"
 mkdir -p "$shot_home/timing"
 cat > "$shot_home/shot_hit" <<'HIT'
 #!/bin/bash
-[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 460" ] || exit 1
+[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 459" ] || exit 1
 if [ -f "$(dirname "$0")/move-on-hit" ]; then touch "$(dirname "$0")/moved"; fi
 echo B4
 HIT
@@ -1519,7 +1527,7 @@ shot_click 130,325 --expect B4
 if [ "$shot_sent" = '0:{"ok":true,"error":null}' ] && [[ "$shot_wrong" = "1:"*"found 'B4'"* ]] \
   && [ "$shot_resized:$shot_other:$shot_outside:$code" = 1:1:1:1 ] && [ ! -e "$shot_home/mirror-suspend" ] \
   && [[ "$out" = *"changed during the Accessibility check"* ]] \
-  && [ "$(cat "$shot_home/clicks")" = "--headed mouse-click --xy 360,460" ]; then
+  && [ "$(cat "$shot_home/clicks")" = "--headed mouse-click --xy 360,459" ]; then
   pass "dw shot maps the reduced picture to B4 and click-xy refuses a different name, size, window or an out-of-bounds pixel"
 else
   fail "dw shot: $shot_png | B4 $shot_sent | C4 $shot_wrong | resized $shot_resized other $shot_other outside $shot_outside moved $code | $out"
@@ -1532,10 +1540,19 @@ fi
 # A failed click still needs to release the Mirror and tell the caller it failed.
 touch "$shot_home/fail-click"
 shot_click 130,325
-if [ "$code" != 0 ] && [[ "$out" = *CLICK_FAILED* ]] && [ ! -e "$shot_home/mirror-suspend" ]; then
+if [ "$code" = 1 ] && [ "$out" = '{"ok":false,"error":"CLICK_FAILED"}' ] && [ ! -e "$shot_home/mirror-suspend" ]; then
   pass "dw click-xy reports a failed click with its error code and a nonzero status"
 else
   fail "dw click-xy after a failed click ($code): $out"
+fi
+# A capture that writes a partial file must not leave it in a second shot directory.
+touch "$shot_home/fail-capture"
+TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
+if [ "$code" = 1 ] && [ "$out" = "dw: could not capture w-1928" ] \
+  && [ "$(find "$shot_home" -type d -name 'dw-shot.*')" = "${shot_png%/*}" ]; then
+  pass "dw shot removes a partial capture without disturbing an earlier shot"
+else
+  fail "dw shot after a failed capture ($code): $out"
 fi
 
 # Value: protects=a click by coordinates lands on the page and not on the Mirror or a Note, which float above every
