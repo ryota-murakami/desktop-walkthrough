@@ -1948,6 +1948,107 @@ test('only the commands that act on another app are named as waiting while the p
   expect(showingResults).toEqual(showing.map(() => false))
 })
 
+// Value: protects=issue 103: the reader takes a command line as the shell takes it where it once did not: the body
+//   of a here-document is no command line (with a plain delimiter only its substitutions run), a substitution
+//   does not end the command it stands in, a wrapper's program is the word the wrapper runs, and the text of a
+//   line is looked at only when what it runs cannot be read off its words;
+//   fails_when=an apostrophe in a here-document's body hides the click behind it, a file written through a
+//   here-document or a sentence elsewhere on the line makes a page wait (the five rows of the issue's table,
+//   and the four points its comment of 2026-12-17 left open), a Note's --code behind a substitution is not
+//   seen, `env printf '%s\n' dw front` is taken for dw, or one of the commands that did wait stops waiting
+//   (a shell that reads the body or a script, a `<<` that opens no here-document, a shell right behind a
+//   wrapper's option);
+//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check); a script file that is made
+//   and then run by its path, an alias and a function (a program made at run time is not followed)
+test('a here-document, a substitution, a wrapper and a sentence elsewhere on the line are read as the shell takes them', () => {
+  // Arrange
+  const acting = [
+    // The five rows of the issue's table that wait
+    "cat > /tmp/p.md <<'EOF'\nIt's a note\nEOF\nagent-desktop click @e1",
+    '"$DW" note "$(cat x.md)" --code a.ts:3',
+    "command dw 'front' w-42",
+    // A plain delimiter: an apostrophe in the body opens no quote
+    "cat > /tmp/p.md <<EOF\nIt's a note\nEOF\nagent-desktop click @e1",
+    "cat > /tmp/p.md <<-EOF\n\tIt's a note\n\tEOF\nagent-desktop click @e1",
+    // What the shell runs inside such a body are its substitutions
+    'cat <<EOF\n$(agent-desktop click @e1)\nEOF',
+    'cat <<EOF\nwindow: `$DW front w-42`\nEOF',
+    // A shell that reads the body, or the file made from it, runs it
+    'bash <<EOF\n$DW front w-42\nEOF',
+    "sh <<'EOF'\nagent-desktop click @e1\nEOF",
+    'cat > run.sh <<EOF\n$DW front w-42\nEOF\nbash run.sh',
+    // `<<` that opens no here-document: the lines behind it are commands
+    'echo $((1 << 2))\nagent-desktop click @e1',
+    // $'…': a backslash keeps the quote inside the string, so the command behind it is read
+    "printf $'It\\'s\\n'; agent-desktop click @e1",
+    // The words behind a substitution stay with the command
+    '$DW note `cat x.md` --code a.ts:3',
+    '"$DW" note --title "$(head -1 x.md)" x.md --code=a.ts:3',
+    // A program whose path begins with a substitution or a variable is read by its last part
+    '"$(git rev-parse --show-toplevel)/scripts/dw" front w-42',
+    '"$HOME/.claude/skills/desktop-walkthrough/scripts/dw" press Return --in w-42',
+    // A process substitution's command runs
+    'diff <(agent-desktop snapshot) /tmp/before.txt',
+    // Wrappers: the program is the word the wrapper runs
+    'sudo -E bash -c "dw front w-42"',
+    'sudo -u me env LANG=C dw front w-42',
+    'caffeinate -i "$DW" press Return --in w-42',
+    'timeout 5 agent-desktop wait --text OK',
+    'nice -n 5 "$DW" ad click @e1',
+    'xargs -I {} "$DW" front {}',
+    'npx -y agent-desktop@1.4.1 click @e1',
+    'pnpm dlx agent-desktop click @e1',
+    'pnpm exec dw front w-42',
+    // What runs cannot be read: the text is looked at
+    'AD=agent-desktop; "$AD" click @e1',
+    "echo 'dw front w-42' | bash",
+    'bash -c "$CMD"; echo agent-desktop',
+    'bash -c "bash -c \\"bash -c \\\\\\"bash -c \\\\\\\\\\\\\\"dw front w-42\\\\\\\\\\\\\\"\\\\\\"\\""',
+    // A text that ends inside a quote: the reader took a quote where the shell takes none, or the line does not run
+    "echo 'it never ends\nagent-desktop click @e1",
+    'echo "it never ends; $DW front w-42',
+  ]
+  const showing = [
+    // The two rows of the issue's table that do not wait
+    "cat > /tmp/p.md <<'EOF'\nagent-desktop click @e1 で押します\nEOF\n$DW explain /tmp/p.md",
+    'pnpm test; $DW say "agent-desktop で確認します"',
+    // A plain delimiter: the body's lines are text
+    "cat > /tmp/p.md <<EOF\nagent-desktop click @e1 で押します\nIt's a note\ndw front w-42\nEOF\n$DW explain /tmp/p.md",
+    'git commit -m "$(cat <<EOF\nfix: dw front waits\n\nagent-desktop click is held\nEOF\n)"',
+    "cat > /tmp/p.md <<-EOF\n\tagent-desktop click @e1 で押します\n\tEOF\n$DW explain /tmp/p.md",
+    // $'…' with an escaped quote is one string
+    "printf $'It\\'s the \"dw front w-42\" line\\n'",
+    // A substitution a backslash takes out runs nothing
+    'cat <<EOF\n\\$(agent-desktop click @e1) and \\`dw front w-42\\`\nEOF',
+    // The words behind a substitution stay with the command that prints them
+    'echo "$(date) agent-desktop click @e1"',
+    'echo $(date) dw front w-42',
+    '$DW note "$(cat x.md)" --title "--code の使い方"',
+    '$DW say "$(cat line.txt)" && $DW step "次の節"',
+    // A shell whose text is read in full: a sentence elsewhere on the line is no command
+    "bash -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
+    "bash -lc 'printf ready'; printf '%s\\n' 'dw front w-42'",
+    "bash -c '$DW say \"agent-desktop で確認します\"'",
+    'eval "$DW say \\"dw press を使います\\""',
+    // A wrapper runs the first word that is no option of its own: the words behind that are the program's
+    "env printf '%s\\n' dw front",
+    'timeout 5 printf "%s\\n" dw front w-42',
+    'sudo -u me printf "%s\\n" agent-desktop',
+    'nice pnpm test --grep "agent-desktop click"',
+    // A program whose path's last part is written out is read by it
+    '"$HOME/bin/vitest" run -t "dw front w-42"',
+    '"$(pwd)/node_modules/.bin/vitest" run -t "agent-desktop click"',
+  ]
+
+  // Act
+  const actingResults = acting.map((command) => waitsWhileTyping(command))
+  const showingResults = showing.map((command) => waitsWhileTyping(command))
+
+  // Assert
+  expect(actingResults).toEqual(acting.map(() => true))
+  expect(showingResults).toEqual(showing.map(() => false))
+})
+
 // Value: protects=issue 96: while the person types, a `dw say` and a file written into the record folder run at
 //   once, and a command that clicks still waits until the typing ends;
 //   fails_when=the tool.call hook holds a command that only shows something (64 s without a sign on 2026-12-16),

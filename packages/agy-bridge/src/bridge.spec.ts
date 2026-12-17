@@ -410,6 +410,17 @@ describe('PreToolUse hook gate and tool classification', () => {
       holdsWhileTyping('run_command', { CommandLine: '$DW say "次は dw press Return を使います"' }),
     ).toBe(false)
     expect(holdsWhileTyping('read_file', { AbsolutePath: '/tmp/dw press' })).toBe(false)
+    // Issue 103: the shared reader's rule reaches Antigravity through the bundle: a Note's --code behind a
+    // substitution holds, and a file written through a here-document with a plain delimiter does not
+    expect(holdsWhileTyping('run_command', { CommandLine: '"$DW" note "$(cat x.md)" --code a.ts:3' })).toBe(
+      true,
+    )
+    expect(
+      holdsWhileTyping('run_command', {
+        CommandLine:
+          "cat > /tmp/p.md <<EOF\nagent-desktop click @e1 で押します\nIt's a note\nEOF\n$DW explain /tmp/p.md",
+      }),
+    ).toBe(false)
   })
 
   it('holds GUI commands while user is typing in the HUD and denies if stop arrives during wait', () => {
