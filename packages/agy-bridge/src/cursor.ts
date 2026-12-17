@@ -14,6 +14,12 @@ import { atomicWrite } from './fs'
 export interface UnreadBatch {
   /** Parsed JSON objects from complete newline-terminated lines in file order. */
   records: Record<string, unknown>[]
+  /**
+   * Byte span of each record's own line, in the same order as {@link UnreadBatch.records}.
+   * `start` is the first byte of that line in the file; `end` is the byte right behind its newline.
+   * A blank line, or a line that is not a JSON object, moves the read on and has no span.
+   */
+  spans: { start: number; end: number }[]
   /** Exact raw byte offset immediately after the last complete `\n` read. */
   nextOffset: number
   /** True when the offset file did not exist yet (or the file shrank) and was initialized to EOF. */
@@ -58,22 +64,30 @@ function findLastNewlineOffset(filePath: string, fileSize: number): number {
   }
 }
 
+/** True when a parsed JSON value is an object. Arrays and other values are not inbox records. */
+function isJsonObject(item: unknown): item is Record<string, unknown> {
+  return typeof item === 'object' && item !== null && !Array.isArray(item)
+}
+
 /**
  * Read unread complete JSON lines from `filePath` starting at the byte offset in `offsetPath`.
  *
  * Does NOT commit `nextOffset` — callers call {@link commitOffset} only after handling/flushing
  * output, so a broken pipe or crash before delivery never silently drops a message.
+ * Each record's {@link UnreadBatch.spans} entry is measured from the file's bytes, so a multi-byte
+ * character cannot move the next line's place.
  *
  * @param filePath - JSONL file written by the HUD (`inbox.jsonl` or `control.jsonl`).
  * @param offsetPath - Persisted raw-byte cursor file (`inbox.offset` or `control.offset`).
- * @returns Parsed records and the new raw-byte offset to commit.
+ * @returns Parsed records, the byte span of each record's line, and the new raw-byte offset to commit.
+ *   `spans` is empty wherever `records` is empty.
  */
 export function peekUnreadJsonl(filePath: string, offsetPath: string): UnreadBatch {
   let stat: fs.Stats
   try {
     stat = fs.statSync(filePath)
   } catch {
-    return { records: [], nextOffset: 0, initializedToEnd: false, consumedCompleteBytes: false }
+    return { records: [], spans: [], nextOffset: 0, initializedToEnd: false, consumedCompleteBytes: false }
   }
 
   // Distinguish a genuinely missing offset file (ENOENT -> initialize) from a read error
@@ -84,9 +98,15 @@ export function peekUnreadJsonl(filePath: string, offsetPath: string): UnreadBat
   } catch (err) {
     if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
       const boundary = findLastNewlineOffset(filePath, stat.size)
-      return { records: [], nextOffset: boundary, initializedToEnd: true, consumedCompleteBytes: false }
+      return {
+        records: [],
+        spans: [],
+        nextOffset: boundary,
+        initializedToEnd: true,
+        consumedCompleteBytes: false,
+      }
     }
-    return { records: [], nextOffset: 0, initializedToEnd: false, consumedCompleteBytes: false }
+    return { records: [], spans: [], nextOffset: 0, initializedToEnd: false, consumedCompleteBytes: false }
   }
 
   // Validate the entire decimal string so corrupt prefixes like "0junk" take malformed recovery
@@ -96,10 +116,22 @@ export function peekUnreadJsonl(filePath: string, offsetPath: string): UnreadBat
   // so old lines are never replayed while any in-flight partial trailing write remains unread.
   if (!Number.isSafeInteger(parsed) || parsed < 0 || stat.size < parsed) {
     const boundary = findLastNewlineOffset(filePath, stat.size)
-    return { records: [], nextOffset: boundary, initializedToEnd: true, consumedCompleteBytes: false }
+    return {
+      records: [],
+      spans: [],
+      nextOffset: boundary,
+      initializedToEnd: true,
+      consumedCompleteBytes: false,
+    }
   }
   if (stat.size === parsed) {
-    return { records: [], nextOffset: parsed, initializedToEnd: false, consumedCompleteBytes: false }
+    return {
+      records: [],
+      spans: [],
+      nextOffset: parsed,
+      initializedToEnd: false,
+      consumedCompleteBytes: false,
+    }
   }
 
   const length = stat.size - parsed
@@ -120,25 +152,41 @@ export function peekUnreadJsonl(filePath: string, offsetPath: string): UnreadBat
   // Only advance through the last newline byte so a partial trailing write stays unread.
   const lastNewline = slice.lastIndexOf(0x0a)
   if (lastNewline === -1) {
-    return { records: [], nextOffset: parsed, initializedToEnd: false, consumedCompleteBytes: false }
+    return {
+      records: [],
+      spans: [],
+      nextOffset: parsed,
+      initializedToEnd: false,
+      consumedCompleteBytes: false,
+    }
   }
 
   const completeBytes = slice.subarray(0, lastNewline + 1)
   const nextOffset = parsed + completeBytes.length
   const records: Record<string, unknown>[] = []
-  for (const line of completeBytes.toString('utf8').split('\n')) {
-    const trimmed = line.trim()
+  const spans: { start: number; end: number }[] = []
+  // Walk the bytes. A decoded string would count a multi-byte character as one and shift every later span.
+  let lineStart = 0
+  for (let index = 0; index < completeBytes.length; index += 1) {
+    if (completeBytes[index] !== 0x0a) continue
+    const start = parsed + lineStart
+    const end = parsed + index + 1
+    const lineBytes = completeBytes.subarray(lineStart, index)
+    lineStart = index + 1
+    const trimmed = lineBytes.toString('utf8').trim()
+    // A blank line moves the position on and gets no record and no span.
     if (trimmed === '') continue
     try {
       const item: unknown = JSON.parse(trimmed)
-      if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
-        records.push(item as Record<string, unknown>)
-      }
+      // A line that is not a JSON object moves the position on and gets no record and no span.
+      if (!isJsonObject(item)) continue
+      records.push(item)
+      spans.push({ start, end })
     } catch {
-      // Skip corrupt line while still advancing past its newline so one bad line cannot wedge the queue.
+      // Skip a corrupt line while still advancing past its newline so one bad line cannot wedge the queue.
     }
   }
-  return { records, nextOffset, initializedToEnd: false, consumedCompleteBytes: true }
+  return { records, spans, nextOffset, initializedToEnd: false, consumedCompleteBytes: true }
 }
 
 /**

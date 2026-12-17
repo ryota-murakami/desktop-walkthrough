@@ -31,6 +31,7 @@ import {
   isSameOwnership,
   isStopOn,
   logBridgeError,
+  noteGivenUp,
   type PreToolCommitResult,
   type PreToolHudWrite,
   readBridgeState,
@@ -262,32 +263,52 @@ function isStopActiveForPreTool(p: BridgePaths, runningTurn: string | undefined)
 }
 
 /**
- * The texts of a batch of HUD inbox records that reach the session.
+ * The texts of a batch of HUD inbox records that reach the session, and the card presses left out.
  *
  * Why it exists: a press on the Prompt card (a record marked `"card": true`) answers a question asked
  * before ⏹ Stop and may be a stray click; delivered, it would lift Stop, which only a typed Prompt
  * should (issue 71). While Stop is set such records are left out and the cursor moves past them, as
- * `hooks/register.ts` does. Called by {@link peekInboxPrompts} and {@link handleWatchClaim}.
+ * `hooks/register.ts` does. Each one with a non-empty text is returned in `dropped` with its span, so
+ * the caller can list it in `bridge/inbox-failed.json` before that cursor move (issue 140). Called by
+ * {@link peekInboxPrompts} and {@link handleWatchClaim}.
  *
  * @param records - The unread records of `inbox.jsonl`, in order.
+ * @param spans - The byte span of each record's own line, in the same order as `records`.
  * @param stopOn - True while `bridge/stop` is `"on"`.
- * @returns The trimmed texts to deliver (empty texts are left out too), and whether a typed Prompt is among them:
- *   only that lifts Stop. A press on the card delivered while Stop was off leaves `bridge/stop` as it is, so a Stop
- *   the user presses while the delivery is on its way stays set.
+ * @returns The trimmed texts to deliver (empty texts are left out too), whether a typed Prompt is among them
+ *   (only that lifts Stop), and the card presses left out because Stop is on. A press on the card delivered
+ *   while Stop was off leaves `bridge/stop` as it is, so a Stop the user presses while the delivery is on its
+ *   way stays set.
  */
 function deliverableTexts(
   records: readonly Record<string, unknown>[],
+  spans: readonly { start: number; end: number }[],
   stopOn: boolean,
-): { texts: string[]; typed: boolean } {
+): {
+  texts: string[]
+  typed: boolean
+  dropped: { text: string; startOffset: number; offset: number }[]
+} {
   const texts: string[] = []
+  const dropped: { text: string; startOffset: number; offset: number }[] = []
   let typed = false
-  for (const record of records) {
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]
+    if (record === undefined) continue
     const text = typeof record.text === 'string' ? record.text.trim() : ''
-    if (text === '' || (stopOn && record.card === true)) continue
+    if (text === '') continue
+    // A card press while Stop is on is not delivered. Its span names the line for the HUD.
+    if (stopOn && record.card === true) {
+      const span = spans[index]
+      if (span !== undefined) {
+        dropped.push({ text, startOffset: span.start, offset: span.end })
+      }
+      continue
+    }
     texts.push(text)
     if (record.card !== true) typed = true
   }
-  return { texts, typed }
+  return { texts, typed, dropped }
 }
 
 /** Peeked unread inbox prompts ready to inject, pending stdout flush before committing cursor/ack. */
@@ -296,6 +317,8 @@ interface PendingInboxBatch {
   nextOffset: number
   /** True when a typed Prompt is among the texts: only that lifts Stop ({@link deliverableTexts}). */
   typed: boolean
+  /** Card presses left out because Stop is on, listed before the cursor moves past them. */
+  dropped: { text: string; startOffset: number; offset: number }[]
 }
 
 /**
@@ -304,9 +327,12 @@ interface PendingInboxBatch {
  *
  * Initializes a missing offset and advances past complete rejected/blank lines (without ack), but
  * leaves `inbox.offset`, `stop`, and `bridge/ack` untouched until {@link publishInboxDelivery}
- * confirms the hook response was written completely.
+ * confirms the hook response was written completely. A card press dropped while Stop is on is
+ * listed before the cursor moves past it, including when the batch has nothing left to deliver.
+ *
+ * @param now - The caller's clock. A dropped press is stamped with `now()`, not `Date.now()`.
  */
-function peekInboxPrompts(p: BridgePaths): PendingInboxBatch | undefined {
+function peekInboxPrompts(p: BridgePaths, now: () => number): PendingInboxBatch | undefined {
   const batch = peekUnreadJsonl(p.inbox, p.inboxOffset)
   if (batch.initializedToEnd) {
     commitOffset(p.inboxOffset, batch.nextOffset)
@@ -318,13 +344,19 @@ function peekInboxPrompts(p: BridgePaths): PendingInboxBatch | undefined {
     }
     return undefined
   }
-  const { texts, typed } = deliverableTexts(batch.records, isStopOn(p))
+  const { texts, typed, dropped } = deliverableTexts(batch.records, batch.spans, isStopOn(p))
   if (texts.length === 0) {
-    // Advance past valid JSON objects with empty text, and card presses while stopped, so they do not spin forever (no ack).
+    // List the presses before the cursor moves past them. A list that fails is logged; this branch
+    // writes no ack, and the cursor still moves so the lines do not spin forever.
+    try {
+      noteGivenUp(p, dropped, now())
+    } catch (err) {
+      logBridgeError(p, 'peekInboxPrompts noteGivenUp', err)
+    }
     commitOffset(p.inboxOffset, batch.nextOffset)
     return undefined
   }
-  return { texts, nextOffset: batch.nextOffset, typed }
+  return { texts, nextOffset: batch.nextOffset, typed, dropped }
 }
 
 /** Best-effort Mirror transcript sync that logs errors without replacing a prepared hook response. */
@@ -381,8 +413,17 @@ function publishInboxDelivery(
     deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`)
   }
 
-  // Stdout succeeded (or caller handles stdout in tests): commit cursor first, and only acknowledge
-  // the batch when the cursor commit actually succeeded.
+  // Stdout succeeded (or the caller handles stdout in tests). List a dropped press before the cursor
+  // moves past it. If the list cannot be written, the other lines are still delivered, and no ack is
+  // written: an ack must not reach past a press that is not listed.
+  let pressesListed = true
+  try {
+    noteGivenUp(p, pending.dropped, now())
+  } catch (err) {
+    pressesListed = false
+    logBridgeError(p, `${event} noteGivenUp`, err)
+  }
+
   let offsetCommitted = false
   try {
     commitOffset(p.inboxOffset, pending.nextOffset)
@@ -399,7 +440,7 @@ function publishInboxDelivery(
       logBridgeError(p, `${event} clearStop`, err)
     }
   }
-  if (offsetCommitted) {
+  if (offsetCommitted && pressesListed) {
     try {
       writeAck(p, 'inbox', pending.nextOffset, now())
     } catch (err) {
@@ -731,7 +772,7 @@ export function handleHookEvent(
       processControlBatch(p, now(), activeTurnId)
     }
     // Step 3: peek unread HUD inbox prompts (commit + ack only after stdout flushes completely).
-    const pendingInbox = peekInboxPrompts(p)
+    const pendingInbox = peekInboxPrompts(p, now)
     // A model request goes out: it carries the line that told the agent to read the rules itself, when a command
     // was answered with it (issue 101)
     confirmRulesTold(p, sid)
@@ -842,7 +883,7 @@ export function handleHookEvent(
   processControlBatch(p, now(), runningTurnId)
 
   if (event === 'PostInvocation') {
-    const pendingInbox = peekInboxPrompts(p)
+    const pendingInbox = peekInboxPrompts(p, now)
 
     if (pendingInbox) {
       return publishInboxDelivery(
@@ -891,7 +932,7 @@ export function handleHookEvent(
   // in inbox.jsonl and return a fixed continuation reason so the continuation PreInvocation injects
   // the user's text in the user role (Antigravity delivers Stop.reason as a system message).
   if (canContinue) {
-    const pendingInbox = peekInboxPrompts(p)
+    const pendingInbox = peekInboxPrompts(p, now)
     if (pendingInbox) {
       writeBridgeState(p, {
         busy: true,
@@ -994,25 +1035,45 @@ export function handleWatchClaim(
     return { exitCode: 11 }
   }
 
-  const { texts, typed } = deliverableTexts(batch.records, isStopOn(p))
+  const { texts, typed, dropped } = deliverableTexts(batch.records, batch.spans, isStopOn(p))
   if (texts.length === 0) {
-    // Advance past blank/empty-text lines, and card presses while stopped, so they do not spin forever (no ack).
+    // List the presses before the cursor moves past them. This branch writes no ack. A list that
+    // fails is a warning; the cursor still moves so the lines do not spin forever.
+    const warnings: string[] = []
+    try {
+      noteGivenUp(p, dropped, now())
+    } catch (err) {
+      warnings.push(`watch-inbox: inbox-failed write failed: ${String(err)}`)
+    }
     commitOffset(p.inboxOffset, batch.nextOffset)
+    if (warnings.length > 0) {
+      return { exitCode: 11, stderr: `${warnings.join('\n')}\n` }
+    }
     return { exitCode: 11 }
   }
 
   const output = `${texts.join('\n\n')}\n`
   try {
-    // Strict order: flush stdout first -> commit offset -> lift stop -> write ack.
+    // Strict order: flush stdout first -> list dropped presses -> commit offset -> lift stop -> write ack.
     writeStdout(output)
   } catch (err) {
     return { exitCode: 1, stderr: `watch-inbox: stdout write failed: ${String(err)}\n` }
   }
 
+  // A list that fails does not stop the delivery of the other lines. No ack is written past a press
+  // that is not listed.
+  const warnings: string[] = []
+  let pressesListed = true
+  try {
+    noteGivenUp(p, dropped, now())
+  } catch (err) {
+    pressesListed = false
+    warnings.push(`watch-inbox: inbox-failed write failed: ${String(err)}`)
+  }
+
   commitOffset(p.inboxOffset, batch.nextOffset)
   // Once stdout succeeded and the offset is committed, post-commit stop/ack write failures
   // must not turn a delivered prompt into a failed-output status.
-  const warnings: string[] = []
   if (typed) {
     // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays
     try {
@@ -1021,10 +1082,12 @@ export function handleWatchClaim(
       warnings.push(`watch-inbox: stop write failed: ${String(err)}`)
     }
   }
-  try {
-    writeAck(p, 'inbox', batch.nextOffset, now())
-  } catch (err) {
-    warnings.push(`watch-inbox: ack write failed: ${String(err)}`)
+  if (pressesListed) {
+    try {
+      writeAck(p, 'inbox', batch.nextOffset, now())
+    } catch (err) {
+      warnings.push(`watch-inbox: ack write failed: ${String(err)}`)
+    }
   }
   if (warnings.length > 0) {
     return { exitCode: 0, stderr: `${warnings.join('\n')}\n` }

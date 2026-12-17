@@ -37,6 +37,7 @@ export function resolvePaths(customHome?: string): BridgePaths {
     state: path.join(bridge, 'state.json'),
     inbox: path.join(bridge, 'inbox.jsonl'),
     inboxOffset: path.join(bridge, 'inbox.offset'),
+    inboxFailed: path.join(bridge, 'inbox-failed.json'),
     control: path.join(bridge, 'control.jsonl'),
     controlOffset: path.join(bridge, 'control.offset'),
     stop: path.join(bridge, 'stop'),
@@ -527,6 +528,62 @@ export function clearToolRunning(p: BridgePaths): void {
   } catch {
     // Missing file is the desired state
   }
+}
+
+/** How many given-up deliveries `bridge/inbox-failed.json` keeps. The HUD remembers this many inputs. */
+const GIVEN_UP_LIMIT = 20
+
+/**
+ * Read `bridge/inbox-failed.json` as `{ failed: [...] }`.
+ *
+ * A missing file, unreadable file, or any other shape is an empty list: the next write replaces it.
+ */
+function readGivenUp(filePath: string): unknown[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  } catch {
+    return []
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !('failed' in parsed)) {
+    return []
+  }
+  return Array.isArray(parsed.failed) ? parsed.failed : []
+}
+
+/**
+ * Append card presses dropped while Stop is on to `bridge/inbox-failed.json`, keeping the last 20.
+ *
+ * Called before the inbox cursor moves past those lines, so the HUD does not read a later ack as the
+ * press arriving. Does nothing when `dropped` is empty. A missing file, or one that is not
+ * `{ failed: [...] }`, starts an empty list.
+ *
+ * @param p - The bridge's paths (`inboxFailed` is `bridge/inbox-failed.json`).
+ * @param dropped - Presses left out of this batch, each with the byte span of its line.
+ * @param now - When the presses were given up, in ms since 1970 (the caller's clock, not `Date.now()`).
+ * @returns Nothing.
+ * @throws When the file cannot be written.
+ * @example
+ * noteGivenUp(paths, [{ text: '続ける', startOffset: 0, offset: 40 }], 1_700_000_000_000)
+ * // bridge/inbox-failed.json holds { failed: [{ at: 1700000000000, startOffset: 0, offset: 40, text: '続ける', card: true }] }
+ */
+export function noteGivenUp(
+  p: BridgePaths,
+  dropped: readonly { text: string; startOffset: number; offset: number }[],
+  now: number,
+): void {
+  if (dropped.length === 0) return
+  const listed = [
+    ...readGivenUp(p.inboxFailed),
+    ...dropped.map((press) => ({
+      at: now,
+      startOffset: press.startOffset,
+      offset: press.offset,
+      text: press.text,
+      card: true,
+    })),
+  ].slice(-GIVEN_UP_LIMIT)
+  atomicWrite(p.inboxFailed, JSON.stringify({ failed: listed }))
 }
 
 /** Record an acknowledgement in `bridge/ack` so `Pending.swift` can advance delivery progress. */
