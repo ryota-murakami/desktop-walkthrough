@@ -45,15 +45,8 @@ extension ActingCheck {
         reach(within: 10) {
             let popup = self.hud.notePopup
             return popup.openID == id && popup.rows.count == rows && popup.panel.isVisible && popup.headers[id]?.isOpen == true
-                && !self.isFolding
+                && popup.isOpenAndPlaced
         }
-    }
-
-    /// True while a fold runs (its frames are not the final ones yet).
-    private var isFolding: Bool {
-        let popup = hud.notePopup
-        guard let open = popup.openID, let header = popup.headers[open] else { return false }
-        return header.frame.width != popup.panel.frame.width
     }
 
     /// Every Note gone: the files removed as dw note --clear removes them, and the panel hidden.
@@ -122,7 +115,6 @@ extension ActingCheck {
             // Act
             if let header = popup.headers["k1"] { press(header, from: pointer, to: pointer) }
             let opened = noteOpen("k1", rows: 2)
-            spin(0.4)
             let after = popup.panel.frame
             // Assert
             expect.equal(opened, true, "the first Note open")
@@ -144,7 +136,6 @@ extension ActingCheck {
             // Act: 2 pt on the second's header, then 3 pt on the first's
             if let header = popup.headers["k2"] { press(header, from: start, to: NSPoint(x: start.x + 2, y: start.y)) }
             let opened = noteOpen("k2", rows: 2)
-            spin(0.4)
             let before = popup.panel.frame
             let top = NSPoint(x: before.minX + 100, y: before.maxY - 16)
             if let header = popup.headers["k1"] { press(header, from: top, to: NSPoint(x: top.x, y: top.y - 3)) }
