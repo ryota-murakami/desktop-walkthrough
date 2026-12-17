@@ -217,8 +217,12 @@ extension HUD {
         return stored.line
     }
 
-    /// Show the pending question (if any); hide it once answered or withdrawn.
-    func updateAsk() {
+    /// Show the pending question, or hide it once answered or withdrawn.
+    ///
+    /// @returns True only when this call announced a question. HUD.refresh uses that fact to
+    ///   keep a handoff in the same refresh from interrupting the question (issue 154).
+    @discardableResult
+    func updateAsk() -> Bool {
         let stopped = isStopOn()
         // Stop ends the question, as it ends dw's wait for it: the card goes with its ask.json
         if stopped, !askID.isEmpty { withdrawAskAtStop() }
@@ -243,14 +247,15 @@ extension HUD {
             askNotifiedID = nil
             raiseAsk()
             setAskButton(shown: false)
-            return
+            return false
         }
+        var announced = false
         let stamp = mtime(askPath)
         if stamp != askStamp {
             askStamp = stamp
             guard let data = FileManager.default.contents(atPath: askPath),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let id = obj["id"] as? String, let text = obj["text"] as? String else { return }
+                  let id = obj["id"] as? String, let text = obj["text"] as? String else { return false }
             // A new question is on top again, whatever the last one was sent behind or put away, and
             // no longer on the desktop the last one was called to
             if id != askID {
@@ -293,12 +298,19 @@ extension HUD {
             rebuildAskExtras((obj["buttons"] as? [String]) ?? [])
             askSize = layoutAsk()
             if settings.isOn("ask.sound") { NSSound(named: "Glass")?.play() }
-            // Drop any held give-back line so the question announcement (which already signals waiting)
-            // never cuts the give-back short for VoiceOver
+            // A question arriving during the handoff delay replaces the pending announcement.
             pendingGiveBack = nil
-            // A question is one of the few changes worth saying aloud
-            if !hudHidden { announce("確認：" + text) }
+            if !hudHidden {
+                announce("確認：" + text)
+                announced = true
+            }
         }
+        updateAskPlacement()
+        return announced
+    }
+
+    /// Follow the current page and desktop on each updateAsk call, even when the question has not changed.
+    private func updateAskPlacement() {
         guard !askID.isEmpty else { return }
         // Never move the prompt while a mouse button is down: that would fight the user's drag
         if askPanel.isVisible, NSEvent.pressedMouseButtons & 1 == 1 { return }

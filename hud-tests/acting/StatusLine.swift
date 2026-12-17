@@ -1,6 +1,7 @@
 // The Status bar's sentence (issues 123, 124, 125, 127, 132): a card's line and back (W179), a waiting
 // input and a note's notice settled by a card (W180), the age mark drawn whole (W181), and the flash
-// when the words change (W182), and an old sentence giving way to the section's flow (W183). Read from the HUD's own label. It runs after the other surfaces and
+// when the words change (W182), an old sentence giving way to the section's flow (W183) and a Prompt
+// card's announcement on a handoff (W186 and W187, issue 154). It runs after the other surfaces and
 // before the layouts, which move the bar. A display here has no notch, so the cover's hole is given
 // to the label, as W17 reads the hole the label kept.
 import AppKit
@@ -61,7 +62,94 @@ extension ActingCheck {
         return zip(a, b).allSatisfy { abs($0 - $1) < 0.04 }
     }
 
-    /// W179 to W183: the sentence on the real bar.
+    /// Check what the HUD says as a Prompt card opens near a handoff. Called by phaseStatusLine
+    /// while the bar and its buttons are in view. Only the check's clock determines when speech is due.
+    private func checkPromptCardHandoff() {
+        // Value: protects=issue 154, a delayed handoff interrupted a question read in the same refresh
+        //   fails_when=the question is missing, the give-back follows it, or an old card silences the next handoff
+        //   seam=the HUD's captured announcements, the check's clock and one refresh of the card and bar
+        //   no_claim=VoiceOver audio playback
+        report.test("W186", "VoiceOver hears just the question on a handoff, then hears a later handoff with the same card still open") { expect in
+            // Arrange
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            let start = spoken.count
+            expect.equal(hud.lastActivity, .performing, "activity before the question")
+
+            // Act: the turn ends and the card arrives before the next refresh.
+            Session.busy(false)
+            publishCard(id: "w186", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
+            hud.refresh()
+
+            // Assert both surfaces and the one announcement, now and after the hold.
+            expect.equal(hud.lastActivity, .waiting, "activity with the question")
+            expect.equal(hud.label.stringValue, "確認待ち：見えますか", "Status bar on the opening refresh")
+            expect.equal([hud.askOK.label, hud.askNo.label], ["見た", "まだ"], "buttons on the opening refresh")
+            expect.equal(Array(spoken[start...]), ["確認：見えますか"], "on the opening refresh")
+            clock.now += 0.6
+            hud.flushPendingGiveBack()
+            expect.equal(Array(spoken[start...]), ["確認：見えますか"], "after the handoff delay")
+
+            // The card stays open through another turn. Its old question must not silence the handoff.
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            let next = spoken.count
+            Session.busy(false)
+            hud.refresh()
+            expect.equal(Array(spoken[next...]), [], "before the standalone handoff delay")
+            clock.now += 0.6
+            hud.refresh()
+            expect.equal(Array(spoken[next...]), ["Claude の操作が終わりました"], "standalone handoff")
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+        }
+
+        // Value: protects=the question wins when it arrives during the delay, and a hidden HUD stays silent
+        //   fails_when=a pending handoff survives the question or anything interrupts the hide announcement
+        //   seam=the check's clock and captured announcements; no_claim=VoiceOver audio playback
+        report.test("W187", "a later Prompt card cancels the pending handoff and a hidden HUD speaks neither question nor handoff") { expect in
+            // Arrange: the turn ends one refresh before the question arrives.
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            let start = spoken.count
+            Session.busy(false)
+            hud.refresh()
+            expect.equal(hud.pendingGiveBack != nil, true, "handoff waiting for the question")
+
+            // Act
+            clock.now += 0.25
+            publishCard(id: "w187", text: "進みますか", ok: "進む", no: "戻る", line: "確認待ち：進みますか")
+            hud.refresh()
+            clock.now += 0.6
+            hud.flushPendingGiveBack()
+
+            // Assert
+            expect.equal(Array(spoken[start...]), ["確認：進みますか"], "after the later question")
+            try? FileManager.default.removeItem(atPath: askPath)
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            expect.equal(hud.lastActivity, .performing, "activity before hiding")
+            let hiding = spoken.count
+            hud.toggleHidden()
+            Session.busy(false)
+            publishCard(id: "w187-hidden", text: "続けますか", ok: "続ける", no: "戻る", line: "確認待ち：続けますか")
+            hud.refresh()
+            expect.equal(hud.askID, "w187-hidden", "question received while hidden")
+            expect.equal(hud.lastActivity, .waiting, "activity while hidden")
+            clock.now += 0.6
+            hud.flushPendingGiveBack()
+            hud.toggleHidden()
+            expect.equal(Array(spoken[hiding...]), ["HUD を隠しました", "HUD を表示しました"], "hidden and shown again")
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+        }
+    }
+
+    /// W179 to W183, W186 and W187: the sentence on the real bar and the Prompt card's announcement.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -122,6 +210,8 @@ extension ActingCheck {
             expect.equal(after.bytes, seeded.bytes, "status.txt after the card was gone")
             expect.equal(after.mtime, seeded.mtime, "the time of status.txt after the card was gone")
         }
+
+        checkPromptCardHandoff()
 
         // Value: protects=issue 132: a card published after an input settles the wait for the agent's reaction, and a
         //   note's notice ends when a card opens, the way a narration used to end it by writing status.txt;

@@ -1050,7 +1050,8 @@ extension HUD {
     /// @param activity - The session's state ({@link HUD.currentActivity}).
     /// @param modeLine - The status line of a mode that changed in this refresh (stopped, typing,
     ///   running again); nil when the mode did not change.
-    func applyActivity(_ activity: Activity, modeLine: String?) {
+    /// @param announcedQuestion - True only when updateAsk spoke in this refresh.
+    func applyActivity(_ activity: Activity, modeLine: String?, announcedQuestion: Bool) {
         let changed = activity != lastActivity
         lastActivity = activity
         // Every tick: a screen that was connected or rearranged gets its border too
@@ -1063,7 +1064,11 @@ extension HUD {
         if hudHidden {
             pendingGiveBack = nil
         } else if ActingRule.isGiveBack(before: lastHandoff, after: handoff, modeLine: modeLine, hudHidden: false) {
-            pendingGiveBack = (ActingRule.givesBackLine(for: agentIdentity.label), actingClock() + ActingRule.giveBackDelay)
+            // A question already tells VoiceOver the agent is waiting. An older card can stay
+            // open through another turn, whose handoff still needs its own announcement.
+            if !announcedQuestion {
+                pendingGiveBack = (ActingRule.givesBackLine(for: agentIdentity.label), actingClock() + ActingRule.giveBackDelay)
+            }
         } else if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine,
                                                    agent: agentIdentity.label, hudHidden: false) {
             // A takeover or mode change supersedes any delayed give-back still waiting
