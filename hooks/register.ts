@@ -771,6 +771,43 @@ async function captureStopBoundary($: EngineInterface, controlPath: string): Pro
 }
 
 /**
+ * Save the control cursor for a Prompt that lifted Stop or followed 解除. A reload must
+ * not replay a Stop that the HUD sent without a turnId before the first heartbeat.
+ *
+ * @param through - Byte offset after the last complete record the Prompt superseded.
+ */
+async function commitSupersededControls($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary, through: number) {
+  if (through <= 0 || !(await isSameOwner($, p, ownerKey)) || S.stopSeq !== boundary.stopSeq) return
+  S.controlOffset = S.controlAnchoredKey === ownerKey ? Math.max(S.controlOffset, through) : through
+  S.controlAnchoredKey = ownerKey
+  await commitCursor($, p, ownerKey, 'control')
+}
+
+/**
+ * An early 解除 already turned Stop off. On Prompt acceptance before the first poll, skip only
+ * the presses it cancelled. A Stop after 解除 or a record completed during submission stays unread.
+ */
+async function consumeEarlyResume($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary) {
+  if (boundary.controlSize <= 0 || S.stopSeq !== boundary.stopSeq) return
+  let through = 0
+  try {
+    const { offset } = await anchorStream($, p, ownerKey, 'control')
+    if (offset >= boundary.controlSize) return
+    const control = await readNewLines($, p.control, offset)
+    // A truncated stream no longer has the captured byte range.
+    if (control.reset || control.offset < boundary.controlSize) return
+    for (const item of control.lines) {
+      if (item.endOffset > boundary.controlSize || !item.complete) break
+      if (item.parsed?.cmd === 'resume') through = item.endOffset
+    }
+  } catch {
+    // Let the poller retry an unreadable cursor or control file.
+    return
+  }
+  await commitSupersededControls($, p, ownerKey, boundary, through)
+}
+
+/**
  * Lift `bridge/stop` only when no newer `stop` command arrived (processed or still unread in
  * `control.jsonl`) after `boundary` was captured, and the original owner generation still holds the HUD.
  */
@@ -806,13 +843,7 @@ async function liftStopIfSuperseded(
     // If Stop still stands, its command must remain available to the poller.
     return
   }
-  // Before the first tick the HUD can write a Stop without a turnId. The accepted Prompt
-  // supersedes only complete records from before submission, including across a reload.
-  if (through > 0 && S.stopSeq === boundary.stopSeq && (await isSameOwner($, p, ownerKey))) {
-    S.controlOffset = S.controlAnchoredKey === ownerKey ? Math.max(S.controlOffset, through) : through
-    S.controlAnchoredKey = ownerKey
-    await commitCursor($, p, ownerKey, 'control')
-  }
+  await commitSupersededControls($, p, ownerKey, boundary, through)
   await writeState($).catch(() => undefined)
 }
 
@@ -1445,6 +1476,8 @@ export const register: Register = on => {
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
     const boundary = ownedBefore ? await captureStopBoundary($, p.control) : undefined
+    // A previous Prompt can set the control cursor before the first heartbeat takes ownership.
+    const beforeFirstPoll = S.anchoredOwnerKey !== ownerKey
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
@@ -1457,8 +1490,9 @@ export const register: Register = on => {
     }
     const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
     if (dropped) dropTimingPrompt(staged)
-    if (!dropped && ownerKey !== undefined && boundary !== undefined && (await isStopOn($))) {
-      await liftStopIfSuperseded($, p, boundary, ownerKey, false)
+    if (!dropped && ownerKey !== undefined && boundary !== undefined) {
+      if (beforeFirstPoll) await consumeEarlyResume($, p, ownerKey, boundary)
+      if (await isStopOn($)) await liftStopIfSuperseded($, p, boundary, ownerKey, false)
     }
     return result
   })
