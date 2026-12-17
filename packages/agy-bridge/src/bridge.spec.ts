@@ -3936,14 +3936,14 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     expect(answers).toEqual([line, line])
   })
 
-  it('asks about the rules also when Stop is on and bridge.lock cannot be had in time', () => {
-    // Value: protects=issue 101 on Antigravity: a stop that cannot be confirmed (bridge.lock is held past the wait) lets the call pass as before, but not past the rules: a command that acts is still held until they were handed over; fails_when=the hook returns at the lock's timeout before it asks about the rules, and a click runs with Stop on and no rules (the outside review of the pull request); no_claim=the stop itself, which stays unconfirmed (the tests of the stop switch)
-    // Arrange: Stop is on, nothing was handed over, and the lock is never had
+  it('asks about the rules also when Stop is on and cannot be confirmed', () => {
+    // Value: protects=issue 101 on Antigravity: a stop that cannot be confirmed (bridge.lock is held past the wait, or the walkthrough began anew in the same conversation meanwhile) lets the call pass as before, but not past the rules: a command that acts is still held until they were handed over; fails_when=the hook returns where the stop is not confirmed before it asks about the rules, and a click runs with Stop on and no rules (the outside review of the pull request ran both); no_claim=the stop itself, which stays unconfirmed (the tests of the stop switch)
+    // Arrange: Stop is on, nothing was handed over, and the stop's confirmation answers as the test says
     const clock = 1_700_000_000_000
     const { paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
     atomicWrite(paths.stop, 'on')
-    const answerTo = (CommandLine: string) =>
+    const answerTo = (CommandLine: string, confirmation: 'timeout' | 'stale_owner') =>
       handleHookEvent(
         'PreToolUse',
         {
@@ -3952,16 +3952,36 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
           toolCall: { name: 'run_command', args: { CommandLine } },
         },
         paths,
-        { now: () => clock, commitPreToolHudState: () => 'timeout' },
+        { now: () => clock, commitPreToolHudState: () => confirmation },
       ).stdout
 
     // Act
-    const acting = answerTo('$DW ad click @e1')
-    const showing = answerTo('$DW say "止まっています"')
+    const actingAtTimeout = answerTo('$DW ad click @e1', 'timeout')
+    const actingAfterRestart = answerTo('$DW ad click @e1', 'stale_owner')
+    const showing = answerTo('$DW say "止まっています"', 'timeout')
+    // Another conversation took the walkthrough while the stop was being confirmed: this one is held for nothing
+    const afterTakeover = handleHookEvent(
+      'PreToolUse',
+      {
+        conversationId: 'conv-owner',
+        rootConversationId: 'conv-owner',
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW ad click @e1' } },
+      },
+      paths,
+      {
+        now: () => clock,
+        commitPreToolHudState: (p) => {
+          atomicWrite(p.owner, 'conv-other\n')
+          return 'stale_owner'
+        },
+      },
+    ).stdout
 
     // Assert
-    expect(acting).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(actingAtTimeout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(actingAfterRestart).toEqual({ decision: 'deny', reason: HANDED_LINE })
     expect(showing).toBeNull()
+    expect(afterTakeover).toBeNull()
   })
 
   it('takes a list of which no file can be read for a failed hand-over, not for rules in force', () => {

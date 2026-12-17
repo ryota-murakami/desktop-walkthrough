@@ -533,9 +533,10 @@ export function handleHookEvent(
       const remainingMs = TYPING_WAIT_LIMIT_MS + 15_000 - (now() - started)
       return Math.max(1, Math.min(15, Math.ceil(remainingMs / 1000)))
     }
-    // True once bridge.lock could not be had in time: the stop is then not confirmed and the call passes, but not
-    // before the rules were asked about, which needs no lock
-    let lockTimedOut = false
+    // True once the stop could not be confirmed: bridge.lock was not had in time, or the walkthrough began anew
+    // meanwhile. The call then passes, but a session that still owns the walkthrough is asked about the rules
+    // first, which needs no lock
+    let stopUnconfirmed = false
     /** Confirm ownership, generation, and Stop atomically under bridge.lock before ever returning deny. */
     const checkStopUnderLock = (denyReason: string): HookResponse | undefined => {
       let stopCheck: PreToolCommitResult
@@ -555,11 +556,12 @@ export function handleHookEvent(
         return undefined
       }
       if (stopCheck === 'stale_owner') {
+        stopUnconfirmed = true
         return { stdout: null, exitCode: 0 }
       }
       if (stopCheck === 'timeout') {
         logBridgeError(p, 'PreToolUse confirmStop', 'bridge.lock wait timed out')
-        lockTimedOut = true
+        stopUnconfirmed = true
         return { stdout: null, exitCode: 0 }
       }
       if (stopCheck === 'stopped') {
@@ -579,7 +581,8 @@ export function handleHookEvent(
       const result = checkStopUnderLock(
         'desktop-walkthrough: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.',
       )
-      if (result && !lockTimedOut) return result
+      // A stop that is confirmed, or a walkthrough another session took meanwhile: the answer stands
+      if (result && (!stopUnconfirmed || !isAntigravityOwner(p, sid))) return result
       unconfirmedStop = result
     }
     const toolName = payload.toolCall?.name ?? ''
@@ -591,7 +594,7 @@ export function handleHookEvent(
       const held = holdForRules(p, sid, now())
       if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
     }
-    // The lock was not had in time: the call passes as it did, now that the rules were asked about
+    // The stop could not be confirmed: the call passes as it did, now that the rules were asked about
     if (unconfirmedStop) return unconfirmedStop
     const isGui = isGuiToolCall(toolName, args)
     // Only what acts on another app, or closes the HUD or starts it anew, waits for a user who types; what only

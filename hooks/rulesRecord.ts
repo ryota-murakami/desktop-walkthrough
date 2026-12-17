@@ -116,7 +116,8 @@ async function rowsAfter($: EngineInterface, row: string): Promise<number | unde
  * - `carried`: a request was sent with it (a row is after it)
  * - `waiting`: it waits for a request
  * - `gone`: the conversation no longer holds it (a rewind, a restart that lost a waiting row)
- * - `unknown`: the conversation could not be asked (the read by id and the read by name both failed)
+ * - `unknown`: the conversation could not be asked (the read by id failed, and the read by name too or the read
+ *   of what stands after the row it found)
  * together with the id the row has now: the engine stores a row under a new id when it is sent after a restart.
  */
 async function rowStanding(
@@ -140,7 +141,9 @@ async function rowStanding(
   const row = named.at(-1)?.uuid
   if (row === undefined) return { standing: 'gone', row: undefined }
   const after = await rowsAfter($, row)
-  return { standing: after !== undefined && after > 0 ? 'carried' : 'waiting', row }
+  // The row is there, but what stands after it cannot be read: nothing is known of where it stands
+  if (after === undefined) return { standing: 'unknown', row }
+  return { standing: after > 0 ? 'carried' : 'waiting', row }
 }
 
 /**

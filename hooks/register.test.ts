@@ -344,8 +344,8 @@ type TestHarness = {
   writePluginFile: (pathInside: string, text: string) => void
   conversation: ConversationRow[]
   holdBackAppends: (isHeldBack: boolean) => void
-  /** Make every read of the conversation fail, as an engine does that cannot answer it. */
-  failConversationReads: (isFailing: boolean) => void
+  /** Make every read of the conversation fail, as an engine does that cannot answer it; or only the reads by a row's id. */
+  failConversationReads: (isFailing: boolean | 'by id') => void
   setSessionId: (id: string) => void
   statBlocker: { set: (fn: ((path: string) => Promise<void>) | undefined) => void }
   readBlocker: { set: (fn: ((path: string) => Promise<void>) | undefined) => void }
@@ -437,7 +437,7 @@ async function setupBridgeHarness(
   // main loop carries it (it is stored where that request sends it), and one row for each response of the model
   const conversation: ConversationRow[] = []
   let isHoldingBackAppends = false
-  let isFailingConversationReads = false
+  let isFailingConversationReads: boolean | 'by id' = false
   let rowCount = 0
   // A walkthrough under way: its rules were handed over and are in force (issue 101). A test of the hand-over
   // itself asks for `none` or `handed`.
@@ -470,7 +470,9 @@ async function setupBridgeHarness(
   // answers with the rows stored behind it: none while the row waits, a refusal when the id names no row. Any
   // other read finds nothing
   hook('session.messages', (_: unknown, e: { name?: string; after?: string }) => {
-    if (isFailingConversationReads) throw new Error('the conversation cannot be read')
+    if (isFailingConversationReads === true || (isFailingConversationReads === 'by id' && e.after !== undefined)) {
+      throw new Error('the conversation cannot be read')
+    }
     const asRow = (row: ConversationRow) => ({ role: 'user', text: row.text, toolUses: [], uuid: row.uuid, name: row.name })
     if (e.name !== undefined) return { value: conversation.filter((row) => row.name === e.name).map(asRow) }
     if (e.after !== undefined) {
@@ -3136,6 +3138,28 @@ test('a conversation that cannot be asked is handed the rules once, and its comm
   ])
   expect(h.appended).toHaveLength(1)
   expect(rulesRecordOf(h)?.state).toBe('in force')
+})
+
+// Value: protects=issue 101: the same when only the reads by a row's id fail and the row is still found by its
+//   name: what stands after it cannot be read, so the Bridge counts requests there too;
+//   fails_when=the row is taken to wait for ever and every command that acts stays refused, request after request
+//   (the outside review of the pull request ran five);
+//   seam=the Bridge's own tool.call and turn.step hooks; the test's conversation refuses each read by an id;
+//   no_claim=why an engine would answer one kind of read and not the other
+test('a conversation that answers by name alone lets the commands run after the next request', async ($, on) => {
+  // Arrange: a read by a row's id is never answered
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.failConversationReads('by id')
+
+  // Act
+  const first = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  await sendStep($, { turnId: 'turn-1' })
+  const afterRequest = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect([refusalOf(first), refusalOf(afterRequest)]).toEqual([RULES_HANDED_LINE, undefined])
+  expect(h.appended).toHaveLength(1)
 })
 
 // Value: protects=issue 101: a message that holds no rule file is no hand-over. When none of the list's files can
