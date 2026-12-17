@@ -51,20 +51,27 @@ find_jq() {
 # Read stdin once (hooks deliver one camelCase JSON object on stdin).
 PAYLOAD=$(cat)
 
+# Print the command line of the payload's tool call: of run_command alone, empty for any other tool.
+# The user's last message is in every payload too, so a look for a command reads this, not the payload.
+command_line_of_call() {
+  local jq_bin
+  jq_bin=$(find_jq) || return 1
+  printf '%s' "$PAYLOAD" | "$jq_bin" -r 'if .toolCall.name == "run_command" then (.toolCall.args.CommandLine // "") else "" end' 2>/dev/null
+}
+
 # True for a tool call that may start a walkthrough and act in one go: the one thing a session that owns no
 # walkthrough reaches Node for. The bridge refuses such a call (issue 101), and it must do so before the session
 # owns anything. A cheap superset, in two looks: the whole payload first (no process is started for a call
 # without the words), then the command line alone, since the user's last message is in the payload too: "dw" and,
 # after it, "start" or "resume", with a second command in the same line. Node reads the command word by word.
 may_start_and_act() {
-  local jq_bin command_line
+  local command_line
   [ "$EVENT" = "PreToolUse" ] || return 1
   case "$PAYLOAD" in
     *[dD][wW]*start*|*[dD][wW]*resume*) ;;
     *) return 1 ;;
   esac
-  jq_bin=$(find_jq) || return 1
-  command_line=$(printf '%s' "$PAYLOAD" | "$jq_bin" -r 'if .toolCall.name == "run_command" then (.toolCall.args.CommandLine // "") else "" end' 2>/dev/null) || return 1
+  command_line=$(command_line_of_call) || return 1
   case "$command_line" in
     *[dD][wW]*start*|*[dD][wW]*resume*) ;;
     *) return 1 ;;
@@ -95,10 +102,14 @@ if [ "$EVENT" != "SessionStart" ]; then
         if [ "$CID" != "$OWNER" ] || { [ -n "$RCID" ] && [ "$RCID" != "$OWNER" ]; }; then
           OURS=0
           # A subagent of the owner: its command that acts on another app is refused by the bridge (it does not
-          # hold the rules). Only a tool call that names dw or agent-desktop can be one
+          # hold the rules). Only a command line that names dw or agent-desktop can be one: the payload is
+          # looked at first (no process for a call without the words), then the command line alone
           if [ "$EVENT" = "PreToolUse" ] && [ "$RCID" = "$OWNER" ]; then
             case "$PAYLOAD" in
-              *[dD][wW]*|*agent-desktop*) OURS=1 ;;
+              *[dD][wW]*|*agent-desktop*)
+                case "$(command_line_of_call)" in
+                  *[dD][wW]*|*agent-desktop*) OURS=1 ;;
+                esac ;;
             esac
           fi
         fi

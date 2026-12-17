@@ -52,8 +52,12 @@ interface RulesFailures {
   count: number
   /** Why the last one failed. */
   reason: string
-  /** True once the agent was told to read the rules itself. */
-  told: boolean
+  /**
+   * Whether the agent was told to read the rules itself: `false` not yet, `'said'` a command was answered with
+   * that line, `true` a model request went out after it (the request carried the line). Only then do the commands
+   * that act run without the rules, so a second command of the same response does not slip past the line.
+   */
+  told: false | 'said' | true
 }
 
 /**
@@ -93,7 +97,7 @@ function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
     session: sessionId,
     count: failures.count,
     reason: typeof failures.reason === 'string' ? failures.reason : '',
-    told: failures.told === true,
+    told: failures.told === true || failures.told === 'said' ? failures.told : false,
   }
 }
 
@@ -139,7 +143,7 @@ export function rulesDue(p: BridgePaths, sessionId: string, nowMs: number): Rule
  *
  * @param roots - Where the plugin's folder and the home folder are.
  * @returns The message; a file that cannot be read is named in it as missing.
- * @throws When `scripts/rules` cannot be read.
+ * @throws When `scripts/rules` cannot be read, or none of its files can.
  *
  * @example
  * composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
@@ -154,11 +158,15 @@ export function composeRules(roots: RulesRoots): RulesMessage {
       return { file, text: undefined }
     }
   })
-  return rulesMessage(texts)
+  const message = rulesMessage(texts)
+  // A list that names nothing, or of which no file can be read, hands nothing over: a failure, not rules in force
+  if (message.files.length === 0) throw new Error('no rule file of scripts/rules could be read')
+  return message
 }
 
 /**
- * Record a hand-over that reached Antigravity: the rules are in force from this request on.
+ * Record a hand-over that reached Antigravity: the rules are in force from this request on, and the try counted
+ * before it ({@link countRulesTry}) is taken away.
  *
  * Called only after the hook's output was written, so a broken pipe never counts as a hand-over.
  *
@@ -194,14 +202,15 @@ export function commitRulesHandOver(
 }
 
 /**
- * Count a hand-over that failed, and say so in `bridge/errors.txt`.
+ * Count a hand-over that failed before anything was injected (the rule files could not be read), and say so in
+ * `bridge/errors.txt`.
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation the hand-over was for.
- * @param error - What went wrong (the list could not be read, the hook's output could not be written).
+ * @param error - What went wrong.
  *
  * @example
- * noteRulesFailure(p, 'conv-1', new Error('EPIPE'))
+ * noteRulesFailure(p, 'conv-1', new Error('ENOENT: no such file or directory'))
  */
 export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unknown): void {
   const reason = error instanceof Error ? error.message : String(error)
@@ -211,6 +220,81 @@ export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unkno
     atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, count: failures.count + 1, reason })}\n`)
   } catch (err) {
     logBridgeError(p, 'rules noteRulesFailure', err)
+  }
+}
+
+/**
+ * Count a hand-over before its message goes out: as failed, until {@link commitRulesHandOver} takes the count away.
+ *
+ * Why the count comes first: every hook is a process of its own, so the file is the bridge's one memory. A message
+ * that goes out without having been counted could go out again at every request (over 100,000 characters each)
+ * when nothing can be written afterwards. So what cannot be counted is not injected.
+ *
+ * @param p - Resolved bridge paths.
+ * @param sessionId - The conversation the hand-over is for.
+ * @returns False when the count could not be written: the message must not go out.
+ *
+ * @example
+ * if (!countRulesTry(p, 'conv-1')) return undefined // nothing is injected
+ */
+export function countRulesTry(p: BridgePaths, sessionId: string): boolean {
+  const failures = readRulesFailures(p, sessionId)
+  try {
+    atomicWrite(
+      p.rulesFailed,
+      `${JSON.stringify({ ...failures, count: failures.count + 1, reason: 'the hand-over was not confirmed' })}\n`,
+    )
+    return true
+  } catch (err) {
+    logBridgeError(
+      p,
+      'rules',
+      `not handed over: the try could not be counted (${err instanceof Error ? err.message : String(err)})`,
+    )
+    return false
+  }
+}
+
+/**
+ * Say why a hand-over that was counted ({@link countRulesTry}) failed: in `bridge/errors.txt`, and in the count's
+ * file for the line the agent reads.
+ *
+ * @param p - Resolved bridge paths.
+ * @param sessionId - The conversation the hand-over was for.
+ * @param error - What went wrong (the hook's output or the record could not be written).
+ *
+ * @example
+ * noteRulesReason(p, 'conv-1', new Error('EPIPE'))
+ */
+export function noteRulesReason(p: BridgePaths, sessionId: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error)
+  logBridgeError(p, 'rules', `the hand-over failed (${reason})`)
+  try {
+    atomicWrite(p.rulesFailed, `${JSON.stringify({ ...readRulesFailures(p, sessionId), reason })}\n`)
+  } catch (err) {
+    logBridgeError(p, 'rules noteRulesReason', err)
+  }
+}
+
+/**
+ * Note that a model request goes out after the agent was told to read the rules itself: that request carries the
+ * line, and from then on the commands that act run.
+ *
+ * Called at `PreInvocation` for the owner's main conversation.
+ *
+ * @param p - Resolved bridge paths.
+ * @param sessionId - The conversation that owns the walkthrough.
+ *
+ * @example
+ * confirmRulesTold(p, 'conv-1')
+ */
+export function confirmRulesTold(p: BridgePaths, sessionId: string): void {
+  const failures = readRulesFailures(p, sessionId)
+  if (failures.told !== 'said') return
+  try {
+    atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, told: true })}\n`)
+  } catch (err) {
+    logBridgeError(p, 'rules confirmRulesTold', err)
   }
 }
 
@@ -226,7 +310,8 @@ export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unkno
  * @param sessionId - The conversation that owns the walkthrough.
  * @param nowMs - The time, in milliseconds.
  * @returns
- * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself)
+ * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
+ *   model request went out since)
  * - the reason the call is denied with
  *
  * @example
@@ -236,13 +321,16 @@ export function holdForRules(p: BridgePaths, sessionId: string, nowMs: number): 
   if (rulesNeed(p, sessionId, nowMs) === undefined) return undefined
   const failures = readRulesFailures(p, sessionId)
   if (failures.count < RULES_FAILURE_LIMIT) return rulesHandedLine(PLUGIN_NAME)
-  // Told once already: a walkthrough is not left stuck behind a hand-over that cannot be made
-  if (failures.told) return undefined
-  try {
-    atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, told: true })}\n`)
-  } catch (err) {
-    logBridgeError(p, 'rules holdForRules', err)
-    return undefined
+  // The agent was told, and a request carried the line: a walkthrough is not left stuck behind a hand-over that
+  // cannot be made
+  if (failures.told === true) return undefined
+  if (failures.told === false) {
+    try {
+      atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, told: 'said' })}\n`)
+    } catch (err) {
+      // What cannot be remembered is said again: the command is not run without the line
+      logBridgeError(p, 'rules holdForRules', err)
+    }
   }
   return rulesFailedLine(PLUGIN_NAME, failures.reason)
 }

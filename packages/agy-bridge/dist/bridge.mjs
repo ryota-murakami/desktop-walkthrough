@@ -611,12 +611,21 @@ function simpleCommands(command) {
 		}
 		const exeTok = tokens[idx];
 		if (exeTok) {
-			const argTok = tokens[idx + 1];
+			const words = [];
+			for (let at = idx + 1; at < tokens.length; at += 1) {
+				const tok = tokens[at];
+				if (!tok.quoted && REDIRECTION_ALONE.test(tok.value)) {
+					at += 1;
+					continue;
+				}
+				if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) continue;
+				words.push(tok.value);
+			}
 			result.push({
 				exe: exeTok.value,
 				exeSingleQuoted: exeTok.singleQuoted,
-				...argTok ? { firstArg: argTok.value } : {},
-				words: tokens.slice(idx + 1).map((tok) => tok.value)
+				...words.length > 0 ? { firstArg: words[0] } : {},
+				words
 			});
 		}
 		tokens = [];
@@ -731,6 +740,7 @@ function simpleCommands(command) {
 			flushToken();
 			continue;
 		}
+		if ((ch === ">" || ch === "<") && hasToken && curEndsPlain && !/^[0-9]*$/.test(cur) && !/[<>&]$/.test(cur)) flushToken();
 		if (!hasToken) curStartsPlain = true;
 		cur += ch;
 		hasToken = true;
@@ -799,10 +809,38 @@ var OPAQUE_PROGRAMS = /* @__PURE__ */ new Set([
 	"exec",
 	"nohup",
 	"time",
+	"arch",
+	"nice",
+	"caffeinate",
+	"timeout",
+	"gtimeout",
 	"xargs",
 	"npx",
 	"bunx",
 	"pnpm"
+]);
+/**
+* The programs of {@link OPAQUE_PROGRAMS} that run the command line given to them as it is written. Only behind
+* one of them is text that looks like `dw start` taken for a start: a test runner or `xargs` gets such text as an
+* argument of its own (`pnpm test --grep "dw start && dw front"`), and a session that owns no walkthrough must not
+* be refused its test.
+*/
+var SHELL_WRAPPERS = /* @__PURE__ */ new Set([
+	"eval",
+	"sh",
+	"bash",
+	"zsh",
+	"sudo",
+	"env",
+	"command",
+	"exec",
+	"nohup",
+	"time",
+	"arch",
+	"nice",
+	"caffeinate",
+	"timeout",
+	"gtimeout"
 ]);
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
@@ -811,8 +849,13 @@ var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
 	"end",
 	"clear"
 ]);
-/** In a command that cannot be read word by word: `dw` by its name or by the manual's `$DW` / `${DW}`, up to its first argument. */
-var DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+`;
+/**
+* In a command that cannot be read word by word: `dw` by its name or by the manual's `$DW` / `${DW}`, up to its
+* first argument, with the quotes that may close the one and open the other.
+*/
+var DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+["']?`;
+/** Where a `dw` command's name ends in such text: at a blank, at a quote, at what ends a command, or at the text's end. */
+var NAME_END = `(?=[\\s;&|)"'\`<>]|$)`;
 /**
 * In a command that cannot be read word by word: the pattern for text that looks like one of the given `dw`
 * commands, or like `agent-desktop`. `dw` is found by its name or by the manual's `$DW` / `${DW}` (so
@@ -825,14 +868,14 @@ var DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+`;
 */
 function actingText(subcommands) {
 	const names = [...subcommands].join("|");
-	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`);
+	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})${NAME_END}|note["']?\\s[^;&|\\n]*--code(?:[\\s="']|$))`);
 }
 /** Text that looks like a command that waits while the user types. */
 var ACTING_TEXT = actingText(HELD_SUBCOMMANDS);
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
 var APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)));
 /** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
-var STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)(?:\\s|$)`);
+var STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)${NAME_END}`);
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd) {
 	if (isAgentDesktopExecutable(cmd)) return true;
@@ -898,6 +941,7 @@ function waitsWhileTyping(command) {
 function actsOnAnApp(command) {
 	const commands = simpleCommands(command);
 	if (commands.some((cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd))) return true;
+	if (commands.some((cmd) => isDwExecutable(cmd) && cmd.firstArg === "note") && /--code(?:[\s=]|$)/.test(command)) return true;
 	return commands.some(isOpaque) && APP_ACTING_TEXT.test(command);
 }
 /**
@@ -908,7 +952,7 @@ function actsOnAnApp(command) {
 * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
 *
 * @param command - The command's text.
-* @returns True when one of its simple commands is `dw start` or `dw resume`, or runs another program (`command`,
+* @returns True when one of its simple commands is `dw start` or `dw resume`, or runs a command line (`command`,
 *   `env`, `bash -c`) and the text looks like one of the two.
 *
 * @example
@@ -920,7 +964,13 @@ function startsAWalkthrough(command) {
 	if (!/\b(?:start|resume)\b/.test(command)) return false;
 	const commands = simpleCommands(command);
 	if (commands.some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"))) return true;
-	return commands.some(isOpaque) && STARTING_TEXT.test(command);
+	return commands.some(runsACommandLine) && STARTING_TEXT.test(command);
+}
+/** True when the simple command's program runs the command line given to it: a variable as the program, or a wrapper. */
+function runsACommandLine(cmd) {
+	if (isDwExecutable(cmd)) return false;
+	if (!cmd.exeSingleQuoted && cmd.exe.startsWith("$")) return true;
+	return SHELL_WRAPPERS.has(cmd.exe.slice(cmd.exe.lastIndexOf("/") + 1));
 }
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
 function beginsOrEndsAWalkthrough(cmd) {
@@ -1444,7 +1494,7 @@ function readRulesFailures(p, sessionId) {
 		session: sessionId,
 		count: failures.count,
 		reason: typeof failures.reason === "string" ? failures.reason : "",
-		told: failures.told === true
+		told: failures.told === true || failures.told === "said" ? failures.told : false
 	};
 }
 /**
@@ -1487,13 +1537,13 @@ function rulesDue(p, sessionId, nowMs) {
 *
 * @param roots - Where the plugin's folder and the home folder are.
 * @returns The message; a file that cannot be read is named in it as missing.
-* @throws When `scripts/rules` cannot be read.
+* @throws When `scripts/rules` cannot be read, or none of its files can.
 *
 * @example
 * composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
 */
 function composeRules(roots) {
-	return rulesMessage(rulesFor(parseRulesList(fs.readFileSync(path.join(roots.pluginRoot, "scripts", "rules"), "utf8")), "antigravity").map((file) => {
+	const message = rulesMessage(rulesFor(parseRulesList(fs.readFileSync(path.join(roots.pluginRoot, "scripts", "rules"), "utf8")), "antigravity").map((file) => {
 		try {
 			return {
 				file,
@@ -1506,9 +1556,12 @@ function composeRules(roots) {
 			};
 		}
 	}));
+	if (message.files.length === 0) throw new Error("no rule file of scripts/rules could be read");
+	return message;
 }
 /**
-* Record a hand-over that reached Antigravity: the rules are in force from this request on.
+* Record a hand-over that reached Antigravity: the rules are in force from this request on, and the try counted
+* before it ({@link countRulesTry}) is taken away.
 *
 * Called only after the hook's output was written, so a broken pipe never counts as a hand-over.
 *
@@ -1535,14 +1588,15 @@ function commitRulesHandOver(p, sessionId, message, why, nowMs) {
 	if (message.missing.length > 0) logBridgeError(p, "rules", `not handed over, missing: ${message.missing.join(", ")} (scripts/rules)`);
 }
 /**
-* Count a hand-over that failed, and say so in `bridge/errors.txt`.
+* Count a hand-over that failed before anything was injected (the rule files could not be read), and say so in
+* `bridge/errors.txt`.
 *
 * @param p - Resolved bridge paths.
 * @param sessionId - The conversation the hand-over was for.
-* @param error - What went wrong (the list could not be read, the hook's output could not be written).
+* @param error - What went wrong.
 *
 * @example
-* noteRulesFailure(p, 'conv-1', new Error('EPIPE'))
+* noteRulesFailure(p, 'conv-1', new Error('ENOENT: no such file or directory'))
 */
 function noteRulesFailure(p, sessionId, error) {
 	const reason = error instanceof Error ? error.message : String(error);
@@ -1559,6 +1613,81 @@ function noteRulesFailure(p, sessionId, error) {
 	}
 }
 /**
+* Count a hand-over before its message goes out: as failed, until {@link commitRulesHandOver} takes the count away.
+*
+* Why the count comes first: every hook is a process of its own, so the file is the bridge's one memory. A message
+* that goes out without having been counted could go out again at every request (over 100,000 characters each)
+* when nothing can be written afterwards. So what cannot be counted is not injected.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the hand-over is for.
+* @returns False when the count could not be written: the message must not go out.
+*
+* @example
+* if (!countRulesTry(p, 'conv-1')) return undefined // nothing is injected
+*/
+function countRulesTry(p, sessionId) {
+	const failures = readRulesFailures(p, sessionId);
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			count: failures.count + 1,
+			reason: "the hand-over was not confirmed"
+		})}\n`);
+		return true;
+	} catch (err) {
+		logBridgeError(p, "rules", `not handed over: the try could not be counted (${err instanceof Error ? err.message : String(err)})`);
+		return false;
+	}
+}
+/**
+* Say why a hand-over that was counted ({@link countRulesTry}) failed: in `bridge/errors.txt`, and in the count's
+* file for the line the agent reads.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the hand-over was for.
+* @param error - What went wrong (the hook's output or the record could not be written).
+*
+* @example
+* noteRulesReason(p, 'conv-1', new Error('EPIPE'))
+*/
+function noteRulesReason(p, sessionId, error) {
+	const reason = error instanceof Error ? error.message : String(error);
+	logBridgeError(p, "rules", `the hand-over failed (${reason})`);
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...readRulesFailures(p, sessionId),
+			reason
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules noteRulesReason", err);
+	}
+}
+/**
+* Note that a model request goes out after the agent was told to read the rules itself: that request carries the
+* line, and from then on the commands that act run.
+*
+* Called at `PreInvocation` for the owner's main conversation.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation that owns the walkthrough.
+*
+* @example
+* confirmRulesTold(p, 'conv-1')
+*/
+function confirmRulesTold(p, sessionId) {
+	const failures = readRulesFailures(p, sessionId);
+	if (failures.told !== "said") return;
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			told: true
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules confirmRulesTold", err);
+	}
+}
+/**
 * Decide whether a command that acts on another app may run, by where the rules stand.
 *
 * Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
@@ -1570,7 +1699,8 @@ function noteRulesFailure(p, sessionId, error) {
 * @param sessionId - The conversation that owns the walkthrough.
 * @param nowMs - The time, in milliseconds.
 * @returns
-* - undefined: the command may run (the rules were handed over, or the agent was told to read them itself)
+* - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
+*   model request went out since)
 * - the reason the call is denied with
 *
 * @example
@@ -1580,15 +1710,14 @@ function holdForRules(p, sessionId, nowMs) {
 	if (rulesNeed(p, sessionId, nowMs) === void 0) return void 0;
 	const failures = readRulesFailures(p, sessionId);
 	if (failures.count < 3) return rulesHandedLine(PLUGIN_NAME);
-	if (failures.told) return void 0;
-	try {
+	if (failures.told === true) return void 0;
+	if (failures.told === false) try {
 		atomicWrite(p.rulesFailed, `${JSON.stringify({
 			...failures,
-			told: true
+			told: "said"
 		})}\n`);
 	} catch (err) {
 		logBridgeError(p, "rules holdForRules", err);
-		return;
 	}
 	return rulesFailedLine(PLUGIN_NAME, failures.reason);
 }
@@ -2446,30 +2575,37 @@ var TYPING_POLL_MS = 200;
 /**
 * Prepare the hand-over of the rules when it is due for this session (issue 101).
 *
-* Called at `PreInvocation` for the owner of a live walkthrough: the injected message rides the model request
-* that follows. A list that cannot be read counts as a failed hand-over, and the hook answers as it did before.
+* Called at `PreInvocation` for the owner of a walkthrough, right before the hook answers with the message: the
+* injected message rides the model request that follows. The try is counted as failed before the message goes
+* out, and the count is taken away when the hand-over is recorded: a message that could be counted nowhere is not
+* injected, so it cannot go out at every request with no end. A list that cannot be read counts as a failed
+* hand-over, and the hook answers as it did before.
 *
-* @returns The step and its commit, or undefined when nothing is due or the rules could not be read.
+* @returns The step with its commit, or undefined when nothing is due, the rules could not be read, or the try
+*   could not be counted.
 */
 function dueRules(p, sid, nowMs, deps) {
 	const why = rulesDue(p, sid, nowMs);
 	if (why === void 0) return void 0;
+	let message;
 	try {
-		const message = composeRules(deps.rulesRoots ?? defaultRulesRoots());
-		return {
-			step: { userMessage: message.text },
-			commit: () => {
-				try {
-					commitRulesHandOver(p, sid, message, why, nowMs);
-				} catch (err) {
-					noteRulesFailure(p, sid, err);
-				}
-			}
-		};
+		message = composeRules(deps.rulesRoots ?? defaultRulesRoots());
 	} catch (err) {
 		noteRulesFailure(p, sid, err);
 		return;
 	}
+	if (!countRulesTry(p, sid)) return void 0;
+	return {
+		step: { userMessage: message.text },
+		commit: () => {
+			try {
+				commitRulesHandOver(p, sid, message, why, nowMs);
+			} catch (err) {
+				noteRulesReason(p, sid, err);
+			}
+		},
+		failed: (error) => noteRulesReason(p, sid, error)
+	};
 }
 /** Synchronous sleep using Atomics.wait (zero CPU spin, works cleanly in Node CLI). */
 function defaultSleepMs(ms) {
@@ -2731,6 +2867,16 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const sleepMs = deps.sleepMs ?? defaultSleepMs;
 	const commitHud = deps.commitPreToolHudState ?? commitPreToolHudState;
 	const conversationId = payload.conversationId;
+	if (event === "PreToolUse") {
+		const command = commandOfTool(payload.toolCall?.name ?? "", payload.toolCall?.args ?? {});
+		if (command !== "" && startsAWalkthrough(command) && actsOnAnApp(command)) return {
+			stdout: {
+				decision: "deny",
+				reason: rulesOwnCallLine("desktop-walkthrough")
+			},
+			exitCode: 0
+		};
+	}
 	if (isSubagent(payload)) {
 		if (event === "PreToolUse") {
 			const command = commandOfTool(payload.toolCall?.name ?? "", payload.toolCall?.args ?? {});
@@ -2765,16 +2911,6 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			exitCode: 0
 		};
 	}
-	if (event === "PreToolUse") {
-		const command = commandOfTool(payload.toolCall?.name ?? "", payload.toolCall?.args ?? {});
-		if (command !== "" && startsAWalkthrough(command) && actsOnAnApp(command)) return {
-			stdout: {
-				decision: "deny",
-				reason: rulesOwnCallLine("desktop-walkthrough")
-			},
-			exitCode: 0
-		};
-	}
 	if (!isAntigravityOwner(p, conversationId)) return passthrough(event);
 	const sid = conversationId;
 	const hudUp = isHudAlive(p, now());
@@ -2785,6 +2921,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			const remainingMs = 105e3 - (now() - started);
 			return Math.max(1, Math.min(15, Math.ceil(remainingMs / 1e3)));
 		};
+		let lockTimedOut = false;
 		/** Confirm ownership, generation, and Stop atomically under bridge.lock before ever returning deny. */
 		const checkStopUnderLock = (denyReason) => {
 			let stopCheck;
@@ -2809,6 +2946,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			};
 			if (stopCheck === "timeout") {
 				logBridgeError(p, "PreToolUse confirmStop", "bridge.lock wait timed out");
+				lockTimedOut = true;
 				return {
 					stdout: null,
 					exitCode: 0
@@ -2822,9 +2960,11 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				exitCode: 0
 			};
 		};
+		let unconfirmedStop;
 		if (isStopActiveForPreTool(p, readRunningTurnId(p, sid))) {
 			const result = checkStopUnderLock("desktop-walkthrough: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.");
-			if (result) return result;
+			if (result && !lockTimedOut) return result;
+			unconfirmedStop = result;
 		}
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
@@ -2838,6 +2978,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				exitCode: 0
 			};
 		}
+		if (unconfirmedStop) return unconfirmedStop;
 		const isGui = isGuiToolCall(toolName, args);
 		const holdsForTyping = holdsWhileTyping(toolName, args);
 		const toolClass = classifyAntigravityTool(toolName, args);
@@ -2957,13 +3098,14 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			processControlBatch(p, now(), activeTurnId);
 		}
 		const pendingInbox = peekInboxPrompts(p);
-		const rules = dueRules(p, sid, now(), deps);
+		confirmRulesTold(p, sid);
 		if (pendingInbox) {
+			const rules = dueRules(p, sid, now(), deps);
 			let delivered;
 			try {
 				delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
 			} catch (err) {
-				if (rules !== void 0) noteRulesFailure(p, sid, err);
+				rules?.failed(err);
 				throw err;
 			}
 			rules?.commit();
@@ -2987,22 +3129,28 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				exitCode: 0
 			};
 		}
-		if (isNewTurn && hudUp) atomicWrite(p.toolClass, "other");
-		writeBridgeState(p, {
-			busy: true,
-			turnId: activeTurnId,
-			stopped: false,
-			sessionId: sid,
-			at: now(),
-			...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
-		});
+		const rules = dueRules(p, sid, now(), deps);
+		try {
+			if (isNewTurn && hudUp) atomicWrite(p.toolClass, "other");
+			writeBridgeState(p, {
+				busy: true,
+				turnId: activeTurnId,
+				stopped: false,
+				sessionId: sid,
+				at: now(),
+				...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
+			});
+		} catch (err) {
+			rules?.failed(err);
+			throw err;
+		}
 		if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, true, now());
 		if (rules !== void 0) {
 			const stdoutObj = { injectSteps: [rules.step] };
 			if (deps.writeStdout) try {
 				deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`);
 			} catch (err) {
-				noteRulesFailure(p, sid, err);
+				rules.failed(err);
 				throw err;
 			}
 			rules.commit();

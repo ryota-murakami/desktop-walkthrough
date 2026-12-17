@@ -42,9 +42,12 @@ import {
 import {
   commitRulesHandOver,
   composeRules,
+  confirmRulesTold,
+  countRulesTry,
   defaultRulesRoots,
   holdForRules,
   noteRulesFailure,
+  noteRulesReason,
   rulesDue,
   subagentMayNotAct,
   type RulesRoots,
@@ -66,41 +69,50 @@ export interface HookRuntimeDeps {
   rulesRoots?: RulesRoots
 }
 
-/** A hand-over of the rules that is due: the step to inject, and what records it once the output is written. */
+/** A hand-over of the rules that is due: the step to inject, and what settles it once the output is written or not. */
 interface DueRules {
   step: InjectedStep
   /** Record the hand-over; called only after the hook's output was written. */
   commit: () => void
+  /** Say why the hand-over did not reach Antigravity (its try is counted already). */
+  failed: (error: unknown) => void
 }
 
 /**
  * Prepare the hand-over of the rules when it is due for this session (issue 101).
  *
- * Called at `PreInvocation` for the owner of a live walkthrough: the injected message rides the model request
- * that follows. A list that cannot be read counts as a failed hand-over, and the hook answers as it did before.
+ * Called at `PreInvocation` for the owner of a walkthrough, right before the hook answers with the message: the
+ * injected message rides the model request that follows. The try is counted as failed before the message goes
+ * out, and the count is taken away when the hand-over is recorded: a message that could be counted nowhere is not
+ * injected, so it cannot go out at every request with no end. A list that cannot be read counts as a failed
+ * hand-over, and the hook answers as it did before.
  *
- * @returns The step and its commit, or undefined when nothing is due or the rules could not be read.
+ * @returns The step with its commit, or undefined when nothing is due, the rules could not be read, or the try
+ *   could not be counted.
  */
 function dueRules(p: BridgePaths, sid: string, nowMs: number, deps: HookRuntimeDeps): DueRules | undefined {
   const why = rulesDue(p, sid, nowMs)
   if (why === undefined) return undefined
+  let message: ReturnType<typeof composeRules>
   try {
-    const message = composeRules(deps.rulesRoots ?? defaultRulesRoots())
-    return {
-      step: { userMessage: message.text },
-      commit: () => {
-        try {
-          commitRulesHandOver(p, sid, message, why, nowMs)
-        } catch (err) {
-          // Without its record the message would be injected again at every request: counted as a failed
-          // hand-over, so that it ends after the limit
-          noteRulesFailure(p, sid, err)
-        }
-      },
-    }
+    message = composeRules(deps.rulesRoots ?? defaultRulesRoots())
   } catch (err) {
     noteRulesFailure(p, sid, err)
     return undefined
+  }
+  if (!countRulesTry(p, sid)) return undefined
+  return {
+    step: { userMessage: message.text },
+    commit: () => {
+      try {
+        commitRulesHandOver(p, sid, message, why, nowMs)
+      } catch (err) {
+        // Without its record the message is due again at the next request: its try stays counted, so that this
+        // ends after the limit
+        noteRulesReason(p, sid, err)
+      }
+    },
+    failed: (error) => noteRulesReason(p, sid, error),
   }
 }
 
@@ -459,6 +471,16 @@ export function handleHookEvent(
   const commitHud = deps.commitPreToolHudState ?? commitPreToolHudState
   const conversationId = payload.conversationId
 
+  // A walkthrough starts in a call of its own: the session owns it only once that call ran, so an action in the
+  // same call would run before the rules can be handed over (issue 101). Asked of any conversation, a subagent's
+  // too: its call would make its root conversation the owner and act in one go.
+  if (event === 'PreToolUse') {
+    const command = commandOfTool(payload.toolCall?.name ?? '', payload.toolCall?.args ?? {})
+    if (command !== '' && startsAWalkthrough(command) && actsOnAnApp(command)) {
+      return { stdout: { decision: 'deny', reason: rulesOwnCallLine('desktop-walkthrough') }, exitCode: 0 }
+    }
+  }
+
   // Never gate or overwrite bridge state from subagents. One thing is refused there: a subagent's conversation
   // never holds the rules of the walkthrough, so its command that acts on another app (issue 101).
   if (isSubagent(payload)) {
@@ -496,15 +518,6 @@ export function handleHookEvent(
     return { stdout: {}, exitCode: 0 }
   }
 
-  // A walkthrough starts in a call of its own: the session owns it only once that call ran, so an action in the
-  // same call would run before the rules can be handed over (issue 101). Asked of any main conversation.
-  if (event === 'PreToolUse') {
-    const command = commandOfTool(payload.toolCall?.name ?? '', payload.toolCall?.args ?? {})
-    if (command !== '' && startsAWalkthrough(command) && actsOnAnApp(command)) {
-      return { stdout: { decision: 'deny', reason: rulesOwnCallLine('desktop-walkthrough') }, exitCode: 0 }
-    }
-  }
-
   // Re-verify active ownership (protects against delayed hooks after `dw end` or harness switch).
   if (!isAntigravityOwner(p, conversationId)) {
     return passthrough(event)
@@ -520,6 +533,9 @@ export function handleHookEvent(
       const remainingMs = TYPING_WAIT_LIMIT_MS + 15_000 - (now() - started)
       return Math.max(1, Math.min(15, Math.ceil(remainingMs / 1000)))
     }
+    // True once bridge.lock could not be had in time: the stop is then not confirmed and the call passes, but not
+    // before the rules were asked about, which needs no lock
+    let lockTimedOut = false
     /** Confirm ownership, generation, and Stop atomically under bridge.lock before ever returning deny. */
     const checkStopUnderLock = (denyReason: string): HookResponse | undefined => {
       let stopCheck: PreToolCommitResult
@@ -543,6 +559,7 @@ export function handleHookEvent(
       }
       if (stopCheck === 'timeout') {
         logBridgeError(p, 'PreToolUse confirmStop', 'bridge.lock wait timed out')
+        lockTimedOut = true
         return { stdout: null, exitCode: 0 }
       }
       if (stopCheck === 'stopped') {
@@ -557,11 +574,13 @@ export function handleHookEvent(
       return undefined
     }
 
+    let unconfirmedStop: HookResponse | undefined
     if (isStopActiveForPreTool(p, readRunningTurnId(p, sid))) {
       const result = checkStopUnderLock(
         'desktop-walkthrough: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.',
       )
-      if (result) return result
+      if (result && !lockTimedOut) return result
+      unconfirmedStop = result
     }
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
@@ -572,6 +591,8 @@ export function handleHookEvent(
       const held = holdForRules(p, sid, now())
       if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
     }
+    // The lock was not had in time: the call passes as it did, now that the rules were asked about
+    if (unconfirmedStop) return unconfirmedStop
     const isGui = isGuiToolCall(toolName, args)
     // Only what acts on another app, or closes the HUD or starts it anew, waits for a user who types; what only
     // shows something on the HUD does not
@@ -708,12 +729,15 @@ export function handleHookEvent(
     }
     // Step 3: peek unread HUD inbox prompts (commit + ack only after stdout flushes completely).
     const pendingInbox = peekInboxPrompts(p)
-    // The rules of the walkthrough, when this session was not handed them yet: they go first, so the model reads
-    // them before the person's message (issue 101). A walkthrough that is stopped gets its stop notice alone.
-    const rules = dueRules(p, sid, now(), deps)
+    // A model request goes out: it carries the line that told the agent to read the rules itself, when a command
+    // was answered with it (issue 101)
+    confirmRulesTold(p, sid)
 
     // Step 4: decide inject vs terminate vs continue
     if (pendingInbox) {
+      // The rules of the walkthrough, when this session was not handed them yet: they go first, so the model
+      // reads them before the person's message (issue 101)
+      const rules = dueRules(p, sid, now(), deps)
       let delivered: HookResponse
       try {
         delivered = publishInboxDelivery(
@@ -737,7 +761,7 @@ export function handleHookEvent(
         )
       } catch (err) {
         // The output could not be written: the rules did not reach the conversation either
-        if (rules !== undefined) noteRulesFailure(p, sid, err)
+        rules?.failed(err)
         throw err
       }
       // The output is written: the rules reached the conversation with the person's message
@@ -763,17 +787,26 @@ export function handleHookEvent(
       }
     }
 
-    if (isNewTurn && hudUp) {
-      atomicWrite(p.toolClass, 'other')
+    // The rules of the walkthrough, when this session was not handed them yet (issue 101). A walkthrough that is
+    // stopped got its stop notice alone, above
+    const rules = dueRules(p, sid, now(), deps)
+    try {
+      if (isNewTurn && hudUp) {
+        atomicWrite(p.toolClass, 'other')
+      }
+      writeBridgeState(p, {
+        busy: true,
+        turnId: activeTurnId,
+        stopped: false,
+        sessionId: sid,
+        at: now(),
+        ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
+      })
+    } catch (err) {
+      // The hook fails before it answers: the rules do not go out with it
+      rules?.failed(err)
+      throw err
     }
-    writeBridgeState(p, {
-      busy: true,
-      turnId: activeTurnId,
-      stopped: false,
-      sessionId: sid,
-      at: now(),
-      ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
-    })
     if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, true, now())
     if (rules !== undefined) {
       const stdoutObj = { injectSteps: [rules.step] }
@@ -783,7 +816,7 @@ export function handleHookEvent(
         try {
           deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`)
         } catch (err) {
-          noteRulesFailure(p, sid, err)
+          rules.failed(err)
           throw err
         }
       }
