@@ -494,12 +494,15 @@ extension HUD {
         return (normal?[kCGWindowNumber as String] as? Int).map { CGWindowID($0) == claudeWindowID } ?? false
     }
 
-    /// True when the Mirror is concealed (HUD hidden, suspended for a click, or chat window in front).
+    /// Keep the focused Input box visible, including when summoned over the chat. A click
+    /// that requests suspension meanwhile sees typing at its last check and yields (issue 107).
+    /// Hiding the whole HUD gives the keyboard back first.
     func isMirrorConcealed() -> Bool {
-        MirrorFocusRule.isConcealed(
+        return MirrorFocusRule.isConcealed(
             hudHidden: hudHidden,
             mirrorSuspended: exists(mirrorSuspendPath),
-            claudeInFront: isClaudeInFront()
+            claudeInFront: isClaudeInFront(),
+            inputFocused: !hudHidden && mirrorIsKey() && inputBox.hasFirstResponder
         )
     }
 
@@ -565,15 +568,13 @@ extension HUD {
         inputBox.keyboardChanged()
         updateTypingFlag()
     }
-    /// Show the mirror unless it is switched off; conceal it while it is suspended for a click or the
-    /// real chat window is in front (it comes back on the desktop it was on, not on the one the user
-    /// went to next).
+    /// Hide the Mirror when switched off. While the HUD is visible, keep the Mirror
+    /// on its desktop and conceal it for dw click-xy or the foreground chat window
+    /// unless the Input box has the keyboard.
     func updateMirrorVisibility() {
         let off = !settings.isOn("mirror.visible")
-        let claudeInFront = isClaudeInFront()
-        let suspended = exists(mirrorSuspendPath)
-        // Concealed before it is ordered in: a mirror that opens while the HUD is hidden never shows
-        mirror.setConcealed(claudeInFront || suspended)
+        // Use the same decision for the panel and the typing flag.
+        mirror.setConcealed(isMirrorConcealed())
         if off {
             if mirror.isVisible { mirror.orderOut(nil) }
         } else if !mirror.isVisible {
@@ -703,12 +704,15 @@ extension HUD {
         let unfocusedFor = draftClock.step(hasKeyboard: hasKeyboard, hasDraft: hasDraft, now: actingClock())
         // A Mirror the user closed is out of sight like a concealed one: its draft holds nothing back, and keeps its
         // mark on the bar's button once it was left for the limit
+        let concealed = isMirrorConcealed()
         draftHold = MirrorFocusRule.draftHold(hasKeyboard: hasKeyboard, hasDraft: hasDraft, unfocusedFor: unfocusedFor,
-                                              concealed: isMirrorConcealed() || !mirror.isVisible)
+                                              concealed: concealed || !mirror.isVisible)
         let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
         } else if !typing && exists(typingPath) {
+            // Focus can leave between refreshes. Step aside before dw can send the waiting click.
+            if concealed { mirror.setConcealed(true) }
             try? FileManager.default.removeItem(atPath: typingPath)
         }
     }

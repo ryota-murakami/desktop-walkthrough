@@ -44,7 +44,7 @@ extension ActingCheck {
         hud.inputBox.textView.insertText(text, replacementRange: NSRange(location: 0, length: (hud.inputBox.text as NSString).length))
     }
 
-    /// W100, W101, W103 to W105, W115 and W116.
+    /// W100, W101, W103 to W105, W115, W116 and W184.
     func phaseMirrorDraft() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -136,6 +136,39 @@ extension ActingCheck {
         try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
         w104.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice once the Mirror is back")
         report.record("W104", "a Mirror concealed for a click holds nothing; back within 30 s, the draft holds again", w104)
+
+        // W184. Value: protects=issue 107: a click whose suspension meets the focused Input box
+        //   must yield. A key delivered to that box is visible;
+        //   fails_when=the Mirror is transparent while the box still receives keys, or typing falls;
+        //   seam=AppKit's first responder, a held key window and a key handed to the window;
+        //   no_claim=a global key event or a real click (scripts/dw-check holds the yield)
+        report.test("W184", "a click cannot conceal the Mirror under a key typed in its box") { expect in
+            boxKeyboard(true, window: window)
+            let before = hud.inputBox.text
+            FileManager.default.createFile(atPath: mirrorSuspendPath, contents: Data())
+            defer {
+                try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
+                hud.refresh()
+            }
+            hud.refresh()
+            if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: hud.mirror.windowNumber, context: nil, characters: "a",
+                                          charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0) {
+                hud.mirror.sendEvent(key)
+            }
+            expect.isTrue(hud.mirror.isVisible && hud.mirror.alphaValue > 0 && !hud.mirror.ignoresMouseEvents,
+                          found: draftSeen(), expected: "the Mirror visible while its box receives the key")
+            expect.isTrue(exists(typingPath) && hud.inputBox.text != before, found: draftSeen(),
+                          expected: "the key in the box and typing still raised")
+
+            // Commit any marked text and restore the draft before the send check.
+            hud.inputBox.textView.unmarkText()
+            boxText(before)
+            // Focus can leave after the last refresh but before dw checks typing again.
+            boxKeyboard(false, window: window)
+            expect.isTrue(!exists(typingPath) && hud.mirror.ignoresMouseEvents && hud.mirror.alphaValue == 0,
+                          found: draftSeen(), expected: "the Mirror steps aside before the click can proceed")
+        }
 
         // W105. Value: protects=issue 77: a sent Prompt lowers typing at once: the box is empty and has given the
         //   keyboard back before the next look of the HUD's timer;

@@ -28,9 +28,11 @@ enum MirrorFocusRule {
     /// @param hudHidden - True while the user hid the entire HUD via its shortcut.
     /// @param mirrorSuspended - True while `mirror-suspend` hides the Mirror for a screen click.
     /// @param claudeInFront - True while the terminal window hosting the chat is frontmost.
-    /// @returns True if any concealment condition holds.
-    static func isConcealed(hudHidden: Bool, mirrorSuspended: Bool, claudeInFront: Bool) -> Bool {
-        hudHidden || mirrorSuspended || claudeInFront
+    /// @param inputFocused - True only when the Input box already has the keyboard. A hidden HUD always wins.
+    static func isConcealed(hudHidden: Bool, mirrorSuspended: @autoclosure () -> Bool,
+                            claudeInFront: @autoclosure () -> Bool, inputFocused: Bool = false) -> Bool {
+        // Skip the file and window lookups when the focused Input box must stay visible.
+        hudHidden || (!inputFocused && (mirrorSuspended() || claudeInFront()))
     }
 
     /// True when the Mirror is visible and allowed to take keyboard focus.
