@@ -231,6 +231,15 @@
     ]
   },
   {
+    "id": "click-xy-shot",
+    "good": "$DW shot w-1928\n$DW click-xy --shot /tmp/window.png 130,325 --in w-1928 --expect \"B4\"",
+    "bad": [
+      "$DW shot w-1928\n$DW click-xy --shot /tmp/window.png 65,162 --in w-1928 --expect B4",
+      "$DW shot w-1928\n$DW click-xy --shot /tmp/window.png 130,325 --in w-1928",
+      "$DW shot w-1928\n$DW click-xy 130,325 --in w-1928 --expect B4"
+    ]
+  },
+  {
     "id": "devtools-tab-fresh-screenshot",
     "good": "The tabs move with the dock side and the pane size. Read the new PNG before clicking.\n$DW shot w-3\n$DW click-xy --shot <png> 925,147 --in w-3 --expect Headers",
     "bad": [

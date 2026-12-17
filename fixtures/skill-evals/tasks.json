@@ -529,6 +529,21 @@
     ]
   },
   {
+    "id": "click-xy-shot",
+    "prompt": "You need a physical click on cell B4 in GridCraft window w-1928. Its AX name is B4. Show the command that captures the window. Suppose it prints /tmp/window.png and you read B4 at pixel 130,325 in the reduced image. Show the click command that stops if the point is over another cell.",
+    "must": [
+      "\\$DW shot w-1928",
+      "\\$DW click-xy [^\\n]*--shot [\"']?/tmp/window\\.png",
+      "\\$DW click-xy [^\\n]*\\b130,325\\b",
+      "\\$DW click-xy [^\\n]*--in [\"']?w-1928\\b",
+      "\\$DW click-xy [^\\n]*--expect [\"']?B4\\b"
+    ],
+    "order": [
+      "\\$DW shot w-1928",
+      "\\$DW click-xy "
+    ]
+  },
+  {
     "id": "devtools-tab-fresh-screenshot",
     "prompt": "DevTools is docked to the right in Chrome window w-3. Ten seconds ago you clicked the Headers tab at `1262,212`. The next request's row is now selected, in the same window with the same dock. Why is `1262,212` not safe to click again, and which commands click this request's Headers tab?",
     "must": [

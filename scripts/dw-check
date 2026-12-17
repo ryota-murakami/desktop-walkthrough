@@ -1455,8 +1455,11 @@ click_sees_suspend() {
 #   no_claim=what the app calls the cell in its AX tree
 shot_stand_ins() {
   windows_json() {
+    local left="${shot_left:-100}"
+    # Simulate a drag while the system is looking up the element.
+    if [ -f "$DW_HOME/moved" ]; then left=300; fi
     printf '[{"id":"%s","pid":71,"visible":true,"is_focused":true,"bounds":{"x":%s,"y":60,"width":%s,"height":800}}]\n' \
-      "${shot_id:-w-1928}" "${shot_left:-100}" "${shot_width:-1600}"
+      "${shot_id:-w-1928}" "$left" "${shot_width:-1600}"
   }
   screencapture() {
     [ "$*" = "-x -o -l 1928 ${*: -1}" ] || return 1
@@ -1471,38 +1474,68 @@ shot_stand_ins() {
       printf 'pixelWidth: 3200\npixelHeight: 1600\n'
     fi
   }
-  hud_binary() { echo "$DW_HOME/shot_hit"; }
-  ad() { echo "$*" >> "$DW_HOME/clicks"; echo '{"ok":true}'; }
+  hud_binary() {
+    # A first build can take seconds. The Mirror must stay available until it finishes.
+    [ ! -f "$DW_HOME/mirror-suspend" ] || touch "$DW_HOME/built-while-hidden"
+    echo "$DW_HOME/shot_hit"
+  }
+  ad() {
+    echo "$*" >> "$DW_HOME/clicks"
+    if [ -f "$DW_HOME/fail-click" ]; then echo '{"ok":false,"error":{"code":"CLICK_FAILED"}}'; else echo '{"ok":true}'; fi
+  }
+  timing_command_begin
   "$@"
 }
+# Arrange
 shot_home="$scratch/shot home"
-mkdir -p "$shot_home"
+mkdir -p "$shot_home/timing"
 cat > "$shot_home/shot_hit" <<'HIT'
 #!/bin/bash
 [ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 460" ] || exit 1
+if [ -f "$(dirname "$0")/move-on-hit" ]; then touch "$(dirname "$0")/moved"; fi
 echo B4
 HIT
 chmod +x "$shot_home/shot_hit"
-TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw shot_stand_ins cmd_shot w-1928
+TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
 shot_png="$out"
 shot_click() {
-  DW_HOME="$shot_home" shot_left=200 in_dw shot_stand_ins cmd_click_xy --shot "$shot_png" "$1" --in "${shot_id:-w-1928}" --expect "$2"
+  DW_HOME="$shot_home" shot_left=200 in_dw_with_trap shot_stand_ins cmd_click_xy --shot "$shot_png" "$1" --in "${shot_id:-w-1928}" "${@:2}"
 }
-shot_click 130,325 B4
+# Act
+shot_click 130,325 --expect B4
 shot_sent="$code:$out"
-shot_click 130,325 C4
+shot_events=$(cut -f2 "$shot_home/timing/dw.tsv" | tr '\n' ' ')
+shot_click 130,325 --expect C4
 shot_wrong="$code:$out"
-shot_width=1400 shot_click 130,325 B4
+shot_width=1400 shot_click 130,325
 shot_resized=$code
-shot_id=w-1929 shot_click 130,325 B4
+shot_id=w-1929 shot_click 130,325
 shot_other=$code
-shot_click 1300,325 B4
+shot_click 1300,325
+shot_outside=$code
+touch "$shot_home/move-on-hit"
+shot_click 130,325 --expect B4
+# Assert
 if [ "$shot_sent" = '0:{"ok":true,"error":null}' ] && [[ "$shot_wrong" = "1:"*"found 'B4'"* ]] \
-  && [ "$shot_resized:$shot_other:$code" = 1:1:1 ] && [ ! -e "$shot_home/mirror-suspend" ] \
+  && [ "$shot_resized:$shot_other:$shot_outside:$code" = 1:1:1:1 ] && [ ! -e "$shot_home/mirror-suspend" ] \
+  && [[ "$out" = *"changed during the Accessibility check"* ]] \
   && [ "$(cat "$shot_home/clicks")" = "--headed mouse-click --xy 360,460" ]; then
   pass "dw shot maps the reduced picture to B4 and click-xy refuses a different name, size, window or an out-of-bounds pixel"
 else
-  fail "dw shot: $shot_png | B4 $shot_sent | C4 $shot_wrong | resized $shot_resized other $shot_other outside $code | $out"
+  fail "dw shot: $shot_png | B4 $shot_sent | C4 $shot_wrong | resized $shot_resized other $shot_other outside $shot_outside moved $code | $out"
+fi
+if [ "$shot_events" = "dw.in dw.out dw.in dw.out " ] && [ ! -e "$shot_home/built-while-hidden" ]; then
+  pass "dw shot and dw click-xy each finish once and the Mirror stays open during a HUD build"
+else
+  fail "dw shot and dw click-xy marks: $shot_events | build while hidden: $(test -e "$shot_home/built-while-hidden" && echo yes)"
+fi
+# A failed click still needs to release the Mirror and tell the caller it failed.
+touch "$shot_home/fail-click"
+shot_click 130,325
+if [ "$code" != 0 ] && [[ "$out" = *CLICK_FAILED* ]] && [ ! -e "$shot_home/mirror-suspend" ]; then
+  pass "dw click-xy reports a failed click with its error code and a nonzero status"
+else
+  fail "dw click-xy after a failed click ($code): $out"
 fi
 
 # Value: protects=a click by coordinates lands on the page and not on the Mirror or a Note, which float above every
