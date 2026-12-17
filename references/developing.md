@@ -128,6 +128,7 @@ This section and the next two are the index of the cases, and their tables of id
 | S2 | the check builds (printed only when it fails) | the compiler's errors follow the line |
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
 | S4 | the scratch HUD drew its bar within 10 s, holds no system-wide shortcut and runs on the system's clock | read `acting.log` in the kept folder |
+| W189 | A queued turn ends a demonstration without an idle refresh | Check dw act and the HUD acknowledgment. |
 | W | the running HUD's own objects | the line carries the value found and the value expected |
 | R | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
 | R0 | a capture of the check's own magenta window is magenta: later assertions look at real captures | the same |

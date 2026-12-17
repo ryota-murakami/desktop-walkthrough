@@ -57,7 +57,10 @@
 #                                  section. The step's place is the lines of --code, else --place. --planned (first step
 #                                  only): a file with every step's name, one a line, so the count has a total and the
 #                                  steps to come show. --replace <n>: rewrite step n. Never type a count into a title
-#   code <file>:<from>[-<to>] --in <w-ID> | code <file> --match <text file> --in <w-ID>
+#   act "<what to show>"           ask once on the Prompt card, then wait for the HUD to show who has the Mac
+#   act --end                      give the Mac back (also at a wait, Stop or turn end)
+#   code <file>:<line> --in <w-ID> open the file at that line without selecting text
+#   code <file>:<from>-<to> --in <w-ID> | code <file> --match <text file> --in <w-ID>
 #                                  open the file in that JetBrains IDE window with those lines selected (--match: the
 #                                  lines that hold the pasted text), move the keyboard out of the editor, and print
 #                                  "marked: <file> L<from>-<to> at X,Y,W,H" for dw note --anchor. Fails when another
@@ -573,6 +576,9 @@ hidden_note() {
 # Honor the HUD before acting: stop aborts (exit 130), a message being typed in the HUD waits.
 # The wait is bounded so a tool call never hangs the session: exit 75 means "still typing".
 DW_GATE_INBOX_SIZE=""
+# Only the dispatcher sets these. A command cannot inherit a demonstration from the shell.
+DW_DEMONSTRATION=""
+DW_ACT_CONTEXT=""
 # The stop check alone, for a command that only shows something on the HUD: a line on the bar, a page, a Note. Such
 # a command takes no keyboard and moves nothing, so a message the user is typing does not make it wait, and it
 # never ends without showing what it was given (issue 96: an answer's page waited 100 s at the typing check and was
@@ -588,6 +594,8 @@ gate() {
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   # Snapshot inbox size at gate entry so a message sent between later looks ends the command (exit 75)
   DW_GATE_INBOX_SIZE=$(file_size "$BRIDGE/inbox.jsonl")
+  # A new focus change ends the demonstration. Waiting here would act on a past approval.
+  if [ -n "$DW_DEMONSTRATION" ]; then yield_to_user; return 0; fi
   # A flag left by a HUD that is gone is stale, so only a live HUD can make the agent wait
   while hud_alive && [ -f "$DW_HOME/typing" ]; do
     [ "$waited" = 0 ] && echo "✍️ the user is typing a message in the HUD: waiting" >&2
@@ -619,6 +627,10 @@ yield_to_user() {
   fi
   if [ -n "${DW_GATE_INBOX_SIZE:-}" ] && [ "$(file_size "$BRIDGE/inbox.jsonl")" -gt "$DW_GATE_INBOX_SIZE" ]; then
     echo "✍️ the user sent a message in the HUD, so this ends here: read their message before you go on" >&2
+    exit 75
+  fi
+  if [ -n "$DW_DEMONSTRATION" ] && ! demonstration_shown; then
+    echo 'dw: the demonstration ended. Run dw act "<what to show>" for a new one' >&2
     exit 75
   fi
 }
@@ -769,9 +781,7 @@ ensure_hud() {
   launch_hud && echo "dw: the HUD was not running: relaunched it" >&2
 }
 
-# Tell the HUD that the walkthrough itself is at work: acting on the screen (keys, clicks, windows,
-# terminal commands) or narrating. The bar shows its stop button only then; otherwise it names the
-# state (waiting, updating the skill, other work). The HUD compares these times with the tool call's.
+# Activity stamps let the bar say the agent is preparing. Only dw act gives it the Mac.
 mark_action() { touch "$DW_HOME/activity-action"; }
 mark_narration() { touch "$DW_HOME/activity-narration"; }
 
@@ -1710,6 +1720,121 @@ write_section() {
 
 # ---- questions to the user ----------------------------------------------------------------------
 
+# One press covers this HUD, walkthrough, turn and inbox only. Both act and each later dispatch
+# check them. A Bridge can queue another turn without a single idle refresh in between.
+demonstration_context() {
+  local gen pid turn=none
+  hud_alive || return 1
+  [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" = "$(session_id)" ] || return 1
+  pid=$(read_trimmed "$DW_HOME/hud.pid")
+  gen=$(read_trimmed "$BRIDGE/watch.gen")
+  [ -n "$pid" ] && [ -n "$gen" ] || return 1
+  if [ -e "$BRIDGE/state.json" ]; then
+    turn=$(jq -er --arg sid "$(session_id)" 'select(.busy and (.sessionId // $sid) == $sid) | .turnId // "busy"' "$BRIDGE/state.json" 2>/dev/null) || return 1
+  fi
+  printf '%s/%s/%s/%s' "$pid" "$gen" "$turn" "$(file_size "$BRIDGE/inbox.jsonl")"
+}
+
+# A living process can still be stuck. Check the HUD's fresh acknowledgment and the same request
+# again before a key or click, including after slow focus and Accessibility calls.
+demonstration_shown() {
+  local context stamp now
+  [ -n "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on || return 1
+  context=$(demonstration_context) || return 1
+  [ "${DW_DEMONSTRATION%/*}" = "$context" ] || return 1
+  stamp=$(stat -f %m "$BRIDGE/demonstration-shown" 2>/dev/null) || return 1
+  now=$(date +%s)
+  [ "$stamp" -le "$now" ] && [ "$((now - stamp))" -le 2 ] && [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$DW_DEMONSTRATION" ] &&
+    [ "$(read_trimmed "$BRIDGE/demonstration")" = "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on
+}
+
+# Cancel a pending question as well as a running demonstration. A late answer cannot restart it.
+end_demonstration() {
+  rm -f "$BRIDGE"/demonstration-pending.act-* "$BRIDGE/demonstration" || die "cannot end the demonstration"
+}
+
+# Called only by the live waiter taking an affirmative answer. Wait through the border fade before
+# returning success, so even a command chained directly to dw act sees the display first.
+begin_demonstration() {
+  local i request="$DW_ACT_CONTEXT/$1"
+  stop_gate
+  # Rename only this card's request. Another card may have replaced it after the press.
+  [ "$(demonstration_context)" = "$DW_ACT_CONTEXT" ] &&
+    mv "$BRIDGE/demonstration-pending.$1" "$BRIDGE/demonstration" 2>/dev/null ||
+    die 'the demonstration is no longer current. Run dw act "<what to show>" for a new one'
+  DW_DEMONSTRATION="$request"
+  touch -c "$BRIDGE/demonstration"
+  for ((i = 0; i < 50; i++)); do
+    stop_gate
+    [ "$(read_trimmed "$BRIDGE/demonstration")" = "$request" ] || break
+    if [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$request" ] && demonstration_shown; then
+      echo "demonstration started. Run dw act --end after the last action"
+      return 0
+    fi
+    sleep 0.1
+  done
+  if [ "$(read_trimmed "$BRIDGE/demonstration")" = "$request" ]; then end_demonstration; fi
+  die "the HUD did not confirm the demonstration. Check the bar, the screen border setting and the Input box"
+}
+
+# Ask before every demonstration: a parked pointer cannot tell us the front app is free.
+cmd_act() {
+  local i
+  [ "$#" = 1 ] && [ -n "$1" ] || die 'usage: dw act "<what to show>" | dw act --end'
+  if [ "$1" = --end ]; then
+    end_demonstration
+    # The HUD removes its acknowledgment when the display goes away.
+    for ((i = 0; i < 30; i++)); do
+      if [ ! -e "$BRIDGE/demonstration-shown" ] || ! hud_alive; then echo "demonstration ended"; return 0; fi
+      sleep 0.1
+    done
+    die "the demonstration ended but the HUD has not confirmed it"
+  fi
+  stop_gate
+  DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Check dw start and the current turn"
+  end_demonstration
+  cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
+}
+
+# Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
+# of agent-desktop are exempt, and --headed in either position always requires the display.
+check_demonstration() {
+  local word
+  case "${1:-}" in
+    ask|wait-user|watch-inbox|gate) end_demonstration; return ;;
+    front|click-xy|press|focus-chat|code|layout|stage) ;;
+    note) for word in "$@"; do [ "$word" != --code ] || break; done
+          [ "$word" = --code ] || return 0 ;;
+    term) case "${2:-}" in open|run|close) ;; check) end_demonstration; return ;; *) return 0 ;; esac ;;
+    debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
+      end) debug_has_browser || return 0 ;; *) return 0 ;; esac ;;
+    clear|end)
+      # Closing a running Debug browser or Terminal can change focus. Refuse before shutdown.
+      if ! debug_has_browser; then
+        [ "$1" = clear ] || return 0
+        local dir term_name
+        for dir in "$DW_HOME"/term/*/; do
+          [ -d "$dir" ] || return 0
+          term_name=$(basename "$dir")
+          if term_exists && ! term_busy; then break; fi
+          dir=""
+        done
+        [ -n "$dir" ] || return 0
+      fi ;;
+    ad)
+      case "${2:-}" in
+        snapshot|find|get|is|screenshot|list-windows|list-displays|list-apps|list-surfaces|clipboard-get|status|version|help|--help)
+          for word in "$@"; do case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) break ;; esac; done
+          case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) ;; *) return 0 ;; esac ;;
+      esac ;;
+    *) return 0 ;;
+  esac
+  stop_gate
+  DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
+  demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
+  touch -c "$BRIDGE/demonstration"
+}
+
 # Consume an answer for open question ID from ask-answer.ID if present, exiting 0 (ok) or 1 (no).
 # READING is true for a reading card (dw wait-user --read), whose second answer is a pause.
 # Returns 1 without exiting when no matching answer is present yet.
@@ -1730,11 +1855,15 @@ take_ask_answer() {
     [ "$kind" = wait-user ] && reading_brief
     # The wait is over: what follows (the answer's own work) is dw again
     timing_user_back
+    if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; fi
     exit 0
   fi
   journal "  → 「${no_label}」"
-  # 中断 on a reading card is a break: a question would come from the mirror, so the agent asks nothing
-  if [ "$reading" = true ]; then
+  # A declined demonstration needs no follow-up question or focus change.
+  if [ -n "$DW_ACT_CONTEXT" ]; then
+    rm -f "$BRIDGE/demonstration-pending.$id"
+    echo "⏸ $no_label: the user declined this demonstration. Leave the Mac with them"
+  elif [ "$reading" = true ]; then
     echo "⏸ ${no_label}: the user paused the reading: ask nothing. Say it on the bar and wait for their message"
   else
     echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
@@ -1877,6 +2006,10 @@ cmd_ask() {
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
+    if [ -n "$DW_ACT_CONTEXT" ]; then
+      id="act-$id"
+      printf '%s/%s\n' "$DW_ACT_CONTEXT" "$id" > "$BRIDGE/demonstration-pending.$id" || die "cannot request a demonstration"
+    fi
     # The bar shows this while the card is open, and returns to status.txt when the card is gone
     if [ "$kind" = ask ]; then
       line="${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）"
@@ -2278,6 +2411,7 @@ cmd_press() {
 cmd_ad() {
   local status=0 word
   gate; note_owner; ensure_hud; mark_action
+  yield_to_user
   if [ "${1:-}" = press ] && [ -n "${2:-}" ] && [[ "$2" != -* ]]; then keycast "$2"; fi
   ad "$@" || status=$?
   # An action that names modifiers leaves them set (also when it failed: the events may have gone out), and a batch may
@@ -2560,14 +2694,13 @@ term_require() {
 # Close the walkthrough terminal and forget it. A window the user already closed is only forgotten:
 # its record would otherwise answer every later `dw clear` with "no longer exists".
 cmd_term_close() {
-  # `dw clear` closes idle terminals after the HUD has gone (also after a stop); standalone calls honor gate
-  [ "${DW_CLEAR_CLOSING:-0}" = 1 ] || gate
+  gate
   [ -n "$(term_id)" ] || die "no walkthrough terminal '$term_name': run dw term open first"
   if ! term_exists; then
     rm -rf "$(term_dir)"; echo "terminal '$term_name' was already closed: its record is removed"; return 0
   fi
   term_busy && die "terminal '$term_name' is still running a command"
-  [ "${DW_CLEAR_CLOSING:-0}" = 1 ] || yield_to_user
+  yield_to_user
   osascript -e "tell application \"Terminal\" to close window id $(term_id)" >/dev/null 2>&1
   rm -rf "$(term_dir)"; echo "closed terminal '$term_name'"
 }
@@ -4670,9 +4803,11 @@ code_focus_out() {
   local hud="$1" ide="" root
   case "$CODE_IDE" in com.jetbrains.PhpStorm) ide=phpstorm ;; com.jetbrains.WebStorm) ide=webstorm ;; esac
   root=$(code_project_root "$CODE_FILE")
+  if [ -n "$DW_DEMONSTRATION" ]; then demonstration_shown || return 1; fi
   if [ -n "$ide" ] && [ -n "$root" ] && debug_run ide-action --ide "$ide" --project "$root" ActivateProjectToolWindow >/dev/null 2>&1; then
     return 0
   fi
+  if [ -n "$DW_DEMONSTRATION" ]; then demonstration_shown || return 1; fi
   "$hud" --focus-project "$CODE_PID" "$CODE_TITLE" 2>/dev/null
 }
 
@@ -4692,21 +4827,14 @@ code_abandoned() {
   fi
 }
 
-# Mark the lines code_prepare checked: after the gate and a second with no key, open the file at the first line,
-# select the lines key by key, read them back, move the keyboard out of the editor, and read the rectangle
-# twice. Sets CODE_RECT ("X,Y,W,H", the IDE's floating toolbar included) and CODE_CHECKED (1 when the IDE read
-# the selection back). Dies with what did not hold; a way out after the first key says what it leaves (code_abandoned)
-code_mark() {
-  local hud title i n answer state want rect first second gave tries
-  # No key for a second after the gate: keys sent right after the user typed once went into a source file
-  sleep 1
+# Open at the line with the project's launcher and verify the window. A single line in dw code
+# stops here. Only a range, a match or a Note needs the selection that code_mark makes.
+code_open() {
+  local title i
   yield_to_user
   require_focus --in "$CODE_WID"
-  hud=$(hud_binary) || die "the HUD's program could not be built (see $DW_HOME/hud-build.log): dw code reads the selection back with it"
-  want=$(mktemp "${TMPDIR:-/tmp}/dw-code-lines.XXXXXX") || die "no scratch file could be made (mktemp failed: is the disk full?): nothing changed"
-  code_lines_text "$CODE_FILE" "$CODE_FROM" "$CODE_TO" > "$want"
   yield_to_user
-  code_launch "$CODE_LAUNCHER" "$CODE_FROM" "$CODE_FILE" || { rm -f "$want"; die "the IDE's launcher ($CODE_LAUNCHER) did not open $CODE_FILE within 15 s: nothing was selected"; }
+  code_launch "$CODE_LAUNCHER" "$CODE_FROM" "$CODE_FILE" || die "the IDE's launcher ($CODE_LAUNCHER) did not open $CODE_FILE within 15 s: nothing was selected"
   title=""
   for ((i = 0; i < 40; i++)); do
     title=$(code_window "$CODE_WID" | jq -r '.title // ""')
@@ -4714,10 +4842,21 @@ code_mark() {
     yield_to_user
     sleep 0.2
   done
-  code_title_shows "$title" "$CODE_FILE" || { rm -f "$want"; die "the IDE opened another file: its window's title is \"$title\", not $CODE_FILE: nothing was selected"; }
+  yield_to_user
+  code_title_shows "$title" "$CODE_FILE" || die "the IDE opened another file: its window's title is \"$title\", not $CODE_FILE: nothing was selected"
   # From here the IDE is asked about this window by its title: another window of the same IDE (another project) may
   # come to the front meanwhile
   CODE_TITLE="$title"
+}
+
+# Select lines for dw code or dw note --code and read them back. CODE_RECT includes the IDE toolbar
+# and CODE_CHECKED says whether the editor answered. After the first key code_abandoned handles errors.
+code_mark() {
+  local hud i n answer state want rect first second gave tries
+  hud=$(hud_binary) || die "the HUD's program could not be built (see $DW_HOME/hud-build.log): dw code reads the selection back with it"
+  code_open
+  want=$(mktemp "${TMPDIR:-/tmp}/dw-code-lines.XXXXXX") || die "no scratch file could be made (mktemp failed: is the disk full?)"
+  code_lines_text "$CODE_FILE" "$CODE_FROM" "$CODE_TO" > "$want"
   sleep 0.4
   # The editor has the keyboard once the file is open in it: an IDE that has just opened its first editor
   # answers slowly, and a key sent meanwhile timed out (CI, 2026-12-15). An IDE that answers nothing is not waited for
@@ -4741,6 +4880,7 @@ code_mark() {
     while :; do
       yield_to_user
       require_focus --in "$CODE_WID"
+      yield_to_user
       keycast shift+down
       answer=$(ad press shift+down --window-id "$CODE_WID" 2>/dev/null)
       # A key counts only when agent-desktop says it was sent
@@ -4815,6 +4955,11 @@ cmd_code() {
   code_prepare "$target" "$wid" "$match"
   # One gate for the whole command; each key gives way to the user again
   gate; note_owner; ensure_hud; mark_action
+  if [ -z "$match" ] && [[ "${target##*:}" != *-* ]]; then
+    code_open
+    echo "opened: $CODE_FILE L$CODE_FROM"
+    return 0
+  fi
   code_mark
   echo "marked: $CODE_FILE L$CODE_FROM-$CODE_TO at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
 }
@@ -4907,6 +5052,7 @@ debug_browser_is_live() {
 debug_attach() {
   local line name profile ide found="" pid dir port url i
   gate; note_owner
+  yield_to_user
   # Its one line names the session, wherever the name stood among the arguments
   line=$(debug_run attach "$@") || return 1
   printf '%s\n' "$line"
@@ -5421,6 +5567,7 @@ debug_resume() {
   [ -n "$wait_seconds" ] || return 0
   # A stop pressed while the IDE was told to resume ends the command here: no wait is started after it
   ( yield_to_user ) || return $?
+  end_demonstration
   debug_wait_sliced --timeout "$wait_seconds"
 }
 
@@ -5439,6 +5586,12 @@ debug_status() {
   debug_run status
 }
 
+# Detect a Debug browser the IDE or dw may close when a session ends.
+debug_has_browser() {
+  [ -f "$DEBUG_HOME/browser.json" ] ||
+    { [ -f "$DEBUG_HOME/sessions.json" ] && jq -e 'any(.[]; .ideBrowserProfile != null)' "$DEBUG_HOME/sessions.json" >/dev/null 2>&1; }
+}
+
 # End one session (its own breakpoints removed, the session stopped, the run configuration dw wrote
 # deleted), or with no name every session and the state files. A session the IDE could not be told
 # to end keeps its record, so the command can be run again; --forget drops the record as it is. No
@@ -5455,6 +5608,7 @@ debug_end() {
   done
   # The Debug browser is the Chrome an IDE opened: it closes with the IDE's session. One the IDE left open
   # after its session stopped is closed by the Node side (closeLeftoverIdeBrowser); nothing is signalled here
+  if [ -n "$DW_DEMONSTRATION" ]; then yield_to_user; fi
   debug_run end ${name:+"$name"} ${forget_record:+--forget} || status=1
   [ -z "$name" ] || return "$status"
   # A session that could not be ended keeps its record, and what belongs to its Pause stays with it
@@ -5665,6 +5819,8 @@ cmd_start() {
   # the new log starts once this session is the owner (timing_begin below), with the time this command began
   timing_archive
   # A previous HUD must not keep running beside the new one
+  end_demonstration
+  rm -f "$BRIDGE/demonstration-shown"
   if hud_alive; then
     # Read before the HUD is asked: it removes hud.pid a moment before its process ends
     old_hud=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
@@ -5925,6 +6081,7 @@ cmd_end() {
     return 1
   fi
   journal "■ ウォークスルーを終了"
+  end_demonstration
   # Into the record, while its name is still known
   timing_archive
   rm -f "$DW_HOME/record_dir"
@@ -5964,16 +6121,20 @@ cmd_end() {
 
 # End the walkthrough and close the terminals it opened; a terminal still running a command is left open
 cmd_clear() {
-  local d name
-  # Close the terminals after shutdown even when cleanup failed. Stop if shutdown itself was blocked.
+  local d term_name
+  # The HUD must still show the demonstration while the final window closes.
+  for d in "$DW_HOME"/term/*/; do
+    [ -d "$d" ] || continue
+    term_name=$(basename "$d")
+    if [ -z "$DW_DEMONSTRATION" ] && term_exists; then
+      echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
+      continue
+    fi
+    ( cmd_term_close ) 2>&1 | sed 's/^/  /'
+  done
   DW_END_CLEANUP_FAILED=0
   cmd_end >/dev/null || [ "$DW_END_CLEANUP_FAILED" = 1 ] || return 1
   echo "ended: HUD closed, agent-desktop session ended"
-  for d in "$DW_HOME"/term/*/; do
-    [ -d "$d" ] || continue
-    name=$(basename "$d")
-    ( DW_CLEAR_CLOSING=1 "$0" term close -n "$name" ) 2>&1 | sed 's/^/  /'
-  done
   echo "cleared: nothing of the walkthrough is left on screen (files you edited and app windows stay as they are)"
   return "$DW_END_CLEANUP_FAILED"
 }
@@ -6742,6 +6903,7 @@ trap() {
 # (a failing test as the file's last command would fail the source under set -e)
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   timing_command_begin
+  check_demonstration "$@" || exit $?
 fi
 case "${1:-}" in
   doctor)   cmd_doctor ;;
@@ -6763,6 +6925,7 @@ case "${1:-}" in
             exit "$explain_status" ;;
   timing)   shift; cmd_timing "$@" ;;
   gate)     gate ;;
+  act)      shift; cmd_act "$@" ;;
   ask)      shift; cmd_ask "$@" ;;
   wait-user) shift; DW_ASK_KIND=wait-user DW_ASK_OK="${DW_ASK_OK:-完了しました}" DW_ASK_NO="${DW_ASK_NO:-できない・中断}" \
                DW_ASK_ICON="${DW_ASK_ICON:-🙋}" DW_ASK_WAIT="${DW_ASK_WAIT:-100}" cmd_ask "$@" ;;
