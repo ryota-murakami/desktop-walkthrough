@@ -51,24 +51,42 @@ find_jq() {
 # Read stdin once (hooks deliver one camelCase JSON object on stdin).
 PAYLOAD=$(cat)
 
-# Fast-path 1: no active Antigravity walkthrough -> exit without starting Node (~1 ms).
-if [ "$EVENT" != "SessionStart" ]; then
-  if [ ! -s "$BRIDGE/owner" ] || [ "$(read_trimmed "$BRIDGE/harness")" != "antigravity" ]; then
-    passthrough
-  fi
-  OWNER=$(read_trimmed "$BRIDGE/owner")
-  [ -n "$OWNER" ] || passthrough
+# True for a tool call that may start a walkthrough: the one thing a session that owns no walkthrough reaches
+# Node for. The bridge refuses a call that starts a walkthrough and acts in one go (issue 101), and it must do so
+# before the session owns anything. A cheap superset: the letters "dw" and, after them, "start" or "resume";
+# Node reads the command word by word.
+may_start_a_walkthrough() {
+  [ "$EVENT" = "PreToolUse" ] || return 1
+  case "$PAYLOAD" in
+    *[dD][wW]*start*|*[dD][wW]*resume*) return 0 ;;
+  esac
+  return 1
+}
 
-  # Fast-path 2: exact JSON field check so non-owner sessions and subagents never start Node
-  # (even if the owner ID appears inside `lastUserInput` or `rootConversationId`).
-  if JQ_BIN=$(find_jq); then
-    IDS=$(printf '%s' "$PAYLOAD" | "$JQ_BIN" -r '[.conversationId // "", .rootConversationId // ""] | @tsv' 2>/dev/null) || passthrough
-    CID="${IDS%%$'\t'*}"
-    RCID="${IDS#*$'\t'}"
-    if [ "$CID" != "$OWNER" ] || { [ -n "$RCID" ] && [ "$RCID" != "$OWNER" ]; }; then
-      passthrough
+if [ "$EVENT" != "SessionStart" ]; then
+  OURS=1
+  # Fast-path 1: no active Antigravity walkthrough -> exit without starting Node (~1 ms).
+  if [ ! -s "$BRIDGE/owner" ] || [ "$(read_trimmed "$BRIDGE/harness")" != "antigravity" ]; then
+    OURS=0
+  else
+    OWNER=$(read_trimmed "$BRIDGE/owner")
+    if [ -z "$OWNER" ]; then
+      OURS=0
+    # Fast-path 2: exact JSON field check so non-owner sessions and subagents never start Node
+    # (even if the owner ID appears inside `lastUserInput` or `rootConversationId`).
+    elif JQ_BIN=$(find_jq); then
+      if IDS=$(printf '%s' "$PAYLOAD" | "$JQ_BIN" -r '[.conversationId // "", .rootConversationId // ""] | @tsv' 2>/dev/null); then
+        CID="${IDS%%$'\t'*}"
+        RCID="${IDS#*$'\t'}"
+        if [ "$CID" != "$OWNER" ] || { [ -n "$RCID" ] && [ "$RCID" != "$OWNER" ]; }; then
+          OURS=0
+        fi
+      else
+        OURS=0
+      fi
     fi
   fi
+  [ "$OURS" = 1 ] || may_start_a_walkthrough || passthrough
 fi
 
 # Locate Node even when Antigravity launches hooks with a minimal GUI PATH.

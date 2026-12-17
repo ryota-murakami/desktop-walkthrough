@@ -105,4 +105,8 @@ export interface BridgePaths {
   mirrorLive: string
   transcriptCache: string
   lock: string
+  /** `bridge/rules.json`: the last hand-over of the rules (issue 101). */
+  rules: string
+  /** `bridge/rules-failed.json`: the hand-overs of one session that failed in a row. */
+  rulesFailed: string
 }

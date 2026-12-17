@@ -1,0 +1,232 @@
+/**
+ * The hand-over of a walkthrough's rules on Antigravity (issue 101).
+ *
+ * Why it exists: a rule file the agent must choose to read is skipped. On Antigravity the bridge puts every rule
+ * file into the conversation as one injected user message at `PreInvocation`, so the model request that follows
+ * holds them. This module decides when that is due, reads the files, and keeps the two small files that remember
+ * it: `bridge/rules.json` (the last hand-over) and `bridge/rules-failed.json` (failed tries in a row).
+ * The message's text and the record's shape are the shared ones of hooks/rules.ts, which Claude Code's Bridge uses
+ * too. Called by `handleHookEvent` in hooks.ts.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import {
+  RULES_AGE_LIMIT_MS,
+  RULES_FAILURE_LIMIT,
+  parseRulesList,
+  parseRulesRecord,
+  rulePath,
+  rulesFailedLine,
+  rulesFor,
+  rulesHandedLine,
+  rulesMessage,
+  rulesState,
+  type RuleText,
+  type RulesMessage,
+  type RulesRecord,
+  type RulesWhy,
+} from '../../../hooks/rules'
+import { atomicWrite, logBridgeError, readJson } from './fs'
+import type { BridgePaths } from './types'
+
+/** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
+const PLUGIN_NAME = 'desktop-walkthrough'
+
+/** Where the bridge finds the rule files: the plugin's folder and the user's home folder. */
+export interface RulesRoots {
+  /** The plugin's folder, which holds `scripts/rules`. */
+  pluginRoot: string
+  /** The user's home folder, for a path of the list that begins with `~/`. */
+  home: string
+}
+
+/** `bridge/rules-failed.json`: the tries of one session that failed in a row. */
+interface RulesFailures {
+  /** The session the tries belong to. */
+  session: string
+  /** How many hand-overs failed in a row. */
+  count: number
+  /** Why the last one failed. */
+  reason: string
+  /** True once the agent was told to read the rules itself. */
+  told: boolean
+}
+
+/**
+ * The folders the rule files are read from, as this process finds them.
+ *
+ * The plugin's folder is three folders above this file: `packages/agy-bridge/src` in a test, and
+ * `packages/agy-bridge/dist` for the committed bundle.
+ *
+ * @returns The plugin's folder and the home folder.
+ *
+ * @example
+ * defaultRulesRoots() // => { pluginRoot: '/Users/u/.gemini/config/plugins/desktop-walkthrough', home: '/Users/u' }
+ */
+export function defaultRulesRoots(): RulesRoots {
+  return {
+    pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..'),
+    home: os.homedir(),
+  }
+}
+
+/** Read the record of the last hand-over; undefined when there is none or it cannot be read as one. */
+function readRulesRecord(p: BridgePaths): RulesRecord | undefined {
+  try {
+    return parseRulesRecord(fs.readFileSync(p.rules, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+/** Read this session's failed tries; a file of another session, or none, counts as no failure. */
+function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
+  const failures = readJson<Partial<RulesFailures>>(p.rulesFailed)
+  if (failures?.session !== sessionId || typeof failures.count !== 'number') {
+    return { session: sessionId, count: 0, reason: '', told: false }
+  }
+  return {
+    session: sessionId,
+    count: failures.count,
+    reason: typeof failures.reason === 'string' ? failures.reason : '',
+    told: failures.told === true,
+  }
+}
+
+/**
+ * Say whether the rules are due for a session, and why.
+ *
+ * Called at `PreInvocation`. Antigravity's hooks report no compaction, so the rules are handed over again when
+ * the last time is older than {@link RULES_AGE_LIMIT_MS}.
+ *
+ * @param p - Resolved bridge paths.
+ * @param sessionId - The conversation that owns the walkthrough.
+ * @param nowMs - The time, in milliseconds.
+ * @returns
+ * - `start`: nothing was handed to this session
+ * - `age`: the last hand-over is older than the limit
+ * - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row
+ *
+ * @example
+ * rulesDue(p, 'conv-1', Date.now()) // => 'start' in a session that was handed nothing
+ */
+export function rulesDue(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy | undefined {
+  if (readRulesFailures(p, sessionId).count >= RULES_FAILURE_LIMIT) return undefined
+  const record = readRulesRecord(p)
+  if (rulesState(record, sessionId) === 'none' || record === undefined) return 'start'
+  return nowMs - record.at > RULES_AGE_LIMIT_MS ? 'age' : undefined
+}
+
+/**
+ * Read the rule files of `scripts/rules` and build the message that hands them over to an Antigravity agent.
+ *
+ * @param roots - Where the plugin's folder and the home folder are.
+ * @returns The message; a file that cannot be read is named in it as missing.
+ * @throws When `scripts/rules` cannot be read.
+ *
+ * @example
+ * composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
+ */
+export function composeRules(roots: RulesRoots): RulesMessage {
+  const list = fs.readFileSync(path.join(roots.pluginRoot, 'scripts', 'rules'), 'utf8')
+  const texts: RuleText[] = rulesFor(parseRulesList(list), 'antigravity').map((file) => {
+    try {
+      return { file, text: fs.readFileSync(rulePath(file, roots.pluginRoot, roots.home), 'utf8') }
+    } catch {
+      // Named in the message as missing; the others are still handed over
+      return { file, text: undefined }
+    }
+  })
+  return rulesMessage(texts)
+}
+
+/**
+ * Record a hand-over that reached Antigravity: the rules are in force from this request on.
+ *
+ * Called only after the hook's output was written, so a broken pipe never counts as a hand-over.
+ *
+ * @param p - Resolved bridge paths.
+ * @param sessionId - The conversation the message was handed to.
+ * @param message - What was handed over.
+ * @param why - What made it due.
+ * @param nowMs - The time, in milliseconds.
+ *
+ * @example
+ * commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now())
+ */
+export function commitRulesHandOver(
+  p: BridgePaths,
+  sessionId: string,
+  message: RulesMessage,
+  why: RulesWhy,
+  nowMs: number,
+): void {
+  const record: RulesRecord = {
+    session: sessionId,
+    state: 'in force',
+    at: nowMs,
+    why,
+    files: message.files,
+    missing: message.missing,
+  }
+  atomicWrite(p.rules, `${JSON.stringify(record)}\n`)
+  fs.rmSync(p.rulesFailed, { force: true })
+  if (message.missing.length > 0) {
+    logBridgeError(p, 'rules', `not handed over, missing: ${message.missing.join(', ')} (scripts/rules)`)
+  }
+}
+
+/**
+ * Count a hand-over that failed, and say so in `bridge/errors.txt`.
+ *
+ * @param p - Resolved bridge paths.
+ * @param sessionId - The conversation the hand-over was for.
+ * @param error - What went wrong (the list could not be read, the hook's output could not be written).
+ *
+ * @example
+ * noteRulesFailure(p, 'conv-1', new Error('EPIPE'))
+ */
+export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error)
+  const failures = readRulesFailures(p, sessionId)
+  logBridgeError(p, 'rules', `the hand-over failed (${reason})`)
+  try {
+    atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, count: failures.count + 1, reason })}\n`)
+  } catch (err) {
+    logBridgeError(p, 'rules noteRulesFailure', err)
+  }
+}
+
+/**
+ * Decide whether a command that acts on another app may run, by where the rules stand.
+ *
+ * Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
+ * when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
+ * or when a hand-over failed: the next `PreInvocation` injects them, and the command runs when it is sent again.
+ *
+ * @param p - Resolved bridge paths.
+ * @param sessionId - The conversation that owns the walkthrough.
+ * @returns
+ * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself)
+ * - the reason the call is denied with
+ *
+ * @example
+ * holdForRules(p, 'conv-1') // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
+ */
+export function holdForRules(p: BridgePaths, sessionId: string): string | undefined {
+  if (rulesState(readRulesRecord(p), sessionId) !== 'none') return undefined
+  const failures = readRulesFailures(p, sessionId)
+  if (failures.count < RULES_FAILURE_LIMIT) return rulesHandedLine(PLUGIN_NAME)
+  // Told once already: a walkthrough is not left stuck behind a hand-over that cannot be made
+  if (failures.told) return undefined
+  try {
+    atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, told: true })}\n`)
+  } catch (err) {
+    logBridgeError(p, 'rules holdForRules', err)
+    return undefined
+  }
+  return rulesFailedLine(PLUGIN_NAME, failures.reason)
+}

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 // src/fs.ts
 /**
 * Shared state-folder paths and atomic file helpers for the Antigravity bridge.
@@ -50,7 +51,9 @@ function resolvePaths(customHome) {
 		mirrorTranscript: path.join(bridge, "mirror-transcript.json"),
 		mirrorLive: path.join(bridge, "mirror-live.json"),
 		transcriptCache: path.join(bridge, "transcript-cache.json"),
-		lock: path.join(bridge, "bridge.lock")
+		lock: path.join(bridge, "bridge.lock"),
+		rules: path.join(bridge, "rules.json"),
+		rulesFailed: path.join(bridge, "rules-failed.json")
 	};
 }
 /**
@@ -801,11 +804,31 @@ var OPAQUE_PROGRAMS = /* @__PURE__ */ new Set([
 	"bunx",
 	"pnpm"
 ]);
+/** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
+var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
+	"start",
+	"resume",
+	"end",
+	"clear"
+]);
 /**
-* In a command that cannot be read word by word: text that looks like a command that waits. `dw` is found by its
-* name or by the manual's `$DW` / `${DW}` (so `command "$DW" front w-42` waits), with the quote that closes it.
+* In a command that cannot be read word by word: the pattern for text that looks like one of the given `dw`
+* commands, or like `agent-desktop`. `dw` is found by its name or by the manual's `$DW` / `${DW}` (so
+* `command "$DW" front w-42` is found), with the quote that closes it.
+*
+* Called twice below, so that the two patterns are built from one list of commands.
+*
+* @param subcommands - The `dw` commands to find (`note` with `--code` is always among them).
+* @returns The pattern.
 */
-var ACTING_TEXT = /agent-desktop|(?:(?:^|[\s;&|(/"'`])dw|\$\{?DW\}?)["']?\s+(?:(?:ad|press|click-xy|front|stage|code|term|debug|keycast|layout|focus-chat|start|resume|end|clear)(?:\s|$)|note\s[^;&|\n]*--code(?:[\s=]|$))/;
+function actingText(subcommands) {
+	const names = [...subcommands].join("|");
+	return new RegExp(`agent-desktop|(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`);
+}
+/** Text that looks like a command that waits while the user types. */
+var ACTING_TEXT = actingText(HELD_SUBCOMMANDS);
+/** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
+var APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)));
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd) {
 	if (isAgentDesktopExecutable(cmd)) return true;
@@ -849,6 +872,242 @@ function waitsWhileTyping(command) {
 	const commands = simpleCommands(command);
 	if (commands.some(actsOnAnotherApp)) return true;
 	return commands.some(isOpaque) && ACTING_TEXT.test(command);
+}
+/**
+* True for a shell command that acts on another app: what the rules of a walkthrough must be in force for.
+*
+* Why it exists: the bridges hand the rules of a walkthrough to the agent as a message (issue 101), and a command
+* that acts is held until the request that carries that message was sent. {@link waitsWhileTyping} also holds the
+* commands that begin or end a walkthrough (`dw start`, `dw resume`, `dw end`, `dw clear`): those must run without
+* the rules, or a walkthrough could neither begin nor be closed.
+* Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`, before a command runs.
+*
+* @param command - The command's text.
+* @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough.
+*
+* @example
+* actsOnAnApp('$DW front w-42')              // true
+* actsOnAnApp('$DW start --name demo')       // false
+* actsOnAnApp('$DW end')                     // false
+* actsOnAnApp('$DW say "次は dw press です"')   // false
+*/
+function actsOnAnApp(command) {
+	const commands = simpleCommands(command);
+	if (commands.some((cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd))) return true;
+	return commands.some(isOpaque) && APP_ACTING_TEXT.test(command);
+}
+/**
+* True for a shell command that begins a walkthrough: `dw start` or `dw resume` among its simple commands.
+*
+* Why it exists: the session that runs it becomes the walkthrough's owner inside that call, so a command that acts
+* in the same call is checked before anyone owns the walkthrough. The bridges refuse the two together.
+* Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
+*
+* @param command - The command's text.
+* @returns True when one of its simple commands is `dw start` or `dw resume`.
+*
+* @example
+* startsAWalkthrough('$DW start --name demo && $DW front w-42')   // true
+* startsAWalkthrough('$DW say "dw start は済んでいます"')            // false
+*/
+function startsAWalkthrough(command) {
+	return simpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"));
+}
+/** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
+function beginsOrEndsAWalkthrough(cmd) {
+	return isDwExecutable(cmd) && LIFECYCLE_SUBCOMMANDS.has(cmd.firstArg ?? "");
+}
+// ../../hooks/rules.ts
+/** How the rules message begins: by this a bridge tells it from a message the person wrote. */
+var RULES_MESSAGE_START = "[desktop-walkthrough] The rules of this walkthrough";
+/**
+* Read `scripts/rules`.
+*
+* @param list - The file's text: one rule file a line, as `<name> <path> [<harness>]`; `#` begins a comment.
+* @returns The rule files in the list's order. A line without a path is passed over.
+*
+* @example
+* parseRulesList('skill SKILL.md\nantigravity references/antigravity.md antigravity\n')
+* // => [{ name: 'skill', path: 'SKILL.md' }, { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' }]
+*/
+function parseRulesList(list) {
+	const files = [];
+	for (const line of list.split("\n")) {
+		const [name, path, harness] = line.replace(/#.*$/, "").trim().split(/\s+/);
+		if (name === void 0 || name === "" || path === void 0) continue;
+		files.push(harness === "antigravity" || harness === "claude" ? {
+			name,
+			path,
+			harness
+		} : {
+			name,
+			path
+		});
+	}
+	return files;
+}
+/**
+* The rule files one harness is given.
+*
+* @param files - Every file of the list.
+* @param harness - The harness the agent runs in.
+* @returns The files without those another harness alone is given.
+*
+* @example
+* rulesFor([{ name: 'skill', path: 'SKILL.md' }, { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' }], 'claude')
+* // => [{ name: 'skill', path: 'SKILL.md' }]
+*/
+function rulesFor(files, harness) {
+	return files.filter((file) => file.harness === void 0 || file.harness === harness);
+}
+/**
+* Where a rule file is on disk.
+*
+* @param file - The file of the list.
+* @param pluginRoot - The plugin's folder, absolute.
+* @param home - The user's home folder, absolute.
+* @returns The absolute path: under `home` for a path that begins with `~/`, under `pluginRoot` otherwise.
+*
+* @example
+* rulePath({ name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' }, '/p', '/Users/u')
+* // => '/Users/u/.config/desktop-walkthrough/notes.md'
+*/
+function rulePath(file, pluginRoot, home) {
+	if (file.path.startsWith("~/")) return `${home}/${file.path.slice(2)}`;
+	return file.path.startsWith("/") ? file.path : `${pluginRoot}/${file.path}`;
+}
+/**
+* Build the message that hands the rules over.
+*
+* Every file is in it whole, under a line that names it, between a first and a last line of the plugin's own. A
+* file that could not be read is named where it would stand, so the agent knows what it did not get.
+*
+* @param texts - The files in the list's order, each with its text (undefined when it could not be read).
+* @returns The message, the files it holds and the names of those it misses.
+*
+* @example
+* rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }]).text
+* // => '[desktop-walkthrough] The rules of this walkthrough, …\n\n===== hud: references/hud.md =====\n# The HUD\n\n[desktop-walkthrough] End of the rules: 1 file.'
+*/
+function rulesMessage(texts) {
+	const files = [];
+	const missing = [];
+	const parts = [`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.`];
+	for (const { file, text } of texts) {
+		if (text === void 0) {
+			missing.push(file.name);
+			parts.push(`===== ${file.name}: ${file.path} is missing =====`);
+			continue;
+		}
+		files.push({
+			name: file.name,
+			chars: text.length
+		});
+		parts.push(`===== ${file.name}: ${file.path} =====\n${text.endsWith("\n") ? text : `${text}\n`}`);
+	}
+	parts.push(`[desktop-walkthrough] End of the rules: ${files.length} ${files.length === 1 ? "file" : "files"}.`);
+	return {
+		text: parts.join("\n\n"),
+		files,
+		missing
+	};
+}
+/**
+* Where a session's rules stand, from the record on disk.
+*
+* @param record - `bridge/rules.json` as it was read, or undefined when there is none or it cannot be read.
+* @param session - The session that asks.
+* @returns
+* - The record's state, for the session the record names
+* - `none` for another session's record and for no record
+*
+* @example
+* rulesState({ session: 'a', state: 'handed', at: 1, why: 'start', files: [], missing: [] }, 'a') // => 'handed'
+* rulesState({ session: 'a', state: 'handed', at: 1, why: 'start', files: [], missing: [] }, 'b') // => 'none'
+*/
+function rulesState(record, session) {
+	return record !== void 0 && record.session === session ? record.state : "none";
+}
+/** True for a value that is one entry of a record's `files`. */
+function isFileEntry(value) {
+	return typeof value === "object" && value !== null && "name" in value && "chars" in value && typeof value.name === "string" && typeof value.chars === "number";
+}
+/** True for a value that is a {@link RulesWhy}. */
+function isRulesWhy(value) {
+	return value === "start" || value === "before acting" || value === "compaction" || value === "lost" || value === "age";
+}
+/**
+* Read `bridge/rules.json`.
+*
+* @param text - The file's text.
+* @returns
+* - The record, for text that holds a session, a state and a time
+* - undefined for anything else: a broken file counts as no hand-over, so the rules are handed over again
+*
+* @example
+* parseRulesRecord('{"session":"a","state":"in force","at":5,"why":"start","files":[],"missing":[]}')?.state // => 'in force'
+* parseRulesRecord('not json') // => undefined
+*/
+function parseRulesRecord(text) {
+	let value;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		return;
+	}
+	if (typeof value !== "object" || value === null) return void 0;
+	if (!("session" in value) || !("state" in value) || !("at" in value)) return void 0;
+	if (typeof value.session !== "string" || typeof value.at !== "number") return void 0;
+	if (value.state !== "handed" && value.state !== "in force") return void 0;
+	return {
+		session: value.session,
+		state: value.state,
+		at: value.at,
+		why: "why" in value && isRulesWhy(value.why) ? value.why : "start",
+		files: "files" in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
+		missing: "missing" in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === "string") : []
+	};
+}
+/**
+* The answer to a command that acts and is held: the rules were handed over just now, or wait for the next request.
+*
+* @param plugin - The plugin's name, as the harness shows it.
+* @returns The line.
+*
+* @example
+* rulesHandedLine('desktop-walkthrough')
+* // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.'
+*/
+function rulesHandedLine(plugin) {
+	return `${plugin}: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.`;
+}
+/**
+* The answer to a call that starts a walkthrough and acts in one go.
+*
+* @param plugin - The plugin's name.
+* @returns The line.
+*
+* @example
+* rulesOwnCallLine('desktop-walkthrough')
+* // => 'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.'
+*/
+function rulesOwnCallLine(plugin) {
+	return `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`;
+}
+/**
+* The answer to a command that acts once the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row: the agent
+* is told to read the rules itself, and the commands that act are run from then on.
+*
+* @param plugin - The plugin's name.
+* @param reason - Why the last hand-over failed.
+* @returns The line.
+*
+* @example
+* rulesFailedLine('desktop-walkthrough', 'session.append denied: busy')
+* // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.'
+*/
+function rulesFailedLine(plugin, reason) {
+	return `${plugin}: the plugin could not hand you the rules (${reason}). Run $DW rules, then $DW rules <name> for each file it lists, then go on.`;
 }
 // src/classify.ts
 /**
@@ -1110,6 +1369,191 @@ function peekUnreadJsonl(filePath, offsetPath) {
 */
 function commitOffset(offsetPath, offset) {
 	atomicWrite(offsetPath, `${Math.max(0, Math.floor(offset))}\n`);
+}
+// src/rules.ts
+/**
+* The hand-over of a walkthrough's rules on Antigravity (issue 101).
+*
+* Why it exists: a rule file the agent must choose to read is skipped. On Antigravity the bridge puts every rule
+* file into the conversation as one injected user message at `PreInvocation`, so the model request that follows
+* holds them. This module decides when that is due, reads the files, and keeps the two small files that remember
+* it: `bridge/rules.json` (the last hand-over) and `bridge/rules-failed.json` (failed tries in a row).
+* The message's text and the record's shape are the shared ones of hooks/rules.ts, which Claude Code's Bridge uses
+* too. Called by `handleHookEvent` in hooks.ts.
+*/
+/** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
+var PLUGIN_NAME = "desktop-walkthrough";
+/**
+* The folders the rule files are read from, as this process finds them.
+*
+* The plugin's folder is three folders above this file: `packages/agy-bridge/src` in a test, and
+* `packages/agy-bridge/dist` for the committed bundle.
+*
+* @returns The plugin's folder and the home folder.
+*
+* @example
+* defaultRulesRoots() // => { pluginRoot: '/Users/u/.gemini/config/plugins/desktop-walkthrough', home: '/Users/u' }
+*/
+function defaultRulesRoots() {
+	return {
+		pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
+		home: os.homedir()
+	};
+}
+/** Read the record of the last hand-over; undefined when there is none or it cannot be read as one. */
+function readRulesRecord(p) {
+	try {
+		return parseRulesRecord(fs.readFileSync(p.rules, "utf8"));
+	} catch {
+		return;
+	}
+}
+/** Read this session's failed tries; a file of another session, or none, counts as no failure. */
+function readRulesFailures(p, sessionId) {
+	const failures = readJson(p.rulesFailed);
+	if (failures?.session !== sessionId || typeof failures.count !== "number") return {
+		session: sessionId,
+		count: 0,
+		reason: "",
+		told: false
+	};
+	return {
+		session: sessionId,
+		count: failures.count,
+		reason: typeof failures.reason === "string" ? failures.reason : "",
+		told: failures.told === true
+	};
+}
+/**
+* Say whether the rules are due for a session, and why.
+*
+* Called at `PreInvocation`. Antigravity's hooks report no compaction, so the rules are handed over again when
+* the last time is older than {@link RULES_AGE_LIMIT_MS}.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation that owns the walkthrough.
+* @param nowMs - The time, in milliseconds.
+* @returns
+* - `start`: nothing was handed to this session
+* - `age`: the last hand-over is older than the limit
+* - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row
+*
+* @example
+* rulesDue(p, 'conv-1', Date.now()) // => 'start' in a session that was handed nothing
+*/
+function rulesDue(p, sessionId, nowMs) {
+	if (readRulesFailures(p, sessionId).count >= 3) return void 0;
+	const record = readRulesRecord(p);
+	if (rulesState(record, sessionId) === "none" || record === void 0) return "start";
+	return nowMs - record.at > 72e5 ? "age" : void 0;
+}
+/**
+* Read the rule files of `scripts/rules` and build the message that hands them over to an Antigravity agent.
+*
+* @param roots - Where the plugin's folder and the home folder are.
+* @returns The message; a file that cannot be read is named in it as missing.
+* @throws When `scripts/rules` cannot be read.
+*
+* @example
+* composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
+*/
+function composeRules(roots) {
+	return rulesMessage(rulesFor(parseRulesList(fs.readFileSync(path.join(roots.pluginRoot, "scripts", "rules"), "utf8")), "antigravity").map((file) => {
+		try {
+			return {
+				file,
+				text: fs.readFileSync(rulePath(file, roots.pluginRoot, roots.home), "utf8")
+			};
+		} catch {
+			return {
+				file,
+				text: void 0
+			};
+		}
+	}));
+}
+/**
+* Record a hand-over that reached Antigravity: the rules are in force from this request on.
+*
+* Called only after the hook's output was written, so a broken pipe never counts as a hand-over.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the message was handed to.
+* @param message - What was handed over.
+* @param why - What made it due.
+* @param nowMs - The time, in milliseconds.
+*
+* @example
+* commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now())
+*/
+function commitRulesHandOver(p, sessionId, message, why, nowMs) {
+	const record = {
+		session: sessionId,
+		state: "in force",
+		at: nowMs,
+		why,
+		files: message.files,
+		missing: message.missing
+	};
+	atomicWrite(p.rules, `${JSON.stringify(record)}\n`);
+	fs.rmSync(p.rulesFailed, { force: true });
+	if (message.missing.length > 0) logBridgeError(p, "rules", `not handed over, missing: ${message.missing.join(", ")} (scripts/rules)`);
+}
+/**
+* Count a hand-over that failed, and say so in `bridge/errors.txt`.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the hand-over was for.
+* @param error - What went wrong (the list could not be read, the hook's output could not be written).
+*
+* @example
+* noteRulesFailure(p, 'conv-1', new Error('EPIPE'))
+*/
+function noteRulesFailure(p, sessionId, error) {
+	const reason = error instanceof Error ? error.message : String(error);
+	const failures = readRulesFailures(p, sessionId);
+	logBridgeError(p, "rules", `the hand-over failed (${reason})`);
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			count: failures.count + 1,
+			reason
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules noteRulesFailure", err);
+	}
+}
+/**
+* Decide whether a command that acts on another app may run, by where the rules stand.
+*
+* Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
+* when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
+* or when a hand-over failed: the next `PreInvocation` injects them, and the command runs when it is sent again.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation that owns the walkthrough.
+* @returns
+* - undefined: the command may run (the rules were handed over, or the agent was told to read them itself)
+* - the reason the call is denied with
+*
+* @example
+* holdForRules(p, 'conv-1') // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
+*/
+function holdForRules(p, sessionId) {
+	if (rulesState(readRulesRecord(p), sessionId) !== "none") return void 0;
+	const failures = readRulesFailures(p, sessionId);
+	if (failures.count < 3) return rulesHandedLine(PLUGIN_NAME);
+	if (failures.told) return void 0;
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			told: true
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules holdForRules", err);
+		return;
+	}
+	return rulesFailedLine(PLUGIN_NAME, failures.reason);
 }
 /** Long tool input/output clipping limits (matches `hooks/mirror.ts`). */
 var HEAD_LINES = 40;
@@ -1484,6 +1928,7 @@ function applyTranscriptSteps(state, steps) {
 		if (step.type === "USER_INPUT" && typeof step.content === "string") {
 			const extracted = extractUserRequest(step.content);
 			if (!extracted) continue;
+			if (extracted.text.startsWith("[desktop-walkthrough] The rules of this walkthrough")) continue;
 			if (extracted.origin === "composer") {
 				if (clearTurnUnresolvedRunning(state)) rowsMutated = true;
 				state.unresolvedTools = [];
@@ -1947,6 +2392,34 @@ function syncTranscript(p, sessionId, transcriptPath, overrideBusy, _now = Date.
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
 var TYPING_WAIT_LIMIT_MS = 9e4;
 var TYPING_POLL_MS = 200;
+/**
+* Prepare the hand-over of the rules when it is due for this session (issue 101).
+*
+* Called at `PreInvocation` for the owner of a live walkthrough: the injected message rides the model request
+* that follows. A list that cannot be read counts as a failed hand-over, and the hook answers as it did before.
+*
+* @returns The step and its commit, or undefined when nothing is due or the rules could not be read.
+*/
+function dueRules(p, sid, nowMs, deps) {
+	const why = rulesDue(p, sid, nowMs);
+	if (why === void 0) return void 0;
+	try {
+		const message = composeRules(deps.rulesRoots ?? defaultRulesRoots());
+		return {
+			step: { userMessage: message.text },
+			commit: () => {
+				try {
+					commitRulesHandOver(p, sid, message, why, nowMs);
+				} catch (err) {
+					logBridgeError(p, "PreInvocation commitRulesHandOver", err);
+				}
+			}
+		};
+	} catch (err) {
+		noteRulesFailure(p, sid, err);
+		return;
+	}
+}
 /** Synchronous sleep using Atomics.wait (zero CPU spin, works cleanly in Node CLI). */
 function defaultSleepMs(ms) {
 	const sab = new SharedArrayBuffer(4);
@@ -2229,6 +2702,16 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			exitCode: 0
 		};
 	}
+	if (event === "PreToolUse") {
+		const command = commandOfTool(payload.toolCall?.name ?? "", payload.toolCall?.args ?? {});
+		if (command !== "" && startsAWalkthrough(command) && actsOnAnApp(command)) return {
+			stdout: {
+				decision: "deny",
+				reason: rulesOwnCallLine("desktop-walkthrough")
+			},
+			exitCode: 0
+		};
+	}
 	if (!isAntigravityOwner(p, conversationId)) return passthrough(event);
 	const sid = conversationId;
 	const hudUp = isHudAlive(p, now());
@@ -2282,6 +2765,16 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		}
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
+		if (hudUp && actsOnAnApp(commandOfTool(toolName, args))) {
+			const held = holdForRules(p, sid);
+			if (held !== void 0) return {
+				stdout: {
+					decision: "deny",
+					reason: held
+				},
+				exitCode: 0
+			};
+		}
 		const isGui = isGuiToolCall(toolName, args);
 		const holdsForTyping = holdsWhileTyping(toolName, args);
 		const toolClass = classifyAntigravityTool(toolName, args);
@@ -2401,7 +2894,12 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			processControlBatch(p, now(), activeTurnId);
 		}
 		const pendingInbox = peekInboxPrompts(p);
-		if (pendingInbox) return publishInboxDelivery(p, event, { injectSteps: [{ userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
+		const rules = hudUp ? dueRules(p, sid, now(), deps) : void 0;
+		if (pendingInbox) {
+			const delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
+			rules?.commit();
+			return delivered;
+		}
 		if (isStopOn(p)) {
 			clearToolRunning(p);
 			tryWriteBridgeState(p, event, {
@@ -2430,6 +2928,21 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
 		});
 		if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, true, now());
+		if (rules !== void 0) {
+			const stdoutObj = { injectSteps: [rules.step] };
+			if (deps.writeStdout) try {
+				deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`);
+			} catch (err) {
+				noteRulesFailure(p, sid, err);
+				throw err;
+			}
+			rules.commit();
+			return {
+				stdout: stdoutObj,
+				exitCode: 0,
+				...deps.writeStdout ? { stdoutWritten: true } : {}
+			};
+		}
 		return {
 			stdout: {},
 			exitCode: 0

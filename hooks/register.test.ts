@@ -2634,7 +2634,7 @@ test('right after dw start the session is handed every rule file as one message'
 //   command hands them over and is refused, a second one in the same response is refused without a second
 //   hand-over, and after the model's next request the command runs;
 //   fails_when=a click or a key runs while the rules are only on their way, the rules are appended once per
-//   refused command (75 KB each), or the command stays refused after the request that carried them;
+//   refused command (over 100,000 characters each), or the command stays refused after the request that carried them;
 //   seam=the Bridge's own hooks: tool.call and turn.step raised as the engine raises them;
 //   no_claim=that the engine sends an appended message with its next request (a prototype measured it: issue 101)
 test('a command that acts is refused until the model was sent the rules, and they are handed over once', async ($, on) => {
@@ -2734,7 +2734,7 @@ test('a line for the bar, a page and the end of a walkthrough are never held for
 
 // Value: protects=issue 101: a subagent's commands and the commands of a session that does not own the HUD are
 //   left alone: nothing is refused and nothing is appended to a conversation that runs no walkthrough;
-//   fails_when=every Claude Code session on this Mac is handed 75 KB of rules, or a subagent's command is refused
+//   fails_when=every Claude Code session on this Mac is handed over 100,000 characters of rules, or a subagent's command is refused
 //   with a line that only the main conversation can act on;
 //   seam=the Bridge's own tool.call hook;
 //   no_claim=what the owner's own hooks do (the tests above)
@@ -2794,7 +2794,7 @@ test('after a compaction the rules are handed over again at once', async ($, on)
 
 // Value: protects=issue 101: the rules are handed over again only when the main conversation was really compacted.
 //   A precompute installs nothing, a subagent compacts its own transcript, and a refused compaction changes nothing;
-//   fails_when=each of these adds 75 KB of rules to a conversation that still holds them;
+//   fails_when=each of these adds over 100,000 characters of rules to a conversation that still holds them;
 //   seam=the Bridge's own session.compact hook;
 //   no_claim=the engine's own rules for a precompute
 test("a precompute, a subagent's compaction and a refused compaction leave the rules in force", async ($, on) => {
@@ -2821,7 +2821,7 @@ test("a precompute, a subagent's compaction and a refused compaction leave the r
 //   conversation that was rewound to a point before the hand-over (or restarted while the message still waited)
 //   is handed the rules again when its next turn begins, and a conversation that still holds them is not;
 //   fails_when=after a rewind the record still says "in force" and the agent acts without the rules, or every
-//   turn of a walkthrough appends the rules again (75 KB a turn);
+//   turn of a walkthrough appends the rules again (over 100,000 characters a turn);
 //   seam=the Bridge's own turn.start hook; the read of the conversation by the row's name is the test's bottom hook;
 //   no_claim=that the engine leaves a cut row out of that read (its documentation says so)
 test('a conversation that lost the rules is handed them again when its next turn begins, one that holds them is not', async ($, on) => {

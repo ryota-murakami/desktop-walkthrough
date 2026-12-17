@@ -8,8 +8,11 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 
+import { actsOnAnApp, startsAWalkthrough } from '../../../hooks/commands'
+import { rulesOwnCallLine } from '../../../hooks/rules'
 import {
   classifyAntigravityTool,
+  commandOfTool,
   describeAntigravityTool,
   holdsWhileTyping,
   isGuiToolCall,
@@ -36,8 +39,17 @@ import {
   writeAck,
   writeBridgeState,
 } from './fs'
+import {
+  commitRulesHandOver,
+  composeRules,
+  defaultRulesRoots,
+  holdForRules,
+  noteRulesFailure,
+  rulesDue,
+  type RulesRoots,
+} from './rules'
 import { syncTranscript } from './transcript'
-import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse } from './types'
+import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse, InjectedStep } from './types'
 
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
 const TYPING_WAIT_LIMIT_MS = 90_000
@@ -49,6 +61,44 @@ export interface HookRuntimeDeps {
   sleepMs?: (ms: number) => void
   writeStdout?: (text: string) => void
   commitPreToolHudState?: (p: BridgePaths, write: PreToolHudWrite) => PreToolCommitResult
+  /** Where the rule files are read from; the plugin's own folder and the home folder when left out. */
+  rulesRoots?: RulesRoots
+}
+
+/** A hand-over of the rules that is due: the step to inject, and what records it once the output is written. */
+interface DueRules {
+  step: InjectedStep
+  /** Record the hand-over; called only after the hook's output was written. */
+  commit: () => void
+}
+
+/**
+ * Prepare the hand-over of the rules when it is due for this session (issue 101).
+ *
+ * Called at `PreInvocation` for the owner of a live walkthrough: the injected message rides the model request
+ * that follows. A list that cannot be read counts as a failed hand-over, and the hook answers as it did before.
+ *
+ * @returns The step and its commit, or undefined when nothing is due or the rules could not be read.
+ */
+function dueRules(p: BridgePaths, sid: string, nowMs: number, deps: HookRuntimeDeps): DueRules | undefined {
+  const why = rulesDue(p, sid, nowMs)
+  if (why === undefined) return undefined
+  try {
+    const message = composeRules(deps.rulesRoots ?? defaultRulesRoots())
+    return {
+      step: { userMessage: message.text },
+      commit: () => {
+        try {
+          commitRulesHandOver(p, sid, message, why, nowMs)
+        } catch (err) {
+          logBridgeError(p, 'PreInvocation commitRulesHandOver', err)
+        }
+      },
+    }
+  } catch (err) {
+    noteRulesFailure(p, sid, err)
+    return undefined
+  }
 }
 
 /** Synchronous sleep using Atomics.wait (zero CPU spin, works cleanly in Node CLI). */
@@ -436,6 +486,15 @@ export function handleHookEvent(
     return { stdout: {}, exitCode: 0 }
   }
 
+  // A walkthrough starts in a call of its own: the session owns it only once that call ran, so an action in the
+  // same call would run before the rules can be handed over (issue 101). Asked of any main conversation.
+  if (event === 'PreToolUse') {
+    const command = commandOfTool(payload.toolCall?.name ?? '', payload.toolCall?.args ?? {})
+    if (command !== '' && startsAWalkthrough(command) && actsOnAnApp(command)) {
+      return { stdout: { decision: 'deny', reason: rulesOwnCallLine('desktop-walkthrough') }, exitCode: 0 }
+    }
+  }
+
   // Re-verify active ownership (protects against delayed hooks after `dw end` or harness switch).
   if (!isAntigravityOwner(p, conversationId)) {
     return passthrough(event)
@@ -496,6 +555,12 @@ export function handleHookEvent(
     }
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
+    // A command that acts on another app runs only once the rules of the walkthrough were handed over: the next
+    // PreInvocation injects them, and the command runs when it is sent again
+    if (hudUp && actsOnAnApp(commandOfTool(toolName, args))) {
+      const held = holdForRules(p, sid)
+      if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
+    }
     const isGui = isGuiToolCall(toolName, args)
     // Only what acts on another app, or closes the HUD or starts it anew, waits for a user who types; what only
     // shows something on the HUD does not
@@ -632,13 +697,21 @@ export function handleHookEvent(
     }
     // Step 3: peek unread HUD inbox prompts (commit + ack only after stdout flushes completely).
     const pendingInbox = peekInboxPrompts(p)
+    // The rules of the walkthrough, when this session was not handed them yet: they go first, so the model reads
+    // them before the person's message (issue 101). A walkthrough that is stopped gets its stop notice alone.
+    const rules = hudUp ? dueRules(p, sid, now(), deps) : undefined
 
     // Step 4: decide inject vs terminate vs continue
     if (pendingInbox) {
-      return publishInboxDelivery(
+      const delivered = publishInboxDelivery(
         p,
         event,
-        { injectSteps: [{ userMessage: formatInjectedPrompts(pendingInbox.texts) }] },
+        {
+          injectSteps: [
+            ...(rules === undefined ? [] : [rules.step]),
+            { userMessage: formatInjectedPrompts(pendingInbox.texts) },
+          ],
+        },
         pendingInbox,
         sid,
         activeTurnId,
@@ -649,6 +722,9 @@ export function handleHookEvent(
         deps,
         now,
       )
+      // The output is written: the rules reached the conversation with the person's message
+      rules?.commit()
+      return delivered
     }
     if (isStopOn(p)) {
       clearToolRunning(p)
@@ -681,6 +757,21 @@ export function handleHookEvent(
       ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
     })
     if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, true, now())
+    if (rules !== undefined) {
+      const stdoutObj = { injectSteps: [rules.step] }
+      // The output goes out before the hand-over is recorded: a broken pipe is a failed hand-over, tried again
+      // at the next PreInvocation
+      if (deps.writeStdout) {
+        try {
+          deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`)
+        } catch (err) {
+          noteRulesFailure(p, sid, err)
+          throw err
+        }
+      }
+      rules.commit()
+      return { stdout: stdoutObj, exitCode: 0, ...(deps.writeStdout ? { stdoutWritten: true } : {}) }
+    }
     return { stdout: {}, exitCode: 0 }
   }
 

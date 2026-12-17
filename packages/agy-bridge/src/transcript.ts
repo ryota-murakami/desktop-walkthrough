@@ -12,6 +12,8 @@ import fs from 'node:fs'
 
 import type { LiveDocument, Row, Text, ToolRow, TranscriptDocument } from '@dw/protocol'
 
+import { RULES_MESSAGE_START } from '../../../hooks/rules'
+
 import { atomicWrite, logBridgeError, readBridgeState, readJson, writeBridgeState } from './fs'
 import type { BridgePaths, BridgeState, FeedEntry } from './types'
 
@@ -499,6 +501,9 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
     if (step.type === 'USER_INPUT' && typeof step.content === 'string') {
       const extracted = extractUserRequest(step.content)
       if (!extracted) continue
+      // The rules the bridge handed to the agent are no message of the person's: the Mirror shows no row for
+      // them (over 100,000 characters), as Claude Code's terminal shows none
+      if (extracted.text.startsWith(RULES_MESSAGE_START)) continue
       if (extracted.origin === 'composer') {
         if (clearTurnUnresolvedRunning(state)) {
           rowsMutated = true

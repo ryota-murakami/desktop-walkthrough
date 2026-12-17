@@ -67,6 +67,9 @@ export interface RulesRecord {
   missing: string[]
 }
 
+/** How the rules message begins: by this a bridge tells it from a message the person wrote. */
+export const RULES_MESSAGE_START = '[desktop-walkthrough] The rules of this walkthrough'
+
 /** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
 export const RULES_FAILURE_LIMIT = 3
 
@@ -143,7 +146,7 @@ export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
   const files: { name: string; chars: number }[] = []
   const missing: string[] = []
   const parts: string[] = [
-    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+    `${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.`,
   ]
   for (const { file, text } of texts) {
     // A file that could not be read is said, not passed over
