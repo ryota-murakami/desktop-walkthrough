@@ -92,13 +92,15 @@ extension HUD {
     /// @param label - The words on the pressed control (shown back to the user).
     /// @param route - How it travels (decides what counts as "arrived").
     /// @param at - Timestamp captured before publishing the input so an immediate ack is not rejected as stale.
-    func notePending(_ label: String, route: PendingInput.Route, at: Date = Date()) {
+    /// @param byUser - False when the HUD sends on its own (an answer taken back from a `dw` that ended): the line
+    ///   of a delivery that was given up then stays, since the user did nothing that answers it.
+    func notePending(_ label: String, route: PendingInput.Route, at: Date = Date(), byUser: Bool = true) {
         pendingInput = PendingInput(label: label, route: route, at: at)
         // A line of the inbox is known by where it ends: remembered for this very send a moment ago
         if route == .message { pendingInput?.inboxEnd = sentInputs.last { $0.at == at }?.inboxEnd }
-        // The line of an earlier delivery that was given up makes way for the input that is on its way now; not
+        // The line of an earlier delivery that was given up makes way for the input the user has just sent; not
         // for a Stop, which sends nothing in its place
-        if route != .stop { notDeliveredNotice = nil }
+        if byUser, route != .stop { notDeliveredNotice = nil }
         if pendingBar.superlayer == nil {
             pendingBar.anchorPoint = .zero
             pendingBar.zPosition = 10

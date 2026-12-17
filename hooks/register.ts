@@ -55,10 +55,11 @@ import {
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
  * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session
  * - `bridge/inbox-failed.json`  mod → HUD  `{ failed: [{ at, text, card, startOffset, offset }] }`: the HUD messages
- *                                    this Bridge gave up (five tries each) in the walkthrough it owns, twenty at most,
- *                                    each with where its line stands in the inbox. A file of its own, and a list:
- *                                    neither the next message's ack nor the next failure writes over one the HUD
- *                                    has not read
+ *                                    this Bridge did not hand over in the walkthrough it owns (given up after five
+ *                                    tries, or a card's press dropped while Stop was on), twenty at most, each with
+ *                                    where its line stands in the inbox. A file of its own, and a list: neither the
+ *                                    next message's ack nor the next failure writes over one the HUD has not read.
+ *                                    Removed when the session takes a new walkthrough
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
  * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
@@ -129,6 +130,10 @@ const S = {
   inboxFailures: 0,
   /** The HUD messages given up in the walkthrough this session owns, oldest first ({@link GIVEN_UP_LIMIT} at most). */
   inboxGivenUp: [] as GivenUp[],
+  /** True while `bridge/inbox-failed.json` does not hold {@link S.inboxGivenUp}: its last write failed ({@link publishGivenUp}). */
+  givenUpUnwritten: false,
+  /** The ack of a delivery that could not be written into `bridge/ack` ({@link publishAck}); undefined once one was. */
+  ackUnwritten: undefined as string | undefined,
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
@@ -158,6 +163,8 @@ function resetSessionState() {
   S.inboxFailedOffset = -1
   S.inboxFailures = 0
   S.inboxGivenUp = []
+  S.givenUpUnwritten = false
+  S.ackUnwritten = undefined
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
@@ -873,8 +880,67 @@ async function pollControl($: EngineInterface) {
     if (!(await isSameActiveOwner($, p, ownerKey))) return
     await writeState($).catch(() => undefined)
     // The HUD shows the press as "on its way" until this says the session took it
-    await $.fs.write(p.ack, JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset })).catch(() => undefined)
+    await publishAck($, p, JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }))
   }
+}
+
+/**
+ * Write `bridge/ack`: the HUD takes it for "the session took the input".
+ *
+ * Why it exists: the ack is the only thing the HUD takes for the delivery of a message (issue 126), and a write
+ * that failed was passed over: the bar then said that a message the session had taken had not arrived. An ack
+ * that could not be written is kept and written at the next look at the inbox ({@link pollInbox}); a newer ack
+ * takes its place.
+ *
+ * @param ack - The ack's JSON text.
+ */
+async function publishAck($: EngineInterface, p: Paths, ack: string): Promise<void> {
+  try {
+    await $.fs.write(p.ack, ack)
+    S.ackUnwritten = undefined
+  } catch {
+    S.ackUnwritten = ack
+  }
+}
+
+/**
+ * Write `bridge/inbox-failed.json` from {@link S.inboxGivenUp}: the HUD says of each input listed there that it
+ * did not arrive, and puts a typed message back into the Input box.
+ *
+ * A write that failed is made again at the next look at the inbox ({@link pollInbox}): the cursor has moved past
+ * the line by then, and this file is all that says what became of it.
+ */
+async function publishGivenUp($: EngineInterface, p: Paths): Promise<void> {
+  try {
+    await $.fs.write(p.inboxFailed, JSON.stringify({ failed: S.inboxGivenUp }))
+    S.givenUpUnwritten = false
+  } catch {
+    S.givenUpUnwritten = true
+  }
+}
+
+/**
+ * List a HUD message that was not handed to the session, for the HUD to say so (issue 126).
+ *
+ * Called by {@link pollInbox} where it moves the cursor past a line without a delivery: after five failed tries,
+ * and for a card's press that is dropped because Stop is on. Without it the HUD saw nothing of the line, and took
+ * the ack of the next one for it.
+ *
+ * @param line - Where the line stands in the inbox.
+ * @param text - The message.
+ * @param card - True for a press on a Prompt card.
+ */
+async function noteGivenUp(
+  $: EngineInterface,
+  p: Paths,
+  line: { startOffset: number; endOffset: number },
+  text: string,
+  card: boolean,
+): Promise<void> {
+  S.inboxGivenUp = [...S.inboxGivenUp, { at: Date.now(), startOffset: line.startOffset, offset: line.endOffset, text, card }].slice(
+    -GIVEN_UP_LIMIT,
+  )
+  await publishGivenUp($, p)
 }
 
 /** Deliver messages typed in the HUD sequentially; runs independently of Stop control polling. */
@@ -888,6 +954,10 @@ async function pollInbox($: EngineInterface) {
   } catch {
     return
   }
+  if (S.inboxAnchoredKey !== ownerKey) return
+  // What the HUD reads of the last deliveries and could not be written then
+  if (S.givenUpUnwritten) await publishGivenUp($, p)
+  if (S.ackUnwritten !== undefined) await publishAck($, p, S.ackUnwritten)
   if (S.inboxAnchoredKey !== ownerKey) return
   if (inbox.lines.length === 0) {
     S.inboxOffset = inbox.offset
@@ -926,6 +996,8 @@ async function pollInbox($: EngineInterface) {
       S.inboxOffset = item.endOffset
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
+      // The press went nowhere: the HUD says so, and does not take the next line's ack for it
+      if (text !== '') await noteGivenUp($, p, item, text, true)
       continue
     }
     let submittedViaPrompt = false
@@ -990,11 +1062,7 @@ async function pollInbox($: EngineInterface) {
         // knows the message by where its line ends in the inbox. Written before the feed's row, which says the
         // same in the Mirror. Not bridge/ack, and a list: the next message's ack, or the next failure, would
         // write over this one within the same poll
-        S.inboxGivenUp = [
-          ...S.inboxGivenUp,
-          { at: Date.now(), startOffset: item.startOffset, offset: item.endOffset, text, card: isCard },
-        ].slice(-GIVEN_UP_LIMIT)
-        await $.fs.write(p.inboxFailed, JSON.stringify({ failed: S.inboxGivenUp })).catch(() => undefined)
+        await noteGivenUp($, p, item, text, isCard)
         await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
         continue
       }
@@ -1006,7 +1074,11 @@ async function pollInbox($: EngineInterface) {
     S.inboxOffset = item.endOffset
     S.inboxFailedOffset = -1
     S.inboxFailures = 0
-    if (droppedCard) continue
+    if (droppedCard) {
+      // Stop came between the two looks at it: the press went nowhere, and the HUD says so
+      await noteGivenUp($, p, item, text, true)
+      continue
+    }
     // Discard shared-file completion effects if another session took ownership while delivery was pending
     if (!(await isSameActiveOwner($, p, ownerKey))) {
       await deactivateIfSameGeneration($, ownerKey)
@@ -1018,9 +1090,7 @@ async function pollInbox($: EngineInterface) {
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
     await pushFeed($, [{ role: 'hud', text: `✉️ HUDから送信: ${text}`, ts: Date.now() }]).catch(() => undefined)
-    await $.fs
-      .write(p.ack, JSON.stringify({ kind: 'inbox', at: Date.now(), startOffset: item.startOffset, offset: S.inboxOffset }))
-      .catch(() => undefined)
+    await publishAck($, p, JSON.stringify({ kind: 'inbox', at: Date.now(), startOffset: item.startOffset, offset: S.inboxOffset }))
   }
 }
 
@@ -1121,7 +1191,12 @@ export const register: Register = on => {
             S.inboxOffset = offset
             S.inboxFailedOffset = -1
             S.inboxFailures = 0
+            // A new walkthrough: what the last one could not deliver is not its business, and the messages'
+            // texts do not stay on file behind it
             S.inboxGivenUp = []
+            S.givenUpUnwritten = false
+            S.ackUnwritten = undefined
+            await $.fs.remove(p.inboxFailed).catch(() => undefined)
             S.inboxAnchoredKey = ownerKey
           } catch {
             // Keep inbox polling disabled until inbox.jsonl anchors on a later 600 ms tick

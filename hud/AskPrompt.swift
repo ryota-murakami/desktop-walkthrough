@@ -906,7 +906,9 @@ extension HUD {
             rememberSent(out.label, inboxText: out.lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
             appendJournal(out.journalLine)
             if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
-            notePending(out.label, route: .message, at: sentAt)
+            // Not a press of the user's: the line of a failure that stands on the bar stays ({@link HUD.refresh}
+            // comes here first, also when it is called to show that line)
+            notePending(out.label, route: .message, at: sentAt, byUser: false)
         }
     }
 

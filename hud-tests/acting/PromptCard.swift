@@ -306,9 +306,11 @@ extension ActingCheck {
         // Value: protects=issue 126: every control of the card whose press goes into the Bridge's inbox is remembered
         //   with the text of its line and where the line ends, so that a delivery the Bridge gives up is said with that
         //   control's words: a feedback button, an answer nobody waited for, and an answer taken back from a dw that ended;
+        //   and the line of a failure stays on the bar when the HUD takes an answer back on its own;
         //   fails_when=a control writes its line without remembering it (its failure is never said: the outside review
-        //   of the fix took the three calls out and every case stayed green), or remembers another place than its
-        //   line's end (the Bridge's record names the line by it);
+        //   of the fix took the three calls out and every case stayed green), remembers another place than its
+        //   line's end (the Bridge's record names the line by it), or the answer the HUD takes back takes the line of
+        //   another input's failure off the bar before the user saw it (CodeRabbit on pull request 138);
         //   why_new=W177 sends from the Input box, and stands in for a button by calling what the button calls;
         //   seam=the card's own buttons; bridge/inbox-failed.json written as the Bridge writes it; HUD.updatePending
         //   called as the 30 Hz timer calls it;
@@ -349,28 +351,29 @@ extension ActingCheck {
             let lateLine = inboxLines().last ?? "(none)"
             let lateEnd = inboxSize()
             let lateRemembered = remembered()
-            // Act: the Bridge gives the button's line up, then the answer's
-            bridgeGaveUp(text: feedbackLine, lineEnd: feedbackEnd)
-            let afterFeedbackFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
-            bridgeGaveUp(text: lateLine, lineEnd: lateEnd)
-            let afterLateFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
-            // Arrange: a dw waits for the next card, and ends before it takes the answer
-            hud.notDeliveredNotice = nil
+            // Arrange: a dw waits for the next card
             spin(NSEvent.doubleClickInterval + 0.1)
             let dw = standInForDW()
             try? "\(dw?.processIdentifier ?? 0) w178-2".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
             let question = "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w178-2\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"このファイルを消しますか\"}"
             let openedSecond = openCard(question, id: "w178-2")
             let beforeTakeBack = inboxLines().count
-            // Act: the press, dw's end, and the HUD takes the answer back into the inbox
+            // Act: the press goes to the waiting dw, and the Bridge gives the button's line up
             hud.askOK.performClick(nil)
+            bridgeGaveUp(text: feedbackLine, lineEnd: feedbackEnd)
+            let afterFeedbackFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
+            // Act: dw ends before it takes the answer, and the HUD takes the answer back into the inbox on its own
             dw?.terminate()
             dw?.waitUntilExit()
             let takenBack = reach { self.inboxLines().count > beforeTakeBack }
             let takeBackLine = inboxLines().last ?? "(none)"
             let takeBackEnd = inboxSize()
             let takeBackRemembered = remembered()
+            let afterTakeBack = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)", pendingWay()]
             try? FileManager.default.removeItem(atPath: askWaiterPath)
+            // Act: the Bridge gives the late answer's line up, then the line of the answer taken back
+            bridgeGaveUp(text: lateLine, lineEnd: lateEnd)
+            let afterLateFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
             bridgeGaveUp(text: takeBackLine, lineEnd: takeBackEnd)
             let afterTakeBackFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
             hud.sentInputs = []
@@ -387,9 +390,11 @@ extension ActingCheck {
                          ["[HUD] フィードバック「読んでいます」（確認「🙋 解説 7 を読んでください」は開いたままです）",
                           "[HUD] 🙋 解説 7 を読んでください → 「次へ」を押しました", "[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"],
                          "the three lines the controls wrote into the inbox")
-            expect.equal(afterFeedbackFailed, [notArrived("読んでいます"), "次へ"],
+            expect.equal(afterFeedbackFailed, [notArrived("読んでいます"), "続ける"],
                          "the bar's line and the input it follows after the button's line was given up: the answer pressed since keeps its progress")
-            expect.equal(afterLateFailed, [notArrived("次へ"), "(none)"], "the bar's line and the input it follows after the late answer's line was given up")
+            expect.equal(afterTakeBack, [notArrived("読んでいます"), "続ける", "message"],
+                         "the bar's line, the input it follows and its way after the HUD took the answer back on its own: the line of the failure stays")
+            expect.equal(afterLateFailed, [notArrived("次へ"), "続ける"], "the bar's line and the input it follows after the late answer's line was given up")
             expect.equal(afterTakeBackFailed, [notArrived("続ける"), "(none)"], "the bar's line and the input it follows after the line of the answer taken back was given up")
         }
 

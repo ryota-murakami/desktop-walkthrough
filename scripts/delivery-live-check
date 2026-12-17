@@ -118,10 +118,27 @@ send_from_hud() {
   wc -c < "$state/bridge/inbox.jsonl" | tr -d ' '
 }
 # How many of the user's rows of the conversation, as the Bridge wrote them into the feed, have a text for which
-# the jq condition $1 holds. The feed follows the conversation every 0.6 s: asked a moment after the turn's end
+# the jq condition $1 holds. The feed follows the conversation every 0.6 s: looked at until a row is there, ten
+# seconds at most
 conversation_rows() {
-  sleep 1.5
-  jq -r "select(.role == \"you\") | .text | select($1) | 1" "$state/bridge/feed.jsonl" 2>/dev/null | wc -l | tr -d ' '
+  local rows=0 waited=0
+  while [ "$waited" -lt 20 ]; do
+    rows=$(jq -r "select(.role == \"you\") | .text | select($1) | 1" "$state/bridge/feed.jsonl" 2>/dev/null | wc -l | tr -d ' ')
+    [ "$rows" = 0 ] || break
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  echo "$rows"
+}
+# Wait until the Bridge has taken the walkthrough, $1 seconds at most: it writes bridge/state.json with the
+# session's id in the same look in which it takes the inbox at its end. A line written before that is not read
+wait_for_bridge() {
+  local limit="$1" waited=0
+  until jq -e --arg sid "$sid" '.sessionId == $sid' "$state/bridge/state.json" >/dev/null 2>&1; do
+    [ "$waited" -lt "$((limit * 2))" ] || return 1
+    sleep 0.5
+    waited=$((waited + 1))
+  done
 }
 # The beginnings of the user's rows, for a line that says what was found instead
 conversation_texts() { jq -r 'select(.role == "you") | .text | .[0:50]' "$state/bridge/feed.jsonl" 2>/dev/null | tr '\n' '|' | cut -c1-300; }
@@ -149,8 +166,11 @@ if [ "$(cat "$state/bridge/owner" 2>/dev/null)" = "$sid" ]; then
 else
   note_failure "bridge/owner is '$(cat "$state/bridge/owner" 2>/dev/null)', not the session ($sid)"
 fi
-# The Bridge takes the inbox at its end once it sees the owner (every 0.6 s): a line written before that is not read
-sleep 3
+if wait_for_bridge 30; then
+  pass_line "the Bridge took the walkthrough, and the inbox at its end"
+else
+  note_failure "the Bridge did not take the walkthrough within 30 s (no bridge/state.json with the session's id)"
+fi
 
 if [ "$failures" = 0 ]; then
   end=$(send_from_hud "/Users/me/Desktop/a.png What are the last three letters of the path this message begins with? Answer with those three letters only.")

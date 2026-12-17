@@ -724,9 +724,11 @@ test('an inbox message while idle reaches prompt.submit at the next 100 ms tick 
 
 // Value: protects=issue 71: a press on the Prompt card that reached the inbox while Stop is set (a line marked
 //   "card": true, queued before the Stop or pressed in the moment the card still showed) neither reaches the session nor
-//   lifts Stop, and the cursor moves past it; once Stop is off, a card's line is delivered as before;
+//   lifts Stop, and the cursor moves past it; the press is listed in bridge/inbox-failed.json with the place of its
+//   line, so the HUD says that it went nowhere (issue 126); once Stop is off, a card's line is delivered as before;
 //   fails_when=pollInbox submits every line while stopped (prompt.submit lifts Stop), or drops card lines whether or not
-//   Stop is set, or leaves the cursor on the dropped line;
+//   Stop is set, or leaves the cursor on the dropped line, or drops the press without a word (the HUD took the ack of
+//   the next line for it and said that it had arrived: CodeRabbit on pull request 138);
 //   no_claim=which presses the HUD marks (W95 in hud-acting-check)
 test("a card's press queued while Stop is set does not reach the session and does not lift Stop", async ($, on) => {
   // Arrange
@@ -741,6 +743,7 @@ test("a card's press queued while Stop is set does not reach the session and doe
   const submittedWhileStopped = [...h.submitted]
   const stopWhileStopped = h.readFile(`${h.bridge}/stop`)
   const ackWhileStopped = h.readFile(`${h.bridge}/ack`)
+  const listedWhileStopped = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<Record<string, unknown>> }
   h.writeFile(`${h.bridge}/stop`, 'off')
   h.appendFile(
     `${h.bridge}/inbox.jsonl`,
@@ -752,9 +755,14 @@ test("a card's press queued while Stop is set does not reach the session and doe
   expect(submittedWhileStopped).toEqual([])
   expect(stopWhileStopped).toBe('on')
   expect(ackWhileStopped).toBe(undefined)
+  expect((listedWhileStopped.failed ?? []).map(({ text, card, startOffset, offset }) => ({ text, card, startOffset, offset }))).toEqual([
+    { text: '[HUD] ❓ このファイルを消しますか → 「続ける」を押しました', card: true, startOffset: 0, offset: new TextEncoder().encode(pressed).length },
+  ])
   expect(h.submitted).toEqual([
     '[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）',
   ])
+  // The press that was delivered is not listed
+  expect((JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: unknown[] }).failed?.length).toBe(1)
 })
 
 // Value: protects=issue 71: a Stop that comes while a card's press is on its way stays set: pressed after the Bridge
@@ -780,6 +788,7 @@ test("a Stop that comes while a card's press is on its way stays set", async ($,
   h.readBlocker.set(undefined)
   const submittedAfterTheLooks = [...h.submitted]
   const stopAfterTheLooks = h.readFile(`${h.bridge}/stop`)
+  const listedAfterTheLooks = (JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<{ offset?: number }> }).failed
   // Act: Stop is set while the press is being submitted
   h.writeFile(`${h.bridge}/stop`, 'off')
   h.submitBehavior.set(async () => {
@@ -793,6 +802,8 @@ test("a Stop that comes while a card's press is on its way stays set", async ($,
   // Assert
   expect(submittedAfterTheLooks).toEqual([])
   expect(stopAfterTheLooks).toBe('on')
+  // The press that was dropped at the second look is listed for the HUD, with the place of its line
+  expect(listedAfterTheLooks?.map((entry) => entry.offset)).toEqual([new TextEncoder().encode(pressed).length])
   expect(h.submitted).toEqual(['[HUD] ❓ このファイルを消しますか → 「続ける」を押しました'])
   expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
 })
@@ -1014,6 +1025,52 @@ test('messages that are given up after five tries are listed in bridge/inbox-fai
   // The message between them arrived, and its ack says how far the Bridge had read
   expect(h.appended.some((text) => text.includes('次のメッセージ'))).toBe(true)
   expect(JSON.parse(ackAfterSecond ?? '{}')).toMatchObject({ kind: 'inbox', startOffset: 39, offset: 72 })
+})
+
+// Value: protects=issue 126: what the HUD reads of a delivery is written also when its first write fails: the
+//   list of the messages that were given up, and the ack of a message the session took, are written at the next
+//   look at the inbox; and the list of an earlier walkthrough is gone once the session takes a new one;
+//   fails_when=a write that failed is passed over (the cursor is past the line by then: the HUD said after 20 s
+//   that a message the session had taken had not arrived, or never said that one was given up), or the texts of
+//   an earlier walkthrough's failed messages stay on file and are read by the next HUD (CodeRabbit on pull
+//   request 138);
+//   seam=the Bridge's inbox poll; fs.write refuses the first write of each of the two files in the test's
+//   bottom hook; session.append refuses the first message;
+//   no_claim=a folder that stays unwritable (the HUD then says after 20 s that the message has not arrived)
+test('a failed write of bridge/inbox-failed.json or bridge/ack is made again at the next look, and a new walkthrough starts without the old list', async ($, on) => {
+  // Arrange: an earlier walkthrough left its list; this session takes the walkthrough
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/inbox-failed.json`, '{"failed":[{"at":1,"startOffset":0,"offset":9,"text":"前の説明の文","card":false}]}')
+  await h.setRunningTurn($, 'turn-unwritten')
+  await h.clock.advance(600)
+  const listAfterTaking = h.readFile(`${h.bridge}/inbox-failed.json`)
+  // Arrange: the first write of each file fails, and the engine refuses the first message
+  const refused = { list: 1, ack: 1 }
+  h.writeBlocker.set(async (path) => {
+    if (path === `${h.bridge}/inbox-failed.json` && refused.list > 0) {
+      refused.list -= 1
+      throw new Error('EIO: the list')
+    }
+    if (path === `${h.bridge}/ack` && refused.ack > 0) {
+      refused.ack -= 1
+      throw new Error('EIO: the ack')
+    }
+  })
+  h.appendBehavior.set(async (text) => (text.includes('届かない') ? 'permanent-failure' : undefined))
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n')
+
+  // Act: the five tries, in the last of which the second message is handed over
+  for (let i = 0; i < 5; i += 1) await h.clock.advance(100)
+  const afterFirstWrites = { list: h.readFile(`${h.bridge}/inbox-failed.json`), ack: h.readFile(`${h.bridge}/ack`) }
+  // Act: the next look at the inbox
+  await h.clock.advance(100)
+
+  // Assert
+  expect(listAfterTaking).toBeUndefined()
+  expect(afterFirstWrites).toEqual({ list: undefined, ack: undefined })
+  const list = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<Record<string, unknown>> }
+  expect((list.failed ?? []).map(({ text, offset }) => ({ text, offset }))).toEqual([{ text: '届かないメッセージ', offset: 39 }])
+  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox', startOffset: 39, offset: 72 })
 })
 
 // Value: protects=issue 126: a message from the Mirror that begins with "/" (a file's path, pasted first) reaches an
