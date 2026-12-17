@@ -88,8 +88,9 @@
 #   keycast "<combo>"              show a combination on that key display without pressing anything (for keys sent
 #                                  by another route)
 #   shot <w-ID>                    print the path of a shadowless window PNG, at most 1300 px on its longer side
-#   click-xy [--shot <png>] X,Y --in <w-ID|App> [--expect <name>]
-#                                  click screen points or pixels of a shot of w-ID, checking focus and the AX name
+#   click-xy X,Y --in <w-ID|App> [--expect <name>]  click a screen point after checking focus and any given AX name
+#   click-xy --shot <png> X,Y --in <w-ID> [--expect <name>]
+#                                  use the pixel in the PNG from shot, keeping its .json alongside it
 #   layout <left w-ID> <right w-ID>  tile two windows side by side
 #   stage <w-ID> [PERCENT]         app window left, explainer right (PERCENT of the screen, default 42), bar under the app
 #   debug cookie <name>[=<value>] --url <url> [--session <name>]
@@ -2265,14 +2266,14 @@ cmd_ad() {
   return "$status"
 }
 
-# dw shot keeps the window's point dimensions beside the exact, shadowless image the agent reads.
-# Origin can change between capture and click. A new window or a resize needs another shot.
+# Capture and click use the same inventory to check the window's identity, focus and bounds.
 shot_window() {
   windows_json | jq -ce --arg id "$1" '
     first(.[] | select(.id == $id and .visible and .bounds.width > 0 and .bounds.height > 0))
     | {id,pid,bounds,is_focused}'
 }
 
+# dw shot keeps the window's point dimensions beside the shadowless image the agent reads.
 cmd_shot() (
   local id="${1:-}" window dir png pixels
   [[ "$id" =~ ^w-[0-9]+$ ]] && [ "$#" = 1 ] || die "usage: dw shot <w-ID>"
@@ -2281,7 +2282,8 @@ cmd_shot() (
   umask 077
   dir=$(mktemp -d "${TMPDIR:-/tmp}/dw-shot.XXXXXXXX") || die "cannot make the shot folder"
   png="$dir/window.png"
-  trap 'rm -f "$png" "$png.json"; rmdir "$dir" 2>/dev/null' EXIT
+  # Only the parent shell records dw.out. This subshell owns just the temporary files.
+  builtin trap 'rm -f "$png" "$png.json"; rmdir "$dir" 2>/dev/null' EXIT
   screencapture -x -o -l "${id#w-}" "$png" && [ -s "$png" ] || die "could not capture $id"
   [ "$(shot_window "$id")" = "$window" ] || die "$id changed during capture: take another shot"
   # Scale only down. Read back both actual dimensions, including any rounding by sips.
@@ -2291,21 +2293,24 @@ cmd_shot() (
     pixels=$(shot_pixels "$png") || die "cannot read the resized shot"
   fi
   jq -c --argjson w "${pixels% *}" --argjson h "${pixels#* }" '. + {pixels:[$w,$h]}' <<< "$window" > "$png.json" || die "cannot save the shot dimensions"
-  trap - EXIT
+  builtin trap - EXIT
   printf '%s\n' "$png"
 )
 
+# Read the actual PNG size for cmd_shot and reject a later resize in shot_point.
 shot_pixels() {
   sips -g pixelWidth -g pixelHeight "$1" | awk '
     /pixelWidth:/ {w=$2} /pixelHeight:/ {h=$2}
     END {if (!(w+0 > 0 && h+0 > 0)) exit 1; print w, h}'
 }
 
+# A window can move between capture and click. Map both axes to the current origin
+# only while the focused window still has the same identity and size.
 shot_point() {
   local file="$1" target="$2" xy="$3" window pixels
   [ -f "$file" ] && [ -f "$file.json" ] || die "use the PNG from dw shot (keep its .json beside it)"
-  window=$(shot_window "$target") || die "$target is not on screen"
   pixels=$(shot_pixels "$file") || die "cannot read $file"
+  window=$(shot_window "$target") || die "$target is not on screen"
   jq -er --argjson now "$window" --arg xy "$xy" --arg pixels "$pixels" '
     ($xy | split(",") | map(tonumber)) as [$x,$y] |
     .pixels as [$w,$h] |
@@ -2316,17 +2321,16 @@ shot_point() {
   ' "$file.json" || die "refused: point outside the shot, or image, focus or window changed. Run dw shot $target again"
 }
 
-# Ask the system for the element under the pointer after the floating panels stepped aside.
+# After the floating panels hide, require the name of the element at the proposed click.
 expect_at_point() {
-  local xy="$1" name="$2" hud actual
-  hud=$(hud_binary) || die "could not build the HUD for the Accessibility check"
-  grep -qF -- '--element-at' "$hud" || die "the HUD has no --element-at mode: rebuild it before clicking"
-  actual=$("$hud" --element-at "${xy%,*}" "${xy#*,}") || die "no accessible element at $xy: check Accessibility permission"
+  local hud="$1" xy="$2" name="$3" actual
+  actual=$("$hud" --element-at "${xy%,*}" "${xy#*,}") || die "no accessible name at $xy: check the target and Accessibility permission"
   [ "$actual" = "$name" ] || die "refused: expected '$name' at $xy, found '$actual'"
 }
 
+# Both forms of dw click-xy suspend the Mirror and recheck the target before sending a click.
 cmd_click_xy() (
-  local shot="" expected="" xy="" target="" result pixel=""
+  local shot="" expected="" xy="" target="" result pixel="" hud
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --shot) shot="${2:?--shot needs the PNG from dw shot}"; shift 2 ;;
@@ -2336,11 +2340,19 @@ cmd_click_xy() (
     esac
   done
   [[ "$xy" =~ ^-?[0-9]+,-?[0-9]+$ ]] || die "usage: dw click-xy [--shot <file>] X,Y --in <window> [--expect <name>]"
+  if [ -n "$shot" ] && ! [[ "$target" =~ ^w-[0-9]+$ ]]; then die "--shot needs --in <w-ID> from dw shot"; fi
   gate; require_focus --in "$target"
+  # A first build may take seconds. Keep the Mirror visible until the helper is ready.
+  if [ -n "$expected" ]; then
+    hud=$(hud_binary) || die "could not build the HUD for the Accessibility check"
+    # An older binary could launch another HUD when it sees an unknown flag.
+    grep -qF -- '--element-at' "$hud" || die "the HUD has no --element-at mode: rebuild it before clicking"
+  fi
   yield_to_user
   mark_action
   touch "$DW_HOME/mirror-suspend" || die "could not suspend the Mirror"
-  trap 'rm -f "$DW_HOME/mirror-suspend"' EXIT
+  # Clean up within this subshell. The parent shell records dw.out.
+  builtin trap 'rm -f "$DW_HOME/mirror-suspend"' EXIT
   sleep 0.45
   yield_to_user
   if [ -n "$shot" ]; then
@@ -2348,13 +2360,15 @@ cmd_click_xy() (
     xy=$(shot_point "$shot" "$target" "$pixel") || exit 1
   fi
   if [ -n "$expected" ]; then
-    expect_at_point "$xy" "$expected"
+    expect_at_point "$hud" "$xy" "$expected"
     # The AX lookup can take seconds. Its answer only applies to this window at this position.
     if [ -n "$shot" ] && [ "$(shot_point "$shot" "$target" "$pixel")" != "$xy" ]; then
       die "the window changed during the Accessibility check: take another shot"
     fi
   fi
-  require_focus --in "$target"
+  # shot_point already verified focus and bounds together. A separate inventory
+  # could wait for focus to return after the window moved and accept stale points.
+  if [ -z "$shot" ]; then require_focus --in "$target"; fi
   yield_to_user
   result=$(ad --headed mouse-click --xy "$xy") || die "click failed: $result"
   sleep 0.3

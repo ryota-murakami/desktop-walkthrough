@@ -1,4 +1,4 @@
-// The HUD program's windowless modes for `dw code` (issue 76): what an IDE's window says about its
+// The HUD program's windowless modes for `dw click-xy` and `dw code`: what an IDE's window says about its
 // editors through accessibility, and the rectangle of a selection read from a capture of the window.
 // They start no HUD, open no window and touch no state folder: hud/main.swift calls
 // {@link runEditorModeIfAsked} before anything else, and it ends the process when it ran a mode.
@@ -7,6 +7,8 @@ import ApplicationServices
 
 /// Run a windowless mode when the first argument asks for one, and end the process.
 ///
+/// - `StatusHUD --element-at <x> <y>`: print the AX name under the screen point for
+///   `dw click-xy --expect`. Exit 1 if the element has no name or AX cannot answer.
 /// - `StatusHUD --editor-state <pid> [<title>]`: one line of JSON about the front window of that app, or about its
 ///   window with that title when one is given (another window of the app may be in front by now): the role
 ///   of the focused element, and every text area with a selection, whatever has the focus, with its
@@ -34,7 +36,8 @@ func runEditorModeIfAsked() {
         AXUIElementSetMessagingTimeout(system, 2)
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, x, y, &hit) == .success, let hit else { exit(1) }
-        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXRoleAttribute] {
+        // A role such as AXButton identifies no particular button. Static text can expose only a value.
+        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
             if let name = axValue(hit, key) as? String, !name.isEmpty {
                 print(name)
                 exit(0)
