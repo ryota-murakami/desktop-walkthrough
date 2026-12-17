@@ -36,6 +36,24 @@ extension ActingCheck {
             expect.equal(view.string, "左右", "the Draft after one undo")
         }
 
+        // Value: protects=another screenshot pasted in the same second gets the next free filename
+        //   fails_when=a name conflict aborts the paste or overwrites the first PNG
+        //   no_claim=simultaneous HUD processes
+        report.test("W203", "a second picture pasted in the same second skips a taken name and keeps the earlier file") { expect in
+            // Arrange
+            let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 4, day: 2, hour: 15, minute: 7, second: 3))!
+            let first = URL(fileURLWithPath: "\(folder)/20260402-150703-1.png")
+            let next = URL(fileURLWithPath: "\(folder)/20260402-150703-2.png")
+            let earlier = Data("earlier file".utf8)
+            try? earlier.write(to: first)
+            // Act
+            let pasted = try? InputAttachments.text(from: board, type: .png, at: date)
+            // Assert
+            expect.equal(pasted, next.path + " ", "the first free filename")
+            expect.equal(try? Data(contentsOf: first), earlier, "the original file")
+            expect.equal(try? Data(contentsOf: next), png, "the new screenshot")
+        }
+
         // Value: protects=file URLs from a paste or drop come before any picture data
         //   fails_when=the paths run together, are copied or lack quotes, or undo takes only one out
         //   no_claim=Finder's pointer events

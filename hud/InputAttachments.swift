@@ -13,9 +13,10 @@ enum InputAttachments {
     }
 
     /// Read the files as paths even when the pasteboard offers a picture preview too.
+    /// @param date - The instant of the paste, used for the new PNG's name.
     /// @returns The text to insert as one edit. Only a saved screenshot gets a trailing space.
     /// @throws An attachment failure for the hint row. No path is returned on a write failure.
-    static func text(from board: NSPasteboard, type: NSPasteboard.PasteboardType) throws -> String {
+    static func text(from board: NSPasteboard, type: NSPasteboard.PasteboardType, at date: Date = Date()) throws -> String {
         if type == .fileURL || board.types?.contains(.fileURL) == true {
             let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
             guard let urls, !urls.isEmpty else { throw AttachmentRule.Failure.notSaved }
@@ -35,7 +36,7 @@ enum InputAttachments {
             png = bytes
         }
         guard png.count <= AttachmentRule.maxBytes else { throw AttachmentRule.Failure.tooLarge }
-        let path = try save(png, at: Date())
+        let path = try save(png, at: date)
         return AttachmentRule.textFor(paths: [path]) + " "
     }
 
