@@ -1106,24 +1106,93 @@ func askStageRuleTests(_ report: TestReport) {
 
 /// U328: what the Status bar plays when its line changes (`BarChangeEffectRule`).
 func barChangeEffectTests(_ report: TestReport) {
-    // Value: protects=issue 84, the bar moving at the edge of the user's vision many times a minute: a new line only
-    //   fades in (0.2 s); the bar flashes (0.3 s) only when the mode changes, with bar.flash on; with Reduce motion the
-    //   fade is shorter and nothing flashes;
-    //   fails_when=every new line plays a flash (or a slide or a sweep added to the rule), a flash plays under Reduce
-    //   motion or with bar.flash off, or the fade goes;
-    //   why_new=the choice lived in HUD.playChangeEffect, which no case ran;
-    //   seam=the three inputs HUD.playChangeEffect hands over; it plays exactly the list returned;
-    //   no_claim=Core Animation's drawing of the fade and the flash
-    report.test("U328", "a new line on the bar only fades in, the bar flashes only when the mode changes, and nothing flashes under Reduce motion or with bar.flash off") { expect in
+    // Value: protects=issue 84 and issue 123: a new sentence fades in (0.2 s) and flashes (0.3 s) when bar.flash is
+    //   on; a change of mode flashes in the mode's colour; the first line fades and does not flash; with Reduce
+    //   motion the fade is 0.15 s and nothing flashes; with bar.flash off nothing flashes;
+    //   fails_when=a changed sentence does not flash, a flash plays under Reduce motion or with bar.flash off,
+    //   the first line flashes, or the fade goes;
+    //   why_new=the choice lived in HUD.playChangeEffect, which no case ran; issue 123 adds the sentence;
+    //   seam=the inputs HUD.playChangeEffect hands over; it plays exactly the list returned;
+    //   no_claim=Core Animation's drawing of the fade and the flash, and the age mark, which is not a change
+    report.test("U328", "a changed sentence and a changed mode flash when bar.flash is on, the first line only fades, and nothing flashes under Reduce motion or with bar.flash off") { expect in
         // Arrange & Act & Assert
-        expect.equal(BarChangeEffectRule.animations(modeChanged: false, flashSettingOn: true, reduceMotion: false), [.fade(seconds: 0.2)],
-                     "a new line in the same mode")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, flashSettingOn: true, reduceMotion: false), [.fade(seconds: 0.2), .flash(seconds: 0.3)],
-                     "a change of mode")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, flashSettingOn: true, reduceMotion: true), [.fade(seconds: 0.15)],
-                     "a change of mode with Reduce motion")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, flashSettingOn: false, reduceMotion: false), [.fade(seconds: 0.2)],
-                     "a change of mode with bar.flash off")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: false, flashSettingOn: true, reduceMotion: false),
+                     [.fade(seconds: 0.2)], "the first line")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true, reduceMotion: false),
+                     [.fade(seconds: 0.2), .flash(seconds: 0.3)], "a new sentence in the same mode")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: false, reduceMotion: false),
+                     [.fade(seconds: 0.2)], "a new sentence with bar.flash off")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true, reduceMotion: true),
+                     [.fade(seconds: 0.15)], "a new sentence with Reduce motion")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: true, reduceMotion: false),
+                     [.fade(seconds: 0.2), .flash(seconds: 0.3)], "a change of mode")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: true, reduceMotion: false),
+                     [.fade(seconds: 0.2), .flash(seconds: 0.3)], "a change of mode and of sentence")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: true, reduceMotion: true),
+                     [.fade(seconds: 0.15)], "a change of mode with Reduce motion")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: false, reduceMotion: false),
+                     [.fade(seconds: 0.2)], "a change of mode with bar.flash off")
+        expect.equal(BarChangeEffectRule.flashColor(modeChanged: true), .mode, "a mode's flash colour")
+        expect.equal(BarChangeEffectRule.flashColor(modeChanged: false), .sentence, "a sentence's flash colour")
+    }
+}
+
+/// U370: which sentence the bar shows, and the age mark (`StatusLineRule`).
+func statusLineRuleTests(_ report: TestReport) {
+    // Value: protects=issue 132, a sentence staying as if it were current, and issue 124's card: the bar shows the
+    //   open card's line and returns to status.txt when no card is open; a sentence from status.txt carries
+    //   （N 分前） from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none;
+    //   fails_when=the mark appears before 120 s or on a card, Stop loses to the card or to an old sentence, or an
+    //   input that was not delivered loses to the typing line;
+    //   why_new=the choice lived in HUD.refresh;
+    //   seam=the values HUD.refresh reads; it shows the sentence and the mark returned;
+    //   no_claim=the label's drawing of the mark (the acting check)
+    report.test("U370", "a sentence from status.txt carries （N 分前） from 120 s, and a card, a notice, Stop and a not-delivered line carry none") { expect in
+        // Arrange
+        let written = Date(timeIntervalSince1970: 1_000)
+        let stop = "停止しました。ミラーの入力欄からメッセージを送ると再開します"
+        let notDelivered = (symbol: "exclamationmark.triangle.fill", sentence: "「送信」を送れませんでした。Claude Code には届いていません")
+        // Act
+        let at119 = StatusLineRule.age(written: written, now: written.addingTimeInterval(119))
+        let at120 = StatusLineRule.age(written: written, now: written.addingTimeInterval(120))
+        let at300 = StatusLineRule.age(written: written, now: written.addingTimeInterval(300))
+        let future = StatusLineRule.age(written: written, now: written.addingTimeInterval(-1))
+        let aged = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                       cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+        let card = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                       cardLine: "❓ 確認待ち：見えますか", statusText: "A", statusWritten: written,
+                                       now: written.addingTimeInterval(300), typingSentence: "入力中")
+        let notice = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: "配置しました", noteNotice: nil,
+                                         cardLine: "card", statusText: "A", statusWritten: written, now: written, typingSentence: "入力中")
+        let stopped = StatusLineRule.line(mode: "stopped", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                          cardLine: "card", statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+        let stoppedUndelivered = StatusLineRule.line(mode: "stopped", notDelivered: notDelivered, pending: nil, layoutNotice: nil,
+                                                     noteNotice: nil, cardLine: "card", statusText: "A", statusWritten: written,
+                                                     now: written.addingTimeInterval(300), typingSentence: "入力中")
+        let typingUndelivered = StatusLineRule.line(mode: "typing", notDelivered: notDelivered, pending: nil, layoutNotice: "配置しました",
+                                                    noteNotice: nil, cardLine: "card", statusText: "A", statusWritten: written,
+                                                    now: written, typingSentence: "入力中")
+        let typing = StatusLineRule.line(mode: "typing", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                         cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+        let empty = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                        cardLine: nil, statusText: "", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+        // Assert
+        expect.equal(at119, nil, "119 s")
+        expect.equal(at120, "（2 分前）", "120 s")
+        expect.equal(at300, "（5 分前）", "300 s")
+        expect.equal(future, nil, "a time in the future")
+        expect.equal(aged, StatusLineChoice(symbol: nil, sentence: "A", mark: "（5 分前）"), "a sentence from status.txt")
+        expect.equal(card.sentence, "❓ 確認待ち：見えますか", "an open card")
+        expect.equal(card.mark, nil, "a card's line carries no mark")
+        expect.equal(notice.sentence, "配置しました", "a notice stands in front of the card")
+        expect.equal(notice.mark, nil, "a notice carries no mark")
+        expect.equal(stopped.sentence, stop, "Stop stands in front of the card and of an old sentence")
+        expect.equal(stopped.mark, nil, "a Stop line carries no mark")
+        expect.equal(stoppedUndelivered.sentence, notDelivered.sentence, "an input that was not delivered stands in front of Stop")
+        expect.equal(typingUndelivered.sentence, notDelivered.sentence, "an input that was not delivered stands in front of the typing line")
+        expect.equal(typing.sentence, "入力中", "the typing line")
+        expect.equal(typing.mark, nil, "the typing line carries no mark")
+        expect.equal(empty, StatusLineChoice(symbol: nil, sentence: "", mark: nil), "an empty status.txt")
     }
 }
 

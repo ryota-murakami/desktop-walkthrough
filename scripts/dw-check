@@ -313,6 +313,144 @@ else
   fail "dw say puts the line on the status bar (exit $code: $out)"
 fi
 
+# The second status.txt, step and activity-narration were last written, so a refusal that touches one shows.
+# A time in the past: a rewrite in the same second still moves it.
+bar_stamp() { stat -f '%m' "$1"; cksum "$1"; }
+bar_kept() {
+  printf '%s\n' "$(bar_stamp "$DW_HOME/status.txt")" "$(bar_stamp "$DW_HOME/step")" "$(bar_stamp "$DW_HOME/activity-narration")"
+}
+
+# Value: protects=issue 127: dw say and dw step refuse a sentence with a missing value, say why, and leave the bar,
+#   the section and the narration stamp as they were;
+#   fails_when=one line of the fail list is shown, the reason is a different rule's, or step changes for dw step 行目;
+#   seam=cmd_say and cmd_step, say_rejected on the raw argument, before any write;
+#   no_claim=the bar drawing a sentence it was given
+printf 'A\n' > "$DW_HOME/status.txt"
+printf 'kept' > "$DW_HOME/step"
+: > "$DW_HOME/activity-narration"
+touch -t 202001010000.00 "$DW_HOME/status.txt" "$DW_HOME/step" "$DW_HOME/activity-narration"
+bar_before=$(bar_kept)
+bar_miss=""
+bar_refused() {
+  local detail="$1" line="$2" want
+  in_dw cmd_say "$line" </dev/null
+  want="dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it"
+  if [ "$code" != 1 ] || [ "$out" != "$want" ]; then
+    bar_miss="${bar_miss}[${detail}] exit ${code} out <${out}>;"
+  fi
+}
+while IFS= read -r bar_row; do
+  [ -n "$bar_row" ] || continue
+  bar_refused "${bar_row%%|*}" "${bar_row#*|}"
+done <<'EOF'
+empty 「」|行目の材質に「」
+empty 「」|3 行目の材質に「」
+starts with 行目|行目の材質に「鉄」
+starts with つ目|つ目のタブを開きます
+starts with を|を開きます
+starts with a particle|の材質を変えます
+starts with a particle|に「鉄」を入れます
+starts with a particle|は次の画面です
+starts with a particle|も確認します
+starts with a particle|で開きます
+starts with a particle|と入力します
+starts with a particle|が表示されます
+starts with a particle|へ移動します
+empty 「」|材質に「　」
+empty 「」|「」は空欄を表します
+EOF
+bar_refused 'empty 「」' $'材質に「\n」'
+in_dw cmd_step "行目" </dev/null
+bar_step_want="dw: the line was not shown: a value is missing (starts with 行目). Say it again with the value in it"
+if [ "$code" != 1 ] || [ "$out" != "$bar_step_want" ]; then
+  bar_miss="${bar_miss}[dw step 行目] exit ${code} out <${out}>;"
+fi
+bar_after=$(bar_kept)
+if [ -z "$bar_miss" ] && [ "$bar_after" = "$bar_before" ]; then
+  pass "dw say and dw step refuse a line with a missing value and leave the bar, the section and the narration stamp"
+else
+  fail "a missing value: ${bar_miss:-stamps changed}"
+fi
+
+# Value: protects=issue 127: a sentence that has its value is shown, including one that starts with a hiragana
+#   word, a price, or an unexpanded $;
+#   fails_when=say_rejected grows to refuse one of these;
+#   seam=cmd_say, and status.txt read back;
+#   no_claim=the bar's drawing
+rm -f "$DW_HOME/step"
+bar_shown_miss=""
+while IFS= read -r bar_line; do
+  [ -n "$bar_line" ] || continue
+  in_dw cmd_say "$bar_line" </dev/null
+  bar_got=$(cat "$DW_HOME/status.txt" 2>/dev/null || true)
+  if [ "$code" != 0 ] || [ "$bar_got" != "$bar_line" ]; then
+    bar_shown_miss="${bar_shown_miss}<${bar_line}> exit ${code} file <${bar_got}>;"
+  fi
+done <<'EOF'
+3 行目の材質に「鉄」
+表が全部見えるよう、表示を 75% にします（View → Zoom…）
+Safari を開きます
+次の場所を開きます
+材質に「ステンレス」
+「続ける」で進みます
+では、次に進みます
+について説明します
+はじめて開きます
+もちろん確認します
+もう一度開きます
+とりあえず保存します
+できあがった表を確認します
+で、次の画面に移ります
+はーい、開きます
+図面の一括編集
+表示を $DW で行います
+値は $2 のまま
+料金は $20 です
+にします
+EOF
+if [ -z "$bar_shown_miss" ]; then
+  pass "dw say shows a line that has its value"
+else
+  fail "a line with its value was refused or changed: ${bar_shown_miss}"
+fi
+rm -f "$DW_HOME/step"
+
+# Value: protects=issue 124: dw ask and dw wait-user --read put the card's line in ask.json and leave status.txt
+#   byte for byte, including its time;
+#   fails_when=the line is missing, or the card writes status.txt again;
+#   seam=scripts/dw ask and scripts/dw wait-user --read, stopped once ask.json is there;
+#   no_claim=the HUD showing the line (the acting check)
+bar_card="$scratch/bar-card"
+mkdir -p "$bar_card/bridge"
+printf '%s\n' "$$" > "$bar_card/hud.pid"
+printf '%s\n' "$(date +%s)" > "$bar_card/hud.alive"
+printf 'A\n' > "$bar_card/status.txt"
+touch -t 202001010000.00 "$bar_card/status.txt"
+bar_card_before=$(cksum "$bar_card/status.txt"; stat -f '%m' "$bar_card/status.txt")
+bar_card_open() {
+  rm -f "$bar_card/ask.json" "$bar_card/ask-waiter" "$bar_card/ask.json.$$" "$bar_card/ask-waiter.$$"
+  DW_HOME="$bar_card" DW_ASK_WAIT=30 "$@" >"$bar_card/card.out" 2>"$bar_card/card.err" &
+  bar_card_pid=$!
+  bar_card_i=0
+  while [ ! -s "$bar_card/ask.json" ] && [ "$bar_card_i" -lt 80 ]; do sleep 0.05; bar_card_i=$((bar_card_i + 1)); done
+  bar_card_line=$(jq -r '.line // empty' "$bar_card/ask.json" 2>/dev/null || true)
+  kill "$bar_card_pid" 2>/dev/null || true
+  wait "$bar_card_pid" 2>/dev/null || true
+}
+bar_card_open scripts/dw ask "見えますか"
+bar_ask_line=$bar_card_line
+bar_card_open scripts/dw wait-user --read "読んでください"
+bar_wait_line=$bar_card_line
+bar_card_after=$(cksum "$bar_card/status.txt"; stat -f '%m' "$bar_card/status.txt")
+if [ "$bar_ask_line" = "❓ 確認待ち：見えますか（HUDの 続ける／キャンセル で答えてください）" ] \
+  && [ "$bar_wait_line" = "🙋 あなたの番：読んでください（終わったらHUDの「次へ」）" ] \
+  && [ "$bar_card_after" = "$bar_card_before" ]; then
+  pass "dw ask and dw wait-user put the card's line in ask.json and leave status.txt unchanged"
+else
+  fail "a card's line: ask <${bar_ask_line}> wait <${bar_wait_line}> status changed $([ "$bar_card_after" = "$bar_card_before" ] && echo no || echo yes) err $(cat "$bar_card/card.err" 2>/dev/null)"
+fi
+rm -rf "$bar_card"
+
 # For a case of in_dw: a HUD runs and the user is typing a message in its Mirror (the typing flag), and dw's own gate
 # stands where in_dw puts a stand-in, so a command that goes through the gate waits here as it does for the user.
 # Then "$@"
@@ -10020,6 +10158,41 @@ if [ "$hk_pretool_code" = 0 ] && [ -z "$hk_pretool" ] && [ "$hk_preinv_code" = 0
   pass "scripts/agy-hook fast-path preserves empty PreToolUse stdout and {} PreInvocation stdout for non-owner/subagent"
 else
   fail "scripts/agy-hook fast-path: pretool=($hk_pretool_code:'$hk_pretool') preinv=($hk_preinv_code:'$hk_preinv')"
+fi
+
+# Value: protects=issue 124: the built packages/agy-bridge/dist/bridge.mjs, which scripts/agy-hook runs, leaves a
+#   seeded status.txt byte for byte on PreToolUse of run_command, and still writes tool-at and tool-class;
+#   fails_when=the bundle still writes the command onto the bar, or the fast path skips the bundle (tool-at is absent);
+#   seam=scripts/agy-hook PreToolUse on the committed bundle, in a scratch state folder whose HUD is alive;
+#   no_claim=the Swift label, and the same fact against the sources (packages/agy-bridge/src/bridge.spec.ts)
+if command -v node >/dev/null 2>&1; then
+  bar_hook="$scratch/agy-bar"
+  mkdir -p "$bar_hook/bridge"
+  printf 'conv-bar\n' > "$bar_hook/bridge/owner"
+  printf 'antigravity\n' > "$bar_hook/bridge/harness"
+  printf 'gen-1\n' > "$bar_hook/bridge/watch.gen"
+  printf 'off\n' > "$bar_hook/bridge/stop"
+  printf '%s\n' "$(date +%s)" > "$bar_hook/hud.alive"
+  printf '%s\n' '{"session":"conv-bar","state":"in force","at":1700000000000,"why":"start","files":[],"missing":[]}' > "$bar_hook/bridge/rules.json"
+  printf 'A\n' > "$bar_hook/status.txt"
+  touch -t 202001010000.00 "$bar_hook/status.txt"
+  bar_hook_before=$(cksum "$bar_hook/status.txt"; stat -f '%m' "$bar_hook/status.txt")
+  bar_hook_out=$(DW_HOME="$bar_hook" scripts/agy-hook PreToolUse <<'JSON'
+{"conversationId":"conv-bar","rootConversationId":"conv-bar","toolCall":{"id":"call-bar","name":"run_command","args":{"CommandLine":"git status"}}}
+JSON
+)
+  bar_hook_code=$?
+  bar_hook_after=$(cksum "$bar_hook/status.txt"; stat -f '%m' "$bar_hook/status.txt")
+  bar_hook_class=$(tr -d '\r\n' < "$bar_hook/bridge/tool-class" 2>/dev/null || true)
+  if [ "$bar_hook_code" = 0 ] && [ -z "$bar_hook_out" ] && [ "$bar_hook_after" = "$bar_hook_before" ] \
+    && [ -s "$bar_hook/bridge/tool-at" ] && [ "$bar_hook_class" = "other" ]; then
+    pass "scripts/agy-hook on the built bundle leaves a seeded status.txt unchanged and writes tool-at"
+  else
+    fail "agy-hook status.txt: exit ${bar_hook_code} out <${bar_hook_out}> class <${bar_hook_class}> tool-at $([ -s "$bar_hook/bridge/tool-at" ] && echo present || echo absent) status changed $([ "$bar_hook_after" = "$bar_hook_before" ] && echo no || echo yes) $(cat "$bar_hook/bridge/errors.txt" 2>/dev/null)"
+  fi
+  rm -rf "$bar_hook"
+else
+  unchecked "scripts/agy-hook on the built bundle leaves a seeded status.txt unchanged (node is not installed)"
 fi
 
 echo "== fast ask, wait-user exit 76, and gate polling (issue 15)"

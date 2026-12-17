@@ -12,7 +12,7 @@ import path from 'node:path'
 import { liveDocumentSchema, transcriptDocumentSchema } from '@dw/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { classifyAntigravityTool, holdsWhileTyping, isGuiToolCall, showsToolOnBar } from './classify'
+import { classifyAntigravityTool, holdsWhileTyping, isGuiToolCall } from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   atomicWrite,
@@ -294,12 +294,15 @@ describe('PreToolUse hook gate and tool classification', () => {
     expect(result).toEqual({ stdout: null, exitCode: 0 })
   })
 
-  it('emits empty stdout on allow and writes the command as it is to status.txt for the active owner', () => {
-    // Value: protects=allowed Antigravity tools pass through without permission-prompt override, and the bar's line is the command as the agent ran it (issue 113: nothing is masked on the HUD); fails_when=PreToolUse emits {} or puts the status line through a masker again; no_claim=StatusHUD rendering of status.txt
+  it('emits empty stdout on allow and leaves a seeded status.txt unchanged for the active owner', () => {
+    // Value: protects=allowed Antigravity tools pass through without permission-prompt override, and a tool call does not replace the bar's sentence (issue 124; issue 113: the command is not put through a masker onto the bar); fails_when=PreToolUse emits {} or writes status.txt; no_claim=StatusHUD rendering of status.txt
     // Arrange
     const now = 1_700_000_000_000
     const { paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.status, 'A')
+    const seeded = fs.readFileSync(paths.status)
+    const seededMtime = fs.statSync(paths.status).mtimeMs
     // Assemble fake token at runtime matching hooks/register.test.ts so secret scanners never flag this public test
     const token = ['ghp', '1234567890', 'a'.repeat(26)].join('_')
 
@@ -325,9 +328,8 @@ describe('PreToolUse hook gate and tool classification', () => {
     expect(result).toEqual({ stdout: null, exitCode: 0 })
     expect(readTrimmed(paths.toolAt)).toBe('1700000000000')
     expect(readTrimmed(paths.toolClass)).toBe('other')
-    const status = readTrimmed(paths.status)
-    expect(status).toContain('run_command: Fetch user profile')
-    expect(status).toContain(`Authorization: Bearer ${token}`)
+    expect(fs.readFileSync(paths.status)).toEqual(seeded)
+    expect(fs.statSync(paths.status).mtimeMs).toBe(seededMtime)
   })
 
   it('denies tool execution when HUD stop flag is on', () => {
@@ -478,8 +480,8 @@ describe('PreToolUse hook gate and tool classification', () => {
     })
   })
 
-  it('classifies Antigravity tools into waiting, skill, quiet undefined, and other and preserves status bar narration', () => {
-    // Value: protects=HUD state badge shows 待機中 / スキル更新中 / その他作業中 accurately for Antigravity tools and quiet/question-open tools do not overwrite bar narration; fails_when=tool classification or showsToolOnBar drifts; no_claim=Swift HUD badge layout
+  it('classifies Antigravity tools into waiting, skill, quiet undefined, and other', () => {
+    // Value: protects=HUD state badge shows 待機中 / スキル更新中 / その他作業中 accurately for Antigravity tools; fails_when=tool classification drifts; no_claim=Swift HUD badge layout and the bar's sentence, which a tool call does not write
     // Arrange / Act / Assert
     expect(classifyAntigravityTool('ask_question', {})).toBe('waiting')
     expect(classifyAntigravityTool('schedule', { DurationSeconds: 10 })).toBe('waiting')
@@ -502,12 +504,6 @@ describe('PreToolUse hook gate and tool classification', () => {
     expect(classifyAntigravityTool('read_file', { Path: '/tmp/notes.txt' })).toBeUndefined()
     expect(classifyAntigravityTool('update_focus', { focus: 'Working' })).toBeUndefined()
     expect(classifyAntigravityTool('search_web', { query: 'macOS' })).toBe('other')
-
-    expect(showsToolOnBar('read_file', false, false)).toBe(false)
-    expect(showsToolOnBar('update_focus', false, false)).toBe(false)
-    expect(showsToolOnBar('run_command', true, false)).toBe(false)
-    expect(showsToolOnBar('run_command', false, true)).toBe(false)
-    expect(showsToolOnBar('run_command', false, false)).toBe(true)
   })
 })
 

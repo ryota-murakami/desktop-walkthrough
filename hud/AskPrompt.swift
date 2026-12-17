@@ -206,6 +206,17 @@ extension HUD {
         }
     }
 
+    /// The line of the card on screen, when that card carries one.
+    ///
+    /// Why it exists: `refresh` chooses the bar's sentence before `updateAsk` reads `ask.json`, so it
+    /// uses the line kept at the previous look. A card shows its line one look after it opens.
+    ///
+    /// @returns The card's `line`, or nil when no card is open or the card has no line.
+    func openCardLine() -> String? {
+        guard !askID.isEmpty, let stored = askBarLine, stored.id == askID else { return nil }
+        return stored.line
+    }
+
     /// Show the pending question (if any); hide it once answered or withdrawn.
     func updateAsk() {
         let stopped = isStopOn()
@@ -216,7 +227,7 @@ extension HUD {
             let oldID = askID
             if !oldID.isEmpty { askNotifier.cancel(askID: oldID) }
             if askPanel.isVisible { askPanel.orderOut(nil) }
-            askID = ""; askStamp = nil
+            askID = ""; askStamp = nil; askBarLine = nil
             askIsReadingCard = false
             askPlaygroundSince = nil
             askSummoned = false
@@ -257,6 +268,8 @@ extension HUD {
                 }
             }
             askID = id
+            // A card without a line (one written before this field) leaves the bar on status.txt
+            if let line = obj["line"] as? String { askBarLine = (id, line) } else { askBarLine = nil }
             // A question that stands alone appears where the user is looking; a card still open on
             // another desktop comes along. One with a page goes where the page is (see below)
             if askStage == nil, askPanel.isOnAnotherSpace { askPanel.orderOut(nil) }

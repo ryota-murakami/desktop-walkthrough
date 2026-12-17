@@ -1515,11 +1515,37 @@ cmd_records() {
   done
 }
 
+# A line with a value missing is not a sentence the owner can read. Prints the detail and returns 0
+# when the line is refused, 1 when it may be shown. Called by cmd_say and cmd_step on the raw
+# argument, before any file is written. Rules 2 and 3 are literal prefixes; rule 4 starts perl only
+# when the line starts with one of the eight particles (bash 3.2 has no multi-byte classes).
+say_rejected() {
+  local line="$1" bare counter
+  # leading blanks go before the "starts with" tests; the empty-quote test uses the argument as given
+  while :; do case "$line" in ' '*|$'\t'*|$'\n'*) line="${line#?}" ;; '　'*) line="${line#　}" ;; *) break ;; esac; done
+  bare="${1//[[:space:]]/}"; bare="${bare//　/}"
+  case "$bare" in *'「」'*) echo 'empty 「」'; return 0 ;; *'『』'*) echo 'empty 『』'; return 0 ;; esac
+  for counter in 行目 列目 番目 件目 個目 回目 枚目 段目 つ目 ページ目 文字目; do
+    case "$line" in "$counter"*) echo "starts with $counter"; return 0 ;; esac
+  done
+  case "$line" in を*) echo 'starts with を'; return 0 ;; esac
+  case "$line" in
+    に*|へ*|と*|で*|の*|が*|は*|も*)
+      /usr/bin/perl -CA -Mutf8 -e 'exit($ARGV[0] =~ /\A[にへとでのがはも][\x{4E00}-\x{9FFF}\x{30A1}-\x{30FA}A-Za-z0-9\x{FF10}-\x{FF19}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}「『（("“]/ ? 0 : 1)' -- "$line" && { echo 'starts with a particle'; return 0; } ;;
+  esac
+  return 1
+}
+
 cmd_say() {
   # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
   stop_gate
+  local step text detail
+  # The section prefix is added after this check, so a missing value is judged on the words themselves
+  if detail=$(say_rejected "$*"); then
+    echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
+    return 1
+  fi
   note_owner; ensure_hud; mark_narration
-  local step text
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
@@ -1530,10 +1556,15 @@ cmd_say() {
 
 # A new section: the prefix of the status line, and a heading in the journal
 cmd_step() {
-  local dir
+  local dir detail
   # Stop ends the command here, before anything changes: dw say's own check comes after the section and the run
   # were changed, and a stopped command would have ended the run all the same. A user who types does not hold it
   stop_gate
+  # A missing value leaves the section file as it was: the check runs before that write
+  if detail=$(say_rejected "$*"); then
+    echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
+    return 1
+  fi
   # A new section starts a new run of steps (issue 81), also under a name that was used before. The section's
   # name and the run change together under the Notes' lock: a dw note --step that is writing its step is not cut
   # in two, and a lock that cannot be had fails the command (the old run would go on counting under the new name).
@@ -1657,7 +1688,7 @@ publish_ask_waiter() {
 # "dw ask --wait" keeps waiting for the same question. With --until-answered (for a wait that runs as a
 # background task) the wait has no limit of its own.
 cmd_ask() {
-  local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless=""
+  local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
@@ -1723,22 +1754,29 @@ cmd_ask() {
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
+    # The bar shows this while the card is open, and returns to status.txt when the card is gone
+    if [ "$kind" = ask ]; then
+      line="${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）"
+    else
+      line="${icon} あなたの番：${text}（終わったらHUDの「${ok_label}」）"
+    fi
     # "read" is there only for a reading card. Written under a name of its own and renamed over ask.json:
     # a > would empty ask.json before jq writes it, and a press or a dw that died then would leave it empty
     if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
+      --arg line "$line" \
       --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
-      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons} + (if $reading then {read: true} else {} end)' \
+      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons, line: $line} + (if $reading then {read: true} else {} end)' \
       > "$DW_HOME/ask.json.$$"; then
       rm -f "$DW_HOME/ask.json.$$"
       die "the question could not be written to $DW_HOME/ask.json"
     fi
-    # The card and the line that says who waits for it go out together, one dw at a time: two dw that open a card at
-    # once would else leave the card of one with the line of the other, and that card's answer would find nobody waiting
+    # The card, which carries its own line, goes out one dw at a time: two dw that open a card at
+    # once would else leave one card's answer with nobody waiting
     if ! hold_lock "$DW_HOME/.ask-lock" 4 5; then
       rm -f "$DW_HOME/ask.json.$$"
       return 1
     fi
-    # The line first: the HUD reads without the lock, and a card it showed before its line was there would find
+    # The waiter first: the HUD reads without the lock, and a card it showed before its waiter was there would find
     # nobody waiting for its answer
     if ! publish_ask_waiter "$id"; then
       rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter.$$"
@@ -1750,18 +1788,12 @@ cmd_ask() {
     rm -f "$DW_HOME/ask-playground"
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     release_lock 4
-    if [ "$kind" = ask ]; then
-      printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
-    else
-      printf '%s\n' "${icon} あなたの番：${text}（終わったらHUDの「${ok_label}」）" > "$DW_HOME/status.txt"
-    fi
     printf '%s %s\n' "$(date +%H:%M:%S)" "$kind: $text" >> "$DW_HOME/narration.log"
     journal "${icon} ${text}（${ok_label}／${no_label}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
   fi
   hidden_note "the question"
   # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.
-  # A new card's line went out with the card. --wait takes the line for a card that is still the one open: another dw
-  # may have opened its own since, and writes its own line over this one
+  # --wait does not rewrite the card's line: another dw may have opened its own card since
   if [ "$text" = "--wait" ]; then
     hold_lock "$DW_HOME/.ask-lock" 4 5 || return 1
     [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
