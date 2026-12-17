@@ -121,6 +121,20 @@ extension ActingCheck {
             expect.equal(popup.rows.map(\.id), ["k1", "k2"], "the rows from top to bottom")
             expect.equal([after.minX, after.maxY], [before.minX, before.maxY], "the panel's left and top edges")
             expect.equal([after.height, popup.headers["k2"]?.frame.minY ?? -1], [168, 32 + 168 - 64 - 2], "the panel's height, the second header's top")
+
+            // Deliver the two completions separately without relying on AppKit timing.
+            let finishFirst = popup.beginFold()
+            let finishSecond = popup.beginFold()
+            finishFirst()
+            expect.equal(popup.isOpenAndPlaced, false, "one fold still in flight")
+            finishSecond()
+            expect.equal(popup.isOpenAndPlaced, true, "both folds finished")
+
+            // Repeat with the actual cached rows.
+            popup.open("k2")
+            popup.open("k1")
+            expect.equal(noteOpen("k1", rows: 2), true, "the last header pressed owns the open page")
+            expect.equal(popup.panel.frame, after, "the panel after both folds finish")
         }
 
         // Value: protects=issue 78: a press on a header that moves under 3 pt opens the row on release, and one that

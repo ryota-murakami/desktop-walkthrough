@@ -548,7 +548,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             if let page = frames.page { webView.frame = page }
             return
         }
-        foldsInFlight += 1
+        let finishFold = beginFold()
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = NoteRule.foldSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -556,7 +556,14 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             panel.animator().setFrame(frame, display: true)
             for (header, f) in frames.headers { header.animator().frame = f }
             if let page = frames.page { webView.animator().frame = page }
-        }, completionHandler: { [weak self] in self?.foldsInFlight -= 1 })
+        }, completionHandler: finishFold)
+    }
+
+    /// Called by setFrame before each animated fold. AppKit calls the returned handler once,
+    /// so a previous fold finishing cannot mark the panel as ready for a drag.
+    func beginFold() -> () -> Void {
+        foldsInFlight += 1
+        return { [weak self] in self?.foldsInFlight -= 1 }
     }
 
     /// Size the panel to the open Note and its folded rows, and put it beside the anchor of the Note
