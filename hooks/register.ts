@@ -784,14 +784,16 @@ async function commitSupersededControls($: EngineInterface, p: Paths, ownerKey: 
 }
 
 /**
- * An early 解除 already turned Stop off. On Prompt acceptance before the first poll, skip only
+ * 解除 already turned Stop off. On Prompt acceptance between control polls, skip only
  * the presses it cancelled. A Stop after 解除 or a record completed during submission stays unread.
  */
-async function consumeEarlyResume($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary) {
+async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary) {
   if (boundary.controlSize <= 0 || S.stopSeq !== boundary.stopSeq) return
   let through = 0
   try {
-    const { offset } = await anchorStream($, p, ownerKey, 'control')
+    // A heartbeat establishes ownership before a poll has necessarily read the presses.
+    const offset =
+      S.controlAnchoredKey === ownerKey ? S.controlOffset : (await anchorStream($, p, ownerKey, 'control')).offset
     if (offset >= boundary.controlSize) return
     const control = await readNewLines($, p.control, offset)
     // A truncated stream no longer has the captured byte range.
@@ -1472,12 +1474,12 @@ export const register: Register = on => {
 
   // A prompt from the person (typed or sent from the HUD) lifts a prior stop once accepted, in the owning session only
   on('prompt.submit', async ($, e, next) => {
+    // A queued Prompt must leave the running turn's Stop for the control poll.
+    const wasIdle = S.runningTurn === undefined
     const p = await paths($)
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
     const boundary = ownedBefore ? await captureStopBoundary($, p.control) : undefined
-    // A previous Prompt can set the control cursor before the first heartbeat takes ownership.
-    const beforeFirstPoll = S.anchoredOwnerKey !== ownerKey
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
@@ -1491,7 +1493,7 @@ export const register: Register = on => {
     const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
     if (dropped) dropTimingPrompt(staged)
     if (!dropped && ownerKey !== undefined && boundary !== undefined) {
-      if (beforeFirstPoll) await consumeEarlyResume($, p, ownerKey, boundary)
+      if (wasIdle) await consumePendingResume($, p, ownerKey, boundary)
       if (await isStopOn($)) await liftStopIfSuperseded($, p, boundary, ownerKey, false)
     }
     return result

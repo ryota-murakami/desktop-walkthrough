@@ -707,6 +707,29 @@ test('Stop and 解除 before the first tick leave the next Prompt running', asyn
   expect(h.aborted).toEqual(['turn-2'])
 })
 
+// Value: protects=issue 153 between control polls;
+//   fails_when=learning the owner makes an unread Stop outlive its 解除;
+//   seam=the two independent Bridge timers; no_claim=an engine crash during submission
+test('解除 after the Bridge knows its owner still protects the next Prompt from an unread Stop', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(100)
+
+  // Assert
+  expect(h.aborted).toEqual([])
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  await h.clock.advance(100)
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
 // Value: protects=each Prompt before the heartbeat can follow a separate Stop and 解除;
 //   fails_when=a saved cursor counts as a heartbeat; no_claim=overlapping submissions
 test('two early Stop and 解除 pairs both leave their next Prompt running', async ($, on) => {
