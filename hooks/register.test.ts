@@ -867,6 +867,56 @@ test('a turn starting inside Prompt submission ignores a cancelled Stop but take
   expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
 })
 
+// Value: protects=issue 153 when a Prompt queues and the running turn ends before the next poll
+//   fails_when=an old Stop without a turnId interrupts the new turn or the next Stop no longer works
+//   seam=turn.complete followed by turn.start; no_claim=a reload before either turn finishes
+test('a queued Prompt outlives an untagged Stop and 解除 when the running turn ends between polls', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+
+  // Act
+  await $.prompt.submit({ text: 'queued' } as never)
+  await h.completeRunningTurn($, 'turn-1')
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(200)
+  const afterResume = [...h.aborted]
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await h.clock.advance(100)
+
+  // Assert
+  expect(afterResume).toEqual([])
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
+// Value: protects=the accepted Prompt across a reload once the previous turn has ended
+//   fails_when=an untagged Stop that the Prompt lifted still aborts the new turn
+//   seam=turn.complete before the next poll; no_claim=unwritable cursors
+test('a Stop lifted by a queued Prompt cannot follow it into a new turn after a reload', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+
+  // Act
+  await $.prompt.submit({ text: 'queued' } as never)
+  await h.completeRunningTurn($, 'turn-1')
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.aborted).toEqual([])
+})
+
 // Value: protects=an already active session still receives Stop for the current turn;
 //   fails_when=the Prompt skips a pending Stop for that turn; no_claim=another turn taking over
 test('Stop followed by 解除 still interrupts the running turn after the first heartbeat', async ($, on) => {
