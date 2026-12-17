@@ -331,6 +331,8 @@ type TestHarness = {
   writeFile: (path: string, text: string, mtimeMs?: number) => void
   appendFile: (path: string, text: string) => void
   readFile: (path: string) => string | undefined
+  writePluginFile: (pathInside: string, text: string) => void
+  namedRows: { name: string; text: string }[]
   statBlocker: { set: (fn: ((path: string) => Promise<void>) | undefined) => void }
   readBlocker: { set: (fn: ((path: string) => Promise<void>) | undefined) => void }
   writeBlocker: { set: (fn: ((path: string, text: string) => Promise<void>) | undefined) => void }
@@ -338,6 +340,7 @@ type TestHarness = {
   submitBehavior: { set: (fn: ((text: string) => Promise<boolean | undefined>) | undefined) => void }
   toolRunBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
   toolCallBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
+  compactBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
   setRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
   completeRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
 }
@@ -367,7 +370,7 @@ function withTimerDeadline<T>(promise: Promise<T>, ms: number, message: string):
 async function setupBridgeHarness(
   $: HarnessEngine,
   on: HarnessOn,
-  options: { preExistingToolRunning?: boolean; sessionId?: string } = {},
+  options: { preExistingToolRunning?: boolean; sessionId?: string; rules?: 'none' | 'handed' | 'in force' } = {},
 ): Promise<TestHarness> {
   const home = '/virtual/dw-home'
   const bridge = `${home}/bridge`
@@ -384,6 +387,7 @@ async function setupBridgeHarness(
   let onSubmit: ((text: string) => Promise<boolean | undefined>) | undefined
   let onToolRun: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
   let onToolCall: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
+  let onCompact: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
 
   const utf8Len = (s: string) => new TextEncoder().encode(s).byteLength
   const utf8Slice = (s: string, offset: number, length: number) => {
@@ -399,11 +403,33 @@ async function setupBridgeHarness(
     files.set(path, { text: prev + text, mtimeMs: Date.now() })
   }
   const readFile = (path: string) => files.get(path)?.text
+  // Files of the plugin's own folder, by their path inside it: a test cannot know where the run loaded the plugin from
+  const pluginFiles = new Map<string, string>()
+  const writePluginFile = (pathInside: string, text: string) => {
+    pluginFiles.set(pathInside, text)
+  }
+  const pluginFileAt = (path: string) => {
+    if (path.startsWith('/virtual/')) return undefined
+    for (const [pathInside, text] of pluginFiles) if (path.endsWith(`/${pathInside}`)) return { text, mtimeMs: 0 }
+    return undefined
+  }
 
   writeFile(`${home}/hud.alive`, String(Date.now() / 1000))
   writeFile(`${bridge}/owner`, `${sessionId}\n`)
   if (options.preExistingToolRunning) {
     writeFile(`${bridge}/tool-running`, JSON.stringify({ count: 1, class: 'other', startedAt: 1 }))
+  }
+  // The rows a plugin appended under a name, as a read by that name finds them
+  const namedRows: { name: string; text: string }[] = []
+  // A walkthrough under way: its rules were handed over and are in force (issue 101). A test of the hand-over
+  // itself asks for `none` or `handed`.
+  const rules = options.rules ?? 'in force'
+  if (rules !== 'none') {
+    writeFile(
+      `${bridge}/rules.json`,
+      `${JSON.stringify({ session: sessionId, state: rules, at: 1, why: 'start', files: [], missing: [] })}\n`,
+    )
+    namedRows.push({ name: 'desktop-walkthrough.rules', text: '[desktop-walkthrough] The rules of this walkthrough' })
   }
 
   const clock = mock.clock(on)
@@ -416,7 +442,12 @@ async function setupBridgeHarness(
   hook('turn.start', (_: unknown, e: unknown) => e)
   hook('turn.complete', (_: unknown, e: { answer?: string }) => ({ text: e.answer ?? '' }))
   hook('session.id', () => ({ value: sessionId }))
-  hook('session.messages', () => ({ value: [] }))
+  // A read by name answers with the rows a plugin appended under that name; any other read finds nothing
+  hook('session.messages', (_: unknown, e: { name?: string }) => ({
+    value: namedRows
+      .filter((row) => row.name === e.name)
+      .map((row, index) => ({ role: 'user', text: row.text, toolUses: [], uuid: `row-${index}`, name: row.name })),
+  }))
   hook('fs.exists', (_: unknown, e: { path: string }) => {
     fsCalls.push({ op: 'exists', path: e.path })
     return { value: files.has(e.path) }
@@ -431,7 +462,7 @@ async function setupBridgeHarness(
   hook('fs.read', async (_: unknown, e: { path: string; offset?: number; length?: number }) => {
     fsCalls.push({ op: 'read', path: e.path })
     if (onRead) await onRead(e.path)
-    const entry = files.get(e.path)
+    const entry = files.get(e.path) ?? pluginFileAt(e.path)
     if (!entry) throw new Error(`ENOENT: ${e.path}`)
     const text =
       typeof e.offset === 'number' && typeof e.length === 'number'
@@ -458,7 +489,7 @@ async function setupBridgeHarness(
     'session.append',
     async (
       _: unknown,
-      e: { message?: { content?: { text?: string }[] } },
+      e: { message?: { name?: string; content?: { text?: string }[] } },
       next: (arg: unknown) => Promise<unknown>,
     ) => {
       const text = e.message?.content?.[0]?.text ?? ''
@@ -467,6 +498,7 @@ async function setupBridgeHarness(
         if (deny !== undefined) return { deny }
       }
       appended.push(text)
+      if (e.message?.name !== undefined) namedRows.push({ name: e.message.name, text })
       return next(e)
     },
   )
@@ -493,6 +525,13 @@ async function setupBridgeHarness(
     if (onToolCall) return await onToolCall(e)
     return { result: 'ok' }
   })
+  // The engine's own compaction: the conversation is replaced by its summary (here: by nothing)
+  hook('session.compact', async (_: unknown, e: Record<string, unknown>) => {
+    if (onCompact) return await onCompact(e)
+    return { messages: [{ role: 'user', text: 'The summary of the conversation so far.', toolUses: [] }] }
+  })
+  // The engine's own swap of the conversation (a resume, a rewind): the session named is bound
+  hook('session.load', (_: unknown, e: { id?: string }) => ({ value: { id: e.id ?? sessionId } }))
 
   await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
   return {
@@ -507,6 +546,8 @@ async function setupBridgeHarness(
     writeFile,
     appendFile,
     readFile,
+    writePluginFile,
+    namedRows,
     statBlocker: {
       set: (fn) => {
         onStat = fn
@@ -540,6 +581,11 @@ async function setupBridgeHarness(
     toolCallBehavior: {
       set: (fn) => {
         onToolCall = fn
+      },
+    },
+    compactBehavior: {
+      set: (fn) => {
+        onCompact = fn
       },
     },
     setRunningTurn: async (engine, turnId) => {
@@ -2511,4 +2557,382 @@ test('the bar and the feed show a token as it is: nothing is masked on the HUD',
     .filter(Boolean)
     .map((line) => (JSON.parse(line) as { text: string }).text)
   expect(fromHud).toEqual([`✉️ HUDから送信: the key is ${GITHUB_TOKEN}`])
+})
+
+/**
+ * Put a list of rule files and their texts where the Bridge reads them: `scripts/rules` of the plugin's folder,
+ * one file of the plugin and one under the home folder (`/virtual` in the harness), and one for Antigravity alone.
+ */
+function writeRuleFiles(h: TestHarness) {
+  h.writePluginFile(
+    'scripts/rules',
+    [
+      '# The rule files of a walkthrough',
+      'skill        SKILL.md',
+      'antigravity  references/antigravity.md   antigravity',
+      'notes        ~/.config/desktop-walkthrough/notes.md',
+      '',
+    ].join('\n'),
+  )
+  h.writePluginFile('SKILL.md', '# Desktop Walkthrough\n')
+  h.writePluginFile('references/antigravity.md', '# Antigravity\n')
+  h.writeFile('/virtual/.config/desktop-walkthrough/notes.md', '# Notes\n')
+}
+
+/** `bridge/rules.json` as the Bridge left it, without the time it was written. */
+function rulesRecordOf(h: TestHarness) {
+  const text = h.readFile(`${h.bridge}/rules.json`)
+  if (text === undefined) return undefined
+  const { at: _at, ...record } = JSON.parse(text) as Record<string, unknown>
+  return record
+}
+
+/** The reason a tool call was refused with, or undefined for a call that ran. */
+function refusalOf(result: unknown): string | undefined {
+  return (result as { deny?: string } | undefined)?.deny
+}
+
+// Value: protects=issue 101: the rules of a walkthrough reach the agent without the agent choosing to read them.
+//   Right after the call that ran dw start, the Bridge appends one message that holds every rule file of Claude
+//   Code whole, and records the hand-over;
+//   fails_when=nothing is appended after dw start, a file is left out or cut, Antigravity's file is handed to a
+//   Claude Code session, or the record is not written;
+//   seam=the Bridge's own hooks: tool.call raised as the engine raises it, session.append and the files are the
+//   test's bottom hooks;
+//   no_claim=that the model follows the rules (scripts/rules-live-check asks a real model)
+test('right after dw start the session is handed every rule file as one message', async ($, on) => {
+  // Arrange: this session owns a running HUD and was handed nothing yet
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+
+  // Act
+  const started = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
+
+  // Assert
+  expect(refusalOf(started)).toBeUndefined()
+  expect(h.appended).toEqual([
+    [
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '===== skill: SKILL.md =====\n# Desktop Walkthrough\n',
+      '===== notes: ~/.config/desktop-walkthrough/notes.md =====\n# Notes\n',
+      '[desktop-walkthrough] End of the rules: 2 files.',
+    ].join('\n\n'),
+  ])
+  expect(rulesRecordOf(h)).toEqual({
+    session: 'sess-15',
+    state: 'handed',
+    why: 'start',
+    files: [
+      { name: 'skill', chars: 22 },
+      { name: 'notes', chars: 8 },
+    ],
+    missing: [],
+  })
+})
+
+// Value: protects=issue 101: no command acts on another app before the model was sent the rules. The first such
+//   command hands them over and is refused, a second one in the same response is refused without a second
+//   hand-over, and after the model's next request the command runs;
+//   fails_when=a click or a key runs while the rules are only on their way, the rules are appended once per
+//   refused command (75 KB each), or the command stays refused after the request that carried them;
+//   seam=the Bridge's own hooks: tool.call and turn.step raised as the engine raises them;
+//   no_claim=that the engine sends an appended message with its next request (a prototype measured it: issue 101)
+test('a command that acts is refused until the model was sent the rules, and they are handed over once', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+
+  // Act: two commands of one response, then the model's next request, then the first command again
+  const first = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  const second = await $.tool.call({ tool: 'Bash', command: '$DW press cmd+s --in w-42' } as never)
+  const handOvers = h.appended.length
+  const stateBeforeRequest = rulesRecordOf(h)?.state
+  await sendStep($, { turnId: 'turn-1' })
+  const again = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect([refusalOf(first), refusalOf(second)]).toEqual([
+    'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.',
+    'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.',
+  ])
+  expect(handOvers).toBe(1)
+  expect(stateBeforeRequest).toBe('handed')
+  expect(refusalOf(again)).toBeUndefined()
+  expect(rulesRecordOf(h)?.state).toBe('in force')
+  expect(h.appended.length).toBe(1)
+})
+
+// Value: protects=issue 101: only a request of the main conversation puts the rules in force. A subagent's
+//   request does not carry the main conversation's messages;
+//   fails_when=a subagent's model request counts as "the model has the rules" and lets a click run before the
+//   main conversation was sent them;
+//   seam=the Bridge's own hooks: turn.step raised with and without an agent id;
+//   no_claim=what a subagent itself may run (it is never held: the next test)
+test("a subagent's model request does not put the rules in force, the main conversation's does", async ($, on) => {
+  // Arrange: the rules were appended and wait for the next request
+  const h = await setupBridgeHarness($, on, { rules: 'handed' })
+
+  // Act
+  await sendStep($, { turnId: 'turn-1', agentId: 'agent-1' })
+  const afterSubagent = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  await sendStep($, { turnId: 'turn-1' })
+  const afterMain = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect(refusalOf(afterSubagent)).toBe(
+    'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.',
+  )
+  expect(refusalOf(afterMain)).toBeUndefined()
+  expect(h.appended).toEqual([])
+})
+
+// Value: protects=issue 101: a walkthrough starts in a call of its own. A call that starts one and acts in one go
+//   would act before the session owns the HUD, so before anyone could hand it the rules: it is refused whole;
+//   fails_when=`dw start … && dw front …` runs (the first action of a walkthrough happens without the rules);
+//   seam=the Bridge's own tool.call hook, in a session that owns nothing yet;
+//   no_claim=a start hidden inside a script the hook cannot read word by word
+test('a call that starts a walkthrough and acts in one go is refused, also before the session owns a HUD', async ($, on) => {
+  // Arrange: the HUD on screen belongs to another session
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  h.writeFile(`${h.bridge}/owner`, 'sess-other\n')
+  let ran = 0
+  h.toolCallBehavior.set(async () => {
+    ran += 1
+    return { result: 'ok' }
+  })
+
+  // Act
+  const chained = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo && $DW front w-42' } as never)
+
+  // Assert
+  expect(refusalOf(chained)).toBe(
+    'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
+  )
+  expect(ran).toBe(0)
+  expect(h.appended).toEqual([])
+})
+
+// Value: protects=issue 101: the rules hold only what acts on another app. A line for the bar, a page, a Note and
+//   the commands that end a walkthrough run while the rules are still on their way, so a walkthrough can always
+//   be closed and the person always sees what happens;
+//   fails_when=dw say, dw explain, dw end or dw clear is refused for the rules;
+//   seam=the Bridge's own tool.call hook;
+//   no_claim=which commands act (hooks/rules.test.ts lists them)
+test('a line for the bar, a page and the end of a walkthrough are never held for the rules', async ($, on) => {
+  // Arrange: the rules were appended, the model was not sent them yet
+  const h = await setupBridgeHarness($, on, { rules: 'handed' })
+  const commands = ['$DW say "ルールを読んでいます"', '$DW explain page.md', '$DW note answer.md --keep', '$DW end', '$DW clear']
+
+  // Act
+  const refusals: (string | undefined)[] = []
+  for (const command of commands) refusals.push(refusalOf(await $.tool.call({ tool: 'Bash', command } as never)))
+
+  // Assert
+  expect(refusals).toEqual([undefined, undefined, undefined, undefined, undefined])
+  expect(h.appended).toEqual([])
+})
+
+// Value: protects=issue 101: a subagent's commands and the commands of a session that does not own the HUD are
+//   left alone: nothing is refused and nothing is appended to a conversation that runs no walkthrough;
+//   fails_when=every Claude Code session on this Mac is handed 75 KB of rules, or a subagent's command is refused
+//   with a line that only the main conversation can act on;
+//   seam=the Bridge's own tool.call hook;
+//   no_claim=what the owner's own hooks do (the tests above)
+test('a subagent and a session that owns no walkthrough are neither held nor handed the rules', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+
+  // Act: a subagent of the owner acts; then another session owns the HUD and this one acts
+  const fromSubagent = await $.tool.call({ tool: 'Bash', command: '$DW front w-42', agentId: 'agent-1' } as never)
+  h.writeFile(`${h.bridge}/owner`, 'sess-other\n')
+  const fromAnotherSession = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Assert
+  expect([refusalOf(fromSubagent), refusalOf(fromAnotherSession)]).toEqual([undefined, undefined])
+  expect(h.appended).toEqual([])
+  expect(rulesRecordOf(h)).toBeUndefined()
+})
+
+// Value: protects=issue 101: a compacted conversation no longer holds the rules, so they are handed over again at
+//   once, before the model's next request, and the commands that act wait for that request again;
+//   fails_when=after a compaction the agent goes on without the rules (the record still says "in force"), or the
+//   rules come only with the next acting command (one refused command each time);
+//   seam=the Bridge's own session.compact hook; the engine's compaction is the test's bottom hook;
+//   no_claim=when the engine compacts
+test('after a compaction the rules are handed over again at once', async ($, on) => {
+  // Arrange: a walkthrough under way, its rules in force
+  const h = await setupBridgeHarness($, on)
+  writeRuleFiles(h)
+
+  // Act
+  await ($.session.compact as unknown as (e: unknown) => Promise<unknown>)({
+    trigger: 'auto',
+    messages: [{ role: 'user', text: 'Show me how the login works.', toolUses: [] }],
+  })
+  const acting = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect(h.appended.map((message) => message.split('\n')[0])).toEqual([
+    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+  ])
+  expect(rulesRecordOf(h)).toEqual({
+    session: 'sess-15',
+    state: 'handed',
+    why: 'compaction',
+    files: [
+      { name: 'skill', chars: 22 },
+      { name: 'notes', chars: 8 },
+    ],
+    missing: [],
+  })
+  expect(refusalOf(acting)).toBe(
+    'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.',
+  )
+})
+
+// Value: protects=issue 101: the rules are handed over again only when the main conversation was really compacted.
+//   A precompute installs nothing, a subagent compacts its own transcript, and a refused compaction changes nothing;
+//   fails_when=each of these adds 75 KB of rules to a conversation that still holds them;
+//   seam=the Bridge's own session.compact hook;
+//   no_claim=the engine's own rules for a precompute
+test("a precompute, a subagent's compaction and a refused compaction leave the rules in force", async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  writeRuleFiles(h)
+  const compact = $.session.compact as unknown as (e: unknown) => Promise<unknown>
+
+  // Act
+  const messages = [{ role: 'user', text: 'Show me how the login works.', toolUses: [] }]
+  await compact({ trigger: 'precompute', messages })
+  await compact({ trigger: 'auto', agentId: 'agent-1', messages })
+  h.compactBehavior.set(async () => ({ skip: 'a PreCompact hook said no' }))
+  await compact({ trigger: 'manual', messages })
+  const acting = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect(h.appended).toEqual([])
+  expect(rulesRecordOf(h)?.state).toBe('in force')
+  expect(refusalOf(acting)).toBeUndefined()
+})
+
+// Value: protects=issue 101: the record says what the Bridge did, the conversation says what it still holds. A
+//   conversation that was rewound to a point before the hand-over (or restarted while the message still waited)
+//   is handed the rules again when its next turn begins, and a conversation that still holds them is not;
+//   fails_when=after a rewind the record still says "in force" and the agent acts without the rules, or every
+//   turn of a walkthrough appends the rules again (75 KB a turn);
+//   seam=the Bridge's own turn.start hook; the read of the conversation by the row's name is the test's bottom hook;
+//   no_claim=that the engine leaves a cut row out of that read (its documentation says so)
+test('a conversation that lost the rules is handed them again when its next turn begins, one that holds them is not', async ($, on) => {
+  // Arrange: a walkthrough under way, its rules in force
+  const h = await setupBridgeHarness($, on)
+  writeRuleFiles(h)
+
+  // Act: a turn begins with the message in the conversation; then a rewind cuts it out and the next turn begins
+  await h.setRunningTurn($, 'turn-1')
+  await h.completeRunningTurn($, 'turn-1')
+  const handOversWhileHeld = h.appended.length
+  h.namedRows.length = 0
+  await h.setRunningTurn($, 'turn-2')
+
+  // Assert
+  expect(handOversWhileHeld).toBe(0)
+  expect(h.appended.length).toBe(1)
+  expect(rulesRecordOf(h)).toEqual({
+    session: 'sess-15',
+    state: 'handed',
+    why: 'lost',
+    files: [
+      { name: 'skill', chars: 22 },
+      { name: 'notes', chars: 8 },
+    ],
+    missing: [],
+  })
+})
+
+// Value: protects=issue 101: the rules are handed over once a session, and a hand-over to another session does not
+//   count. A session that takes a walkthrough over is handed them itself;
+//   fails_when=the record of the session that owned the HUD before lets this session act without the rules;
+//   seam=the Bridge's own tool.call hook, with another session's record on file;
+//   no_claim=what the other session's own Bridge does
+test("another session's hand-over does not count: this session is handed the rules itself", async ($, on) => {
+  // Arrange: the record names the session that owned the HUD before
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.writeFile(
+    `${h.bridge}/rules.json`,
+    '{"session":"sess-other","state":"in force","at":1,"why":"start","files":[],"missing":[]}\n',
+  )
+
+  // Act
+  const acting = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect(refusalOf(acting)).toBe(
+    'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.',
+  )
+  expect(h.appended.length).toBe(1)
+  expect(rulesRecordOf(h)?.session).toBe('sess-15')
+})
+
+// Value: protects=issue 101: a rule file that is gone does not stop a walkthrough. The others are handed over, the
+//   message says which one is missing, and bridge/errors.txt says it too, so the HUD can show it;
+//   fails_when=one missing file (the private notes of a fresh Mac) leaves the agent without any rule, or nobody
+//   is told that a file is missing;
+//   seam=the Bridge's own hooks; the missing file is absent from the test's files;
+//   no_claim=dw doctor, which checks the list's paths before a walkthrough (scripts/dw-check)
+test('a rule file that is gone is named in the message and in errors.txt, and the others are handed over', async ($, on) => {
+  // Arrange: the list names the notes, the file is not there
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.files.delete('/virtual/.config/desktop-walkthrough/notes.md')
+
+  // Act
+  await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
+
+  // Assert
+  expect(h.appended).toEqual([
+    [
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '===== skill: SKILL.md =====\n# Desktop Walkthrough\n',
+      '===== notes: ~/.config/desktop-walkthrough/notes.md is missing =====',
+      '[desktop-walkthrough] End of the rules: 1 file.',
+    ].join('\n\n'),
+  ])
+  expect(rulesRecordOf(h)?.missing).toEqual(['notes'])
+  expect(h.readFile(`${h.bridge}/errors.txt`) ?? '').toContain('rules: not handed over, missing: notes (scripts/rules)')
+})
+
+// Value: protects=issue 101: a hand-over that fails does not lock a walkthrough. Each failure is said to the agent
+//   and written to bridge/errors.txt, the next command tries again, and after the third failure the agent is told
+//   to read the rules with dw rules and the commands run;
+//   fails_when=a failed append is taken for a hand-over (the agent acts without the rules and nobody knows), or
+//   every command that acts stays refused for the rest of the session;
+//   seam=the Bridge's own tool.call hook; session.append refuses in the test's bottom hook;
+//   no_claim=why the engine would refuse an append
+test('a hand-over that fails is said and tried again, and after three failures the commands run', async ($, on) => {
+  // Arrange: the engine refuses every append
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.appendBehavior.set(async () => 'the conversation is busy')
+
+  // Act
+  const refusals: (string | undefined)[] = []
+  for (let attempt = 0; attempt < 4; attempt++) {
+    refusals.push(refusalOf(await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)))
+  }
+  const failureLines = (h.readFile(`${h.bridge}/errors.txt`) ?? '')
+    .split('\n')
+    .filter((line) => line.includes('rules: the hand-over failed (session.append denied: the conversation is busy)'))
+
+  // Assert
+  expect(refusals).toEqual([
+    'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: the conversation is busy). Run this command again.',
+    'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: the conversation is busy). Run this command again.',
+    'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.',
+    undefined,
+  ])
+  expect(failureLines.length).toBe(3)
+  expect(rulesRecordOf(h)).toBeUndefined()
 })

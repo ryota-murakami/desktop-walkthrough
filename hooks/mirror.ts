@@ -1,6 +1,7 @@
 import type { EngineInterface, Register, RenderPropsOf, TurnStepChunk, TurnStepInput } from 'claude-code'
 
 import type { LiveDocument, Row, Text, ToolCall, TranscriptDocument } from '../packages/protocol/src/index'
+import { putRulesInForce } from './rulesRecord'
 import { noteTimingReplyText, noteTimingRequest, stateHome } from './timing'
 
 /**
@@ -838,6 +839,9 @@ export function registerMirror(on: On, isWatched: () => boolean) {
 
   // How much the model has written in the running turn. Chunks and the response pass through as they are
   on('turn.step', async function* ($, e, next) {
+    // This request carries every message appended before it: rules that were handed over are in force from here
+    // (issue 101; whoever watches or not, since the hold of register.ts's tool.call hook waits for it)
+    if (e.agentId === undefined) await putRulesInForce($)
     // A subagent's responses, and a Session nobody watches, pass untouched
     if (e.agentId !== undefined || e.turnId !== M.turn || !isWatched()) return yield* next(e)
     // For dw timing: the model is asked again; what it writes from here can answer a message that waits

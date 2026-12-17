@@ -38,8 +38,14 @@ export interface RulesMessage {
   missing: string[]
 }
 
-/** Why the rules were handed over. */
-export type RulesWhy = 'start' | 'before acting' | 'compaction' | 'age'
+/**
+ * Why the rules were handed over.
+ *
+ * `start`: the session began or took up a walkthrough. `before acting`: a command that acts came first.
+ * `compaction`: the conversation was compacted. `lost`: the conversation no longer held them (a rewind, a restart
+ * that lost the waiting message). `age`: on Antigravity, the last hand-over was older than {@link RULES_AGE_LIMIT_MS}.
+ */
+export type RulesWhy = 'start' | 'before acting' | 'compaction' | 'lost' | 'age'
 
 /**
  * Where the rules of a session stand.
@@ -180,7 +186,7 @@ function isFileEntry(value: unknown): value is RulesRecord['files'][number] {
 
 /** True for a value that is a {@link RulesWhy}. */
 function isRulesWhy(value: unknown): value is RulesWhy {
-  return value === 'start' || value === 'before acting' || value === 'compaction' || value === 'age'
+  return value === 'start' || value === 'before acting' || value === 'compaction' || value === 'lost' || value === 'age'
 }
 
 /**
@@ -245,18 +251,32 @@ export function rulesOwnCallLine(plugin: string): string {
 }
 
 /**
- * The answer to a command that acts after the hand-over failed {@link RULES_FAILURE_LIMIT} times: the command is run,
- * and the agent is told to read the rules itself.
+ * The answer to a command that acts while a hand-over failed and will be tried again with the next command.
  *
  * @param plugin - The plugin's name.
- * @param reason - Why the last hand-over failed.
- * @param names - The names of the rule files.
+ * @param reason - Why the hand-over failed.
  * @returns The line.
  *
  * @example
- * rulesFailedLine('desktop-walkthrough', 'session.append denied', ['skill', 'hud'])
- * // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied). Run $DW rules <name> for each of: skill, hud, then go on.'
+ * rulesRetryLine('desktop-walkthrough', 'session.append denied: busy')
+ * // => 'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: busy). Run this command again.'
  */
-export function rulesFailedLine(plugin: string, reason: string, names: readonly string[]): string {
-  return `${plugin}: the plugin could not hand you the rules (${reason}). Run $DW rules <name> for each of: ${names.join(', ')}, then go on.`
+export function rulesRetryLine(plugin: string, reason: string): string {
+  return `${plugin}: the rules of this walkthrough could not be handed to you yet (${reason}). Run this command again.`
+}
+
+/**
+ * The answer to a command that acts once the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row: the agent
+ * is told to read the rules itself, and the commands that act are run from then on.
+ *
+ * @param plugin - The plugin's name.
+ * @param reason - Why the last hand-over failed.
+ * @returns The line.
+ *
+ * @example
+ * rulesFailedLine('desktop-walkthrough', 'session.append denied: busy')
+ * // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.'
+ */
+export function rulesFailedLine(plugin: string, reason: string): string {
+  return `${plugin}: the plugin could not hand you the rules (${reason}). Run $DW rules, then $DW rules <name> for each file it lists, then go on.`
 }
