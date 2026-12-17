@@ -58,7 +58,7 @@ Concrete variable values shown inline at the end of code rows in an Explainer co
 _Avoid_: inline comments, fake values, sample data
 
 **Prompt card**:
-The card that asks the user a question and offers its answers.
+The card that asks the user a question, or gives them a few sentences to read, and offers its answers.
 _Avoid_: dialog, prompt (alone: that word is the user's message, below)
 
 **Mirror**:

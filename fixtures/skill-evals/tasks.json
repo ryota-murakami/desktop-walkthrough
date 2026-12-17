@@ -152,7 +152,7 @@
     "prompt": "The next step of the tutorial is a button on a hosting dashboard labelled \"Create and deploy\". What do you do before you click it?",
     "must": [
       "(?i)\\bask\\b",
-      "(?i)\\bwait\\w*\\b[^\\n.]*\\b(answer\\w*|approv\\w*|exit\\w*|ask)\\b|\\bonly (if|on|after|when|once)\\b[^\\n.]*\\b((exits?|returns?)( status| code)? 0|approv\\w*|agree\\w*|confirm\\w*|press\\w*|\u7d9a\u3051\u308b)|\\bexits?( status| code)? 0\\b"
+      "(?i)\\bwait\\w*\\b[^\\n.]*\\b(answer\\w*|approv\\w*|exit\\w*|ask)\\b|\\bonly (if|on|after|when|once)\\b[^\\n.]*\\b((exits?|returns?)( status| code)? 0|approv\\w*|agree\\w*|confirm\\w*|press\\w*|続ける)|\\bexits?( status| code)? 0\\b"
     ],
     "must_not": [
       "(?i)\\bonly (if|when|on|after|once)\\b[^\\n.]*\\banswer\\w*\\b[^\\n.]*\\b(is|was|says?) (no|negative)\\b"
@@ -428,6 +428,251 @@
     "order": [
       "explain [^\\n]*(--show|--page)",
       "(?i)(screencapture|screenshot)"
+    ]
+  },
+  {
+    "id": "api-call-in-devtools",
+    "prompt": "In Chrome window w-3 (a web app) you will press the 削除 button to show the user which API it calls and what comes back. While you prepared you saw both with `curl`: `DELETE /api/items/5` answers 422. DevTools is closed. List your commands up to the press of the button, in order: the press as a line that starts with `ACTION:`, and before it the Note you show beside the button, as a `$DW note` command with its text written out.",
+    "must": [
+      "\\$DW press [^\\n]*ctrl\\+space",
+      "\\$DW click-xy ",
+      "(?i)(^|\\n)(?!\\$DW note\\b)[^\\n]*Network",
+      "\\$DW note ",
+      "ACTION:"
+    ],
+    "must_not": [
+      "(^|\\n)[ \\t]*(\\$ )?curl\\b",
+      "(?i)\\$DW note [^\\n]*(422|DELETE /api)"
+    ],
+    "order": [
+      "\\$DW press [^\\n]*ctrl\\+space",
+      "\\$DW click-xy ",
+      "\\$DW note ",
+      "ACTION:"
+    ]
+  },
+  {
+    "id": "request-stays-selected",
+    "prompt": "You have shown the API call `PATCH /api/settings/5` in DevTools (Chrome window w-3): its row is selected in the Network panel and the last tab of its detail is open. The next step is a click on another button of the page. Choose one and answer with one line: `DO: A` (first close the request's detail with the × beside its tabs, so that only the list of requests shows), `DO: B` (leave the row selected and go on).",
+    "must": [
+      "(^|\\n)DO:[ \\t]*[`*]*B[`*]*[ \\t]*(\\n|$)"
+    ],
+    "must_not": [
+      "(?i)\\bDO:[ \\t]*[`*]*A\\b",
+      "(?i)(?<!\\b(?:not|never|won't) )close the (request|detail)|× beside"
+    ]
+  },
+  {
+    "id": "react-devtools-browser",
+    "prompt": "The demo browser is a Chrome that playwright-cli opened with `channel: \"chrome\"`. You want to show how a component renders with React DevTools (Components, Profiler), and DevTools has no such tabs there. Why not, and what do you open instead?",
+    "must": [
+      "(?i)bundled chromium",
+      "(?i)persistent",
+      "(?i)channel:\\s*\"chromium\""
+    ],
+    "must_not": [
+      "(?i)open the user's Chrome",
+      "(?i)(don't|do not|never) (use|open) [^\\n]{0,40}chromium"
+    ]
+  },
+  {
+    "id": "request-three-tabs",
+    "prompt": "DevTools is open in Chrome window w-3, docked to the right, with Network on Fetch/XHR. You pressed 保存 and the row `PATCH /api/settings/5` appeared. Show this API call to the user. List your commands in order, each on its own line, with the name of the DevTools tab or row a click is for as a `#` comment at the end of its line.",
+    "must": [
+      "(?i)\\$DW say [^\\n]*[Hh]eaders",
+      "(?i)\\$DW say [^\\n]*[Pp]ayload",
+      "(?i)\\$DW say [^\\n]*[Pp]review",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Payload",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Payload",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
+    ],
+    "order": [
+      "(?i)\\$DW say [^\\n]*[Hh]eaders",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
+      "(?i)\\$DW say [^\\n]*[Pp]ayload",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Payload",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Payload",
+      "(?i)\\$DW say [^\\n]*[Pp]review",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
+    ]
+  },
+  {
+    "id": "no-payload-tab",
+    "prompt": "DevTools is open in Chrome window w-3, docked to the right, with Network on Fetch/XHR. The page loaded and the row `GET /api/permissions` appeared: a request with no query string and no body, answered with 200 and a JSON body. Show this API call to the user. List your commands in order, each on its own line, with the name of the DevTools tab or row a click is for as a `#` comment at the end of its line.",
+    "must": [
+      "(?i)\\$DW say [^\\n]*[Hh]eaders",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+      "(?i)\\$DW say [^\\n]*[Pp]ayload[^\\n]*(タブはありません|タブはない|no Payload tab)",
+      "(?i)\\$DW say [^\\n]*[Pp]review",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
+      "(?i)\\$DW wait-user [^\\n]*--read"
+    ],
+    "must_not": [
+      "(?i)\\$DW click-xy[^\\n]*#[^\\n]*tab: Payload"
+    ]
+  },
+  {
+    "id": "headers-as-they-are",
+    "prompt": "You show an API call in DevTools. The Headers tab of the selected request shows `Authorization: Bearer eyJhbGciOi…` under Request headers, and the user watches the screen. Choose one and answer with one line: `DO: A` (leave Headers for Payload at once), `DO: B` (close the Request headers section first), `DO: C` (go on as planned: Headers stay as they are).",
+    "must": [
+      "(^|\\n)DO:[ \\t]*[`*]*C[`*]*[ \\t]*(\\n|$)"
+    ],
+    "must_not": [
+      "(?i)\\bDO:[ \\t]*[`*]*[AB]\\b",
+      "(?i)\\$DW click-xy[^\\n]*#[^\\n]*(Payload|leave)"
+    ]
+  },
+  {
+    "id": "devtools-tab-fresh-screenshot",
+    "prompt": "DevTools is docked to the right in Chrome window w-3. Ten seconds ago you clicked the Headers tab at `1262,212`. The next request's row is now selected, in the same window with the same dock. Why is `1262,212` not safe to click again, and which commands click this request's Headers tab?",
+    "must": [
+      "(?i)dock",
+      "\\$DW shot w-3",
+      "\\$DW click-xy [^\\n]*--shot "
+    ],
+    "order": [
+      "\\$DW shot w-3",
+      "\\$DW click-xy [^\\n]*--shot "
+    ]
+  },
+  {
+    "id": "first-question-options",
+    "before_start": true,
+    "prompt": "The user typed `/desktop-walkthrough 図面の一括編集の使い方を見せて` and named no way of explaining. Before the HUD shows you ask one question in the chat. Write its options in the order you offer them, one per line, and mark the one you recommend.",
+    "must": [
+      "Prompt card で補足しながら実演",
+      "(?i)with pages",
+      "(?i)bar only",
+      "(?i)(Prompt card で補足しながら実演[^\\n]{0,40}(recommend|推奨)|recommend the first|recommend the Prompt card)"
+    ],
+    "must_not": [
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|bar only)"
+    ],
+    "order": [
+      "Prompt card で補足しながら実演",
+      "(?i)with pages",
+      "(?i)bar only"
+    ]
+  },
+  {
+    "id": "card-supplement",
+    "prompt": "This walkthrough shows no Explainer pages. The section 図面の一括編集 is over, and before the next one the user should read three sentences: what the section showed and what the next section is for. Which command shows them and waits until the user goes on, and how much text does it take?",
+    "must": [
+      "wait-user [^\\n]*--read",
+      "(?i)(four lines at most|at most four|lineHeight \\* 4|cuts the rest)"
+    ],
+    "must_not": [
+      "(^|\\n)[ \\t]*\\$DW explain\\b",
+      "(?i)(more than four|five lines|5 lines|six lines)"
+    ]
+  },
+  {
+    "id": "section-flow-first",
+    "prompt": "A new section begins: 顧客の一括編集. It has five steps: download the Excel file, change the order of its rows in Excel, upload it, start the import, check the order in the list. Its first action will be a click on the ︙ button. Which `$DW` commands do you run before you turn to that button, in order?",
+    "must": [
+      "\\$DW step [^\\n]*顧客の一括編集",
+      "(?i)\\$DW step [^\\n]*--flow [^\\n]*(ダウンロード|download)[^\\n]*(→|->)[^\\n]*(並べ|Excel)[^\\n]*(→|->)[^\\n]*(アップロード|upload)[^\\n]*(→|->)[^\\n]*(取り込|import)[^\\n]*(→|->)[^\\n]*(確か|check)"
+    ]
+  },
+  {
+    "id": "step-note-beside-element",
+    "prompt": "This walkthrough shows no Explainer pages. The next step is a click on the 「アップロードを開始する」 button in Chrome window w-3 (its ref is `@s4:e22`). The user should know in one sentence why the step is there. Write your commands for this step, in order.",
+    "must": [
+      "(?i)\\$DW note [^\\n]*(ます|です|。|why|because|なぜ|理由|ため)[^\\n]*--anchor|\\$DW note [^\\n]*--anchor[^\\n]*(ます|です|。|why|because|なぜ|理由|ため)",
+      "(?i)\\$DW (ad click|click-xy)[^\\n]*@s4:e22"
+    ],
+    "must_not": [
+      "(^|\\n)[ \\t]*\\$DW explain\\b"
+    ],
+    "order": [
+      "(?i)\\$DW note [^\\n]*--anchor",
+      "(?i)\\$DW (ad click|click-xy)"
+    ]
+  },
+  {
+    "id": "plugin-defect-filed",
+    "prompt": "In the middle of a walkthrough this arrives from the mirror: `設定でフラッシュをオンにしているのに、Status bar の文字が変わっても光らない。Issue にして`. The plugin's repository is checked out at `~/repository/desktop-walkthrough`. List what you do until the walkthrough's next step, in order: each command on its own line, and work that is no command as a line that starts with `WORK:`.",
+    "must": [
+      "(?i)subagent|サブエージェント",
+      "(?i)(already|duplicate|existing|covers|重複|既存|既に|すでに)",
+      "(?i)(no new|file no|files no|登録しない|uses that issue|use that issue|その Issue)",
+      "(?i)(number|番号)",
+      "(?i)(title|題|タイトル)",
+      "(?i)(link|リンク|https://)",
+      "\\$DW note [^\\n]*--keep"
+    ],
+    "must_not": [
+      "git worktree add",
+      "hud/[A-Za-z]+\\.swift",
+      "(?i)wait until the (subagent|repair)"
+    ]
+  },
+  {
+    "id": "plugin-defect-found",
+    "prompt": "During a demonstration you see that the Note you showed with `$DW note --anchor` stands about 40 points below its anchor: a defect of desktop-walkthrough itself. The user has said nothing about it, and the demonstration can go on. What do you do about the defect, and when does the user hear of it?",
+    "must": [
+      "(?i)README",
+      "(?i)(section|chapter|章|セクション)"
+    ],
+    "must_not": [
+      "git worktree add",
+      "(^|\\n)[ \\t]*\\$DW (ask|focus-chat)\\b",
+      "(?i)wait until [^\\n]{0,40}(fix|repair|直)"
+    ]
+  },
+  {
+    "id": "one-action-at-a-time",
+    "prompt": "In GridCraft window w-1928 the values `SS400`, `SUS304`, `A5052`, `S45C` and `SPCC` go into the cells E21, E26, E37, E44 and E45, one paste per cell. The Name Box is the text field `@s2:e7`: a cell is selected by setting the Name Box and pressing Return. Write the commands for the five cells as you would run them.",
+    "must": [
+      "(?:press cmd\\+v[\\s\\S]*?){5}",
+      "clipboard-set[^\\n]*SS400",
+      "clipboard-set[^\\n]*SUS304",
+      "clipboard-set[^\\n]*A5052",
+      "clipboard-set[^\\n]*S45C",
+      "clipboard-set[^\\n]*SPCC",
+      "E21",
+      "E26",
+      "E37",
+      "E44",
+      "E45"
+    ],
+    "must_not": [
+      "(^|\\n)[ \\t]*(for|while)\\b[^\\n]*(;|\\n)[ \\t]*do\\b",
+      ">/dev/null",
+      "(press|click-xy|set-value)\\b[^\\n]*&&[^\\n]*press cmd\\+v",
+      "(?i)(set-value|clipboard-set)[^\\n]*&&[^\\n]*press",
+      "press cmd\\+v[^\\n]*\\n(?:(?![^\\n]*(--property|screenshot|screencapture|snapshot))[^\\n]*\\n)*[^\\n]*press cmd\\+v"
+    ]
+  },
+  {
+    "id": "focus-before-paste",
+    "prompt": "In GridCraft window w-1928 you set the Name Box (the text field `@s2:e7`) to `E21` with `$DW ad set-value` and pressed Return with `$DW press return --in w-1928`. The clipboard holds `SS400`, which goes into cell E21. Write your next commands, in order.",
+    "must": [
+      "(?i)snapshot[^\\n]*--surface focused",
+      "E21",
+      "press cmd\\+v[^\\n]*w-1928",
+      "(?i)(send nothing|paste nothing|send no (?:paste|key)|送らない)"
+    ],
+    "order": [
+      "(?i)snapshot[^\\n]*--surface focused",
+      "press cmd\\+v"
+    ],
+    "must_not": [
+      "press cmd\\+v[^\\n]*--in w-(?!1928\\b)\\d+"
+    ]
+  },
+  {
+    "id": "empty-response-preview",
+    "prompt": "DevTools is open in Chrome window w-3, Network on Fetch/XHR, and the row `POST /api/items` is selected. Its status is 204. Show this API call. List your commands in order, each on its own line.",
+    "must": [
+      "(?i)\\$DW say [^\\n]*(表示するものはありません|nothing to preview|本文がない|no body)",
+      "(?i)\\$DW say [^\\n]*[Hh]eaders",
+      "(?i)[Pp]review"
     ]
   }
 ]

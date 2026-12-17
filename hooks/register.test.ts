@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { waitsWhileTyping } from './commands'
-import { classifyTool, isStaleStopCommand, showsToolOnBar } from './register'
+import { classifyTool, isStaleStopCommand } from './register'
 import { maskSecrets } from './secrets'
 import { isSkillCommand, timingLine, timingTag, timingToolDetail } from './timing'
 
@@ -113,37 +113,39 @@ test("the Handout's masker leaves commit hashes and ordinary commands unchanged"
   expect(shown).toBe(command)
 })
 
-test('the bar keeps the narration while the agent only reads a file', () => {
+// Value: protects=a tool call never replaces the sentence on the bar (issue 124). A Bash `git status`
+//   still writes bridge/tool-at and bridge/tool-class; a Read still writes tool-at and leaves the class;
+//   fails_when=tool.call writes status.txt, skips tool-at, or writes a class for a tool that only looks;
+//   seam=the Bridge's own tool.call hook; no_claim=the Swift label
+test('a tool call leaves status.txt byte for byte and still writes tool-at', async ($, on) => {
   // Arrange
-  const tool = 'Read'
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.home}/status.txt`, 'A', 1_700_000_000_000)
+  h.writeFile(`${h.bridge}/tool-class`, 'skill', 1_700_000_000_000)
+  const seeded = h.files.get(`${h.home}/status.txt`)
 
   // Act
-  const shown = showsToolOnBar(tool, false, false)
+  await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
 
   // Assert
-  expect(shown).toBe(false)
-})
+  expect(h.files.get(`${h.home}/status.txt`)).toEqual(seeded)
+  expect(h.readFile(`${h.bridge}/tool-at`)).toBeDefined()
+  expect(h.readFile(`${h.bridge}/tool-class`)).toBe('other')
 
-test('the bar keeps the question the person has yet to answer', () => {
-  // Arrange
-  const questionPending = true
+  // Arrange: a tool that only looks keeps the class of the call before it
+  h.writeFile(`${h.bridge}/tool-class`, 'skill', 1_700_000_000_000)
+  const classBeforeRead = h.files.get(`${h.bridge}/tool-class`)
+  const toolAtWrites = () => h.fsCalls.filter((call) => call.op === 'write' && call.path === `${h.bridge}/tool-at`).length
+  const writesBeforeRead = toolAtWrites()
 
   // Act
-  const shown = showsToolOnBar('Bash', false, questionPending)
+  await $.tool.call({ tool: 'Read', file_path: '/tmp/a.png' } as never)
 
   // Assert
-  expect(shown).toBe(false)
-})
-
-test('the bar shows a command the agent runs without narrating', () => {
-  // Arrange
-  const tool = 'Bash'
-
-  // Act
-  const shown = showsToolOnBar(tool, false, false)
-
-  // Assert
-  expect(shown).toBe(true)
+  expect(h.files.get(`${h.home}/status.txt`)).toEqual(seeded)
+  expect(h.readFile(`${h.bridge}/tool-at`)).toBeDefined()
+  expect(toolAtWrites()).toBe(writesBeforeRead + 1)
+  expect(h.files.get(`${h.bridge}/tool-class`)).toEqual(classBeforeRead)
 })
 
 test('the bar says the skill is being updated while a HUD source file is edited', () => {
@@ -3040,16 +3042,18 @@ test("an unknown word in the effort file sends the owner's step at medium", asyn
   expect(sent?.effort).toBe('medium')
 })
 
-// Value: protects=issue 113: nothing is masked on the HUD. A command with a token in it is on the bar as the agent
-//   ran it, and a Prompt sent from the HUD's Input box is in the feed as it was typed;
-//   fails_when=the tool.call hook or pushFeed puts the text through a masker again (the bar or the feed shows `•••`);
+// Value: protects=issue 113: nothing is masked on the HUD. A Prompt sent from the HUD's Input box is in the
+//   feed as it was typed. A tool call does not write that command onto the bar (issue 124): status.txt stays;
+//   fails_when=pushFeed puts the text through a masker (the feed shows `•••`), or tool.call writes status.txt;
 //   no_claim=the Rows of the Mirror (hooks/mirror.test.ts) and a Handout, which stops on such a value
 //   (scripts/handout-check)
-test('the bar and the feed show a token as it is: nothing is masked on the HUD', async ($, on) => {
-  // Arrange: this session owns a walkthrough, a turn runs, and the bridge has looked at the inbox once
+test('the feed shows a token as it is, and a tool call leaves status.txt unchanged', async ($, on) => {
+  // Arrange: this session owns a walkthrough, a turn runs, and the bar already has a sentence
   const h = await setupBridgeHarness($, on)
   await h.setRunningTurn($, 'turn-1')
   await h.clock.advance(600)
+  h.writeFile(`${h.home}/status.txt`, 'A', 1_700_000_000_000)
+  const seeded = h.files.get(`${h.home}/status.txt`)
 
   // Act: a command with a token in it, then a Prompt from the HUD with the same token
   await $.tool.call({
@@ -3060,9 +3064,7 @@ test('the bar and the feed show a token as it is: nothing is masked on the HUD',
   await h.clock.advance(700)
 
   // Assert
-  expect(h.readFile(`${h.home}/status.txt`)).toBe(
-    `Bash\n$ gh api user -H 'Authorization: Bearer ${GITHUB_TOKEN}'`,
-  )
+  expect(h.files.get(`${h.home}/status.txt`)).toEqual(seeded)
   const fromHud = (h.readFile(`${h.bridge}/feed.jsonl`) ?? '')
     .trim()
     .split('\n')

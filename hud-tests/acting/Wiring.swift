@@ -68,6 +68,8 @@ final class ActingCheck {
         phasePromptCard()
         phaseNotes()
         phaseSurfaces()
+        // Before the layouts: they move the bar, and these cases read it where the fixture put it
+        phaseStatusLine()
         // Last: it moves the bar to the top of the screen
         phaseLayout()
         return notChecked

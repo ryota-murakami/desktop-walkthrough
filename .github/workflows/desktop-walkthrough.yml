@@ -104,7 +104,7 @@ jobs:
       # The real HUD in the runner's screen session, made to act and read from inside its own
       # process (the W assertions). The captures (the R assertions) are left out here. It is the
       # last check of the job: when it fails, every step above has still run. The program it builds
-      # ends itself after 180 s at the latest
+      # ends itself after 270 s at the latest (was 180; the sentence, age mark and flow cases need the rest)
       - name: The acting check, read from inside the HUD
         run: scripts/hud-acting-check --no-screen
 
