@@ -2007,6 +2007,50 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     // A text that ends inside a quote: the reader took a quote where the shell takes none, or the line does not run
     "echo 'it never ends\nagent-desktop click @e1",
     'echo "it never ends; $DW front w-42',
+    // The outside review of this change (each of these ran its command past the reader's first form)
+    // A wrapper's own word that cannot be a program's name is passed over: a time, a brace, a word of the shell
+    'timeout .5s agent-desktop snapshot',
+    'time { agent-desktop snapshot; }',
+    'time while ! agent-desktop wait --text OK; do sleep 1; done',
+    // $'…' is read as the shell decodes it: \n is a new line, and a command stands behind it
+    "bash -c $'set -e\\nagent-desktop click @e1'",
+    "bash -c $'\\x61gent-desktop click @e1'",
+    // A new line inside a substitution is not the end of the line whose here-document is open
+    'printf \'%s\\n\' <<EOF "$(\n  agent-desktop snapshot\n)"\nignored\nEOF',
+    // The parenthesis behind a case's pattern does not end the substitution
+    'cat <<EOF\n$(case "$OSTYPE" in darwin*) agent-desktop snapshot;; esac)\nEOF',
+    'echo "$(case "$OSTYPE" in darwin*) agent-desktop snapshot;; (linux*) true;; esac)"',
+    // `<<` in arithmetic opens no here-document, also when a later line is its "delimiter"
+    'echo "$((1 << 2))"\nagent-desktop snapshot\ncat <<\'EOF\'\n2\nEOF',
+    '((n = 1 << 2))\nagent-desktop snapshot\ncat <<\'EOF\'\n2\nEOF',
+    // An apostrophe in a comment opens no quote
+    'bash -c "# Capture Finder\'s window\nagent-desktop snapshot\n# Leave the user\'s focus alone"',
+    "# Finder's window\nagent-desktop snapshot # the user's focus",
+    // A shell's options are read as the shell reads them
+    'bash -s -- -c snapshot <<\'EOF\'\nagent-desktop "$2"\nEOF',
+    'bash -eu -o pipefail -c "dw front w-42"',
+    'bash -c -- "dw front w-42"',
+    // source runs its input in the shell at hand
+    "bash -c 'source /dev/stdin' <<'EOF'\nagent-desktop snapshot\nEOF",
+    // env -S splits a text into the command it runs
+    'env -S "agent-desktop click @e1"',
+    'env -S"$DW front w-42" extra',
+    // A function's body is read where it is written
+    'function press { agent-desktop press Return; }; press',
+    // A here-document whose delimiter's line is missing: its lines are read as what they may be
+    'cat <<EOF\nnote\nagent-desktop click @e1',
+    // A quote that is left open inside a body's substitution: the text is looked at
+    "cat <<EOF\n$(echo it's; agent-desktop click @e1)\nEOF",
+    // A # inside a word begins no comment
+    'curl -s http://localhost:3000/#top && agent-desktop click @e1',
+    // A Note's --code in a text that cannot be read
+    "echo '$DW note a.md --code a.ts:3' | sh",
+    // -s: the shell is taken to read its input, also with -c
+    "bash -s -c 'printf ready' <<'EOF'\nagent-desktop snapshot\nEOF",
+    // A word the shell reads before a command
+    'coproc agent-desktop click @e1',
+    // A flag an expansion may put there at run time
+    'ref=a.ts:3; dw note /tmp/note.md ${ref:+--code="$ref"}',
   ]
   const showing = [
     // The two rows of the issue's table that do not wait
@@ -2038,6 +2082,14 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     // A program whose path's last part is written out is read by it
     '"$HOME/bin/vitest" run -t "dw front w-42"',
     '"$(pwd)/node_modules/.bin/vitest" run -t "agent-desktop click"',
+    // The outside review of this change: a comment names a command, and its apostrophe opens no quote
+    "# No need for agent-desktop here, don't touch the UI\nprintf '%s\\n' ready",
+    'echo ok # agent-desktop click @e1',
+    // In a here-document's body a double quote and an apostrophe are characters like any other
+    'cat > n.md <<EOF\nHe said "it\'s the dw front w-42 command"\nEOF\n$DW explain n.md',
+    'env -S "printf ready" dw front',
+    "bash -o pipefail -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
+    'echo "$(case x in a) echo one;; esac) agent-desktop click @e1"',
   ]
 
   // Act
@@ -2047,6 +2099,27 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
   // Assert
   expect(actingResults).toEqual(acting.map(() => true))
   expect(showingResults).toEqual(showing.map(() => false))
+})
+
+// Value: protects=issue 103: a command line of any length is read once, in time: the hook that asks has ten
+//   seconds, and is asked of every Bash call of every session;
+//   fails_when=a line with very many commands in a substitution overflows the stack (the commands of an inner
+//   text were spread into one call), or a long text that names `dw note` over and over is read again from each
+//   of them (the pattern for a Note's --code ran before the line was read, and took three seconds);
+//   no_claim=the time on another machine: the limit is two hundred times what the line takes here
+test('a very long command line is read without an overflow and within a second', () => {
+  // Arrange
+  const manyCommands = `cat <<EOF\n$(:${';:'.repeat(125_000)})\nEOF`
+  const manyNotes = `cat <<'EOF'\n${'dw note '.repeat(25_000)}\nEOF`
+
+  // Act
+  const startedAt = performance.now()
+  const results = [waitsWhileTyping(manyCommands), waitsWhileTyping(manyNotes)]
+  const elapsed = performance.now() - startedAt
+
+  // Assert
+  expect(results).toEqual([false, false])
+  expect(elapsed).toBeLessThan(1000)
 })
 
 // Value: protects=issue 96: while the person types, a `dw say` and a file written into the record folder run at
