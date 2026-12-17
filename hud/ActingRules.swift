@@ -52,7 +52,7 @@ enum BridgeAckRule {
         return kind == expectedKind
     }
 
-    /// A message the Bridge gave up: what `bridge/ack` says of it.
+    /// A message the Bridge gave up: what `bridge/inbox-failed.json` says of it.
     struct FailedDelivery: Equatable {
         /// The message as the Bridge read it from the inbox.
         let text: String
@@ -60,18 +60,18 @@ enum BridgeAckRule {
         let isCard: Bool
     }
 
-    /// What `bridge/ack` says of a message the Bridge could not hand to the session (issue 126).
+    /// What `bridge/inbox-failed.json` says of a message the Bridge could not hand to the session (issue 126).
     ///
     /// Why it exists: the Bridge tries a message five times and then goes on to the next. Its only trace was a
     /// row in the feed, and the feed's new row was taken for "the session took it": the bar said the message
     /// had arrived, and the user waited for an answer to a message nobody got. Called by {@link HUD.updatePending}
     /// for a message that is on its way, before anything counts as a delivery.
     ///
-    /// @param ackData - The bytes of `bridge/ack`, nil when there is no file.
+    /// @param ackData - The bytes of `bridge/inbox-failed.json`, nil when there is no file.
     /// @param ackMtime - When that file was written.
     /// @param since - When the message was sent: an ack from before it is about another message.
-    /// @returns The failed delivery, or nil when the ack is older than the message, cannot be read, or says
-    ///   anything else (`inbox`, `control`).
+    /// @returns The failed delivery, or nil when the file is older than the message, cannot be read, or says
+    ///   anything else (an ack's `inbox` or `control`).
     static func failedDelivery(ackData: Data?, ackMtime: Date?, since: Date) -> FailedDelivery? {
         guard let ackMtime, ackMtime > since, let ackData,
               let obj = try? JSONSerialization.jsonObject(with: ackData) as? [String: Any],

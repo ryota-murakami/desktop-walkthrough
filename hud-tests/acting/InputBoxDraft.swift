@@ -414,15 +414,15 @@ extension ActingCheck {
         //   message nobody got, 2026-12-17), the text is gone from the box, a text the user wrote since is replaced, a
         //   card's words land in the box, or the Prompt sent last comes back in place of the one that was given up;
         //   why_new=W152 is a Prompt whose inbox line could not be written: nothing left the box there;
-        //   seam=bridge/ack and bridge/feed.jsonl written as the Bridge writes them after its fifth try, and
+        //   seam=bridge/inbox-failed.json and bridge/feed.jsonl written as the Bridge writes them after its fifth try, and
         //   `HUD.updatePending` called as the HUD's 30 Hz timer calls it;
-        //   no_claim=that the Bridge writes that ack (hooks/register.test.ts), and a real key (P-cases)
+        //   no_claim=that the Bridge writes that record (hooks/register.test.ts), and a real key (P-cases)
         var w177 = Expectation()
-        /// Write what the Bridge leaves when it gives a message up: a row in the feed and the ack that names it.
+        /// Write what the Bridge leaves when it gives a message up: a row in the feed and the record that names it.
         func bridgeGaveUp(text: String, isCard: Bool) {
             _ = appendLine(feedPath, ["role": "hud", "text": "✉️ メッセージを渡せませんでした", "ts": 1])
-            let ack: [String: Any] = ["kind": "inbox-failed", "at": 1, "text": text, "card": isCard]
-            try? JSONSerialization.data(withJSONObject: ack).write(to: URL(fileURLWithPath: bridgeAckPath))
+            let record: [String: Any] = ["kind": "inbox-failed", "at": 1, "text": text, "card": isCard]
+            try? JSONSerialization.data(withJSONObject: record).write(to: URL(fileURLWithPath: bridgeInboxFailedPath))
             hud.updatePending()
         }
         // Arrange: a Prompt is sent and on its way
@@ -491,6 +491,7 @@ extension ActingCheck {
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
         try? FileManager.default.removeItem(atPath: bridgeAckPath)
+        try? FileManager.default.removeItem(atPath: bridgeInboxFailedPath)
 
         // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
         //   written: the row says the Draft is not saved and the file keeps the last text that fit;

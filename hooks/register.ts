@@ -53,8 +53,10 @@ import {
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
- * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session;
- *                                      `{ kind: "inbox-failed", text, card, … }` after a message was given up
+ * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session
+ * - `bridge/inbox-failed.json`  mod → HUD  `{ kind: "inbox-failed", at, text, card, startOffset, offset }` after a HUD
+ *                                    message was given up (five tries): a file of its own, so that the ack of the next
+ *                                    message cannot write over it before the HUD has read it
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
  * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
@@ -85,6 +87,7 @@ type Paths = {
   toolRunning: string
   toolAt: string
   ack: string
+  inboxFailed: string
   bridge: string
 }
 
@@ -188,6 +191,7 @@ async function paths($: EngineInterface): Promise<Paths> {
     toolRunning: `${bridge}/tool-running`,
     toolAt: `${bridge}/tool-at`,
     ack: `${bridge}/ack`,
+    inboxFailed: `${bridge}/inbox-failed.json`,
     bridge,
   }
   return S.paths
@@ -973,10 +977,11 @@ async function pollInbox($: EngineInterface) {
         await appendError($, p.errors, `inbox delivery failed after ${MAX_INBOX_RETRIES} attempts: ${String(err)}`)
         await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
         // The HUD reads this before it takes the feed's new row for a delivery: it puts a typed message back into
-        // the Input box and says that it did not arrive (issue 126)
+        // the Input box and says that it did not arrive (issue 126). Not bridge/ack: the next message's ack
+        // would write over it within this same poll
         await $.fs
           .write(
-            p.ack,
+            p.inboxFailed,
             JSON.stringify({ kind: 'inbox-failed', at: Date.now(), startOffset: item.startOffset, offset: item.endOffset, text, card: isCard }),
           )
           .catch(() => undefined)

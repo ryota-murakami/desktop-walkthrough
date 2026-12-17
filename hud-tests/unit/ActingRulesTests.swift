@@ -368,12 +368,12 @@ func activityRuleTests(_ report: TestReport) {
         expect.equal(BridgeAckRule.matches(ackData: corruptAck, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox"), false, "malformed ack JSON must be rejected")
     }
 
-    // Value: protects=issue 126: a bridge/ack that names a message the Bridge gave up is read as that, with the
+    // Value: protects=issue 126: a bridge/inbox-failed.json that names a message the Bridge gave up is read as that, with the
     //   message's text and whether it was a card's press, and only when it was written after the message was sent;
     //   fails_when=a failed delivery is taken for an arrival or for nothing, an ack from before the message is taken
     //   for this message's, or an ordinary ack (inbox, control) or a broken file is taken for a failure;
     //   no_claim=what the HUD does with it (W177), and that the Bridge writes it (hooks/register.test.ts)
-    report.test("U368", "BridgeAckRule reads a newer bridge/ack of a message the Bridge gave up, with its text and whether it was a card's press") { expect in
+    report.test("U368", "BridgeAckRule reads a newer bridge/inbox-failed.json of a message the Bridge gave up, with its text and whether it was a card's press") { expect in
         // Arrange
         let sentAt = Date(timeIntervalSinceReferenceDate: 100)
         let afterSend = Date(timeIntervalSinceReferenceDate: 101)

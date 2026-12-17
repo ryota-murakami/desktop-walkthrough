@@ -965,29 +965,32 @@ test('an inbox message that fails five times is skipped with one error line and 
   expect(feedRows.some((r) => r.role === 'hud' && r.text === '✉️ メッセージを渡せませんでした')).toBe(true)
 })
 
-// Value: protects=issue 126: a delivery that is given up is said to the HUD: bridge/ack names it as failed with the
-//   text of the message, so the HUD can put the text back into the Input box and say that it did not arrive;
+// Value: protects=issue 126: a delivery that is given up is said to the HUD: bridge/inbox-failed.json names it with
+//   the text of the message, so the HUD can put the text back into the Input box and say that it did not arrive;
+//   and the message behind it, which the same poll hands over, does not take that away;
 //   fails_when=the only trace is a feed row, which the HUD takes for "the session took it" (the user waited for
-//   an answer to a message that never arrived), or the ack carries no text to put back;
-//   seam=the Bridge's own inbox poll; session.append refuses in the test's bottom hook;
-//   no_claim=what the HUD does with the ack (hud-tests: U368, W177)
-test('a message that is given up after five tries is named as failed in bridge/ack, with its text', async ($, on) => {
-  // Arrange: a turn runs, and the engine refuses every append
+//   an answer to a message that never arrived), the record carries no text to put back, or it is written into
+//   bridge/ack, where the next message's ack replaces it before the HUD's next look;
+//   seam=the Bridge's own inbox poll; session.append refuses the first message in the test's bottom hook;
+//   no_claim=what the HUD does with the record (hud-tests: U368, W177)
+test('a message that is given up after five tries is named in bridge/inbox-failed.json with its text, and the next message is handed over', async ($, on) => {
+  // Arrange: a turn runs, and the engine refuses the first message every time
   const h = await setupBridgeHarness($, on)
   await h.setRunningTurn($, 'turn-fail5')
   await h.clock.advance(600)
-  h.appendBehavior.set(async () => 'permanent-failure')
-  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n')
+  h.appendBehavior.set(async (text) => (text.includes('届かないメッセージ') ? 'permanent-failure' : undefined))
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n')
 
   // Act
   for (let i = 0; i < 4; i += 1) await h.clock.advance(100)
-  const ackBeforeFifth = h.readFile(`${h.bridge}/ack`)
+  const failedBeforeFifth = h.readFile(`${h.bridge}/inbox-failed.json`)
+  await h.clock.advance(100)
   await h.clock.advance(100)
 
   // Assert
-  expect(ackBeforeFifth).toBeUndefined()
-  const ack = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as Record<string, unknown>
-  expect({ kind: ack.kind, text: ack.text, card: ack.card, startOffset: ack.startOffset, offset: ack.offset }).toEqual({
+  expect(failedBeforeFifth).toBeUndefined()
+  const failed = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as Record<string, unknown>
+  expect({ kind: failed.kind, text: failed.text, card: failed.card, startOffset: failed.startOffset, offset: failed.offset }).toEqual({
     kind: 'inbox-failed',
     text: '届かないメッセージ',
     card: false,
@@ -995,6 +998,9 @@ test('a message that is given up after five tries is named as failed in bridge/a
     // The line's 39 bytes: its nine letters are three bytes each
     offset: 39,
   })
+  // The message behind it arrived, and its ack is the newest
+  expect(h.appended.some((text) => text.includes('次のメッセージ'))).toBe(true)
+  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox' })
 })
 
 // Value: protects=issue 126: a message from the Mirror that begins with "/" (a file's path, pasted first) reaches an

@@ -22,6 +22,9 @@ private func readFileSnapshot(_ path: String) -> (data: Data, mtime: Date)? {
 
 /// Written by the bridge mod after it handed a HUD message or a stop to the session: `{"kind", "at"}`.
 let bridgeAckPath = "\(bridgeDir)/ack"
+/// Written by the Claude Code Bridge after it gave a HUD message up (five tries): `{"kind": "inbox-failed", "at",
+/// "text", "card"}`. A file of its own: the ack of the message behind it would write over it at once (issue 126).
+let bridgeInboxFailedPath = "\(bridgeDir)/inbox-failed.json"
 /// Active harness written by `scripts/dw start` (`"claude"` or `"antigravity"`).
 let bridgeHarnessPath = "\(bridgeDir)/harness"
 /// Rewritten by the bridge mod at every tool call of the owning session: the agent is doing something.
@@ -98,8 +101,8 @@ extension HUD {
     /// typed message back into the Input box (issue 126).
     ///
     /// Why it exists: a message that begins with `/` was tried five times and dropped, the bar said it had
-    /// arrived, and the text was gone from the box. Called by {@link updatePending} when `bridge/ack` names a
-    /// failed delivery.
+    /// arrived, and the text was gone from the box. Called by {@link updatePending} when
+    /// `bridge/inbox-failed.json` names a failed delivery.
     ///
     /// @param label - The words the bar showed for the input ("メッセージ", or a button's words).
     /// @param failed - What the ack says: the message's text, and whether it was a card's press.
@@ -177,8 +180,8 @@ extension HUD {
             // The Bridge gave the message up: read before anything counts as a delivery, since the feed gets a
             // row for the failure too
             if pending.route == .message {
-                let ack = readFileSnapshot(bridgeAckPath)
-                if let failed = BridgeAckRule.failedDelivery(ackData: ack?.data, ackMtime: ack?.mtime, since: pending.at) {
+                let record = readFileSnapshot(bridgeInboxFailedPath)
+                if let failed = BridgeAckRule.failedDelivery(ackData: record?.data, ackMtime: record?.mtime, since: pending.at) {
                     noteNotDelivered(pending.label, failed)
                     return
                 }
