@@ -684,6 +684,136 @@ test('Stop between dw start and the first tick aborts once across a reload', asy
   expect(h.aborted).toEqual(['turn-1', 'turn-2'])
 })
 
+// Value: protects=issue 153, Stop and 解除 before state.json exists cannot abort the next accepted Prompt;
+//   fails_when=the Bridge ignores 解除 with the switch already off, or skips a later Stop;
+//   seam=the HUD's control records without a turnId; no_claim=an engine crash during submission
+test('Stop and 解除 before the first tick leave the next Prompt running', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.aborted).toEqual([])
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  await h.clock.advance(100)
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
+// Value: protects=each Prompt before the heartbeat can follow a separate Stop and 解除;
+//   fails_when=a saved cursor counts as a heartbeat; no_claim=overlapping submissions
+test('two early Stop and 解除 pairs both leave their next Prompt running', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const presses = '{"cmd":"stop"}\n{"cmd":"resume"}\n'
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, presses)
+  h.writeFile(`${h.bridge}/stop`, 'off')
+
+  // Act
+  await $.prompt.submit({ text: 'first' } as never)
+  h.appendFile(`${h.bridge}/control.jsonl`, presses)
+  await $.prompt.submit({ text: 'second' } as never)
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.aborted).toEqual([])
+})
+
+// Value: protects=only complete records up to 解除 survive as consumed across reload;
+//   fails_when=the old Stop replays or the Bridge consumes an unfinished Stop; no_claim=a truncated file
+test('a reload remembers 解除 but leaves a partial Stop for the tick after its newline', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n{"cmd":"sto')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.aborted).toEqual([])
+  h.appendFile(`${h.bridge}/control.jsonl`, 'p"}\n')
+  await h.clock.advance(200)
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
+// Value: protects=a Stop during delivery after 解除 works exactly once;
+//   fails_when=both Stops fire or the new Stop gets cleared; no_claim=an engine crash
+test('a Stop during submission after 解除 aborts once and stays on', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  h.submitBehavior.set(async () => {
+    h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    return false
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(800)
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
+// Value: protects=acceptance belongs to the owner generation that received the Prompt;
+//   fails_when=a rejected Prompt or a displaced owner moves the cursor; no_claim=concurrent disk writes
+test('a rejected Prompt and a Prompt from a previous walkthrough leave early presses unread', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { sessionId: 'same-session' })
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  h.submitBehavior.set(async () => true)
+
+  // Act
+  await $.prompt.submit({ text: 'reject' } as never)
+  h.submitBehavior.set(async () => {
+    h.writeFile(`${h.bridge}/owner`, 'same-session\n', Date.now() + 1000)
+    return false
+  })
+  await $.prompt.submit({ text: 'new walkthrough' } as never)
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/control.cursor.same-session.json`)).toBeUndefined()
+})
+
+// Value: protects=an already active session still receives Stop for the current turn;
+//   fails_when=the Prompt skips a pending Stop for that turn; no_claim=another turn taking over
+test('Stop followed by 解除 still interrupts the running turn after the first heartbeat', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-1"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+
+  // Act
+  await $.prompt.submit({ text: 'queued' } as never)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(h.aborted).toEqual(['turn-1'])
+})
+
 // Value: protects=an accepted Prompt supersedes an earlier Stop even before the first tick;
 //   fails_when=the Bridge aborts the new turn on a Stop the HUD wrote without a turnId;
 //   seam=a reload between acceptance and the first tick; no_claim=an engine crash during acceptance
