@@ -44,4 +44,6 @@ Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the op
 
 In Default Layout on the primary display (the line `$DW start` prints ends with `status bar under the menu bar`), the bar stays under the menu bar and both `$DW stage` and `$DW layout` start windows below it down to the Dock (on another display, windows place as before and the bar stays there).
 
+During a demonstration, `$DW front`, `$DW term open`, `$DW term run`, `$DW code`, `$DW note --code` and `$DW debug attach` fit the window they show between the bar and the Dock on that display. Windows already clear of both edges keep their frames. 解除 stops this adjustment and leaves app windows where they are.
+
 The user turns Default Layout off with settings → Layout → `解除（前の配置に戻す）`: the bar, the Explainer, the Mirror and a Prompt card they placed go back where they were before the layout was applied, the bar says `Default Layout を解除しました（設定 → Layout）`, and `$DW stage` and `$DW layout` use the whole screen again.

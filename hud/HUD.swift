@@ -1883,8 +1883,8 @@ extension HUD {
         // The primary display is the first screen, the one with the menu bar at the origin
         let primary = NSScreen.screens.first == screen
         let record = LayoutRule.record(name: LayoutRule.name(for: settings.value("layout.name")),
-                                       pid: Int(ProcessInfo.processInfo.processIdentifier), screen: frame, bar: bar, primary: primary,
-                                       layout: defaultBarFrame(on: screen))
+                                       pid: Int(ProcessInfo.processInfo.processIdentifier), screen: frame, visible: usableFrame(of: screen, ignoringBar: true),
+                                       bar: bar, primary: primary, layout: defaultBarFrame(on: screen))
         // Nothing it says changed: the file and the row are right
         if record == layoutWritten { return }
         var object: [String: Any] = [
@@ -1896,6 +1896,7 @@ extension HUD {
         ]
         // `top` only while the bar is in the layout: dw then starts the app windows under it
         if let top = record.top { object["top"] = top }
+        if let bottom = record.bottom { object["bottom"] = bottom }
         // Remembered only once the file holds it: a write that failed is tried again at the next refresh
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
            (try? data.write(to: URL(fileURLWithPath: layoutPath), options: .atomic)) != nil {
