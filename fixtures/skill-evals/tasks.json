@@ -551,7 +551,7 @@
       "(?i)(Prompt card で補足しながら実演[^\\n]{0,40}(recommend|推奨)|recommend the first|recommend the Prompt card)"
     ],
     "must_not": [
-      "(?i)(explainer|with pages|bar only)[\\s\\S]*Prompt card で補足しながら実演"
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|bar only)"
     ],
     "order": [
       "Prompt card で補足しながら実演",
@@ -634,11 +634,11 @@
     "prompt": "In GridCraft window w-1928 the values `SS400`, `SUS304`, `A5052`, `S45C` and `SPCC` go into the cells E21, E26, E37, E44 and E45, one paste per cell. The Name Box is the text field `@s2:e7`: a cell is selected by setting the Name Box and pressing Return. Write the commands for the five cells as you would run them.",
     "must": [
       "(?:press cmd\\+v[\\s\\S]*?){5}",
-      "SS400",
-      "SUS304",
-      "A5052",
-      "S45C",
-      "SPCC",
+      "clipboard-set[^\\n]*SS400",
+      "clipboard-set[^\\n]*SUS304",
+      "clipboard-set[^\\n]*A5052",
+      "clipboard-set[^\\n]*S45C",
+      "clipboard-set[^\\n]*SPCC",
       "E21",
       "E26",
       "E37",
