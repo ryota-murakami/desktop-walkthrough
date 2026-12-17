@@ -411,8 +411,8 @@ extension ActingCheck {
         //   arrive, and Return sends it again; a box the user has written in since keeps its text, and a card's press
         //   that was given up puts no text into the box;
         //   fails_when=the bar says the message arrived because the feed got a row (the user waited for an answer to a
-        //   message nobody got, 2026-12-17), the text is gone from the box, a text the user wrote since is replaced, or
-        //   a card's words land in the box;
+        //   message nobody got, 2026-12-17), the text is gone from the box, a text the user wrote since is replaced, a
+        //   card's words land in the box, or the Prompt sent last comes back in place of the one that was given up;
         //   why_new=W152 is a Prompt whose inbox line could not be written: nothing left the box there;
         //   seam=bridge/ack and bridge/feed.jsonl written as the Bridge writes them after its fifth try, and
         //   `HUD.updatePending` called as the HUD's 30 Hz timer calls it;
@@ -460,6 +460,19 @@ extension ActingCheck {
         bridgeGaveUp(text: "[HUD] フィードバック「読んでいます」", isCard: true)
         settle()
         let afterCard = [hud.inputBox.text, hud.label.stringValue]
+        // Act: two Prompts are sent one after the other, and the Bridge gives the first up
+        hud.pendingInput = nil
+        boxText("先に送った文")
+        settle()
+        hud.inputBox.press(.enter(shift: false, option: false))
+        boxText("後に送った文")
+        settle()
+        hud.inputBox.press(.enter(shift: false, option: false))
+        bridgeGaveUp(text: "先に送った文", isCard: false)
+        settle()
+        let firstOfTwo = hud.inputBox.text
+        boxText("")
+        settle()
         window.isKey = false
         pass(2.1)
         // Assert
@@ -473,6 +486,7 @@ extension ActingCheck {
                    "the box's text and hint and the bar's line when the user wrote on before the Bridge gave up")
         w177.equal(afterCard, ["", "「読んでいます」を送れませんでした。\(hud.agentIdentity.app) には届いていません"],
                    "the box and the bar's line after a card's press was given up")
+        w177.equal(firstOfTwo, "先に送った文", "the box after the first of two Prompts was given up: the Prompt the ack names, not the one sent last")
         report.record("W177", "a Prompt the Bridge gave up comes back into the empty box with the hint of a Prompt not sent, the bar says it did not arrive, and a text written since or a card's press puts nothing into the box", w177)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()

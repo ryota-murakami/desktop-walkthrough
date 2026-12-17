@@ -109,9 +109,10 @@ extension HUD {
         pendingBar.removeFromSuperlayer()
         // A card's press is no text of the user's: its card is still there to press again
         if !failed.isCard {
-            // The text as the user wrote it, when this HUD sent it; the Bridge's copy after a restart of the HUD
-            inputBox.restoreUnsent(lastSubmittedPrompt ?? failed.text)
-            lastSubmittedPrompt = nil
+            // The Prompt the ack names, as the user wrote it; the Bridge's copy when this HUD did not send it (a
+            // HUD that started since). The Bridge trims a line's text before it sends it
+            let sent = sentPrompts.last { $0.inboxText.trimmingCharacters(in: .whitespacesAndNewlines) == failed.text }
+            inputBox.restoreUnsent(sent?.userText ?? failed.text)
         }
         announce(notSentLine(label))
         refresh()
