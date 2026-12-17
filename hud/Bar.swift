@@ -102,6 +102,10 @@ final class StatusLabel: NSView {
             guard rest > 0, budget > 0 else { return 0 }
             return min(max(CTTypesetterSuggestLineBreak(typesetter, start, Double(budget)), 0), rest)
         }
+        // Measure the same half-point tolerance when choosing the row count and drawing the age.
+        func hasRoomForMark(_ last: Piece) -> Bool {
+            last.spanEnd - (last.originX + last.width) + 0.5 >= markWidth
+        }
         // Lay the text out in `rows` rows; nil when it needs more rows than that
         func layout(rows: Int, mustFit: Bool) -> [Piece]? {
             let top = (bounds.height - CGFloat(rows) * lineHeight) / 2
@@ -119,40 +123,24 @@ final class StatusLabel: NSView {
                         spans = [best]
                     }
                 }
-                for (index, span) in spans.enumerated() where start < source.length {
+                for (index, span) in spans.enumerated() {
                     let isLast = row == rows - 1 && index == spans.count - 1
                     let width = span.to - span.from
+                    // The sentence filled a previous span. Its age may still need a row of its own.
+                    if start == source.length {
+                        guard let last = pieces.last, markWidth > 0, !hasRoomForMark(last) else { return pieces }
+                        if width >= markWidth {
+                            pieces.append(Piece(text: "", color: .labelColor, originX: span.from, y: y,
+                                                width: 0, spanEnd: span.to, truncated: false))
+                            return pieces
+                        }
+                        continue
+                    }
                     let beforeWideHole = holeWidth > 300 && index == 0 && spans.count > 1
                     let rest = source.length - start
                     let fitsFull = fitCount(start, width)
-                    // The sentence fits before the hole only when the age mark fits there too. Otherwise the
-                    // mark would be dropped and the span after the hole left empty, so the old sentence looks current
-                    let sentenceFitsWithMark: Bool = {
-                        guard fitsFull >= rest, markWidth > 0 else { return fitsFull >= rest }
-                        let shown = source.substring(with: NSRange(location: start, length: rest))
-                        return span.to - (span.from + textWidth(shown)) + 0.5 >= markWidth
-                    }()
-                    // Nothing follows the sentence but its age. Put the whole mark in the next
-                    // span when it fits there, with no continuation glyph for words that do not exist.
-                    if fitsFull >= rest, !sentenceFitsWithMark, index + 1 < spans.count {
-                        let next = spans[index + 1]
-                        if next.to - next.from >= markWidth {
-                            let shown = source.substring(from: start)
-                            pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
-                                                width: textWidth(shown), spanEnd: span.to, truncated: false))
-                            pieces.append(Piece(text: "", color: .labelColor, originX: next.from, y: y,
-                                                width: 0, spanEnd: next.to, truncated: false))
-                            return pieces
-                        }
-                    }
-                    if !isLast && beforeWideHole && sentenceFitsWithMark {
-                        let shown = source.substring(with: NSRange(location: start, length: rest))
-                        pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
-                                            width: textWidth(shown), spanEnd: span.to, truncated: false))
-                        start += rest
-                        continue
-                    }
-                    if !isLast && beforeWideHole && !sentenceFitsWithMark {
+                    // Reach the next span without a continuation glyph when only the age is left.
+                    if !isLast && beforeWideHole && fitsFull < rest {
                         let budget = max(0, width - continuationWidth)
                         let count = fitCount(start, budget)
                         guard count > 0 else { continue }
@@ -192,6 +180,7 @@ final class StatusLabel: NSView {
                 }
             }
             if mustFit, start < source.length { return nil }
+            if mustFit, markWidth > 0, let last = pieces.last, !hasRoomForMark(last) { return nil }
             return pieces
         }
         var pieces: [Piece] = []
@@ -216,8 +205,7 @@ final class StatusLabel: NSView {
         laidOutSentence = pieces.map(\.text).joined()
         // The mark sits right behind the sentence. A truncated sentence already gave up the mark's width.
         if markWidth > 0, let last = pieces.last {
-            let room = last.spanEnd - (last.originX + last.width)
-            if room + 0.5 >= markWidth {
+            if hasRoomForMark(last) {
                 laidOutMark = mark
                 markRect = NSRect(x: last.originX + last.width, y: last.y, width: markWidth + 2, height: lineHeightUsed)
             }

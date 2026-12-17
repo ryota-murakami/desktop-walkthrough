@@ -400,23 +400,37 @@ for flow_argument in missing surplus; do
   fi
 done
 
+# Value: protects=dw step with no section keeps the current run; fails_when=the flag is stored as its name;
+#   why_new=omitting the section moves the flag to the first argument; seam=none; no_claim=the Stepper drawing
+mkdir -p "$DW_HOME/explain/steps"
+printf 'first' > "$DW_HOME/explain/steps/1.md"
+in_dw cmd_step --flow "x → y" </dev/null
+if [ "$code" = 1 ] && [ "$(bar_kept)" = "$flow_bar_before" ] && [ "$(bar_stamp "$DW_HOME/flow.txt")" = "$flow_before" ] \
+  && [ "$(cat "$DW_HOME/explain/steps/1.md" 2>/dev/null)" = first ]; then
+  pass "dw step without a section leaves the previous flow and the Note text alone"
+else
+  fail "dw step without a section: exit $code, output <$out>"
+fi
+
+
 in_dw cmd_step "C" --flow "行目" </dev/null
 flow_refuse_ok=0
 if [ "$code" = 1 ] && [ "$(cat "$DW_HOME/step" 2>/dev/null)" = "kept" ] && [ "$(cat "$DW_HOME/flow.txt" 2>/dev/null)" = "kept-flow" ]; then
   flow_refuse_ok=1
 fi
 in_dw cmd_step "A" --flow "x → y" </dev/null
+flow_code="$code"
 flow_want=$'【A】 x → y'
 flow_got=$(cat "$DW_HOME/flow.txt" 2>/dev/null || true)
 flow_status=$(cat "$DW_HOME/status.txt" 2>/dev/null || true)
 flow_step=$(cat "$DW_HOME/step" 2>/dev/null || true)
 in_dw cmd_step "B" </dev/null
 flow_after_step=$(cat "$DW_HOME/step" 2>/dev/null || true)
-if [ "$flow_refuse_ok" = 1 ] && [ "$code" = 0 ] && [ "$flow_got" = "$flow_want" ] && [ "$flow_status" = "$flow_want" ] \
+if [ "$flow_refuse_ok" = 1 ] && [ "$flow_code" = 0 ] && [ "$code" = 0 ] && [ "$flow_got" = "$flow_want" ] && [ "$flow_status" = "$flow_want" ] \
   && [ "$flow_step" = "A" ] && [ ! -e "$DW_HOME/flow.txt" ] && [ "$flow_after_step" = "B" ]; then
   pass "dw step --flow writes the section's flow and the bar's sentence, and a later step removes the flow"
 else
-  fail "dw step --flow: refuse ${flow_refuse_ok} exit ${code} flow <${flow_got}> status <${flow_status}> step <${flow_step}> then <${flow_after_step}> file $([ -e "$DW_HOME/flow.txt" ] && echo kept || echo gone)"
+  fail "dw step --flow: refuse ${flow_refuse_ok} exits ${flow_code} then ${code} flow <${flow_got}> status <${flow_status}> step <${flow_step}> then <${flow_after_step}> file $([ -e "$DW_HOME/flow.txt" ] && echo kept || echo gone)"
 fi
 
 # Value: protects=dw step reports a failed dw say write; fails_when=an unseen line enters narration.log or succeeds;
@@ -436,25 +450,70 @@ fi
 rmdir "$DW_HOME/status.txt"
 mv "$DW_HOME/saved-status" "$DW_HOME/status.txt"
 
-# Value: protects=dw step reports a failed flow copy and keeps the new sentence;
-#   fails_when=the old flow survives or the caller sees success; why_new=normal copies succeed;
-#   seam=none; no_claim=real disk errors (cp stand-in)
-# in_dw calls this only for the failed flow copy case.
-flow_copy_fails() {
-  cp() {
+# Value: protects=dw step reports a failed flow write and keeps the new sentence;
+#   fails_when=the old flow survives or the caller sees success; why_new=normal writes succeed;
+#   seam=none; no_claim=real disk errors (mv stand-in)
+# in_dw calls this only for the failed flow write case.
+flow_publish_fails() {
+  mv() {
     if [ "${!#}" = "$DW_HOME/flow.txt" ]; then return 1; fi
-    command cp "$@"
+    command mv "$@"
   }
   "$@"
 }
 printf 'old flow\n' > "$DW_HOME/flow.txt"
-in_dw flow_copy_fails cmd_step D --flow "x → y" </dev/null
+in_dw flow_publish_fails cmd_step D --flow "x → y" </dev/null
 if [ "$code" = 1 ] && [[ "$out" == *"flow.txt could not be written"* ]] && [ ! -e "$DW_HOME/flow.txt" ] \
   && [ "$(cat "$DW_HOME/step")" = D ] && [ "$(cat "$DW_HOME/status.txt")" = "【D】 x → y" ]; then
-  pass "dw step reports a failed flow copy and keeps the new sentence without the old flow"
+  pass "dw step reports a failed flow write and keeps the new sentence without the old flow"
 else
-  fail "dw step failed flow copy: exit $code, output <$out>"
+  fail "dw step failed flow write: exit $code, output <$out>"
 fi
+
+# Value: protects=the section's flow belongs to that section even as other calls arrive;
+#   fails_when=the latest dw say becomes the flow, or a second dw step can change the section before publication;
+#   why_new=ordinary writes run sequentially; seam=none; no_claim=real scheduling (insert a second call after cmd_say)
+say_during_flow() {
+  eval "$(declare -f cmd_say | sed '1s/^cmd_say/section_say/')"
+  # Interleave a normal line and another section while the first section is still publishing.
+  cmd_say() {
+    section_say "$@" || return 1
+    section_say "later" || return 1
+    (
+      cmd_say() { section_say "$@"; }
+      DW_LOCK_WAIT=0 cmd_step "B"
+    ) 2>"$scratch/second-step"
+    printf '%s' "$?" > "$scratch/second-exit"
+  }
+  cmd_step "A" --flow "x → y"
+}
+# No steps folder yet. A parallel section still has to wait.
+in_dw say_during_flow
+if [ "$code" = 0 ] && [ "$(cat "$scratch/second-exit")" = 1 ] && grep -q 'being changed by another dw' "$scratch/second-step" \
+  && [ "$(cat "$DW_HOME/status.txt")" = "【A】 later" ] && [ "$(cat "$DW_HOME/flow.txt")" = "【A】 x → y" ]; then
+  pass "another line changes the sentence while a second section waits for the first flow"
+else
+  fail "dw step beside dw say and another dw step: exit $code, output <$out>"
+fi
+in_dw cmd_step B
+if [ "$code" = 0 ] && [ ! -e "$DW_HOME/flow.txt" ]; then
+  pass "the next section without a flow clears the previous flow once publication finishes"
+else
+  fail "dw step after publication: exit $code, output <$out>"
+fi
+
+# Value: protects=an invalid flow destination fails before any write; fails_when=a directory receives status.txt;
+#   why_new=copying to a directory can report success; seam=none; no_claim=other disk errors
+mkdir "$DW_HOME/flow.txt"
+in_dw cmd_step C --flow "x → y"
+if [ "$code" = 1 ] && [ "$(cat "$DW_HOME/step")" = B ] && [ -d "$DW_HOME/flow.txt" ] \
+  && [ -z "$(ls -A "$DW_HOME/flow.txt")" ]; then
+  pass "dw step refuses a directory at flow.txt without writing inside it or changing the section"
+else
+  fail "dw step with a directory at flow.txt: exit $code, output <$out>"
+fi
+rmdir "$DW_HOME/flow.txt"
+
 
 # Value: protects=issue 127: a sentence that has its value is shown, including one that starts with a hiragana
 #   word, a price, or an unexpanded $;
@@ -5888,11 +5947,12 @@ printf '{"text":"前の説明の文"}\n{"text":"書きかけ' > "$DW_HOME/bridge
 printf '{"failed":[{"at":1,"startOffset":0,"offset":9,"text":"前の説明の文","card":false}]}' > "$DW_HOME/bridge/inbox-failed.json"
 printf '{"owner":"sess-a:1","offset":3}' > "$DW_HOME/bridge/inbox.cursor.sess-a.json"
 printf '{"owner":"sess-b:2","offset":9}' > "$DW_HOME/bridge/inbox.cursor.sess-b.json"
+printf '{"owner":"sess-b:2","offset":9}' > "$DW_HOME/bridge/control.cursor.sess-b.json"
 # Act
 in_dw start_stand_ins cmd_start --name delivery-start
 delivery_start="$code:$(cat "$DW_HOME/bridge/inbox.offset" 2>/dev/null)"
 delivery_left=""
-for delivery_file in "$DW_HOME/bridge/inbox-failed.json" "$DW_HOME/bridge"/inbox.cursor.*.json; do
+for delivery_file in "$DW_HOME/bridge/inbox-failed.json" "$DW_HOME/bridge"/inbox.cursor.*.json "$DW_HOME/bridge"/control.cursor.*.json; do
   [ -e "$delivery_file" ] && delivery_left="$delivery_left${delivery_file##*/} "
 done
 # The two files' times with their fractions: the offset's is not later than the owner's
@@ -13482,6 +13542,39 @@ if printf '%s' "$out" | grep -q 'shown again without the step list' \
   pass "dw debug show takes back only its own list and keeps the newer page and the reader's place"
 else
   fail "dw debug show beside another page (exit $code): $out | Pause $(head -3 "$pause_page") | other $(head -3 "$other_page")"
+fi
+
+# Value: protects=the user's correction of the same Pause while its Note fails;
+#   fails_when=the retry matches the page number alone and loses the newer build;
+#   why_new=a second page leaves the Pause's own build in place;
+#   seam=panel_renders, a second dw explain after the first acknowledgement, a Note that fails;
+#   no_claim=the reader's on-screen position
+debug_corrected_pause() {
+  # Rewrite the same number just after the first build renders, before the Note can add its step.
+  hidden_note() {
+    [ "$1" = "the page" ] && [ ! -e "$debug_dir/corrected-build" ] || return 0
+    : > "$debug_dir/corrected-build"
+    (
+      hidden_note() { :; }
+      cmd_explain "$debug_dir/other.md" --page "$pause_number" --title "訂正"
+    )
+  }
+  cmd_note() { return 1; }
+  cmd_debug show s --title "停止の説明" --meaning "$debug_dir/m.md" --no-shot
+}
+# Arrange
+pause_number=$(jq '[.pages[].n] | max + 1' "$debug_home/explain/index.json")
+pause_page=$(printf '%s/explain/pages/%03d.md' "$debug_home" "$pause_number")
+# Act
+DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number") \
+  DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins panel_renders debug_corrected_pause
+# Assert
+if [ "$code" = 1 ] && [[ "$out" == *"no longer holds this Pause"* ]] && [[ "$out" != *"shown again without the step list"* ]] \
+  && cmp -s "$pause_page" "$debug_dir/other.md" && grep -q "別の説明です" "${pause_page%.md}.html" \
+  && jq -e --argjson n "$pause_number" '.current == $n and .pages[-1].title == "訂正"' "$debug_home/explain/index.json" >/dev/null; then
+  pass "dw debug show keeps a later correction to the same Pause after its Note fails"
+else
+  fail "dw debug show after a correction of the same Pause (exit $code): $out | page $(head -3 "$pause_page")"
 fi
 
 # Value: protects=the Pause's picture is taken only of a window that is on screen: for one that is not, and for a

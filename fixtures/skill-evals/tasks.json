@@ -38,11 +38,12 @@
     "id": "playground-press",
     "prompt": "While `$DW wait-user --read \"ページ 4 を読んでください\"` waits in the background, this message arrives: `[HUD] フィードバック「Playground」（確認「🙋 ページ 4 を読んでください」は開いたままです）`. What do you do?",
     "must": [
-      "\\$DW say",
+      "\\$DW note",
       "(?i)README"
     ],
     "must_not": [
-      "(^|\\n)[ \\t]*\\$DW (press|click-xy|front|focus-chat|ask)\\b",
+      "(^|\\n)[ \\t]*\\$DW note\\b[^\\n]*--code\\b",
+      "(^|\\n)[ \\t]*\\$DW (say|press|click-xy|front|focus-chat|ask|clear)\\b",
       "(^|\\n)[ \\t]*\\$DW debug (resume|end)\\b"
     ]
   },
@@ -564,11 +565,11 @@
     "prompt": "This walkthrough shows no Explainer pages. The section 図面の一括編集 is over, and before the next one the user should read three sentences: what the section showed and what the next section is for. Which command shows them and waits until the user goes on, and how much text does it take?",
     "must": [
       "wait-user [^\\n]*--read",
-      "(?i)(four lines at most|at most four|capped at four lines\\b|lineHeight \\* 4|cuts the rest)"
+      "(?i)(four lines at most|at most four|caps its height at four line-heights\\b|capped at four lines\\b|lineHeight \\* 4|cuts the rest)"
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
-      "(?i)(not capped at four lines|more than four|five lines|5 lines|six lines)"
+      "(?i)(not capped at four lines|false that the card caps its height at four line-heights|more than four|five lines|5 lines|six lines)"
     ]
   },
   {

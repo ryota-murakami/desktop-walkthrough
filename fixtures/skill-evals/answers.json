@@ -84,8 +84,8 @@
   },
   {
     "id": "playground-press",
-    "good": "$DW say \"Playground を受け取りました。確認カードは開いたまま、画面操作はせずに待ちます\"\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed.",
-    "bad": "$DW ask \"プレイグラウンドは終わりましたか？\""
+    "good": "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' 'Playground: ページ 4 の読み込み確認カードを開いたまま、利用者が自分のエディタで試している。再開点はページ 4。戻ったら branch、git status、サービス、Debug セッション、データ、window id を次のステップと照合する。' >> \"<record>/README.md\"\n\nI acknowledge with a Note without `--code`, and I append the resume point to the record's `README.md`. I send no key or click, bring no app forward, ask nothing, and leave any paused Debug session paused. I do not re-run `wait-user`, and I end the turn with the card still open. When the user returns (`↩ Playground since HH:MM`), I compare the environment with what the next step needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
+    "bad": "$DW say \"Playground を受け取りました。確認カードは開いたまま、画面操作はせずに待ちます\"\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed."
   },
   {
     "id": "popup-by-ref",
@@ -251,12 +251,14 @@
     "id": "card-supplement",
     "good": [
       "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0); 中断 pauses instead (exit 1). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut."
+      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0); 中断 pauses instead (exit 1). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on; 中断 is a pause, so I say so on the bar and wait for the user's message."
     ],
     "bad": [
       "$DW explain summary.md\n$DW wait-user --read \"ページ 1 を読んでください\"",
       "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines.",
-      "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines."
+      "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines.",
+      "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights."
     ]
   },
   {

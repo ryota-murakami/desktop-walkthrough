@@ -25,8 +25,8 @@
 #                                  each model step of the walkthrough's session at that level, never harder than the
 #                                  session's own; session leaves every step as the session sends it. No word: print it
 #   clear                          end + close every idle walkthrough terminal (what /desktop-walkthrough clear runs)
-#   step "<name>"                  set the step name shown as a prefix in the HUD
-#   say "<what and why>"           show the current action in the HUD (honors stop first; waits while the user types)
+#   step "<name>" [--flow "<flow>"]  set the section name and optional flow on the Status bar
+#   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
 #   explain <file.md|-> [--title "<title>"] [--replace]
 #                                  show a long explanation (Markdown, ```mermaid diagrams, code) as a page in the
 #                                  HUD's explainer panel; pages are kept, --replace rewrites the newest one
@@ -1623,66 +1623,66 @@ cmd_say() {
 # flow once the sentence is two minutes old, and the flow is never marked old. A step without --flow, and
 # dw start and dw end, remove the file, so a section that has no flow does not keep the previous one's.
 cmd_step() {
-  local dir detail section flow have_flow=0 said say_status
-  # Stop ends the command here, before anything changes: dw say's own check comes after the section and the run
-  # were changed, and a stopped command would have ended the run all the same. A user who types does not hold it
+  local detail section flow="" arg result
+  # Honour Stop before the section or any step changes. A user typing can still read the bar.
   stop_gate
-  if [ "${2:-}" = "--flow" ]; then
-    if [ "$#" -ne 3 ] || [ -z "$1" ] || [ -z "${3:-}" ]; then
-      echo "dw: step --flow needs the section and the flow" >&2
-      return 1
-    fi
+  if [ "$#" = 3 ] && [ "$2" = "--flow" ] && [ -n "$1" ] && [ "$1" != "--flow" ] && [ -n "$3" ] && [ "$3" != "--flow" ]; then
     section="$1"
     flow="$3"
-    have_flow=1
   else
+    # A missing section puts the flag first. Never treat a misplaced flag as a section name.
+    for arg in "$@"; do
+      if [ "$arg" = "--flow" ]; then
+        echo "dw: step --flow needs the section and the flow" >&2
+        return 1
+      fi
+    done
     section="$*"
   fi
-  # A missing value leaves the section file as it was: the check runs before that write. The flow is a sentence too
-  if detail=$(say_rejected "$section"); then
+  # Validate both parts before changing the previous section or its run of steps.
+  if detail=$(say_rejected "$section") || { [ -n "$flow" ] && detail=$(say_rejected "$flow"); }; then
     echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
     return 1
   fi
-  if [ "$have_flow" = 1 ] && detail=$(say_rejected "$flow"); then
-    echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
+  # A second dw step can arrive before the first Note. Serialize even an empty run through publication.
+  mkdir -p "$EXPLAIN" || return 1
+  hold_lock "$EXPLAIN/.note-lock" 5 || { echo "dw: the section was not changed: another dw note or dw step is at work (run dw step again)" >&2; return 1; }
+  write_section "$section" "$flow"
+  result=$?
+  release_lock 5
+  return "$result"
+}
+
+# Called by cmd_step with the Notes' lock held. Keep the name, run and flow together (issues 81, 131).
+# The name goes first so a failed write leaves the old run with its section.
+write_section() {
+  local section="$1" flow="$2" dir tmp
+  if ! plain_or_absent "$DW_HOME/flow.txt"; then
+    echo "dw: the section was not changed ($DW_HOME/flow.txt is not a plain file)" >&2
     return 1
   fi
-  # A new section starts a new run of steps (issue 81), also under a name that was used before. The section's
-  # name and the run change together under the Notes' lock: a dw note --step that is writing its step is not cut
-  # in two, and a lock that cannot be had fails the command (the old run would go on counting under the new name).
-  # The name first: when it cannot be written the run stays, with the section it belongs to
-  if [ -d "$EXPLAIN/steps" ]; then
-    hold_lock "$EXPLAIN/.note-lock" 5 || { echo "dw: the section was not changed: another dw note is at work (run dw step again)" >&2; return 1; }
-    if ! printf '%s' "$section" > "$DW_HOME/step" 2>/dev/null; then
-      release_lock 5
-      echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2; return 1
-    fi
-    # The section has changed. The previous flow must not stay and be shown under the new name when
-    # the steps folder cannot be cleared (the command then returns before the flow is written again)
-    rm -f "$DW_HOME/flow.txt"
-    if ! steps_clear; then
-      release_lock 5
-      echo "dw: the section is \"$section\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2; return 1
-    fi
-    release_lock 5
-  elif ! printf '%s' "$section" > "$DW_HOME/step" 2>/dev/null; then
-    echo "dw: the section was not changed ($DW_HOME/step could not be written)" >&2; return 1
-  else
-    rm -f "$DW_HOME/flow.txt"
+  if ! printf '%s' "$section" > "$DW_HOME/step" 2>/dev/null; then
+    echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2
+    return 1
+  fi
+  # Discard the previous flow even if the new section's sentence cannot be shown.
+  rm -f "$DW_HOME/flow.txt" || return 1
+  if [ -d "$EXPLAIN/steps" ] && ! steps_clear; then
+    echo "dw: the section is \"$section\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2
+    return 1
   fi
   dir=$(record_dir)
   [ -n "$dir" ] && journal_writable "$dir" && printf '\n## %s\n\n' "$section" >> "$dir/journal.md"
-  if [ "$have_flow" = 1 ]; then said="$flow"; else said="$section"; fi
-  DW_JOURNAL_SKIP=1 cmd_say "$said"
-  say_status=$?
-  # The file holds the same line the bar is showing, so two minutes later the rule can put it back
-  if [ "$have_flow" = 1 ] && [ "$say_status" = 0 ]; then
-    if ! cp "$DW_HOME/status.txt" "$DW_HOME/flow.txt"; then
-      echo "dw: the section is \"$section\" and the bar shows the flow, but $DW_HOME/flow.txt could not be written: after two minutes the bar will not keep it" >&2
-      return 1
-    fi
+  # A HUD relaunched by dw say must not inherit the lock.
+  DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- || return $?
+  [ -n "$flow" ] || return 0
+  # A concurrent dw say can already have replaced status.txt. Publish the section's own line by rename.
+  if ! tmp=$(mktemp "$DW_HOME/.flow.XXXXXX") || ! printf '【%s】 %s\n' "$section" "$flow" > "$tmp" \
+    || ! mv "$tmp" "$DW_HOME/flow.txt"; then
+    [ -z "$tmp" ] || rm -f "$tmp"
+    echo "dw: the section is \"$section\" but $DW_HOME/flow.txt could not be written: after two minutes the bar will not keep it" >&2
+    return 1
   fi
-  return "$say_status"
 }
 
 # ---- questions to the user ----------------------------------------------------------------------
@@ -3780,6 +3780,15 @@ cmd_explain() {
   fi
   file=$(printf 'pages/%03d.html' "$n")
   md="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
+  # debug_show may retract a step list only from its own build. A correction or a new run can reuse N.
+  if [ -n "$page" ] && [ -n "${DW_EXPLAIN_EXPECT_BUILD:-}" ]; then
+    if ! awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$file" 2>/dev/null \
+      | jq -e --arg expected "$DW_EXPLAIN_EXPECT_BUILD" '.buildId == $expected' >/dev/null 2>&1; then
+      release_lock 7
+      rm -f "$staged"
+      die "page $page no longer holds this Pause: leaving the page as it is"
+    fi
+  fi
   if ! mv "$staged" "$md"; then rm -f "$staged"; die "the page could not be written to $md: page $n stays as it was"; fi
   # Title: the one given, else the first level-1 heading the HUD shows, else the page number
   [ -n "$title" ] || title=$(filtered_h1 hud "$md")
@@ -3794,6 +3803,7 @@ cmd_explain() {
   rendered_report="$EXPLAIN/rendered/$build_id.json"
   DW_EXPLAIN_RENDERED="$rendered_report"
   DW_EXPLAIN_PAGE="$n"
+  DW_EXPLAIN_BUILD="$build_id"
   mark_narration
   # A note belongs to what the page before was about: a new page takes its place. A kept Note answers a
   # question and stays (issue 78)
@@ -5029,7 +5039,7 @@ debug_drop_picture() {
 debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
   local n file line picture="" anchor="" width="" left until status=0 part note_before note_now
-  local no_step="" step_ref="" step_place="" run="" steps_file="" page_n=""
+  local no_step="" step_ref="" step_place="" run="" steps_file="" page_n="" page_build=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
@@ -5106,9 +5116,9 @@ debug_show() {
     ( yield_to_user ); part=$?
     case "$part" in 75|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
     debug_page_for_readers "$scratch" || { debug_drop_picture "$picture"; rm -rf "$scratch"; return 1; }
-    # Keep the number assigned under the page lock. A second writer can publish while this page renders.
+    # Keep the number and build assigned under the page lock. Another writer may correct the same page.
     (
-      cmd_explain "$scratch/page.md" --title "$title" --back && printf '%s\n' "$DW_EXPLAIN_PAGE" > "$scratch/page-number"
+      cmd_explain "$scratch/page.md" --title "$title" --back && printf '%s %s\n' "$DW_EXPLAIN_PAGE" "$DW_EXPLAIN_BUILD" > "$scratch/page-number"
     ); part=$?
     # The gate ended it (the user sent a message or is still typing, 75; the stop button, 130): nothing more
     # is shown and no Pause is journaled, as for any command the gate ends
@@ -5117,8 +5127,8 @@ debug_show() {
     # goes; a page that was written (the HUD closed, the record not written) keeps it
     [ "$part" = 0 ] || [ -z "$picture" ] || grep -rqsF "$picture" "$EXPLAIN/pages" || debug_drop_picture "$picture"
     [ "$part" = 0 ] || status=$part
-    # The page's number, for the case that its step list must be taken back (the Note below could not add the step)
-    [ "$part" != 0 ] || read -r page_n < "$scratch/page-number"
+    # The Note may fail to add a step. Only this build can then lose its step list.
+    [ "$part" != 0 ] || read -r page_n page_build < "$scratch/page-number"
     # Behind the frontmost window the panel would still lie over the other one (the browser and the IDE sit
     # side by side): it is closed, and the book button on the bar opens the page. After the page was
     # acknowledged, so the HUD does not take the request for the page's own
@@ -5144,12 +5154,13 @@ debug_show() {
     case "$part" in 75|130) rm -rf "$scratch"; return "$part" ;; esac
     # The Note could not add the step its page lists: the page is shown again without the list, so that the
     # record does not count a step the run never got
-    if [ -z "$no_step" ] && [ "$part" != 0 ] && [ -n "$page_n" ] \
+    if [ -z "$no_step" ] && [ "$part" != 0 ] && [ -n "$page_n" ] && [ -n "$page_build" ] \
       && ! jq -e --arg key "$step_ref" '[.steps[]? | select(.key == $key)] | length > 0' "$EXPLAIN/steps/run.json" > /dev/null 2>&1 \
       && debug_run show-markdown --scratch "$scratch" --title="$title" --meaning="$meaning" ${picture:+--picture="$picture"} > /dev/null; then
-      echo "debug show: the Pause's step could not be added (see above): its page is shown again without the step list" >&2
-      debug_page_for_readers "$scratch" && ( cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" --back ) > /dev/null 2>&1 || true
-      ( cmd_explain --hide ) > /dev/null 2>&1 || true
+      if debug_page_for_readers "$scratch" && ( DW_EXPLAIN_EXPECT_BUILD="$page_build" cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" --back ) > /dev/null; then
+        echo "debug show: the Pause's step could not be added (see above): its page is shown again without the step list" >&2
+        ( cmd_explain --hide ) > /dev/null 2>&1 || true
+      fi
     fi
     # Whose Pause the new Note shows: dw debug resume of another session leaves that Note. Only a Note this
     # command wrote is named (a Note's id holds the process that wrote it: <seconds>-<pid>-<number>): another
@@ -5571,9 +5582,9 @@ cmd_start() {
     release_lock 6
     die "where the bridges start to read could be neither written nor removed ($BRIDGE/inbox.offset or $BRIDGE/control.offset): messages of an earlier walkthrough would be handed over again. Remove the two and run the command again"
   fi
-  # The earlier walkthrough's failed deliveries and every session's place in the inbox go with it (issues 105, 140)
+  # The earlier walkthrough's failed deliveries and every session's place in the inbox and control files go with it (issues 105, 140)
   rm -f "$BRIDGE/state.json" "$BRIDGE/ack" "$BRIDGE/tool-running" "$BRIDGE/transcript-cache.json" \
-    "$BRIDGE/inbox-failed.json" "$BRIDGE"/inbox.cursor.*.json
+    "$BRIDGE/inbox-failed.json" "$BRIDGE"/inbox.cursor.*.json "$BRIDGE"/control.cursor.*.json
   if [ "$harness" = "antigravity" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
     now_ms=$(($(date +%s) * 1000))
     jq -nc --arg sid "$sid" --argjson at "$now_ms" '{busy:true,stopped:false,sessionId:$sid,at:$at,tools:true}' > "$BRIDGE/state.json"

@@ -206,6 +206,17 @@ extension ActingCheck {
             let short = hud.label.laidOutSentence
             // The words fit with space for a continuation, but the age needs the next span.
             let edge = ceil(("短い文 ⋯" as NSString).size(withAttributes: [.font: hud.label.font]).width) + 2
+            // The sentence alone fits on row one. The whole age belongs on row two, with no notch.
+            let phrase = "材料の並び順を確かめます"
+            let font = hud.label.font
+            let width = ceil((phrase as NSString).size(withAttributes: [.font: font]).width) + 2
+            let height = ceil(font.ascender - font.descender + font.leading) + 2
+            let tall = StatusLabel(frame: NSRect(x: 0, y: 0, width: width, height: 2 * height + 6))
+            tall.font = font
+            tall.mark = mark
+            tall.stringValue = phrase
+            expect.equal(tall.laidOutSentence, phrase, "the whole sentence on the first row")
+            expect.equal(tall.laidOutMark, mark, "the whole age on the second row")
             for gap: CGFloat in [180, 708] {
                 hud.label.hole = NSRect(x: edge, y: -10, width: gap, height: hud.label.bounds.height + 20)
                 expect.equal(hud.label.laidOutMark, mark, "the age after a \(gap) pt hole")
