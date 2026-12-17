@@ -2294,9 +2294,10 @@ cmd_ad() {
 
 # Capture and click use the same inventory to check the window's identity, focus and bounds.
 shot_window() {
-  # cmd_shot compares two inventories. Key order in bounds can differ.
-  windows_json | jq -ceS --arg id "$1" '
-    first(.[] | select(.id == $id and .visible and .bounds.width > 0 and .bounds.height > 0))
+  # Sort bounds keys for comparison. A screen point may name the focused app instead of a window.
+  windows_json | jq -ceS --arg id "$1" --arg mode "${2:-}" '
+    first(.[] | select(.visible and .bounds.width > 0 and .bounds.height > 0)
+      | select(if $mode == "focused" then .is_focused and (.id == $id or .app_name == $id) else .id == $id end))
     | {id,pid,bounds,is_focused}'
 }
 
@@ -2365,7 +2366,7 @@ expect_at_point() {
 
 # Both forms of dw click-xy suspend the Mirror and recheck the target before sending a click.
 cmd_click_xy() (
-  local shot="" expected="" xy="" target="" result pixel="" hud status=0 checked
+  local shot="" expected="" xy="" target="" result pixel="" hud status=0 checked before
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --shot) shot="${2:?--shot needs the PNG from dw shot}"; shift 2 ;;
@@ -2393,6 +2394,8 @@ cmd_click_xy() (
   if [ -n "$shot" ]; then
     pixel="$xy"
     xy=$(shot_point "$shot" "$target" "$pixel") || exit $?
+  elif [ -n "$expected" ]; then
+    before=$(shot_window "$target" focused) || { yield_to_user; die "refused: $target is not focused"; }
   fi
   if [ -n "$expected" ]; then
     expect_at_point "$hud" "$xy" "$expected"
@@ -2400,11 +2403,18 @@ cmd_click_xy() (
     if [ -n "$shot" ]; then
       checked=$(shot_point "$shot" "$target" "$pixel") || exit $?
       [ "$checked" = "$xy" ] || die "the window changed during the Accessibility check: take another shot"
+    else
+      # With no shot, keep the same focused window and screen bounds across the AX lookup.
+      checked=$(shot_window "$target" focused) || { yield_to_user; die "refused: $target is not focused"; }
+      if [ "$checked" != "$before" ]; then
+        yield_to_user
+        die "the window changed during the Accessibility check: check the screen point again"
+      fi
     fi
   fi
-  # shot_point already verified focus and bounds together. A separate inventory
+  # The shot and AX checks verify focus and bounds together. A separate inventory
   # could wait for focus to return after the window moved and accept stale points.
-  if [ -z "$shot" ]; then require_focus --in "$target"; fi
+  if [ -z "$shot" ] && [ -z "$expected" ]; then require_focus --in "$target"; fi
   yield_to_user
   result=$(ad --headed mouse-click --xy "$xy") || status=$?
   sleep 0.3

@@ -1506,7 +1506,7 @@ shot_stand_ins() {
     if [ -f "$DW_HOME/moved" ]; then left=300; fi
     # An inventory can reorder JSON keys without changing the window.
     if [ -f "$DW_HOME/captured" ]; then
-      printf '[{"id":"%s","pid":71,"visible":true,"is_focused":%s,"bounds":{"width":%s,"height":801,"x":%s,"y":60}}]\n' \
+      printf '[{"id":"%s","app_name":"Sheet","pid":71,"visible":true,"is_focused":%s,"bounds":{"width":%s,"height":801,"x":%s,"y":60}}]\n' \
         "${shot_id:-w-1928}" "$focused" "${shot_width:-1600}" "$left"
     else
       echo '[{"id":"w-1928","pid":71,"visible":true,"is_focused":true,"bounds":{"x":100,"y":60,"width":1600,"height":801}}]'
@@ -1583,6 +1583,28 @@ if [ "$shot_events" = "dw.in dw.out dw.in dw.out " ] && [ ! -e "$shot_home/built
   pass "dw shot and dw click-xy each finish once and the Mirror stays open during a HUD build"
 else
   fail "dw shot and dw click-xy marks: $shot_events | build while hidden: $(test -e "$shot_home/built-while-hidden" && echo yes)"
+fi
+# A window can move without losing focus while AX is checking a screen point.
+# Arrange
+raw_home="$scratch/focused screen point"
+mkdir -p "$raw_home"
+cp "$shot_home/shot_hit" "$raw_home/shot_hit"
+touch "$raw_home/captured" "$raw_home/move-on-hit"
+# Act
+DW_HOME="$raw_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in w-1928 --expect B4
+# Assert
+if [ "$code" = 1 ] && [[ "$out" = *"changed during the Accessibility check"* ]] \
+  && [ ! -e "$raw_home/clicks" ] && [ ! -e "$raw_home/mirror-suspend" ]; then
+  pass "dw click-xy --expect refuses a screen point when the focused window moves during AX"
+else
+  fail "dw click-xy --expect after a window moved ($code): $out"
+fi
+# An app name still works when the window and the focused element stay put.
+DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in Sheet --expect B4
+if [ "$code" = 0 ] && [ "$(wc -l < "$shot_home/clicks")" -eq 2 ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+  pass "dw click-xy --expect accepts a screen point in an unchanged focused app"
+else
+  fail "dw click-xy --in Sheet --expect B4 ($code): $out"
 fi
 # Value: protects=issues 107 and 137, the Input box takes focus during the AX or final focus check;
 #   fails_when=the click reaches the app or reports lost focus instead of yielding;
