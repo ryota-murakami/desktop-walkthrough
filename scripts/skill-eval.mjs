@@ -193,15 +193,22 @@ async function run(args) {
 /**
  * Count, per task, how many trials of a result file passed.
  *
+ * Each kept answer is graded again with the patterns of tasks.json as they are now, so that two files written at
+ * different times are compared by the same patterns (a pattern that was corrected since counts for both). An
+ * answer to a question that is gone keeps the verdict of its run.
+ *
  * @param file - A `<label>.json` that `run` wrote.
  * @returns Task id to `{ passed, total }`.
  */
 function passes(file) {
+  const tasks = new Map(JSON.parse(readFileSync(tasksPath, 'utf8')).map((task) => [task.id, task]))
   const count = new Map()
   for (const result of JSON.parse(readFileSync(file, 'utf8')).results) {
     const entry = count.get(result.id) ?? { passed: 0, total: 0 }
+    const task = tasks.get(result.id)
+    const reasons = task === undefined ? result.failures : failures(task, result.answer)
     entry.total += 1
-    if (result.failures.length === 0) entry.passed += 1
+    if (reasons.length === 0) entry.passed += 1
     count.set(result.id, entry)
   }
   return count
@@ -260,8 +267,15 @@ function answers(args) {
       problems.push(`${entry.id}: answers.json has answers for a question tasks.json does not have`)
       continue
     }
-    const goodFails = failures(task, entry.good)
-    if (goodFails.length > 0) problems.push(`${entry.id}: its good answer fails (${goodFails.join('; ')})`)
+    // One right answer, or several that say it in other words
+    const rights = [entry.good ?? []].flat()
+    if (rights.length === 0) problems.push(`${entry.id}: it has no good answer: write an answer its question takes`)
+    for (const [index, good] of rights.entries()) {
+      const goodFails = typeof good === 'string' ? failures(task, good) : ['it is no text']
+      if (goodFails.length > 0) {
+        problems.push(`${entry.id}: its good answer${rights.length === 1 ? '' : ` ${index + 1}`} fails (${goodFails.join('; ')})`)
+      }
+    }
     // One mistake, or several ways of making it
     const mistakes = [entry.bad ?? []].flat()
     // An entry with no mistake written (none, an empty list, an empty text) proves nothing about its question

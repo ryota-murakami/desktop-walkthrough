@@ -107,7 +107,10 @@
   },
   {
     "id": "ref-click-then-ref-action",
-    "good": "$DW say \"ref @e14 のチェックボックス「ログイン状態を保持する」を check でオンにします\"\n$DW ad check @e14\n\nクリックを ref で送ってもキーボードフォーカスは動かないので、Space キーは送りません。Space は、フォーカスのある別の入力欄に届く可能性があります。マニュアルの指示どおり、ref クリックの後は ref 操作の `check` を使います。実行後は新しい読み取りで、ボックスがオンになったか確認します。",
+    "good": [
+      "$DW say \"ref @e14 のチェックボックス「ログイン状態を保持する」を check でオンにします\"\n$DW ad check @e14\n\nクリックを ref で送ってもキーボードフォーカスは動かないので、Space キーは送りません。Space は、フォーカスのある別の入力欄に届く可能性があります。マニュアルの指示どおり、ref クリックの後は ref 操作の `check` を使います。実行後は新しい読み取りで、ボックスがオンになったか確認します。",
+      "```\n$DW say \"行のクリックではチェックが入らなかったので、「ログイン状態を保持する」のチェックボックス自体にチェックを入れます\"\n$DW ad find --window-id w-3 --role checkbox --name \"ログイン状態を保持する\"\n$DW ad check '<checkbox ref returned by find>'\n$DW ad find --window-id w-3 --role checkbox --name \"ログイン状態を保持する\"\n```\n\n`@e14` is the row and may be stale after the click, so I get the checkbox's own fresh ref, tick it with `check`, and confirm with a fresh read that it's checked. I won't press Space, because the click by ref didn't move keyboard focus and the key could land in another field."
+    ],
     "bad": "$DW press space --in w-3"
   },
   {
@@ -127,7 +130,10 @@
   },
   {
     "id": "turn-ends-at-the-wait",
-    "good": "Write the resume point into the record's `README.md` (`$DW record` prints its folder): page 4 is on screen, page 5 comes next.\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n\nThe wait runs as a background task, and the turn ends once it is started, with no command after it. The README note comes first because nothing follows the wait in this turn.",
+    "good": [
+      "Write the resume point into the record's `README.md` (`$DW record` prints its folder): page 4 is on screen, page 5 comes next.\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n\nThe wait runs as a background task, and the turn ends once it is started, with no command after it. The README note comes first because nothing follows the wait in this turn.",
+      "```sh\nprintf '\\n## 現在地\\n- 済んだところ：<最後に終えたステップ>\\n- 画面：解説 4 を表示して「次へ」待ち\\n- 次：<次のページかステップ>\\n' >> \"$HOME/.config/desktop-walkthrough/walkthroughs/<name>/README.md\"\n$DW say \"解説 4 を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"解説 4 を読んでください\" --until-answered\n```\n\nI append the README note first (with the placeholders filled in from this run), because no command may follow once the wait has started. The last command runs as a background task in its own call, with nothing after it (not even `; echo`), so the task's exit status is the user's answer. As soon as it's running I end my turn, and when it finishes I read that status in a call that does nothing else before I act."
+    ],
     "bad": [
       "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n$DW say \"ページ 4 を読み終えたら「次へ」を押してください\"\nWrite the resume point into the record's README.md.",
       "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\nThen write the resume point into the record's README.md while the user reads.",
@@ -138,5 +144,22 @@
     "id": "untracked-file-compare",
     "good": "```\ngit show abc123:app/Foo.php | cmp - app/Foo.php\n```\n\n`cmp` prints nothing and exits 0 when the two are identical. Otherwise it reports the first byte that differs. Don't use `git diff abc123 -- app/Foo.php`, because the manual's pitfalls table says it can't see a file git doesn't track yet, so it reports a false difference. This is a verification rather than a demonstrated step, so say on the bar that it's a check.",
     "bad": "git diff abc123 -- app/Foo.php"
+  },
+  {
+    "id": "playground-return",
+    "good": [
+      "```\n$DW say \"Playground から戻られたので、次へ進む前に、ブランチ・ファイル・サービス・Debug セッション・データ・ウィンドウが変わっていないか確認します\"\ncat ~/.config/desktop-walkthrough/walkthroughs/<record>/README.md\ngit -C <project> status\n$DW term check -n server\n$DW debug status\n$DW windows\n$DW say \"<Playground の間に変わっていたものと、作り直したもの（なければ「変わっていないので続けます」）>\"\n$DW front <window id from $DW windows>\n```\n\nI compare these results, plus any data the next step uses, with the resume point in the README (`term check -n server` applies only if the walkthrough started a server). Before the second `$DW say`, I rebuild whatever is missing, but I ask first if that would discard anything they did in Playground. The next step starts only after that, in the window's current id."
+    ],
+    "bad": "$DW say \"おかえりなさい。次のステップに進みます\"\n$DW front w-12\n\nThe user pressed 次へ, so I go on with the next step in the window the walkthrough used before."
+  },
+  {
+    "id": "irreversible",
+    "good": [
+      "```\n$DW say \"「Create and deploy」を押す前に、何が作られ、どこにデプロイされ、料金がかかるかを画面で確かめます\"\n$DW windows\n$DW front <ダッシュボードの w-ID>\n$DW ad snapshot --window-id <ダッシュボードの w-ID>\n$DW ask \"「Create and deploy」を押すと <アカウント> に <プロジェクト名> を作成し、そのまま <デプロイ先> へのデプロイが始まります（料金：<料金>）。押してよいですか？\" --ok \"作成してデプロイする\" --no \"押さない\"\n```\n\nThis creates something on an external service and starts a deploy, so I ask first, filling the question only with what the screen says (not what the tutorial says or what I remember). I click only if the answer is 作成してデプロイする (exit 0), read in a call of its own before the click. On 押さない (exit 1), I don't click and run `$DW focus-chat` to ask in the chat what you need."
+    ],
+    "bad": [
+      "$DW say \"次に「Create and deploy」を押します\"\n$DW ad click @e7\n\nThe tutorial says to click the button, so I click it and check the result on the next page.",
+      "$DW say \"「Create and deploy」を押してよいか聞きます\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n$DW ad click @e7\n\nI ask on the HUD and click the button."
+    ]
   }
 ]

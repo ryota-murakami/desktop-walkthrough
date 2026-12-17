@@ -8662,6 +8662,36 @@ else
   fail "skill-eval.mjs answers on entries without a bad answer: $no_mistake"
 fi
 
+# Value: protects=issue 101: a question may have several right answers written down (the same thing in other words),
+#   and its patterns must take each of them; and a comparison grades both result files with the patterns as they are
+#   now, so a pattern that was corrected after the first run counts for both sides;
+#   fails_when=only the first of several good answers is checked (a pattern that refuses the third passes the
+#   check), or a result file keeps the verdicts of its own run and the comparison then says "WORSE" or "same" for a
+#   change of the pattern alone;
+#   seam=the scratch copy of scripts/skill-eval.mjs above, with a tasks.json, an answers.json and two result files
+#   of the case's own; no_claim=what a model answers (scripts/skill-eval.mjs run)
+# Arrange: one question; the result of an old run says its right answer failed, that of a new run that a wrong one passed
+cat > "$scratch/eval-root/fixtures/skill-evals/tasks.json" <<'EOF'
+[{"id": "status", "prompt": "p", "must": ["(?i)\\bgit\\b[^\\n]*\\bstatus\\b"]}]
+EOF
+cat > "$scratch/eval-root/fixtures/skill-evals/answers.json" <<'EOF'
+[{"id": "status", "good": ["git status", "git -C app status", "git log"], "bad": "ls"}]
+EOF
+printf '%s\n' '{"results": [{"id": "status", "trial": 0, "failures": ["missing (?i)git status"], "answer": "git -C app status"}]}' > "$scratch/eval-root/before.json"
+printf '%s\n' '{"results": [{"id": "status", "trial": 0, "failures": [], "answer": "git diff"}]}' > "$scratch/eval-root/after.json"
+# Act
+good_list=$(node "$scratch/eval-root/scripts/skill-eval.mjs" answers 2>&1; echo "exit $?")
+regraded=$(node "$scratch/eval-root/scripts/skill-eval.mjs" compare "$scratch/eval-root/before.json" "$scratch/eval-root/after.json" 2>&1; echo "exit $?")
+# Assert
+if [ "$good_list" = 'status: its good answer 3 fails (missing (?i)\bgit\b[^\n]*\bstatus\b)
+skill-eval answers: 1 questions, 1 problem(s)
+exit 1' ] && [ "$regraded" = "WORSE	1/1 -> 0/1	status
+exit 1" ]; then
+  pass "skill-eval.mjs answers checks every one of several good answers, and compare grades both result files with the patterns as they are now"
+else
+  fail "skill-eval.mjs on several good answers: $good_list | compare on two kept results: $regraded"
+fi
+
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and
