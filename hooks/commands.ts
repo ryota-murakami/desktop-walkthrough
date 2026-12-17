@@ -19,6 +19,10 @@ export interface SimpleCommand {
   firstArg?: string
   /** Every word after the program, in order, quotes taken off: a quoted sentence is one word, a redirection is none. */
   words: string[]
+  /** The shell can run this command repeatedly in a loop. */
+  inLoop?: true
+  /** This command redirects stdout or stderr to /dev/null. */
+  discardsOutput?: true
 }
 
 /** One word of a command as the scanner read it. */
@@ -28,8 +32,8 @@ interface Word {
   singleQuoted: boolean
   /** True when a quote or a backslash took part in the word. */
   quoted: boolean
-  /** True when the word's first character was written plain. */
-  startsPlain: boolean
+  /** True when this word contains an unquoted redirection operator. */
+  redirect: boolean
 }
 
 /** A substitution that is open (`$(…)`, `<(…)`, a backtick), with the command it stands in as it was read so far. */
@@ -47,12 +51,10 @@ interface Substitution {
   caseAt: number[]
   tokens: Word[]
   cur: string
-  hasToken: boolean
   curSingleQuoted: boolean
   curHadOther: boolean
   curQuoted: boolean
-  curStartsPlain: boolean
-  curEndsPlain: boolean
+  curRedirect: boolean
 }
 
 /** A here-document that the line being read has opened: its body begins after the line's end. */
@@ -117,19 +119,19 @@ export function simpleCommands(command: string): SimpleCommand[] {
  * @param isBody - True for the body of a here-document with a plain delimiter: the shell expands it like a text
  *   in double quotes in which a double quote is a character like any other, so only its substitutions hold
  *   commands.
+ * @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
  * @returns The simple commands, and whether a quote was still open at the text's end.
  */
-function scanned(command: string, isBody = false): Scanned {
+function scanned(command: string, isBody = false, loopDepth = 0): Scanned {
   const result: SimpleCommand[] = []
   let tokens: Word[] = []
   let cur = ''
   let hasToken = false
   let curSingleQuoted = false
   let curHadOther = false
-  // Whether a quote or a backslash took part in the word, whether its first character was written plain, and
-  // whether its last one was: a keyword and a redirection count only where the shell would read them as such
+  // A keyword and a redirection count only where the shell would read them as such.
   let curQuoted = false
-  let curStartsPlain = false
+  let curRedirect = false
   let curEndsPlain = false
   let inSingle = false
   let inDouble = isBody
@@ -140,26 +142,55 @@ function scanned(command: string, isBody = false): Scanned {
   const missingFrom = new Map<string, number>()
   // Bound repeated searches for malformed input. Each miss scans to the end of the command.
   let failedLooks = 0
+  // A trailing redirect applies to the commands inside the group.
+  const groups: { end: string; first: number; depth: number }[] = []
+  let closedGroup: number | undefined
+
+  /** Match a loop or group's closer only in its own shell, never across a substitution. */
+  const closeGroup = (end: string): void => {
+    const group = groups.at(-1)
+    if (group?.end !== end || group.depth !== substitutions.length) return
+    groups.pop()
+    closedGroup = group.first
+    if (end === 'done') loopDepth -= 1
+  }
 
   const flushToken = (): void => {
     if (!hasToken) return
+    // Only a reserved word in command position opens or closes a loop. In particular, dw say done does not.
+    if (
+      !curQuoted &&
+      /^(?:for|while|until|done|[{}])$/.test(cur) &&
+      tokens.every((word) => !word.quoted && (word.value === 'time' || SHELL_KEYWORDS.has(word.value)))
+    ) {
+      if (cur === 'done' || cur === '}') closeGroup(cur)
+      else {
+        if (cur !== '{') loopDepth += 1
+        groups.push({ end: cur === '{' ? '}' : 'done', first: result.length, depth: substitutions.length })
+      }
+    }
     tokens.push({
       value: cur,
       singleQuoted: curSingleQuoted && !curHadOther,
       quoted: curQuoted,
-      startsPlain: curStartsPlain,
+      redirect: curRedirect,
     })
     cur = ''
     hasToken = false
     curSingleQuoted = false
     curHadOther = false
     curQuoted = false
-    curStartsPlain = false
+    curRedirect = false
     curEndsPlain = false
   }
 
   const flushCommand = (): void => {
     flushToken()
+    const discardsOutput = discardsShellOutput(tokens)
+    if (closedGroup !== undefined && discardsOutput) {
+      for (let at = closedGroup; at < result.length; at += 1) result[at]!.discardsOutput = true
+    }
+    closedGroup = undefined
     // The program is the first word that is not an environment assignment (VAR=val), a redirection, or a word
     // the shell reads before a command
     let idx = 0
@@ -184,7 +215,7 @@ function scanned(command: string, isBody = false): Scanned {
         continue
       }
       // `2>/dev/null cmd`, `2>&1 cmd`: the operator and its target in one word
-      if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) {
+      if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) {
         idx += 1
         continue
       }
@@ -209,12 +240,14 @@ function scanned(command: string, isBody = false): Scanned {
           at += 1
           continue
         }
-        if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) continue
+        if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) continue
         words.push(tok.value)
       }
       result.push({
         exe: exeTok.value,
         exeSingleQuoted: exeTok.singleQuoted,
+        ...(loopDepth > 0 ? { inLoop: true } : {}),
+        ...(discardsOutput ? { discardsOutput: true } : {}),
         ...(words.length > 0 ? { firstArg: words[0]! } : {}),
         words,
       })
@@ -233,12 +266,10 @@ function scanned(command: string, isBody = false): Scanned {
       caseAt: [],
       tokens,
       cur,
-      hasToken,
       curSingleQuoted,
       curHadOther,
       curQuoted,
-      curStartsPlain,
-      curEndsPlain,
+      curRedirect,
     })
     tokens = []
     cur = ''
@@ -246,7 +277,7 @@ function scanned(command: string, isBody = false): Scanned {
     curSingleQuoted = false
     curHadOther = false
     curQuoted = false
-    curStartsPlain = false
+    curRedirect = false
     curEndsPlain = false
     inDouble = false
   }
@@ -259,7 +290,7 @@ function scanned(command: string, isBody = false): Scanned {
     heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length)
     tokens = frame.tokens
     cur = frame.cur + frame.mark
-    curStartsPlain = frame.hasToken ? frame.curStartsPlain : !frame.resumeDouble
+    curRedirect = frame.curRedirect
     hasToken = true
     curSingleQuoted = frame.curSingleQuoted
     curHadOther = true
@@ -386,6 +417,7 @@ function scanned(command: string, isBody = false): Scanned {
       const top = substitutions[substitutions.length - 1]
       if (top?.kind === 'paren') top.parenDepth += 1
       flushCommand()
+      groups.push({ end: ')', first: result.length, depth: substitutions.length })
       continue
     }
     if (ch === ')') {
@@ -397,16 +429,18 @@ function scanned(command: string, isBody = false): Scanned {
         if (top.caseAt[top.caseAt.length - 1] === top.parenDepth) continue
         top.parenDepth -= 1
         if (top.parenDepth === 0) closeSubstitution()
+        else closeGroup(')')
         continue
       }
       flushCommand()
+      closeGroup(')')
       continue
     }
     // `2>&1`, `>&2`, `&>file`: this `&` belongs to a redirection and ends no command
     if (ch === '&' && ((curEndsPlain && /[<>]$/.test(cur)) || command[i + 1] === '>')) {
       // `front&>/dev/null`: the redirection ends the word it is written against
       if (hasToken && !(curEndsPlain && /[<>]$/.test(cur))) flushToken()
-      if (!hasToken) curStartsPlain = true
+      curRedirect = true
       cur += ch
       hasToken = true
       curHadOther = true
@@ -452,7 +486,7 @@ function scanned(command: string, isBody = false): Scanned {
           }
           // The shell expands a body behind a plain delimiter: what it runs there are the substitutions
           if (!heredoc.literal) {
-            const inBody = scanned(command.slice(i + 1, body.end), true)
+            const inBody = scanned(command.slice(i + 1, body.end), true, loopDepth)
             for (const inner of inBody.commands) result.push(inner)
             if (inBody.endsInsideAQuote) bodyEndsInsideAQuote = true
             for (const [from, to] of inBody.comments) comments.push([i + 1 + from, i + 1 + to])
@@ -473,7 +507,7 @@ function scanned(command: string, isBody = false): Scanned {
       const continuesOperator = curEndsPlain && /[<>&]$/.test(cur)
       if (!isDescriptor && !continuesOperator) flushToken()
     }
-    if (!hasToken) curStartsPlain = true
+    if (ch === '>' || ch === '<') curRedirect = true
     cur += ch
     hasToken = true
     curHadOther = true
@@ -632,6 +666,19 @@ const REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<<-|<<|<>|>|<)|&>>?)$/
 
 /** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `>|out.txt`, `&>log`). */
 const REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/
+
+/**
+ * Detect a direct stdout or stderr discard while the scanner still has the redirection words.
+ * A quoted operator is text. The target itself may be quoted, joined to the operator or a separate word.
+ */
+function discardsShellOutput(tokens: Word[]): boolean {
+  return tokens.some((token, at) => {
+    if (!token.redirect || !token.value.includes('>')) return false
+    const output = /^(?:[12]?>[>|&]?|&>>?)$/
+    if (!token.quoted && output.test(token.value)) return tokens[at + 1]?.value === '/dev/null'
+    return token.value.endsWith('/dev/null') && output.test(token.value.slice(0, -'/dev/null'.length))
+  })
+}
 
 /** A word's last path component: the program's name of `/opt/homebrew/bin/agent-desktop`. */
 function baseName(word: string): string {
@@ -870,19 +917,26 @@ function shellTexts(run: SimpleCommand): { texts: string[]; readsMore: boolean; 
  *
  * @param command - The Bash call as the agent wrote it.
  * @param matches - The decision for a program and its actual arguments.
- * @param matchesText - The conservative check for commands the scanner cannot read.
+ * @param matchesText - The conservative text check for typing and rules. Omit for syntax-only decisions.
  */
-function matchesCommand(command: string, matches: (cmd: SimpleCommand) => boolean, matchesText: (text: string) => boolean): boolean {
+function matchesCommand(
+  command: string,
+  matches: (cmd: SimpleCommand, inLoop: boolean, discardsOutput: boolean) => boolean,
+  matchesText?: (text: string) => boolean,
+): boolean {
   const outer = scanned(command)
   const mayFeedScript = /[<>|]/.test(command)
   let checkWholeCall = false
 
   // The shell's -c argument and eval text have their own command boundaries.
-  const visit = (line: Scanned, depth: number): boolean => {
+  const visit = (line: Scanned, depth: number, repeated = false, redirected = false): boolean => {
     if (line.endsInsideAQuote) checkWholeCall = true
     for (const cmd of line.commands) {
       const run = unwrapped(cmd)
-      if (matches(run)) return true
+      // A wrapper or shell hands its loop and redirections to the program it runs.
+      const inLoop = repeated || cmd.inLoop === true
+      const discardsOutput = redirected || cmd.discardsOutput === true
+      if (matches(run, inLoop, discardsOutput)) return true
       if (isDwExecutable(run) || isAgentDesktopExecutable(run)) continue
 
       const name = baseName(run.exe)
@@ -894,18 +948,18 @@ function matchesCommand(command: string, matches: (cmd: SimpleCommand) => boolea
         const file = source ? run.firstArg : shell.file
         // With no redirect or pipeline, a fixed file gets only the words on this invocation.
         if (file && !file.includes('$') && !file.startsWith('/dev/') && !mayFeedScript) {
-          if (matchesText(run.words.join(' '))) return true
+          if (matchesText?.(run.words.join(' '))) return true
         } else {
           checkWholeCall = true
         }
       }
       // Keep a bound on recursive shell parsing. Text beyond it still gets the conservative check.
       if (depth >= 3) checkWholeCall = true
-      else if (shell.texts.some((text) => visit(scanned(text), depth + 1))) return true
+      else if (shell.texts.some((text) => visit(scanned(text), depth + 1, inLoop, discardsOutput))) return true
     }
     return false
   }
-  return visit(outer, 0) || (checkWholeCall && matchesText(textToLookAt(command, outer.comments)))
+  return visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command, outer.comments)))
 }
 
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
@@ -1023,6 +1077,23 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
     else if (word === '--code' || word.startsWith('--code=') || /\$\{[^}]*--code/.test(word)) return true
   }
   return false
+}
+
+/**
+ * Both Bridges check the owner's shell command after Stop and before dispatch. Looping a GUI action
+ * or discarding dw output hides failures such as the paste that stayed in the Name Box (#136).
+ *
+ * @returns How to retry, or undefined when the call can proceed. Never echo command arguments.
+ */
+export function actionRefusal(command: string): string | undefined {
+  if (!command) return undefined
+  const refused = matchesCommand(command, (cmd, inLoop, discardsOutput) => {
+    if (!isDwExecutable(cmd)) return false
+    if (discardsOutput) return true
+    return inLoop && (cmd.firstArg === 'press' || cmd.firstArg === 'click-xy' || cmd.firstArg === 'ad')
+  })
+  if (!refused) return undefined
+  return 'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.'
 }
 
 /**

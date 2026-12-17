@@ -611,9 +611,10 @@ function simpleCommands(command) {
 * @param isBody - True for the body of a here-document with a plain delimiter: the shell expands it like a text
 *   in double quotes in which a double quote is a character like any other, so only its substitutions hold
 *   commands.
+* @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
 * @returns The simple commands, and whether a quote was still open at the text's end.
 */
-function scanned(command, isBody = false) {
+function scanned(command, isBody = false, loopDepth = 0) {
 	const result = [];
 	let tokens = [];
 	let cur = "";
@@ -621,7 +622,7 @@ function scanned(command, isBody = false) {
 	let curSingleQuoted = false;
 	let curHadOther = false;
 	let curQuoted = false;
-	let curStartsPlain = false;
+	let curRedirect = false;
 	let curEndsPlain = false;
 	let inSingle = false;
 	let inDouble = isBody;
@@ -631,24 +632,48 @@ function scanned(command, isBody = false) {
 	const comments = [];
 	const missingFrom = /* @__PURE__ */ new Map();
 	let failedLooks = 0;
+	const groups = [];
+	let closedGroup;
+	/** Match a loop or group's closer only in its own shell, never across a substitution. */
+	const closeGroup = (end) => {
+		const group = groups.at(-1);
+		if (group?.end !== end || group.depth !== substitutions.length) return;
+		groups.pop();
+		closedGroup = group.first;
+		if (end === "done") loopDepth -= 1;
+	};
 	const flushToken = () => {
 		if (!hasToken) return;
+		if (!curQuoted && /^(?:for|while|until|done|[{}])$/.test(cur) && tokens.every((word) => !word.quoted && (word.value === "time" || SHELL_KEYWORDS.has(word.value)))) {
+			if (cur === "done" || cur === "}") closeGroup(cur);
+			else {
+				if (cur !== "{") loopDepth += 1;
+				groups.push({
+					end: cur === "{" ? "}" : "done",
+					first: result.length,
+					depth: substitutions.length
+				});
+			}
+		}
 		tokens.push({
 			value: cur,
 			singleQuoted: curSingleQuoted && !curHadOther,
 			quoted: curQuoted,
-			startsPlain: curStartsPlain
+			redirect: curRedirect
 		});
 		cur = "";
 		hasToken = false;
 		curSingleQuoted = false;
 		curHadOther = false;
 		curQuoted = false;
-		curStartsPlain = false;
+		curRedirect = false;
 		curEndsPlain = false;
 	};
 	const flushCommand = () => {
 		flushToken();
+		const discardsOutput = discardsShellOutput(tokens);
+		if (closedGroup !== void 0 && discardsOutput) for (let at = closedGroup; at < result.length; at += 1) result[at].discardsOutput = true;
+		closedGroup = void 0;
 		let idx = 0;
 		while (idx < tokens.length) {
 			const tok = tokens[idx];
@@ -668,7 +693,7 @@ function scanned(command, isBody = false) {
 				idx += 2;
 				continue;
 			}
-			if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) {
+			if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) {
 				idx += 1;
 				continue;
 			}
@@ -688,12 +713,14 @@ function scanned(command, isBody = false) {
 					at += 1;
 					continue;
 				}
-				if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) continue;
+				if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) continue;
 				words.push(tok.value);
 			}
 			result.push({
 				exe: exeTok.value,
 				exeSingleQuoted: exeTok.singleQuoted,
+				...loopDepth > 0 ? { inLoop: true } : {},
+				...discardsOutput ? { discardsOutput: true } : {},
 				...words.length > 0 ? { firstArg: words[0] } : {},
 				words
 			});
@@ -711,12 +738,10 @@ function scanned(command, isBody = false) {
 			caseAt: [],
 			tokens,
 			cur,
-			hasToken,
 			curSingleQuoted,
 			curHadOther,
 			curQuoted,
-			curStartsPlain,
-			curEndsPlain
+			curRedirect
 		});
 		tokens = [];
 		cur = "";
@@ -724,7 +749,7 @@ function scanned(command, isBody = false) {
 		curSingleQuoted = false;
 		curHadOther = false;
 		curQuoted = false;
-		curStartsPlain = false;
+		curRedirect = false;
 		curEndsPlain = false;
 		inDouble = false;
 	};
@@ -735,7 +760,7 @@ function scanned(command, isBody = false) {
 		heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length);
 		tokens = frame.tokens;
 		cur = frame.cur + frame.mark;
-		curStartsPlain = frame.hasToken ? frame.curStartsPlain : !frame.resumeDouble;
+		curRedirect = frame.curRedirect;
 		hasToken = true;
 		curSingleQuoted = frame.curSingleQuoted;
 		curHadOther = true;
@@ -847,6 +872,11 @@ function scanned(command, isBody = false) {
 			const top = substitutions[substitutions.length - 1];
 			if (top?.kind === "paren") top.parenDepth += 1;
 			flushCommand();
+			groups.push({
+				end: ")",
+				first: result.length,
+				depth: substitutions.length
+			});
 			continue;
 		}
 		if (ch === ")") {
@@ -857,14 +887,16 @@ function scanned(command, isBody = false) {
 				if (top.caseAt[top.caseAt.length - 1] === top.parenDepth) continue;
 				top.parenDepth -= 1;
 				if (top.parenDepth === 0) closeSubstitution();
+				else closeGroup(")");
 				continue;
 			}
 			flushCommand();
+			closeGroup(")");
 			continue;
 		}
 		if (ch === "&" && (curEndsPlain && /[<>]$/.test(cur) || command[i + 1] === ">")) {
 			if (hasToken && !(curEndsPlain && /[<>]$/.test(cur))) flushToken();
-			if (!hasToken) curStartsPlain = true;
+			curRedirect = true;
 			cur += ch;
 			hasToken = true;
 			curHadOther = true;
@@ -900,7 +932,7 @@ function scanned(command, isBody = false) {
 						break;
 					}
 					if (!heredoc.literal) {
-						const inBody = scanned(command.slice(i + 1, body.end), true);
+						const inBody = scanned(command.slice(i + 1, body.end), true, loopDepth);
 						for (const inner of inBody.commands) result.push(inner);
 						if (inBody.endsInsideAQuote) bodyEndsInsideAQuote = true;
 						for (const [from, to] of inBody.comments) comments.push([i + 1 + from, i + 1 + to]);
@@ -919,7 +951,7 @@ function scanned(command, isBody = false) {
 			const continuesOperator = curEndsPlain && /[<>&]$/.test(cur);
 			if (!isDescriptor && !continuesOperator) flushToken();
 		}
-		if (!hasToken) curStartsPlain = true;
+		if (ch === ">" || ch === "<") curRedirect = true;
 		cur += ch;
 		hasToken = true;
 		curHadOther = true;
@@ -1090,6 +1122,18 @@ var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
 var REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<<-|<<|<>|>|<)|&>>?)$/;
 /** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `>|out.txt`, `&>log`). */
 var REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/;
+/**
+* Detect a direct stdout or stderr discard while the scanner still has the redirection words.
+* A quoted operator is text. The target itself may be quoted, joined to the operator or a separate word.
+*/
+function discardsShellOutput(tokens) {
+	return tokens.some((token, at) => {
+		if (!token.redirect || !token.value.includes(">")) return false;
+		const output = /^(?:[12]?>[>|&]?|&>>?)$/;
+		if (!token.quoted && output.test(token.value)) return tokens[at + 1]?.value === "/dev/null";
+		return token.value.endsWith("/dev/null") && output.test(token.value.slice(0, -9));
+	});
+}
 /** A word's last path component: the program's name of `/opt/homebrew/bin/agent-desktop`. */
 function baseName(word) {
 	return word.slice(word.lastIndexOf("/") + 1);
@@ -1323,17 +1367,19 @@ function shellTexts(run) {
 *
 * @param command - The Bash call as the agent wrote it.
 * @param matches - The decision for a program and its actual arguments.
-* @param matchesText - The conservative check for commands the scanner cannot read.
+* @param matchesText - The conservative text check for typing and rules. Omit for syntax-only decisions.
 */
 function matchesCommand(command, matches, matchesText) {
 	const outer = scanned(command);
 	const mayFeedScript = /[<>|]/.test(command);
 	let checkWholeCall = false;
-	const visit = (line, depth) => {
+	const visit = (line, depth, repeated = false, redirected = false) => {
 		if (line.endsInsideAQuote) checkWholeCall = true;
 		for (const cmd of line.commands) {
 			const run = unwrapped(cmd);
-			if (matches(run)) return true;
+			const inLoop = repeated || cmd.inLoop === true;
+			const discardsOutput = redirected || cmd.discardsOutput === true;
+			if (matches(run, inLoop, discardsOutput)) return true;
 			if (isDwExecutable(run) || isAgentDesktopExecutable(run)) continue;
 			const name = baseName(run.exe);
 			if (!run.exeSingleQuoted && name.includes("$")) checkWholeCall = true;
@@ -1343,15 +1389,15 @@ function matchesCommand(command, matches, matchesText) {
 			if (source || shell.readsMore) {
 				const file = source ? run.firstArg : shell.file;
 				if (file && !file.includes("$") && !file.startsWith("/dev/") && !mayFeedScript) {
-					if (matchesText(run.words.join(" "))) return true;
+					if (matchesText?.(run.words.join(" "))) return true;
 				} else checkWholeCall = true;
 			}
 			if (depth >= 3) checkWholeCall = true;
-			else if (shell.texts.some((text) => visit(scanned(text), depth + 1))) return true;
+			else if (shell.texts.some((text) => visit(scanned(text), depth + 1, inLoop, discardsOutput))) return true;
 		}
 		return false;
 	};
-	return visit(outer, 0) || checkWholeCall && matchesText(textToLookAt(command, outer.comments));
+	return visit(outer, 0) || checkWholeCall && matchesText !== void 0 && matchesText(textToLookAt(command, outer.comments));
 }
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
@@ -1468,6 +1514,21 @@ function actsOnAnotherApp(cmd) {
 		else if (word === "--code" || word.startsWith("--code=") || /\$\{[^}]*--code/.test(word)) return true;
 	}
 	return false;
+}
+/**
+* Both Bridges check the owner's shell command after Stop and before dispatch. Looping a GUI action
+* or discarding dw output hides failures such as the paste that stayed in the Name Box (#136).
+*
+* @returns How to retry, or undefined when the call can proceed. Never echo command arguments.
+*/
+function actionRefusal(command) {
+	if (!command) return void 0;
+	if (!matchesCommand(command, (cmd, inLoop, discardsOutput) => {
+		if (!isDwExecutable(cmd)) return false;
+		if (discardsOutput) return true;
+		return inLoop && (cmd.firstArg === "press" || cmd.firstArg === "click-xy" || cmd.firstArg === "ad");
+	})) return void 0;
+	return "desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.";
 }
 /**
 * True for a shell command that acts on another app, or that closes the HUD or starts it anew: only such a command
@@ -3637,7 +3698,16 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		}
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
-		if (actsOnAnApp(commandOfTool(toolName, args))) {
+		const command = commandOfTool(toolName, args);
+		const refusal = actionRefusal(command);
+		if (!unconfirmedStop && refusal !== void 0 && isSameOwnership(p, sid, initialGen)) return {
+			stdout: {
+				decision: "deny",
+				reason: refusal
+			},
+			exitCode: 0
+		};
+		if (actsOnAnApp(command)) {
 			const held = holdForRules(p, sid, now());
 			if (held !== void 0) return {
 				stdout: {

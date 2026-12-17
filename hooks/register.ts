@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
-import { actsOnAnApp, startsAWalkthrough, waitsWhileTyping } from './commands'
+import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
   parseRulesList,
@@ -1556,6 +1556,9 @@ export const register: Register = on => {
         await abortRunningTurn($)
         return { deny: `${$.plugin.name}: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.` }
       }
+      // Require a visible result before Bash can repeat a failed action.
+      const refusal = actionRefusal(command)
+      if (refusal !== undefined) return { deny: refusal }
       // A command that acts on another app runs only while the rules of the walkthrough are in force (whether a
       // HUD runs or not: a walkthrough whose HUD did not start needs its rules all the more)
       if (actsOnAnApp(command)) {

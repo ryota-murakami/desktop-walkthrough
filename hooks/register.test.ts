@@ -4406,3 +4406,95 @@ test('after Stop a command that acts gets the stop line, and no rules are handed
   expect(h.appended).toEqual([])
   expect(rulesRecordOf(h)).toBeUndefined()
 })
+
+// Value: protects=issue 136: read each result before another GUI action. A loop pasted into the Name Box
+//   and discarded the errors from every click after it;
+//   fails_when=the owner can run the loop, redirect dw output to /dev/null, or start an action before refusal;
+//   seam=the Bridge's tool.call hook and the commands that reached the engine;
+//   no_claim=where a paste would land (focus-before-paste asks the agent to verify that)
+test('the Bridge refuses repeated GUI actions and discarded dw output before Bash runs', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const refused = [
+    'for x in a b; do "$DW" press cmd+v --in w-1 >/dev/null 2>&1; done',
+    // Loop membership is enough, even when every stream stays visible.
+    'for x in a b; do "$DW" press cmd+v --in w-1; done',
+    'while read y; do command "$DW" click-xy "394,$y" --in w-1; done',
+    'until "$DW" ad wait 500; do echo waiting; done',
+    'time while true; do dw ad snapshot; done',
+    'for x in a b; do echo "$(env LANG=C "$DW" ad set-value @s1:e1 "$x")"; done',
+    'for a in 1 2; do for b in 3 4; do echo "$b"; done; dw press return --in w-1; done',
+    "bash -c 'while true; do dw ad mouse-click --xy 5,6; done'",
+    'for x in a b; do bash -c "dw press return --in w-1"; done',
+    // A direct discard on dw is enough without a loop. Keep front, trailing and joined operators.
+    '2>/dev/null /a/scripts/dw say ready',
+    '"$DW" press return --in w-1> /dev/null',
+    '$DW say ready &>"/dev/null"',
+    '$DW ad snapshot >> /dev/null',
+    'env LANG=C dw windows 2>| /dev/null',
+    "bash -c 'dw windows' >/dev/null",
+    // A redirect on the complete group affects the command in it.
+    '(dw windows) >/dev/null',
+    '{ dw say ready; } >/dev/null',
+    'for x in a b; do dw say "$x"; done >/dev/null',
+  ]
+  const reason =
+    'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.'
+
+  // Act
+  const answers = await Promise.all(refused.map((command) => $.tool.call({ tool: 'Bash', command } as never)))
+
+  // Assert
+  expect(h.ran).toEqual([])
+  expect(answers.map(refusalOf)).toEqual(refused.map(() => reason))
+})
+
+// Value: protects=issue 136: only the command in a loop or with its own discarded output is held;
+//   fails_when=a sentence, another command's redirection, a past loop or a different session blocks a valid call;
+//   no_claim=runtime aliases or commands in a file
+test('a single action after a loop, command examples and unrelated redirects still run', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const allowed = [
+    'for x in a b; do echo "$x"; done; dw press return --in w-1',
+    'while read line; do dw say "$line"; done',
+    'true >/dev/null && "$DW" ad snapshot --surface focused --window-id w-1',
+    'dw windows; printf ready >/dev/null',
+    'dw say "for x in a b; do dw press return >/dev/null; done"',
+    'dw say ">/dev/null"',
+    'dw say 2">/dev/null"',
+    '(printf ready) >/dev/null; dw windows',
+    '{ printf ready; } >/dev/null; dw windows',
+    'dw windows </dev/null',
+    'dw windows > /dev/null.log',
+    "cat <<'EOF'\nfor x in a b; do dw press cmd+v >/dev/null; done\nEOF\ndw say done",
+    'echo ok # for x in a b; do dw press return >/dev/null; done',
+  ]
+
+  // Act
+  const answers = await Promise.all(allowed.map((command) => $.tool.call({ tool: 'Bash', command } as never)))
+  h.writeFile(`${h.bridge}/owner`, 'another-session\n')
+  const other = await $.tool.call({ tool: 'Bash', command: 'dw windows >/dev/null' } as never)
+
+  // Assert
+  expect(answers.map(refusalOf)).toEqual(allowed.map(() => undefined))
+  expect(refusalOf(other)).toBeUndefined()
+  expect(h.ran.length).toBe(allowed.length + 1)
+})
+
+// Value: protects=issue 136: after Stop no advice may tell the agent to try the GUI action again;
+//   fails_when=the refusal for a loop overrides Stop; no_claim=an action that already ran
+test('Stop takes precedence over the instruction to run one GUI action at a time', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/stop`, 'on')
+
+  // Act
+  const result = await $.tool.call({ tool: 'Bash', command: '$DW press return --in w-1 >/dev/null' } as never)
+
+  // Assert
+  expect(refusalOf(result)).toBe(
+    'desktop-walkthrough: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.',
+  )
+  expect(h.ran).toEqual([])
+})

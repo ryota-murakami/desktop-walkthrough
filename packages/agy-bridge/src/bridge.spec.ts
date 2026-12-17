@@ -427,6 +427,42 @@ describe('PreToolUse hook gate and tool classification', () => {
     ).toBe(false)
   })
 
+  // Value: protects=issue 136: the owner sees why a GUI loop or discarded output cannot run;
+  //   fails_when=PreToolUse passes the GridCraft loop or stamps it as running, or blocks another session;
+  //   no_claim=the UI or which element a single action would reach
+  it('denies a GUI loop and discarded dw output before marking a tool as running', () => {
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const preflight = (command: string, conversationId = 'conv-owner') =>
+      handleHookEvent(
+        'PreToolUse',
+        { conversationId, toolCall: { name: 'run_command', args: { CommandLine: command } } },
+        paths,
+        { now: () => clock },
+      ).stdout
+    const loop = 'for x in a b; do "$DW" press cmd+v --in w-1 >/dev/null 2>&1; done'
+
+    // Act
+    const repeated = preflight(loop)
+    const discarded = preflight('$DW say ready >/dev/null')
+    const running = fs.existsSync(paths.toolRunning)
+    const other = preflight(loop, 'conv-other')
+    const single = preflight('"$DW" press cmd+v --in w-1')
+
+    // Assert
+    expect(repeated).toEqual({
+      decision: 'deny',
+      reason:
+        'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.',
+    })
+    expect(discarded).toEqual(repeated)
+    expect(running).toBe(false)
+    expect(other).toBeNull()
+    expect(single).toBeNull()
+  })
+
   it('holds GUI commands while user is typing in the HUD and denies if stop arrives during wait', () => {
     // Value: protects=GUI actions yield keyboard focus while the user types in the HUD and stop immediately if ⏹ Stop is clicked mid-wait; fails_when=GUI command executes during typing or ignores stop arriving while waiting; no_claim=real wall-clock sleep (uses deterministic clock/sleep injection)
     // Arrange
