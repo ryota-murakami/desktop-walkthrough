@@ -3793,6 +3793,7 @@ cmd_explain() {
   [ -n "$build_id" ] || build_id="$(now_ms)-$$-$RANDOM"
   rendered_report="$EXPLAIN/rendered/$build_id.json"
   DW_EXPLAIN_RENDERED="$rendered_report"
+  DW_EXPLAIN_PAGE="$n"
   mark_narration
   # A note belongs to what the page before was about: a new page takes its place. A kept Note answers a
   # question and stays (issue 78)
@@ -5105,7 +5106,10 @@ debug_show() {
     ( yield_to_user ); part=$?
     case "$part" in 75|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
     debug_page_for_readers "$scratch" || { debug_drop_picture "$picture"; rm -rf "$scratch"; return 1; }
-    ( cmd_explain "$scratch/page.md" --title "$title" --back ); part=$?
+    # Keep the number assigned under the page lock. A second writer can publish while this page renders.
+    (
+      cmd_explain "$scratch/page.md" --title "$title" --back && printf '%s\n' "$DW_EXPLAIN_PAGE" > "$scratch/page-number"
+    ); part=$?
     # The gate ended it (the user sent a message or is still typing, 75; the stop button, 130): nothing more
     # is shown and no Pause is journaled, as for any command the gate ends
     case "$part" in 75|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
@@ -5114,7 +5118,7 @@ debug_show() {
     [ "$part" = 0 ] || [ -z "$picture" ] || grep -rqsF "$picture" "$EXPLAIN/pages" || debug_drop_picture "$picture"
     [ "$part" = 0 ] || status=$part
     # The page's number, for the case that its step list must be taken back (the Note below could not add the step)
-    [ "$part" != 0 ] || page_n=$(jq -r '[.pages[]?.n] | max // empty' "$EXPLAIN/index.json" 2>/dev/null)
+    [ "$part" != 0 ] || read -r page_n < "$scratch/page-number"
     # Behind the frontmost window the panel would still lie over the other one (the browser and the IDE sit
     # side by side): it is closed, and the book button on the bar opens the page. After the page was
     # acknowledged, so the HUD does not take the request for the page's own
