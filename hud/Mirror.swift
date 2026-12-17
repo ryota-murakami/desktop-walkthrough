@@ -494,9 +494,12 @@ extension HUD {
         return (normal?[kCGWindowNumber as String] as? Int).map { CGWindowID($0) == claudeWindowID } ?? false
     }
 
-    /// True when the Mirror is concealed (HUD hidden, suspended for a click, or chat window in front).
+    /// Keep the focused Input box visible, including when summoned over the chat. A click
+    /// that requests suspension meanwhile sees typing at its last check and yields (issue 107).
+    /// Hiding the whole HUD gives the keyboard back first.
     func isMirrorConcealed() -> Bool {
-        MirrorFocusRule.isConcealed(
+        if !hudHidden && mirrorIsKey() && inputBox.hasFirstResponder { return false }
+        return MirrorFocusRule.isConcealed(
             hudHidden: hudHidden,
             mirrorSuspended: exists(mirrorSuspendPath),
             claudeInFront: isClaudeInFront()
@@ -570,10 +573,8 @@ extension HUD {
     /// went to next).
     func updateMirrorVisibility() {
         let off = !settings.isOn("mirror.visible")
-        let claudeInFront = isClaudeInFront()
-        let suspended = exists(mirrorSuspendPath)
-        // Concealed before it is ordered in: a mirror that opens while the HUD is hidden never shows
-        mirror.setConcealed(claudeInFront || suspended)
+        // Use the same decision for the panel and the typing flag.
+        mirror.setConcealed(isMirrorConcealed())
         if off {
             if mirror.isVisible { mirror.orderOut(nil) }
         } else if !mirror.isVisible {
