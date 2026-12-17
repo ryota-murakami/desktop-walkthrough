@@ -522,6 +522,10 @@ say_during_flow() {
   cmd_say() {
     section_say "$@" || return 1
     section_say "later" || return 1
+    # Try to begin the lifecycle cleanup at the last point before the flow is published.
+    mkdir -p "$BRIDGE"
+    (DW_LOCK_WAIT=0 hold_lock "$BRIDGE/bridge.lock" 6) 2>"$scratch/lifecycle-lock"
+    printf '%s' "$?" > "$scratch/lifecycle-exit"
     (
       cmd_say() { section_say "$@"; }
       DW_LOCK_WAIT=0 cmd_step "B"
@@ -532,6 +536,11 @@ say_during_flow() {
 }
 # No steps folder yet. A parallel section still has to wait.
 in_dw say_during_flow
+if [ "$(cat "$scratch/lifecycle-exit")" = 1 ] && grep -q 'being changed by another dw' "$scratch/lifecycle-lock"; then
+  pass "dw start and dw end cannot clear a section while dw step is publishing the flow"
+else
+  fail "lifecycle cleanup during dw step: $(cat "$scratch/lifecycle-lock")"
+fi
 if [ "$code" = 0 ] && [ "$(cat "$scratch/second-exit")" = 1 ] && grep -q 'being changed by another dw' "$scratch/second-step" \
   && [ "$(cat "$DW_HOME/status.txt")" = "【A】 later" ] && [ "$(cat "$DW_HOME/flow.txt")" = "【A】 x → y" ]; then
   pass "another line changes the sentence while a second section waits for the first flow"

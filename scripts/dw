@@ -1647,18 +1647,26 @@ cmd_step() {
     echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
     return 1
   fi
-  # A second dw step can arrive before the first Note. Serialize even an empty run through publication.
-  mkdir -p "$EXPLAIN" || return 1
-  hold_lock "$EXPLAIN/.note-lock" 5 || { echo "dw: the section was not changed: another dw note or dw step is at work (run dw step again)" >&2; return 1; }
+  # Use the same lifecycle lock as dw start and dw end. Neither can clear the flow
+  # and replace the owner between writing the section and publishing its flow.
+  mkdir -p "$BRIDGE" "$EXPLAIN" || return 1
+  hold_lock "$BRIDGE/bridge.lock" 6 0 || return 1
+  # Even an empty run must stay paired with its section while a Note arrives.
+  if ! hold_lock "$EXPLAIN/.note-lock" 5; then
+    release_lock 6
+    echo "dw: the section was not changed: another dw note or dw step is at work (run dw step again)" >&2
+    return 1
+  fi
   # A Stop may have arrived while a Note held the lock.
   stop_gate
   write_section "$section" "$flow"
   result=$?
   release_lock 5
+  release_lock 6
   return "$result"
 }
 
-# Called by cmd_step with the Notes' lock held. Keep the name, run and flow together (issues 81, 131).
+# Called by cmd_step with the lifecycle and Note locks held. Keep the name, run and flow together (issues 81, 131).
 # Stage the name before moving the previous flow aside. A locked file must leave the run with its section.
 write_section() {
   local section="$1" flow="$2" dir tmp
@@ -1696,8 +1704,8 @@ write_section() {
   fi
   dir=$(record_dir)
   [ -n "$dir" ] && journal_writable "$dir" && printf '\n## %s\n\n' "$section" >> "$dir/journal.md"
-  # A HUD relaunched by dw say must not inherit the lock.
-  DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- || return $?
+  # A HUD relaunched by dw say must not inherit either lock.
+  DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- 6>&- || return $?
   [ -n "$flow" ] || return 0
   # A concurrent dw say can already have replaced status.txt. Publish the section's own line by rename.
   if ! tmp=$(mktemp "$DW_HOME/.flow.XXXXXX") || ! printf '【%s】 %s\n' "$section" "$flow" > "$tmp" \
