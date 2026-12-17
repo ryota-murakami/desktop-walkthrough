@@ -1647,6 +1647,8 @@ cmd_step() {
   # A second dw step can arrive before the first Note. Serialize even an empty run through publication.
   mkdir -p "$EXPLAIN" || return 1
   hold_lock "$EXPLAIN/.note-lock" 5 || { echo "dw: the section was not changed: another dw note or dw step is at work (run dw step again)" >&2; return 1; }
+  # A Stop may have arrived while a Note held the lock.
+  stop_gate
   write_section "$section" "$flow"
   result=$?
   release_lock 5
@@ -1654,19 +1656,37 @@ cmd_step() {
 }
 
 # Called by cmd_step with the Notes' lock held. Keep the name, run and flow together (issues 81, 131).
-# The name goes first so a failed write leaves the old run with its section.
+# Stage the name before moving the previous flow aside. A locked file must leave the run with its section.
 write_section() {
   local section="$1" flow="$2" dir tmp
   if ! plain_or_absent "$DW_HOME/flow.txt"; then
     echo "dw: the section was not changed ($DW_HOME/flow.txt is not a plain file)" >&2
     return 1
   fi
-  if ! printf '%s' "$section" > "$DW_HOME/step" 2>/dev/null; then
+  local stage
+  stage=$(mktemp -d "$DW_HOME/.section.XXXXXX") || return 1
+  if ! plain_or_absent "$DW_HOME/step" || ! printf '%s' "$section" > "$stage/step"; then
+    rm -f "$stage/step"
+    rmdir "$stage"
     echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2
     return 1
   fi
-  # Discard the previous flow even if the new section's sentence cannot be shown.
-  rm -f "$DW_HOME/flow.txt" || return 1
+  if [ -f "$DW_HOME/flow.txt" ] && ! mv "$DW_HOME/flow.txt" "$stage/flow"; then
+    rm -f "$stage/step"
+    rmdir "$stage"
+    echo "dw: the section was not changed ($DW_HOME/flow.txt could not be removed)" >&2
+    return 1
+  fi
+  if ! mv -f "$stage/step" "$DW_HOME/step"; then
+    # The name could itself be locked. Put the old flow back beside it.
+    if [ -f "$stage/flow" ]; then mv "$stage/flow" "$DW_HOME/flow.txt" || return 1; fi
+    rm -f "$stage/step"
+    rmdir "$stage"
+    echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2
+    return 1
+  fi
+  rm -f "$stage/flow"
+  rmdir "$stage"
   if [ -d "$EXPLAIN/steps" ] && ! steps_clear; then
     echo "dw: the section is \"$section\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2
     return 1
