@@ -1270,6 +1270,7 @@ act_refused debug attach app
 act_refused debug layout w-10 w-11
 act_refused ad --headed click @e2
 act_refused ad snapshot --headed
+act_refused ad wait 50 --headed
 act_refused ad click @e2
 act_refused ad batch
 act_refused ad launch Finder
@@ -1287,6 +1288,15 @@ cat > "$act_home/bin/agent-desktop" <<'EOF'
 echo "$*" >> "$DW_HOME/dispatched"
 EOF
 chmod +x "$act_home/bin/agent-desktop"
+# Invoking the same dispatcher with source must not skip its preflight.
+PATH="$act_home/bin:$PATH" DW_HOME="$act_home" CLAUDE_CODE_SESSION_ID=demo \
+  bash -c 'source scripts/dw ad click @e2' > "$act_home/sourced" 2>&1
+if [ "$?" = 1 ] && [ ! -e "$act_home/dispatched" ] && grep -q 'outside a demonstration' "$act_home/sourced"; then
+  pass "sourcing dw also refuses a click outside a demonstration"
+else
+  fail "sourced dw click: $(cat "$act_home/sourced")"
+fi
+rm -f "$act_home/dispatched"
 act_dw() {
   PATH="$act_home/bin:$PATH" DW_HOME="$act_home" CLAUDE_CODE_SESSION_ID=demo DW_ASK_WAIT=5 scripts/dw "$@"
 }
@@ -1363,7 +1373,7 @@ act_refused front w-11
 echo '{"busy":true,"turnId":"one","sessionId":"demo"}' > "$act_home/bridge/state.json"
 echo '{}' >> "$act_home/bridge/inbox.jsonl"
 act_refused front w-12
-for command in ask wait-user gate "debug wait" "term check"; do
+for command in ask wait-user gate "debug wait" "term check" "ad wait"; do
   cp "$act_home/bridge/demonstration-shown" "$act_home/bridge/demonstration"
   # shellcheck disable=SC2086
   act_checks $command

@@ -1822,8 +1822,10 @@ check_demonstration() {
         [ -n "$dir" ] || return 0
       fi ;;
     ad)
+      # Waiting for an element or event hands the Mac back, including during an active demonstration.
+      if [ "${2:-}" = wait ]; then end_demonstration; fi
       case "${2:-}" in
-        snapshot|find|get|is|screenshot|list-windows|list-displays|list-apps|list-surfaces|clipboard-get|status|version|help|--help)
+        wait|snapshot|find|get|is|screenshot|list-windows|list-displays|list-apps|list-surfaces|clipboard-get|status|version|help|--help)
           for word in "$@"; do case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) break ;; esac; done
           case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) ;; *) return 0 ;; esac ;;
       esac ;;
@@ -6903,8 +6905,12 @@ trap() {
 # (a failing test as the file's last command would fail the source under set -e)
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   timing_command_begin
-  check_demonstration "$@" || exit $?
 fi
+# The CLI can also run under source. Every route except the grant itself goes through preflight.
+case "${1:-}" in
+  act) shift; cmd_act "$@"; exit $? ;;
+  *) check_demonstration "$@" || exit $? ;;
+esac
 case "${1:-}" in
   doctor)   cmd_doctor ;;
   rules)    shift; cmd_rules "$@" ;;
@@ -6925,7 +6931,6 @@ case "${1:-}" in
             exit "$explain_status" ;;
   timing)   shift; cmd_timing "$@" ;;
   gate)     gate ;;
-  act)      shift; cmd_act "$@" ;;
   ask)      shift; cmd_ask "$@" ;;
   wait-user) shift; DW_ASK_KIND=wait-user DW_ASK_OK="${DW_ASK_OK:-完了しました}" DW_ASK_NO="${DW_ASK_NO:-できない・中断}" \
                DW_ASK_ICON="${DW_ASK_ICON:-🙋}" DW_ASK_WAIT="${DW_ASK_WAIT:-100}" cmd_ask "$@" ;;
