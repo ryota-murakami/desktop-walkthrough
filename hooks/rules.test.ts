@@ -201,6 +201,9 @@ test('a command that acts on another app is held for the rules, and one that beg
     'eval "$DW" 2>/dev/null front w-42',
     // A shell whose text is not behind -c: looked for in the text
     'bash <<< "dw front w-42"',
+    // A here-document's operator written alone takes its delimiter with it
+    '$DW << EOF front w-42',
+    '$DW <<- EOF front w-42',
   ]
   const notActing = [
     '$DW start --name demo',
@@ -217,6 +220,8 @@ test('a command that acts on another app is held for the rules, and one that beg
     'pnpm test --grep "dw front w-42"',
     'nice pnpm test --grep "dw front w-42"',
     'command echo "$DW front w-42"',
+    // A shell's name among the words of a program that prints them
+    "printf '%s\\n' bash -c 'dw front w-42'",
   ]
 
   // Act

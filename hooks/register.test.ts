@@ -2927,9 +2927,13 @@ test('after a compaction the rules are handed over again at once', async ($, on)
     trigger: 'auto',
     messages: [{ role: 'user', text: 'Show me how the login works.', toolUses: [] }],
   })
+  // Read before any command: a Bridge that handed over only when a command asked would pass a later look
+  const appendedByTheCompaction = h.appended.length
+  const recordAfterTheCompaction = rulesRecordOf(h)?.why
   const acting = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
 
   // Assert
+  expect([appendedByTheCompaction, recordAfterTheCompaction]).toEqual([1, 'compaction'])
   expect(h.appended.map((message) => message.split('\n')[0])).toEqual([
     '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
   ])

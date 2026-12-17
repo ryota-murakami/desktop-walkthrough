@@ -3319,7 +3319,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
   const HANDED_LINE =
     'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough (the next message). Read them, then run this command again.'
 
-  /** A plugin folder with a list of three rule files (one for Claude Code alone) and a home folder with the notes. */
+  /** A plugin folder with a list of four rule files and a home folder with the notes: one file is for Claude Code alone, so Antigravity is handed three. */
   function makeRulesRoots(): RulesRoots {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-agy-rules-'))
     tempDirs.push(root)
@@ -3701,7 +3701,10 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     const afterTheNextRequest = front()
 
     // Assert
-    expect(afterOneFailure).toBe(HANDED_LINE)
+    // A try that failed is said with its reason: no message is on its way
+    expect(afterOneFailure).toMatch(
+      /^desktop-walkthrough: the rules of this walkthrough could not be handed to you yet \(.+\)\. Run this command again\.$/,
+    )
     expect(afterThreeFailures).toMatch(
       /^desktop-walkthrough: the plugin could not hand you the rules \(ENOENT: /,
     )
@@ -3893,7 +3896,10 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     const afterThreeFailures = front()
 
     // Assert
-    expect(afterOneFailure).toBe(HANDED_LINE)
+    // A try that failed is said with its reason: no message is on its way
+    expect(afterOneFailure).toMatch(
+      /^desktop-walkthrough: the rules of this walkthrough could not be handed to you yet \(.+\)\. Run this command again\.$/,
+    )
     expect(afterThreeFailures).toMatch(/^desktop-walkthrough: the plugin could not hand you the rules \(/)
     expect(readJson<{ count?: number }>(paths.rulesFailed)?.count).toBe(3)
     expect(recordOf(paths)).toBeUndefined()
@@ -4179,7 +4185,10 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
 
     // Assert
     expect(requests).toEqual([{}, {}, {}, {}, {}])
-    expect(afterOneFailure?.reason).toBe(HANDED_LINE)
+    // A try that failed is said with its reason: no message is on its way
+    expect(afterOneFailure?.reason).toMatch(
+      /^desktop-walkthrough: the rules of this walkthrough could not be handed to you yet \(.+\)\. Run this command again\.$/,
+    )
     expect(afterThreeFailures?.reason).toMatch(
       /^desktop-walkthrough: the plugin could not hand you the rules \(ENOENT: .*\)\. Run \$DW rules, then \$DW rules <name> for each file it lists, then go on\.$/,
     )

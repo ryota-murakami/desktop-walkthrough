@@ -109,6 +109,11 @@ function ask(cwd, prompt, model, given) {
     child.stdout.on('data', (chunk) => (out += chunk))
     child.stderr.on('data', (chunk) => (err += chunk))
     child.on('close', (code) => resolve(code === 0 ? out.trim() : `[claude exited ${code}] ${err.trim()}`))
+    // A claude that ends before it has read its input closes the pipe: without a listener that error would end
+    // this whole run, with the trials done so far unsaved. The close above then reports the exit status
+    child.stdin.on('error', (error) => {
+      err += `[the prompt could not be written: ${error.message}] `
+    })
     child.stdin.end(handed ? `${given}\n\nQuestion: ${prompt}` : prompt)
   })
 }
@@ -129,7 +134,7 @@ async function handedTexts(skillDir) {
   try {
     rules = await import(pathToFileURL(path.join(skillDir, 'hooks/rules.ts')).href)
   } catch (error) {
-    throw new Error(`${skillDir}/hooks/rules.ts could not be loaded (it takes a Node that runs TypeScript, 23.6 or newer)`, { cause: error })
+    throw new Error(`${skillDir}/hooks/rules.ts could not be loaded (it takes a Node that runs TypeScript: 22.18, 23.6 or newer)`, { cause: error })
   }
   const list = rules.parseRulesList(readFileSync(path.join(skillDir, 'scripts/rules'), 'utf8'))
   const messageFor = (harness) => rules.rulesMessage(rules.rulesFor(list, harness).map((file) => {

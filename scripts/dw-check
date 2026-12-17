@@ -8740,12 +8740,14 @@ fi
 #   message of the question's harness, built from the copy's own list by the copy's own hooks/rules.ts, and no tool;
 #   for a question about what happens before dw start, SKILL.md alone;
 #   fails_when=a question for Antigravity is asked with Claude Code's files (or the other way round), a question
-#   marked before_start is given the rule files, the model is given tools to read files with, or the result file
-#   does not say how the model was given the manual;
+#   marked before_start is given the rule files, the model is given tools to read files with, the result file
+#   does not say how the model was given the manual, or a claude that ends without reading its input ends the whole
+#   run with nothing saved (the write into its closed pipe is an error nobody took);
 #   seam=the scratch copy of scripts/skill-eval.mjs with a scratch manual (its own scripts/rules, this repository's
 #   hooks/rules.ts) and a stand-in claude first on PATH that writes down its arguments and what it is given;
 #   no_claim=what a model answers, and a manual without scripts/rules (the files and tools of before issue 101)
-if node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 23 || (major === 23 && minor >= 6) ? 0 : 1)' 2>/dev/null; then
+# Node is asked whether it loads the TypeScript file, not which version it is: 22.18 does, and so does 23.6
+if node --input-type=module -e 'await import(process.argv[1])' "$PWD/hooks/rules.ts" >/dev/null 2>&1; then
   # Arrange: a manual with one rule file for each harness, and three questions
   handed="$scratch/eval-handed"
   mkdir -p "$handed/skill/scripts" "$handed/skill/hooks" "$handed/skill/references" "$handed/bin" "$handed/calls" "$handed/home"
@@ -8784,18 +8786,27 @@ EOF
   handed_run=$(HOME="$handed/home" PATH="$handed/bin:$PATH" node "$scratch/eval-root/scripts/skill-eval.mjs" run after "$handed/skill" --out "$handed/out" --trials 1 --jobs 1 2>&1; echo "exit $?")
   handed_given="$(handed_call QUESTION-ONE) | $(handed_call QUESTION-TWO) | $(handed_call QUESTION-THREE)"
   handed_mode=$(jq -r '.given' "$handed/out/after.json" 2>/dev/null)
+  # Act: a claude that ends without reading what it is given, with a rules message larger than a pipe holds. The
+  # run ends and saves that call's answer (the question's pattern takes any text, so the count says 1/1)
+  mkdir -p "$handed/deaf"
+  printf '#!/bin/bash\nexit 7\n' > "$handed/deaf/claude"
+  chmod +x "$handed/deaf/claude"
+  awk 'BEGIN { for (line = 0; line < 6000; line++) print "a line of a long rule file, written fifty times a kilobyte" }' >> "$handed/skill/references/claude.md"
+  handed_deaf=$(HOME="$handed/home" PATH="$handed/deaf:$PATH" node "$scratch/eval-root/scripts/skill-eval.mjs" run deaf "$handed/skill" --out "$handed/out" --trials 1 --jobs 1 --task a-claude 2>&1 | tail -n 1 | cut -f1,2; echo "exit ${PIPESTATUS[0]}")
+  handed_deaf_answer=$(jq -r '.results[0].answer' "$handed/out/deaf.json" 2>/dev/null | cut -c1-17)
   # Assert
   if [ "$handed_run" = "1/1	a-claude
 1/1	b-antigravity
 1/1	c-before
 exit 0" ] && [ "$handed_given" = "claude manual rule-files no-tools | antigravity manual rule-files no-tools | manual no-tools" ] \
-    && [ "$handed_mode" = handed ]; then
-    pass "skill-eval.mjs run gives its model the rules message of each question's harness and no tool, and SKILL.md alone for a question about what happens before dw start"
+    && [ "$handed_mode" = handed ] && [ "$handed_deaf" = "1/1	a-claude
+exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
+    pass "skill-eval.mjs run gives its model the rules message of each question's harness and no tool, SKILL.md alone for a question about what happens before dw start, and saves its results when a claude ends without reading"
   else
-    fail "skill-eval.mjs run on a manual whose rules are handed over: $handed_run | given '$handed_given' | the result file says '$handed_mode'"
+    fail "skill-eval.mjs run on a manual whose rules are handed over: $handed_run | given '$handed_given' | the result file says '$handed_mode' | with a claude that reads nothing: '$handed_deaf', its answer on file begins '$handed_deaf_answer'"
   fi
 else
-  unchecked "skill-eval.mjs run gives its model the rules message of each question's harness (this Node runs no TypeScript: 23.6 or newer does)"
+  unchecked "skill-eval.mjs run gives its model the rules message of each question's harness (this Node does not load hooks/rules.ts: it takes one that runs TypeScript)"
 fi
 
 echo "== The checks' arguments"

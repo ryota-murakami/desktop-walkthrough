@@ -268,8 +268,8 @@ export function simpleCommands(command: string): SimpleCommand[] {
 /** Words the shell reads before a command without their being its program. */
 const SHELL_KEYWORDS: ReadonlySet<string> = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{'])
 
-/** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `&>`). */
-const REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<>|>|<)|&>>?)$/
+/** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `<<`, `<<-`, `&>`). */
+const REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<<-|<<|<>|>|<)|&>>?)$/
 
 /** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `>|out.txt`, `&>log`). */
 const REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/
@@ -369,6 +369,9 @@ function unwrapped(cmd: SimpleCommand): SimpleCommand {
  * @returns The texts, none for a command that runs no shell on a text.
  */
 function shellTexts(cmd: SimpleCommand): string[] {
+  // Only a shell, or a wrapper that may run one, hands a text over: `printf '%s' bash -c "…"` prints its words
+  const program = baseName(cmd.exe)
+  if (program !== 'eval' && !SHELLS.has(program) && !WRAPPERS.has(program)) return []
   const all = [cmd.exe, ...cmd.words]
   const texts: string[] = []
   for (const [at, word] of all.entries()) {

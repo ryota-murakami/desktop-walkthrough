@@ -93,8 +93,10 @@ if [ "$EVENT" != "SessionStart" ]; then
     OWNER=$(read_trimmed "$BRIDGE/owner")
     if [ -z "$OWNER" ]; then
       OURS=0
-    # Fast-path 2: exact JSON field check so non-owner sessions and subagents never start Node
-    # (even if the owner ID appears inside `lastUserInput` or `rootConversationId`).
+    # Fast-path 2: exact JSON field check so non-owner sessions and subagents start no Node
+    # (even if the owner ID appears inside `lastUserInput` or `rootConversationId`), but for the two calls the
+    # bridge must refuse: an owner's subagent whose command line names dw or agent-desktop (below), and a call
+    # that may start a walkthrough and act in one go (may_start_and_act).
     elif JQ_BIN=$(find_jq); then
       if IDS=$(printf '%s' "$PAYLOAD" | "$JQ_BIN" -r '[.conversationId // "", .rootConversationId // ""] | @tsv' 2>/dev/null); then
         CID="${IDS%%$'\t'*}"

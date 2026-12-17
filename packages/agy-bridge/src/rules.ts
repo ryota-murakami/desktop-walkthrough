@@ -24,6 +24,7 @@ import {
   rulesFor,
   rulesHandedLine,
   rulesMessage,
+  rulesRetryLine,
   rulesState,
   rulesSubagentLine,
   type RuleText,
@@ -358,7 +359,9 @@ export function holdForRules(p: BridgePaths, sessionId: string, nowMs: number): 
     } catch (err) {
       return rulesBlockedLine(PLUGIN_NAME, err instanceof Error ? err.message : String(err))
     }
-    return rulesHandedLine(PLUGIN_NAME)
+    // A try that failed handed nothing over: the agent is told why and to try again, not to read a message
+    // that did not come. With no try so far, the next PreInvocation injects the message
+    return failures.count > 0 ? rulesRetryLine(PLUGIN_NAME, failures.reason) : rulesHandedLine(PLUGIN_NAME)
   }
   // The agent was told, and a request carried the line: a walkthrough is not left stuck behind a hand-over that
   // cannot be made

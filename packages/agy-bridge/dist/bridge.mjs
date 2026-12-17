@@ -771,8 +771,8 @@ var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
 	"!",
 	"{"
 ]);
-/** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `&>`). */
-var REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<>|>|<)|&>>?)$/;
+/** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `<<`, `<<-`, `&>`). */
+var REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<<-|<<|<>|>|<)|&>>?)$/;
 /** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `>|out.txt`, `&>log`). */
 var REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/;
 /** True when the program's word runs `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
@@ -868,6 +868,8 @@ function unwrapped(cmd) {
 * @returns The texts, none for a command that runs no shell on a text.
 */
 function shellTexts(cmd) {
+	const program = baseName(cmd.exe);
+	if (program !== "eval" && !SHELLS.has(program) && !WRAPPERS.has(program)) return [];
 	const all = [cmd.exe, ...cmd.words];
 	const texts = [];
 	for (const [at, word] of all.entries()) {
@@ -1246,6 +1248,20 @@ function rulesOwnCallLine(plugin) {
 */
 function rulesSubagentLine(plugin) {
 	return `${plugin}: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.`;
+}
+/**
+* The answer to a command that acts while a hand-over failed and will be tried again with the next command.
+*
+* @param plugin - The plugin's name.
+* @param reason - Why the hand-over failed.
+* @returns The line.
+*
+* @example
+* rulesRetryLine('desktop-walkthrough', 'session.append denied: busy')
+* // => 'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: busy). Run this command again.'
+*/
+function rulesRetryLine(plugin, reason) {
+	return `${plugin}: the rules of this walkthrough could not be handed to you yet (${reason}). Run this command again.`;
 }
 /**
 * The answer to a command that acts when a bridge can neither hand the rules over nor remember that it tried: it
@@ -1834,7 +1850,7 @@ function holdForRules(p, sessionId, nowMs) {
 		} catch (err) {
 			return rulesBlockedLine(PLUGIN_NAME, err instanceof Error ? err.message : String(err));
 		}
-		return rulesHandedLine(PLUGIN_NAME);
+		return failures.count > 0 ? rulesRetryLine(PLUGIN_NAME, failures.reason) : rulesHandedLine(PLUGIN_NAME);
 	}
 	if (failures.told === true) return void 0;
 	if (failures.told === false) try {
