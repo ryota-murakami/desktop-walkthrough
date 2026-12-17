@@ -2,8 +2,6 @@
 
 The formatting rules for `dw explain` pages. A page is written for the user's level: what this piece is for, why it is built this way, and what would break without it.
 
-
-
 ## Tying diagrams to the real screen and code
 
 Under each diagram show, as far as it exists:

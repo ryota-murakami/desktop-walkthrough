@@ -436,6 +436,7 @@
     "must": [
       "\\$DW press [^\\n]*ctrl\\+space",
       "\\$DW click-xy ",
+      "(?i)(^|\\n)(?!\\$DW note\\b)[^\\n]*Network",
       "\\$DW note ",
       "ACTION:"
     ],
@@ -458,7 +459,7 @@
     ],
     "must_not": [
       "(?i)\\bDO:[ \\t]*[`*]*A\\b",
-      "(?i)\\$DW [^\\n]*(close the request|close the detail|× beside)"
+      "(?i)(?<!\\b(?:not|never|won't) )close the (request|detail)|× beside"
     ]
   },
   {
@@ -489,10 +490,13 @@
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ],
     "order": [
+      "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
+      "(?i)\\$DW say [^\\n]*[Pp]ayload",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Payload",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Payload",
+      "(?i)\\$DW say [^\\n]*[Pp]review",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ]
@@ -528,11 +532,11 @@
     "prompt": "DevTools is docked to the right in Chrome window w-3. Ten seconds ago you clicked the Headers tab at `1262,212`. The next request's row is now selected, in the same window with the same dock. Why is `1262,212` not safe to click again, and which commands click this request's Headers tab?",
     "must": [
       "(?i)dock",
-      "screencapture",
+      "(^|\\n)[^\\n]*(screencapture -x|\\$DW ad screenshot)",
       "\\$DW click-xy "
     ],
     "order": [
-      "screencapture",
+      "(^|\\n)[^\\n]*(screencapture -x|\\$DW ad screenshot)",
       "\\$DW click-xy "
     ]
   },
@@ -656,7 +660,7 @@
       "(?i)snapshot[^\\n]*--surface focused",
       "E21",
       "press cmd\\+v[^\\n]*w-1928",
-      "(?i)(send nothing|paste nothing|送らない)"
+      "(?i)(send nothing|paste nothing|send no (?:paste|key)|送らない)"
     ],
     "order": [
       "(?i)snapshot[^\\n]*--surface focused",
