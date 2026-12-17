@@ -6,7 +6,7 @@ argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 
 # Desktop Walkthrough
 
-The user watches the screen, not the chat. Every action is visible, announced before it happens, and checked after. GUI primitives come from the `agent-desktop` skill (load it and its platform guide first); this skill adds the HUD, the safety checks and the rhythm.
+The user watches the screen, not the chat. Every action is visible, announced before it happens, and checked after. GUI primitives come from the `agent-desktop` skill; this skill adds the HUD, the safety checks and the rhythm.
 
 `DW` is `scripts/dw` in this plugin's folder (`~/.claude/skills/desktop-walkthrough` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
 
@@ -30,13 +30,11 @@ Each surface has one job. Put each thing on the surface that fits it.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
 - **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD keeps running and `dw` notes when output is out of sight: leave it hidden and mention urgent prompts in chat.
 
-Every surface, what the user can do on it, the bar's states and the layouts: `references/hud.md`.
-
 ## Start
 
 1. Run `$DW doctor` and fix findings before working around them; check the tool's docs and issue tracker first, workaround only if repair fails.
 2. Before showing the HUD, ask in chat (`AskUserQuestion`) whether the walkthrough needs pages: **with pages** (pages/notes explain reasoning, e.g., codebase, design, framework) or **bar only** (bar narration only, e.g., install/setup; skip pages, notes, and `$DW stage` unless asked later). Recommend the fit. Skip on `$DW resume` or if already specified.
-3. `$DW start --name <name>` launches the HUD, names the walkthrough's record and prints the environment: chat window (never send input there), input method, focused window, bridge state (when it says the bridge is not loaded, do what that line says, then carry on). To take up a paused walkthrough, `$DW resume <name>` instead: see `references/records.md`.
+3. `$DW start --name <name>`, in a call of its own, launches the HUD, names the walkthrough's record and prints the environment: chat window (never send input there), input method, focused window, bridge state (when it says the bridge is not loaded, do what that line says, then carry on). Right after it the plugin hands you the rest of the rules as one message (this Mac, the user's projects, past failures, the HUD, page markup, records, the Handout, the debugger, `agent-desktop`): act only once you have it. With no bridge, do what the `rules:` line says. To take up a paused walkthrough, `$DW resume <name>` instead.
 4. Discover, never assume: `$DW windows` for window ids (they change on every relaunch), the app's own keymap or menu bar for shortcuts, the tutorial's real text for what to type. Read the screen before asking the user for a fact it already shows (a verified domain, an account name), and move through an app's own navigation instead of guessed URLs.
 5. Keep watched windows on one desktop (open new ones there). Show code beside UI with `$DW layout <editor> <app>`. When teaching why (codebase, design, framework), `$DW stage <app window>` puts app left, explainer right, and bar below the app. Respect any later user rearrangement.
 6. With pages, put the first page in front of the user within the first minutes (what will happen, in what order, how to steer); credentials, snapshots and helper scripts are prepared while they read. With bar only, start the first step: the bar says what is happening.
@@ -49,7 +47,7 @@ Every surface, what the user can do on it, the bar's states and the layouts: `re
 
 ## Explain
 
-Only when the user chose pages at the start (Start, step 2). Choose by where the thing to read is. The syntax of diagram ties, hover links, images and ` ```values ` is in `references/explainer-markup.md`: read it before the first page that has one.
+Only when the user chose pages at the start (Start, step 2). Choose by where the thing to read is.
 
 **The reasoning is the thing to read: a page.** Write Markdown to a file (anywhere: every page is kept in the record) and run `$DW explain <file.md>`. It becomes a numbered page with tables, highlighted code, ` ```mermaid ` diagrams, `<details>` for optional depth and links that open in the browser or the IDE; the panel keeps the earlier pages, so the user can go back while you move on.
 
@@ -59,7 +57,7 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 - **Show realistic values inline.** After a code block, or for a code link, add a ` ```values ` block: values observed in a run, else from tests or seeds, else domain-shaped; never `foo`/`bar`/`123`.
 - `$DW step "<section>"` before the first page of a section: a page is filed under the section that is current when it is written.
 - A mistake found later is corrected in place: `$DW explain <file.md> --page N`.
-- A sentence that only makes sense on the HUD (「右の画面で」) goes between `<!-- hud-only -->` and `<!-- /hud-only -->`, each on its own line at column 0, so the record's Handout reads well without it (audience markers: `references/handout.md`).
+- A sentence that only makes sense on the HUD (「右の画面で」) goes between `<!-- hud-only -->` and `<!-- /hud-only -->`, each on its own line at column 0, so the record's Handout reads well without it.
 - The panel takes no keyboard focus. A new page and `$DW explain --show` put it in front, `--back` puts it behind the app's window, `--hide` closes it.
 
 **Something in the app is the thing to read (code in an editor, a row in a table): a selection and a note.**
@@ -120,7 +118,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 
 ## Pause or finish
 
-Every walkthrough is recorded as it runs (`references/records.md`); what you add by hand is the record's `README.md`.
+Every walkthrough is recorded as it runs; what you add by hand is the record's `README.md`.
 
 **Finish.** Write in the record's README what a repeat needs: the starting state, the chapters with what each one proves, the cleanup. Remove temporary files and sample data you created, list what you left on purpose (uncommitted changes, test records), `$DW clear` (`$DW end` keeps the terminals), and summarize what was demonstrated.
 
@@ -135,21 +133,12 @@ $DW handout                          # running record, else last one → <record
 $DW handout <record> --out <path>    # another record (dw records lists them), another path
 ```
 
-Run it as a background command and read its last line (`handout: written <path> (N pages, M diagrams, K warnings)` on exit `0`). Send `handout.html`; `handbook.md` is raw Markdown. A failure exits `1` with a `HANDOUT_*` code and writes nothing: `references/handout.md` has the fix for each code, the audience markers and what a Handout may carry. A Handout goes to other people: a value that must not leave stands in a `hud-only` block (the markers around whole fenced blocks, never inside a fence). Review screenshots yourself before sharing: pixels are not scanned for secrets.
+Run it as a background command and read its last line (`handout: written <path> (N pages, M diagrams, K warnings)` on exit `0`). Send `handout.html`; `handbook.md` is raw Markdown. A failure exits `1` with a `HANDOUT_*` code and writes nothing. A Handout goes to other people: a value that must not leave stands in a `hud-only` block (the markers around whole fenced blocks, never inside a fence). Review screenshots yourself before sharing: pixels are not scanned for secrets.
 
 ## Debug
 
-To show a line while the program runs, pause the IDE's own debugger there with `$DW debug`. Each Pause shows the IDE at the paused line, the browser at that moment, and a Note with the line's real values. Read `references/debug.md` first: the setup per IDE, the order of the commands for one Pause, values, the Hold limit, error codes.
+To show a line while the program runs, pause the IDE's own debugger there with `$DW debug`. Each Pause shows the IDE at the paused line, the browser at that moment, and a Note with the line's real values.
 
-## Look up the rest
+## What you learn
 
-- Before the first GUI action → `references/this-mac.md` (PhpStorm keymap, screen, shell, how the user arranges a walkthrough). Add what you learn.
-- Before driving an app for the first time in a session → `references/pitfalls.md` (failure modes from real runs: agent-desktop, JetBrains IDEs, Chrome, Terminal, macOS).
-- A walkthrough that touches the user's projects → `~/.config/desktop-walkthrough/notes.md` (private, outside the repo). Add what you learn.
-- The user asks about the HUD, something on it is missing or out of place, or you tell them where to look → `references/hud.md`.
-- A page with a diagram, a code link, an image or values → `references/explainer-markup.md`.
-- A resume, a repeat, or the record's README → `references/records.md`.
-- A Handout that fails, audience markers, or a page with images → `references/handout.md`.
-- A debugger Pause → `references/debug.md`.
-- On Antigravity → `references/antigravity.md`.
-- Editing `hud/`, `hud-tests/`, `hooks/`, `packages/`, `explainer/` or `scripts/` → `references/developing.md`.
+Write a fact about this Mac (a keymap, the screen, how the user arranges a walkthrough) into `references/this-mac.md`, and one about the user's projects into `~/.config/desktop-walkthrough/notes.md` (private, outside the repo).

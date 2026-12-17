@@ -20,7 +20,7 @@ test('the rules message holds every file whole, in order, between the first and 
   // Assert
   expect(message).toEqual({
     text: [
-      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
       '===== this-mac: references/this-mac.md =====\n# This Mac\n\nOne display.\n',
       '===== notes: ~/.config/desktop-walkthrough/notes.md =====\n# Notes\nno line end\n',
       '[desktop-walkthrough] End of the rules: 2 files.',
@@ -50,7 +50,7 @@ test('a rule file that could not be read is named in the message, and the others
   // Assert
   expect(message).toEqual({
     text: [
-      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
       '===== notes: ~/.config/desktop-walkthrough/notes.md is missing =====',
       '===== hud: references/hud.md =====\n# The HUD\n',
       '[desktop-walkthrough] End of the rules: 1 file.',

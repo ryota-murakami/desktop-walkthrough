@@ -2612,7 +2612,7 @@ test('right after dw start the session is handed every rule file as one message'
   expect(refusalOf(started)).toBeUndefined()
   expect(h.appended).toEqual([
     [
-      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
       '===== skill: SKILL.md =====\n# Desktop Walkthrough\n',
       '===== notes: ~/.config/desktop-walkthrough/notes.md =====\n# Notes\n',
       '[desktop-walkthrough] End of the rules: 2 files.',
@@ -2775,7 +2775,7 @@ test('after a compaction the rules are handed over again at once', async ($, on)
 
   // Assert
   expect(h.appended.map((message) => message.split('\n')[0])).toEqual([
-    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
   ])
   expect(rulesRecordOf(h)).toEqual({
     session: 'sess-15',
@@ -2819,9 +2819,10 @@ test("a precompute, a subagent's compaction and a refused compaction leave the r
 
 // Value: protects=issue 101: the record says what the Bridge did, the conversation says what it still holds. A
 //   conversation that was rewound to a point before the hand-over (or restarted while the message still waited)
-//   is handed the rules again when its next turn begins, and a conversation that still holds them is not;
+//   is handed the rules again when its next turn begins, and a conversation that still holds them is not: not at
+//   a turn's start, and not for a second walkthrough of the same session;
 //   fails_when=after a rewind the record still says "in force" and the agent acts without the rules, or every
-//   turn of a walkthrough appends the rules again (over 100,000 characters a turn);
+//   turn and every dw start of a session appends the rules again (over 100,000 characters each time);
 //   seam=the Bridge's own turn.start hook; the read of the conversation by the row's name is the test's bottom hook;
 //   no_claim=that the engine leaves a cut row out of that read (its documentation says so)
 test('a conversation that lost the rules is handed them again when its next turn begins, one that holds them is not', async ($, on) => {
@@ -2829,8 +2830,10 @@ test('a conversation that lost the rules is handed them again when its next turn
   const h = await setupBridgeHarness($, on)
   writeRuleFiles(h)
 
-  // Act: a turn begins with the message in the conversation; then a rewind cuts it out and the next turn begins
+  // Act: a turn begins with the message in the conversation and starts a second walkthrough; then a rewind cuts
+  // the message out and the next turn begins
   await h.setRunningTurn($, 'turn-1')
+  await $.tool.call({ tool: 'Bash', command: '$DW start --name second' } as never)
   await h.completeRunningTurn($, 'turn-1')
   const handOversWhileHeld = h.appended.length
   h.namedRows.length = 0
@@ -2876,6 +2879,31 @@ test("another session's hand-over does not count: this session is handed the rul
   expect(rulesRecordOf(h)?.session).toBe('sess-15')
 })
 
+// Value: protects=issue 101: bridge/rules.json belongs to the session that owns the walkthrough. A session that
+//   lost the walkthrough while its rules were on their way writes no record, so the new owner is handed the rules
+//   itself;
+//   fails_when=the record of a session that no longer owns the HUD says "handed" and the hand-over to the new
+//   owner is then read wrongly (dw rules, dw start's rules line);
+//   seam=the Bridge's own tool.call hook; the owner file changes inside the test's session.append hook, between
+//   the append and the record;
+//   no_claim=the new owner's own hand-over (its own Bridge)
+test('a session that lost the walkthrough while the rules were on their way leaves no record', async ($, on) => {
+  // Arrange: another session takes the walkthrough over while the message is appended
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.appendBehavior.set(async () => {
+    h.writeFile(`${h.bridge}/owner`, 'sess-other\n')
+    return undefined
+  })
+
+  // Act
+  await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect(h.appended.length).toBe(1)
+  expect(rulesRecordOf(h)).toBeUndefined()
+})
+
 // Value: protects=issue 101: a rule file that is gone does not stop a walkthrough. The others are handed over, the
 //   message says which one is missing, and bridge/errors.txt says it too, so the HUD can show it;
 //   fails_when=one missing file (the private notes of a fresh Mac) leaves the agent without any rule, or nobody
@@ -2894,7 +2922,7 @@ test('a rule file that is gone is named in the message and in errors.txt, and th
   // Assert
   expect(h.appended).toEqual([
     [
-      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
       '===== skill: SKILL.md =====\n# Desktop Walkthrough\n',
       '===== notes: ~/.config/desktop-walkthrough/notes.md is missing =====',
       '[desktop-walkthrough] End of the rules: 1 file.',

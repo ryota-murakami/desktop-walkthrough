@@ -992,7 +992,7 @@ function rulePath(file, pluginRoot, home) {
 function rulesMessage(texts) {
 	const files = [];
 	const missing = [];
-	const parts = [`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.`];
+	const parts = [`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.`];
 	for (const { file, text } of texts) {
 		if (text === void 0) {
 			missing.push(file.name);

@@ -3246,7 +3246,7 @@ describe('Incremental transcript conversion under bridge.lock', () => {
 describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
   /** The message for an Antigravity agent, built from the three files {@link makeRulesRoots} writes. */
   const RULES_MESSAGE = [
-    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.',
+    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
     '===== skill: SKILL.md =====\n# Desktop Walkthrough\n',
     '===== antigravity: references/antigravity.md =====\n# Antigravity\n',
     '===== notes: ~/.config/desktop-walkthrough/notes.md =====\n# Notes\n',

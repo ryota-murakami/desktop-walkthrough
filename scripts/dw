@@ -7,6 +7,8 @@
 #
 # Usage: dw <command> [args]
 #   doctor                         check agent-desktop install, permissions, tools
+#   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
+#                                  by itself: the list and the last hand-over, or with NAME the text of one file
 #   start [--name NAME]            build + launch the HUD, start an agent-desktop session, report the environment;
 #                                  the walkthrough is recorded under ~/.config/desktop-walkthrough/walkthroughs/NAME
 #   resume NAME                    take up a paused walkthrough: start, keep recording into NAME, and put its pages
@@ -5462,6 +5464,7 @@ cmd_start() {
   elif [ "$harness" = "antigravity" ]; then echo "bridge:   not loaded in this session: enable desktop-walkthrough in Antigravity Plugins Manager and start a new conversation. The status bar and its settings work without it; the mirror, the message box and stopping mid-command do not"
   elif [ -n "$sid" ] && grep -q "$sid" "$BRIDGE/mod.log" 2>/dev/null; then echo "bridge:   loaded in this session but not answering yet: check $BRIDGE/state.json in a few seconds"
   else echo "bridge:   not loaded in this session: ask the user to run /reload-plugins (or restart the session). The status bar and its settings work without it; the mirror, the message box and stopping mid-command do not"; fi
+  rules_line "$bridge" "$sid"
   # Only Claude Code's bridge sends a step at another effort, and only one that is loaded in this session: on
   # Antigravity, or with no bridge answering, the line would not be true
   if [ "$harness" != antigravity ] && [ "$bridge" = connected ]; then
@@ -6147,6 +6150,102 @@ doctor_cleared() {
   return 0
 }
 
+# The rule files of a walkthrough for this harness, one "name<TAB>absolute path" a line, in the order of
+# scripts/rules. The plugin's bridges read the same list (hooks/rules.ts) and hand the files to the agent as one
+# message (issue 101); dw only lists and prints them.
+rules_list() {
+  local harness line name file only
+  harness=$(detect_harness)
+  while IFS= read -r line || [ -n "$line" ]; do
+    # A "#" begins a comment, at the start of a line or after a file
+    read -r name file only _ <<< "${line%%#*}"
+    [ -n "$name" ] && [ -n "$file" ] || continue
+    # A third word names the one harness the file is for
+    [ -z "$only" ] || [ "$only" = "$harness" ] || continue
+    case "$file" in
+      \~/*) file="$HOME/${file#\~/}" ;;
+      /*) ;;
+      *) file="$SKILL_DIR/$file" ;;
+    esac
+    printf '%s\t%s\n' "$name" "$file"
+  done < "$SKILL_DIR/scripts/rules"
+}
+
+# dw rules [NAME]: the list of rule files with the last hand-over, or the text of one file.
+# Why it exists: the bridges hand the rules over by themselves; this is for looking (which files, were they handed
+# over, when) and for the one case a bridge cannot hand them over, when its line tells the agent to read them here.
+# Exit 2: no rule file has that name. Exit 3: the file is missing.
+cmd_rules() {
+  local wanted="${1:-}" name file found="" sid record_sid state at why count missing to
+  [ -f "$SKILL_DIR/scripts/rules" ] || die "the list of rule files is missing: $SKILL_DIR/scripts/rules"
+  if [ -n "$wanted" ]; then
+    while IFS=$'\t' read -r name file; do
+      [ "$name" = "$wanted" ] && { found="$file"; break; }
+    done < <(rules_list)
+    [ -n "$found" ] || { echo "dw: rules: no rule file is named '$wanted' (dw rules lists them)" >&2; exit 2; }
+    [ -f "$found" ] || { echo "dw: rules: the rule file '$wanted' is missing: $found" >&2; exit 3; }
+    cat "$found"
+    return 0
+  fi
+  echo "The rule files of a walkthrough on $(detect_harness), in the order the plugin hands them to the agent:"
+  while IFS=$'\t' read -r name file; do
+    if [ -f "$file" ]; then
+      printf '  %-20s %7s B  %s\n' "$name" "$(file_size "$file")" "$file"
+    else
+      printf '  %-20s MISSING    %s\n' "$name" "$file"
+    fi
+  done < <(rules_list)
+  # The last hand-over, as a bridge recorded it (only a bridge writes the record)
+  if [ -s "$BRIDGE/rules.json" ] && record_sid=$(jq -r '.session // empty' "$BRIDGE/rules.json" 2>/dev/null) && [ -n "$record_sid" ]; then
+    need jq
+    sid=$(session_id)
+    state=$(jq -r '.state // "?"' "$BRIDGE/rules.json")
+    at=$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")
+    why=$(jq -r '.why // "?"' "$BRIDGE/rules.json")
+    count=$(jq -r '(.files // []) | length' "$BRIDGE/rules.json")
+    missing=$(jq -r '(.missing // []) | join(", ")' "$BRIDGE/rules.json")
+    if [ -n "$sid" ] && [ "$sid" = "$record_sid" ]; then to="this session"; else to="another session"; fi
+    echo "last hand-over: $count file(s) to $to at $(date -r "$at" '+%Y-%m-%d %H:%M') ($why), $state${missing:+, missing: $missing}"
+  else
+    echo "last hand-over: none yet"
+  fi
+}
+
+# dw start's line about the rules: who gives them to the agent, and when.
+# $1 = "connected" when a bridge of this session answers, $2 = the session's id.
+rules_line() {
+  local bridge="$1" sid="$2" count names
+  [ -f "$SKILL_DIR/scripts/rules" ] || { echo "rules:    the list of rule files is missing ($SKILL_DIR/scripts/rules): dw doctor"; return 0; }
+  count=$(rules_list | awk 'END { print NR }')
+  if [ "$bridge" != connected ]; then
+    names=$(rules_list | cut -f1 | paste -sd, - | sed 's/,/, /g')
+    echo "rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $names"
+  elif [ -n "$sid" ] && [ "$(jq -r '.session // empty' "$BRIDGE/rules.json" 2>/dev/null)" = "$sid" ]; then
+    echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
+  else
+    echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"
+  fi
+}
+
+# dw doctor's lines for the rule files: a file of the plugin that is gone fails the doctor (the plugin's own
+# fault); one outside it (the private notes, the agent-desktop skill) is said, and the agent is told when the
+# rules are handed over.
+doctor_rules() {
+  local name file status=0 total=0 gone=""
+  [ -f "$SKILL_DIR/scripts/rules" ] || { echo "✗ the list of rule files is missing: $SKILL_DIR/scripts/rules"; return 1; }
+  while IFS=$'\t' read -r name file; do
+    total=$((total + 1))
+    [ -f "$file" ] && continue
+    case "$file" in
+      "$SKILL_DIR"/*) echo "✗ rule file '$name' is missing: $file"; status=1 ;;
+      *) echo "• rule file '$name' is missing: $file (the agent is told so when the rules are handed over)" ;;
+    esac
+    gone=1
+  done < <(rules_list)
+  [ -n "$gone" ] || echo "✓ rule files ($total of scripts/rules: the plugin hands them to the agent)"
+  return "$status"
+}
+
 cmd_doctor() {
   need jq
   local bin real ok=0
@@ -6174,6 +6273,7 @@ cmd_doctor() {
     echo "• agy CLI not installed (only required for Antigravity plugin validation)"
   fi
   doctor_debug || ok=1
+  doctor_rules || ok=1
   doctor_installs
   doctor_cleared
   return $ok
@@ -6215,6 +6315,7 @@ doctor_debug() {
 
 case "${1:-}" in
   doctor)   cmd_doctor ;;
+  rules)    shift; cmd_rules "$@" ;;
   start)    shift; cmd_start "$@" ;;
   resume)   shift; cmd_resume "$@" ;;
   record)   shift; cmd_record "$@" ;;

@@ -6509,6 +6509,153 @@ rm -rf "$RECORDS/effort-start" "$RECORDS/effort-start-agy" "$DW_HOME/agent-effor
   "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
   "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" "$DW_HOME/timing"
 
+echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
+
+# Value: protects=issue 101: dw start says who gives the agent the rules of the walkthrough: the plugin with its
+#   next message when a bridge answers, the conversation itself once they were handed to this session (a second
+#   walkthrough of one session gets no second message), and the agent's own dw rules calls when no bridge is loaded;
+#   fails_when=the line is missing, promises a hand-over no bridge can make, tells a session that holds the rules
+#   to expect them again, or dw end or dw start removes the record of the hand-over;
+#   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
+#   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
+#   no_claim=that a bridge hands the rules over (hooks/register.test.ts, packages/agy-bridge's bridge.spec.ts)
+# Arrange
+mkdir -p "$DW_HOME/bridge"
+rm -f "$DW_HOME/bridge/rules.json"
+# Act: a bridge answers and nothing was handed over; then the record names this session; then no bridge answers
+CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_answers sess-rules cmd_start --name rules-start
+rules_coming="$code:$(printf '%s\n' "$out" | grep '^rules:')"
+in_dw start_stand_ins cmd_end
+printf '%s\n' '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' > "$DW_HOME/bridge/rules.json"
+TZ=UTC CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_answers sess-rules cmd_start --name rules-start
+rules_held="$code:$(printf '%s\n' "$out" | grep '^rules:')"
+in_dw start_stand_ins cmd_end
+rules_record_kept=$(cat "$DW_HOME/bridge/rules.json" 2>/dev/null)
+CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins cmd_start --name rules-start
+rules_no_bridge="$code:$(printf '%s\n' "$out" | grep '^rules:')"
+in_dw start_stand_ins cmd_end
+# Assert
+if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
+  && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
+  && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
+  && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos" ]; then
+  pass "dw start says who hands the rules to the agent: the plugin with its next message, the conversation that already holds them, or dw rules with no bridge"
+else
+  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | no bridge '$rules_no_bridge'"
+fi
+rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/rules.json" \
+  "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
+  "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
+  "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" "$DW_HOME/timing"
+
+# Value: protects=issue 101: dw rules shows which files the plugin hands to the agent on this harness, in the
+#   list's order, which of them are missing, and the last hand-over as a bridge recorded it; with a name it prints
+#   that one file, which is what a bridge's line asks of the agent when it cannot hand the rules over;
+#   fails_when=the list shows Antigravity's file on Claude Code (or not on Antigravity), a missing file looks
+#   present, an unknown name or a missing file prints nothing and exits 0, or the hand-over of another session is
+#   said to be this one's;
+#   seam=dw's own cmd_rules on this repository's scripts/rules, with a home folder that holds the notes and no
+#   agent-desktop skill;
+#   no_claim=that the bridges read the list the same way (the case after the next)
+# Arrange
+mkdir -p "$scratch/rules-home/.config/desktop-walkthrough" "$DW_HOME/bridge"
+printf '# Notes\n' > "$scratch/rules-home/.config/desktop-walkthrough/notes.md"
+rm -f "$DW_HOME/bridge/rules.json"
+# Act
+HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-rules in_dw cmd_rules
+rules_on_claude="$code:$(printf '%s\n' "$out" | awk '/^  / { printf "%s%s ", $1, ($2 == "MISSING" ? "!" : "") }'):$(printf '%s\n' "$out" | tail -n 1)"
+HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw cmd_rules
+rules_on_antigravity="$code:$(printf '%s\n' "$out" | awk '/^  / { printf "%s%s ", $1, ($2 == "MISSING" ? "!" : "") }')"
+HOME="$scratch/rules-home" in_dw cmd_rules notes
+rules_one="$code:$out"
+HOME="$scratch/rules-home" in_dw cmd_rules nope
+rules_unknown="$code:$out"
+HOME="$scratch/rules-home" in_dw cmd_rules agent-desktop
+rules_gone="$code:$out"
+printf '%s\n' '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"compaction","files":[{"name":"skill","chars":1},{"name":"hud","chars":2}],"missing":["notes"]}' > "$DW_HOME/bridge/rules.json"
+TZ=UTC HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-rules in_dw cmd_rules
+rules_handed="$(printf '%s\n' "$out" | tail -n 1)"
+TZ=UTC HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-other in_dw cmd_rules
+rules_handed_elsewhere="$(printf '%s\n' "$out" | tail -n 1)"
+# Assert
+if [ "$rules_on_claude" = "0:skill this-mac notes pitfalls hud explainer-markup records handout debug agent-desktop! agent-desktop-macos! :last hand-over: none yet" ] \
+  && [ "$rules_on_antigravity" = "0:skill antigravity this-mac notes pitfalls hud explainer-markup records handout debug agent-desktop! agent-desktop-macos! " ] \
+  && [ "$rules_one" = "0:# Notes" ] \
+  && [ "$rules_unknown" = "2:dw: rules: no rule file is named 'nope' (dw rules lists them)" ] \
+  && [ "$rules_gone" = "3:dw: rules: the rule file 'agent-desktop' is missing: $scratch/rules-home/.claude/skills/agent-desktop/SKILL.md" ] \
+  && [ "$rules_handed" = "last hand-over: 2 file(s) to this session at 2026-12-17 03:04 (compaction), in force, missing: notes" ] \
+  && [ "$rules_handed_elsewhere" = "last hand-over: 2 file(s) to another session at 2026-12-17 03:04 (compaction), in force, missing: notes" ]; then
+  pass "dw rules lists the harness's rule files in order with the missing ones and the last hand-over, prints one by name, and exits 2 for an unknown name and 3 for a missing file"
+else
+  fail "dw rules: on Claude Code '$rules_on_claude' | on Antigravity '$rules_on_antigravity' | one file '$rules_one' | unknown '$rules_unknown' | missing '$rules_gone' | handed over '$rules_handed' | to another session '$rules_handed_elsewhere'"
+fi
+rm -f "$DW_HOME/bridge/rules.json"
+
+# Value: protects=issue 101: dw doctor says before a walkthrough which rule files are missing: one of the plugin
+#   fails the doctor, one outside it (the private notes, the agent-desktop skill) is said without failing it;
+#   fails_when=a rule file of the plugin can be gone with a green doctor, or a Mac without the agent-desktop skill
+#   in ~/.claude cannot pass the doctor at all;
+#   seam=dw's own doctor_rules on this repository's list with two home folders, and on a scratch plugin folder
+#   whose list names a file that is not there;
+#   no_claim=the rest of dw doctor
+# Arrange
+mkdir -p "$scratch/rules-home-full/.config/desktop-walkthrough" "$scratch/rules-home-full/.claude/skills/agent-desktop" \
+  "$scratch/rules-home-full/.claude/skills/agent-desktop-macos" "$scratch/rules-tree/scripts"
+printf '# Notes\n' > "$scratch/rules-home-full/.config/desktop-walkthrough/notes.md"
+printf '# agent-desktop\n' > "$scratch/rules-home-full/.claude/skills/agent-desktop/SKILL.md"
+printf '# agent-desktop on macOS\n' > "$scratch/rules-home-full/.claude/skills/agent-desktop-macos/SKILL.md"
+printf 'skill SKILL.md\ngone references/gone.md\n' > "$scratch/rules-tree/scripts/rules"
+printf '# Skill\n' > "$scratch/rules-tree/SKILL.md"
+# Act
+HOME="$scratch/rules-home-full" CLAUDE_CODE_SESSION_ID=sess-rules in_dw doctor_rules
+doctor_all="$code:$out"
+HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-rules in_dw doctor_rules
+doctor_outside="$code:$out"
+HOME="$scratch/rules-home-full" CLAUDE_CODE_SESSION_ID=sess-rules in_dw with_skill_dir "$scratch/rules-tree" doctor_rules
+doctor_own="$code:$out"
+# Assert
+if [ "$doctor_all" = "0:✓ rule files (11 of scripts/rules: the plugin hands them to the agent)" ] \
+  && [ "$doctor_outside" = "0:• rule file 'agent-desktop' is missing: $scratch/rules-home/.claude/skills/agent-desktop/SKILL.md (the agent is told so when the rules are handed over)
+• rule file 'agent-desktop-macos' is missing: $scratch/rules-home/.claude/skills/agent-desktop-macos/SKILL.md (the agent is told so when the rules are handed over)" ] \
+  && [ "$doctor_own" = "1:✗ rule file 'gone' is missing: $scratch/rules-tree/references/gone.md" ]; then
+  pass "dw doctor passes with every rule file there, names one missing outside the plugin without failing, and fails on one of the plugin's own"
+else
+  fail "dw doctor's rule files: all there '$doctor_all' | missing outside the plugin '$doctor_outside' | missing in the plugin '$doctor_own'"
+fi
+
+# Value: protects=issue 101: dw and the bridges read scripts/rules the same way, so what dw rules lists is what
+#   the agent is handed: the same names for the harness, and the same files found or missing;
+#   fails_when=the list's reader in scripts/dw (bash) and the one in hooks/rules.ts (bundled into the Antigravity
+#   bridge) disagree on a name, on the harness a file is for, or on where a path under ~ is;
+#   seam=the real scripts/agy-hook and the committed packages/agy-bridge/dist/bridge.mjs at PreInvocation in a
+#   scratch state folder, whose record names what it handed over, against dw's own cmd_rules, with one home folder;
+#   no_claim=the Claude Code Bridge, which reads the list with the same hooks/rules.ts (hooks/register.test.ts)
+if command -v node >/dev/null 2>&1; then
+  # Arrange: an Antigravity session that owns a walkthrough with a live HUD and was handed nothing
+  parity_home="$scratch/rules-parity"
+  mkdir -p "$parity_home/bridge"
+  printf 'conv-parity' > "$parity_home/bridge/owner"
+  printf 'antigravity\n' > "$parity_home/bridge/harness"
+  printf 'gen-parity\n' > "$parity_home/bridge/watch.gen"
+  printf 'off' > "$parity_home/bridge/stop"
+  printf '%s\n' "$(date +%s)" > "$parity_home/hud.alive"
+  # Act
+  HOME="$scratch/rules-home" DW_HOME="$parity_home" scripts/agy-hook PreInvocation <<< '{"conversationId":"conv-parity","rootConversationId":"conv-parity","invocationNum":1}' > "$parity_home/pre.out" 2>/dev/null
+  parity_bridge="$(jq -r '[.files[].name] | join(" ")' "$parity_home/bridge/rules.json" 2>/dev/null) | missing: $(jq -r '.missing | join(" ")' "$parity_home/bridge/rules.json" 2>/dev/null)"
+  HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-parity in_dw cmd_rules
+  parity_dw="$(printf '%s\n' "$out" | awk '/^  / && $2 != "MISSING" { printf "%s%s", sep, $1; sep = " " }') | missing: $(printf '%s\n' "$out" | awk '/^  / && $2 == "MISSING" { printf "%s%s", sep, $1; sep = " " }')"
+  parity_injected=$(jq -r '.injectSteps[0].userMessage' "$parity_home/pre.out" 2>/dev/null | grep -c '^===== ')
+  # Assert
+  if [ "$parity_bridge" = "skill antigravity this-mac notes pitfalls hud explainer-markup records handout debug | missing: agent-desktop agent-desktop-macos" ] \
+    && [ "$parity_dw" = "$parity_bridge" ] && [ "$parity_injected" = 12 ]; then
+    pass "the Antigravity bridge hands over the files dw rules lists for the harness, and both miss the same ones"
+  else
+    fail "the rule files of the bridge and of dw rules: the bridge '$parity_bridge' | dw rules '$parity_dw' | file lines in the injected message: $parity_injected (12)"
+  fi
+else
+  unchecked "the Antigravity bridge hands over the files dw rules lists (node is not installed)"
+fi
+
 echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
 # A stand-in IDE: three app bundles (a JetBrains IDE of its own, PhpStorm and a text editor that is no IDE), a
 # project, and its state in files: the file the editor shows and its caret line (set by the launcher's stand-in),
@@ -7562,6 +7709,60 @@ exit 1" ]; then
   pass "scripts/check passes a tree where only the Handout's side imports the masker, and names an import in the Bridge and a masker of dw's or the HUD's"
 else
   fail "masks_only_for_a_handout: clean '$masks_clean' / an import in the Bridge '$masks_import' / a masker in dw '$masks_dw' / one in the HUD '$masks_hud'"
+fi
+
+echo "== scripts/check: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the agent to no file (issue 101)"
+# rules_reach_the_agent cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
+rules_lint() {
+  # shellcheck source=/dev/null
+  (source "$scratch/rules-reach.sh" && rules_reach_the_agent "$1" 2>&1; printf 'exit %s' "$?")
+}
+sed -n '/^rules_reach_the_agent() {$/,/^}$/p' scripts/check > "$scratch/rules-reach.sh"
+# Value: protects=the step of scripts/check that keeps the hand-over whole (issue 101): a guide under references/
+#   that the list forgets would reach no agent, a listed file that is gone would be handed over as "missing", and a
+#   pointer in SKILL.md would bring back the rule nobody followed ("read this file first");
+#   fails_when=a new guide is added under references/ and not listed and the step passes, a listed file of the
+#   plugin is gone and the step passes, SKILL.md tells the agent to read a file and the step passes, or the step
+#   fails on what is allowed: a file for one harness alone, a path under ~, developing.md, incidents.md, the line
+#   for Antigravity, and the sentence that says where a new fact is written;
+#   seam=rules_reach_the_agent cut out of scripts/check by sed and run over trees of the case's own, and over this
+#   repository;
+#   no_claim=that a bridge hands the list's files over (hooks/register.test.ts, packages/agy-bridge's bridge.spec.ts)
+# Arrange: a tree as the rule wants it, one with a guide the list forgets, one with a listed file gone, one with a pointer in SKILL.md
+for tree in rules-clean rules-forgotten rules-gone rules-pointer; do
+  mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/references"
+  printf '%s\n' '# The rule files' 'skill        SKILL.md' 'antigravity  references/antigravity.md   antigravity' 'hud          references/hud.md   # the HUD' \
+    'notes        ~/.config/desktop-walkthrough/notes.md' > "$scratch/$tree/scripts/rules"
+  printf '%s\n' '# Manual' 'On Antigravity, read `references/antigravity.md` before anything else.' \
+    'Write a fact about this Mac into `references/this-mac.md`.' 'The thread is spread over the screen.' > "$scratch/$tree/SKILL.md"
+  for guide in antigravity hud developing incidents; do printf '# %s\n' "$guide" > "$scratch/$tree/references/$guide.md"; done
+done
+printf '# Records\n' > "$scratch/rules-forgotten/references/records.md"
+rm "$scratch/rules-gone/references/hud.md"
+printf '%s\n' 'Read `references/hud.md` first.' 'A Handout that fails → `references/handout.md`.' >> "$scratch/rules-pointer/SKILL.md"
+# Act
+rules_clean=$(rules_lint "$scratch/rules-clean")
+rules_forgotten=$(rules_lint "$scratch/rules-forgotten")
+rules_file_gone=$(rules_lint "$scratch/rules-gone")
+rules_pointer=$(rules_lint "$scratch/rules-pointer")
+rules_here=$(rules_lint .)
+# Assert
+rules_rule="the plugin hands the rules to the agent (issue 101): name the file in scripts/rules, and take the pointer out of SKILL.md"
+if [ "$rules_clean" = "exit 0" ] \
+  && [ "$rules_forgotten" = "references/records.md is in no line of scripts/rules: the plugin hands it to no agent
+${rules_rule}
+exit 1" ] \
+  && [ "$rules_file_gone" = "scripts/rules: 'hud' names references/hud.md, which is not there
+${rules_rule}
+exit 1" ] \
+  && [ "$rules_pointer" = 'SKILL.md:5:Read `references/hud.md` first.
+SKILL.md:6:A Handout that fails → `references/handout.md`.
+'"${rules_rule}"'
+exit 1' ] \
+  && [ "$rules_here" = "exit 0" ]; then
+  pass "scripts/check passes a tree whose guides are all in scripts/rules, and names a guide the list forgets, a listed file that is gone and a pointer in SKILL.md"
+else
+  fail "rules_reach_the_agent: clean '$rules_clean' / a guide the list forgets '$rules_forgotten' / a listed file gone '$rules_file_gone' / a pointer in SKILL.md '$rules_pointer' / this repository '$rules_here'"
 fi
 
 echo "== scripts/check: HUD.usableFrame is the one reader of a screen's visible frame"

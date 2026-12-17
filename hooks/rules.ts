@@ -146,7 +146,7 @@ export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
   const files: { name: string; chars: number }[] = []
   const missing: string[] = []
   const parts: string[] = [
-    `${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Nothing in them asks you to read a file.`,
+    `${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.`,
   ]
   for (const { file, text } of texts) {
     // A file that could not be read is said, not passed over

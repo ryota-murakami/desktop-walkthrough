@@ -1,6 +1,6 @@
 # The HUD: what the user sees and can do
 
-Read this when the user asks about the HUD, when something on it is missing or out of place, or before you tell them where to look or what to press. `GLOSSARY.md` holds the names.
+For when the user asks about the HUD, when something on it is missing or out of place, and before you tell them where to look or what to press.
 
 ## Surfaces
 
