@@ -8417,12 +8417,14 @@ fi
 # Act
 held_pitfalls=$(pitfalls_held_by_lint references/pitfalls.md)
 held_incidents=$(pitfalls_held_by_lint references/incidents.md)
-held_runs=$(grep -cE '^run "references/(pitfalls|incidents)\.md: every row names the check that holds it" pitfalls_held_by references/(pitfalls|incidents)\.md$' scripts/check)
+# Each file's run is counted by itself: two runs on one file are not a run on each
+held_runs_pitfalls=$(grep -cFx 'run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md' scripts/check)
+held_runs_incidents=$(grep -cFx 'run "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md' scripts/check)
 # Assert
-if [ "$held_pitfalls" = "exit 0" ] && [ "$held_incidents" = "exit 0" ] && [ "$held_runs" = 2 ]; then
+if [ "$held_pitfalls" = "exit 0" ] && [ "$held_incidents" = "exit 0" ] && [ "$held_runs_pitfalls" = 1 ] && [ "$held_runs_incidents" = 1 ]; then
   pass "every row of references/pitfalls.md and of references/incidents.md names a check that exists, and scripts/check runs the step on both"
 else
-  fail "the Held by step on the two files: pitfalls.md '$held_pitfalls' | incidents.md '$held_incidents' | lines of scripts/check that run it: $held_runs (2)"
+  fail "the Held by step on the two files: pitfalls.md '$held_pitfalls' | incidents.md '$held_incidents' | lines of scripts/check that run it: on pitfalls.md $held_runs_pitfalls (1), on incidents.md $held_runs_incidents (1)"
 fi
 
 # Value: protects=issue 84: a question holds a row only when its written answers prove its patterns: the good answer

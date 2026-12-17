@@ -5,7 +5,7 @@
 ## The rhythm of one Pause
 
 1. `dw say` what you are about to do in the browser, then do it.
-2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again. Exit 130: the user pressed stop. Exit 75 without that line: the user sent a message; read it first.
+2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again. Exit 130: the user pressed stop. Exit 75 without that line: the user is typing or sent a message. Do what the command's line says (`dw gate` waits for them), read the message if one came, then wait again.
 3. `dw front <the IDE window of the paused session>`.
 4. `dw debug show <name> --title "<what runs here>" --meaning <file.md>`. The meaning is a few sentences: what the line is for, why it runs now, what changes on screen next. Each Pause is a step of the section's run (the Note's Stepper and the page's list show the Pauses so far): type no count into the title. `--no-step` shows a Pause that is no step; showing the same Pause again rewrites its step.
 5. `dw say` where to look, then `dw wait-user --read --step`. After `--no-step`: `dw wait-user --read "<what to read>"`.
