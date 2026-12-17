@@ -350,6 +350,8 @@ function baseName(word: string): string {
  */
 function unwrapped(cmd: SimpleCommand): SimpleCommand {
   if (!WRAPPERS.has(baseName(cmd.exe))) return cmd
+  // `command -v agent-desktop` asks where a program is: it runs nothing
+  if (baseName(cmd.exe) === 'command' && (cmd.firstArg === '-v' || cmd.firstArg === '-V')) return cmd
   const at = cmd.words.findIndex((word) => /^\$\{?DW\}?$/.test(word) || baseName(word) === 'dw' || baseName(word) === 'agent-desktop')
   if (at === -1) return cmd
   const words = cmd.words.slice(at + 1)

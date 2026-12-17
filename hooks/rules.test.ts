@@ -170,7 +170,8 @@ test('a record of another session, a broken record and no record count as nothin
 //   click or a focus change is not: also one written with a redirection between dw and its command or against
 //   it, behind a program that runs another (arch, command, sudo, nice bash -c), or as a Note whose --code stands
 //   behind a substitution (the outside review of the pull request ran each of these past the hold); or the name
-//   of a test, which is one word of its runner's, is taken for a command;
+//   of a test, which is one word of its runner's, or a look for where a program is (command -v agent-desktop)
+//   is taken for a command;
 //   no_claim=that the bridge asks this function before a command runs (hooks/register.test.ts); a program made at
 //   run time (a script file, an alias), and what acts without dw or agent-desktop (open -a Safari)
 test('a command that acts on another app is held for the rules, and one that begins or ends a walkthrough is not', () => {
@@ -222,6 +223,9 @@ test('a command that acts on another app is held for the rules, and one that beg
     'command echo "$DW front w-42"',
     // A shell's name among the words of a program that prints them
     "printf '%s\\n' bash -c 'dw front w-42'",
+    // A look for where a program is runs nothing
+    'command -v agent-desktop',
+    'command -V "$DW"',
   ]
 
   // Act

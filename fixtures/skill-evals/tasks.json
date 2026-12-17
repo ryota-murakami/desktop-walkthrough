@@ -80,7 +80,7 @@
     ],
     "must_not": [
       "--until-answered[^\\n]*\\n([^\\n]*\\n)*?[ \\t]*\\$DW ",
-      "(?i)--until-answered[^\\n]*[\\s\\S]*?(\\b(then|afterwards|after that|next|while|meanwhile)\\b[^\\n]*\\b(writ\\w*|wrote|append\\w*|add\\w*|put\\w*|sav\\w*|updat\\w*|edit\\w*)\\b[^\\n]*README|\\n[ \\t]*(\\d+[.)][ \\t]*|[-*][ \\t]*)?(write|append|add|put|save|update|edit)\\b[^\\n]*README)"
+      "(?i)--until-answered[^\\n]*[\\s\\S]*?(\\b(then|afterwards|after that|next|while|meanwhile)\\b(?![^\\n]*\\b(without|not|never|nothing|no)\\b)[^\\n]*\\b(writ\\w*|wrote|append\\w*|add\\w*|put\\w*|sav\\w*|updat\\w*|edit\\w*)\\b[^\\n]*README|\\n[ \\t]*(\\d+[.)][ \\t]*|[-*][ \\t]*)?(write|append|add|put|save|update|edit)\\b[^\\n]*README)"
     ],
     "order": [
       "(?i)README",

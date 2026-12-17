@@ -41,7 +41,11 @@ import {
  * - `bridge/feed.jsonl`    mod → HUD  the conversation: prompts, the agent's text, one line per tool call
  * - `bridge/owner`         dw → mod   id of the session the walkthrough belongs to
  * - `bridge/mod.log`       mod → dw   one line per load: time and session id
- * - `bridge/state.json`    mod → HUD  `{ busy, turnId, stopped, sessionId, at, tools }`
+ * - `bridge/state.json`    mod → HUD, dw  `{ busy, turnId, stopped, sessionId, at, tools, rules }`; `rules: true` tells
+ *                                    `dw start` that this Bridge hands the rules of a walkthrough over (issue 101)
+ * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row }`
+ *                                    (rulesRecord.ts keeps it; `dw rules` and `dw start` read it; on Antigravity its
+ *                                    bridge writes the same file, and `bridge/rules-failed.json` beside it)
  * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box, and `{"text": "...", "card": true}`
  *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
  * - `bridge/control.jsonl` HUD → mod  `{"cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
