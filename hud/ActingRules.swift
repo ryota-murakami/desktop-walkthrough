@@ -67,14 +67,14 @@ enum BridgeAckRule {
     /// had arrived, and the user waited for an answer to a message nobody got. Called by {@link HUD.updatePending}
     /// for a message that is on its way, before anything counts as a delivery.
     ///
-    /// @param ackData - The bytes of `bridge/inbox-failed.json`, nil when there is no file.
-    /// @param ackMtime - When that file was written.
-    /// @param since - When the message was sent: an ack from before it is about another message.
+    /// @param recordData - The bytes of `bridge/inbox-failed.json`, nil when there is no file.
+    /// @param recordMtime - When that file was written.
+    /// @param since - When the message was sent: a record from before it is about another message.
     /// @returns The failed delivery, or nil when the file is older than the message, cannot be read, or says
     ///   anything else (an ack's `inbox` or `control`).
-    static func failedDelivery(ackData: Data?, ackMtime: Date?, since: Date) -> FailedDelivery? {
-        guard let ackMtime, ackMtime > since, let ackData,
-              let obj = try? JSONSerialization.jsonObject(with: ackData) as? [String: Any],
+    static func failedDelivery(recordData: Data?, recordMtime: Date?, since: Date) -> FailedDelivery? {
+        guard let recordMtime, recordMtime > since, let recordData,
+              let obj = try? JSONSerialization.jsonObject(with: recordData) as? [String: Any],
               obj["kind"] as? String == "inbox-failed" else { return nil }
         return FailedDelivery(text: obj["text"] as? String ?? "", isCard: obj["card"] as? Bool ?? false)
     }

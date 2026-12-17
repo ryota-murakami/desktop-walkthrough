@@ -105,14 +105,14 @@ extension HUD {
     /// `bridge/inbox-failed.json` names a failed delivery.
     ///
     /// @param label - The words the bar showed for the input ("メッセージ", or a button's words).
-    /// @param failed - What the ack says: the message's text, and whether it was a card's press.
+    /// @param failed - What the record says: the message's text, and whether it was a card's press.
     func noteNotDelivered(_ label: String, _ failed: BridgeAckRule.FailedDelivery) {
         pendingInput = PendingInput(label: label, route: .message, at: Date(), notSent: true)
         pendingBar.removeAllAnimations()
         pendingBar.removeFromSuperlayer()
         // A card's press is no text of the user's: its card is still there to press again
         if !failed.isCard {
-            // The Prompt the ack names, as the user wrote it; the Bridge's copy when this HUD did not send it (a
+            // The Prompt the record names, as the user wrote it; the Bridge's copy when this HUD did not send it (a
             // HUD that started since). The Bridge trims a line's text before it sends it
             let sent = sentPrompts.last { $0.inboxText.trimmingCharacters(in: .whitespacesAndNewlines) == failed.text }
             inputBox.restoreUnsent(sent?.userText ?? failed.text)
@@ -181,7 +181,7 @@ extension HUD {
             // row for the failure too
             if pending.route == .message {
                 let record = readFileSnapshot(bridgeInboxFailedPath)
-                if let failed = BridgeAckRule.failedDelivery(ackData: record?.data, ackMtime: record?.mtime, since: pending.at) {
+                if let failed = BridgeAckRule.failedDelivery(recordData: record?.data, recordMtime: record?.mtime, since: pending.at) {
                     noteNotDelivered(pending.label, failed)
                     return
                 }

@@ -370,7 +370,7 @@ func activityRuleTests(_ report: TestReport) {
 
     // Value: protects=issue 126: a bridge/inbox-failed.json that names a message the Bridge gave up is read as that, with the
     //   message's text and whether it was a card's press, and only when it was written after the message was sent;
-    //   fails_when=a failed delivery is taken for an arrival or for nothing, an ack from before the message is taken
+    //   fails_when=a failed delivery is taken for an arrival or for nothing, a record from before the message is taken
     //   for this message's, or an ordinary ack (inbox, control) or a broken file is taken for a failure;
     //   no_claim=what the HUD does with it (W177), and that the Bridge writes it (hooks/register.test.ts)
     report.test("U368", "BridgeAckRule reads a newer bridge/inbox-failed.json of a message the Bridge gave up, with its text and whether it was a card's press") { expect in
@@ -384,13 +384,13 @@ func activityRuleTests(_ report: TestReport) {
         let delivered = "{\"kind\":\"inbox\",\"at\":101000}".data(using: .utf8)
         let corrupt = "not-json".data(using: .utf8)
         // Act
-        let typed = BridgeAckRule.failedDelivery(ackData: failedTyped, ackMtime: afterSend, since: sentAt)
-        let card = BridgeAckRule.failedDelivery(ackData: failedCard, ackMtime: afterSend, since: sentAt)
-        let bare = BridgeAckRule.failedDelivery(ackData: failedBare, ackMtime: afterSend, since: sentAt)
-        let stale = BridgeAckRule.failedDelivery(ackData: failedTyped, ackMtime: beforeSend, since: sentAt)
-        let arrival = BridgeAckRule.failedDelivery(ackData: delivered, ackMtime: afterSend, since: sentAt)
-        let broken = BridgeAckRule.failedDelivery(ackData: corrupt, ackMtime: afterSend, since: sentAt)
-        let noFile = BridgeAckRule.failedDelivery(ackData: nil, ackMtime: nil, since: sentAt)
+        let typed = BridgeAckRule.failedDelivery(recordData: failedTyped, recordMtime: afterSend, since: sentAt)
+        let card = BridgeAckRule.failedDelivery(recordData: failedCard, recordMtime: afterSend, since: sentAt)
+        let bare = BridgeAckRule.failedDelivery(recordData: failedBare, recordMtime: afterSend, since: sentAt)
+        let stale = BridgeAckRule.failedDelivery(recordData: failedTyped, recordMtime: beforeSend, since: sentAt)
+        let arrival = BridgeAckRule.failedDelivery(recordData: delivered, recordMtime: afterSend, since: sentAt)
+        let broken = BridgeAckRule.failedDelivery(recordData: corrupt, recordMtime: afterSend, since: sentAt)
+        let noFile = BridgeAckRule.failedDelivery(recordData: nil, recordMtime: nil, since: sentAt)
         // Assert
         expect.equal(typed, BridgeAckRule.FailedDelivery(text: "/Users/me/a.png 見て", isCard: false), "a typed message the Bridge gave up")
         expect.equal(card, BridgeAckRule.FailedDelivery(text: "[HUD] フィードバック「読んでいます」", isCard: true), "a card's press the Bridge gave up")

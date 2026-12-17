@@ -418,11 +418,12 @@ extension ActingCheck {
         //   `HUD.updatePending` called as the HUD's 30 Hz timer calls it;
         //   no_claim=that the Bridge writes that record (hooks/register.test.ts), and a real key (P-cases)
         var w177 = Expectation()
-        /// Write what the Bridge leaves when it gives a message up: a row in the feed and the record that names it.
+        /// Write what the Bridge leaves when it gives a message up, in its order: the record that names the
+        /// message, then a row in the feed.
         func bridgeGaveUp(text: String, isCard: Bool) {
-            _ = appendLine(feedPath, ["role": "hud", "text": "✉️ メッセージを渡せませんでした", "ts": 1])
             let record: [String: Any] = ["kind": "inbox-failed", "at": 1, "text": text, "card": isCard]
             try? JSONSerialization.data(withJSONObject: record).write(to: URL(fileURLWithPath: bridgeInboxFailedPath))
+            _ = appendLine(feedPath, ["role": "hud", "text": "✉️ メッセージを渡せませんでした", "ts": 1])
             hud.updatePending()
         }
         // Arrange: a Prompt is sent and on its way
@@ -486,7 +487,7 @@ extension ActingCheck {
                    "the box's text and hint and the bar's line when the user wrote on before the Bridge gave up")
         w177.equal(afterCard, ["", "「読んでいます」を送れませんでした。\(hud.agentIdentity.app) には届いていません"],
                    "the box and the bar's line after a card's press was given up")
-        w177.equal(firstOfTwo, "先に送った文", "the box after the first of two Prompts was given up: the Prompt the ack names, not the one sent last")
+        w177.equal(firstOfTwo, "先に送った文", "the box after the first of two Prompts was given up: the Prompt the record names, not the one sent last")
         report.record("W177", "a Prompt the Bridge gave up comes back into the empty box with the hint of a Prompt not sent, the bar says it did not arrive, and a text written since or a card's press puts nothing into the box", w177)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
