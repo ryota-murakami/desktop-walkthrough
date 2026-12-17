@@ -146,7 +146,10 @@ extension ActingCheck {
             boxKeyboard(true, window: window)
             let before = hud.inputBox.text
             FileManager.default.createFile(atPath: mirrorSuspendPath, contents: Data())
-            defer { try? FileManager.default.removeItem(atPath: mirrorSuspendPath) }
+            defer {
+                try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
+                hud.refresh()
+            }
             hud.refresh()
             if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                           windowNumber: hud.mirror.windowNumber, context: nil, characters: "a",
@@ -157,6 +160,14 @@ extension ActingCheck {
                           found: draftSeen(), expected: "the Mirror visible while its box receives the key")
             expect.isTrue(exists(typingPath) && hud.inputBox.text != before, found: draftSeen(),
                           expected: "the key in the box and typing still raised")
+
+            // Commit any marked text and restore the draft before the send check.
+            hud.inputBox.textView.unmarkText()
+            boxText(before)
+            // Focus can leave after the last refresh but before dw checks typing again.
+            boxKeyboard(false, window: window)
+            expect.isTrue(!exists(typingPath) && hud.mirror.ignoresMouseEvents && hud.mirror.alphaValue == 0,
+                          found: draftSeen(), expected: "the Mirror steps aside before the click can proceed")
         }
 
         // Value: protects=issue 108, a refresh made the Input box wait for the window server on a busy Mac
