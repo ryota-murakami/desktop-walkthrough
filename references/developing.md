@@ -346,7 +346,7 @@ The Note panel (issue 78; `hud/NoteRules.swift` with U306 to U315 in `hud-tests/
 | U317 | no rectangle from narrow blue runs (a token, an inlay hint) or from the minimap's grey (`SelectionBandRule.rectangle`) | the same |
 | W106 | after two `dw note --keep` both Notes are in one panel: the second open, the first folded to its header above it, the panel as high as the open page, 4 pt and two headers, and `kept/<id>-shown.json` written | the line carries the value found and the value expected |
 | W107 | a press on the folded header opens that Note in its place, the rows keep their order, and the panel keeps its left and top edges | the same |
-| W108 | a press that moves 2 pt opens the row on release; one that moves 3 pt drags the panel by 3 pt and opens nothing | the same |
+| W108 | a press that moves 2 pt opens the row on release; one that moves 3 pt drags the panel by 3 pt and opens nothing | wait for the measured page and all fold completions. A trace in the VM showed the 3 pt move at release, then the unfinished fold moved the panel back (issue 110) |
 | W109 | × on the open Note closes it alone, its three files go, and the newest Note left opens | the same |
 | W110 | 理解した on the open Note (the page posts `understood`) closes it alone and the newest Note left opens | the same |
 | W111 | a Note without `--keep` is the last row under the kept Notes, and the next one replaces only it, with no place shown | the same |
