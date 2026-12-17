@@ -192,6 +192,7 @@ The Mirror's Input box and a modifier left set (issue 77). A modifier's flag lef
 | W101 | the box with the keyboard keeps `typing` and the typing line 40 s on; the keyboard back takes the dot away; an emptied box without the keyboard holds nothing and has no dot | the same |
 | W103 | hiding the HUD gives the box's keyboard back and lowers `typing` at once; shown again, the draft still in the box holds with the notice (giving the keyboard back is not emptying the box) | the same |
 | W104 | a Mirror concealed for a click (`mirror-suspend`) holds nothing; back within 30 s, the draft holds again | the same |
+| W184 | a suspension for a click leaves a focused Input box visible, the key goes in and `typing` stays up | the same |
 | W105 | a sent Prompt empties the box and lowers `typing` at once, and a new draft without the keyboard holds with the notice | the same |
 | W115 | while a draft keeps `typing` on, a press on a Prompt card that could not be written is said on the bar ahead of the typing line | `HUD.refresh` reads the line of a press that was not sent in the default branch only |
 | W116 | a draft in a Mirror the user closed holds nothing back, and the Mirror's button carries the dot after 30 s, also once the Mirror is open again | only a concealed Mirror counts as out of sight (`updateTypingFlag`) |
