@@ -278,10 +278,22 @@ func appendJournal(_ text: String) -> Bool {
 /// @returns False when the line could not be written: the caller says so, since the Bridge never sees it.
 @discardableResult
 func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
+    appendedLineEnd(path, object) != nil
+}
+
+/// Append one JSON object as a line, as {@link appendLine} does, and say where the line ends in the file.
+///
+/// Called for the Bridge's inbox by every control whose press goes there: the Bridge names a line by where it
+/// ends, in its ack and in its record of a delivery it gave up (issue 126).
+///
+/// @param path - `inboxPath`; made (0600) when missing.
+/// @param object - The record, written with sorted keys.
+/// @returns The file's offset right behind the line; nil when the line could not be written.
+func appendedLineEnd(_ path: String, _ object: [String: Any]) -> Int? {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-          let line = String(data: data, encoding: .utf8) else { return false }
-    return SharedFile.append(line + "\n", to: path, create: true)
+          let line = String(data: data, encoding: .utf8) else { return nil }
+    return SharedFile.appendedThrough(line + "\n", to: path, create: true)
 }
 
 /// Drag handle: dragging it moves the window it sits in (the grip of the bar and of each panel),
@@ -483,6 +495,14 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
+    /// The inputs whose lines this HUD wrote into the Bridge's inbox, oldest first, twenty at most. When the Bridge
+    /// gives a delivery up, its record names where the line ends, and this says which input that was
+    /// ({@link HUD.noteFailedDeliveries}). Filled by {@link HUD.rememberSent}.
+    var sentInputs: [SentInput] = []
+    /// When `bridge/inbox-failed.json` was written, as it was read last: it is read again only once it changed.
+    var failedRecordSeen: Date?
+    /// A delivery the Bridge gave up, for the 6 s the bar says so: the input's words, and when it was noticed.
+    var notDeliveredNotice: (label: String, at: Date)?
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()
@@ -1210,7 +1230,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // The symbol before the line says what kind of line it is; the agent's own narration has none
         let status: (symbol: String?, tint: NSColor, text: String)
         switch m {
-        case "stopped": status = ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
+        // A message that did not go is said ahead of the line that asks for a message: the user has just sent one
+        case "stopped": status = notSentStatus() ?? ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
         // What a press of the user's just did is said ahead of the typing line: a card or the settings card takes no
         // keyboard from the Mirror's Input box, so `typing` is still on then
         case "typing": status = notSentStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) }

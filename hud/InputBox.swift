@@ -693,6 +693,28 @@ final class InputBox: NSView, NSTextViewDelegate {
         onRelease()
     }
 
+    /// Put a Prompt the Bridge could not hand to the session back into the box, and say under it that it was not
+    /// sent (issue 126).
+    ///
+    /// Why it exists: a Prompt leaves the box once its line is in the inbox. When the Bridge then gave it up, the
+    /// text was gone and nothing said so. An empty box gets the text back as an edit of its own (Command-Z takes
+    /// it out again), caret at its end, with the hint of a Prompt that was not sent: Return sends it again. A box
+    /// the user has written in since keeps what it holds, and the Prompt is one Up away in the history; no hint
+    /// is shown then, since it would stand under another text. Called by {@link HUD.noteNotDelivered}.
+    ///
+    /// @param text - The Prompt as the user sent it.
+    /// @returns True when the text is in the box now.
+    @discardableResult
+    func restoreUnsent(_ text: String) -> Bool {
+        guard !text.isEmpty, textView.string.isEmpty, !textView.hasMarkedText() else { return false }
+        showRecalled(text)
+        syncAfterEdit()
+        // After the look at the edit, which ends every notice about the text from before
+        rule.didNotSend()
+        refresh()
+        return true
+    }
+
     /// Put a Prompt of the history into the box (Up, Down), or the empty text its walk ends on, as an edit that
     /// undo can take back, caret at its end.
     ///

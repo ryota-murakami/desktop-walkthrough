@@ -33,7 +33,8 @@ extension ActingCheck {
     }
 
     /// W150 to W158, the cases the design review of the built box added (W163 to W170), the three of the review
-    /// before the pull request (W171 to W173), and the three of the pull request's own reviews (W174 to W176).
+    /// before the pull request (W171 to W173), the three of the pull request's own reviews (W174 to W176), and a
+    /// Prompt the Bridge gave up (W177, issue 126).
     func phaseInputBox() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -404,6 +405,213 @@ extension ActingCheck {
         w176.equal(oneCodePoint, [0x63, 0x61, 0x66, 0xC3, 0xA9], "the Draft file's bytes for café with é in one code point")
         w176.equal(twoCodePoints, [0x63, 0x61, 0x66, 0x65, 0xCC, 0x81], "the Draft file's bytes once é is an e and a combining accent")
         report.record("W176", "the Draft's file follows the box byte for byte when only a letter's code points change", w176)
+
+        // W177. Value: protects=issue 126: a Prompt the Bridge could not hand to the session is lost nowhere and said:
+        //   it comes back into the empty box with the hint of a Prompt that was not sent, the bar says that it did not
+        //   arrive (also while Stop is on, and when Stop is pressed right after), and Return sends it again; a box the
+        //   user has written in since keeps its text; the failure is said of the input whose line the record names,
+        //   and another input sent since keeps its own progress; a row in the feed, or the ack of an earlier line, is
+        //   no delivery; the Playground mark the line used up is back for the next try;
+        //   fails_when=the bar says the message arrived because the feed got a row (the user waited for an answer to a
+        //   message nobody got, 2026-12-17) or because an earlier line was acked, the text is gone from the box, a text
+        //   the user wrote since is replaced, the Prompt sent last comes back in place of the one that was given up, a
+        //   button pressed since is said to have failed, the first of two equal Prompts (which arrived) is taken for
+        //   the second, the line's reminder comes back into the box as if the user had written it, the next try goes
+        //   without the reminder, or the stopped line hides that nothing went;
+        //   why_new=W152 is a Prompt whose inbox line could not be written: nothing left the box there;
+        //   seam=bridge/inbox-failed.json, bridge/feed.jsonl and bridge/ack written as the Bridge writes them, with the
+        //   places of the lines the box really wrote; `HUD.updatePending` called as the HUD's 30 Hz timer calls it;
+        //   no_claim=that the Bridge writes that record (hooks/register.test.ts), which input a record names by its
+        //   bytes (U369), the card's own controls (W178), and a real key (P-cases)
+        var w177 = Expectation()
+        /// The inbox's size: where its last line ends.
+        func inboxSize() -> Int { ((try? FileManager.default.attributesOfItem(atPath: inboxPath))?[.size] as? Int) ?? 0 }
+        /// The deliveries the Bridge has given up so far in this case, as its record lists them.
+        var givenUp: [[String: Any]] = []
+        /// Write what the Bridge leaves when it gives a message up, in its order: the record that lists it, then a
+        /// row in the feed.
+        func bridgeGaveUp(text: String, lineEnd: Int, isCard: Bool = false) {
+            givenUp.append(["at": Date().timeIntervalSince1970 * 1000, "startOffset": 0, "offset": lineEnd, "text": text, "card": isCard])
+            try? JSONSerialization.data(withJSONObject: ["failed": givenUp]).write(to: URL(fileURLWithPath: bridgeInboxFailedPath))
+            _ = appendLine(feedPath, ["role": "hud", "text": "✉️ メッセージを渡せませんでした", "ts": 1])
+            hud.updatePending()
+        }
+        /// Write the ack the Bridge leaves when it handed a line over: how far it has read the inbox.
+        func bridgeAcked(through lineEnd: Int) {
+            let ack: [String: Any] = ["kind": "inbox", "at": Date().timeIntervalSince1970 * 1000, "startOffset": 0, "offset": lineEnd]
+            try? JSONSerialization.data(withJSONObject: ack).write(to: URL(fileURLWithPath: bridgeAckPath))
+            hud.updatePending()
+        }
+        /// The text of the inbox's last line.
+        func lastInboxText() -> String {
+            let lines = ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n")
+            guard let last = lines.last,
+                  let line = try? JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any] else { return "" }
+            return line["text"] as? String ?? ""
+        }
+        /// How the input the bar follows stands: "none", or its words with "on its way" or "arrived".
+        func progress() -> String {
+            guard let pending = hud.pendingInput else { return "none" }
+            return "\(pending.label) \(pending.delivered == nil ? "on its way" : "arrived")"
+        }
+        /// Send a Prompt from the box with Return, and say where its line ends in the inbox.
+        func send(_ text: String) -> Int {
+            boxText(text)
+            settle()
+            hud.inputBox.press(.enter(shift: false, option: false))
+            // The Bridge gives a line up, or acks it, some time after it was sent
+            spin(0.05)
+            return inboxSize()
+        }
+        /// Begin the next part with nothing on its way and nothing said.
+        func startOver() {
+            hud.pendingInput = nil
+            hud.notDeliveredNotice = nil
+            boxText("")
+            settle()
+        }
+        for path in [bridgeAckPath, bridgeInboxFailedPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
+        hud.sentInputs = []
+        hud.failedRecordSeen = nil
+        // Arrange: a Prompt is sent and on its way
+        boxKeyboard(true, window: window)
+        startOver()
+        let linesBeforeFirst = inboxLineCount
+        let firstEnd = send("/Users/me/Desktop/a.png Issue登録")
+        let sentOnce = [hud.inputBox.text, "\(inboxLineCount - linesBeforeFirst) line"]
+        // Act: the conversation's own row comes into the feed while the Bridge still tries
+        _ = appendLine(feedPath, ["role": "agent", "text": "調べています", "ts": 1])
+        hud.updatePending()
+        let afterFeedRow = progress()
+        // Act: the Bridge acks the line before this one
+        bridgeAcked(through: firstEnd - 1)
+        let afterEarlierAck = progress()
+        // Act: the Bridge gives the Prompt up
+        spin(0.05)
+        bridgeGaveUp(text: "/Users/me/Desktop/a.png Issue登録", lineEnd: firstEnd)
+        settle()
+        let cameBack = [hud.inputBox.text, boxHint, "red \(hud.inputBox.hintLabel.textColor == InputBox.notSentColour)",
+                        hud.label.stringValue, progress()]
+        // Act: Return sends it again, and this time the session takes it
+        hud.inputBox.press(.enter(shift: false, option: false))
+        let sentAgain = [hud.inputBox.text, "\(inboxLineCount - linesBeforeFirst) lines", "said \(hud.notDeliveredNotice != nil)"]
+        spin(0.05)
+        bridgeAcked(through: inboxSize())
+        let arrived = progress()
+        // Act: the next Prompt is given up after the user wrote on
+        startOver()
+        let secondEnd = send("二通目")
+        boxText("その後に書いた文")
+        settle()
+        bridgeGaveUp(text: "二通目", lineEnd: secondEnd)
+        settle()
+        let writtenSince = [hud.inputBox.text, boxHint, hud.label.stringValue]
+        // Act: a Prompt is sent, then a card's button is pressed (its line written as the card writes it), and the
+        // Bridge gives the Prompt up
+        startOver()
+        let beforeButtonEnd = send("ボタンの前に送った文")
+        let pressedAt = Date()
+        let buttonText = "[HUD] フィードバック「読んでいます」"
+        let buttonEnd = appendedLineEnd(inboxPath, ["text": buttonText, "card": true]) ?? -1
+        hud.rememberSent("読んでいます", inboxText: buttonText, inboxEnd: buttonEnd, at: pressedAt)
+        hud.notePending("読んでいます", route: .message, at: pressedAt)
+        spin(0.05)
+        bridgeGaveUp(text: "ボタンの前に送った文", lineEnd: beforeButtonEnd)
+        settle()
+        let promptBeforeButton = [hud.inputBox.text, hud.label.stringValue, progress()]
+        // Act: two Prompts are sent one after the other, the Bridge gives the first up, and hands the second over
+        startOver()
+        let firstOfTwoEnd = send("先に送った文")
+        let secondOfTwoEnd = send("後に送った文")
+        bridgeGaveUp(text: "先に送った文", lineEnd: firstOfTwoEnd)
+        settle()
+        let firstOfTwo = [hud.inputBox.text, hud.label.stringValue, progress()]
+        spin(0.05)
+        bridgeAcked(through: secondOfTwoEnd)
+        let secondOfTwo = progress()
+        // Act: one text is sent twice: the first arrives, the Bridge gives the second up
+        startOver()
+        let sameFirstEnd = send("同じ文")
+        bridgeAcked(through: sameFirstEnd)
+        let sameFirst = progress()
+        startOver()
+        let sameSecondEnd = send("同じ文")
+        bridgeGaveUp(text: "同じ文", lineEnd: sameSecondEnd)
+        settle()
+        let sameTextSentTwice = [sameFirst, hud.inputBox.text, progress(),
+                             "the first is still remembered \(hud.sentInputs.contains { $0.inboxEnd == sameFirstEnd })",
+                             "the second is still remembered \(hud.sentInputs.contains { $0.inboxEnd == sameSecondEnd })"]
+        // Act: a record names another text at the place of this HUD's line (another walkthrough's Bridge wrote it late)
+        startOver()
+        let ownEnd = send("この HUD が送った文")
+        bridgeGaveUp(text: "前の walkthrough の文", lineEnd: ownEnd)
+        settle()
+        let anotherText = [hud.inputBox.text, "said \(hud.notDeliveredNotice != nil)", progress()]
+        // Act: a Prompt that carries the Playground reminder is given up; no card is on screen, the mark names its own
+        startOver()
+        let markBefore = "w177-card \(Int(Date().timeIntervalSince1970) - 600)"
+        try? markBefore.write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
+        let reminderEnd = send("戻りました")
+        let carried = lastInboxText()
+        let markWhileOnItsWay = exists(askPlaygroundPath)
+        bridgeGaveUp(text: carried, lineEnd: reminderEnd)
+        settle()
+        let afterReminder = [hud.inputBox.text, "carried a reminder \(carried != "戻りました" && carried.hasPrefix("戻りました\n"))",
+                             "mark while on its way \(markWhileOnItsWay)",
+                             (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? "(no mark)"]
+        try? FileManager.default.removeItem(atPath: askPlaygroundPath)
+        // Act: Stop is on, the Prompt that should go on is sent, and the Bridge gives it up
+        startOver()
+        Session.stop(true)
+        let stoppedEnd = send("再開してください")
+        bridgeGaveUp(text: "再開してください", lineEnd: stoppedEnd)
+        settle()
+        let whileStopped = [hud.inputBox.text, hud.label.stringValue]
+        Session.stop(false)
+        // Act: the Bridge gives a Prompt up, and Stop is pressed right after: the Stop is on its way, as the stop
+        // button notes it
+        startOver()
+        let beforeStopEnd = send("停止の前に送った文")
+        bridgeGaveUp(text: "停止の前に送った文", lineEnd: beforeStopEnd)
+        settle()
+        Session.stop(true)
+        hud.notePending("停止", route: .stop, at: Date())
+        let stopRightAfter = hud.label.stringValue
+        Session.stop(false)
+        startOver()
+        window.isKey = false
+        pass(2.1)
+        // Assert
+        let notArrived = "「メッセージ」を送れませんでした。\(hud.agentIdentity.app) には届いていません"
+        w177.equal(sentOnce, ["", "1 line"], "the box and the inbox after Return")
+        w177.equal(afterFeedRow, "メッセージ on its way", "the Prompt's progress after the feed got a row of the conversation's own")
+        w177.equal(afterEarlierAck, "メッセージ on its way", "the Prompt's progress after the Bridge acked the line before it")
+        w177.equal(cameBack, ["/Users/me/Desktop/a.png Issue登録", "送信できませんでした · ⏎ でもう一度", "red true", notArrived, "none"],
+                   "the box's text and hint, the bar's line and the progress after the Bridge gave the Prompt up")
+        w177.equal(sentAgain, ["", "2 lines", "said false"], "the box, the inbox and the line of the failure after Return on the text that came back")
+        w177.equal(arrived, "メッセージ arrived", "the progress once the Bridge acked the second try's line")
+        w177.equal(writtenSince, ["その後に書いた文", "⇧⏎ 改行 · Esc 2 回で消去", notArrived],
+                   "the box's text and hint and the bar's line when the user wrote on before the Bridge gave up")
+        w177.equal(promptBeforeButton, ["ボタンの前に送った文", notArrived, "読んでいます on its way"],
+                   "the box, the bar's line and the button's progress when a Prompt sent before a button's press was given up")
+        w177.equal(firstOfTwo, ["先に送った文", notArrived, "メッセージ on its way"],
+                   "the box, the bar's line and the second Prompt's progress after the first of two was given up")
+        w177.equal(secondOfTwo, "メッセージ arrived", "the second Prompt's progress once the Bridge acked its line")
+        w177.equal(sameTextSentTwice, ["メッセージ arrived", "同じ文", "none", "the first is still remembered true", "the second is still remembered false"],
+                   "the first send's progress, then the box, the progress and what is remembered after the second send of the same text was given up")
+        w177.equal(anotherText, ["", "said false", "メッセージ on its way"],
+                   "the box, the line of a failure and the progress after a record that names another text at this line's place")
+        w177.equal(afterReminder, ["戻りました", "carried a reminder true", "mark while on its way false", markBefore],
+                   "the box, the line that went out, and ask-playground after a Prompt that carried the reminder was given up")
+        w177.equal(whileStopped, ["再開してください", notArrived], "the box and the bar's line when the Prompt sent after a Stop was given up")
+        w177.equal(stopRightAfter, notArrived, "the bar's line when Stop is pressed right after the Bridge gave a Prompt up")
+        report.record("W177", "a Prompt the Bridge gave up comes back into the empty box and is said on the bar, of the input whose line the record names; another input keeps its progress, a feed row or an earlier line's ack is no delivery, and the Playground mark is back", w177)
+        hud.pendingInput = nil
+        hud.notDeliveredNotice = nil
+        hud.sentInputs = []
+        hud.failedRecordSeen = nil
+        hud.pendingBar.removeFromSuperlayer()
+        for path in [bridgeAckPath, bridgeInboxFailedPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
 
         // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
         //   written: the row says the Draft is not saved and the file keeps the last text that fit;

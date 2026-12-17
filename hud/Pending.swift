@@ -1,6 +1,7 @@
 // Delivery progress of the HUD: after the user presses a button (an answer, a feedback button, stop)
 // or sends a message, the bar shows that the input is on its way, that the session took it, and it
-// goes away once the agent has visibly reacted; or, when its file could not be written, that it was not sent. Methods of the HUD class; stored state is in HUD.swift.
+// goes away once the agent has visibly reacted; or, when its file could not be written or the Bridge gave its
+// delivery up, that it was not sent. Methods of the HUD class; stored state is in HUD.swift.
 import AppKit
 import Darwin
 import QuartzCore
@@ -21,6 +22,9 @@ private func readFileSnapshot(_ path: String) -> (data: Data, mtime: Date)? {
 
 /// Written by the bridge mod after it handed a HUD message or a stop to the session: `{"kind", "at"}`.
 let bridgeAckPath = "\(bridgeDir)/ack"
+/// Written by the Claude Code Bridge after it gave a HUD message up (five tries): `{"kind": "inbox-failed", "at",
+/// "text", "card"}`. A file of its own: the ack of the message behind it would write over it at once (issue 126).
+let bridgeInboxFailedPath = "\(bridgeDir)/inbox-failed.json"
 /// Active harness written by `scripts/dw start` (`"claude"` or `"antigravity"`).
 let bridgeHarnessPath = "\(bridgeDir)/harness"
 /// Rewritten by the bridge mod at every tool call of the owning session: the agent is doing something.
@@ -54,6 +58,30 @@ struct PendingInput {
     /// True when the input could not be written for the session ({@link HUD.noteNotSent}): nothing travels,
     /// and the bar says so for a few seconds.
     var notSent = false
+    /// For a line in the Bridge's inbox: where it ends there ({@link SentInput.inboxEnd}). The ack that counts
+    /// as its delivery says that the Bridge has read that far; nil when the input is no such line.
+    var inboxEnd: Int?
+}
+
+/// An input whose line this HUD wrote into the Bridge's inbox.
+///
+/// Why it exists: the Bridge names a line of the inbox by where it ends, in its ack and in its record of a
+/// delivery it gave up. This says which input that line was: what the bar called it, what the user had written
+/// (the line may carry a Playground reminder behind it), and which mark the line used up. Created by
+/// {@link HUD.rememberSent}; read by {@link HUD.notePending} and {@link HUD.noteFailedDeliveries}.
+struct SentInput {
+    /// The text of the line.
+    let inboxText: String
+    /// Where the line ends in the inbox: the file's offset right behind it.
+    let inboxEnd: Int
+    /// What the user wrote in the Input box; nil for a press on a card.
+    let userText: String?
+    /// The words the bar shows for the input ("メッセージ", or a button's words).
+    let label: String
+    /// When it was sent: the time {@link HUD.notePending} got for it.
+    let at: Date
+    /// The contents of `ask-playground` that the line used up as its reminder; nil when it carried none.
+    let playgroundMark: String?
 }
 
 extension HUD {
@@ -64,8 +92,15 @@ extension HUD {
     /// @param label - The words on the pressed control (shown back to the user).
     /// @param route - How it travels (decides what counts as "arrived").
     /// @param at - Timestamp captured before publishing the input so an immediate ack is not rejected as stale.
-    func notePending(_ label: String, route: PendingInput.Route, at: Date = Date()) {
+    /// @param byUser - False when the HUD sends on its own (an answer taken back from a `dw` that ended): the line
+    ///   of a delivery that was given up then stays, since the user did nothing that answers it.
+    func notePending(_ label: String, route: PendingInput.Route, at: Date = Date(), byUser: Bool = true) {
         pendingInput = PendingInput(label: label, route: route, at: at)
+        // A line of the inbox is known by where it ends: remembered for this very send a moment ago
+        if route == .message { pendingInput?.inboxEnd = sentInputs.last { $0.at == at }?.inboxEnd }
+        // The line of an earlier delivery that was given up makes way for the input the user has just sent; not
+        // for a Stop, which sends nothing in its place
+        if byUser, route != .stop { notDeliveredNotice = nil }
         if pendingBar.superlayer == nil {
             pendingBar.anchorPoint = .zero
             pendingBar.zPosition = 10
@@ -93,11 +128,81 @@ extension HUD {
         refresh()
     }
 
-    /// The status of an input that never left the HUD, for the 6 s its line shows; nil otherwise.
+    /// Remember an input whose line is in the inbox, for the case that the Bridge gives its delivery up.
     ///
-    /// Called by {@link pendingStatus}, and by {@link HUD.refresh} ahead of the typing line: a press on a card
-    /// takes no keyboard from the Mirror's Input box, so `typing` is still on when the press fails.
+    /// Called by every control that writes a line into the inbox, right after the line is written.
+    ///
+    /// @param label - The words the bar shows for the input.
+    /// @param inboxText - The text of the line.
+    /// @param inboxEnd - Where the line ends in the inbox ({@link appendedLineEnd}).
+    /// @param userText - What the user wrote in the Input box; nil for a press on a card.
+    /// @param playgroundMark - The contents of `ask-playground` the line used up; nil when it carried no reminder.
+    /// @param at - When it was sent: the time {@link notePending} gets for it.
+    func rememberSent(_ label: String, inboxText: String, inboxEnd: Int, userText: String? = nil, playgroundMark: String? = nil, at: Date) {
+        sentInputs.append(SentInput(inboxText: inboxText, inboxEnd: inboxEnd, userText: userText, label: label, at: at,
+                                    playgroundMark: playgroundMark))
+        if sentInputs.count > 20 { sentInputs.removeFirst(sentInputs.count - 20) }
+    }
+
+    /// Look for a delivery the Bridge gave up, and say it of the input it names (issue 126).
+    ///
+    /// Why it exists: a message that begins with `/` was tried five times and dropped, the bar said it had
+    /// arrived, and the text was gone from the box. The look is made whatever is on its way: any row the feed got
+    /// during the tries may have counted as the delivery already, and by the fifth try another input may be the
+    /// one the bar follows. The record lists the deliveries given up so far: each is said once, since its input
+    /// is forgotten when it is said, and one that names no input of this HUD (another walkthrough's, an earlier
+    /// run's) is passed over. Called by {@link updatePending}, about thirty times a second: the file is read
+    /// only when it was written since the last look.
+    func noteFailedDeliveries() {
+        guard !sentInputs.isEmpty, let writtenAt = mtime(bridgeInboxFailedPath) else { return }
+        if let seen = failedRecordSeen, writtenAt <= seen { return }
+        // A record that is half written is read again at the next look
+        guard let record = readFileSnapshot(bridgeInboxFailedPath),
+              let failed = BridgeAckRule.failedDeliveries(recordData: record.data) else { return }
+        failedRecordSeen = record.mtime
+        for delivery in failed {
+            let sent = sentInputs.map { (inboxText: $0.inboxText, inboxEnd: $0.inboxEnd, at: $0.at) }
+            guard let index = BridgeAckRule.sentInput(named: delivery, among: sent) else { continue }
+            noteNotDelivered(sentInputs.remove(at: index))
+        }
+    }
+
+    /// Say on the bar, and to VoiceOver, that the Bridge could not hand an input to the session, put a typed
+    /// message back into the Input box, and put back the Playground mark its line used up (issue 126).
+    ///
+    /// The line stays for 6 s ahead of whatever else is on its way: another input sent since keeps its own
+    /// progress and shows it afterwards. Called by {@link noteFailedDeliveries}.
+    ///
+    /// @param input - The input the Bridge gave up.
+    func noteNotDelivered(_ input: SentInput) {
+        // The input the bar follows is this one: nothing travels any more
+        if let pending = pendingInput, pending.route == .message, pending.inboxEnd == input.inboxEnd {
+            pendingInput = nil
+            pendingBar.removeAllAnimations()
+            pendingBar.removeFromSuperlayer()
+        }
+        notDeliveredNotice = (label: input.label, at: Date())
+        // The reminder the line carried never arrived: the next Prompt or answer carries it. A mark written since
+        // is a newer press and stays
+        if let mark = input.playgroundMark, !exists(askPlaygroundPath) {
+            try? mark.write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
+        }
+        // A card's press is no text of the user's
+        if let userText = input.userText { inputBox.restoreUnsent(userText) }
+        announce(notSentLine(input.label))
+        refresh()
+    }
+
+    /// The status of an input that never left the HUD, or that the Bridge gave up, for the 6 s its line shows;
+    /// nil otherwise.
+    ///
+    /// Called by {@link pendingStatus}, and by {@link HUD.refresh} ahead of the typing line and of the stopped
+    /// line: a press on a card takes no keyboard from the Mirror's Input box, so `typing` is still on when the
+    /// press fails, and a message sent to go on after a Stop is given up while Stop is on.
     func notSentStatus() -> (symbol: String?, tint: NSColor, text: String)? {
+        if let notice = notDeliveredNotice {
+            return ("exclamationmark.triangle.fill", .systemOrange, notSentLine(notice.label))
+        }
         guard let pending = pendingInput, pending.notSent else { return nil }
         return ("exclamationmark.triangle.fill", .systemOrange, notSentLine(pending.label))
     }
@@ -118,8 +223,9 @@ extension HUD {
     /// Status line while an input is on its way or waits for the agent's reaction, with the symbol
     /// that goes before it (nil = nothing pending, or a stop: the stopped bar says it all).
     func pendingStatus() -> (symbol: String?, tint: NSColor, text: String)? {
-        guard let pending = pendingInput, pending.done == nil, pending.route != .stop else { return nil }
+        // First: a delivery that was given up is said also when nothing, or another input, is on its way
         if let notSent = notSentStatus() { return notSent }
+        guard let pending = pendingInput, pending.done == nil, pending.route != .stop else { return nil }
         if pending.delivered != nil {
             return ("tray.and.arrow.down.fill", .labelColor, "「\(pending.label)」が \(agentIdentity.app) に届きました。応答を待っています…")
         }
@@ -131,11 +237,18 @@ extension HUD {
         return ("paperplane.fill", .labelColor, "「\(pending.label)」を送信中…")
     }
 
-    /// Advance the delivery progress: has the session taken the input, has the agent reacted, how far
-    /// is the bar. Called about thirty times a second; returns at once when nothing is pending.
+    /// Advance the delivery progress: has the Bridge given a delivery up, has the session taken the input, has
+    /// the agent reacted, how far is the bar. Called about thirty times a second; with nothing sent and nothing
+    /// pending it returns at once.
     func updatePending() {
-        guard var pending = pendingInput else { return }
+        noteFailedDeliveries()
         let now = Date()
+        // The line of a delivery that was given up stays for 6 s, then the bar goes back to what it showed
+        if let notice = notDeliveredNotice, now.timeIntervalSince(notice.at) > 6 {
+            notDeliveredNotice = nil
+            refresh()
+        }
+        guard var pending = pendingInput else { return }
         // Nothing travels: the line stays for 6 s, then the bar goes back to the agent's line
         if pending.notSent {
             if now.timeIntervalSince(pending.at) > 6 {
@@ -156,20 +269,21 @@ extension HUD {
             switch pending.route {
             // The waiting process takes the answer file away when it has read it
             case .answer: taken = askAnswerOut.map { !exists($0.path) } ?? true
-            // Under Antigravity, transcript sync rewrites feed.jsonl on every tool call, so only a matching
-            // bridge/ack proves delivery; Claude Code keeps the legacy feedPath fallback.
+            // Only the Bridge's ack of a message proves that it handed the line over, on both harnesses, and only
+            // an ack that says the Bridge has read through this very line. The feed gets rows for other reasons
+            // (the conversation's own, and the row of a delivery that was given up), and a new row was once taken
+            // for the delivery: the bar said that a dropped message had arrived (issue 126)
             case .message:
-                if isAntigravity {
-                    let ack = readFileSnapshot(bridgeAckPath)
-                    taken = BridgeAckRule.matches(
-                        ackData: ack?.data,
-                        ackMtime: ack?.mtime,
-                        since: pending.at,
-                        expectedKind: BridgeAckRule.expectedAckKind(isStop: false)
-                    )
-                } else {
-                    taken = written(bridgeAckPath) || written(feedPath)
-                }
+                let ack = readFileSnapshot(bridgeAckPath)
+                taken = BridgeAckRule.matches(
+                    ackData: ack?.data,
+                    ackMtime: ack?.mtime,
+                    since: pending.at,
+                    expectedKind: BridgeAckRule.expectedAckKind(isStop: false),
+                    through: pending.inboxEnd
+                )
+            // Under Antigravity, transcript sync rewrites feed.jsonl on every tool call, so only a matching
+            // bridge/ack proves that a stop was taken; Claude Code keeps the feed's row of the stop as well
             case .stop:
                 if isAntigravity {
                     let ack = readFileSnapshot(bridgeAckPath)

@@ -116,7 +116,7 @@ enum InputHint: Equatable, CaseIterable {
     case returnBreaksLine
     /// The box was cleared a moment ago.
     case cleared
-    /// A Prompt could not be written into the inbox.
+    /// A Prompt could not be written into the inbox, or came back because the Bridge could not hand it over.
     case notSent
     /// The Draft could not be written to its file.
     case draftNotSaved
@@ -321,7 +321,8 @@ struct InputBoxRule: Equatable {
         draftRestored = false
     }
 
-    /// A Prompt could not be written into the inbox. Called by `InputBox` after `HUD.submitPrompt` returned false.
+    /// A Prompt could not be written into the inbox, or the Bridge gave its delivery up and the text is back in
+    /// the box. Called by `InputBox` after `HUD.submitPrompt` returned false, and by `InputBox.restoreUnsent`.
     mutating func didNotSend() { wasNotSent = true }
 
     /// The box was filled with the Draft of an earlier run. Called by `InputBox` once, at the HUD's start.

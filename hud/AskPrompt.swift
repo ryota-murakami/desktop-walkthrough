@@ -746,10 +746,11 @@ extension HUD {
         let sentAt = Date()
         // Not written: the button stays as it was, so the user can press it again, and the bar says why
         let text = AskNotificationRule.feedbackMessage(question: askQuestion, label: label, readingCard: askIsReadingCard)
-        guard appendLine(inboxPath, ["text": text, "card": true]) else {
+        guard let lineEnd = appendedLineEnd(inboxPath, ["text": text, "card": true]) else {
             noteNotSent(label)
             return
         }
+        rememberSent(label, inboxText: text, inboxEnd: lineEnd, at: sentAt)
         appendJournal("💬 フィードバック「\(label)」")
         // The mark is for the card that was pressed, and notePending below reads ask.json again: a card dw put there
         // a moment ago would be on screen by then, and would get the mark of a press it never had
@@ -829,9 +830,13 @@ extension HUD {
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-            sent = appendLine(inboxPath, ["text": lateMessage, "card": true])
+            // The mark the line uses up: put back when the Bridge gives the line up
+            let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
+            let lineEnd = appendedLineEnd(inboxPath, ["text": lateMessage, "card": true])
+            sent = lineEnd != nil
             // A card that was there held another id, or none: replaced, not withdrawn
-            if sent {
+            if let lineEnd {
+                rememberSent(label, inboxText: lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: pressedAt)
                 appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
                                                                         replacedByAnotherCard: held != nil))
                 // The reminder is used up once the line that carries it is written
@@ -892,13 +897,18 @@ extension HUD {
             guard unlink(out.path) == 0 else { return }
             let sentAt = Date()
             // The card went at the press: all that is left to say is that the answer did not reach the agent
-            guard appendLine(inboxPath, ["text": out.lateMessage, "card": true]) else {
+            // The mark the line uses up: put back when the Bridge gives the line up
+            let usedMark = out.carriesPlayground ? (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) : nil
+            guard let lineEnd = appendedLineEnd(inboxPath, ["text": out.lateMessage, "card": true]) else {
                 noteNotSent(out.label)
                 return
             }
+            rememberSent(out.label, inboxText: out.lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
             appendJournal(out.journalLine)
             if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
-            notePending(out.label, route: .message, at: sentAt)
+            // Not a press of the user's: the line of a failure that stands on the bar stays ({@link HUD.refresh}
+            // comes here first, also when it is called to show that line)
+            notePending(out.label, route: .message, at: sentAt, byUser: false)
         }
     }
 
