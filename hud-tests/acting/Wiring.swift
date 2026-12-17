@@ -528,9 +528,13 @@ final class ActingCheck {
         // Act: the draft is gone
         boxText("")
         let back = reach { !exists(typingPath) && self.hud.lastMode == "running" && !self.hud.actingLabel.isHidden && self.hud.borderTarget == 1 }
+        // Read the box before another fade tick can hide why an unfocused Draft held typing (issue 98).
+        let release = "typing file: \(exists(typingPath)), mode \(hud.lastMode), plate hidden: \(hud.actingLabel.isHidden), border wanted: \(hud.borderTarget)"
+            + ", characters \(hud.inputBox.text.count), key window \(hud.mirror.isKeyWindow), first responder \(hud.inputBox.hasFirstResponder)"
+            + ", marked \(hud.inputBox.textView.hasMarkedText()), draftHold \(hud.draftHold), announcements \(spoken.count - spokenBeforeTheEnd)"
         finishFade()
         // Assert
-        w7.isTrue(back, found: "typing file: \(exists(typingPath)), mode \(hud.lastMode), plate hidden: \(hud.actingLabel.isHidden), border wanted: \(hud.borderTarget)",
+        w7.isTrue(back, found: release,
                   expected: "no typing file, the mode running, the plate and the border back")
         w7.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen after typing")
         report.record("W7", "while the user types in the Mirror neither the border nor the plate shows, and the stop button stays", w7)
