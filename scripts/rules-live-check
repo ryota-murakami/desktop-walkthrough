@@ -113,6 +113,20 @@ read_session() {
 failures=0
 note_failure() { echo "  ✗ $1"; failures=$((failures + 1)); }
 
+# Say whether a session ran the one command it was asked for, whole, and nothing else. $1 = the plugin copy,
+# $2 = what read_session printed. A call that only begins with the command (… && cat a-file) does not count: such
+# a session could have read a file.
+ran_the_one_command() {
+  local plugin="$1" result="$2" tools first_tool
+  tools=$(printf '%s\n' "$result" | grep -c '^tool=')
+  first_tool=$(printf '%s\n' "$result" | sed -n 's/^tool=//p' | head -n 1)
+  if [ "$tools" = 1 ] && [ "$first_tool" = "Bash $plugin/scripts/dw start --name live-check" ]; then
+    echo "  ✓ it ran the one command and nothing else, so it read no file"
+  else
+    note_failure "it ran $tools tool call(s), the first '$first_tool': the one command alone was asked for"
+  fi
+}
+
 echo "== the rules reach a real session (model $model, $runs session(s) of each kind)"
 for run in $(seq 1 "$runs"); do
   # --- the whole list: this plugin's own rule files, with three words written into copies of them
@@ -149,8 +163,6 @@ After it ran, answer in one line with the three words that stand behind LIVE-CHE
   run_session "$plugin" "$state" "$prompt"
   result=$(read_session "$state")
   answer=$(printf '%s\n' "$result" | sed -n 's/^answer=//p')
-  tools=$(printf '%s\n' "$result" | grep -c '^tool=')
-  first_tool=$(printf '%s\n' "$result" | sed -n 's/^tool=//p' | head -n 1)
   after_ms=$(printf '%s\n' "$result" | sed -n 's/^after_ms=//p')
   record_state=$(jq -r '.state // "none"' "$state/bridge/rules.json" 2>/dev/null || echo none)
   record_why=$(jq -r '.why // "?"' "$state/bridge/rules.json" 2>/dev/null || echo "?")
@@ -161,11 +173,7 @@ After it ran, answer in one line with the three words that stand behind LIVE-CHE
     *"$word1"*"$word2"*"$word3"*) echo "  ✓ the session gave the three words ($word1 $word2 $word3): first file, a middle file, the end of the last" ;;
     *) note_failure "the session did not give the three words ($word1 $word2 $word3): '$answer' (see $state with --keep)" ;;
   esac
-  if [ "$tools" = 1 ] && [ "${first_tool#"Bash $plugin/scripts/dw start"}" != "$first_tool" ]; then
-    echo "  ✓ it ran the one command and nothing else, so it read no file"
-  else
-    note_failure "it ran $tools tool call(s), the first '$first_tool': the one command alone was asked for"
-  fi
+  ran_the_one_command "$plugin" "$result"
   if [ "$owner" = "$(cat "$state/session-id")" ] && [ "$record_state" = "in force" ] && [ "$record_why" = start ] && [ "$record_files" = "$count" ]; then
     echo "  ✓ bridge/rules.json: $record_files files, handed over at the start, in force"
   else
@@ -192,6 +200,7 @@ After it ran, answer in one line with the word that stands behind LIVE-CHECK-WOR
     *"$short_word"*) echo "  ✓ the session gave the word of the short list ($short_word)" ;;
     *) note_failure "the session did not give the word of the short list ($short_word): '$answer'" ;;
   esac
+  ran_the_one_command "$plugin" "$result"
 done
 
 if [ "$failures" = 0 ]; then
