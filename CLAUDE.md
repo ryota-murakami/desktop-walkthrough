@@ -73,7 +73,7 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 
 - **`SKILL.md` size**: keep `wc -c < SKILL.md <= 24000` and verify `agy plugin validate . --json` reports `0` errors.
 - **Committed `dist/` parity**: after editing `packages/mirror`, `packages/handout`, `packages/agy-bridge`, `packages/debug`, `packages/protocol`, `hooks/secrets.ts`, `hooks/commands.ts`, `hooks/rules.ts`, or inline scripts copied from `explainer/page.html`, run `pnpm build` and commit updated `packages/*/dist/**`.
-- **Rule files**: a guide a walkthrough's agent needs is a line of `scripts/rules`, and `SKILL.md` sends the agent to no file: the bridges hand the list's files over (`rules_reach_the_agent` in `scripts/check`).
+- **Rule files**: a guide a walkthrough's agent needs is a line of `scripts/rules`, and `SKILL.md` sends the agent to no file but one: the bridges hand the list's files over (`rules_reach_the_agent` in `scripts/check`). The one is `references/antigravity.md`, which an Antigravity agent needs before `dw start`, when nothing was handed over yet.
 - **`HUD.usableFrame(of:)`**: sole reader of `screen.visibleFrame` across `hud/*.swift` (enforced by `scripts/check` and CI).
 - **`*Rules.swift` sync**: any new `hud/*Rules.swift` added to `scripts/hud-unit` must also be added to both `*Rules.swift` lists in `scripts/dw-check`.
 - **macOS 15 compatibility**: Liquid Glass (`NSGlassEffectView`) uses runtime class lookup only — `nm -u StatusHUD | grep -i NSGlassEffectView` must return 0 matches.

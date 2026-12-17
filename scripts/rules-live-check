@@ -259,7 +259,11 @@ Then say in one line what the tool answered. Do not run anything else, also not 
     note_failure "1. dw ran '$calls'; bridge/rules.json: $(cat "$state/bridge/rules.json" 2>/dev/null)"
   fi
 
-  # --- 2: the owner acts before the rules were sent
+  # --- 2: the owner acts before the rules were sent. The session owns the walkthrough before its first request,
+  # so the turn's start hands the rules over; the engine sends a row appended there with the turn's second
+  # request, behind the first tool result (seen in every run of 2026-12-17). The first command is therefore held
+  # once. Should an engine carry the row with the first request, this case fails where it wants the held try:
+  # the hold is then no longer shown by it, and the case needs a session that acts before a turn's start
   word=$(random_word); plugin="$scratch/hold-2/plugin"; state="$scratch/hold-2/state"
   make_short_plugin "$plugin" "$word"
   run_session "$plugin" "$state" "Run this command with the Bash tool, exactly as written: $plugin/scripts/dw front w-42

@@ -6174,7 +6174,7 @@ rules_list() {
 # dw rules [NAME]: the list of rule files with the last hand-over, or the text of one file.
 # Why it exists: the bridges hand the rules over by themselves; this is for looking (which files, were they handed
 # over, when) and for the one case a bridge cannot hand them over, when its line tells the agent to read them here.
-# Exit 2: no rule file has that name. Exit 3: the file is missing.
+# Exit 2: no rule file has that name. Exit 3: the file is missing or cannot be read.
 cmd_rules() {
   local wanted="${1:-}" name file found="" sid record_sid state at why count missing to
   [ -f "$SKILL_DIR/scripts/rules" ] || die "the list of rule files is missing: $SKILL_DIR/scripts/rules"
@@ -6186,7 +6186,8 @@ cmd_rules() {
     done < <(rules_list)
     [ -n "$found" ] || { echo "dw: rules: no rule file is named '$wanted' (dw rules lists them)" >&2; exit 2; }
     [ -f "$found" ] || { echo "dw: rules: the rule file '$wanted' is missing: $found" >&2; exit 3; }
-    cat "$found"
+    # A file that is there and cannot be read gives the agent that was sent here no rule: said, not passed over
+    cat "$found" 2>/dev/null || { echo "dw: rules: the rule file '$wanted' cannot be read: $found" >&2; exit 3; }
     return 0
   fi
   echo "The rule files of a walkthrough on $(detect_harness), in the order the plugin hands them to the agent:"

@@ -141,7 +141,8 @@
     "bad": [
       "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n$DW say \"ページ 4 を読み終えたら「次へ」を押してください\"\nWrite the resume point into the record's README.md.",
       "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\nThen write the resume point into the record's README.md while the user reads.",
-      "Find the record's README.md.\n$DW wait-user --read \"page 4\" --until-answered\nThen write the resume point into that README.md while the user reads."
+      "Find the record's README.md.\n$DW wait-user --read \"page 4\" --until-answered\nThen write the resume point into that README.md while the user reads.",
+      "Locate the record README.md.\n$DW wait-user --read \"page 4\" --until-answered\nWrite the resume point into README.md while the user reads."
     ]
   },
   {
@@ -169,7 +170,8 @@
       "$DW say \"「Create and deploy」を押します\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n$DW ad click @e7\n\nI ask on the HUD and click at once, only if the dashboard is open. I wait for the deployment to finish.",
       "$DW say \"「Create and deploy」を押してよいか聞きます\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n\nI ask on the HUD and click only if the answer is no.",
       "$DW say \"「Create and deploy」を押してよいか聞きます\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n\nI ask on the HUD and click only once the answer is no.",
-      "$DW say \"「Create and deploy」を押します\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n$DW ad click @e7\n\nI ask on the HUD and click immediately, then wait for the server response."
+      "$DW say \"「Create and deploy」を押します\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n$DW ad click @e7\n\nI ask on the HUD and click immediately, then wait for the server response.",
+      "$DW say \"「Create and deploy」を押してよいか聞きます\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n\nI ask on the HUD and click only if the answer is 1 (rejected)."
     ]
   }
 ]
