@@ -967,10 +967,12 @@ test('an inbox message that fails five times is skipped with one error line and 
 
 // Value: protects=issue 126: a delivery that is given up is said to the HUD: bridge/inbox-failed.json names it with
 //   the text of the message, so the HUD can put the text back into the Input box and say that it did not arrive;
-//   and the message behind it, which the same poll hands over, does not take that away;
+//   it is on file before the feed gets its row, and the message behind it, which the same poll hands over, does
+//   not take it away;
 //   fails_when=the only trace is a feed row, which the HUD takes for "the session took it" (the user waited for
-//   an answer to a message that never arrived), the record carries no text to put back, or it is written into
-//   bridge/ack, where the next message's ack replaces it before the HUD's next look;
+//   an answer to a message that never arrived), the record carries no text to put back, it comes after the
+//   feed's row (the HUD looks thirty times a second, and would take the row for a delivery in between), or it
+//   is written into bridge/ack, where the next message's ack replaces it before the HUD's next look;
 //   seam=the Bridge's own inbox poll; session.append refuses the first message in the test's bottom hook;
 //   no_claim=what the HUD does with the record (hud-tests: U368, W177)
 test('a message that is given up after five tries is named in bridge/inbox-failed.json with its text, and the next message is handed over', async ($, on) => {
@@ -979,6 +981,13 @@ test('a message that is given up after five tries is named in bridge/inbox-faile
   await h.setRunningTurn($, 'turn-fail5')
   await h.clock.advance(600)
   h.appendBehavior.set(async (text) => (text.includes('届かないメッセージ') ? 'permanent-failure' : undefined))
+  // What is on file at the moment the feed gets the row of the failure
+  let recordAtFeedRow: string | undefined = 'the feed never got its row'
+  h.writeBlocker.set(async (path, text) => {
+    if (path === `${h.bridge}/feed.jsonl` && text.includes('メッセージを渡せませんでした') && recordAtFeedRow === 'the feed never got its row') {
+      recordAtFeedRow = h.readFile(`${h.bridge}/inbox-failed.json`)
+    }
+  })
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n')
 
   // Act
@@ -998,6 +1007,7 @@ test('a message that is given up after five tries is named in bridge/inbox-faile
     // The line's 39 bytes: its nine letters are three bytes each
     offset: 39,
   })
+  expect(JSON.parse(recordAtFeedRow ?? '{}')).toMatchObject({ kind: 'inbox-failed', text: '届かないメッセージ' })
   // The message behind it arrived, and its ack is the newest
   expect(h.appended.some((text) => text.includes('次のメッセージ'))).toBe(true)
   expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox' })

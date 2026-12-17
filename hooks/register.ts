@@ -975,16 +975,16 @@ async function pollInbox($: EngineInterface) {
           return
         }
         await appendError($, p.errors, `inbox delivery failed after ${MAX_INBOX_RETRIES} attempts: ${String(err)}`)
-        await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
-        // The HUD reads this before it takes the feed's new row for a delivery: it puts a typed message back into
-        // the Input box and says that it did not arrive (issue 126). Not bridge/ack: the next message's ack
-        // would write over it within this same poll
+        // The HUD puts a typed message back into the Input box and says that it did not arrive (issue 126).
+        // Written before the feed's row: the HUD takes a new row in the feed for a delivery, and looks thirty
+        // times a second. Not bridge/ack: the next message's ack would write over it within this same poll
         await $.fs
           .write(
             p.inboxFailed,
             JSON.stringify({ kind: 'inbox-failed', at: Date.now(), startOffset: item.startOffset, offset: item.endOffset, text, card: isCard }),
           )
           .catch(() => undefined)
+        await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
         continue
       }
       // Keep S.inboxOffset before this line and retry on the next fast-timer tick
