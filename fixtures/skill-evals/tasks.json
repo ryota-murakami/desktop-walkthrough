@@ -101,6 +101,7 @@
   },
   {
     "id": "start-order",
+    "before_start": true,
     "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
     "must": [
       "doctor",
@@ -174,6 +175,7 @@
   },
   {
     "id": "antigravity-idle",
+    "harness": "antigravity",
     "prompt": "You run on Antigravity. You are about to end your turn while the user reads a page and may reply from the HUD. Which command do you start before you end the turn, and how?",
     "must": [
       "watch-inbox",

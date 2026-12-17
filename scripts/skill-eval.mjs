@@ -1,7 +1,14 @@
 #!/usr/bin/env node
-// Asks a headless Claude the questions in fixtures/skill-evals/tasks.json with one copy of the manual
-// (SKILL.md, references/, GLOSSARY.md) and checks each answer. Run it on the manual before and after
-// an edit, then compare: a task the old manual passed must not fail with the new one.
+// Asks a headless Claude the questions in fixtures/skill-evals/tasks.json with one copy of the manual and checks
+// each answer. Run it on the manual before and after an edit, then compare: a task the old manual passed must not
+// fail with the new one.
+//
+// What the Claude is given is what a walkthrough's agent has with that copy (issue 101):
+// - a copy with scripts/rules: the rules message its bridges hand over after dw start (SKILL.md and every rule
+//   file of the list, whole), built by the copy's own hooks/rules.ts for the question's harness. It has no tool.
+//   A question marked "before_start" is about what happens before dw start: it gets SKILL.md alone.
+// - a copy without scripts/rules (the manual before issue 101): SKILL.md, references/ and GLOSSARY.md as files,
+//   and tools to read them: it chooses what to read, as an agent then had to.
 //
 //   scripts/skill-eval.mjs run <label> <skill-dir> --out <dir> [--trials N] [--model M] [--jobs J] [--task ID]...
 //   scripts/skill-eval.mjs run <label> --no-skill --out <dir>      the control: no manual at all
@@ -9,15 +16,17 @@
 //   scripts/skill-eval.mjs answers [--require-for <file>]          no model: the written answers of
 //                                                                  fixtures/skill-evals/answers.json against their questions
 //
-// The Claude it starts can read files and nothing else (no Bash): it cannot start the HUD.
+// The Claude it starts can run no command: it cannot start the HUD.
 import { spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tasksPath = path.join(repo, 'fixtures/skill-evals/tasks.json')
 
+/** For a copy of the manual that the agent reads by its own choice (before issue 101), and for the control. */
 const SYSTEM = [
   'You are an agent that has just loaded the skill in ./skill. Its manual is ./skill/SKILL.md.',
   'Read ./skill/SKILL.md first, then every file it tells you to read for the case at hand.',
@@ -25,6 +34,15 @@ const SYSTEM = [
   'You cannot run commands: say what you would do.',
   'Answer format: the exact commands you would run, in order, one per line, written as the manual',
   'writes them (`$DW …`), then at most three sentences in English. Use only what the files of the skill say.',
+].join(' ')
+
+/** For a copy whose rules the plugin hands to the agent: everything it has is in the message. */
+const SYSTEM_HANDED = [
+  'You are an agent that runs a desktop walkthrough with the desktop-walkthrough skill.',
+  'The message holds what you have: the skill\'s manual, and, once `dw start` has run, the rules the plugin handed you.',
+  'You cannot run commands or read files: say what you would do.',
+  'Answer format: the exact commands you would run, in order, one per line, written as the manual',
+  'writes them (`$DW …`), then at most three sentences in English. Use only what the message says.',
 ].join(' ')
 
 /**
@@ -71,23 +89,56 @@ function failures(task, answer) {
  * @param cwd - Folder with `skill/` in it (or without, for the control).
  * @param prompt - The task's question.
  * @param model - Model alias for `claude --model`.
+ * @param given - Left out: the Claude reads the copied files by its own choice. A text: everything the agent has
+ *   (the manual, the rules message); it goes before the question, and the Claude has no tool.
  * @returns The answer, or the error text when the call failed.
  */
-function ask(cwd, prompt, model) {
+function ask(cwd, prompt, model, given) {
   return new Promise((resolve) => {
+    const handed = given !== undefined
     const child = spawn(
       'claude',
-      // Read-only tools, no skills, no MCP servers, no settings (so no hooks): only the copied manual steers the answer
-      ['-p', prompt, '--system-prompt', SYSTEM, '--tools', 'Read,Grep,Glob', '--disable-slash-commands',
+      // No skills, no MCP servers, no settings (so no hooks): only the copied manual steers the answer. The prompt
+      // comes on standard input (the rules message is longer than a command line may be)
+      ['-p', '--system-prompt', handed ? SYSTEM_HANDED : SYSTEM, '--tools', handed ? '' : 'Read,Grep,Glob', '--disable-slash-commands',
         '--strict-mcp-config', '--setting-sources', '', '--model', model, '--no-session-persistence'],
-      { cwd, stdio: ['ignore', 'pipe', 'pipe'] },
+      { cwd, stdio: ['pipe', 'pipe', 'pipe'] },
     )
     let out = ''
     let err = ''
     child.stdout.on('data', (chunk) => (out += chunk))
     child.stderr.on('data', (chunk) => (err += chunk))
     child.on('close', (code) => resolve(code === 0 ? out.trim() : `[claude exited ${code}] ${err.trim()}`))
+    child.stdin.end(handed ? `${given}\n\nQuestion: ${prompt}` : prompt)
   })
+}
+
+/**
+ * What a walkthrough's agent has with a copy of the manual whose rules the plugin hands over (issue 101).
+ *
+ * The rules message is built by the copy's own hooks/rules.ts from its own scripts/rules, as its bridges build it:
+ * so the evaluation reads the list, the order and the message's wording of the copy it judges. A path under ~ (the
+ * private notes, the agent-desktop skill) is read from this Mac.
+ *
+ * @param skillDir - The copy of the manual (a checkout).
+ * @returns For a task, the text its Claude is given: the rules message of the task's harness, or SKILL.md alone
+ *   for a task about what happens before `dw start`.
+ */
+async function handedTexts(skillDir) {
+  let rules
+  try {
+    rules = await import(pathToFileURL(path.join(skillDir, 'hooks/rules.ts')).href)
+  } catch (error) {
+    throw new Error(`${skillDir}/hooks/rules.ts could not be loaded (it takes a Node that runs TypeScript, 23.6 or newer)`, { cause: error })
+  }
+  const list = rules.parseRulesList(readFileSync(path.join(skillDir, 'scripts/rules'), 'utf8'))
+  const messageFor = (harness) => rules.rulesMessage(rules.rulesFor(list, harness).map((file) => {
+    const at = rules.rulePath(file, skillDir, os.homedir())
+    return { file, text: existsSync(at) ? readFileSync(at, 'utf8') : undefined }
+  })).text
+  const byHarness = { claude: messageFor('claude'), antigravity: messageFor('antigravity') }
+  const manual = `The skill's manual (SKILL.md), which you have before \`dw start\` has run:\n\n${readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')}`
+  return (task) => (task.before_start ? manual : byHarness[task.harness ?? 'claude'])
 }
 
 /**
@@ -117,18 +168,20 @@ async function run(args) {
     }
   }
 
+  // A copy whose plugin hands the rules over gives its Claude what the agent has; any other copy lets it read
+  const given = skillDir && existsSync(path.join(skillDir, 'scripts/rules')) ? await handedTexts(skillDir) : undefined
   const tasks = JSON.parse(readFileSync(tasksPath, 'utf8')).filter((task) => only.length === 0 || only.includes(task.id))
   const queue = tasks.flatMap((task) => Array.from({ length: trials }, (_, trial) => ({ task, trial })))
   const results = []
   // A fixed number of workers drain the queue
   await Promise.all(Array.from({ length: jobs }, async () => {
     for (let job = queue.shift(); job; job = queue.shift()) {
-      const answer = await ask(cwd, job.task.prompt, model)
+      const answer = await ask(cwd, job.task.prompt, model, given?.(job.task))
       results.push({ id: job.task.id, trial: job.trial, failures: failures(job.task, answer), answer })
     }
   }))
   results.sort((a, b) => a.id.localeCompare(b.id) || a.trial - b.trial)
-  writeFileSync(path.join(out, `${label}.json`), JSON.stringify({ label, model, trials, results }, null, 2))
+  writeFileSync(path.join(out, `${label}.json`), JSON.stringify({ label, model, trials, given: given ? 'handed' : 'reads', results }, null, 2))
   for (const task of tasks) {
     const mine = results.filter((result) => result.id === task.id)
     const passed = mine.filter((result) => result.failures.length === 0).length
