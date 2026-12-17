@@ -1308,16 +1308,21 @@ else
 fi
 rm -f "$act_home/dispatched"
 act_dw() {
-  PATH="$act_home/bin:$PATH" DW_HOME="$act_home" CLAUDE_CODE_SESSION_ID=demo DW_ASK_WAIT=5 scripts/dw "$@"
+  PATH="$act_home/bin:$PATH" DW_HOME="$act_home" CLAUDE_CODE_SESSION_ID=demo DW_ASK_WAIT="${DW_ASK_WAIT:-5}" scripts/dw "$@"
 }
-act_answer() {
+# Wait for publication before simulating a press, a message or a cancellation.
+act_card_id() {
   local id="" i
   for ((i = 0; i < 100; i++)); do
     id=$(jq -r '.id' "$act_home/ask.json" 2>/dev/null)
-    [ -z "$id" ] || break
+    if [[ "$id" == act-* ]]; then printf '%s' "$id"; return 0; fi
     sleep 0.05
   done
-  [[ "$id" == act-* ]] || return 1
+  return 1
+}
+act_answer() {
+  local id
+  id=$(act_card_id) || return 1
   rm -f "$act_home/ask.json"
   printf '%s %s' "$id" "$1" > "$act_home/answer"
   mv "$act_home/answer" "$act_home/ask-answer.$id"
@@ -1332,18 +1337,72 @@ if [ "$code" = 1 ] && [ ! -e "$act_home/bridge/demonstration" ] &&
 else
   fail "dw act decline: $code $(cat "$act_home/result")"
 fi
-# A click already in flight cannot undo an explicit end, even with a live waiter.
+# Value: protects=issue 93, a timed-out approval cannot be resumed like an ordinary question;
+#   fails_when=dw recommends ask --wait or keeps the expired approval on the HUD
+# Arrange and act
+DW_ASK_WAIT=0 act_dw act "time out" > "$act_home/result" 2>&1
+code=$?
+# Assert
+if [ "$code" = 75 ] && [ ! -e "$act_home/ask.json" ] && [ ! -e "$act_home/ask-waiter" ] &&
+   ! compgen -G "$act_home/bridge/demonstration-pending.act-*" >/dev/null &&
+   grep -q 'dw act "' "$act_home/result" && ! grep -q 'ask --wait' "$act_home/result"; then
+  pass "a timed-out demonstration withdraws the card and asks for a fresh dw act"
+else
+  fail "dw act timeout: $code $(cat "$act_home/result")"
+fi
+rm -f "$act_home/ask.json"
+
+# Arrange
+act_dw act "read the message first" > "$act_home/result" 2>&1 &
+act_pid=$!
+act_id=$(act_card_id)
+# Act
+printf '{}\n' >> "$act_home/bridge/inbox.jsonl"
+printf '{"kind":"inbox","offset":3}\n' > "$act_home/bridge/ack"
+wait "$act_pid"; code=$?
+# Assert
+if [ "$code" = 76 ] && [ -n "$act_id" ] && [ ! -e "$act_home/ask.json" ] &&
+   [ ! -e "$act_home/ask-waiter" ] && [ ! -e "$act_home/bridge/demonstration-pending.$act_id" ] &&
+   grep -q 'dw act "' "$act_home/result" && ! grep -q 'ask --wait' "$act_home/result"; then
+  pass "a new message withdraws the demonstration and asks for a fresh dw act"
+else
+  fail "dw act interrupted by a message: $code $(cat "$act_home/result")"
+fi
+rm -f "$act_home/ask.json" "$act_home/bridge/ack" "$act_home/bridge/inbox.jsonl"
+
+# An explicit end withdraws the card and wakes its waiter without waiting for a press.
 act_dw act "a canceled demonstration" > "$act_home/result" 2>&1 &
 act_pid=$!
-for ((i = 0; i < 100; i++)); do [ ! -s "$act_home/ask.json" ] || break; sleep 0.05; done
+act_id=$(act_card_id)
 act_dw act --end > "$act_home/end"
-act_answer ok
+end_code=$?
 wait "$act_pid"; code=$?
-if [ "$code" = 1 ] && [ ! -e "$act_home/bridge/demonstration" ] && grep -q "no longer current" "$act_home/result"; then
-  pass "dw act --end cancels a pending approval before a late press can take effect"
+if [ "$end_code" = 0 ] && [ "$code" = 1 ] && [ -n "$act_id" ] && [ ! -e "$act_home/ask.json" ] &&
+   [ ! -e "$act_home/ask-waiter" ] && [ ! -e "$act_home/bridge/demonstration-pending.$act_id" ] &&
+   [ ! -e "$act_home/bridge/demonstration" ] && grep -q "no longer current" "$act_home/result"; then
+  pass "dw act --end cancels a pending approval without a press"
+else
+  fail "dw act canceled without a press: $code $(cat "$act_home/result")"
+fi
+rm -f "$act_home/ask.json"
+
+# A click already in flight cannot undo an explicit end or clear the next question.
+act_dw act "a replaced demonstration" > "$act_home/result" 2>&1 &
+act_pid=$!
+act_id=$(act_card_id)
+echo '{"id":"replacement"}' > "$act_home/ask.json"
+printf '%s replacement' "$$" > "$act_home/ask-waiter"
+act_dw act --end > "$act_home/end"
+printf '%s ok' "$act_id" > "$act_home/ask-answer.$act_id"
+wait "$act_pid"; code=$?
+if [ "$code" = 1 ] && [ -n "$act_id" ] && [ ! -e "$act_home/bridge/demonstration" ] &&
+   [ "$(jq -r .id "$act_home/ask.json")" = replacement ] && [ "$(cat "$act_home/ask-waiter")" = "$$ replacement" ] &&
+   grep -q "no longer current" "$act_home/result"; then
+  pass "dw act --end leaves the next question alone and a late press cannot start the demonstration"
 else
   fail "dw act late press after end: $code $(cat "$act_home/result")"
 fi
+rm -f "$act_home/ask.json" "$act_home/ask-waiter" "$act_home/ask-answer.$act_id"
 act_dw act "show the grid" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_answer ok

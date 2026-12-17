@@ -1756,9 +1756,25 @@ demonstration_shown() {
     [ "$(read_trimmed "$BRIDGE/demonstration")" = "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on
 }
 
+# Called under .ask-lock by dw act --end and the original waiter's EXIT trap. Another dw may
+# already have published a new Prompt card or waiter. Remove only the ones for this request.
+withdraw_demonstration_card() {
+  local id="$1"
+  rm -f "$BRIDGE/demonstration-pending.$id" || return 1
+  if ask_names "$id"; then rm -f "$DW_HOME/ask.json" || return 1; fi
+  if [[ "$(read_trimmed "$DW_HOME/ask-waiter")" == *" $id" ]]; then rm -f "$DW_HOME/ask-waiter"; fi
+}
+
 # Cancel a pending question as well as a running demonstration. A late answer cannot restart it.
 end_demonstration() {
-  rm -f "$BRIDGE"/demonstration-pending.act-* "$BRIDGE/demonstration" || die "cannot end the demonstration"
+  local pending
+  for pending in "$BRIDGE"/demonstration-pending.act-*; do
+    [ -f "$pending" ] || continue
+    hold_lock "$DW_HOME/.ask-lock" 4 5 || die "cannot withdraw the demonstration request"
+    withdraw_demonstration_card "${pending##*.}" || die "cannot withdraw the demonstration request"
+    release_lock 4
+  done
+  rm -f "$BRIDGE/demonstration" || die "cannot end the demonstration"
 }
 
 # Called only by the live waiter taking an affirmative answer. Wait through the border fade before
@@ -1861,6 +1877,11 @@ check_demonstration() {
 # so exactly one of the two has it, and an answer is never delivered twice
 take_ask_answer() {
   local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" taken="$DW_HOME/.ask-answer.$1.$$"
+  # An explicit end wakes the waiter even if the user never pressed either button.
+  if [ -n "$DW_ACT_CONTEXT" ] && [ ! -f "$BRIDGE/demonstration-pending.$id" ]; then
+    timing_user_back
+    die 'the demonstration is no longer current. Run dw act "<what to show>" for a new one'
+  fi
   [ -f "$DW_HOME/ask-answer.$id" ] || return 1
   mv -f "$DW_HOME/ask-answer.$id" "$taken" 2>/dev/null || return 1
   { IFS= read -r ans < "$taken"; } 2>/dev/null || true
@@ -1912,7 +1933,12 @@ release_ask_waiter() {
   # the time it is removed, and that dw's answer would go to the session as one nobody waited for. A lock that cannot
   # be had leaves the line: the HUD takes a line whose process is gone for nobody waiting
   hold_lock "$DW_HOME/.ask-lock" 4 2 2>/dev/null || return 0
-  [ "$(cat "$DW_HOME/ask-waiter" 2>/dev/null)" = "$ASK_WAITER_LINE" ] && rm -f "$DW_HOME/ask-waiter"
+  # Keep the request through the final answer check. Once dw act exits no waiter can resume it.
+  if [ -n "$DW_ACT_CONTEXT" ] && [ "${1:-}" = finished ]; then
+    withdraw_demonstration_card "${ASK_WAITER_LINE#* }"
+  elif [ "$(cat "$DW_HOME/ask-waiter" 2>/dev/null)" = "$ASK_WAITER_LINE" ]; then
+    rm -f "$DW_HOME/ask-waiter"
+  fi
   release_lock 4
   return 0
 }
@@ -1954,10 +1980,9 @@ publish_ask_waiter() {
   ASK_WAITER_LINE="$$ $1"
 }
 
-# A yes/no approval answered with one click on the HUD. The wait is bounded like gate(): exit 75 leaves
-# the question on screen, exit 76 means the user sent a message from the HUD while waiting, and
-# "dw ask --wait" keeps waiting for the same question. With --until-answered (for a wait that runs as a
-# background task) the wait has no limit of its own.
+# A yes/no approval answered with one click on the HUD. After a timeout (75) or a HUD message (76),
+# an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
+# With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
@@ -2025,10 +2050,7 @@ cmd_ask() {
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
-    if [ -n "$DW_ACT_CONTEXT" ]; then
-      id="act-$id"
-      printf '%s/%s\n' "$DW_ACT_CONTEXT" "$id" > "$BRIDGE/demonstration-pending.$id" || die "cannot request a demonstration"
-    fi
+    if [ -n "$DW_ACT_CONTEXT" ]; then id="act-$id"; fi
     # The bar shows this while the card is open, and returns to status.txt when the card is gone
     if [ "$kind" = ask ]; then
       line="${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）"
@@ -2051,9 +2073,16 @@ cmd_ask() {
       rm -f "$DW_HOME/ask.json.$$"
       return 1
     fi
+    # Publish the request under the same lock as the card so cancellation withdraws both.
+    if [ -n "$DW_ACT_CONTEXT" ] && ! printf '%s/%s\n' "$DW_ACT_CONTEXT" "$id" > "$BRIDGE/demonstration-pending.$id"; then
+      rm -f "$DW_HOME/ask.json.$$"
+      release_lock 4
+      die "cannot request a demonstration"
+    fi
     # The waiter first: the HUD reads without the lock, and a card it showed before its waiter was there would find
     # nobody waiting for its answer
     if ! publish_ask_waiter "$id"; then
+      if [ -n "$DW_ACT_CONTEXT" ]; then withdraw_demonstration_card "$id"; fi
       rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter.$$"
       release_lock 4
       die "the question could not be written to $DW_HOME/ask-waiter"
@@ -2074,7 +2103,7 @@ cmd_ask() {
     [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
     release_lock 4
   fi
-  trap release_ask_waiter EXIT
+  trap 'release_ask_waiter finished' EXIT
   # The card is published. Until the answer, a stop or the time limit, the user is reading and that time is
   # not dw's. --wait that already took an answer has exited above, so this wait is one that has not ended.
   # After the waiter is published: a lock that cannot be had is still this command's own work
@@ -2116,7 +2145,14 @@ cmd_ask() {
       # Remove ask-waiter first, then check the answer once more so a click written while ask-waiter existed is never lost
       release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
-      if [ "$ack_confirmed" = 1 ]; then
+      if [ -n "$DW_ACT_CONTEXT" ]; then
+        if [ "$ack_confirmed" = 1 ]; then
+          echo "✉️ the user sent a message from the HUD. Read and answer it first." >&2
+        else
+          echo "✉️ a HUD message was queued. Check whether it arrived in the session before continuing." >&2
+        fi
+        echo 'The demonstration request ended. Run dw act "<what to show>" for a new one.' >&2
+      elif [ "$ack_confirmed" = 1 ]; then
         echo "✉️ the user sent a message from the HUD while the question was open: read it and answer it first. The question stays on the HUD: run 'dw $kind --wait' afterwards to wait for it again" >&2
       else
         echo "✉️ a HUD message was queued while the question was open, but delivery was not confirmed within 2 s: check whether it arrived in the session (or inspect bridge/errors.txt). The question stays on the HUD: run 'dw $kind --wait' afterwards to wait for it again" >&2
@@ -2151,7 +2187,11 @@ cmd_ask() {
     if [ -z "$endless" ] && { [ "$waited" -ge $((limit * 10)) ] || { [ "$waited" -ge $((limit * 6)) ] && [ $(($(now_ms) - start_ms)) -ge $((limit * 1000)) ]; }; }; then
       release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
-      echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
+      if [ -n "$DW_ACT_CONTEXT" ]; then
+        echo "⏳ no answer after ${limit}s. The demonstration request ended." 'Run dw act "<what to show>" for a new one.' >&2
+      else
+        echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
+      fi
       timing_user_back
       exit 75
     fi
