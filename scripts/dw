@@ -184,7 +184,9 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 # While a walkthrough runs, its three sides write down when things happened: times and words from closed lists,
 # never what a command was given or printed, a prompt's words, a title or a path. dw timing reads it (cmd_timing).
 # One file a writer in <state>/timing (the owner's alone), so that no two programs write one file:
-#   dw.tsv               dw: dw.start, dw.hud, dw.page, dw.note
+#   dw.tsv               dw: dw.start, dw.hud, dw.page, dw.note, and, while this folder exists, dw.in and dw.out
+#                        around each command (a command that waits for the user writes dw.out when its card is on
+#                        screen and dw.in when it takes the answer) and hud.page for a page handed to its web view
 #   hud.tsv              the HUD, at the moment the user sees it: hud.shown, note.shown, card.press, mirror.sent
 #                        (hud/HIGRules.swift TimingEvent)
 #   turn-<tag>-<n>.tsv   a Bridge: prompt, turn.start, turn.end, tool.start, tool.end, reply.first. Claude Code's
@@ -193,6 +195,7 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 #   walkthrough          the tag of this walkthrough (timing_tag), written by dw start
 #   pages/<build>        the HUD's mark of a build's first render (an empty file): read and removed by the dw
 #                        explain of that build (timing_page_shown), and never moved into the record
+#   pages/<build>.in     the moment that build was handed to the page's web view, read with the render mark
 # A line is <milliseconds since 1970>\t<event>\t<detail>. The folder is made by dw start and moved into the record
 # by dw end. <tag> stands for one walkthrough of one session: a Bridge computes it from its own session id and the
 # walkthrough's generation (bridge/watch.gen), and only the files that carry the tag in `walkthrough` are read. So
@@ -214,7 +217,7 @@ timing_tag() {
 # a plain file (a pipe put there would hold dw up for good)
 timing_mark() {
   [ -d "$TIMING" ] || return 0
-  case "$1" in dw.start|dw.hud|dw.page|dw.note) ;; *) return 0 ;; esac
+  case "$1" in dw.start|dw.hud|dw.page|dw.note|dw.in|dw.out|hud.page) ;; *) return 0 ;; esac
   case "${2:-}" in ''|front|keep|step|plain) ;; *) return 0 ;; esac
   case "${3:-0}" in *[!0-9]*) return 0 ;; esac
   perl -MFcntl -MTime::HiRes=time -e '
@@ -250,15 +253,20 @@ file_written_ms() {
 # cmd_explain returned 0. PLACE: explain_page_place of its arguments. REPORT: the path of the HUD's report of that
 # command's own build (cmd_explain leaves it in DW_EXPLAIN_RENDERED): its name is the build's id. The HUD left a
 # mark under that id in timing/pages/ at the build's first render (timingPageRendered in hud/HUD.swift), and the
-# mark's time is the time of the line. The mark is taken away here. No mark, no line: a page rewritten while the
-# reader is on another one (--page N) renders nothing; and a page put behind the app's window is not on screen
+# mark's time is the time of dw.page. It also left pages/<build>.in at the moment it handed that build to the
+# page's web view (timingPageHanded): that time is hud.page, written first. Both marks are taken away here. No
+# render mark, no line: a page rewritten while the reader is on another one (--page N) renders nothing; and a
+# page put behind the app's window is not on screen. A render mark with no hand-over (an older HUD) is dw.page
+# alone, and the page's drawing is not split out of dw
 timing_page_shown() {
-  local place="$1" build at
+  local place="$1" build at handed
   build=$(basename "${2:-}" .json)
   [[ "$build" =~ ^[0-9A-Fa-f-]{1,64}$ ]] || return 0
   at=$(file_written_ms "$TIMING/pages/$build")
-  rm -f "$TIMING/pages/$build"
+  handed=$(file_written_ms "$TIMING/pages/$build.in")
+  rm -f "$TIMING/pages/$build" "$TIMING/pages/$build.in"
   [ "$place" = front ] && [ -n "$at" ] || return 0
+  [ -n "$handed" ] && timing_mark hud.page "" "$handed"
   timing_mark dw.page front "$at"
 }
 
@@ -329,7 +337,7 @@ timing_lines() {
     push @files, sort { my @a = $order->($a); my @b = $order->($b); $a[0] cmp $b[0] || $a[1] <=> $b[1] }
       glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
     my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "ok read", "ok card", "no read", "no card");
-    my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note hud.shown note.shown card.press mirror.sent
+    my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent
       prompt turn.start turn.end tool.start tool.end reply.first);
     my @lines;
     for my $path (@files) {
@@ -355,10 +363,15 @@ question	5000	a Mirror question → the first line of the answer
 ROWS
 }
 
-# Every measurement of a log, one line each: <row id>\t<total ms>\t<commands ms>\t<outside ms>. Reads
-# timing_lines on standard input.
+# Every measurement of a log, one line each:
+# <row id>\t<total ms>\t<commands ms>\t<outside ms>\t<dw ms>\t<webkit ms>\t<tools ms>\t<model ms>.
+# Reads timing_lines on standard input.
 # commands is the part of the stretch during which a tool call of the agent ran (calls at the same time count
-# once); outside is the rest: the model reading and writing, and whatever else waited.
+# once); outside is the rest. The last four are the same stretch split again, every millisecond in exactly one
+# of them, the first that holds: webkit (a page between its hud.page and its dw.page), dw (a dw command between
+# its dw.in and its dw.out; several at once count once), tools (a tool call is open), model (none of those).
+# A log without dw.in and hud.page (an older dw or HUD) gives dw and webkit as 0, tools as commands and model
+# as outside. A Note's load is not split out of dw.
 # - hud, first-page: from the prompt that ran /desktop-walkthrough (without one: from dw start) to the bar's
 #   first drawing, and to the first page or Note that came on screen after it
 # - next-prepared, next: from 次へ on a reading card to the next Note or page; prepared when no tool call began
@@ -381,21 +394,41 @@ timing_measure() {
     my @lines = map { chomp; [split /\t/, $_, 3] } <STDIN>;
     my $hud_writes = grep { $_->[1] =~ /^(hud\.shown|note\.shown)$/ } @lines;
     my ($busy, $last, $depth) = (0, undef, 0);
+    my ($dw_depth, $webkit) = (0, 0);
+    my ($dw_acc, $webkit_acc, $tools_acc, $model_acc) = (0, 0, 0, 0);
     my ($start, $start_busy, $hud_done, $page_done);
+    my ($start_dw, $start_webkit, $start_tools, $start_model);
     my ($press, $press_busy, $began_between);
+    my ($press_dw, $press_webkit, $press_tools, $press_model);
     my ($asked, $asked_busy);
+    my ($asked_dw, $asked_webkit, $asked_tools, $asked_model);
     my $own_start = 0;
-    # A stretch that began at $from (with $from_busy of commands before it) ended at $t
-    my $emit = sub { my ($row, $t, $from, $from_busy) = @_;
-      printf "%s\t%d\t%d\t%d\n", $row, $t - $from, $busy - $from_busy, ($t - $from) - ($busy - $from_busy) };
+    # A stretch that began at $from (with the counters as they were then) ended at $t
+    my $emit = sub { my ($row, $t, $from, $from_busy, $from_dw, $from_webkit, $from_tools, $from_model) = @_;
+      my $total = $t - $from; my $commands = $busy - $from_busy;
+      printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", $row, $total, $commands, $total - $commands,
+        $dw_acc - $from_dw, $webkit_acc - $from_webkit, $tools_acc - $from_tools, $model_acc - $from_model };
     # A page or Note came on screen at $t: the first one of the walkthrough, and the one after a press of 次へ
     my $on_screen = sub { my ($t) = @_;
-      if (defined $start && !$page_done) { $emit->("first-page", $t, $start, $start_busy); $page_done = 1 }
-      if (defined $press) { $emit->($began_between ? "next" : "next-prepared", $t, $press, $press_busy); undef $press }
+      if (defined $start && !$page_done) {
+        $emit->("first-page", $t, $start, $start_busy, $start_dw, $start_webkit, $start_tools, $start_model); $page_done = 1
+      }
+      if (defined $press) {
+        $emit->($began_between ? "next" : "next-prepared", $t, $press, $press_busy, $press_dw, $press_webkit, $press_tools, $press_model);
+        undef $press
+      }
     };
     for my $line (@lines) {
       my ($t, $event, $detail) = ($line->[0] + 0, $line->[1], defined $line->[2] ? $line->[2] : "");
-      $busy += $t - $last if $depth > 0 && defined $last;
+      # The time up to this line belongs to the stage that was open before it, including a clock set backwards
+      if (defined $last) {
+        my $dt = $t - $last;
+        $busy += $dt if $depth > 0;
+        if ($webkit > 0) { $webkit_acc += $dt }
+        elsif ($dw_depth > 0) { $dw_acc += $dt }
+        elsif ($depth > 0) { $tools_acc += $dt }
+        else { $model_acc += $dt }
+      }
       $last = $t;
       # dw start ends with the HUD up; when dw.hud never came, any later line of dw or the Bridge shows it is over
       if ($own_start && $event =~ /^(dw\.hud|dw\.page|dw\.note|tool\.start|tool\.end|turn\.start|turn\.end)$/) {
@@ -408,24 +441,52 @@ timing_measure() {
       }
       if ($event eq "tool.start") { $depth++; $began_between = 1 if defined $press }
       elsif ($event eq "tool.end") { $depth-- if $depth > 0 }
-      # A tool call whose end was never written must not count on into the next turn
+      # A tool call whose end was never written must not count on into the next turn. A dw command or a page
+      # that is still open keeps its own count: the turn is not what they belong to
       elsif ($event eq "turn.end") { $depth = 0 }
-      elsif ($event eq "prompt" && $detail eq "skill") { ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0) }
+      elsif ($event eq "dw.in") { $dw_depth++ }
+      elsif ($event eq "dw.out") { $dw_depth-- if $dw_depth > 0 }
+      elsif ($event eq "hud.page") { $webkit++ }
+      elsif ($event eq "prompt" && $detail eq "skill") {
+        ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0);
+        ($start_dw, $start_webkit, $start_tools, $start_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
+      }
       elsif ($event eq "dw.start") {
-        ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0) if !defined $start || $hud_done;
+        if (!defined $start || $hud_done) {
+          ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0);
+          ($start_dw, $start_webkit, $start_tools, $start_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
+        }
         if ($depth == 0) { $depth = 1; $own_start = 1 }
       }
-      elsif ($event eq "hud.shown") { if (defined $start && !$hud_done) { $emit->("hud", $t, $start, $start_busy); $hud_done = 1 } }
-      elsif ($event eq "dw.page") { $on_screen->($t) if $detail eq "front" }
+      elsif ($event eq "hud.shown") {
+        if (defined $start && !$hud_done) {
+          $emit->("hud", $t, $start, $start_busy, $start_dw, $start_webkit, $start_tools, $start_model); $hud_done = 1
+        }
+      }
+      elsif ($event eq "dw.page") { $webkit-- if $webkit > 0; $on_screen->($t) if $detail eq "front" }
       elsif ($event eq "note.shown") {
-        if ($detail eq "keep") { if (defined $asked) { $emit->("question", $t, $asked, $asked_busy); undef $asked } }
+        if ($detail eq "keep") {
+          if (defined $asked) {
+            $emit->("question", $t, $asked, $asked_busy, $asked_dw, $asked_webkit, $asked_tools, $asked_model); undef $asked
+          }
+        }
         else { $on_screen->($t) }
       }
       elsif ($event eq "card.press") {
-        if ($detail eq "ok read") { ($press, $press_busy, $began_between) = ($t, $busy, 0) } else { undef $press }
+        if ($detail eq "ok read") {
+          ($press, $press_busy, $began_between) = ($t, $busy, 0);
+          ($press_dw, $press_webkit, $press_tools, $press_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
+        } else { undef $press }
       }
-      elsif ($event eq "mirror.sent") { ($asked, $asked_busy) = ($t, $busy) }
-      elsif ($event eq "reply.first") { if (defined $asked) { $emit->("question", $t, $asked, $asked_busy); undef $asked } }
+      elsif ($event eq "mirror.sent") {
+        ($asked, $asked_busy) = ($t, $busy);
+        ($asked_dw, $asked_webkit, $asked_tools, $asked_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
+      }
+      elsif ($event eq "reply.first") {
+        if (defined $asked) {
+          $emit->("question", $t, $asked, $asked_busy, $asked_dw, $asked_webkit, $asked_tools, $asked_model); undef $asked
+        }
+      }
     }'
 }
 
@@ -458,7 +519,7 @@ cmd_timing() {
 
 # The table of dw timing for MEASURED (the lines of timing_measure): for each row of timing_rows how many
 # times it was measured, the median with its own split (a measurement that was made: the upper of two middle
-# ones), the worst, and the limit with ok or ✗ for the worst
+# ones), the worst, dw and WebKit of that median measurement, and the limit with ok or ✗ for the worst
 timing_table() {
   { timing_rows; printf -- '--\n'; [ -z "$1" ] || printf '%s\n' "$1"; } | perl -CS -e '
     use strict; use warnings; use utf8;
@@ -467,18 +528,18 @@ timing_table() {
       chomp $line;
       if ($line eq "--") { $in_rows = 0; next }
       my @f = split /\t/, $line;
-      if ($in_rows) { push @rows, [@f] } else { push @{ $seen{$f[0]} }, [@f[1 .. 3]] }
+      if ($in_rows) { push @rows, [@f] } else { push @{ $seen{$f[0]} }, [@f[1 .. 7]] }
     }
     my $s = sub { sprintf "%.1f s", $_[0] / 1000 };
     # The words come last: they hold wide characters, which no column width counts right
-    printf "%3s %9s %9s %9s %9s %6s      %s\n", "n", "median", "worst", "commands", "outside", "limit", "from → to";
+    printf "%3s %9s %9s %9s %9s %9s %9s %6s      %s\n", "n", "median", "worst", "commands", "outside", "dw+HUD", "WebKit", "limit", "from → to";
     for my $row (@rows) {
       my ($id, $limit, $words) = @$row;
       my @m = sort { $a->[0] <=> $b->[0] } @{ $seen{$id} || [] };
-      if (!@m) { printf "%3d %9s %9s %9s %9s %4d s      %s\n", 0, "-", "-", "-", "-", $limit / 1000, $words; next }
+      if (!@m) { printf "%3d %9s %9s %9s %9s %9s %9s %4d s      %s\n", 0, "-", "-", "-", "-", "-", "-", $limit / 1000, $words; next }
       my $median = $m[int(@m / 2)]; my $worst = $m[-1][0];
-      printf "%3d %9s %9s %9s %9s %4d s  %-2s  %s\n", scalar @m, $s->($median->[0]), $s->($worst), $s->($median->[1]),
-        $s->($median->[2]), $limit / 1000, $worst <= $limit ? "ok" : "✗", $words;
+      printf "%3d %9s %9s %9s %9s %9s %9s %4d s  %-2s  %s\n", scalar @m, $s->($median->[0]), $s->($worst), $s->($median->[1]),
+        $s->($median->[2]), $s->($median->[3] || 0), $s->($median->[4] || 0), $limit / 1000, $worst <= $limit ? "ok" : "✗", $words;
     }'
 }
 
@@ -1577,6 +1638,8 @@ take_ask_answer() {
     playground_reminder "$id"
     # After a hand-over the agent learns how much of the page was marked as read
     [ "$kind" = wait-user ] && reading_brief
+    # The wait is over: what follows (the answer's own work) is dw again
+    timing_user_back
     exit 0
   fi
   journal "  → 「${no_label}」"
@@ -1587,6 +1650,7 @@ take_ask_answer() {
     echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
   fi
   playground_reminder "$id"
+  timing_user_back
   exit 1
 }
 
@@ -1768,11 +1832,15 @@ cmd_ask() {
     release_lock 4
   fi
   trap release_ask_waiter EXIT
+  # The card is published. Until the answer, a stop or the time limit, the user is reading and that time is
+  # not dw's. --wait that already took an answer has exited above, so this wait is one that has not ended.
+  # After the waiter is published: a lock that cannot be had is still this command's own work
+  timing_user_away
   start_ms=$(now_ms)
   while :; do
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
     # A typed message or ⏹ wins over the pending question
-    if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
+    if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; timing_user_back; exit 130; fi
     # A message appended to inbox.jsonl ends the wait so the agent can read and answer it right away
     cur_inbox=$(file_size "$BRIDGE/inbox.jsonl")
     if [ "$cur_inbox" -lt "$inbox_size" ]; then
@@ -1785,7 +1853,7 @@ cmd_ask() {
       while :; do
         # Keep checking for a Prompt card answer while waiting for bridge/ack
         take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
-        if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
+        if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; timing_user_back; exit 130; fi
         if [ -f "$BRIDGE/ack" ]; then
           ack_raw=$(read_trimmed "$BRIDGE/ack")
           if [ -n "$ack_raw" ] && [ "$ack_raw" != "$last_ack_raw" ]; then
@@ -1810,6 +1878,7 @@ cmd_ask() {
       else
         echo "✉️ a HUD message was queued while the question was open, but delivery was not confirmed within 2 s: check whether it arrived in the session (or inspect bridge/errors.txt). The question stays on the HUD: run 'dw $kind --wait' afterwards to wait for it again" >&2
       fi
+      timing_user_back
       exit 76
     fi
     # A HUD replaced by a new build is back within seconds, with the question still open: only a HUD
@@ -1820,6 +1889,7 @@ cmd_ask() {
       release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       echo "❓ the HUD closed before an answer: ask in the chat instead" >&2
+      timing_user_back
       exit 3
     fi
     # A wait without a limit ends when its card is gone: another dw start or dw end removed it, or another card took
@@ -1831,6 +1901,7 @@ cmd_ask() {
         release_ask_waiter
         take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
         echo "⏭ the card of this wait is gone (another dw start, dw end or a newer card took its place): do not wait for it again" >&2
+        timing_user_back
         exit 77
       fi
     fi
@@ -1838,6 +1909,7 @@ cmd_ask() {
       release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
+      timing_user_back
       exit 75
     fi
     sleep 0.1; waited=$((waited + 1))
@@ -6349,6 +6421,102 @@ doctor_debug() {
   return "$status"
 }
 
+# A walkthrough's command says when it runs: dw.in as it begins, dw.out however it ends. Nothing is started
+# when no walkthrough keeps a log (the timing folder is dw start's), so a dw command outside one pays nothing.
+# timing_command_open is 1 from dw.in until dw.out. timing_user_waiting is 1 while a card is on screen and the
+# user has not answered: that stretch is not dw's, and the exit trap must not write a second dw.out for it.
+timing_command_end() {
+  [ "${timing_command_open:-}" = 1 ] || return 0
+  timing_command_open=0
+  timing_mark dw.out
+  return 0
+}
+
+timing_command_begin() {
+  [ -d "$TIMING" ] || return 0
+  timing_command_open=1
+  timing_mark dw.in
+  # A command that sets its own EXIT trap goes through trap() below, which keeps this mark on it.
+  # The saved status is the command's: timing_command_end || true would otherwise leave the shell at 0
+  builtin trap 'timing_status=$?; timing_command_end || true; exit $timing_status' EXIT
+}
+
+# The card is on screen: dw is not running while the user reads. The matching dw.in is timing_user_back.
+timing_user_away() {
+  [ "${timing_command_open:-}" = 1 ] || return 0
+  timing_command_open=0
+  timing_user_waiting=1
+  timing_mark dw.out
+}
+
+# The user answered, stopped, or the time limit came: dw runs again until the command ends.
+timing_user_back() {
+  [ "${timing_user_waiting:-}" = 1 ] || return 0
+  timing_user_waiting=0
+  timing_command_open=1
+  timing_mark dw.in
+}
+
+# A command's own EXIT trap must not drop dw.out. While a walkthrough's command is open, or paused for the
+# user, an EXIT trap is chained behind the mark. Any other signal keeps the command it was given, and a trap
+# set while no walkthrough command is open is the shell's own.
+trap() {
+  [ "$#" -eq 0 ] && { builtin trap; return $?; }
+  local active=0 saw_exit=0 arg sig others=""
+  [ -n "${timing_command_open:-}${timing_user_waiting:-}" ] && active=1
+  for arg in "$@"; do
+    [ "$arg" = EXIT ] && saw_exit=1
+  done
+  if [ "$active" = 0 ] || [ "$saw_exit" = 0 ]; then
+    # The caller's words, stored as they were given: quoting them again would run a different command
+    # shellcheck disable=SC2064
+    builtin trap "$@"
+    return $?
+  fi
+  # trap -- cmd EXIT is the same as trap cmd EXIT. A leading -- is not the command
+  if [ "$1" = "--" ]; then shift; fi
+  case "$1" in
+    -p|-l)
+      # shellcheck disable=SC2064
+      builtin trap "$@"
+      return $? ;;
+    -)
+      # Reset the named signals, then put the mark back: trap - EXIT must not lose dw.out
+      # shellcheck disable=SC2064
+      builtin trap "$@"
+      builtin trap 'timing_status=$?; timing_command_end || true; exit $timing_status' EXIT
+      return $? ;;
+    EXIT)
+      # trap EXIT, with no command, resets EXIT. The mark stays
+      builtin trap 'timing_status=$?; timing_command_end || true; exit $timing_status' EXIT
+      return $? ;;
+  esac
+  # Not local: the trap runs after this function has returned. Held as text and eval'd then, so a
+  # quote, a dollar or a backtick in the command is still data when the trap is set (bash 3.2 has no @Q)
+  # and "$CODE_WORK" inside it expands when the trap runs, not now.
+  # The names are expanded from the single-quoted trap text. Shellcheck does not count that as a use.
+  # shellcheck disable=SC2034
+  timing_exit_command=$1
+  # shellcheck disable=SC2034
+  timing_signal_command=$1
+  shift
+  for sig in "$@"; do
+    [ "$sig" = EXIT ] && continue
+    others="${others} ${sig}"
+  done
+  builtin trap 'timing_status=$?; timing_command_end || true; eval "$timing_exit_command"; exit $timing_status' EXIT
+  if [ -n "$others" ]; then
+    # shellcheck disable=SC2086
+    builtin trap 'eval "$timing_signal_command"' $others
+  fi
+}
+
+# Only when this file is the program: scripts/dw-check sources everything above the dispatcher as a
+# library, and a library must not write a mark or take the EXIT trap. The if leaves status 0 when sourced
+# (a failing test as the file's last command would fail the source under set -e)
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  timing_command_begin
+fi
 case "${1:-}" in
   doctor)   cmd_doctor ;;
   rules)    shift; cmd_rules "$@" ;;

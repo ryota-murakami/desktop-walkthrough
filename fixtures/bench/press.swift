@@ -4,8 +4,11 @@
 // one, so that the HUD writes its time itself; the card is a panel that window lists leave out, and its place
 // moves with the bar, so the button is found through accessibility and clicked where it is.
 //
-// Usage: press <pid> <label>   click the AXButton of the app <pid> whose title or description is <label>
-// Exit: 0 clicked (prints "<label>: x,y,w,h"), 1 no such button or the click could not be made, 2 wrong arguments
+// Usage: press <pid> <label>          click the AXButton whose title or description is <label>
+//        press <pid> --input <text>   click the Input box (the text area called プロンプト), confirm it has the
+//                                     keyboard, paste <text> (the general pasteboard, put back afterwards) and Return
+// Exit: 0 done (prints the control's rectangle), 1 the control was not there or the click, the focus or the paste
+//       could not be made, 2 wrong arguments
 import AppKit
 import ApplicationServices
 
@@ -52,8 +55,113 @@ func post(_ type: CGEventType, at point: CGPoint) {
     usleep(60_000)
 }
 
+/// Walk the elements under `element`, `limit` levels deep, and hand each to `visit`.
+func walk(_ element: AXUIElement, limit: Int, depth: Int = 0, _ visit: (AXUIElement, String) -> Void) {
+    let role = attribute(element, kAXRoleAttribute) as? String ?? ""
+    visit(element, role)
+    guard depth < limit else { return }
+    for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+        walk(child, limit: limit, depth: depth + 1, visit)
+    }
+}
+
+/// Post one key, down and up. `flags` is held for both (Command for ⌘V). False when the event could not be made.
+func key(_ code: CGKeyCode, flags: CGEventFlags = []) -> Bool {
+    let source = CGEventSource(stateID: .hidSystemState)
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return false }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
+    return true
+}
+
+/// A copy of what the general pasteboard holds, so a paste can put it back.
+func pasteboardSnapshot(_ pasteboard: NSPasteboard) -> [NSPasteboardItem] {
+    (pasteboard.pasteboardItems ?? []).map { item in
+        let copy = NSPasteboardItem()
+        for type in item.types {
+            if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+        }
+        return copy
+    }
+}
+
+/// Click the Input box, confirm the keyboard is in it, paste `text` and press Return. The pasteboard is put back
+/// before this returns. Status 1 when the box is not there, does not take the keyboard, or a key could not be made.
+func pasteIntoInput(_ text: String, of pid: pid_t) -> Int32 {
+    let pasteboard = NSPasteboard.general
+    let saved = pasteboardSnapshot(pasteboard)
+    defer {
+        pasteboard.clearContents()
+        if !saved.isEmpty { pasteboard.writeObjects(saved) }
+    }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 1.0)
+    var roots: [AXUIElement] = [app]
+    roots += (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    roots += (attribute(app, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    var area: AXUIElement?
+    for root in roots where area == nil {
+        walk(root, limit: 16) { element, role in
+            if area == nil, role == kAXTextAreaRole,
+               [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { attribute(element, $0) as? String == "プロンプト" }) {
+                area = element
+            }
+        }
+    }
+    guard let area, let rect = frame(of: area), rect.width > 1 else {
+        FileHandle.standardError.write(Data("press: the app \(pid) shows no Input box\n".utf8))
+        return 1
+    }
+    let middle = CGPoint(x: rect.midX, y: rect.midY)
+    post(.mouseMoved, at: middle)
+    usleep(120_000)
+    post(.leftMouseDown, at: middle)
+    post(.leftMouseUp, at: middle)
+    var focused = false
+    for _ in 0..<20 {
+        let flag = attribute(area, kAXFocusedAttribute) as? Bool == true
+        let same = attribute(app, kAXFocusedUIElementAttribute).map { CFEqual($0, area) } ?? false
+        if flag || same { focused = true; break }
+        usleep(50_000)
+    }
+    guard focused else {
+        FileHandle.standardError.write(Data("press: the Input box did not take the keyboard\n".utf8))
+        return 1
+    }
+    pasteboard.clearContents()
+    guard pasteboard.setString(text, forType: .string) else {
+        FileHandle.standardError.write(Data("press: the text could not be put on the pasteboard\n".utf8))
+        return 1
+    }
+    guard key(9, flags: .maskCommand) else {
+        FileHandle.standardError.write(Data("press: the key event could not be made\n".utf8))
+        return 1
+    }
+    usleep(150_000)
+    guard key(36) else {
+        FileHandle.standardError.write(Data("press: the key event could not be made\n".utf8))
+        return 1
+    }
+    print("input: \(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))")
+    return 0
+}
+
 let arguments = CommandLine.arguments
-guard arguments.count == 3, let pid = pid_t(arguments[1]) else {
+guard arguments.count >= 3, let pid = pid_t(arguments[1]) else {
+    FileHandle.standardError.write(Data("usage: press <pid> <label> | press <pid> --input <text>\n".utf8))
+    exit(2)
+}
+if arguments[2] == "--input" {
+    guard arguments.count == 4 else {
+        FileHandle.standardError.write(Data("usage: press <pid> --input <text>\n".utf8))
+        exit(2)
+    }
+    exit(pasteIntoInput(arguments[3], of: pid))
+}
+guard arguments.count == 3 else {
     FileHandle.standardError.write(Data("usage: press <pid> <label>\n".utf8))
     exit(2)
 }

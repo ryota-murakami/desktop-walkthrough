@@ -175,6 +175,55 @@ enum TimingRule {
         return isIdShaped ? buildId : nil
     }
 
+    /// The name of the mark left when a build is handed to the page's web view: `<id>.in` beside the render mark.
+    ///
+    /// Called by `timingPageHanded` in hud/HUD.swift. The same id rule as {@link pageMarkName}: a path cannot
+    /// become a file name.
+    ///
+    /// @param buildId - The id embedded in the page, when it has one.
+    /// @returns `<id>.in`, or nil when `buildId` is not an id.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingRule.handedMarkName("0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D") // "0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D.in"
+    /// TimingRule.handedMarkName("../owner")                              // nil
+    /// ```
+    static func handedMarkName(_ buildId: String?) -> String? {
+        guard let name = pageMarkName(buildId) else { return nil }
+        return "\(name).in"
+    }
+
+    /// The build id a page file embeds in its `dw-data` script, when that id can name a mark.
+    ///
+    /// `dw explain` writes `"buildId":"<id>"` with no space (`jq -c`) inside `<script id="dw-data">`. The page's
+    /// own text can say the same words; only the script is the id. A page with no build (a golden, a handout)
+    /// has no key. Called by the Explainer at the moment it gives the file to the web view.
+    ///
+    /// @param page - The page file's text.
+    /// @returns The id in that script, or nil when the script names none or names one that is not an id.
+    ///
+    /// @example
+    /// ```swift
+    /// TimingRule.buildId(inPage: "<script id=\"dw-data\">{\"buildId\":\"abcdef01\"}</script>") // "abcdef01"
+    /// TimingRule.buildId(inPage: "{\"buildId\":\"abcdef01\"}")                                 // nil: not in the script
+    /// ```
+    static func buildId(inPage page: String) -> String? {
+        guard let open = page.range(of: "<script id=\"dw-data\"") else { return nil }
+        let afterOpen = page[open.upperBound...]
+        guard let close = afterOpen.range(of: "</script>") else { return nil }
+        let script = afterOpen[..<close.lowerBound]
+        guard let range = script.range(of: "\"buildId\":\"") else { return nil }
+        let rest = script[range.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return nil }
+        return pageMarkName(String(rest[..<end]))
+    }
+
+    /// The events `dw` writes into `dw.tsv` for the stage split, beside the HUD's own events.
+    ///
+    /// `timing_mark` and `timing_lines` in scripts/dw hold the same three words. `hud.page` is the hand-over
+    /// (`timing/pages/<build>.in`); `dw.in` and `dw.out` bracket one command.
+    static let stageEvents = ["dw.in", "dw.out", "hud.page"]
+
     /// Whether the Note that arrived is on screen now: the moment "次へ → the next Note" ends.
     ///
     /// A Note is ordered in once its page said how high it is; a panel that is concealed (the user hid the HUD, or

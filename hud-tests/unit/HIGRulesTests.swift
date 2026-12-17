@@ -809,6 +809,37 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(named, ids.map { Optional($0) }, "ids")
         expect.equal(refused, others.map { _ in String?.none }, "what is no id")
     }
+
+    // Value: protects=issue 80: the mark of a page handed to its web view is named <build>.in, and only an id becomes
+    //   that name; the id is the one inside the page file's dw-data script, and a page with none, with one that is a
+    //   path, or with a real id written only outside that script hands nothing over; the three stage words dw writes
+    //   (dw.in, dw.out, hud.page) are the closed list timing_mark and timing_lines hold;
+    //   fails_when=a hand-over is filed under another name (dw would not find it beside the render mark), a page
+    //   whose build is "../owner" names a file, a page that carries a real id in dw-data is read as having none, or
+    //   an id written in the page's text before that script is taken for the build;
+    //   seam=the rule alone; no_claim=that the Explainer leaves the file when it loads the page (W179)
+    report.test("U370", "a page's hand-over mark is named after the build id the page file embeds") { expect in
+        // Arrange
+        let id = "0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D"
+        let page = "{\"buildId\":\"abcdef01\"}<script id=\"dw-data\" type=\"application/json\">{\"n\":1,\"buildId\":\"\(id)\"}</script>{\"buildId\":\"abcdef01\"}"
+        let plain = "<script id=\"dw-data\" type=\"application/json\">{\"n\":1}</script>"
+        let outside = "<script>{\"buildId\":\"abcdef01\"}</script>"
+        let bad = "<script id=\"dw-data\">{\"buildId\":\"../owner\"}</script>"
+        // Act
+        let handed = TimingRule.handedMarkName(id)
+        let fromPage = TimingRule.buildId(inPage: page)
+        let fromPlain = TimingRule.buildId(inPage: plain)
+        let fromOutside = TimingRule.buildId(inPage: outside)
+        let fromBad = TimingRule.buildId(inPage: bad)
+        // Assert
+        expect.equal(handed, Optional("\(id).in"), "the hand-over file's name")
+        expect.equal(TimingRule.handedMarkName("../owner"), String?.none, "a path is no mark")
+        expect.equal(fromPage, Optional(id), "the id in dw-data, not one written earlier in the page")
+        expect.equal(fromPlain, String?.none, "a page with no build")
+        expect.equal(fromOutside, String?.none, "an id outside dw-data")
+        expect.equal(fromBad, String?.none, "a build that is a path")
+        expect.equal(TimingRule.stageEvents, ["dw.in", "dw.out", "hud.page"], "the stage words")
+    }
 }
 
 /// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).
