@@ -736,6 +736,8 @@ extension HUD {
         // Used up once the line that carries it is written
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)
+        // Kept as the user wrote it: it goes back into the box when the Bridge cannot hand it to the session
+        lastSubmittedPrompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         notePending("メッセージ", route: .message, at: sentAt)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
         return true

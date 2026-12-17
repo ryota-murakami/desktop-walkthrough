@@ -483,6 +483,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
+    /// The last Prompt the Input box sent, as the user wrote it: put back into the box when the Bridge gives its
+    /// delivery up ({@link HUD.noteNotDelivered}). Set by {@link HUD.submitPrompt}.
+    var lastSubmittedPrompt: String?
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()

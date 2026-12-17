@@ -368,6 +368,39 @@ func activityRuleTests(_ report: TestReport) {
         expect.equal(BridgeAckRule.matches(ackData: corruptAck, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox"), false, "malformed ack JSON must be rejected")
     }
 
+    // Value: protects=issue 126: a bridge/ack that names a message the Bridge gave up is read as that, with the
+    //   message's text and whether it was a card's press, and only when it was written after the message was sent;
+    //   fails_when=a failed delivery is taken for an arrival or for nothing, an ack from before the message is taken
+    //   for this message's, or an ordinary ack (inbox, control) or a broken file is taken for a failure;
+    //   no_claim=what the HUD does with it (W177), and that the Bridge writes it (hooks/register.test.ts)
+    report.test("U368", "BridgeAckRule reads a newer bridge/ack of a message the Bridge gave up, with its text and whether it was a card's press") { expect in
+        // Arrange
+        let sentAt = Date(timeIntervalSinceReferenceDate: 100)
+        let afterSend = Date(timeIntervalSinceReferenceDate: 101)
+        let beforeSend = Date(timeIntervalSinceReferenceDate: 99)
+        let failedTyped = "{\"kind\":\"inbox-failed\",\"at\":101000,\"text\":\"/Users/me/a.png 見て\",\"card\":false}".data(using: .utf8)
+        let failedCard = "{\"kind\":\"inbox-failed\",\"at\":101000,\"text\":\"[HUD] フィードバック「読んでいます」\",\"card\":true}".data(using: .utf8)
+        let failedBare = "{\"kind\":\"inbox-failed\",\"at\":101000}".data(using: .utf8)
+        let delivered = "{\"kind\":\"inbox\",\"at\":101000}".data(using: .utf8)
+        let corrupt = "not-json".data(using: .utf8)
+        // Act
+        let typed = BridgeAckRule.failedDelivery(ackData: failedTyped, ackMtime: afterSend, since: sentAt)
+        let card = BridgeAckRule.failedDelivery(ackData: failedCard, ackMtime: afterSend, since: sentAt)
+        let bare = BridgeAckRule.failedDelivery(ackData: failedBare, ackMtime: afterSend, since: sentAt)
+        let stale = BridgeAckRule.failedDelivery(ackData: failedTyped, ackMtime: beforeSend, since: sentAt)
+        let arrival = BridgeAckRule.failedDelivery(ackData: delivered, ackMtime: afterSend, since: sentAt)
+        let broken = BridgeAckRule.failedDelivery(ackData: corrupt, ackMtime: afterSend, since: sentAt)
+        let noFile = BridgeAckRule.failedDelivery(ackData: nil, ackMtime: nil, since: sentAt)
+        // Assert
+        expect.equal(typed, BridgeAckRule.FailedDelivery(text: "/Users/me/a.png 見て", isCard: false), "a typed message the Bridge gave up")
+        expect.equal(card, BridgeAckRule.FailedDelivery(text: "[HUD] フィードバック「読んでいます」", isCard: true), "a card's press the Bridge gave up")
+        expect.equal(bare, BridgeAckRule.FailedDelivery(text: "", isCard: false), "a failed ack without a text")
+        expect.equal([stale == nil, arrival == nil, broken == nil, noFile == nil], [true, true, true, true],
+                     "no failure is read from an ack older than the message, from an arrival, from a broken file, or from no file")
+        expect.equal(BridgeAckRule.matches(ackData: failedTyped, ackMtime: afterSend, since: sentAt, expectedKind: "inbox"), false,
+                     "a failed delivery is no arrival")
+    }
+
     // Value: protects=MirrorPage extracts sessionId from the first 512 bytes of mirror-transcript.json even when a multi-byte UTF-8 character straddles byte 512;
     //   fails_when=strict UTF-8 decoding returns nil on a split trailing character and causes MirrorPage to hide the web view;
     //   no_claim=WKWebView rendering of the transcript document (verified in Cua VM visual QA)

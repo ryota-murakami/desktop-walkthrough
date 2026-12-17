@@ -1,6 +1,7 @@
 // Delivery progress of the HUD: after the user presses a button (an answer, a feedback button, stop)
 // or sends a message, the bar shows that the input is on its way, that the session took it, and it
-// goes away once the agent has visibly reacted; or, when its file could not be written, that it was not sent. Methods of the HUD class; stored state is in HUD.swift.
+// goes away once the agent has visibly reacted; or, when its file could not be written or the Bridge gave its
+// delivery up, that it was not sent. Methods of the HUD class; stored state is in HUD.swift.
 import AppKit
 import Darwin
 import QuartzCore
@@ -93,6 +94,29 @@ extension HUD {
         refresh()
     }
 
+    /// Say on the bar, and to VoiceOver, that the Bridge could not hand an input to the session, and put a
+    /// typed message back into the Input box (issue 126).
+    ///
+    /// Why it exists: a message that begins with `/` was tried five times and dropped, the bar said it had
+    /// arrived, and the text was gone from the box. Called by {@link updatePending} when `bridge/ack` names a
+    /// failed delivery.
+    ///
+    /// @param label - The words the bar showed for the input ("メッセージ", or a button's words).
+    /// @param failed - What the ack says: the message's text, and whether it was a card's press.
+    func noteNotDelivered(_ label: String, _ failed: BridgeAckRule.FailedDelivery) {
+        pendingInput = PendingInput(label: label, route: .message, at: Date(), notSent: true)
+        pendingBar.removeAllAnimations()
+        pendingBar.removeFromSuperlayer()
+        // A card's press is no text of the user's: its card is still there to press again
+        if !failed.isCard {
+            // The text as the user wrote it, when this HUD sent it; the Bridge's copy after a restart of the HUD
+            inputBox.restoreUnsent(lastSubmittedPrompt ?? failed.text)
+            lastSubmittedPrompt = nil
+        }
+        announce(notSentLine(label))
+        refresh()
+    }
+
     /// The status of an input that never left the HUD, for the 6 s its line shows; nil otherwise.
     ///
     /// Called by {@link pendingStatus}, and by {@link HUD.refresh} ahead of the typing line: a press on a card
@@ -149,6 +173,15 @@ extension HUD {
         let stageBefore = (pending.delivered != nil, pending.done != nil)
 
         if pending.delivered == nil {
+            // The Bridge gave the message up: read before anything counts as a delivery, since the feed gets a
+            // row for the failure too
+            if pending.route == .message {
+                let ack = readFileSnapshot(bridgeAckPath)
+                if let failed = BridgeAckRule.failedDelivery(ackData: ack?.data, ackMtime: ack?.mtime, since: pending.at) {
+                    noteNotDelivered(pending.label, failed)
+                    return
+                }
+            }
             let harness = (try? String(contentsOfFile: bridgeHarnessPath, encoding: .utf8))?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let isAntigravity = harness == "antigravity"

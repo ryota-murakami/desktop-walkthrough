@@ -53,7 +53,8 @@ import {
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
- * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session
+ * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session;
+ *                                      `{ kind: "inbox-failed", text, card, … }` after a message was given up
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
  * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
@@ -940,7 +941,11 @@ async function pollInbox($: EngineInterface) {
           awaitTimingReply()
           awaitsReply = true
         }
-        const result = (await $.prompt.submit({ text, asUser: true })) as { drop?: unknown } | undefined
+        // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
+        // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
+        // carries, so the session reads it as what it is: a message from the HUD
+        const prompt = text.startsWith('/') ? `[HUD] ${text}` : text
+        const result = (await $.prompt.submit({ text: prompt, asUser: true })) as { drop?: unknown } | undefined
         if (result?.drop !== undefined) {
           throw new Error('prompt.submit dropped')
         }
@@ -967,6 +972,14 @@ async function pollInbox($: EngineInterface) {
         }
         await appendError($, p.errors, `inbox delivery failed after ${MAX_INBOX_RETRIES} attempts: ${String(err)}`)
         await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
+        // The HUD reads this before it takes the feed's new row for a delivery: it puts a typed message back into
+        // the Input box and says that it did not arrive (issue 126)
+        await $.fs
+          .write(
+            p.ack,
+            JSON.stringify({ kind: 'inbox-failed', at: Date.now(), startOffset: item.startOffset, offset: item.endOffset, text, card: isCard }),
+          )
+          .catch(() => undefined)
         continue
       }
       // Keep S.inboxOffset before this line and retry on the next fast-timer tick

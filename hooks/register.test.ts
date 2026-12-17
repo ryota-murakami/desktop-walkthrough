@@ -965,6 +965,69 @@ test('an inbox message that fails five times is skipped with one error line and 
   expect(feedRows.some((r) => r.role === 'hud' && r.text === '✉️ メッセージを渡せませんでした')).toBe(true)
 })
 
+// Value: protects=issue 126: a delivery that is given up is said to the HUD: bridge/ack names it as failed with the
+//   text of the message, so the HUD can put the text back into the Input box and say that it did not arrive;
+//   fails_when=the only trace is a feed row, which the HUD takes for "the session took it" (the user waited for
+//   an answer to a message that never arrived), or the ack carries no text to put back;
+//   seam=the Bridge's own inbox poll; session.append refuses in the test's bottom hook;
+//   no_claim=what the HUD does with the ack (hud-tests: U368, W177)
+test('a message that is given up after five tries is named as failed in bridge/ack, with its text', async ($, on) => {
+  // Arrange: a turn runs, and the engine refuses every append
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-fail5')
+  await h.clock.advance(600)
+  h.appendBehavior.set(async () => 'permanent-failure')
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n')
+
+  // Act
+  for (let i = 0; i < 4; i += 1) await h.clock.advance(100)
+  const ackBeforeFifth = h.readFile(`${h.bridge}/ack`)
+  await h.clock.advance(100)
+
+  // Assert
+  expect(ackBeforeFifth).toBeUndefined()
+  const ack = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as Record<string, unknown>
+  expect({ kind: ack.kind, text: ack.text, card: ack.card, startOffset: ack.startOffset, offset: ack.offset }).toEqual({
+    kind: 'inbox-failed',
+    text: '届かないメッセージ',
+    card: false,
+    startOffset: 0,
+    // The line's 39 bytes: its nine letters are three bytes each
+    offset: 39,
+  })
+})
+
+// Value: protects=issue 126: a message from the Mirror that begins with "/" (a file's path, pasted first) reaches an
+//   idle session as a message. The engine refuses to submit such a text as the user's prompt (it would run a
+//   command), so the Bridge sends it under the mark a card's press carries;
+//   fails_when=the message is tried five times and dropped (the user's screenshot path with "Issue登録" on
+//   2026-12-17), or a message that begins with another letter is changed;
+//   seam=the Bridge's own inbox poll with no turn running; the test's bottom hook refuses a text that begins with
+//   "/" as the engine does;
+//   no_claim=the engine's own check (read from its error in bridge/errors.txt), and a message sent while a turn
+//   runs, which always went out behind a line of the Bridge's own
+test('a message that begins with / reaches an idle session as a message, and other messages go out as written', async ($, on) => {
+  // Arrange: no turn runs; the engine refuses a prompt that begins with "/"
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.submitBehavior.set(async (text) => {
+    if (text.startsWith('/')) throw new Error('a text beginning with / would run a command as the user')
+    return undefined
+  })
+  h.appendFile(
+    `${h.bridge}/inbox.jsonl`,
+    '{"text":"/Users/me/Desktop/a.png Issue登録"}\n{"text":"並べ替えのやり方を教えてください"}\n',
+  )
+
+  // Act
+  for (let i = 0; i < 6; i += 1) await h.clock.advance(100)
+
+  // Assert
+  expect(h.submitted).toEqual(['[HUD] /Users/me/Desktop/a.png Issue登録', '並べ替えのやり方を教えてください'])
+  expect(h.readFile(`${h.bridge}/errors.txt`)).toBeUndefined()
+  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox' })
+})
+
 // Value: protects=state.json written by the Bridge advertises tools: true so the HUD enables bridge/tool-running reads,
 //   and rules: true so dw start says the plugin hands the rules over (issue 101);
 //   fails_when=tools: true is missing from bridge/state.json, or rules: true is (dw start would then tell every

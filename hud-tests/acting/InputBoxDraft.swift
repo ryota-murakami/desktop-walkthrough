@@ -33,7 +33,8 @@ extension ActingCheck {
     }
 
     /// W150 to W158, the cases the design review of the built box added (W163 to W170), the three of the review
-    /// before the pull request (W171 to W173), and the three of the pull request's own reviews (W174 to W176).
+    /// before the pull request (W171 to W173), the three of the pull request's own reviews (W174 to W176), and a
+    /// Prompt the Bridge gave up (W177, issue 126).
     func phaseInputBox() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -404,6 +405,78 @@ extension ActingCheck {
         w176.equal(oneCodePoint, [0x63, 0x61, 0x66, 0xC3, 0xA9], "the Draft file's bytes for café with é in one code point")
         w176.equal(twoCodePoints, [0x63, 0x61, 0x66, 0x65, 0xCC, 0x81], "the Draft file's bytes once é is an e and a combining accent")
         report.record("W176", "the Draft's file follows the box byte for byte when only a letter's code points change", w176)
+
+        // W177. Value: protects=issue 126: a Prompt the Bridge could not hand to the session is lost nowhere and said:
+        //   it comes back into the empty box with the hint of a Prompt that was not sent, the bar says that it did not
+        //   arrive, and Return sends it again; a box the user has written in since keeps its text, and a card's press
+        //   that was given up puts no text into the box;
+        //   fails_when=the bar says the message arrived because the feed got a row (the user waited for an answer to a
+        //   message nobody got, 2026-12-17), the text is gone from the box, a text the user wrote since is replaced, or
+        //   a card's words land in the box;
+        //   why_new=W152 is a Prompt whose inbox line could not be written: nothing left the box there;
+        //   seam=bridge/ack and bridge/feed.jsonl written as the Bridge writes them after its fifth try, and
+        //   `HUD.updatePending` called as the HUD's 30 Hz timer calls it;
+        //   no_claim=that the Bridge writes that ack (hooks/register.test.ts), and a real key (P-cases)
+        var w177 = Expectation()
+        /// Write what the Bridge leaves when it gives a message up: a row in the feed and the ack that names it.
+        func bridgeGaveUp(text: String, isCard: Bool) {
+            _ = appendLine(feedPath, ["role": "hud", "text": "✉️ メッセージを渡せませんでした", "ts": 1])
+            let ack: [String: Any] = ["kind": "inbox-failed", "at": 1, "text": text, "card": isCard]
+            try? JSONSerialization.data(withJSONObject: ack).write(to: URL(fileURLWithPath: bridgeAckPath))
+            hud.updatePending()
+        }
+        // Arrange: a Prompt is sent and on its way
+        boxKeyboard(true, window: window)
+        boxText("/Users/me/Desktop/a.png Issue登録")
+        settle()
+        let linesBeforeFirst = inboxLineCount
+        hud.inputBox.press(.enter(shift: false, option: false))
+        let sentOnce = [hud.inputBox.text, "\(inboxLineCount - linesBeforeFirst) line"]
+        // Act: the Bridge gives it up
+        bridgeGaveUp(text: "/Users/me/Desktop/a.png Issue登録", isCard: false)
+        settle()
+        let cameBack = [hud.inputBox.text, boxHint, "red \(hud.inputBox.hintLabel.textColor == InputBox.notSentColour)",
+                        hud.label.stringValue, "delivered \(hud.pendingInput?.delivered != nil)"]
+        // Act: Return sends it again, and this time the session takes it
+        hud.inputBox.press(.enter(shift: false, option: false))
+        let sentAgain = [hud.inputBox.text, "\(inboxLineCount - linesBeforeFirst) lines"]
+        try? JSONSerialization.data(withJSONObject: ["kind": "inbox", "at": 2]).write(to: URL(fileURLWithPath: bridgeAckPath))
+        hud.updatePending()
+        let arrived = "delivered \(hud.pendingInput?.delivered != nil)"
+        // Act: the next Prompt is given up after the user wrote on
+        hud.pendingInput = nil
+        boxText("二通目")
+        settle()
+        hud.inputBox.press(.enter(shift: false, option: false))
+        boxText("その後に書いた文")
+        settle()
+        bridgeGaveUp(text: "二通目", isCard: false)
+        settle()
+        let writtenSince = [hud.inputBox.text, boxHint, hud.label.stringValue]
+        // Act: a card's press is given up while the box is empty
+        boxText("")
+        settle()
+        hud.notePending("読んでいます", route: .message)
+        bridgeGaveUp(text: "[HUD] フィードバック「読んでいます」", isCard: true)
+        settle()
+        let afterCard = [hud.inputBox.text, hud.label.stringValue]
+        window.isKey = false
+        pass(2.1)
+        // Assert
+        let notArrived = "「メッセージ」を送れませんでした。\(hud.agentIdentity.app) には届いていません"
+        w177.equal(sentOnce, ["", "1 line"], "the box and the inbox after Return")
+        w177.equal(cameBack, ["/Users/me/Desktop/a.png Issue登録", "送信できませんでした · ⏎ でもう一度", "red true", notArrived, "delivered false"],
+                   "the box's text and hint, the bar's line and the delivery after the Bridge gave the message up")
+        w177.equal(sentAgain, ["", "2 lines"], "the box and the inbox after Return on the text that came back")
+        w177.equal(arrived, "delivered true", "the delivery once the session took the second try")
+        w177.equal(writtenSince, ["その後に書いた文", "⇧⏎ 改行 · Esc 2 回で消去", notArrived],
+                   "the box's text and hint and the bar's line when the user wrote on before the Bridge gave up")
+        w177.equal(afterCard, ["", "「読んでいます」を送れませんでした。\(hud.agentIdentity.app) には届いていません"],
+                   "the box and the bar's line after a card's press was given up")
+        report.record("W177", "a Prompt the Bridge gave up comes back into the empty box with the hint of a Prompt not sent, the bar says it did not arrive, and a text written since or a card's press puts nothing into the box", w177)
+        hud.pendingInput = nil
+        hud.pendingBar.removeFromSuperlayer()
+        try? FileManager.default.removeItem(atPath: bridgeAckPath)
 
         // W163. Value: protects=issue 98's design review: a Draft the next HUD would not read back (over 1 MB) is not
         //   written: the row says the Draft is not saved and the file keeps the last text that fit;
