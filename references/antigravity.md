@@ -11,21 +11,17 @@
 
 ## Install in Antigravity
 
-Install directly from GitHub:
-
-```sh
-agy plugin install https://github.com/ryota-murakami/desktop-walkthrough
-agy plugin enable desktop-walkthrough
-```
-
-For local development (live edits apply immediately; start a new conversation after changing `hooks.json`):
+Link Antigravity to the checkout Claude Code reads. Both use the same HUD binary and Mirror page. Wait until the walkthrough ends before changing the installation. If the plugin path already holds a directory, move it aside first. Skip the link command if the link already points to the checkout.
 
 ```sh
 mkdir -p ~/.gemini/config/plugins
 ln -s ~/repository/desktop-walkthrough ~/.gemini/config/plugins/desktop-walkthrough
-agy plugin validate ~/.gemini/config/plugins/desktop-walkthrough
+agy plugin validate ~/.gemini/config/plugins/desktop-walkthrough --json
 agy plugin enable desktop-walkthrough
+test ~/.gemini/config/plugins/desktop-walkthrough -ef ~/repository/desktop-walkthrough
 ```
+
+After a merge, update the idle checkout. Start a new conversation after changing `hooks.json`. Run `$DW start` and check for `bridge:   connected`.
 
 ## How the Antigravity bridge works
 
