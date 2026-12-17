@@ -1134,6 +1134,43 @@ test('a Bridge that is loaded again goes on from the place it kept on file: noth
   expect(h.submitted).toEqual(['一通目', '留守中の文'])
 })
 
+// Value: protects=issue 105: a Bridge that is loaded again and cannot read its own cursor file at its first look
+//   waits and reads it at the next one: the message it had handed over is not handed over a second time;
+//   fails_when=a cursor file that cannot be read counts as no cursor, and the Bridge starts over at dw start's
+//   offset (the user's earlier message reached the session twice);
+//   seam=the first read of the cursor file throws EIO, the next one works;
+//   no_claim=a cursor file that can never be read again (the Bridge then hands nothing over, and says so in
+//   bridge/errors.txt at each look)
+test('a Bridge that is loaded again and cannot read its place at once does not start over: it reads it at the next look', async ($, on) => {
+  // Arrange: the Bridge owns the walkthrough, dw start's offset is 0, and one message was handed over
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/inbox.offset`, '0\n')
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"一通目"}\n')
+  await h.clock.advance(100)
+  let failingReads = 1
+  h.readBlocker.set(async (path) => {
+    if (path === `${h.bridge}/inbox.cursor.sess-15.json` && failingReads > 0) {
+      failingReads -= 1
+      throw new Error('EIO: the cursor')
+    }
+  })
+
+  // Act: the Bridge is loaded again; its first look cannot read the cursor, its second can; then a new message
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.clock.advance(600)
+  const afterTheFailedRead = [...h.submitted]
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"二通目"}\n')
+  await h.clock.advance(100)
+  h.readBlocker.set(undefined)
+
+  // Assert
+  expect(failingReads).toBe(0)
+  expect(afterTheFailedRead).toEqual(['一通目'])
+  expect(h.submitted).toEqual(['一通目', '二通目'])
+})
+
 // Value: protects=issue 105: a session that takes a walkthrough again after another session had it starts where
 //   dw resume says, not at the place it kept from its own earlier turn as owner: what the other session was
 //   sent is not handed over, and a message written right after the resume is;
@@ -1198,16 +1235,18 @@ test("an offset on file that cannot be this inbox's is not used: the Bridge take
 //   bridge/inbox-failed.json does not name that message: the HUD takes an ack for every line up to its offset;
 //   fails_when=the list's write fails and the ack of the next message is written all the same (the HUD said
 //   届きました of the message the Bridge had given up, until the list was written 100 ms later);
+//   also when the write that is tried again right before the ack fails too (the ack then waits for a later look);
 //   seam=every write of bridge/ack is looked at in the test's bottom hook, with the list as it is on file then;
 //   no_claim=a list that can never be written (the ack then waits for good, and the bar says after 20 s that
 //   the message has not arrived)
 test('no ack reaches past a message that was given up while its failure is not on file', async ($, on) => {
-  // Arrange: a turn runs, the engine refuses the first message every time, and the list's first write fails
+  // Arrange: a turn runs, the engine refuses the first message every time, and the list's first two writes fail:
+  // the one when the message is given up, and the one tried again right before the next message's ack
   const h = await setupBridgeHarness($, on)
   await h.setRunningTurn($, 'turn-order')
   await h.clock.advance(600)
   h.appendBehavior.set(async (text) => (text.includes('届かない') ? 'permanent-failure' : undefined))
-  let refusedListWrites = 1
+  let refusedListWrites = 2
   const acksPastAnUnlistedFailure: string[] = []
   h.writeBlocker.set(async (path, text) => {
     if (path === `${h.bridge}/inbox-failed.json` && refusedListWrites > 0) {
@@ -1222,10 +1261,15 @@ test('no ack reaches past a message that was given up while its failure is not o
   })
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n')
 
-  // Act: the five tries, in the last of which the second message is handed over, and one more look
-  for (let i = 0; i < 6; i += 1) await h.clock.advance(100)
+  // Act: the five tries, in the last of which the second message is handed over; then one more look
+  for (let i = 0; i < 5; i += 1) await h.clock.advance(100)
+  const handedOverBeforeTheList = h.appended.some((text) => text.includes('次のメッセージ'))
+  const listRefusalsLeft = refusedListWrites
+  const ackWhileUnlisted = h.readFile(`${h.bridge}/ack`)
+  await h.clock.advance(100)
 
-  // Assert
+  // Assert: the second message was handed over while both writes of the list had failed, and no ack was on file
+  expect([handedOverBeforeTheList, listRefusalsLeft, ackWhileUnlisted]).toEqual([true, 0, undefined])
   expect(acksPastAnUnlistedFailure).toEqual([])
   expect(h.appended.some((text) => text.includes('次のメッセージ'))).toBe(true)
   expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox', offset: 72 })

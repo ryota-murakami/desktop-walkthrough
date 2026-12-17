@@ -5652,7 +5652,8 @@ rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/reco
 #   (bridge/inbox.offset: the end of its last complete line, written no later than bridge/owner), and starts the
 #   walkthrough without the earlier one's list of failed deliveries and without any session's place in the inbox; for
 #   an inbox that is there and cannot be read it leaves no offset, so that both bridges take the inbox at its end;
-#   fails_when=the offset is missing or names another place (a message sent in the HUD's first second is skipped, or
+#   and when an old offset can be neither replaced nor removed, it ends before it names the owner or removes a place;
+#   fails_when=an old offset stays on file under a new owner (the Bridge starts there and replays), the offset is missing or names another place (a message sent in the HUD's first second is skipped, or
 #   an earlier walkthrough's messages are replayed: an unreadable inbox once gave 0), the owner is written before the
 #   offset (a Bridge that looks in between starts at an old place), or inbox-failed.json or a cursor file outlives
 #   the walkthrough (the next HUD reads an old failure, a Bridge goes on from an old place);
@@ -5680,13 +5681,23 @@ chmod 000 "$DW_HOME/bridge/inbox.jsonl"
 in_dw start_stand_ins cmd_start --name delivery-start-unreadable
 delivery_unreadable="$code:$([ -e "$DW_HOME/bridge/inbox.offset" ] && echo "offset $(cat "$DW_HOME/bridge/inbox.offset")" || echo "no offset")"
 chmod 600 "$DW_HOME/bridge/inbox.jsonl"
+# Act: the offset can be neither written nor removed (a folder that is not empty stands there), with a place and
+# an owner of the walkthrough before on file
+rm -rf "$DW_HOME/bridge/inbox.offset" && mkdir "$DW_HOME/bridge/inbox.offset" && : > "$DW_HOME/bridge/inbox.offset/held"
+printf '{"owner":"sess-a:1","offset":3}' > "$DW_HOME/bridge/inbox.cursor.sess-a.json"
+printf 'owner-before' > "$DW_HOME/bridge/owner"
+in_dw start_stand_ins cmd_start --name delivery-start-stuck
+delivery_stuck_said="$out"
+delivery_stuck="$code:$(cat "$DW_HOME/bridge/owner" 2>/dev/null):$([ -e "$DW_HOME/bridge/inbox.cursor.sess-a.json" ] && echo "place kept" || echo "place removed")"
+rm -rf "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/inbox.cursor.sess-a.json"
 # Assert
-if [ "$delivery_start" = "0:30" ] && [ -z "$delivery_left" ] && [ "$delivery_order" = "offset first" ] && [ "$delivery_unreadable" = "0:no offset" ]; then
-  pass "dw start writes the inbox's end before the owner, removes the old list and places, and leaves no offset for an inbox it cannot read"
+if [ "$delivery_start" = "0:30" ] && [ -z "$delivery_left" ] && [ "$delivery_order" = "offset first" ] && [ "$delivery_unreadable" = "0:no offset" ] \
+  && [ "$delivery_stuck" = "1:owner-before:place kept" ] && [[ "$delivery_stuck_said" == *"could be neither written nor removed"* ]]; then
+  pass "dw start writes the inbox's end before the owner, removes the old list and places, leaves no offset for an inbox it cannot read, and names no owner when an old offset cannot be replaced"
 else
-  fail "dw start and the inbox: start $delivery_start (expected 0:30) | left: ${delivery_left:-none} | order: $delivery_order | unreadable inbox: $delivery_unreadable (expected 0:no offset)"
+  fail "dw start and the inbox: start $delivery_start (expected 0:30) | left: ${delivery_left:-none} | order: $delivery_order | unreadable inbox: $delivery_unreadable (expected 0:no offset) | an offset that cannot be replaced: $delivery_stuck (expected 1:owner-before:place kept), said: $(printf '%s' "$delivery_stuck_said" | tail -n 2 | tr '\n' ' ' | cut -c1-200)"
 fi
-rm -rf "$RECORDS/delivery-start" "$RECORDS/delivery-start-unreadable" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
+rm -rf "$RECORDS/delivery-start" "$RECORDS/delivery-start-unreadable" "$RECORDS/delivery-start-stuck" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/bridge/inbox.jsonl" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
 

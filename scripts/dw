@@ -611,14 +611,14 @@ file_line_end_offset() {
 }
 
 # Write where FILE ends now into OFFSET_FILE, for the bridges to start reading there; for a file that cannot be
-# read, remove OFFSET_FILE, so that both bridges take the file at its end.
+# read, or an offset that cannot be written, remove OFFSET_FILE, so that both bridges take the file at its end.
+# Status 1 when OFFSET_FILE could be neither written nor removed: what it holds is then an earlier walkthrough's
+# place, and a bridge that started there would hand that walkthrough's messages over again.
 publish_line_end_offset() {
   local offset
-  if offset=$(file_line_end_offset "$1"); then
-    printf '%s\n' "$offset" > "$2"
-  else
-    rm -f "$2"
-  fi
+  if offset=$(file_line_end_offset "$1") && { printf '%s\n' "$offset" > "$2"; } 2>/dev/null; then return 0; fi
+  rm -f "$2" 2>/dev/null
+  [ ! -e "$2" ] && [ ! -L "$2" ]
 }
 
 # Locate Node even when invoked from a minimal GUI PATH (matches scripts/agy-hook).
@@ -5420,8 +5420,13 @@ cmd_start() {
   echo off > "$BRIDGE/stop"
   # The Claude Code Bridge starts reading the inbox at inbox.offset too (issue 105): it is written before the
   # owner below, so a Bridge that sees the new owner finds this walkthrough's offset
-  publish_line_end_offset "$BRIDGE/inbox.jsonl" "$BRIDGE/inbox.offset"
-  publish_line_end_offset "$BRIDGE/control.jsonl" "$BRIDGE/control.offset"
+  # Before the places are removed and the owner is named: with an old offset left on file, the new owner's Bridge
+  # would start at it
+  if ! publish_line_end_offset "$BRIDGE/inbox.jsonl" "$BRIDGE/inbox.offset" \
+    || ! publish_line_end_offset "$BRIDGE/control.jsonl" "$BRIDGE/control.offset"; then
+    release_lock 6
+    die "where the bridges start to read could be neither written nor removed ($BRIDGE/inbox.offset or $BRIDGE/control.offset): messages of an earlier walkthrough would be handed over again. Remove the two and run the command again"
+  fi
   # The earlier walkthrough's failed deliveries and every session's place in the inbox go with it (issues 105, 140)
   rm -f "$BRIDGE/state.json" "$BRIDGE/ack" "$BRIDGE/tool-running" "$BRIDGE/transcript-cache.json" \
     "$BRIDGE/inbox-failed.json" "$BRIDGE"/inbox.cursor.*.json

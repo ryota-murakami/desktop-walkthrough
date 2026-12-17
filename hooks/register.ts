@@ -948,6 +948,26 @@ async function readTextOrNothing($: EngineInterface, path: string): Promise<stri
 }
 
 /**
+ * The text of a file, or `undefined` when the file is confirmed missing.
+ *
+ * Unlike {@link readTextOrNothing}, a file that is there and cannot be read is no missing file: the error is
+ * thrown, and the caller tries again. Called by {@link anchorInbox} for the Bridge's own cursor: a read that
+ * failed once must not make the Bridge start over at `dw start`'s offset and hand the same messages over twice.
+ *
+ * @param path - The file.
+ * @returns Its text, or `undefined` for a file that does not exist.
+ * @throws When the file exists and cannot be read.
+ */
+async function readTextIfThere($: EngineInterface, path: string): Promise<string | undefined> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err: unknown) {
+    if (await isConfirmedMissing($, path, err)) return undefined
+    throw err
+  }
+}
+
+/**
  * Where the Bridge starts to read `bridge/inbox.jsonl` when it takes a walkthrough.
  *
  * Why it exists: the Bridge took the inbox at its end at its first look, up to 600 ms after the HUD came up. A
@@ -966,7 +986,8 @@ async function readTextOrNothing($: EngineInterface, path: string): Promise<stri
  * @param ownerKey - The owner generation ({@link ownerGenerationKey}).
  * @returns `offset`: the byte offset to start at. `givenUp`: for case 1, the failures the earlier Bridge listed
  *   (`bridge/inbox-failed.json` stays); undefined for a walkthrough that begins, whose list starts empty.
- * @throws When the inbox exists and its size cannot be read: the tick tries again.
+ * @throws When the inbox exists and its size cannot be read, or this session's cursor file exists and cannot be
+ *   read: the tick tries again.
  */
 async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string): Promise<{ offset: number; givenUp: GivenUp[] | undefined }> {
   let size = 0
@@ -976,8 +997,10 @@ async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string): Prom
     if (!(await isConfirmedMissing($, p.inbox, err))) throw err
   }
   const fits = (offset: unknown): offset is number => typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
+  // Read outside the try below: a cursor that is there and cannot be read is not "no cursor"
+  const saved = await readTextIfThere($, inboxCursorPath(p, ownerKey))
   try {
-    const own = JSON.parse((await readTextOrNothing($, inboxCursorPath(p, ownerKey))) ?? 'null') as { owner?: unknown; offset?: unknown } | null
+    const own = JSON.parse(saved ?? 'null') as { owner?: unknown; offset?: unknown } | null
     if (own !== null && own.owner === ownerKey && fits(own.offset)) {
       let givenUp: GivenUp[] = []
       try {
