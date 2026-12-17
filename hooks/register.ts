@@ -782,8 +782,12 @@ async function liftStopIfSuperseded(
   requireLiveHud: boolean,
 ) {
   if (S.stopSeq !== boundary.stopSeq || boundary.controlSize < 0) return
+  let through = boundary.controlSize
   try {
-    let newer = await readNewLines($, p.control, boundary.controlSize)
+    let newer = await readNewLines($, p.control, through)
+    // A truncated stream has a different byte range. Never advance into an incomplete Stop.
+    if (newer.reset) through = 0
+    if (through > 0 && String(await $.fs.read(p.control, { offset: through - 1, length: 1 })) !== '\n') return
     if (newer.reset && newer.offset > 0) {
       newer = await readNewLines($, p.control, 0)
     }
@@ -796,7 +800,19 @@ async function liftStopIfSuperseded(
   const stillOwned = requireLiveHud ? await isSameActiveOwner($, p, ownerKey) : await isSameOwner($, p, ownerKey)
   // Re-check stopSeq after the ownership await so a Stop processed during that await is never cleared
   if (!stillOwned || S.stopSeq !== boundary.stopSeq) return
-  await $.fs.write(p.stop, 'off').catch(() => undefined)
+  try {
+    await $.fs.write(p.stop, 'off')
+  } catch {
+    // If Stop still stands, its command must remain available to the poller.
+    return
+  }
+  // Before the first tick the HUD can write a Stop without a turnId. The accepted Prompt
+  // supersedes only complete records from before submission, including across a reload.
+  if (through > 0 && S.stopSeq === boundary.stopSeq && (await isSameOwner($, p, ownerKey))) {
+    S.controlOffset = S.controlAnchoredKey === ownerKey ? Math.max(S.controlOffset, through) : through
+    S.controlAnchoredKey = ownerKey
+    await commitCursor($, p, ownerKey, 'control')
+  }
   await writeState($).catch(() => undefined)
 }
 
@@ -828,13 +844,14 @@ async function pollControl($: EngineInterface) {
   const ownerKey = S.controlAnchoredKey
   if (ownerKey === undefined || ownerKey !== S.anchoredOwnerKey) return
   const p = await paths($)
+  const offset = S.controlOffset
   let control: ReadLinesResult
   try {
-    control = await readNewLines($, p.control, S.controlOffset)
+    control = await readNewLines($, p.control, offset)
   } catch {
     return
   }
-  if (S.controlAnchoredKey !== ownerKey) return
+  if (S.controlAnchoredKey !== ownerKey || S.controlOffset !== offset) return
   if (control.lines.length === 0) {
     S.controlOffset = control.offset
     await commitCursor($, p, ownerKey, 'control')
@@ -847,6 +864,8 @@ async function pollControl($: EngineInterface) {
 
   for (const item of control.lines) {
     if (S.controlAnchoredKey !== ownerKey) return
+    // A Prompt can consume a pending Stop during the ownership check above.
+    if (item.endOffset <= S.controlOffset) continue
     if (!item.parsed) {
       if (item.complete) S.controlOffset = item.endOffset
       else break
@@ -1300,7 +1319,8 @@ export const register: Register = on => {
         const taking = !S.wasActive || S.anchoredOwnerKey !== ownerKey
         if (S.anchoredOwnerKey !== ownerKey) {
           S.anchoredOwnerKey = ownerKey
-          S.controlAnchoredKey = undefined
+          // A Prompt may already have set this generation's control cursor.
+          if (S.controlAnchoredKey !== ownerKey) S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
           S.inboxFailedOffset = -1
           S.inboxFailures = 0
@@ -1310,7 +1330,8 @@ export const register: Register = on => {
           try {
             const { offset } = await anchorStream($, p, ownerKey, 'control')
             if (S.anchoredOwnerKey !== ownerKey) return
-            S.controlOffset = offset
+            // A Prompt accepted while loading the cursor wins over the earlier read.
+            if (S.controlAnchoredKey !== ownerKey) S.controlOffset = offset
             S.controlCursorOnFile = undefined
             await commitCursor($, p, ownerKey, 'control')
             if (S.anchoredOwnerKey !== ownerKey) return

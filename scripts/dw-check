@@ -412,6 +412,49 @@ else
   fail "dw step without a section: exit $code, output <$out>"
 fi
 
+# Value: protects=Stop while dw step waits for the Notes' lock leaves the old run on screen;
+#   fails_when=only dw say checks the Stop after the section changes; seam=press Stop at lock acquisition;
+#   no_claim=the length of a real lock wait
+# Arrange
+stop_before_section() {
+  eval "$(declare -f hold_lock | sed '1s/^hold_lock/take_lock/')"
+  hold_lock() {
+    take_lock "$@" || return 1
+    stop_on() { return 0; }
+  }
+  cmd_step "B" --flow "y → z"
+}
+# Act
+in_dw stop_before_section </dev/null
+# Assert
+if [ "$code" = 130 ] && [ "$(bar_kept)" = "$flow_bar_before" ] && [ "$(bar_stamp "$DW_HOME/flow.txt")" = "$flow_before" ] \
+  && [ "$(cat "$DW_HOME/explain/steps/1.md" 2>/dev/null)" = first ]; then
+  pass "Stop while dw step waits for the Notes' lock keeps the section, flow and first Note"
+else
+  fail "Stop during the section lock wait: exit $code, output <$out>"
+fi
+
+# Value: protects=the section, flow and first Note stay together if the old flow cannot move;
+#   fails_when=the new name is published before dropping the old flow; why_new=a directory is refused
+#   before any write; seam=macOS user immutable flag; no_claim=an unavailable volume
+# Arrange
+printf 'kept-flow\n' > "$DW_HOME/flow.txt"
+printf 'kept' > "$DW_HOME/step"
+mkdir -p "$DW_HOME/explain/steps"
+printf 'first' > "$DW_HOME/explain/steps/1.md"
+flow_bar_before=$(bar_kept)
+flow_before=$(bar_stamp "$DW_HOME/flow.txt")
+chflags uchg "$DW_HOME/flow.txt" || exit 1
+# Act
+in_dw cmd_step "B" --flow "y → z" </dev/null
+chflags nouchg "$DW_HOME/flow.txt" || exit 1
+# Assert
+if [ "$code" = 1 ] && [ "$(bar_kept)" = "$flow_bar_before" ] && [ "$(bar_stamp "$DW_HOME/flow.txt")" = "$flow_before" ] \
+  && [ "$(cat "$DW_HOME/explain/steps/1.md" 2>/dev/null)" = first ]; then
+  pass "dw step leaves the section, flow and Note together when macOS locks flow.txt"
+else
+  fail "dw step with a locked flow: exit $code, output <$out>"
+fi
 
 in_dw cmd_step "C" --flow "行目" </dev/null
 flow_refuse_ok=0
@@ -6159,6 +6202,64 @@ rm -rf "$RECORDS/draft-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" \
   "$DW_HOME/mirror-draft.txt" "$DW_HOME/mirror-input-height"
+
+# Value: protects=issue 151, a locked flow must not reach the next walkthrough;
+#   fails_when=dw end hides a cleanup error or leaves the session open, or dw start launches with the old flow;
+#   why_new=the normal lifecycle uses a removable file; seam=start_stand_ins with the macOS user immutable flag;
+#   no_claim=what the Status bar draws
+# Record when the lifecycle commands would end the session or launch a HUD, without touching the screen.
+observe_flow_cleanup() {
+  end_ad_session() { : > "$DW_HOME/session-ended"; }
+  launch_hud() {
+    if [ -e "$DW_HOME/flow.txt" ]; then echo stale; else echo clean; fi > "$DW_HOME/launch"
+  }
+  "$@"
+}
+# Arrange
+flow_home="$scratch/locked flow"
+mkdir -p "$flow_home/bridge"
+printf 'old owner' > "$flow_home/bridge/owner"
+printf 'old flow\n' > "$flow_home/flow.txt"
+chflags uchg "$flow_home/flow.txt" || exit 1
+# Act
+DW_HOME="$flow_home" in_dw start_stand_ins observe_flow_cleanup cmd_end
+# Assert
+if [ "$code" = 1 ] && [[ "$out" == *"dw: cannot remove $flow_home/flow.txt"* ]] \
+  && [ -e "$flow_home/session-ended" ] && [ ! -e "$flow_home/bridge/owner" ] \
+  && [ "$(cat "$flow_home/flow.txt")" = "old flow" ]; then
+  pass "dw end reports a locked flow.txt, releases ownership and ends the session"
+else
+  fail "dw end with a locked flow.txt: exit $code, output <$out>"
+fi
+# Act
+DW_HOME="$flow_home" in_dw start_stand_ins cmd_clear
+# Assert
+if [ "$code" = 1 ] && [[ "$out" == *"cleared:"* ]]; then
+  pass "dw clear finishes clearing and reports failure for a locked flow.txt"
+else
+  fail "dw clear with a locked flow.txt: exit $code, output <$out>"
+fi
+# Act
+rm -f "$flow_home/session-ended"
+DW_HOME="$flow_home" in_dw start_stand_ins observe_flow_cleanup cmd_start --name flow-start
+# Assert
+if [ "$code" = 1 ] && [[ "$out" == *"$flow_home/flow.txt. Unlock the file"*"run dw start again"* ]] \
+  && [ ! -e "$flow_home/launch" ] && [ ! -e "$flow_home/session-ended" ] && [ ! -e "$flow_home/bridge/owner" ] \
+  && [[ "$(stat -f %Sf "$flow_home/flow.txt")" == *uchg* ]]; then
+  pass "dw start explains how to retry a locked flow.txt before changing sessions or launching the HUD"
+else
+  fail "dw start with a locked flow.txt: exit $code, output <$out>"
+fi
+# Act
+chflags nouchg "$flow_home/flow.txt" || exit 1
+DW_HOME="$flow_home" in_dw start_stand_ins observe_flow_cleanup cmd_start --name flow-start
+# Assert
+if [ "$code" = 0 ] && [ "$(cat "$flow_home/launch")" = clean ] && [ ! -e "$flow_home/flow.txt" ]; then
+  pass "dw start removes the old flow before HUD launch once the file becomes removable"
+else
+  fail "dw start after unlocking flow.txt: exit $code, output <$out>"
+fi
+rm -rf "$RECORDS/flow-start"
 
 # Value: protects=issue 71: a dw on its way out looks at ask-waiter and removes its own line under the lock another dw
 #   publishes its card and its line under, so no other dw can publish between the look and the removal (its line would

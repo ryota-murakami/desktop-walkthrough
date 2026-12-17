@@ -684,6 +684,30 @@ test('Stop between dw start and the first tick aborts once across a reload', asy
   expect(h.aborted).toEqual(['turn-1', 'turn-2'])
 })
 
+// Value: protects=an accepted Prompt supersedes an earlier Stop even before the first tick;
+//   fails_when=the Bridge aborts the new turn on a Stop the HUD wrote without a turnId;
+//   seam=a reload between acceptance and the first tick; no_claim=an engine crash during acceptance
+test('a Prompt before the first tick supersedes an earlier Stop across a reload but leaves a new Stop live', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.aborted).toEqual([])
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  await h.clock.advance(100)
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
 // Value: protects=a stop appended to control.jsonl aborts the running turn within one 100 ms fast-timer tick;
 //   fails_when=pollHud remains on the 600 ms loop so advancing 100 ms misses the stop;
 //   no_claim=how long Claude Code itself takes to unwind the aborted turn (real runtime behavior)
