@@ -54,9 +54,11 @@ import {
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
  * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session
- * - `bridge/inbox-failed.json`  mod → HUD  `{ kind: "inbox-failed", at, text, card, startOffset, offset }` after a HUD
- *                                    message was given up (five tries): a file of its own, so that the ack of the next
- *                                    message cannot write over it before the HUD has read it
+ * - `bridge/inbox-failed.json`  mod → HUD  `{ failed: [{ at, text, card, startOffset, offset }] }`: the HUD messages
+ *                                    this Bridge gave up (five tries each) in the walkthrough it owns, twenty at most,
+ *                                    each with where its line stands in the inbox. A file of its own, and a list:
+ *                                    neither the next message's ack nor the next failure writes over one the HUD
+ *                                    has not read
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
  * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
@@ -108,6 +110,10 @@ type RulesTries = {
   toldAtRequest: number | undefined
 }
 type RunningTool = { id: number; toolClass: ToolClass; startedAt: number }
+/** A HUD message the Bridge gave up, as `bridge/inbox-failed.json` names it: its text, and where its line stands in the inbox. */
+type GivenUp = { at: number; startOffset: number; offset: number; text: string; card: boolean }
+/** How many given-up messages `bridge/inbox-failed.json` names: the HUD remembers as many inputs. */
+const GIVEN_UP_LIMIT = 20
 
 /** Bridge state; module variables start over on every reload, the files carry what the HUD needs. */
 const S = {
@@ -121,6 +127,8 @@ const S = {
   inboxAnchoredKey: undefined as string | undefined,
   inboxFailedOffset: -1,
   inboxFailures: 0,
+  /** The HUD messages given up in the walkthrough this session owns, oldest first ({@link GIVEN_UP_LIMIT} at most). */
+  inboxGivenUp: [] as GivenUp[],
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
@@ -149,6 +157,7 @@ function resetSessionState() {
   S.inboxAnchoredKey = undefined
   S.inboxFailedOffset = -1
   S.inboxFailures = 0
+  S.inboxGivenUp = []
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
@@ -885,6 +894,8 @@ async function pollInbox($: EngineInterface) {
     if (inbox.reset) {
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
+      // The inbox starts over: the places of the lines that were given up mean nothing in it
+      S.inboxGivenUp = []
     }
     return
   }
@@ -975,15 +986,15 @@ async function pollInbox($: EngineInterface) {
           return
         }
         await appendError($, p.errors, `inbox delivery failed after ${MAX_INBOX_RETRIES} attempts: ${String(err)}`)
-        // The HUD puts a typed message back into the Input box and says that it did not arrive (issue 126).
-        // Written before the feed's row: the HUD takes a new row in the feed for a delivery, and looks thirty
-        // times a second. Not bridge/ack: the next message's ack would write over it within this same poll
-        await $.fs
-          .write(
-            p.inboxFailed,
-            JSON.stringify({ kind: 'inbox-failed', at: Date.now(), startOffset: item.startOffset, offset: item.endOffset, text, card: isCard }),
-          )
-          .catch(() => undefined)
+        // The HUD puts a typed message back into the Input box and says that it did not arrive (issue 126). It
+        // knows the message by where its line ends in the inbox. Written before the feed's row, which says the
+        // same in the Mirror. Not bridge/ack, and a list: the next message's ack, or the next failure, would
+        // write over this one within the same poll
+        S.inboxGivenUp = [
+          ...S.inboxGivenUp,
+          { at: Date.now(), startOffset: item.startOffset, offset: item.endOffset, text, card: isCard },
+        ].slice(-GIVEN_UP_LIMIT)
+        await $.fs.write(p.inboxFailed, JSON.stringify({ failed: S.inboxGivenUp })).catch(() => undefined)
         await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
         continue
       }
@@ -1110,6 +1121,7 @@ export const register: Register = on => {
             S.inboxOffset = offset
             S.inboxFailedOffset = -1
             S.inboxFailures = 0
+            S.inboxGivenUp = []
             S.inboxAnchoredKey = ownerKey
           } catch {
             // Keep inbox polling disabled until inbox.jsonl anchors on a later 600 ms tick

@@ -43,15 +43,28 @@ enum SharedFile {
     /// SharedFile.append("{\"text\":\"次へ\"}\n", to: inboxPath, create: true) // false when the inbox is a link
     /// ```
     static func append(_ line: String, to path: String, create: Bool) -> Bool {
+        appendedThrough(line, to: path, create: create) != nil
+    }
+
+    /// Append one line as {@link append} does, and say where it ends in the file.
+    ///
+    /// Why it exists: the Bridge names an inbox line by where it ends (`offset` in `bridge/ack` and in
+    /// `bridge/inbox-failed.json`), and the HUD ties each outcome to the input whose line that is (issue 126).
+    /// The file is open for appending, so after the write the descriptor stands right behind this line, also
+    /// when another process appended at the same moment.
+    ///
+    /// @returns The file's offset right behind the line (its newline included); nil when not every byte of the
+    ///   line went into a regular file at `path`.
+    static func appendedThrough(_ line: String, to path: String, create: Bool) -> Int? {
         // O_NOFOLLOW: a link at the path fails the open; O_NONBLOCK: a pipe with no reader fails it at once
         // O_RDWR, not O_WRONLY: the file's last byte is read before the line is written
         let flags = O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0)
         let fd = open(path, flags, 0o600)
-        guard fd >= 0 else { return false }
+        guard fd >= 0 else { return nil }
         defer { close(fd) }
         // A pipe with a reader, a device or a socket opens all the same: only a regular file takes the line
         var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
         var bytes = Array(line.utf8)
         // What an earlier write left without its newline is ended first, in the same write as the line
         var last: UInt8 = 0
@@ -60,7 +73,9 @@ enum SharedFile {
         }
         let count = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
         // A part of the line is no line: the caller handles it as not written
-        return count == bytes.count
+        guard count == bytes.count else { return nil }
+        let end = lseek(fd, 0, SEEK_CUR)
+        return end >= 0 ? Int(end) : nil
     }
 }
 

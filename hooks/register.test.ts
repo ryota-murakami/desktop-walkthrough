@@ -965,52 +965,55 @@ test('an inbox message that fails five times is skipped with one error line and 
   expect(feedRows.some((r) => r.role === 'hud' && r.text === '✉️ メッセージを渡せませんでした')).toBe(true)
 })
 
-// Value: protects=issue 126: a delivery that is given up is said to the HUD: bridge/inbox-failed.json names it with
-//   the text of the message, so the HUD can put the text back into the Input box and say that it did not arrive;
-//   it is on file before the feed gets its row, and the message behind it, which the same poll hands over, does
-//   not take it away;
-//   fails_when=the only trace is a feed row, which the HUD takes for "the session took it" (the user waited for
-//   an answer to a message that never arrived), the record carries no text to put back, it comes after the
-//   feed's row (the HUD looks thirty times a second, and would take the row for a delivery in between), or it
-//   is written into bridge/ack, where the next message's ack replaces it before the HUD's next look;
-//   seam=the Bridge's own inbox poll; session.append refuses the first message in the test's bottom hook;
-//   no_claim=what the HUD does with the record (hud-tests: U368, W177)
-test('a message that is given up after five tries is named in bridge/inbox-failed.json with its text, and the next message is handed over', async ($, on) => {
-  // Arrange: a turn runs, and the engine refuses the first message every time
+// Value: protects=issue 126: a delivery that is given up is said to the HUD: bridge/inbox-failed.json lists it with
+//   the text of the message and where its line stands in the inbox, so the HUD can tell which input it was, put
+//   its text back into the Input box and say that it did not arrive; the record is on file before the feed gets
+//   its row; the message behind it, which the same poll hands over, and a second failure do not take it away;
+//   fails_when=the only trace is a feed row, which the HUD took for "the session took it" (the user waited for
+//   an answer to a message that never arrived), the record carries no text to put back or no place to know the
+//   line by, it comes after the feed's row, it is written into bridge/ack, where the next message's ack replaces
+//   it before the HUD's next look, or the second failure writes over the first (the outside review of the fix);
+//   seam=the Bridge's own inbox poll; session.append refuses two of three messages in the test's bottom hook;
+//   no_claim=what the HUD does with the record (hud-tests: U368, U369, W177, W178)
+test('messages that are given up after five tries are listed in bridge/inbox-failed.json with their text and place, and the message between them is handed over', async ($, on) => {
+  // Arrange: a turn runs, and the engine refuses the first and the third message every time
   const h = await setupBridgeHarness($, on)
   await h.setRunningTurn($, 'turn-fail5')
   await h.clock.advance(600)
-  h.appendBehavior.set(async (text) => (text.includes('届かないメッセージ') ? 'permanent-failure' : undefined))
-  // What is on file at the moment the feed gets the row of the failure
+  h.appendBehavior.set(async (text) => (text.includes('届かない') ? 'permanent-failure' : undefined))
+  // What is on file at the moment the feed gets the row of the first failure
   let recordAtFeedRow: string | undefined = 'the feed never got its row'
   h.writeBlocker.set(async (path, text) => {
     if (path === `${h.bridge}/feed.jsonl` && text.includes('メッセージを渡せませんでした') && recordAtFeedRow === 'the feed never got its row') {
       recordAtFeedRow = h.readFile(`${h.bridge}/inbox-failed.json`)
     }
   })
-  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n')
+  // 39, 33 and 33 bytes: each letter of the texts is three bytes
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n{"text":"これも届かない"}\n')
 
-  // Act
+  // Act: four tries, then the fifth, which also hands the second message over and tries the third once
   for (let i = 0; i < 4; i += 1) await h.clock.advance(100)
   const failedBeforeFifth = h.readFile(`${h.bridge}/inbox-failed.json`)
   await h.clock.advance(100)
-  await h.clock.advance(100)
+  const ackAfterSecond = h.readFile(`${h.bridge}/ack`)
+  // Act: the third message's other four tries
+  for (let i = 0; i < 5; i += 1) await h.clock.advance(100)
 
   // Assert
+  type Listed = { at?: unknown; text?: unknown; card?: unknown; startOffset?: unknown; offset?: unknown }
+  const listed = (text: string | undefined) => ((JSON.parse(text ?? '{}') as { failed?: Listed[] }).failed ?? [])
+  const places = (failed: Listed[]) => failed.map(({ text, card, startOffset, offset }) => ({ text, card, startOffset, offset }))
   expect(failedBeforeFifth).toBeUndefined()
-  const failed = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as Record<string, unknown>
-  expect({ kind: failed.kind, text: failed.text, card: failed.card, startOffset: failed.startOffset, offset: failed.offset }).toEqual({
-    kind: 'inbox-failed',
-    text: '届かないメッセージ',
-    card: false,
-    startOffset: 0,
-    // The line's 39 bytes: its nine letters are three bytes each
-    offset: 39,
-  })
-  expect(JSON.parse(recordAtFeedRow ?? '{}')).toMatchObject({ kind: 'inbox-failed', text: '届かないメッセージ' })
-  // The message behind it arrived, and its ack is the newest
+  expect(places(listed(recordAtFeedRow))).toEqual([{ text: '届かないメッセージ', card: false, startOffset: 0, offset: 39 }])
+  const failed = listed(h.readFile(`${h.bridge}/inbox-failed.json`))
+  expect(places(failed)).toEqual([
+    { text: '届かないメッセージ', card: false, startOffset: 0, offset: 39 },
+    { text: 'これも届かない', card: false, startOffset: 72, offset: 105 },
+  ])
+  expect(failed.map((entry) => typeof entry.at)).toEqual(['number', 'number'])
+  // The message between them arrived, and its ack says how far the Bridge had read
   expect(h.appended.some((text) => text.includes('次のメッセージ'))).toBe(true)
-  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox' })
+  expect(JSON.parse(ackAfterSecond ?? '{}')).toMatchObject({ kind: 'inbox', startOffset: 39, offset: 72 })
 })
 
 // Value: protects=issue 126: a message from the Mirror that begins with "/" (a file's path, pasted first) reaches an

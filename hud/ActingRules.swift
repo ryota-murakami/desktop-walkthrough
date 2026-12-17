@@ -43,13 +43,20 @@ enum BridgeAckRule {
         isStop ? "control" : "inbox"
     }
 
-    /// True when `ackData` written at `ackMtime` (strictly after `since`) matches `expectedKind`.
-    static func matches(ackData: Data?, ackMtime: Date?, since: Date, expectedKind: String) -> Bool {
+    /// True when `ackData` written at `ackMtime` (strictly after `since`) matches `expectedKind`, and, for a
+    /// message, says that the Bridge has read the inbox through that message's line.
+    ///
+    /// @param lineEnd - For a message: where its line ends in the inbox. An ack that says how far the Bridge has
+    ///   read (`offset`) counts only from there on: the ack of an earlier line is not this one's (a button pressed
+    ///   right after a message was said to have arrived when the message had). Nil, or an ack without `offset`:
+    ///   the kind and the time decide.
+    static func matches(ackData: Data?, ackMtime: Date?, since: Date, expectedKind: String, through lineEnd: Int? = nil) -> Bool {
         guard let ackMtime, ackMtime > since else { return false }
         guard let ackData,
               let obj = try? JSONSerialization.jsonObject(with: ackData) as? [String: Any],
-              let kind = obj["kind"] as? String else { return false }
-        return kind == expectedKind
+              let kind = obj["kind"] as? String, kind == expectedKind else { return false }
+        if let lineEnd, let readThrough = obj["offset"] as? Int { return readThrough >= lineEnd }
+        return true
     }
 
     /// A message the Bridge gave up: what `bridge/inbox-failed.json` says of it.
@@ -58,6 +65,10 @@ enum BridgeAckRule {
         let text: String
         /// True for a press on a Prompt card: its words are the card's, not text the user typed.
         let isCard: Bool
+        /// Where the message's line ends in the inbox.
+        let lineEnd: Int
+        /// When the Bridge gave it up.
+        let at: Date
     }
 
     /// What `bridge/inbox-failed.json` says of a message the Bridge could not hand to the session (issue 126).
@@ -68,32 +79,37 @@ enum BridgeAckRule {
     /// {@link HUD.noteFailedDeliveries} for a record written since the one it read last.
     ///
     /// @param recordData - The bytes of `bridge/inbox-failed.json`, nil when there is no file.
-    /// @returns The failed delivery, or nil when the file cannot be read (one that is half written is read again
-    ///   at the next look) or says anything else (an ack's `inbox` or `control`).
-    static func failedDelivery(recordData: Data?) -> FailedDelivery? {
+    /// @returns The deliveries the Bridge gave up, oldest first (one without its line's end or its time is left
+    ///   out); nil when the file cannot be read: one that is half written is read again at the next look.
+    static func failedDeliveries(recordData: Data?) -> [FailedDelivery]? {
         guard let recordData,
               let obj = try? JSONSerialization.jsonObject(with: recordData) as? [String: Any],
-              obj["kind"] as? String == "inbox-failed" else { return nil }
-        return FailedDelivery(text: obj["text"] as? String ?? "", isCard: obj["card"] as? Bool ?? false)
+              let failed = obj["failed"] as? [[String: Any]] else { return nil }
+        return failed.compactMap { entry in
+            guard let lineEnd = entry["offset"] as? Int, let at = entry["at"] as? Double else { return nil }
+            return FailedDelivery(text: entry["text"] as? String ?? "", isCard: entry["card"] as? Bool ?? false,
+                                  lineEnd: lineEnd, at: Date(timeIntervalSince1970: at / 1000))
+        }
     }
 
     /// Which of the inputs this HUD sent a failed delivery names.
     ///
     /// Why it exists: the record was taken for the outcome of whatever input was on its way. A message the Bridge
-    /// gave up after a button was pressed was said of the button, and a record another walkthrough left could be
-    /// said of this one's message. The record names the text of its line, so the input is the one sent with that
-    /// very text before the record was written; of several, the oldest, as the Bridge reads the inbox in order.
-    /// The texts are compared byte for byte (`é` as one code point is another text than `e` with a combining
-    /// accent, which Swift's `==` takes for the same), without the blanks around them, which the Bridge takes off.
-    /// Called by {@link HUD.noteFailedDeliveries}.
+    /// gave up after a button was pressed was said of the button, the second of two equal messages of the first,
+    /// which had arrived, and a record another walkthrough left could be said of this one's message. The input is
+    /// the one whose line ends where the record says, sent before the Bridge gave it up, with the record's very
+    /// text: the place is this inbox's only when the text is the same. The texts are compared byte for byte (`é`
+    /// as one code point is another text than `e` with a combining accent, which Swift's `==` takes for the
+    /// same), without the blanks around them, which the Bridge takes off. Called by {@link HUD.noteFailedDeliveries}.
     ///
-    /// @param text - The text the record names.
-    /// @param writtenAt - When the record was written.
-    /// @param sent - The inputs this HUD sent, oldest first: each line's text and when it was sent.
+    /// @param failed - What the record says of the delivery.
+    /// @param sent - The inputs this HUD sent: each line's text, where it ends in the inbox, and when it was sent.
     /// @returns The index into `sent`, or nil when the record names none of them.
-    static func sentInput(named text: String, writtenAt: Date, among sent: [(inboxText: String, at: Date)]) -> Int? {
-        let named = withoutBlanksAround(text)
-        return sent.firstIndex { $0.at < writtenAt && withoutBlanksAround($0.inboxText).utf8.elementsEqual(named.utf8) }
+    static func sentInput(named failed: FailedDelivery, among sent: [(inboxText: String, inboxEnd: Int, at: Date)]) -> Int? {
+        let named = withoutBlanksAround(failed.text)
+        return sent.firstIndex {
+            $0.inboxEnd == failed.lineEnd && $0.at < failed.at && withoutBlanksAround($0.inboxText).utf8.elementsEqual(named.utf8)
+        }
     }
 
     /// A text without the blanks and line ends around it, as the Bridge's `trim()` leaves it: that also takes off
