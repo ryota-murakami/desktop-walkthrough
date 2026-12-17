@@ -49,7 +49,7 @@ bash_syntax() {
   /bin/bash -n scripts/dw && /bin/bash -n scripts/agy-hook && /bin/bash -n scripts/check && /bin/bash -n scripts/typecheck-hooks && /bin/bash -n scripts/hud-golden \
     && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check && /bin/bash -n scripts/hud-unit \
     && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check \
-    && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench
+    && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check
 }
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
@@ -132,6 +132,35 @@ masks_only_for_a_handout() {
     | grep -vE '^hooks/[a-z]+\.test\.ts:')
   if [ -n "$found" ]; then printf '%s\n' "$found"; hit=1; fi
   [ "$hit" = 0 ] || { echo "values are masked only for a Handout (issue 113): take the mask out, or make the Handout's form in packages/debug"; return 1; }
+}
+
+# The rules of a walkthrough reach the agent without the agent choosing to read them (issue 101): the plugin's
+# bridges hand over every file of scripts/rules as one message. So the list names files that are there, every
+# guide under references/ is in it (but for the two that are no rule of a walkthrough), and SKILL.md sends the
+# agent to no file: only Antigravity's guide is named there, because it is needed before dw start. Prints each
+# line that breaks the rule. ROOT (default: the working folder) is the tree that is read
+rules_reach_the_agent() {
+  local root="${1:-.}" hit=0 line name file found
+  [ -f "$root/scripts/rules" ] || { echo "scripts/rules is missing: the list of the rule files the plugin hands to the agent"; return 1; }
+  # A file of the plugin that the list names and that is not there (a path under ~ is this Mac's, not the tree's)
+  while IFS= read -r line || [ -n "$line" ]; do
+    read -r name file _ <<< "${line%%#*}"
+    [ -n "$name" ] && [ -n "$file" ] || continue
+    case "$file" in \~/*|/*) continue ;; esac
+    [ -f "$root/$file" ] || { echo "scripts/rules: '$name' names $file, which is not there"; hit=1; }
+  done < "$root/scripts/rules"
+  # A guide under references/ that no line of the list names: it would be handed to no agent
+  for file in "$root"/references/*.md; do
+    [ -e "$file" ] || continue
+    name=${file#"$root"/}
+    case "$name" in references/developing.md|references/incidents.md) continue ;; esac
+    awk -v want="$name" '{ sub(/#.*/, "") } $2 == want { found = 1 } END { exit found ? 0 : 1 }' "$root/scripts/rules" \
+      || { echo "$name is in no line of scripts/rules: the plugin hands it to no agent"; hit=1; }
+  done
+  # A line of SKILL.md that sends the agent to a file under references/
+  found=$(perl -ne 'print "SKILL.md:$.:$_" if /(\b[Rr]ead\b|\b[Ss]ee\b|→).*references\// && !/On Antigravity, read `references\/antigravity\.md` before anything else/' "$root/SKILL.md")
+  if [ -n "$found" ]; then printf '%s\n' "$found"; hit=1; fi
+  [ "$hit" = 0 ] || { echo "the plugin hands the rules to the agent (issue 101): name the file in scripts/rules, and take the pointer out of SKILL.md"; return 1; }
 }
 
 # references/developing.md is the index of the HUD's test cases, where an agent finds a free id and what a case covers
@@ -513,7 +542,7 @@ PY
 
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 if command -v shellcheck >/dev/null 2>&1; then
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
@@ -530,6 +559,7 @@ run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
 run "masks: only the Handout's builder and a Pause's Handout form import the masker" masks_only_for_a_handout
+run "rules: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the agent to no file" rules_reach_the_agent
 run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
 # The rows the plugin holds by itself (issue 101): no rule of a walkthrough, and held by their checks all the same
 run "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md

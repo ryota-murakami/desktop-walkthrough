@@ -138,5 +138,17 @@ _Avoid_: unsent message, pending input (that is a press on its way to the Sessio
 The part that connects a Session to the HUD: it tells the HUD what the Session shows (including `bridge/tool-running` and `state.json` `tools: true` so the Status bar tells thinking from running tools) and hands the user's input to the Session (`hooks/register.ts` in Claude Code, `scripts/agy-hook` + `packages/agy-bridge/dist/bridge.mjs` in Antigravity).
 _Avoid_: mod, hooks (those are how it is built)
 
+**Rule file**:
+A file whose text a walkthrough's agent must have: `SKILL.md`, the guides under `references/` that `scripts/rules` lists, the user's private notes and the `agent-desktop` skill.
+_Avoid_: reference (a guide is one kind of Rule file), doc
+
+**Rules message**:
+The one message in which a Bridge hands every Rule file to the agent, whole, right after `dw start` and again when the conversation lost it (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
+_Avoid_: context injection, system prompt (it is a message of the conversation)
+
+**Hand-over**:
+A Bridge putting the Rules message into the Session's conversation; `bridge/rules.json` records the last one.
+_Avoid_: handoff (a Handout is something else), load, read
+
 **Checked release**:
 The Claude Code release whose terminal the Mirror's drawing was last compared with.

@@ -1,6 +1,6 @@
 # Explainer markup, hover links, and images
 
-Detailed formatting rules for `dw explain` pages (referenced from `SKILL.md`).
+The formatting rules for `dw explain` pages.
 
 ## Tying diagrams to the real screen and code
 

@@ -1,6 +1,6 @@
 # Handout rules and troubleshooting
 
-The contract of `dw handout`. Read this file when an export fails, before you write audience markers, and before a page embeds images.
+The contract of `dw handout`: for when an export fails, before you write audience markers, and before a page embeds images.
 
 ## Export flow and file safety
 

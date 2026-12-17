@@ -38,7 +38,8 @@ agy plugin enable desktop-walkthrough
 | Path | Role |
 | --- | --- |
 | `SKILL.md`, `skills/desktop-walkthrough/SKILL.md` | Dual-harness operating manual (symlinked under `skills/`, hard cap `<= 24,000` bytes for Antigravity) |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/commands.ts`), and the Handout's masker (`hooks/secrets.ts`, which no hooks module imports) |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/commands.ts`), the Rules message both bridges hand to the agent (`hooks/rules.ts`, `hooks/rulesRecord.ts`), and the Handout's masker (`hooks/secrets.ts`, which no hooks module imports) |
+| `scripts/rules` | The Rule files of a walkthrough, in the order the bridges hand them to the agent (`dw rules` lists them) |
 | `.antigravity-plugin/plugin.json`, `hooks.json`, `scripts/agy-hook`, `packages/agy-bridge` | Antigravity plugin manifest, root lifecycle hooks, fast-path wrapper, and committed Node ESM bridge (`dist/bridge.mjs`) |
 | `packages/protocol`, `packages/mirror`, `packages/handout`, `packages/codepreview` | Zod bridge/UI schemas, single-file Mirror page (`dist/index.html`), Handout builder/controller (`dist/`), inline HTML script specs |
 | `packages/debug`, `fixtures/debug/` | `dw debug`'s IDE side as one committed Node ESM bundle (`dist/debug.mjs`): the `DebuggerBackend` seam with its `jetbrains` backend (PhpStorm's Debugger MCP Toolset over MCP), state files, values, Pause page and Note Markdown; and the stand-in IDE and Chrome its tests and `scripts/dw-check` run against |
@@ -63,6 +64,7 @@ scripts/skill-eval.mjs run after . --out <dir>     # Ask a headless Claude the m
 scripts/dw-bench --runs 10                         # The commands' share of a walkthrough's waits on the real HUD (VM or CI only), against issue 80's limits
 scripts/hud-typing-bench --check                   # How long a key takes to show in the Mirror's Input box on the real HUD (VM or CI only); --tree <checkout> measures another version
 scripts/dw timing [<record>]                       # Where the time of a walkthrough went: each wait split into commands and the rest
+scripts/rules-live-check --runs 3                  # Real headless Claudes: one is handed the rules and gives three random words written into them, five show that no command acts before the rules (asks a model: by hand)
 ```
 
 Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop.
@@ -70,7 +72,8 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 ## Non-Negotiable Invariants
 
 - **`SKILL.md` size**: keep `wc -c < SKILL.md <= 24000` and verify `agy plugin validate . --json` reports `0` errors.
-- **Committed `dist/` parity**: after editing `packages/mirror`, `packages/handout`, `packages/agy-bridge`, `packages/debug`, `packages/protocol`, `hooks/secrets.ts`, `hooks/commands.ts`, or inline scripts copied from `explainer/page.html`, run `pnpm build` and commit updated `packages/*/dist/**`.
+- **Committed `dist/` parity**: after editing `packages/mirror`, `packages/handout`, `packages/agy-bridge`, `packages/debug`, `packages/protocol`, `hooks/secrets.ts`, `hooks/commands.ts`, `hooks/rules.ts`, or inline scripts copied from `explainer/page.html`, run `pnpm build` and commit updated `packages/*/dist/**`.
+- **Rule files**: a guide a walkthrough's agent needs is a line of `scripts/rules`, and `SKILL.md` sends the agent to no file but one: the bridges hand the list's files over (`rules_reach_the_agent` in `scripts/check`). The one is `references/antigravity.md`, which an Antigravity agent needs before `dw start`, when nothing was handed over yet.
 - **`HUD.usableFrame(of:)`**: sole reader of `screen.visibleFrame` across `hud/*.swift` (enforced by `scripts/check` and CI).
 - **`*Rules.swift` sync**: any new `hud/*Rules.swift` added to `scripts/hud-unit` must also be added to both `*Rules.swift` lists in `scripts/dw-check`.
 - **macOS 15 compatibility**: Liquid Glass (`NSGlassEffectView`) uses runtime class lookup only — `nm -u StatusHUD | grep -i NSGlassEffectView` must return 0 matches.

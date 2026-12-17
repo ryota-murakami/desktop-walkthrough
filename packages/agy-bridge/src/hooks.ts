@@ -8,8 +8,11 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 
+import { actsOnAnApp, startsAWalkthrough } from '../../../hooks/commands'
+import { rulesOwnCallLine } from '../../../hooks/rules'
 import {
   classifyAntigravityTool,
+  commandOfTool,
   describeAntigravityTool,
   holdsWhileTyping,
   isGuiToolCall,
@@ -36,8 +39,21 @@ import {
   writeAck,
   writeBridgeState,
 } from './fs'
+import {
+  commitRulesHandOver,
+  composeRules,
+  confirmRulesTold,
+  countRulesTry,
+  defaultRulesRoots,
+  holdForRules,
+  noteRulesFailure,
+  noteRulesReason,
+  rulesDue,
+  subagentMayNotAct,
+  type RulesRoots,
+} from './rules'
 import { syncTranscript } from './transcript'
-import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse } from './types'
+import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse, InjectedStep } from './types'
 
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
 const TYPING_WAIT_LIMIT_MS = 90_000
@@ -49,6 +65,55 @@ export interface HookRuntimeDeps {
   sleepMs?: (ms: number) => void
   writeStdout?: (text: string) => void
   commitPreToolHudState?: (p: BridgePaths, write: PreToolHudWrite) => PreToolCommitResult
+  /** Where the rule files are read from; the plugin's own folder and the home folder when left out. */
+  rulesRoots?: RulesRoots
+}
+
+/** A hand-over of the rules that is due: the step to inject, and what settles it once the output is written or not. */
+interface DueRules {
+  step: InjectedStep
+  /** Record the hand-over; called only after the hook's output was written. */
+  commit: () => void
+  /** Say why the hand-over did not reach Antigravity (its try is counted already). */
+  failed: (error: unknown) => void
+}
+
+/**
+ * Prepare the hand-over of the rules when it is due for this session (issue 101).
+ *
+ * Called at `PreInvocation` for the owner of a walkthrough, right before the hook answers with the message: the
+ * injected message rides the model request that follows. The try is counted as failed before the message goes
+ * out, and the count is taken away when the hand-over is recorded: a message that could be counted nowhere is not
+ * injected, so it cannot go out at every request with no end. A list that cannot be read counts as a failed
+ * hand-over, and the hook answers as it did before.
+ *
+ * @returns The step with its commit, or undefined when nothing is due, the rules could not be read, or the try
+ *   could not be counted.
+ */
+function dueRules(p: BridgePaths, sid: string, nowMs: number, deps: HookRuntimeDeps): DueRules | undefined {
+  const why = rulesDue(p, sid, nowMs)
+  if (why === undefined) return undefined
+  let message: ReturnType<typeof composeRules>
+  try {
+    message = composeRules(deps.rulesRoots ?? defaultRulesRoots())
+  } catch (err) {
+    noteRulesFailure(p, sid, err)
+    return undefined
+  }
+  if (!countRulesTry(p, sid)) return undefined
+  return {
+    step: { userMessage: message.text },
+    commit: () => {
+      try {
+        commitRulesHandOver(p, sid, message, why, nowMs)
+      } catch (err) {
+        // Without its record the message is due again at the next request: its try stays counted, so that this
+        // ends after the limit
+        noteRulesReason(p, sid, err)
+      }
+    },
+    failed: (error) => noteRulesReason(p, sid, error),
+  }
 }
 
 /** Synchronous sleep using Atomics.wait (zero CPU spin, works cleanly in Node CLI). */
@@ -406,8 +471,25 @@ export function handleHookEvent(
   const commitHud = deps.commitPreToolHudState ?? commitPreToolHudState
   const conversationId = payload.conversationId
 
-  // Never gate or overwrite bridge state from subagents.
+  // A walkthrough starts in a call of its own: the session owns it only once that call ran, so an action in the
+  // same call would run before the rules can be handed over (issue 101). Asked of any conversation, a subagent's
+  // too: its call would make its root conversation the owner and act in one go.
+  if (event === 'PreToolUse') {
+    const command = commandOfTool(payload.toolCall?.name ?? '', payload.toolCall?.args ?? {})
+    if (command !== '' && startsAWalkthrough(command) && actsOnAnApp(command)) {
+      return { stdout: { decision: 'deny', reason: rulesOwnCallLine('desktop-walkthrough') }, exitCode: 0 }
+    }
+  }
+
+  // Never gate or overwrite bridge state from subagents. One thing is refused there: a subagent's conversation
+  // never holds the rules of the walkthrough, so its command that acts on another app (issue 101).
   if (isSubagent(payload)) {
+    if (event === 'PreToolUse') {
+      const command = commandOfTool(payload.toolCall?.name ?? '', payload.toolCall?.args ?? {})
+      if (command !== '' && actsOnAnApp(command) && isAntigravityOwner(p, payload.rootConversationId)) {
+        return { stdout: { decision: 'deny', reason: subagentMayNotAct() }, exitCode: 0 }
+      }
+    }
     return passthrough(event)
   }
 
@@ -451,6 +533,10 @@ export function handleHookEvent(
       const remainingMs = TYPING_WAIT_LIMIT_MS + 15_000 - (now() - started)
       return Math.max(1, Math.min(15, Math.ceil(remainingMs / 1000)))
     }
+    // True once the stop could not be confirmed: bridge.lock was not had in time, or the walkthrough began anew
+    // meanwhile. The call then passes, but a session that still owns the walkthrough is asked about the rules
+    // first, which needs no lock
+    let stopUnconfirmed = false
     /** Confirm ownership, generation, and Stop atomically under bridge.lock before ever returning deny. */
     const checkStopUnderLock = (denyReason: string): HookResponse | undefined => {
       let stopCheck: PreToolCommitResult
@@ -470,10 +556,12 @@ export function handleHookEvent(
         return undefined
       }
       if (stopCheck === 'stale_owner') {
+        stopUnconfirmed = true
         return { stdout: null, exitCode: 0 }
       }
       if (stopCheck === 'timeout') {
         logBridgeError(p, 'PreToolUse confirmStop', 'bridge.lock wait timed out')
+        stopUnconfirmed = true
         return { stdout: null, exitCode: 0 }
       }
       if (stopCheck === 'stopped') {
@@ -488,14 +576,26 @@ export function handleHookEvent(
       return undefined
     }
 
+    let unconfirmedStop: HookResponse | undefined
     if (isStopActiveForPreTool(p, readRunningTurnId(p, sid))) {
       const result = checkStopUnderLock(
         'desktop-walkthrough: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.',
       )
-      if (result) return result
+      // A stop that is confirmed, or a walkthrough another session took meanwhile: the answer stands
+      if (result && (!stopUnconfirmed || !isAntigravityOwner(p, sid))) return result
+      unconfirmedStop = result
     }
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
+    // A command that acts on another app runs only once the rules of the walkthrough were handed over: the next
+    // PreInvocation injects them, and the command runs when it is sent again. Whether a HUD runs or not: a
+    // walkthrough whose HUD did not start needs its rules all the more
+    if (actsOnAnApp(commandOfTool(toolName, args))) {
+      const held = holdForRules(p, sid, now())
+      if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
+    }
+    // The stop could not be confirmed: the call passes as it did, now that the rules were asked about
+    if (unconfirmedStop) return unconfirmedStop
     const isGui = isGuiToolCall(toolName, args)
     // Only what acts on another app, or closes the HUD or starts it anew, waits for a user who types; what only
     // shows something on the HUD does not
@@ -632,23 +732,44 @@ export function handleHookEvent(
     }
     // Step 3: peek unread HUD inbox prompts (commit + ack only after stdout flushes completely).
     const pendingInbox = peekInboxPrompts(p)
+    // A model request goes out: it carries the line that told the agent to read the rules itself, when a command
+    // was answered with it (issue 101)
+    confirmRulesTold(p, sid)
 
     // Step 4: decide inject vs terminate vs continue
     if (pendingInbox) {
-      return publishInboxDelivery(
-        p,
-        event,
-        { injectSteps: [{ userMessage: formatInjectedPrompts(pendingInbox.texts) }] },
-        pendingInbox,
-        sid,
-        activeTurnId,
-        prevSeq,
-        payload.transcriptPath,
-        hudUp,
-        isNewTurn,
-        deps,
-        now,
-      )
+      // The rules of the walkthrough, when this session was not handed them yet: they go first, so the model
+      // reads them before the person's message (issue 101)
+      const rules = dueRules(p, sid, now(), deps)
+      let delivered: HookResponse
+      try {
+        delivered = publishInboxDelivery(
+          p,
+          event,
+          {
+            injectSteps: [
+              ...(rules === undefined ? [] : [rules.step]),
+              { userMessage: formatInjectedPrompts(pendingInbox.texts) },
+            ],
+          },
+          pendingInbox,
+          sid,
+          activeTurnId,
+          prevSeq,
+          payload.transcriptPath,
+          hudUp,
+          isNewTurn,
+          deps,
+          now,
+        )
+      } catch (err) {
+        // The output could not be written: the rules did not reach the conversation either
+        rules?.failed(err)
+        throw err
+      }
+      // The output is written: the rules reached the conversation with the person's message
+      rules?.commit()
+      return delivered
     }
     if (isStopOn(p)) {
       clearToolRunning(p)
@@ -669,18 +790,42 @@ export function handleHookEvent(
       }
     }
 
-    if (isNewTurn && hudUp) {
-      atomicWrite(p.toolClass, 'other')
+    // The rules of the walkthrough, when this session was not handed them yet (issue 101). A walkthrough that is
+    // stopped got its stop notice alone, above
+    const rules = dueRules(p, sid, now(), deps)
+    try {
+      if (isNewTurn && hudUp) {
+        atomicWrite(p.toolClass, 'other')
+      }
+      writeBridgeState(p, {
+        busy: true,
+        turnId: activeTurnId,
+        stopped: false,
+        sessionId: sid,
+        at: now(),
+        ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
+      })
+    } catch (err) {
+      // The hook fails before it answers: the rules do not go out with it
+      rules?.failed(err)
+      throw err
     }
-    writeBridgeState(p, {
-      busy: true,
-      turnId: activeTurnId,
-      stopped: false,
-      sessionId: sid,
-      at: now(),
-      ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
-    })
     if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, true, now())
+    if (rules !== undefined) {
+      const stdoutObj = { injectSteps: [rules.step] }
+      // The output goes out before the hand-over is recorded: a broken pipe is a failed hand-over, tried again
+      // at the next PreInvocation
+      if (deps.writeStdout) {
+        try {
+          deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`)
+        } catch (err) {
+          rules.failed(err)
+          throw err
+        }
+      }
+      rules.commit()
+      return { stdout: stdoutObj, exitCode: 0, ...(deps.writeStdout ? { stdoutWritten: true } : {}) }
+    }
     return { stdout: {}, exitCode: 0 }
   }
 
