@@ -863,6 +863,107 @@ function readCompleteDeltaFromFd(fd: number, startOffset: number, fileSize: numb
   }
 }
 
+/** A completed SYSTEM CHECKPOINT. The step index is available even without created_at. */
+export interface RulesCheckpoint {
+  checkpoint: number
+  checkpointAt?: number
+}
+
+/** PreInvocation saves its own cursor so a failed or absent Mirror cannot lose a pending renewal. */
+interface CheckpointCursor extends Pick<
+  TranscriptCache,
+  'sessionId' | 'sourcePath' | 'dev' | 'ino' | 'offset'
+> {
+  mtimeMs: number
+  latest: RulesCheckpoint | undefined
+}
+
+/** Only completed system compactions can invalidate a hand-over. */
+function isCheckpoint(step: TranscriptStep): step is TranscriptStep & { step_index: number } {
+  return (
+    step.type === 'CHECKPOINT' &&
+    step.source === 'SYSTEM' &&
+    step.status === 'DONE' &&
+    isNonNegativeSafeInt(step.step_index)
+  )
+}
+
+/**
+ * Find the latest completed compaction before an owner request or action.
+ *
+ * PreInvocation saves the observation under bridge.lock. PreToolUse runs outside the lock,
+ * so it may look ahead but must never overwrite a newer cursor. A hook with no transcript
+ * can still see the checkpoint even if an earlier hand-over or Mirror write failed.
+ */
+export function latestCheckpoint(
+  p: BridgePaths,
+  sessionId: string,
+  transcriptPath: string | undefined,
+  event: 'PreInvocation' | 'PreToolUse',
+): RulesCheckpoint | undefined {
+  const saved = readJson<CheckpointCursor>(p.rulesCheckpoint)
+  const previous =
+    saved?.sessionId === sessionId &&
+    isNonNegativeSafeInt(saved.offset) &&
+    (saved.latest === undefined || isNonNegativeSafeInt(saved.latest?.checkpoint))
+      ? saved
+      : undefined
+  let latest = previous?.latest
+  if (!transcriptPath) return latest
+
+  // A replacement or truncation resets the byte offset. An in-place rewrite may keep the size.
+  const sameSource = previous?.sourcePath === transcriptPath ? previous : undefined
+  const offsetFor = (stat: fs.Stats) =>
+    sameSource &&
+    sameSource.dev === stat.dev &&
+    sameSource.ino === stat.ino &&
+    (stat.size > sameSource.offset ||
+      (stat.size === sameSource.offset && stat.mtimeMs === sameSource.mtimeMs))
+      ? sameSource.offset
+      : undefined
+  let fd: number | undefined
+  try {
+    // No new bytes on the usual path: skip both opening the transcript and writing the cursor.
+    const stat = fs.statSync(transcriptPath)
+    if (!stat.isFile() || offsetFor(stat) === stat.size) return latest
+    fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+    const current = fs.fstatSync(fd)
+    if (!current.isFile()) return latest
+    const delta = readCompleteDeltaFromFd(fd, offsetFor(current) ?? 0, current.size)
+    const step = delta.steps.findLast(isCheckpoint)
+    if (step) {
+      // A delayed hook with a different, older transcript cannot undo the active conversation.
+      // In the active file itself a step_index can restart at zero after rotation.
+      if (!sameSource && latest && step.step_index < latest.checkpoint) return latest
+      const at = parseOptionalTimestamp(step.created_at)
+      latest = { checkpoint: step.step_index, ...(at === undefined ? {} : { checkpointAt: at }) }
+    }
+    if (event === 'PreInvocation') {
+      const cursor: CheckpointCursor = {
+        sessionId,
+        sourcePath: transcriptPath,
+        dev: current.dev,
+        ino: current.ino,
+        offset: delta.nextOffset,
+        mtimeMs: current.mtimeMs,
+        latest,
+      }
+      try {
+        atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor))
+      } catch (err) {
+        // Use what this request read even when the next request must rescan the transcript.
+        logBridgeError(p, 'rules checkpoint', err)
+      }
+    }
+  } catch {
+    // A missing or unreadable transcript does not cancel an outstanding hand-over.
+    return latest
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+  return latest
+}
+
 /** Update `bridge/state.json.syncSeq` for the active session (monotonic unless the active file was reset/rotated). */
 function updateSyncSeq(
   p: BridgePaths,
