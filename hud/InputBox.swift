@@ -67,6 +67,34 @@ final class InputTextView: NSTextView {
         return super.performKeyEquivalent(with: event)
     }
 
+    /// Let AppKit enable Paste for screenshots and Finder files in this plain text view.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        [.fileURL] + InputAttachments.pictureTypes + super.readablePasteboardTypes
+    }
+
+    /// AppKit supplies the insertion point and reads a dropped file through readSelection.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.fileURL] + super.acceptableDragTypes }
+
+    /// Keep the usual text editing path for a paste or drop. All paths form one step of undo.
+    override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let box, type == .fileURL || InputAttachments.pictureTypes.contains(type) else {
+            return super.readSelection(from: board, type: type)
+        }
+        do {
+            let text = try InputAttachments.text(from: board, type: type)
+            breakUndoCoalescing()
+            insertText(text, replacementRange: selectedRange())
+            breakUndoCoalescing()
+            box.didReadAttachment(nil)
+            return true
+        } catch {
+            // Consume the paste even on failure. Returning false asks AppKit to try the same
+            // picture again as TIFF, bypassing the PNG limit and clearing the failure hint.
+            box.didReadAttachment(error as? AttachmentRule.Failure ?? .notSaved)
+            return true
+        }
+    }
+
     /// Tell the box when text went in and no composition is left open: that text is settled.
     ///
     /// Why it exists: the Draft file holds the text as it was the last time it was settled. The box looks at
@@ -490,7 +518,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.box = self
         textView.delegate = self
         textView.placeholder = "エージェントへのメッセージ"
-        // A paste is plain text, and nothing rewrites what the user typed
+        // Pictures and files go in as paths. All edits stay plain text.
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -685,6 +713,7 @@ final class InputBox: NSView, NSTextViewDelegate {
             rule.didNotSend()
             return
         }
+        InputAttachments.sent(text)
         rule.didSend(text, now: now)
         setText("")
         // The text is a Prompt now: nothing of it stays on file
@@ -806,6 +835,13 @@ final class InputBox: NSView, NSTextViewDelegate {
         noteDraft(text: textView.string, isComposing: false, now: clock())
     }
 
+    /// Update the hint and its timer after InputTextView reads a picture or file URLs.
+    func didReadAttachment(_ failure: AttachmentRule.Failure?) {
+        rule.didReadAttachment(failure, now: clock())
+        // A successful paste ends the previous sent/cleared notice before drawing the new hint.
+        if failure == nil { syncAfterEdit() } else { refresh() }
+    }
+
     /// Show what the rule says now: the hint, the send button, the mark of the first Esc; and set the timer to
     /// the moment that next changes. Called after every key and edit, by the timer, and by the HUD when a turn
     /// starts or ends.
@@ -835,7 +871,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         if hintLabel.stringValue != words { hintLabel.stringValue = words }
         let colour: NSColor
         switch hint {
-        case .notSent: colour = Self.notSentColour
+        case .notSent, .imageTooLarge, .imageNotSaved: colour = Self.notSentColour
         case .draftNotSaved: colour = Self.draftNotSavedColour
         default: colour = DisplayOptions.increaseContrast ? .labelColor : .secondaryLabelColor
         }
@@ -1102,12 +1138,17 @@ final class InputBox: NSView, NSTextViewDelegate {
         unlink(Self.partPath(of: mirrorDraftPath))
         var status = stat()
         // No file: nothing to restore
-        guard lstat(mirrorDraftPath, &status) == 0 else { return false }
+        guard lstat(mirrorDraftPath, &status) == 0 else {
+            // An unreadable Draft could still name a picture. Only a missing file rules that out.
+            if errno == ENOENT { InputAttachments.removeExpired(keeping: "") }
+            return false
+        }
         guard let data = readPlainFile(atPath: mirrorDraftPath, maxBytes: DraftSaveRule.largestFile),
               let text = String(data: data, encoding: .utf8) else {
             FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(mirrorDraftPath) is not read as a Draft (not a plain file, over 1 MB, or not UTF-8): it stays as it is\n".utf8))
             return false
         }
+        InputAttachments.removeExpired(keeping: text)
         guard !text.isEmpty else { return false }
         setText(text)
         // The file holds this text, and the rule hears of it as a restored Draft, not as typing
