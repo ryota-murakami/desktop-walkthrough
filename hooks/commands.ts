@@ -15,9 +15,9 @@ export interface SimpleCommand {
   exe: string
   /** True when the whole word was in single quotes (no variable is expanded in it). */
   exeSingleQuoted: boolean
-  /** The first word after the program, if any. */
+  /** The first word after the program, if any (a redirection is no word of the program's). */
   firstArg?: string
-  /** Every word after the program, in order, quotes taken off: a quoted sentence is one word. */
+  /** Every word after the program, in order, quotes taken off: a quoted sentence is one word, a redirection is none. */
   words: string[]
 }
 
@@ -105,12 +105,22 @@ export function simpleCommands(command: string): SimpleCommand[] {
     }
     const exeTok = tokens[idx]
     if (exeTok) {
-      const argTok = tokens[idx + 1]
+      // The words the program gets: the shell takes a redirection out wherever it stands (`dw 2>/dev/null front w-42`)
+      const words: string[] = []
+      for (let at = idx + 1; at < tokens.length; at += 1) {
+        const tok = tokens[at]!
+        if (!tok.quoted && REDIRECTION_ALONE.test(tok.value)) {
+          at += 1
+          continue
+        }
+        if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) continue
+        words.push(tok.value)
+      }
       result.push({
         exe: exeTok.value,
         exeSingleQuoted: exeTok.singleQuoted,
-        ...(argTok ? { firstArg: argTok.value } : {}),
-        words: tokens.slice(idx + 1).map((tok) => tok.value),
+        ...(words.length > 0 ? { firstArg: words[0]! } : {}),
+        words,
       })
     }
     tokens = []
@@ -231,6 +241,10 @@ export function simpleCommands(command: string): SimpleCommand[] {
       flushToken()
       continue
     }
+    // `front>/dev/null`: a redirection written against a word ends that word (a number before it is its descriptor)
+    if ((ch === '>' || ch === '<') && hasToken && curEndsPlain && !/^[0-9]*$/.test(cur) && !/[<>&]$/.test(cur)) {
+      flushToken()
+    }
     if (!hasToken) curStartsPlain = true
     cur += ch
     hasToken = true
@@ -296,17 +310,52 @@ const OPAQUE_PROGRAMS: ReadonlySet<string> = new Set([
   'exec',
   'nohup',
   'time',
+  'arch',
+  'nice',
+  'caffeinate',
+  'timeout',
+  'gtimeout',
   'xargs',
   'npx',
   'bunx',
   'pnpm',
 ])
 
+/**
+ * The programs of {@link OPAQUE_PROGRAMS} that run the command line given to them as it is written. Only behind
+ * one of them is text that looks like `dw start` taken for a start: a test runner or `xargs` gets such text as an
+ * argument of its own (`pnpm test --grep "dw start && dw front"`), and a session that owns no walkthrough must not
+ * be refused its test.
+ */
+const SHELL_WRAPPERS: ReadonlySet<string> = new Set([
+  'eval',
+  'sh',
+  'bash',
+  'zsh',
+  'sudo',
+  'env',
+  'command',
+  'exec',
+  'nohup',
+  'time',
+  'arch',
+  'nice',
+  'caffeinate',
+  'timeout',
+  'gtimeout',
+])
+
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 const LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set(['start', 'resume', 'end', 'clear'])
 
-/** In a command that cannot be read word by word: `dw` by its name or by the manual's `$DW` / `${DW}`, up to its first argument. */
-const DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+`
+/**
+ * In a command that cannot be read word by word: `dw` by its name or by the manual's `$DW` / `${DW}`, up to its
+ * first argument, with the quotes that may close the one and open the other.
+ */
+const DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+["']?`
+
+/** Where a `dw` command's name ends in such text: at a blank, at a quote, at what ends a command, or at the text's end. */
+const NAME_END = `(?=[\\s;&|)"'\`<>]|$)`
 
 /**
  * In a command that cannot be read word by word: the pattern for text that looks like one of the given `dw`
@@ -320,7 +369,7 @@ const DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+`
  */
 function actingText(subcommands: Iterable<string>): RegExp {
   const names = [...subcommands].join('|')
-  return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`)
+  return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})${NAME_END}|note["']?\\s[^;&|\\n]*--code(?:[\\s="']|$))`)
 }
 
 /** Text that looks like a command that waits while the user types. */
@@ -330,7 +379,7 @@ const ACTING_TEXT = actingText(HELD_SUBCOMMANDS)
 const APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)))
 
 /** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
-const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)(?:\\s|$)`)
+const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)${NAME_END}`)
 
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd: SimpleCommand): boolean {
@@ -401,6 +450,9 @@ export function waitsWhileTyping(command: string): boolean {
 export function actsOnAnApp(command: string): boolean {
   const commands = simpleCommands(command)
   if (commands.some((cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd))) return true
+  // A substitution ends the command it stands in, so `dw note "$(cat a.md)" --code …` loses its --code: a Note in
+  // a command whose text names --code anywhere is held (one refused call too many costs a second try)
+  if (commands.some((cmd) => isDwExecutable(cmd) && cmd.firstArg === 'note') && /--code(?:[\s=]|$)/.test(command)) return true
   return commands.some(isOpaque) && APP_ACTING_TEXT.test(command)
 }
 
@@ -412,7 +464,7 @@ export function actsOnAnApp(command: string): boolean {
  * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
  *
  * @param command - The command's text.
- * @returns True when one of its simple commands is `dw start` or `dw resume`, or runs another program (`command`,
+ * @returns True when one of its simple commands is `dw start` or `dw resume`, or runs a command line (`command`,
  *   `env`, `bash -c`) and the text looks like one of the two.
  *
  * @example
@@ -425,8 +477,16 @@ export function startsAWalkthrough(command: string): boolean {
   if (!/\b(?:start|resume)\b/.test(command)) return false
   const commands = simpleCommands(command)
   if (commands.some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))) return true
-  // Behind a program that runs another, the start is not in the words: the text is looked at, as for a command that acts
-  return commands.some(isOpaque) && STARTING_TEXT.test(command)
+  // Behind a program that runs a command line, the start is not in the words: the text is looked at, as for a
+  // command that acts. Not behind a test runner or xargs, whose own argument such text can be
+  return commands.some(runsACommandLine) && STARTING_TEXT.test(command)
+}
+
+/** True when the simple command's program runs the command line given to it: a variable as the program, or a wrapper. */
+function runsACommandLine(cmd: SimpleCommand): boolean {
+  if (isDwExecutable(cmd)) return false
+  if (!cmd.exeSingleQuoted && cmd.exe.startsWith('$')) return true
+  return SHELL_WRAPPERS.has(cmd.exe.slice(cmd.exe.lastIndexOf('/') + 1))
 }
 
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
