@@ -3494,6 +3494,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     expect(broken).toThrow('EPIPE')
     expect(readJson<Record<string, unknown>>(paths.rulesFailed)).toEqual({
       session: 'conv-owner',
+      gen: 'gen-1',
       count: 1,
       reason: 'EPIPE',
       told: false,
@@ -3507,13 +3508,13 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
 
   it("starts a session's count of failed hand-overs at nothing, whatever another session left", () => {
     // Value: protects=issue 101 on Antigravity: the three failures that end the hand-over are one session's own: a walkthrough taken up by a new conversation is handed the rules although the last conversation's hand-over failed three times; fails_when=the new session is handed nothing because of a file the old session left (it would act with no rules and never be told); no_claim=that the old session's failures are kept (the file is the new session's from its first failure on)
-    // Arrange: the last conversation gave up after three failures and was told
+    // Arrange: the last conversation gave up after three failures in this very walkthrough and was told
     const clock = 1_700_000_000_000
     const { paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
     atomicWrite(
       paths.rulesFailed,
-      `${JSON.stringify({ session: 'conv-before', count: 3, reason: 'EPIPE', told: true })}\n`,
+      `${JSON.stringify({ session: 'conv-before', gen: 'gen-1', count: 3, reason: 'EPIPE', told: true })}\n`,
     )
 
     // Act
@@ -3906,8 +3907,10 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
     atomicWrite(
       paths.rulesFailed,
-      `${JSON.stringify({ session: 'conv-owner', count: 3, reason: 'EPIPE', told: false })}\n`,
+      `${JSON.stringify({ session: 'conv-owner', gen: 'gen-1', count: 3, reason: 'EPIPE', told: false })}\n`,
     )
+    // The errors' file is there already: a line can be added to it in a folder that takes no new file
+    fs.writeFileSync(paths.errors, '')
     const front = () =>
       (
         handleHookEvent(
@@ -3934,6 +3937,102 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     const line =
       'desktop-walkthrough: the plugin could not hand you the rules (EPIPE). Run $DW rules, then $DW rules <name> for each file it lists, then go on.'
     expect(answers).toEqual([line, line])
+    // The telling was not remembered (a remembered one says the same line until the next request), and that is said
+    expect(readJson<{ told?: unknown }>(paths.rulesFailed)?.told).toBe(false)
+    expect(fs.readFileSync(paths.errors, 'utf8')).toContain('[agy-bridge] rules holdForRules: ')
+  })
+
+  it('tells the agent what is wrong, not to wait for the rules, when it cannot keep count of its tries', () => {
+    // Value: protects=issue 101 on Antigravity: where bridge/rules-failed.json cannot be written the bridge injects nothing (it could not stop), so no message is on its way: a command that acts is held with a line that says so and sends the agent to the person; fails_when=every command is answered "the plugin has just handed you the rules (the next message)" and no message ever follows (CodeRabbit on the pull request); no_claim=that the commands run there: they stay held until the folder is repaired
+    // Arrange: a folder stands where bridge/rules-failed.json would be written
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    fs.mkdirSync(path.join(paths.rulesFailed, 'in-the-way'), { recursive: true })
+
+    // Act
+    const answer = handleHookEvent(
+      'PreToolUse',
+      {
+        conversationId: 'conv-owner',
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+      },
+      paths,
+      { now: () => clock },
+    ).stdout as { decision?: string; reason?: string } | null
+
+    // Assert
+    expect(answer?.decision).toBe('deny')
+    expect(answer?.reason).toMatch(
+      /^desktop-walkthrough: the plugin cannot hand you the rules of this walkthrough, and cannot keep count of its tries \(.+\)\. Do not act: tell the user that the state folder of desktop-walkthrough cannot be written\.$/,
+    )
+  })
+
+  it('counts the failed hand-overs of a walkthrough that begins from none', () => {
+    // Value: protects=issue 101 on Antigravity: what stood in the way of a hand-over can be repaired: after three failures in one walkthrough, the next dw start or dw resume of the same conversation is handed the rules; fails_when=the count of the walkthrough before ends every hand-over for the rest of the conversation, and its telling lets the commands of the new walkthrough act without rules (CodeRabbit on the pull request); no_claim=that the agent starts the walkthrough again by itself
+    // Arrange: three hand-overs of the walkthrough gen-1 failed and the agent was told; dw start then began gen-2
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    atomicWrite(
+      paths.rulesFailed,
+      `${JSON.stringify({ session: 'conv-owner', gen: 'gen-1', count: 3, reason: 'EPIPE', told: true })}\n`,
+    )
+    atomicWrite(paths.watchGen, 'gen-2\n')
+    const rulesRoots = makeRulesRoots()
+    const front = () =>
+      (
+        handleHookEvent(
+          'PreToolUse',
+          {
+            conversationId: 'conv-owner',
+            toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+          },
+          paths,
+          { now: () => clock, rulesRoots },
+        ).stdout as { reason?: string } | null
+      )?.reason
+
+    // Act
+    const beforeTheRequest = front()
+    const request = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      { now: () => clock, rulesRoots },
+    ).stdout
+    const afterTheRequest = front()
+
+    // Assert
+    expect(beforeTheRequest).toBe(HANDED_LINE)
+    expect(request).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(afterTheRequest).toBeUndefined()
+  })
+
+  it('names a rule file that is no plain file as missing, without waiting for it', () => {
+    // Value: protects=issue 101 on Antigravity: a path of the list that is a named pipe (the private notes are under the home folder) does not hold the hook: the file is named as missing and the others are handed over; fails_when=the read waits for a writer that never comes, and the hook hangs with bridge.lock held until Antigravity ends it (CodeRabbit on the pull request); no_claim=a file that changes while it is read
+    // Arrange: a named pipe stands where the notes are
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    const rulesRoots = makeRulesRoots()
+    const notes = path.join(rulesRoots.home, '.config', 'desktop-walkthrough', 'notes.md')
+    fs.rmSync(notes)
+    execFileSync('mkfifo', [notes])
+
+    // Act
+    const response = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      { now: () => clock, rulesRoots },
+    ).stdout as { injectSteps?: { userMessage?: string }[] }
+
+    // Assert
+    const message = response.injectSteps?.[0]?.userMessage ?? ''
+    expect(message).toContain('===== notes: ~/.config/desktop-walkthrough/notes.md is missing =====')
+    expect(message).toContain('===== skill: SKILL.md =====\n# Desktop Walkthrough\n')
+    expect(recordOf(paths)).toMatchObject({ state: 'in force', missing: ['notes'] })
   })
 
   it('asks about the rules also when Stop is on and cannot be confirmed', () => {
@@ -4126,7 +4225,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
   })
 
   it('draws no row in the Mirror for the rules message, and draws the message the person wrote', () => {
-    // Value: protects=issue 101 on Antigravity: the Mirror shows the conversation between the person and the agent, not the 100,000 and more characters the bridge handed to the agent; fails_when=the injected rules show in the Mirror and the feed as a prompt of the person's; no_claim=what Antigravity's own chat shows
+    // Value: protects=issue 101 on Antigravity: the Mirror shows the conversation between the person and the agent, not the 100,000 and more characters the bridge handed to the agent; fails_when=the injected rules show in the Mirror and the feed as a prompt of the person's, or a prompt of the person's that begins with the message's first words is hidden with it (CodeRabbit on the pull request); no_claim=what Antigravity's own chat shows
     // Arrange
     const steps = parseTranscriptLines(
       [
@@ -4140,6 +4239,13 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
           type: 'USER_INPUT',
           content: '<USER_REQUEST>ログインの流れを見せて</USER_REQUEST>',
         }),
+        // A prompt of the person's that begins with the message's first words: theirs, and shown
+        JSON.stringify({
+          step_index: 2,
+          type: 'USER_INPUT',
+          content:
+            '<USER_REQUEST>[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. この行は何ですか</USER_REQUEST>',
+        }),
       ].join('\n'),
     )
 
@@ -4147,9 +4253,13 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     const converted = convertTranscript(steps, 'conv-owner', true, 1_700_000_000_000)
 
     // Assert
-    expect(converted.transcript.rows).toEqual([
-      { kind: 'prompt', id: 'prompt-1', text: 'ログインの流れを見せて', origin: 'composer' },
+    expect(converted.transcript.rows.map((row) => (row.kind === 'prompt' ? row.text : row.kind))).toEqual([
+      'ログインの流れを見せて',
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. この行は何ですか',
     ])
-    expect(converted.feed.map((entry) => entry.text)).toEqual(['ログインの流れを見せて'])
+    expect(converted.feed.map((entry) => entry.text)).toEqual([
+      'ログインの流れを見せて',
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. この行は何ですか',
+    ])
   })
 })

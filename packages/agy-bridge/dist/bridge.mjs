@@ -733,6 +733,10 @@ function simpleCommands(command) {
 			curEndsPlain = true;
 			continue;
 		}
+		if (ch === "|" && curEndsPlain && cur.endsWith(">")) {
+			cur += ch;
+			continue;
+		}
 		if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") {
 			flushCommand();
 			continue;
@@ -769,7 +773,7 @@ var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
 ]);
 /** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `&>`). */
 var REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<>|>|<)|&>>?)$/;
-/** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `&>log`). */
+/** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `>|out.txt`, `&>log`). */
 var REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/;
 /** True when the program's word runs `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
 function isDwExecutable(cmd) {
@@ -856,9 +860,45 @@ function unwrapped(cmd) {
 		words
 	};
 }
-/** The simple commands of a command line, each wrapper replaced by the command it runs ({@link unwrapped}). */
-function commandsOf(command) {
-	return simpleCommands(command).map(unwrapped);
+/**
+* The texts a simple command hands to a shell to run: the word behind `-c` of `sh`, `bash` or `zsh` (also behind a
+* wrapper: `nice bash -c "…"`), and the words of `eval` put together.
+*
+* @param cmd - A simple command.
+* @returns The texts, none for a command that runs no shell on a text.
+*/
+function shellTexts(cmd) {
+	const all = [cmd.exe, ...cmd.words];
+	const texts = [];
+	for (const [at, word] of all.entries()) {
+		const name = baseName(word);
+		if (name === "eval") {
+			texts.push(all.slice(at + 1).join(" "));
+			break;
+		}
+		if (!SHELLS.has(name)) continue;
+		const option = all.findIndex((candidate, index) => index > at && /^-[A-Za-z]*c[A-Za-z]*$/.test(candidate));
+		if (option !== -1 && all[option + 1] !== void 0) texts.push(all[option + 1]);
+		break;
+	}
+	return texts;
+}
+/**
+* The simple commands of a command line, each wrapper replaced by the command it runs ({@link unwrapped}), with
+* the commands of every text a shell is given to run (`bash -c "…"`, `eval "…"`) read the same way.
+*
+* @param command - The command line.
+* @param depth - How many shells deep this text stands; a text more than three deep is not read.
+* @returns The commands, a shell's own before those of its text.
+*/
+function commandsOf(command, depth = 0) {
+	const commands = [];
+	for (const cmd of simpleCommands(command)) {
+		commands.push(unwrapped(cmd));
+		if (depth >= 3) continue;
+		for (const text of shellTexts(cmd)) commands.push(...commandsOf(text, depth + 1));
+	}
+	return commands;
 }
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
@@ -995,8 +1035,27 @@ function beginsOrEndsAWalkthrough(cmd) {
 	return isDwExecutable(cmd) && LIFECYCLE_SUBCOMMANDS.has(cmd.firstArg ?? "");
 }
 // ../../hooks/rules.ts
-/** How the rules message begins: by this a bridge tells it from a message the person wrote. */
+/** How the rules message begins. */
 var RULES_MESSAGE_START = "[desktop-walkthrough] The rules of this walkthrough";
+/** The rules message's last line. */
+var RULES_MESSAGE_END = /\n\[desktop-walkthrough\] End of the rules: \d+ files?\.\s*$/;
+/**
+* True for a text that is the rules message a bridge handed over: its first words and its last line, both.
+*
+* Why both: a person's own prompt may begin with the message's first words (a question about that very line), and
+* a bridge that hid every such text from the Mirror hid the person's prompt. Called by the Antigravity bridge's
+* transcript reader, which shows no row for the message.
+*
+* @param text - A user message of the conversation.
+* @returns True when the text begins as the rules message does and ends with its last line.
+*
+* @example
+* isRulesMessage(rulesMessage(texts).text)                                         // => true
+* isRulesMessage('[desktop-walkthrough] The rules of this walkthrough: what is this line?') // => false
+*/
+function isRulesMessage(text) {
+	return text.startsWith(`${RULES_MESSAGE_START}, handed to you by the plugin.`) && RULES_MESSAGE_END.test(text);
+}
 /**
 * Read `scripts/rules`.
 *
@@ -1057,7 +1116,8 @@ function rulePath(file, pluginRoot, home) {
 * Build the message that hands the rules over.
 *
 * Every file is in it whole, under a line that names it, between a first and a last line of the plugin's own. A
-* file that could not be read is named where it would stand, so the agent knows what it did not get.
+* file that could not be read is named where it would stand and in the first line, so the agent knows what it did
+* not get and is not told that it has everything.
 *
 * @param texts - The files in the list's order, each with its text (undefined when it could not be read).
 * @returns The message, the files it holds and the names of those it misses.
@@ -1069,7 +1129,7 @@ function rulePath(file, pluginRoot, home) {
 function rulesMessage(texts) {
 	const files = [];
 	const missing = [];
-	const parts = [`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.`];
+	const parts = [];
 	for (const { file, text } of texts) {
 		if (text === void 0) {
 			missing.push(file.name);
@@ -1083,6 +1143,8 @@ function rulesMessage(texts) {
 		parts.push(`===== ${file.name}: ${file.path} =====\n${text.endsWith("\n") ? text : `${text}\n`}`);
 	}
 	parts.push(`[desktop-walkthrough] End of the rules: ${files.length} ${files.length === 1 ? "file" : "files"}.`);
+	const holds = missing.length === 0 ? "Every rule file is in this message: read none of them again." : `${missing.length} rule ${missing.length === 1 ? "file" : "files"} could not be read and ${missing.length === 1 ? "is" : "are"} named below as missing (${missing.join(", ")}); every other rule file is in this message: read none of those again.`;
+	parts.unshift(`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. ${holds}`);
 	return {
 		text: parts.join("\n\n"),
 		files,
@@ -1184,6 +1246,21 @@ function rulesOwnCallLine(plugin) {
 */
 function rulesSubagentLine(plugin) {
 	return `${plugin}: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.`;
+}
+/**
+* The answer to a command that acts when a bridge can neither hand the rules over nor remember that it tried: it
+* cannot tell the agent once and then let the commands run, so the commands stay held and the person is asked.
+*
+* @param plugin - The plugin's name.
+* @param reason - What cannot be written.
+* @returns The line.
+*
+* @example
+* rulesBlockedLine('desktop-walkthrough', 'EISDIR: illegal operation on a directory')
+* // => 'desktop-walkthrough: the plugin cannot hand you the rules of this walkthrough, and cannot keep count of its tries (EISDIR: illegal operation on a directory). Do not act: tell the user that the state folder of desktop-walkthrough cannot be written.'
+*/
+function rulesBlockedLine(plugin, reason) {
+	return `${plugin}: the plugin cannot hand you the rules of this walkthrough, and cannot keep count of its tries (${reason}). Do not act: tell the user that the state folder of desktop-walkthrough cannot be written.`;
 }
 /**
 * The answer to a command that acts once the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row: the agent
@@ -1499,17 +1576,20 @@ function readRulesRecord(p) {
 		return;
 	}
 }
-/** Read this session's failed tries; a file of another session, or none, counts as no failure. */
+/** Read this session's failed tries in the walkthrough that runs; a file of another session or of an earlier walkthrough, or none, counts as no failure. */
 function readRulesFailures(p, sessionId) {
+	const gen = readTrimmed(p.watchGen);
 	const failures = readJson(p.rulesFailed);
-	if (failures?.session !== sessionId || typeof failures.count !== "number") return {
+	if (failures?.session !== sessionId || failures.gen !== gen || typeof failures.count !== "number") return {
 		session: sessionId,
+		gen,
 		count: 0,
 		reason: "",
 		told: false
 	};
 	return {
 		session: sessionId,
+		gen,
 		count: failures.count,
 		reason: typeof failures.reason === "string" ? failures.reason : "",
 		told: failures.told === true || failures.told === "said" ? failures.told : false
@@ -1551,6 +1631,26 @@ function rulesDue(p, sessionId, nowMs) {
 	return rulesNeed(p, sessionId, nowMs);
 }
 /**
+* Read a file that must be a plain file, without waiting for one that is not.
+*
+* Why it exists: a path of the list can be under the home folder (the private notes). A named pipe there would
+* hold the read until someone wrote to it, and with it the hook and `bridge.lock`. Opened without waiting and read
+* only when what is open is a plain file.
+*
+* @param file - The path to read.
+* @returns The file's text.
+* @throws When the path cannot be opened or is no plain file.
+*/
+function readPlainFile(file) {
+	const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+	try {
+		if (!fs.fstatSync(descriptor).isFile()) throw new Error(`${file} is not a plain file`);
+		return fs.readFileSync(descriptor, "utf8");
+	} finally {
+		fs.closeSync(descriptor);
+	}
+}
+/**
 * Read the rule files of `scripts/rules` and build the message that hands them over to an Antigravity agent.
 *
 * @param roots - Where the plugin's folder and the home folder are.
@@ -1561,11 +1661,11 @@ function rulesDue(p, sessionId, nowMs) {
 * composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
 */
 function composeRules(roots) {
-	const message = rulesMessage(rulesFor(parseRulesList(fs.readFileSync(path.join(roots.pluginRoot, "scripts", "rules"), "utf8")), "antigravity").map((file) => {
+	const message = rulesMessage(rulesFor(parseRulesList(readPlainFile(path.join(roots.pluginRoot, "scripts", "rules"))), "antigravity").map((file) => {
 		try {
 			return {
 				file,
-				text: fs.readFileSync(rulePath(file, roots.pluginRoot, roots.home), "utf8")
+				text: readPlainFile(rulePath(file, roots.pluginRoot, roots.home))
 			};
 		} catch {
 			return {
@@ -1719,7 +1819,8 @@ function confirmRulesTold(p, sessionId) {
 * @returns
 * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
 *   model request went out since)
-* - the reason the call is denied with
+* - the reason the call is denied with: the rules are on their way, the agent is told to read them itself, or the
+*   bridge cannot keep count of its tries and the person must be asked
 *
 * @example
 * holdForRules(p, 'conv-1', Date.now()) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
@@ -1727,7 +1828,14 @@ function confirmRulesTold(p, sessionId) {
 function holdForRules(p, sessionId, nowMs) {
 	if (rulesNeed(p, sessionId, nowMs) === void 0) return void 0;
 	const failures = readRulesFailures(p, sessionId);
-	if (failures.count < 3) return rulesHandedLine(PLUGIN_NAME);
+	if (failures.count < 3) {
+		try {
+			atomicWrite(p.rulesFailed, `${JSON.stringify(failures)}\n`);
+		} catch (err) {
+			return rulesBlockedLine(PLUGIN_NAME, err instanceof Error ? err.message : String(err));
+		}
+		return rulesHandedLine(PLUGIN_NAME);
+	}
 	if (failures.told === true) return void 0;
 	if (failures.told === false) try {
 		atomicWrite(p.rulesFailed, `${JSON.stringify({
@@ -2126,7 +2234,7 @@ function applyTranscriptSteps(state, steps) {
 		if (step.type === "USER_INPUT" && typeof step.content === "string") {
 			const extracted = extractUserRequest(step.content);
 			if (!extracted) continue;
-			if (extracted.text.startsWith("[desktop-walkthrough] The rules of this walkthrough")) continue;
+			if (isRulesMessage(extracted.text)) continue;
 			if (extracted.origin === "composer") {
 				if (clearTurnUnresolvedRunning(state)) rowsMutated = true;
 				state.unresolvedTools = [];

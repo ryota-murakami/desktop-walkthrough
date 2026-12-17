@@ -19,6 +19,7 @@ import {
   parseRulesList,
   parseRulesRecord,
   rulePath,
+  rulesBlockedLine,
   rulesFailedLine,
   rulesFor,
   rulesHandedLine,
@@ -30,7 +31,7 @@ import {
   type RulesRecord,
   type RulesWhy,
 } from '../../../hooks/rules'
-import { atomicWrite, logBridgeError, readJson } from './fs'
+import { atomicWrite, logBridgeError, readJson, readTrimmed } from './fs'
 import type { BridgePaths } from './types'
 
 /** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
@@ -44,10 +45,15 @@ export interface RulesRoots {
   home: string
 }
 
-/** `bridge/rules-failed.json`: the tries of one session that failed in a row. */
+/** `bridge/rules-failed.json`: the tries of one session in one walkthrough that failed in a row. */
 interface RulesFailures {
   /** The session the tries belong to. */
   session: string
+  /**
+   * The walkthrough the tries belong to: `bridge/watch.gen` as `dw start` and `dw resume` wrote it. A walkthrough
+   * that begins counts from none, since what stood in the way may be repaired by then.
+   */
+  gen: string
   /** How many hand-overs failed in a row. */
   count: number
   /** Why the last one failed. */
@@ -87,14 +93,16 @@ function readRulesRecord(p: BridgePaths): RulesRecord | undefined {
   }
 }
 
-/** Read this session's failed tries; a file of another session, or none, counts as no failure. */
+/** Read this session's failed tries in the walkthrough that runs; a file of another session or of an earlier walkthrough, or none, counts as no failure. */
 function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
+  const gen = readTrimmed(p.watchGen)
   const failures = readJson<Partial<RulesFailures>>(p.rulesFailed)
-  if (failures?.session !== sessionId || typeof failures.count !== 'number') {
-    return { session: sessionId, count: 0, reason: '', told: false }
+  if (failures?.session !== sessionId || failures.gen !== gen || typeof failures.count !== 'number') {
+    return { session: sessionId, gen, count: 0, reason: '', told: false }
   }
   return {
     session: sessionId,
+    gen,
     count: failures.count,
     reason: typeof failures.reason === 'string' ? failures.reason : '',
     told: failures.told === true || failures.told === 'said' ? failures.told : false,
@@ -139,6 +147,27 @@ export function rulesDue(p: BridgePaths, sessionId: string, nowMs: number): Rule
 }
 
 /**
+ * Read a file that must be a plain file, without waiting for one that is not.
+ *
+ * Why it exists: a path of the list can be under the home folder (the private notes). A named pipe there would
+ * hold the read until someone wrote to it, and with it the hook and `bridge.lock`. Opened without waiting and read
+ * only when what is open is a plain file.
+ *
+ * @param file - The path to read.
+ * @returns The file's text.
+ * @throws When the path cannot be opened or is no plain file.
+ */
+function readPlainFile(file: string): string {
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+  try {
+    if (!fs.fstatSync(descriptor).isFile()) throw new Error(`${file} is not a plain file`)
+    return fs.readFileSync(descriptor, 'utf8')
+  } finally {
+    fs.closeSync(descriptor)
+  }
+}
+
+/**
  * Read the rule files of `scripts/rules` and build the message that hands them over to an Antigravity agent.
  *
  * @param roots - Where the plugin's folder and the home folder are.
@@ -149,10 +178,10 @@ export function rulesDue(p: BridgePaths, sessionId: string, nowMs: number): Rule
  * composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
  */
 export function composeRules(roots: RulesRoots): RulesMessage {
-  const list = fs.readFileSync(path.join(roots.pluginRoot, 'scripts', 'rules'), 'utf8')
+  const list = readPlainFile(path.join(roots.pluginRoot, 'scripts', 'rules'))
   const texts: RuleText[] = rulesFor(parseRulesList(list), 'antigravity').map((file) => {
     try {
-      return { file, text: fs.readFileSync(rulePath(file, roots.pluginRoot, roots.home), 'utf8') }
+      return { file, text: readPlainFile(rulePath(file, roots.pluginRoot, roots.home)) }
     } catch {
       // Named in the message as missing; the others are still handed over
       return { file, text: undefined }
@@ -312,7 +341,8 @@ export function confirmRulesTold(p: BridgePaths, sessionId: string): void {
  * @returns
  * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
  *   model request went out since)
- * - the reason the call is denied with
+ * - the reason the call is denied with: the rules are on their way, the agent is told to read them itself, or the
+ *   bridge cannot keep count of its tries and the person must be asked
  *
  * @example
  * holdForRules(p, 'conv-1', Date.now()) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
@@ -320,7 +350,16 @@ export function confirmRulesTold(p: BridgePaths, sessionId: string): void {
 export function holdForRules(p: BridgePaths, sessionId: string, nowMs: number): string | undefined {
   if (rulesNeed(p, sessionId, nowMs) === undefined) return undefined
   const failures = readRulesFailures(p, sessionId)
-  if (failures.count < RULES_FAILURE_LIMIT) return rulesHandedLine(PLUGIN_NAME)
+  if (failures.count < RULES_FAILURE_LIMIT) {
+    // The count is the bridge's one memory of its tries. Where it cannot be written no message goes out
+    // ({@link countRulesTry}), so none is on its way: the agent is told what is wrong, not to wait for it
+    try {
+      atomicWrite(p.rulesFailed, `${JSON.stringify(failures)}\n`)
+    } catch (err) {
+      return rulesBlockedLine(PLUGIN_NAME, err instanceof Error ? err.message : String(err))
+    }
+    return rulesHandedLine(PLUGIN_NAME)
+  }
   // The agent was told, and a request carried the line: a walkthrough is not left stuck behind a hand-over that
   // cannot be made
   if (failures.told === true) return undefined
