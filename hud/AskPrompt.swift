@@ -206,8 +206,23 @@ extension HUD {
         }
     }
 
-    /// Show the pending question (if any); hide it once answered or withdrawn.
-    func updateAsk() {
+    /// The line of the card on screen, when that card carries one.
+    ///
+    /// Called by `refresh` just after `updateAsk`. A second read of `ask.json` could give the
+    /// Status bar the instructions for a different card from the one whose buttons are visible.
+    ///
+    /// @returns The card's `line`, or nil when no card is open or the card has no line.
+    func openCardLine() -> String? {
+        guard !askID.isEmpty, let stored = askBarLine, stored.id == askID else { return nil }
+        return stored.line
+    }
+
+    /// Show the pending question, or hide it once answered or withdrawn.
+    ///
+    /// @returns True only when this call announced a question. HUD.refresh uses that fact to
+    ///   keep a handoff in the same refresh from interrupting the question (issue 154).
+    @discardableResult
+    func updateAsk() -> Bool {
         let stopped = isStopOn()
         // Stop ends the question, as it ends dw's wait for it: the card goes with its ask.json
         if stopped, !askID.isEmpty { withdrawAskAtStop() }
@@ -216,7 +231,7 @@ extension HUD {
             let oldID = askID
             if !oldID.isEmpty { askNotifier.cancel(askID: oldID) }
             if askPanel.isVisible { askPanel.orderOut(nil) }
-            askID = ""; askStamp = nil
+            askID = ""; askStamp = nil; askBarLine = nil
             askIsReadingCard = false
             askPlaygroundSince = nil
             askSummoned = false
@@ -232,14 +247,15 @@ extension HUD {
             askNotifiedID = nil
             raiseAsk()
             setAskButton(shown: false)
-            return
+            return false
         }
+        var announced = false
         let stamp = mtime(askPath)
         if stamp != askStamp {
             askStamp = stamp
             guard let data = FileManager.default.contents(atPath: askPath),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let id = obj["id"] as? String, let text = obj["text"] as? String else { return }
+                  let id = obj["id"] as? String, let text = obj["text"] as? String else { return false }
             // A new question is on top again, whatever the last one was sent behind or put away, and
             // no longer on the desktop the last one was called to
             if id != askID {
@@ -257,6 +273,8 @@ extension HUD {
                 }
             }
             askID = id
+            // A card without a line (one written before this field) leaves the bar on status.txt
+            if let line = obj["line"] as? String { askBarLine = (id, line) } else { askBarLine = nil }
             // A question that stands alone appears where the user is looking; a card still open on
             // another desktop comes along. One with a page goes where the page is (see below)
             if askStage == nil, askPanel.isOnAnotherSpace { askPanel.orderOut(nil) }
@@ -280,12 +298,19 @@ extension HUD {
             rebuildAskExtras((obj["buttons"] as? [String]) ?? [])
             askSize = layoutAsk()
             if settings.isOn("ask.sound") { NSSound(named: "Glass")?.play() }
-            // Drop any held give-back line so the question announcement (which already signals waiting)
-            // never cuts the give-back short for VoiceOver
+            // A question arriving during the handoff delay replaces the pending announcement.
             pendingGiveBack = nil
-            // A question is one of the few changes worth saying aloud
-            if !hudHidden { announce("確認：" + text) }
+            if !hudHidden {
+                announce("確認：" + text)
+                announced = true
+            }
         }
+        updateAskPlacement()
+        return announced
+    }
+
+    /// Follow the current page and desktop on each updateAsk call, even when the question has not changed.
+    private func updateAskPlacement() {
         guard !askID.isEmpty else { return }
         // Never move the prompt while a mouse button is down: that would fight the user's drag
         if askPanel.isVisible, NSEvent.pressedMouseButtons & 1 == 1 { return }
@@ -746,10 +771,11 @@ extension HUD {
         let sentAt = Date()
         // Not written: the button stays as it was, so the user can press it again, and the bar says why
         let text = AskNotificationRule.feedbackMessage(question: askQuestion, label: label, readingCard: askIsReadingCard)
-        guard appendLine(inboxPath, ["text": text, "card": true]) else {
+        guard let lineEnd = appendedLineEnd(inboxPath, ["text": text, "card": true]) else {
             noteNotSent(label)
             return
         }
+        rememberSent(label, inboxText: text, inboxEnd: lineEnd, at: sentAt)
         appendJournal("💬 フィードバック「\(label)」")
         // The mark is for the card that was pressed, and notePending below reads ask.json again: a card dw put there
         // a moment ago would be on screen by then, and would get the mark of a press it never had
@@ -829,9 +855,13 @@ extension HUD {
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-            sent = appendLine(inboxPath, ["text": lateMessage, "card": true])
+            // The mark the line uses up: put back when the Bridge gives the line up
+            let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
+            let lineEnd = appendedLineEnd(inboxPath, ["text": lateMessage, "card": true])
+            sent = lineEnd != nil
             // A card that was there held another id, or none: replaced, not withdrawn
-            if sent {
+            if let lineEnd {
+                rememberSent(label, inboxText: lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: pressedAt)
                 appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
                                                                         replacedByAnotherCard: held != nil))
                 // The reminder is used up once the line that carries it is written
@@ -892,13 +922,18 @@ extension HUD {
             guard unlink(out.path) == 0 else { return }
             let sentAt = Date()
             // The card went at the press: all that is left to say is that the answer did not reach the agent
-            guard appendLine(inboxPath, ["text": out.lateMessage, "card": true]) else {
+            // The mark the line uses up: put back when the Bridge gives the line up
+            let usedMark = out.carriesPlayground ? (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) : nil
+            guard let lineEnd = appendedLineEnd(inboxPath, ["text": out.lateMessage, "card": true]) else {
                 noteNotSent(out.label)
                 return
             }
+            rememberSent(out.label, inboxText: out.lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
             appendJournal(out.journalLine)
             if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
-            notePending(out.label, route: .message, at: sentAt)
+            // Not a press of the user's: the line of a failure that stands on the bar stays ({@link HUD.refresh}
+            // comes here first, also when it is called to show that line)
+            notePending(out.label, route: .message, at: sentAt, byUser: false)
         }
     }
 

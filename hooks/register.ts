@@ -53,17 +53,30 @@ import {
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
- * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session
+ * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session.
+ *                                    Never written past a message whose failure is not yet in
+ *                                    `bridge/inbox-failed.json`
+ * - `bridge/inbox.offset`  dw → mod   where the inbox ended when `dw start` or `dw resume` began this walkthrough:
+ *                                    the Bridge starts reading there, so a message sent before its first look
+ *                                    arrives (issue 105)
+ * - `bridge/inbox.cursor.<session id>.json`  mod → mod  `{ owner, offset }`: how far this session's Bridge has dealt
+ *                                    with the inbox in the owner generation `owner`. A Bridge that is loaded again
+ *                                    goes on from there. One file per session, so that a session that lost the
+ *                                    walkthrough cannot write over the next owner's cursor; `dw start` removes them
+ * - `bridge/inbox-failed.json`  mod → HUD  `{ failed: [{ at, text, card, startOffset, offset }] }`: the HUD messages
+ *                                    this Bridge did not hand over in the walkthrough it owns (given up after five
+ *                                    tries, or a card's press dropped while Stop was on), twenty at most, each with
+ *                                    where its line stands in the inbox. A file of its own, and a list: neither the
+ *                                    next message's ack nor the next failure writes over one the HUD has not read.
+ *                                    Removed when the session takes a new walkthrough
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
- * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
+ * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
  */
 const FEED_LIMIT = 300
 /** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
 const HUD_STALE_MS = 8000
-/** Bash commands of the skill (`dw`, agent-desktop): they narrate through `dw say`, so the bar shows no line for them. */
-const GUI_COMMAND = /agent-desktop|desktop-walkthrough|(^|[\s;&|(])dw\s/
 /** Maximum consecutive delivery failures for one inbox line before skipping it. */
 const MAX_INBOX_RETRIES = 5
 
@@ -84,6 +97,7 @@ type Paths = {
   toolRunning: string
   toolAt: string
   ack: string
+  inboxFailed: string
   bridge: string
 }
 
@@ -104,6 +118,10 @@ type RulesTries = {
   toldAtRequest: number | undefined
 }
 type RunningTool = { id: number; toolClass: ToolClass; startedAt: number }
+/** A HUD message the Bridge gave up, as `bridge/inbox-failed.json` names it: its text, and where its line stands in the inbox. */
+type GivenUp = { at: number; startOffset: number; offset: number; text: string; card: boolean }
+/** How many given-up messages `bridge/inbox-failed.json` names: the HUD remembers as many inputs. */
+const GIVEN_UP_LIMIT = 20
 
 /** Bridge state; module variables start over on every reload, the files carry what the HUD needs. */
 const S = {
@@ -112,11 +130,27 @@ const S = {
   seenMessage: undefined as string | undefined,
   inboxOffset: -1,
   controlOffset: -1,
+  // A new turn can start before its Prompt returns. Track each submission until its cursor is saved.
+  pendingPrompts: new Map<StopBoundary, string>(),
+  // A queued Prompt cannot retire its predecessor's Stop until that turn ends.
+  queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number } | undefined,
   anchoredOwnerKey: undefined as string | undefined,
   controlAnchoredKey: undefined as string | undefined,
   inboxAnchoredKey: undefined as string | undefined,
   inboxFailedOffset: -1,
   inboxFailures: 0,
+  /** The HUD messages given up in the walkthrough this session owns, oldest first ({@link GIVEN_UP_LIMIT} at most). */
+  inboxGivenUp: [] as GivenUp[],
+  /** True while `bridge/inbox-failed.json` does not hold {@link S.inboxGivenUp}: its last write failed ({@link publishGivenUp}). */
+  givenUpUnwritten: false,
+  /**
+   * The acks that could not be written into `bridge/ack`, one of each kind ({@link publishAck}): a Stop's ack that
+   * is written does not take a message's waiting ack with it.
+   */
+  ackUnwritten: {} as { inbox?: string; control?: string },
+  /** The text of this session's cursor file as it was written last ({@link commitInboxCursor}); undefined before. */
+  inboxCursorOnFile: undefined as string | undefined,
+  controlCursorOnFile: undefined as string | undefined,
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
@@ -140,11 +174,18 @@ function resetSessionState() {
   S.seenMessage = undefined
   S.inboxOffset = -1
   S.controlOffset = -1
+  S.pendingPrompts.clear()
+  S.queuedPrompt = undefined
   S.anchoredOwnerKey = undefined
   S.controlAnchoredKey = undefined
   S.inboxAnchoredKey = undefined
   S.inboxFailedOffset = -1
   S.inboxFailures = 0
+  S.inboxGivenUp = []
+  S.givenUpUnwritten = false
+  S.ackUnwritten = {}
+  S.inboxCursorOnFile = undefined
+  S.controlCursorOnFile = undefined
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
@@ -187,6 +228,7 @@ async function paths($: EngineInterface): Promise<Paths> {
     toolRunning: `${bridge}/tool-running`,
     toolAt: `${bridge}/tool-at`,
     ack: `${bridge}/ack`,
+    inboxFailed: `${bridge}/inbox-failed.json`,
     bridge,
   }
   return S.paths
@@ -496,27 +538,8 @@ function syncToolRunning($: EngineInterface, p: Paths, expectedOwnerKey?: string
   return next
 }
 
-/** Tools that only look: a line about them tells the person nothing about what is happening on screen. */
+/** Tools that only look: they leave the class of the call before them. The bar's sentence is not theirs to write. */
 const QUIET_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'ToolSearch', 'TodoWrite'])
-
-/**
- * Whether a tool call may replace the status line of the bar with its own description.
- *
- * Why it exists: the bar showed `Read: /tmp/…png` for minutes while the person was meant to answer a
- * question, because every un-narrated tool call overwrote the narration. Called by the `tool.call` hook.
- *
- * @param tool - Name of the tool being called.
- * @param isGuiCommand - True for `dw` / agent-desktop commands, which narrate through `dw say`.
- * @param questionPending - True while a `dw ask` / `dw wait-user` question is open: its line stays.
- * @returns False when the line already on the bar should stay.
- *
- * @example
- * showsToolOnBar('Read', false, false) // false: the last narration stays
- * showsToolOnBar('Bash', false, false) // true: an un-narrated command is shown
- */
-export function showsToolOnBar(tool: string, isGuiCommand: boolean, questionPending: boolean): boolean {
-  return !isGuiCommand && !questionPending && !QUIET_TOOLS.has(tool)
-}
 
 /** What a tool call is, for the state the bar shows at its trailing end. */
 export type ToolClass = 'skill' | 'waiting' | 'other'
@@ -741,16 +764,65 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
   }
 }
 
-type StopBoundary = { controlSize: number; stopSeq: number }
+type StopBoundary = { controlSize: number; stopSeq: number; runningTurn?: string }
 
 /** Current byte length of `control.jsonl` (0 if absent, -1 on non-ENOENT error), paired with `S.stopSeq`. */
 async function captureStopBoundary($: EngineInterface, controlPath: string): Promise<StopBoundary> {
-  const stopSeq = S.stopSeq
+  const { stopSeq, runningTurn } = S
   try {
-    return { controlSize: (await $.fs.stat(controlPath)).size, stopSeq }
+    return { controlSize: (await $.fs.stat(controlPath)).size, stopSeq, runningTurn }
   } catch (err: unknown) {
-    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, stopSeq }
+    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, stopSeq, runningTurn }
   }
+}
+
+/**
+ * Save the control cursor for a Prompt that lifted Stop or followed 解除. A reload must
+ * not replay a Stop that the HUD sent without a turnId before the first heartbeat.
+ *
+ * @param through - Byte offset after the last complete record the Prompt superseded.
+ */
+async function commitSupersededControls($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary, through: number) {
+  if (through <= 0 || !(await isSameOwner($, p, ownerKey)) || S.stopSeq !== boundary.stopSeq) return
+  // A queued Prompt lifts the switch, but Stop must still abort the active turn.
+  // Keep the furthest complete record if two submissions finish out of order.
+  if (boundary.runningTurn !== undefined && boundary.runningTurn === S.runningTurn) {
+    if (S.queuedPrompt?.ownerKey !== ownerKey || S.queuedPrompt.through < through) {
+      S.queuedPrompt = { boundary, ownerKey, through }
+    }
+    return
+  }
+  S.controlOffset = S.controlAnchoredKey === ownerKey ? Math.max(S.controlOffset, through) : through
+  S.controlAnchoredKey = ownerKey
+  await commitCursor($, p, ownerKey, 'control')
+}
+
+/**
+ * 解除 already turned Stop off. On Prompt acceptance between control polls, skip only
+ * the presses it cancelled. A Stop after 解除 or a record completed during submission stays unread.
+ */
+async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary) {
+  if (boundary.controlSize <= 0 || S.stopSeq !== boundary.stopSeq) return
+  let through = 0
+  try {
+    // A heartbeat establishes ownership before a poll has necessarily read the presses.
+    const offset =
+      S.controlAnchoredKey === ownerKey
+        ? S.controlOffset
+        : (await anchorStream($, p, ownerKey, 'control')).offset
+    if (offset >= boundary.controlSize) return
+    const control = await readNewLines($, p.control, offset)
+    // A truncated stream no longer has the captured byte range.
+    if (control.reset || control.offset < boundary.controlSize) return
+    for (const item of control.lines) {
+      if (item.endOffset > boundary.controlSize || !item.complete) break
+      if (item.parsed?.cmd === 'resume') through = item.endOffset
+    }
+  } catch {
+    // Let the poller retry an unreadable cursor or control file.
+    return
+  }
+  await commitSupersededControls($, p, ownerKey, boundary, through)
 }
 
 /**
@@ -765,8 +837,12 @@ async function liftStopIfSuperseded(
   requireLiveHud: boolean,
 ) {
   if (S.stopSeq !== boundary.stopSeq || boundary.controlSize < 0) return
+  let through = boundary.controlSize
   try {
-    let newer = await readNewLines($, p.control, boundary.controlSize)
+    let newer = await readNewLines($, p.control, through)
+    // A truncated stream has a different byte range. Never advance into an incomplete Stop.
+    if (newer.reset) through = 0
+    if (through > 0 && String(await $.fs.read(p.control, { offset: through - 1, length: 1 })) !== '\n') return
     if (newer.reset && newer.offset > 0) {
       newer = await readNewLines($, p.control, 0)
     }
@@ -779,7 +855,13 @@ async function liftStopIfSuperseded(
   const stillOwned = requireLiveHud ? await isSameActiveOwner($, p, ownerKey) : await isSameOwner($, p, ownerKey)
   // Re-check stopSeq after the ownership await so a Stop processed during that await is never cleared
   if (!stillOwned || S.stopSeq !== boundary.stopSeq) return
-  await $.fs.write(p.stop, 'off').catch(() => undefined)
+  try {
+    await $.fs.write(p.stop, 'off')
+  } catch {
+    // If Stop still stands, its command must remain available to the poller.
+    return
+  }
+  await commitSupersededControls($, p, ownerKey, boundary, through)
   await writeState($).catch(() => undefined)
 }
 
@@ -811,15 +893,17 @@ async function pollControl($: EngineInterface) {
   const ownerKey = S.controlAnchoredKey
   if (ownerKey === undefined || ownerKey !== S.anchoredOwnerKey) return
   const p = await paths($)
+  const offset = S.controlOffset
   let control: ReadLinesResult
   try {
-    control = await readNewLines($, p.control, S.controlOffset)
+    control = await readNewLines($, p.control, offset)
   } catch {
     return
   }
-  if (S.controlAnchoredKey !== ownerKey) return
+  if (S.controlAnchoredKey !== ownerKey || S.controlOffset !== offset) return
   if (control.lines.length === 0) {
     S.controlOffset = control.offset
+    await commitCursor($, p, ownerKey, 'control')
     return
   }
   if (!(await isSameActiveOwner($, p, ownerKey))) {
@@ -829,6 +913,8 @@ async function pollControl($: EngineInterface) {
 
   for (const item of control.lines) {
     if (S.controlAnchoredKey !== ownerKey) return
+    // A Prompt can consume a pending Stop during the ownership check above.
+    if (item.endOffset <= S.controlOffset) continue
     if (!item.parsed) {
       if (item.complete) S.controlOffset = item.endOffset
       else break
@@ -837,6 +923,18 @@ async function pollControl($: EngineInterface) {
     S.controlOffset = item.endOffset
     const c = item.parsed
     if (c.cmd === 'stop') {
+      // When next() has started a new turn, an older press cannot belong to it.
+      // Keep a Stop written during submission live, even before the Prompt returns.
+      if (
+        S.runningTurn !== undefined &&
+        [...S.pendingPrompts].some(
+          ([boundary, owner]) =>
+            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize,
+        )
+      ) {
+        await commitCursor($, p, ownerKey, 'control')
+        continue
+      }
       // Only check bridge/stop when a turnId is present and differs from the running turn so matching or legacy stops add zero I/O
       const hasTurnId = typeof c.turnId === 'string' && c.turnId.trim() !== ''
       if (hasTurnId && c.turnId !== S.runningTurn) {
@@ -851,16 +949,194 @@ async function pollControl($: EngineInterface) {
       S.runningTools = []
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
       await abortRunningTurn($)
+      if (S.controlAnchoredKey !== ownerKey) return
+      await commitCursor($, p, ownerKey, 'control')
       await syncToolRunning($, p, ownerKey)
       if (await isSameActiveOwner($, p, ownerKey)) {
         await pushFeed($, [{ role: 'hud', text: '⏹ 停止ボタンが押されました（処理を中断）', ts: Date.now() }]).catch(() => undefined)
       }
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
+    await commitCursor($, p, ownerKey, 'control')
     await writeState($).catch(() => undefined)
     // The HUD shows the press as "on its way" until this says the session took it
-    await $.fs.write(p.ack, JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset })).catch(() => undefined)
+    await publishAck($, p, 'control', JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }))
   }
+}
+
+/**
+ * Write `bridge/ack`: the HUD takes it for "the session took the input".
+ *
+ * Why it exists: the ack is the only thing the HUD takes for the delivery of a message (issue 126), and a write
+ * that failed was passed over: the bar then said that a message the session had taken had not arrived. An ack
+ * that could not be written is kept, one of each kind, and written at the next look at the inbox
+ * ({@link pollInbox}); a newer ack of its kind takes its place.
+ *
+ * A message's ack says how far the Bridge has read, and the HUD takes it for every line up to there. So it is
+ * never written while a failure waits to be written into `bridge/inbox-failed.json`: the HUD would read the
+ * failed line as delivered (issue 140). The list is written first; when that fails again, the ack waits.
+ *
+ * @param kind - `inbox` for a message, `control` for a Stop.
+ * @param ack - The ack's JSON text.
+ */
+async function publishAck($: EngineInterface, p: Paths, kind: 'inbox' | 'control', ack: string): Promise<void> {
+  if (kind === 'inbox' && S.givenUpUnwritten) {
+    await publishGivenUp($, p)
+    if (S.givenUpUnwritten) {
+      S.ackUnwritten.inbox = ack
+      return
+    }
+  }
+  try {
+    await $.fs.write(p.ack, ack)
+    delete S.ackUnwritten[kind]
+  } catch {
+    S.ackUnwritten[kind] = ack
+  }
+}
+
+/** The path of this session's cursor file for an owner generation (`<session id>:<mtime of bridge/owner>`). */
+function cursorPath(p: Paths, ownerKey: string, kind: 'inbox' | 'control'): string {
+  return `${p.bridge}/${kind}.cursor.${ownerKey.slice(0, ownerKey.lastIndexOf(':'))}.json`
+}
+
+/** Read a file of the state folder as text; undefined when it is missing or cannot be read. */
+async function readTextOrNothing($: EngineInterface, path: string): Promise<string | undefined> {
+  try {
+    if (!(await $.fs.exists(path))) return undefined
+    return String(await $.fs.read(path))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The text of a file, or `undefined` when the file is confirmed missing.
+ *
+ * Unlike {@link readTextOrNothing}, a file that is there and cannot be read is no missing file: the error is
+ * thrown, and the caller tries again. Called by {@link anchorInbox} for the Bridge's own cursor: a read that
+ * failed once must not make the Bridge start over at `dw start`'s offset and hand the same messages over twice.
+ *
+ * @param path - The file.
+ * @returns Its text, or `undefined` for a file that does not exist.
+ * @throws When the file exists and cannot be read.
+ */
+async function readTextIfThere($: EngineInterface, path: string): Promise<string | undefined> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err: unknown) {
+    if (await isConfirmedMissing($, path, err)) return undefined
+    throw err
+  }
+}
+
+/**
+ * Start each stream at its own saved byte position for this generation. Otherwise use the boundary that
+ * dw start published before the owner, so even inputs before the first heartbeat arrive (105, 141).
+ * Only fall back to EOF for a missing or invalid boundary. An I/O error retries on the next heartbeat.
+ */
+async function anchorStream($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
+  let size = 0
+  try {
+    size = (await $.fs.stat(p[kind])).size
+  } catch (err: unknown) {
+    if (!(await isConfirmedMissing($, p[kind], err))) throw err
+  }
+  const fits = (offset: unknown): offset is number => typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
+  // Read outside the try below: a cursor that is there and cannot be read is not "no cursor"
+  const saved = await readTextIfThere($, cursorPath(p, ownerKey, kind))
+  try {
+    const own = JSON.parse(saved ?? 'null') as { owner?: unknown; offset?: unknown } | null
+    if (own !== null && own.owner === ownerKey && fits(own.offset)) {
+      return { offset: own.offset, resumed: true }
+    }
+  } catch {
+    // A cursor file that does not parse is no cursor
+  }
+  const start = (await readTextIfThere($, `${p.bridge}/${kind}.offset`))?.trim() ?? ''
+  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), resumed: false }
+  return { offset: size, resumed: false }
+}
+
+/** A reload keeps the failure list that goes with the inbox cursor. */
+async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string) {
+  const { offset, resumed } = await anchorStream($, p, ownerKey, 'inbox')
+  if (!resumed) return { offset, givenUp: undefined }
+  let givenUp: GivenUp[] = []
+  try {
+    const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as { failed?: unknown } | null
+    if (Array.isArray(listed?.failed)) givenUp = (listed.failed as GivenUp[]).slice(-GIVEN_UP_LIMIT)
+  } catch {
+    // A list that does not parse: the next failure writes a new one
+  }
+  return { offset, givenUp }
+}
+
+/**
+ * Write how far this session's Bridge has dealt with the inbox into its cursor file.
+ *
+ * Called by {@link pollInbox} after each line it has dealt with, and by the tick after it took the inbox. It
+ * writes only when the place or the owner changed, so a look at an unchanged inbox writes nothing. While a
+ * failure waits to be written into `bridge/inbox-failed.json`, nothing is written: the cursor on file stays
+ * behind that line, and a Bridge that is loaded again deals with the line again and lists it. A write that
+ * fails is passed over: the cursor in memory is right, and the next call writes the file.
+ *
+ * @param ownerKey - The owner generation the cursor belongs to.
+ */
+async function commitInboxCursor($: EngineInterface, p: Paths, ownerKey: string): Promise<void> {
+  if (!S.givenUpUnwritten) await commitCursor($, p, ownerKey, 'inbox')
+}
+
+async function commitCursor($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
+  const key = kind === 'inbox' ? 'inboxCursorOnFile' : 'controlCursorOnFile'
+  const cursor = JSON.stringify({ owner: ownerKey, offset: kind === 'inbox' ? S.inboxOffset : S.controlOffset })
+  if (cursor === S[key]) return
+  try {
+    await $.fs.write(cursorPath(p, ownerKey, kind), cursor)
+    S[key] = cursor
+  } catch {
+    // Written at the next call
+  }
+}
+
+/**
+ * Write `bridge/inbox-failed.json` from {@link S.inboxGivenUp}: the HUD says of each input listed there that it
+ * did not arrive, and puts a typed message back into the Input box.
+ *
+ * A write that failed is made again at the next look at the inbox ({@link pollInbox}): the cursor has moved past
+ * the line by then, and this file is all that says what became of it.
+ */
+async function publishGivenUp($: EngineInterface, p: Paths): Promise<void> {
+  try {
+    await $.fs.write(p.inboxFailed, JSON.stringify({ failed: S.inboxGivenUp }))
+    S.givenUpUnwritten = false
+  } catch {
+    S.givenUpUnwritten = true
+  }
+}
+
+/**
+ * List a HUD message that was not handed to the session, for the HUD to say so (issue 126).
+ *
+ * Called by {@link pollInbox} where it moves the cursor past a line without a delivery: after five failed tries,
+ * and for a card's press that is dropped because Stop is on. Without it the HUD saw nothing of the line, and took
+ * the ack of the next one for it.
+ *
+ * @param line - Where the line stands in the inbox.
+ * @param text - The message.
+ * @param card - True for a press on a Prompt card.
+ */
+async function noteGivenUp(
+  $: EngineInterface,
+  p: Paths,
+  line: { startOffset: number; endOffset: number },
+  text: string,
+  card: boolean,
+): Promise<void> {
+  S.inboxGivenUp = [...S.inboxGivenUp, { at: Date.now(), startOffset: line.startOffset, offset: line.endOffset, text, card }].slice(
+    -GIVEN_UP_LIMIT,
+  )
+  await publishGivenUp($, p)
 }
 
 /** Deliver messages typed in the HUD sequentially; runs independently of Stop control polling. */
@@ -875,12 +1151,21 @@ async function pollInbox($: EngineInterface) {
     return
   }
   if (S.inboxAnchoredKey !== ownerKey) return
+  // What the HUD reads of the last deliveries and could not be written then: the list first, since a message's
+  // ack is not written while the list waits
+  if (S.givenUpUnwritten) await publishGivenUp($, p)
+  if (S.ackUnwritten.control !== undefined) await publishAck($, p, 'control', S.ackUnwritten.control)
+  if (S.ackUnwritten.inbox !== undefined) await publishAck($, p, 'inbox', S.ackUnwritten.inbox)
+  if (S.inboxAnchoredKey !== ownerKey) return
   if (inbox.lines.length === 0) {
     S.inboxOffset = inbox.offset
     if (inbox.reset) {
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
+      // The inbox starts over: the places of the lines that were given up mean nothing in it
+      S.inboxGivenUp = []
     }
+    await commitInboxCursor($, p, ownerKey)
     return
   }
   // Re-verify active ownership under the exact generation that read inbox.jsonl
@@ -896,6 +1181,7 @@ async function pollInbox($: EngineInterface) {
         S.inboxOffset = item.endOffset
         S.inboxFailedOffset = -1
         S.inboxFailures = 0
+        await commitInboxCursor($, p, ownerKey)
         continue
       }
       // Partial line without trailing newline: wait for the next tick once writing finishes
@@ -910,6 +1196,10 @@ async function pollInbox($: EngineInterface) {
       S.inboxOffset = item.endOffset
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
+      // The press went nowhere: the HUD says so, and does not take the next line's ack for it. The cursor goes
+      // on file after the list, so that a Bridge that is loaded in between deals with the press again
+      if (text !== '') await noteGivenUp($, p, item, text, true)
+      await commitInboxCursor($, p, ownerKey)
       continue
     }
     let submittedViaPrompt = false
@@ -940,7 +1230,11 @@ async function pollInbox($: EngineInterface) {
           awaitTimingReply()
           awaitsReply = true
         }
-        const result = (await $.prompt.submit({ text, asUser: true })) as { drop?: unknown } | undefined
+        // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
+        // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
+        // carries, so the session reads it as what it is: a message from the HUD
+        const prompt = text.startsWith('/') ? `[HUD] ${text}` : text
+        const result = (await $.prompt.submit({ text: prompt, asUser: true })) as { drop?: unknown } | undefined
         if (result?.drop !== undefined) {
           throw new Error('prompt.submit dropped')
         }
@@ -966,6 +1260,12 @@ async function pollInbox($: EngineInterface) {
           return
         }
         await appendError($, p.errors, `inbox delivery failed after ${MAX_INBOX_RETRIES} attempts: ${String(err)}`)
+        // The HUD puts a typed message back into the Input box and says that it did not arrive (issue 126). It
+        // knows the message by where its line ends in the inbox. Written before the feed's row, which says the
+        // same in the Mirror. Not bridge/ack, and a list: the next message's ack, or the next failure, would
+        // write over this one within the same poll
+        await noteGivenUp($, p, item, text, isCard)
+        await commitInboxCursor($, p, ownerKey)
         await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
         continue
       }
@@ -977,7 +1277,15 @@ async function pollInbox($: EngineInterface) {
     S.inboxOffset = item.endOffset
     S.inboxFailedOffset = -1
     S.inboxFailures = 0
-    if (droppedCard) continue
+    if (droppedCard) {
+      // Stop came between the two looks at it: the press went nowhere, and the HUD says so
+      await noteGivenUp($, p, item, text, true)
+      await commitInboxCursor($, p, ownerKey)
+      continue
+    }
+    // The session has the message: the cursor goes on file before anything else is written, so that a Bridge
+    // that is loaded again does not hand the message over a second time
+    await commitInboxCursor($, p, ownerKey)
     // Discard shared-file completion effects if another session took ownership while delivery was pending
     if (!(await isSameActiveOwner($, p, ownerKey))) {
       await deactivateIfSameGeneration($, ownerKey)
@@ -989,9 +1297,12 @@ async function pollInbox($: EngineInterface) {
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
     await pushFeed($, [{ role: 'hud', text: `✉️ HUDから送信: ${text}`, ts: Date.now() }]).catch(() => undefined)
-    await $.fs
-      .write(p.ack, JSON.stringify({ kind: 'inbox', at: Date.now(), startOffset: item.startOffset, offset: S.inboxOffset }))
-      .catch(() => undefined)
+    await publishAck(
+      $,
+      p,
+      'inbox',
+      JSON.stringify({ kind: 'inbox', at: Date.now(), startOffset: item.startOffset, offset: S.inboxOffset }),
+    )
   }
 }
 
@@ -1069,7 +1380,8 @@ export const register: Register = on => {
         const taking = !S.wasActive || S.anchoredOwnerKey !== ownerKey
         if (S.anchoredOwnerKey !== ownerKey) {
           S.anchoredOwnerKey = ownerKey
-          S.controlAnchoredKey = undefined
+          // A Prompt may already have set this generation's control cursor.
+          if (S.controlAnchoredKey !== ownerKey) S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
           S.inboxFailedOffset = -1
           S.inboxFailures = 0
@@ -1077,9 +1389,13 @@ export const register: Register = on => {
         // Anchor control.jsonl and inbox.jsonl independently so an inbox stat failure never disables Stop polling
         if (S.controlAnchoredKey !== ownerKey) {
           try {
-            const offset = (await readNewLines($, p.control, -1)).offset
+            const { offset } = await anchorStream($, p, ownerKey, 'control')
             if (S.anchoredOwnerKey !== ownerKey) return
-            S.controlOffset = offset
+            // A Prompt accepted while loading the cursor wins over the earlier read.
+            if (S.controlAnchoredKey !== ownerKey) S.controlOffset = offset
+            S.controlCursorOnFile = undefined
+            await commitCursor($, p, ownerKey, 'control')
+            if (S.anchoredOwnerKey !== ownerKey) return
             S.controlAnchoredKey = ownerKey
           } catch {
             // Retry on the next 600 ms tick
@@ -1087,12 +1403,25 @@ export const register: Register = on => {
         }
         if (S.inboxAnchoredKey !== ownerKey) {
           try {
-            const offset = (await readNewLines($, p.inbox, -1)).offset
+            const anchor = await anchorInbox($, p, ownerKey)
             if (S.anchoredOwnerKey !== ownerKey) return
-            S.inboxOffset = offset
+            S.inboxOffset = anchor.offset
             S.inboxFailedOffset = -1
             S.inboxFailures = 0
+            S.givenUpUnwritten = false
+            S.ackUnwritten = {}
+            S.inboxCursorOnFile = undefined
+            if (anchor.givenUp === undefined) {
+              // A new walkthrough: what the last one could not deliver is not its business, and the messages'
+              // texts do not stay on file behind it
+              S.inboxGivenUp = []
+              await $.fs.remove(p.inboxFailed).catch(() => undefined)
+            } else {
+              // This Bridge was loaded again in a walkthrough that goes on: its list goes on too
+              S.inboxGivenUp = anchor.givenUp
+            }
             S.inboxAnchoredKey = ownerKey
+            await commitInboxCursor($, p, ownerKey)
           } catch {
             // Keep inbox polling disabled until inbox.jsonl anchors on a later 600 ms tick
           }
@@ -1155,10 +1484,16 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
+      const queued = S.queuedPrompt
+      S.queuedPrompt = undefined
       S.runningTurn = undefined
       S.runningTools = []
       noteTurnComplete()
       noteTimingTurnEnd($)
+      // The turn may finish between control polls. Save the cursor before the next turn or a reload.
+      if (queued && queued.boundary.runningTurn === e.turnId) {
+        await commitSupersededControls($, await paths($), queued.ownerKey, queued.boundary, queued.through)
+      }
       if (await isActive($)) {
         await syncToolRunning($, await paths($))
         await writeState($)
@@ -1180,19 +1515,22 @@ export const register: Register = on => {
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
-    let result: Awaited<ReturnType<typeof next>>
+    if (ownerKey !== undefined && boundary !== undefined) S.pendingPrompts.set(boundary, ownerKey)
     try {
-      result = await next(e)
+      const result = await next(e)
+      const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
+      if (dropped) dropTimingPrompt(staged)
+      if (!dropped && ownerKey !== undefined && boundary !== undefined) {
+        await consumePendingResume($, p, ownerKey, boundary)
+        if (await isStopOn($)) await liftStopIfSuperseded($, p, boundary, ownerKey, false)
+      }
+      return result
     } catch (err: unknown) {
       dropTimingPrompt(staged)
       throw err
+    } finally {
+      if (boundary !== undefined) S.pendingPrompts.delete(boundary)
     }
-    const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
-    if (dropped) dropTimingPrompt(staged)
-    if (!dropped && ownerKey !== undefined && boundary !== undefined && (await isStopOn($))) {
-      await liftStopIfSuperseded($, p, boundary, ownerKey, false)
-    }
-    return result
   })
 
   on('tool.call', async ($, e, next) => {
@@ -1224,7 +1562,6 @@ export const register: Register = on => {
         const held = await holdForRules($)
         if (held !== undefined) return { deny: held }
       }
-      const isGuiCommand = GUI_COMMAND.test(command)
       const p = await paths($)
       // Write tool-at BEFORE waiting for typing so a call that started before a new HUD message
       // never clears that message's pending "応答を待っています…" bar once the wait ends
@@ -1241,14 +1578,9 @@ export const register: Register = on => {
         // Another session may have taken the walkthrough over during the wait: its bar is not this call's to write
         if (waited && !(await isOwner($))) return next(e)
       }
-      // `dw say` narrates in the person's language; only un-narrated tools get this generic line,
-      // never over an open question and never for a tool that only looks
-      // The class of this call, for the state badge of the bar
+      // The class of this call, for the state badge of the bar. The sentence on the bar is what `dw say` wrote
       const toolClass = classifyTool(e.tool, input)
       if (toolClass !== undefined && (await isHudAlive($))) await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
-      if ((await isHudAlive($)) && showsToolOnBar(e.tool, isGuiCommand, await $.fs.exists(p.ask))) {
-        await $.fs.write(p.status, describeTool(e.tool, input)).catch(() => undefined)
-      }
     }
     const result = await next(e)
     // The call that ran `dw start` or `dw resume` made this session the owner: its rules follow it at once, so the

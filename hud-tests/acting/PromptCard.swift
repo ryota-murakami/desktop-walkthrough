@@ -303,6 +303,101 @@ extension ActingCheck {
             expect.equal(thirdFiles, [], "answer files after a press with the waiter of another card")
         }
 
+        // Value: protects=issue 126: every control of the card whose press goes into the Bridge's inbox is remembered
+        //   with the text of its line and where the line ends, so that a delivery the Bridge gives up is said with that
+        //   control's words: a feedback button, an answer nobody waited for, and an answer taken back from a dw that ended;
+        //   and the line of a failure stays on the bar when the HUD takes an answer back on its own;
+        //   fails_when=a control writes its line without remembering it (its failure is never said: the outside review
+        //   of the fix took the three calls out and every case stayed green), remembers another place than its
+        //   line's end (the Bridge's record names the line by it), or the answer the HUD takes back takes the line of
+        //   another input's failure off the bar before the user saw it (CodeRabbit on pull request 138);
+        //   why_new=W177 sends from the Input box, and stands in for a button by calling what the button calls;
+        //   seam=the card's own buttons; bridge/inbox-failed.json written as the Bridge writes it; HUD.updatePending
+        //   called as the 30 Hz timer calls it;
+        //   no_claim=that the Bridge writes the record (hooks/register.test.ts)
+        report.test("W178", "a feedback button, a late answer and an answer taken back are remembered with their line's end, and a failure of each is said with its words") { expect in
+            // Arrange: no dw waits, and nothing is remembered
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath, bridgeInboxFailedPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            hud.sentInputs = []
+            hud.failedRecordSeen = nil
+            hud.notDeliveredNotice = nil
+            spin(NSEvent.doubleClickInterval + 0.1)
+            /// The inbox's size: where its last line ends.
+            func inboxSize() -> Int { ((try? FileManager.default.attributesOfItem(atPath: inboxPath))?[.size] as? Int) ?? 0 }
+            /// What the HUD remembers of the input sent last: its words, its line's text and its line's end.
+            func remembered() -> String {
+                guard let sent = hud.sentInputs.last else { return "(none)" }
+                return "\(sent.label) | \(sent.inboxText) | \(sent.inboxEnd)"
+            }
+            /// The deliveries the Bridge has given up so far in this case, as its record lists them.
+            var givenUp: [[String: Any]] = []
+            /// Write the Bridge's record with one more delivery it gave up, and let the HUD look.
+            func bridgeGaveUp(text: String, lineEnd: Int) {
+                spin(0.05)
+                givenUp.append(["at": Date().timeIntervalSince1970 * 1000, "startOffset": 0, "offset": lineEnd, "text": text, "card": true])
+                try? JSONSerialization.data(withJSONObject: ["failed": givenUp]).write(to: URL(fileURLWithPath: bridgeInboxFailedPath))
+                hud.updatePending()
+            }
+            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"w178-1\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 7 を読んでください\"}"
+            let opened = openCard(reading, id: "w178-1")
+            // Act: the feedback button
+            hud.askExtras.arrangedSubviews.compactMap { $0 as? CapsuleButton }.first?.performClick(nil)
+            let feedbackLine = inboxLines().last ?? "(none)"
+            let feedbackEnd = inboxSize()
+            let feedbackRemembered = remembered()
+            // Act: the first answer with no dw waiting: a late answer
+            hud.askOK.performClick(nil)
+            let lateLine = inboxLines().last ?? "(none)"
+            let lateEnd = inboxSize()
+            let lateRemembered = remembered()
+            // Arrange: a dw waits for the next card
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let dw = standInForDW()
+            try? "\(dw?.processIdentifier ?? 0) w178-2".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+            let question = "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w178-2\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"このファイルを消しますか\"}"
+            let openedSecond = openCard(question, id: "w178-2")
+            let beforeTakeBack = inboxLines().count
+            // Act: the press goes to the waiting dw, and the Bridge gives the button's line up
+            hud.askOK.performClick(nil)
+            bridgeGaveUp(text: feedbackLine, lineEnd: feedbackEnd)
+            let afterFeedbackFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
+            // Act: dw ends before it takes the answer, and the HUD takes the answer back into the inbox on its own
+            dw?.terminate()
+            dw?.waitUntilExit()
+            let takenBack = reach { self.inboxLines().count > beforeTakeBack }
+            let takeBackLine = inboxLines().last ?? "(none)"
+            let takeBackEnd = inboxSize()
+            let takeBackRemembered = remembered()
+            let afterTakeBack = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)", pendingWay()]
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            // Act: the Bridge gives the late answer's line up, then the line of the answer taken back
+            bridgeGaveUp(text: lateLine, lineEnd: lateEnd)
+            let afterLateFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
+            bridgeGaveUp(text: takeBackLine, lineEnd: takeBackEnd)
+            let afterTakeBackFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
+            hud.sentInputs = []
+            hud.notDeliveredNotice = nil
+            try? FileManager.default.removeItem(atPath: bridgeInboxFailedPath)
+            // Assert
+            /// The bar's line for an input that did not arrive.
+            func notArrived(_ label: String) -> String { "「\(label)」を送れませんでした。\(hud.agentIdentity.app) には届いていません" }
+            expect.equal([opened, openedSecond, takenBack], [true, true, true], "the two cards came up, and the answer was taken back into the inbox")
+            expect.equal(feedbackRemembered, "読んでいます | \(feedbackLine) | \(feedbackEnd)", "what is remembered of the feedback button's press: its words, its line and the line's end")
+            expect.equal(lateRemembered, "次へ | \(lateLine) | \(lateEnd)", "what is remembered of the late answer")
+            expect.equal(takeBackRemembered, "続ける | \(takeBackLine) | \(takeBackEnd)", "what is remembered of the answer taken back")
+            expect.equal([feedbackLine, lateLine, takeBackLine],
+                         ["[HUD] フィードバック「読んでいます」（確認「🙋 解説 7 を読んでください」は開いたままです）",
+                          "[HUD] 🙋 解説 7 を読んでください → 「次へ」を押しました", "[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"],
+                         "the three lines the controls wrote into the inbox")
+            expect.equal(afterFeedbackFailed, [notArrived("読んでいます"), "続ける"],
+                         "the bar's line and the input it follows after the button's line was given up: the answer pressed since keeps its progress")
+            expect.equal(afterTakeBack, [notArrived("読んでいます"), "続ける", "message"],
+                         "the bar's line, the input it follows and its way after the HUD took the answer back on its own: the line of the failure stays")
+            expect.equal(afterLateFailed, [notArrived("次へ"), "続ける"], "the bar's line and the input it follows after the late answer's line was given up")
+            expect.equal(afterTakeBackFailed, [notArrived("続ける"), "(none)"], "the bar's line and the input it follows after the line of the answer taken back was given up")
+        }
+
         // Value: protects=issue 71, point 2: while Stop is set, a press on the card's answers or on a feedback button
         //   sends nothing and writes nothing, and the card goes at the HUD's next look, its ask.json with it, so no press
         //   of a question asked before the Stop reaches the agent; a card the HUD had not shown is left for after the

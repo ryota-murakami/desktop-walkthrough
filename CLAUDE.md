@@ -10,6 +10,19 @@ This plugin is ryotamurakami's own, for this Mac (the one [references/this-mac.m
 - How ryotamurakami works goes into `SKILL.md` and `references/`; a fact about this Mac goes into `references/this-mac.md`.
 - A value is masked only when the Explainer is exported as a Handout (issue 113). Never add a mask to the HUD, the Mirror, a Note, a record or a log; `scripts/check` fails on one.
 
+## Taking an issue through ship
+
+Work in units that can be verified and merged together. Read the issue **and its latest comments** before choosing the unit. Keep a separate branch and worktree for it. This checkout can be the live skill. Check the HUD before updating it and leave a running walkthrough on its current files.
+
+1. **Specify and review.** Use `gstack-spec` to record the current behavior, proposed change and acceptance checks on the issue. Run `gstack-plan-ceo-review` for scope decisions, `gstack-plan-devex-review` for developer-facing changes and `gstack-plan-design-review` for UI changes when needed. Then run `gstack-plan-eng-review` and record the decisions alongside the spec. Reuse a current spec and review when resuming.
+2. **Implement and review the diff.** Reproduce the failure, add a check that catches it and verify the fix. Follow the invariants below, including rebuilding committed artifacts. Run `gstack-design-review` and `gstack-devex-review` where applicable, then `open-code-review-delegate` against the base branch. Check findings against the code and retest fixes.
+3. **Run `gstack-qa` in the Cua VM** (`local:dw-ui-check`). Verify the revision under review. Map each acceptance check to its test or observation, record any changed checks and identify gaps. Keep GUI suites on the VM or CI.
+4. **Run `gstack-ship` from the feature branch.** Integrate the current base, run the required tests and reviews, audit release files and docs, then verify the final content before push and PR creation. Keep the private ship record outside the checkout. Link the issues and include the tested revision, evidence and remaining gaps in the PR or its evidence comment. Use `Closes` only for issues fully covered by the change.
+5. **Resolve review and merge.** Run `coderabbit-resolver` on the PR. CodeRabbit's incremental review is off. Confirm the initial review or use the resolver's single fallback review if the bot cannot provide one. Check inline threads and findings in the review body. Validate fixes before pushing, answer false positives with evidence and resolve the threads. Go straight to CI after fixes without requesting another review. Run the resolver's `scripts/check-ci-status.sh` on the final head. With no unresolved threads, merge using `gh pr merge "$PR_NUMBER" --merge --match-head-commit "$VERIFIED_SHA"` with the SHA returned by that check. If the head moves, repeat the gate.
+6. **Verify delivery.** Check the merge on `main` and the linked issues. Update the idle checkout and the VM's `~/dw-main`, then verify the Claude Code installation. Reload the plugin after hook changes. Refresh Antigravity's copy when idle if it still uses a copy. Keep any unverified requirement open and record where to resume.
+
+See [PR #142](https://github.com/ryota-murakami/desktop-walkthrough/pull/142) for the [spec](https://github.com/ryota-murakami/desktop-walkthrough/issues/105#issuecomment-7804170970), [engineering review](https://github.com/ryota-murakami/desktop-walkthrough/issues/105#issuecomment-7804326399) and [evidence by acceptance check](https://github.com/ryota-murakami/desktop-walkthrough/pull/142#issuecomment-7806453111).
+
 ## Requirements
 
 - **Runtime (macOS)**: [agent-desktop](https://github.com/vercel-labs/agent-desktop) native binary with Accessibility permission (`System Settings -> Privacy & Security -> Accessibility`), `jq`, Xcode Command Line Tools (`swiftc`), and `Terminal.app` (for `dw term`). Optional: `python3` (renders WAV sound effects; without it the HUD runs silently). Check with `scripts/dw doctor`.
@@ -65,6 +78,7 @@ scripts/dw-bench --runs 10                         # The commands' share of a wa
 scripts/hud-typing-bench --check                   # How long a key takes to show in the Mirror's Input box on the real HUD (VM or CI only); --tree <checkout> measures another version
 scripts/dw timing [<record>]                       # Where the time of a walkthrough went: each wait split into commands and the rest
 scripts/rules-live-check --runs 3                  # Real headless Claudes: one is handed the rules and gives three random words written into them, five show that no command acts before the rules (asks a model: by hand)
+scripts/delivery-live-check                        # A real, idle headless Claude gets two messages written into the inbox as the HUD writes them, one that begins with a path, and answers each; --before-first-tick: a message written before the Bridge's first look (asks a model: by hand)
 ```
 
 Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop.

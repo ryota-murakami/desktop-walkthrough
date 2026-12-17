@@ -2,7 +2,7 @@
  * Antigravity tool classification and status-bar formatting, mirroring `hooks/register.ts`.
  *
  * Why it exists: the HUD decides whether the bar shows `<Agent> using Mac`, `スキル更新中`,
- * `待機中`, or `その他作業中`, and whether an un-narrated tool replaces the status line.
+ * `待機中`, or `その他作業中`. A tool call does not write the bar's sentence.
  */
 
 import {
@@ -62,12 +62,17 @@ export function commandOfTool(tool: string, args: Record<string, unknown>): stri
 }
 
 /**
- * True when a tool call runs `dw` or `agent-desktop`: such a call narrates through `dw say`, so the bar shows no
- * line of its own for it ({@link showsToolOnBar}).
+ * True when a tool call runs `dw` or `agent-desktop`.
+ *
+ * Why it exists: callers tell a command of this skill from any other shell command. Called by the
+ * bridge tests; `PreToolUse` no longer writes a status line for either kind.
  *
  * @param tool - Tool name from `PreToolUse`.
  * @param args - Tool arguments object.
  * @returns Whether the call is one of the skill's own commands.
+ *
+ * @example
+ * isGuiToolCall('run_command', { CommandLine: '$DW say "hello"' }) // true
  */
 export function isGuiToolCall(tool: string, args: Record<string, unknown>): boolean {
   const command = commandOfTool(tool, args)
@@ -93,20 +98,6 @@ export function holdsWhileTyping(tool: string, args: Record<string, unknown>): b
 }
 
 /**
- * Whether an Antigravity tool call may replace `status.txt` on the bar with its own description.
- *
- * Mirrors `showsToolOnBar` in `hooks/register.ts`.
- *
- * @param tool - Tool name from `PreToolUse`.
- * @param isGuiCommand - True for `dw` / `agent-desktop` calls, which narrate via `dw say`.
- * @param questionPending - True while `ask.json` is open: the question's status line stays.
- * @returns False when the existing status line should remain untouched.
- */
-export function showsToolOnBar(tool: string, isGuiCommand: boolean, questionPending: boolean): boolean {
-  return !isGuiCommand && !questionPending && !QUIET_TOOLS.has(tool)
-}
-
-/**
  * Classify an Antigravity tool call so the HUD shows `スキル更新中`, `待機中`, or `その他作業中`.
  *
  * @param tool - Tool name from `PreToolUse`.
@@ -127,29 +118,4 @@ export function classifyAntigravityTool(tool: string, args: Record<string, unkno
   const target = text('Path') || text('Cwd') || text('ScriptPath')
   if (target !== '' && SKILL_FILE.test(target)) return 'skill'
   return QUIET_TOOLS.has(tool) ? undefined : 'other'
-}
-
-/**
- * Produce a concise, readable status line describing an un-narrated Antigravity tool call.
- *
- * @param tool - Tool name from `PreToolUse`.
- * @param args - Tool arguments object.
- * @returns Multi-line or single-line description (caller masks secrets before writing `status.txt`).
- */
-export function describeAntigravityTool(tool: string, args: Record<string, unknown>): string {
-  const pick = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : undefined)
-  if (tool === 'run_command') {
-    const summary = pick('toolSummary')
-    const command = pick('CommandLine') ?? ''
-    return `run_command${summary ? `: ${summary}` : ''}\n$ ${command}`
-  }
-  const detail =
-    pick('Path') ??
-    pick('query') ??
-    pick('Role') ??
-    pick('Description') ??
-    pick('ToolName') ??
-    pick('Uri') ??
-    ''
-  return `${tool}${detail ? `: ${detail}` : ''}`
 }

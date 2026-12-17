@@ -155,7 +155,8 @@ extension HUD {
         defer { if wasBusy != modBusy { inputBox.refresh() } }
         guard let data = FileManager.default.contents(atPath: statePath),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            busyLabel.stringValue = "（Mod未接続）"
+            // Show disconnection once, including a first launch without a Bridge.
+            if wasBusy != nil || busyLabel.stringValue.isEmpty { busyLabel.stringValue = "（Mod未接続）" }
             modBusy = nil
             modTurnId = nil
             modTurnStartedAt = nil
@@ -180,6 +181,8 @@ extension HUD {
                 modTurnStartedAt = nil
             }
         }
+        // A new turn can keep the same label. Only a change of state needs a redraw.
+        guard wasBusy != busy else { return }
         busyLabel.stringValue = busy ? "● 作業中" : "○ 待機中（メッセージ待ち）"
         busyLabel.textColor = busy ? NSColor.systemGreen : NSColor.systemYellow
     }
@@ -494,12 +497,15 @@ extension HUD {
         return (normal?[kCGWindowNumber as String] as? Int).map { CGWindowID($0) == claudeWindowID } ?? false
     }
 
-    /// True when the Mirror is concealed (HUD hidden, suspended for a click, or chat window in front).
+    /// Keep the focused Input box visible, including when summoned over the chat. A click
+    /// that requests suspension meanwhile sees typing at its last check and yields (issue 107).
+    /// Hiding the whole HUD gives the keyboard back first.
     func isMirrorConcealed() -> Bool {
-        MirrorFocusRule.isConcealed(
+        return MirrorFocusRule.isConcealed(
             hudHidden: hudHidden,
             mirrorSuspended: exists(mirrorSuspendPath),
-            claudeInFront: isClaudeInFront()
+            claudeInFront: isClaudeInFront(),
+            inputFocused: !hudHidden && mirrorIsKey() && inputBox.hasFirstResponder
         )
     }
 
@@ -565,15 +571,13 @@ extension HUD {
         inputBox.keyboardChanged()
         updateTypingFlag()
     }
-    /// Show the mirror unless it is switched off; conceal it while it is suspended for a click or the
-    /// real chat window is in front (it comes back on the desktop it was on, not on the one the user
-    /// went to next).
+    /// Hide the Mirror when switched off. While the HUD is visible, keep the Mirror
+    /// on its desktop and conceal it for dw click-xy or the foreground chat window
+    /// unless the Input box has the keyboard.
     func updateMirrorVisibility() {
         let off = !settings.isOn("mirror.visible")
-        let claudeInFront = isClaudeInFront()
-        let suspended = exists(mirrorSuspendPath)
-        // Concealed before it is ordered in: a mirror that opens while the HUD is hidden never shows
-        mirror.setConcealed(claudeInFront || suspended)
+        // Use the same decision for the panel and the typing flag.
+        mirror.setConcealed(isMirrorConcealed())
         if off {
             if mirror.isVisible { mirror.orderOut(nil) }
         } else if !mirror.isVisible {
@@ -703,12 +707,15 @@ extension HUD {
         let unfocusedFor = draftClock.step(hasKeyboard: hasKeyboard, hasDraft: hasDraft, now: actingClock())
         // A Mirror the user closed is out of sight like a concealed one: its draft holds nothing back, and keeps its
         // mark on the bar's button once it was left for the limit
+        let concealed = isMirrorConcealed()
         draftHold = MirrorFocusRule.draftHold(hasKeyboard: hasKeyboard, hasDraft: hasDraft, unfocusedFor: unfocusedFor,
-                                              concealed: isMirrorConcealed() || !mirror.isVisible)
+                                              concealed: concealed || !mirror.isVisible)
         let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
         } else if !typing && exists(typingPath) {
+            // Focus can leave between refreshes. Step aside before dw can send the waiting click.
+            if concealed { mirror.setConcealed(true) }
             try? FileManager.default.removeItem(atPath: typingPath)
         }
     }
@@ -728,14 +735,20 @@ extension HUD {
         let sentAt = Date()
         // The first Prompt after a Playground press on the open card carries the reminder to check the state
         let playgroundSince = playgroundMarkForPrompt().map { AskNotificationRule.clock($0) }
-        let prompt = AskNotificationRule.promptCarryingPlayground(text.trimmingCharacters(in: .whitespacesAndNewlines), since: playgroundSince)
-        guard appendLine(inboxPath, ["text": prompt]) else {
+        let userText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = AskNotificationRule.promptCarryingPlayground(userText, since: playgroundSince)
+        // The mark the line uses up: put back when the Bridge gives the line up, so that the next try carries it
+        let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
+        guard let lineEnd = appendedLineEnd(inboxPath, ["text": prompt]) else {
             noteNotSent("メッセージ")
             return false
         }
         // Used up once the line that carries it is written
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)
+        // Kept as the user wrote it, beside what the line carries (a Playground reminder may stand behind it): the
+        // user's text goes back into the box when the Bridge cannot hand the line to the session
+        rememberSent("メッセージ", inboxText: prompt, inboxEnd: lineEnd, userText: userText, playgroundMark: usedMark, at: sentAt)
         notePending("メッセージ", route: .message, at: sentAt)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
         return true

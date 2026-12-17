@@ -136,8 +136,9 @@ LockBusy(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, record, rendered, renderedLatest,
                    builds, pageBuild, loaded, reported, num, shown, myBuild>>
 
-(* n=$(jq .current); n = max(pages)+1 unless --replace; --page N takes N,
-   and "there is no page N" dies (the lock ends with the process) *)
+(* n=$(jq .current); n = max(pages)+1 unless --replace; --page N takes N.
+   A missing page or a changed Pause build can abort a rewrite under lock7.
+   Allow that refusal for any rewrite. dw-check tests the build comparison. *)
 Number(c) ==
     /\ pc[c] = "number"
     /\ shown' = [shown EXCEPT ![c] = current]
@@ -145,11 +146,10 @@ Number(c) ==
          THEN /\ num' = [num EXCEPT ![c] = Max(pages) + 1]
               /\ Goto(c, NextAfterNumber)
               /\ UNCHANGED <<lostAck, staleAck, lock7, exitCode>>
-         ELSE IF pages = {}
-           THEN /\ Finish(c, 1) /\ lock7' = NoCall /\ UNCHANGED num
-           ELSE /\ \E p \in pages : num' = [num EXCEPT ![c] = p]
-                /\ Goto(c, NextAfterNumber)
-                /\ UNCHANGED <<lostAck, staleAck, lock7, exitCode>>
+         ELSE \/ /\ Finish(c, 1) /\ lock7' = NoCall /\ UNCHANGED num
+              \/ /\ \E p \in pages : num' = [num EXCEPT ![c] = p]
+                 /\ Goto(c, NextAfterNumber)
+                 /\ UNCHANGED <<lostAck, staleAck, lock7, exitCode>>
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, myBuild>>
 

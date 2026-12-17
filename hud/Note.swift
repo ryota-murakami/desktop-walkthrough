@@ -264,7 +264,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var placementAnchor: NSRect?
     /// What the status bar says for 4 s after a sixth kept Note closed the oldest, from when, on
     /// {@link NotePopup.clock}, and the time `status.txt` was last written then.
-    private var notice: (text: String, since: TimeInterval, statusStamp: Date?)?
+    private var notice: (text: String, since: TimeInterval, statusStamp: Date?, askStamp: Date?)?
     /// The open Note's selection, for Command-C (see {@link PageSelection}).
     private(set) lazy var selection = PageSelection(panel: panel, webView: webView)
     /// "理解した" was pressed in the open Note: its id and title.
@@ -292,6 +292,13 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var barInLayout: () -> Bool = { false }
     /// Suppresses `windowDidMove` drag handling while the panel's frame is set here.
     private var isPlacing = false
+    // A fold can finish after the next one has started. The headers can already have their final
+    // widths while AppKit is still moving the panel (issue 110).
+    private var foldsInFlight = 0
+    var isOpenAndPlaced: Bool {
+        guard let openID else { return false }
+        return (heights[openID] ?? 0) > 0 && !placesBesideAnchor && foldsInFlight == 0 && !isPlacing
+    }
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -406,7 +413,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             guard let arrival = note(id), rows.contains(where: { $0.id == id }) else { continue }
             announce(NoteRule.arrivalAnnouncement(of: arrival.row, in: rows))
             if let closed = arrival.closed {
-                notice = (NoteRule.oldestClosedLine(title: closed), clock(), mtime(statusPath))
+                notice = (NoteRule.oldestClosedLine(title: closed), clock(), mtime(statusPath), mtime(askPath))
             }
         }
     }
@@ -541,7 +548,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             if let page = frames.page { webView.frame = page }
             return
         }
-        isPlacing = true
+        let finishFold = beginFold()
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = NoteRule.foldSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -549,7 +556,14 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             panel.animator().setFrame(frame, display: true)
             for (header, f) in frames.headers { header.animator().frame = f }
             if let page = frames.page { webView.animator().frame = page }
-        }, completionHandler: { [weak self] in self?.isPlacing = false })
+        }, completionHandler: finishFold)
+    }
+
+    /// Called by setFrame before each animated fold. AppKit calls the returned handler once,
+    /// so a previous fold finishing cannot mark the panel as ready for a drag.
+    func beginFold() -> () -> Void {
+        foldsInFlight += 1
+        return { [weak self] in self?.foldsInFlight -= 1 }
     }
 
     /// Size the panel to the open Note and its folded rows, and put it beside the anchor of the Note
@@ -595,7 +609,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     func windowDidMove(_ notification: Notification) {
-        guard !isPlacing else { return }
+        guard !isPlacing, foldsInFlight == 0 else { return }
         if NSEvent.pressedMouseButtons & 1 == 1 { return }
         handleDragged()
     }
@@ -622,7 +636,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func noticeLine() -> String? {
         guard let notice else { return nil }
         // A narration replaces it sooner; the time is up otherwise
-        guard mtime(statusPath) == notice.statusStamp, clock() - notice.since < NoteRule.noticeSeconds else {
+        // A narration, or a card that opens, replaces the notice. The card's time is the file's, not the HUD clock.
+        guard mtime(statusPath) == notice.statusStamp, mtime(askPath) == notice.askStamp,
+              clock() - notice.since < NoteRule.noticeSeconds else {
             self.notice = nil
             return nil
         }

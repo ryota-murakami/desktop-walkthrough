@@ -1,0 +1,453 @@
+// The Status bar's sentence (issues 123, 124, 125, 127, 132): a card's line and back (W188), a waiting
+// input and a note's notice settled by a card (W180), the age mark drawn whole (W181), and the flash
+// when the words change (W182), an old sentence giving way to the section's flow (W183) and a Prompt
+// card's announcement on a handoff (W186 and W187, issue 154). It runs after the other surfaces and
+// before the layouts, which move the bar. A display here has no notch, so the cover's hole is given
+// to the label, as W17 reads the hole the label kept.
+import AppKit
+import QuartzCore
+
+extension ActingCheck {
+    /// The bytes of `status.txt` and the second they were written, so a card that rewrites the file shows.
+    private func statusFile() -> (bytes: Data, mtime: TimeInterval) {
+        let bytes = (try? Data(contentsOf: URL(fileURLWithPath: statusPath))) ?? Data()
+        let mtime = ((try? FileManager.default.attributesOfItem(atPath: statusPath)[.modificationDate]) as? Date)?.timeIntervalSince1970 ?? -1
+        return (bytes, mtime)
+    }
+
+    /// Write the bar's sentence. The HUD's own refresh reads it.
+    private func writeStatus(_ text: String) {
+        try? (text + "\n").write(toFile: statusPath, atomically: true, encoding: .utf8)
+    }
+
+    /// Publish a card the way `dw ask` does, with the line the bar shows while it is open.
+    private func publishCard(id: String, text: String, ok: String, no: String, line: String) {
+        let object: [String: Any] = [
+            "id": id, "text": text, "ok": ok, "no": no, "icon": "❓", "buttons": [String](), "line": line,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: object) {
+            try? data.write(to: URL(fileURLWithPath: askPath), options: .atomic)
+        }
+    }
+
+    /// Take the flash and the fade off the bar, so the next look is the only one that can add them.
+    private func clearChangeEffects() {
+        hud.box.layer?.removeAnimation(forKey: "flash")
+        hud.label.layer?.removeAnimation(forKey: "change")
+        hud.statusIcon.layer?.removeAnimation(forKey: "change")
+    }
+
+    /// The flash playing now, if the last change of the sentence added one.
+    private func playingFlash() -> CABasicAnimation? {
+        hud.box.layer?.animation(forKey: "flash") as? CABasicAnimation
+    }
+
+    /// sRGB components of a flash colour, so two resolutions of one system colour can be compared.
+    private func srgbParts(_ color: CGColor) -> [CGFloat] {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let converted = color.converted(to: space, intent: .defaultIntent, options: nil) ?? color
+        let parts = converted.components ?? []
+        if parts.count == 2 { return [parts[0], parts[0], parts[0], parts[1]] }
+        return parts
+    }
+
+    /// True when the flash's colour is the one the rule asked for.
+    private func flashMatches(_ wanted: NSColor) -> Bool {
+        guard let value = playingFlash()?.fromValue else { return false }
+        let object = value as CFTypeRef
+        guard CFGetTypeID(object) == CGColor.typeID else { return false }
+        let found = object as! CGColor
+        let a = srgbParts(found), b = srgbParts(wanted.resolvedCG(for: hudDarkAppearance))
+        guard a.count == 4, b.count == 4 else { return false }
+        return zip(a, b).allSatisfy { abs($0 - $1) < 0.04 }
+    }
+
+    /// Check what the HUD says as a Prompt card opens near a handoff. Called by phaseStatusLine
+    /// while the bar and its buttons are in view. Only the check's clock determines when speech is due.
+    private func checkPromptCardHandoff() {
+        // Value: protects=issue 154, a delayed handoff interrupted a question read in the same refresh
+        //   fails_when=the question is missing, the give-back follows it, or an old card silences the next handoff
+        //   seam=the HUD's captured announcements, the check's clock and one refresh of the card and bar
+        //   no_claim=VoiceOver audio playback
+        report.test("W186", "VoiceOver hears just the question on a handoff, then hears a later handoff with the same card still open") { expect in
+            // Arrange
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            let start = spoken.count
+            expect.equal(hud.lastActivity, .performing, "activity before the question")
+
+            // Act: the turn ends and the card arrives before the next refresh.
+            Session.busy(false)
+            publishCard(id: "w186", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
+            hud.refresh()
+
+            // Assert both surfaces and the one announcement, now and after the hold.
+            expect.equal(hud.lastActivity, .waiting, "activity with the question")
+            expect.equal(hud.label.stringValue, "確認待ち：見えますか", "Status bar on the opening refresh")
+            expect.equal([hud.askOK.label, hud.askNo.label], ["見た", "まだ"], "buttons on the opening refresh")
+            expect.equal(Array(spoken[start...]), ["確認：見えますか"], "on the opening refresh")
+            clock.now += 0.6
+            hud.flushPendingGiveBack()
+            expect.equal(Array(spoken[start...]), ["確認：見えますか"], "after the handoff delay")
+
+            // The card stays open through another turn. Its old question must not silence the handoff.
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            let next = spoken.count
+            Session.busy(false)
+            hud.refresh()
+            expect.equal(Array(spoken[next...]), [], "before the standalone handoff delay")
+            clock.now += 0.6
+            hud.refresh()
+            expect.equal(Array(spoken[next...]), ["Claude の操作が終わりました"], "standalone handoff")
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+
+            // A mode change can also carry the card's line after updateAsk spoke the question.
+            FileManager.default.createFile(atPath: typingPath, contents: Data())
+            hud.refresh()
+            expect.equal(hud.lastMode, "typing", "mode with the Input box in use")
+            let afterTyping = spoken.count
+            try? FileManager.default.removeItem(atPath: typingPath)
+            publishCard(id: "w186-after-typing", text: "次へ進みますか", ok: "進む", no: "戻る", line: "確認待ち：次へ進みますか")
+            hud.refresh()
+            expect.equal(hud.lastMode, "running", "mode after the Input box gives back the keyboard")
+            expect.equal(hud.label.stringValue, "確認待ち：次へ進みますか", "card line after typing")
+            expect.equal(Array(spoken[afterTyping...]), ["確認：次へ進みますか"], "one question after typing")
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+        }
+
+        // Value: protects=the question wins when it arrives during the delay, and a hidden HUD stays silent
+        //   fails_when=a pending handoff survives the question or anything interrupts the hide announcement
+        //   seam=the check's clock and captured announcements; no_claim=VoiceOver audio playback
+        report.test("W187", "a later Prompt card cancels the pending handoff and a hidden HUD speaks neither question nor handoff") { expect in
+            // Arrange: the turn ends one refresh before the question arrives.
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            let start = spoken.count
+            Session.busy(false)
+            hud.refresh()
+            expect.equal(hud.pendingGiveBack != nil, true, "handoff waiting for the question")
+
+            // Act
+            clock.now += 0.25
+            publishCard(id: "w187", text: "進みますか", ok: "進む", no: "戻る", line: "確認待ち：進みますか")
+            hud.refresh()
+            clock.now += 0.6
+            hud.flushPendingGiveBack()
+
+            // Assert
+            expect.equal(Array(spoken[start...]), ["確認：進みますか"], "after the later question")
+            try? FileManager.default.removeItem(atPath: askPath)
+            Session.busy(true)
+            Session.act()
+            hud.refresh()
+            expect.equal(hud.lastActivity, .performing, "activity before hiding")
+            let hiding = spoken.count
+            hud.toggleHidden()
+            Session.busy(false)
+            publishCard(id: "w187-hidden", text: "続けますか", ok: "続ける", no: "戻る", line: "確認待ち：続けますか")
+            hud.refresh()
+            expect.equal(hud.askID, "w187-hidden", "question received while hidden")
+            expect.equal(hud.lastActivity, .waiting, "activity while hidden")
+            clock.now += 0.6
+            hud.flushPendingGiveBack()
+            hud.toggleHidden()
+            expect.equal(Array(spoken[hiding...]), ["HUD を隠しました", "HUD を表示しました"], "hidden and shown again")
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+        }
+    }
+
+    /// W180 to W183 and W186 to W188: the sentence on the real bar and the Prompt card's announcement.
+    func phaseStatusLine() {
+        defer {
+            settings.set("bar.flash", 1)
+            if isStopOn() { Session.stop(false) }
+            hud.pendingInput = nil
+            hud.pendingBar.removeFromSuperlayer()
+            for path in [askPath, askWaiterPath, noteKeptDir] {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+            if abs(hud.panel.frame.width - home.width) > 1 {
+                placeBar(x: home.minX, y: home.minY, width: home.width)
+            }
+            try? FileManager.default.removeItem(atPath: flowPath)
+            writeStatus("The acting check is running")
+            reach { self.hud.label.stringValue == "The acting check is running" && self.hud.label.mark.isEmpty && !self.hud.askPanel.isVisible }
+        }
+
+        // Value: protects=issue 124 and issue 132: the bar shows the open card's line and returns to the sentence
+        //   in status.txt when the card is gone, and a card that takes another's place shows its own line with its
+        //   own buttons; the card never writes status.txt;
+        //   fails_when=the bar keeps the card's line after the card is gone, shows the first card's line for the
+        //   second, or the card rewrites status.txt;
+        //   seam=ask.json written as dw ask writes it, then removed as the card is answered; the bar's line and the
+        //   card's buttons; status.txt read back;
+        //   no_claim=dw writing the line (scripts/dw-check) and which sentence the rule picks (U370)
+        report.test("W188", "a card's line replaces A and A returns when the card is gone, and the next card shows its own line and buttons, without rewriting status.txt") { expect in
+            // Arrange
+            writeStatus("A")
+            let showing = reach { self.hud.label.stringValue == "A" && self.hud.label.mark.isEmpty }
+            let seeded = statusFile()
+            let firstLine = "❓ 確認待ち：見えますか（HUDの 続ける／キャンセル で答えてください）"
+            let secondLine = "🙋 あなたの番：次の画面です（終わったらHUDの「見た」）"
+            // Act: the card opens
+            publishCard(id: "w179-1", text: "見えますか", ok: "続ける", no: "キャンセル", line: firstLine)
+            // Inspect one refresh. Waiting for a second tick hides a sentence left by the previous card.
+            hud.refresh()
+            let first = hud.label.stringValue == firstLine && hud.askOK.label == "続ける" && hud.askNo.label == "キャンセル"
+            let duringFirst = statusFile()
+            // Act: a second card takes its place
+            publishCard(id: "w179-2", text: "次の画面です", ok: "見た", no: "まだ", line: secondLine)
+            hud.refresh()
+            let second = hud.askID == "w179-2" && hud.label.stringValue == secondLine && hud.askOK.label == "見た" && hud.askNo.label == "まだ"
+            let duringSecond = statusFile()
+            // Act: the card is answered (its file goes)
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+            let back = hud.label.stringValue == "A" && !hud.askPanel.isVisible
+            let after = statusFile()
+            // Assert
+            expect.equal(showing, true, "the bar showed A")
+            expect.equal(first, true, "the bar showed the first card's line with its buttons")
+            expect.equal(second, true, "the bar showed the second card's line with its buttons")
+            expect.equal(back, true, "the bar showed A again once the card was gone")
+            expect.equal(duringFirst.bytes, seeded.bytes, "status.txt while the first card was open")
+            expect.equal(duringFirst.mtime, seeded.mtime, "the time of status.txt while the first card was open")
+            expect.equal(duringSecond.bytes, seeded.bytes, "status.txt while the second card was open")
+            expect.equal(duringSecond.mtime, seeded.mtime, "the time of status.txt while the second card was open")
+            expect.equal(after.bytes, seeded.bytes, "status.txt after the card was gone")
+            expect.equal(after.mtime, seeded.mtime, "the time of status.txt after the card was gone")
+        }
+
+        checkPromptCardHandoff()
+
+        // Value: protects=issue 132: a card published after an input settles the wait for the agent's reaction, and a
+        //   note's notice ends when a card opens, the way a narration used to end it by writing status.txt;
+        //   fails_when=the bar keeps 応答を待っています… after the card, or keeps the note's notice over the card's line;
+        //   seam=a delivered input, then ask.json; a kept Note that names one it closed, then ask.json; status.txt read back;
+        //   no_claim=the rule's order (U370) and dw writing the card (scripts/dw-check)
+        report.test("W180", "a card settles an input that waits for the agent, and ends a note's notice, without rewriting status.txt") { expect in
+            // Arrange: A is showing, and a turn is not running, so only a file written after the input settles it
+            writeStatus("A")
+            Session.busy(false)
+            let ready = reach { self.hud.label.stringValue == "A" && self.hud.modBusy == false }
+            let seeded = statusFile()
+            // The input's time is now, after status.txt was written: a file from before must not count as the agent's reaction
+            let sent = Date()
+            var pending = PendingInput(label: "次へ", route: .message, at: sent)
+            pending.delivered = sent
+            hud.pendingInput = pending
+            let waiting = reach { self.hud.label.stringValue.contains("応答を待っています…") }
+            let cardLine = "❓ 確認待ち：届きましたか（HUDの 続ける／キャンセル で答えてください）"
+            // Act: a card published after the input
+            publishCard(id: "w180-1", text: "届きましたか", ok: "続ける", no: "キャンセル", line: cardLine)
+            let settled = reach(within: 5) { self.hud.pendingInput == nil && self.hud.label.stringValue == cardLine }
+            let afterCard = statusFile()
+            try? FileManager.default.removeItem(atPath: askPath)
+            let back = reach { self.hud.label.stringValue == "A" && !self.hud.askPanel.isVisible }
+            // Arrange: a sixth kept Note's notice, which stays until a card opens (the check's clock is not moved)
+            try? FileManager.default.createDirectory(atPath: noteKeptDir, withIntermediateDirectories: true)
+            let page = "<!doctype html><meta charset=\"utf-8\"><body>note</body>"
+            try? page.write(toFile: "\(noteKeptDir)/w180.html", atomically: true, encoding: .utf8)
+            let note = "{\"id\":\"w180\",\"title\":\"六つ目\",\"width\":460,\"seq\":6,\"closed\":\"最初の質問\"}"
+            try? note.write(toFile: "\(noteKeptDir)/w180.json", atomically: true, encoding: .utf8)
+            let notice = "古いメモ「最初の質問」を閉じました"
+            let noticed = reach { self.hud.label.stringValue == notice }
+            // Act: a card opens
+            let nextLine = "❓ 確認待ち：メモのあと（HUDの 続ける／キャンセル で答えてください）"
+            publishCard(id: "w180-2", text: "メモのあと", ok: "続ける", no: "キャンセル", line: nextLine)
+            let ended = reach { self.hud.label.stringValue == nextLine }
+            let afterNotice = statusFile()
+            // Assert
+            expect.equal(ready, true, "the bar showed A with no turn running")
+            expect.equal(waiting, true, "the bar said it was waiting for the agent (line \(hud.label.stringValue))")
+            expect.equal(settled, true, "the card's line replaced the wait")
+            expect.equal(back, true, "A returned when the card was gone")
+            expect.equal(noticed, true, "the bar showed the note's notice")
+            expect.equal(ended, true, "the card's line replaced the note's notice")
+            expect.equal(afterCard.bytes, seeded.bytes, "status.txt after the card settled the input")
+            expect.equal(afterCard.mtime, seeded.mtime, "the time of status.txt after the card settled the input")
+            expect.equal(afterNotice.bytes, seeded.bytes, "status.txt after the card ended the notice")
+            expect.equal(afterNotice.mtime, seeded.mtime, "the time of status.txt after the card ended the notice")
+            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: noteKeptDir)
+        }
+
+        // Value: protects=issue 132 and issue 125: the age mark is drawn whole after a sentence too long for the row,
+        //   and after a sentence that breaks around a 708 pt hole, with  ⋯ only when text continues behind the hole;
+        //   VoiceOver gets the whole sentence and the mark;
+        //   fails_when=the mark is cut, the row hides that the sentence is old, the break has no  ⋯, or a short
+        //   sentence draws one;
+        //   seam=the real label, given the hole (a display here has no notch, so refresh would set none);
+        //   no_claim=which window the cover comes from (U371) and the age the rule computes (U370)
+        report.test("W181", "the age mark stays whole on a long sentence, and a 708 pt hole breaks the line with a continuation only when text follows") { expect in
+            // Arrange: a sentence that cannot fit the row, then five minutes old
+            let sentence = String(repeating: "あ", count: 240)
+            let mark = "（5 分前）"
+            writeStatus(sentence)
+            let fresh = reach { self.hud.label.stringValue == sentence && self.hud.label.mark.isEmpty }
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: statusPath)
+            let aged = reach { self.hud.label.mark == mark }
+            let narrow = hud.label.laidOutSentence
+            let narrowMark = hud.label.laidOutMark
+            let spoken = hud.label.accessibilityValue() as? String ?? ""
+            // Act: a label wide enough for text on both sides of a 708 pt hole
+            let wide = placeBar(x: home.minX, y: home.minY, width: home.width + 1000)
+                && reach { self.hud.label.bounds.width >= 1100 && self.hud.label.mark == mark }
+            let left: CGFloat = 200
+            hud.label.hole = NSRect(x: left, y: -10, width: 708, height: hud.label.bounds.height + 20)
+            let broken = hud.label.laidOutSentence
+            let brokenMark = hud.label.laidOutMark
+            let parts = broken.components(separatedBy: " ⋯")
+            // Act: a sentence that fits in the part before the hole
+            hud.label.stringValue = "短い文"
+            let short = hud.label.laidOutSentence
+            // The words fit with space for a continuation, but the age needs the next span.
+            let edge = ceil(("短い文 ⋯" as NSString).size(withAttributes: [.font: hud.label.font]).width) + 2
+            // The sentence alone fits on row one. The whole age belongs on row two, with no notch.
+            let phrase = "材料の並び順を確かめます"
+            let font = hud.label.font
+            let width = ceil((phrase as NSString).size(withAttributes: [.font: font]).width) + 2
+            let height = ceil(font.ascender - font.descender + font.leading) + 2
+            let tall = StatusLabel(frame: NSRect(x: 0, y: 0, width: width, height: 2 * height + 6))
+            tall.font = font
+            tall.mark = mark
+            tall.stringValue = phrase
+            expect.equal(tall.laidOutSentence, phrase, "the whole sentence on the first row")
+            expect.equal(tall.laidOutMark, mark, "the whole age on the second row")
+            for gap: CGFloat in [180, 708] {
+                hud.label.hole = NSRect(x: edge, y: -10, width: gap, height: hud.label.bounds.height + 20)
+                expect.equal(hud.label.laidOutMark, mark, "the age after a \(gap) pt hole")
+                expect.equal(hud.label.laidOutSentence, "短い文", "no continuation before the age alone")
+            }
+            hud.label.stringValue = sentence
+            // Assert
+            expect.equal(fresh, true, "the new sentence showed with no mark")
+            expect.equal(aged, true, "the mark showed at 300 s")
+            expect.equal(narrow.hasSuffix("…"), true, "the row of a long sentence ends with … (laid out: \(narrow.suffix(12)))")
+            expect.equal(narrow.contains(" ⋯"), false, "a row with no hole draws no continuation")
+            expect.equal(narrowMark, mark, "the mark on a long sentence")
+            expect.equal(spoken, sentence + mark, "the accessibility value")
+            expect.equal(wide, true, "the label was at least 1100 pt wide and still carried the mark")
+            expect.equal(broken.contains(" ⋯"), true, "the part before the hole ends with a continuation (laid out: \(broken.prefix(40))…\(broken.suffix(24)))")
+            expect.equal(parts.first?.isEmpty ?? true, false, "text before the hole")
+            expect.equal(parts.last?.isEmpty ?? true, false, "text behind the hole")
+            expect.equal(brokenMark, mark, "the mark beside a hole of 708 pt")
+            expect.equal(short, "短い文", "a short sentence before the hole")
+            expect.equal(short.contains(" ⋯"), false, "a short sentence draws no continuation")
+            placeBar(x: home.minX, y: home.minY, width: home.width)
+        }
+
+        // Value: protects=issue 123: two different sentences a second apart each flash when bar.flash is on, the same
+        //   sentence does not, the age mark does not and plays no fade, and the setting off adds no flash; a new
+        //   sentence flashes in the neutral colour and a change to Stop flashes red;
+        //   fails_when=a new sentence does not flash, the age mark flashes or fades, or Stop flashes in the sentence's colour;
+        //   seam=status.txt written a second apart, its time set 300 s back, bridge/stop, and the animations on the bar;
+        //   no_claim=the durations the rule returns (U328). Reduce motion adds no flash, as the rule says
+        report.test("W182", "two sentences a second apart each flash, the same sentence and the age mark do not, and Stop flashes red") { expect in
+            // Arrange: the fixture bar, the setting on
+            if abs(hud.panel.frame.width - home.width) > 1 {
+                placeBar(x: home.minX, y: home.minY, width: home.width)
+            }
+            settings.set("bar.flash", 1)
+            let flashes = !reduceMotion
+            func showed(_ text: String) -> (line: Bool, flash: Bool) {
+                clearChangeEffects()
+                writeStatus(text)
+                let line = reach { self.hud.label.stringValue == text }
+                return (line, self.playingFlash() != nil)
+            }
+            // Act: two sentences, a second apart
+            let first = showed("一文")
+            let firstColor = flashes && flashMatches(NSColor.labelColor.withAlphaComponent(0.28))
+            let firstDuration = playingFlash()?.duration ?? -1
+            spin(1)
+            let second = showed("二文")
+            let secondColor = flashes && flashMatches(NSColor.labelColor.withAlphaComponent(0.28))
+            // Act: the same sentence again
+            clearChangeEffects()
+            writeStatus("二文")
+            // Observe this refresh before either animation could expire.
+            hud.refresh()
+            let sameFlash = playingFlash() != nil
+            let sameFade = hud.label.layer?.animation(forKey: "change") != nil
+            // Act: the age mark appears
+            clearChangeEffects()
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: statusPath)
+            let marked = reach { self.hud.label.mark == "（5 分前）" && self.hud.label.stringValue == "二文" }
+            let markFlash = playingFlash() != nil
+            let markFade = hud.label.layer?.animation(forKey: "change") != nil
+            // Act: the setting off
+            settings.set("bar.flash", 0)
+            let offFirst = showed("三文")
+            spin(1)
+            let offSecond = showed("四文")
+            settings.set("bar.flash", 1)
+            // Act: Stop
+            clearChangeEffects()
+            writeStatus("四文")
+            _ = reach { self.hud.label.stringValue == "四文" }
+            clearChangeEffects()
+            Session.stop(true)
+            let stopped = reach { self.hud.label.stringValue.hasPrefix("停止しました") }
+            let stopFlash = playingFlash() != nil
+            let stopRed = flashes && flashMatches(NSColor.systemRed.withAlphaComponent(0.45))
+            Session.stop(false)
+            let resumed = reach { !self.hud.label.stringValue.hasPrefix("停止しました") }
+            // Assert
+            expect.equal(first.line, true, "the first sentence showed")
+            expect.equal(second.line, true, "the second sentence showed")
+            expect.equal(first.flash, flashes, "a flash for the first sentence (Reduce motion \(reduceMotion))")
+            expect.equal(second.flash, flashes, "a flash for the second sentence")
+            if flashes {
+                expect.equal(firstColor, true, "the first sentence's flash is the neutral colour")
+                expect.near(firstDuration, 0.3, within: 0.01, "the flash's duration")
+                expect.equal(secondColor, true, "the second sentence's flash is the neutral colour")
+            }
+            expect.equal(sameFlash, false, "a flash when the same sentence is written again")
+            expect.equal(sameFade, false, "a fade when the same sentence is written again")
+            expect.equal(marked, true, "the age mark showed")
+            expect.equal(markFlash, false, "a flash when the age mark appears")
+            expect.equal(markFade, false, "a fade when the age mark appears")
+            expect.equal(offFirst.line && offSecond.line, true, "the sentences showed with the setting off")
+            expect.equal(offFirst.flash, false, "a flash for a new sentence with bar.flash off")
+            expect.equal(offSecond.flash, false, "a flash for the next sentence with bar.flash off")
+            expect.equal(stopped, true, "Stop's line showed")
+            expect.equal(stopFlash, flashes, "a flash for Stop")
+            if flashes { expect.equal(stopRed, true, "Stop's flash is red") }
+            expect.equal(resumed, true, "the bar left Stop's line")
+        }
+
+        // Value: protects=issue 131, the section's flow stays, and issue 132, an old sentence gives way: once the
+        //   sentence is two minutes old the bar shows the flow, the age mark goes, and that change flashes;
+        //   fails_when=the old sentence stays, the flow carries the mark, or the change does not flash with the setting on;
+        //   seam=status.txt aged 300 s and flow.txt, read by the bar's own refresh;
+        //   no_claim=which sentence the rule picks at 119 s (U372)
+        report.test("W183", "an old sentence gives way to the section's flow, the mark goes, and the change flashes") { expect in
+            if abs(hud.panel.frame.width - home.width) > 1 {
+                placeBar(x: home.minX, y: home.minY, width: home.width)
+            }
+            settings.set("bar.flash", 1)
+            writeStatus("一文")
+            let shown = reach { self.hud.label.stringValue == "一文" && self.hud.label.mark.isEmpty }
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: statusPath)
+            let marked = reach { self.hud.label.mark == "（5 分前）" && self.hud.label.stringValue == "一文" }
+            clearChangeEffects()
+            let flow = "【節】 x → y"
+            try? (flow + "\n").write(toFile: flowPath, atomically: true, encoding: .utf8)
+            let replaced = reach { self.hud.label.stringValue == flow && self.hud.label.mark.isEmpty }
+            let flashed = playingFlash() != nil
+            try? FileManager.default.removeItem(atPath: flowPath)
+            expect.equal(shown, true, "the sentence showed")
+            expect.equal(marked, true, "the age mark showed")
+            expect.equal(replaced, true, "the flow replaced the old sentence")
+            expect.equal(flashed, !reduceMotion, "a flash when the sentence gives way to the flow (Reduce motion \(reduceMotion))")
+        }
+    }
+}

@@ -58,7 +58,7 @@ function pattern(source) {
 /**
  * Check one answer against its task.
  *
- * @param task - A task of tasks.json (`must`, `must_not`, `order`).
+ * @param task - A task of tasks.json (`must`, `must_not`, `order`, `before_each`).
  * @param answer - What the headless Claude answered.
  * @returns The reasons the answer fails: empty when it passes.
  */
@@ -79,6 +79,22 @@ function failures(task, answer) {
     if (at === -1) continue
     if (at < last) reasons.push(`out of order ${source}`)
     last = at
+  }
+  // Each action needs its own earlier check. A change of target can invalidate one before use.
+  for (const rule of task.before_each ?? []) {
+    const check = pattern(rule.check)
+    const action = pattern(rule.action)
+    const reset = rule.reset && pattern(rule.reset)
+    let ready = false
+    for (const line of answer.split('\n')) {
+      if (reset?.test(line)) ready = false
+      if (action.test(line)) {
+        if (!ready) reasons.push(`missing ${rule.check} before ${rule.action}`)
+        ready = false
+      } else if (check.test(line)) {
+        ready = true
+      }
+    }
   }
   return reasons
 }
