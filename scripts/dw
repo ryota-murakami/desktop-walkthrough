@@ -6393,11 +6393,18 @@ cmd_doctor() {
 # dw doctor: Claude Code and Antigravity each run a copy of this plugin, and both copies keep their state in one
 # folder. A copy of another version is named: an older one cannot read what a newer one wrote
 doctor_installs() {
-  local own other install harness dir older
+  local own other install harness dir older claude_dir=""
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
-  for install in "Claude Code:$HOME/.claude/skills/desktop-walkthrough" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
+  # Claude Code reads a local marketplace in place, even with an older version in its cache.
+  if command -v claude >/dev/null 2>&1; then
+    claude_dir=$(claude plugin list --json 2>/dev/null | jq -r '
+      first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
+        | (.readFromFolder // .installPath) | strings) // empty' 2>/dev/null) || claude_dir=""
+  fi
+  for install in "Claude Code:$claude_dir" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
     harness=${install%%:*}
     dir=${install#*:}
+    [ -n "$dir" ] || continue
     # No copy for that harness, or one without a version: nothing to compare
     other=$(jq -r '.version // empty' "$dir/.claude-plugin/plugin.json" 2>/dev/null) || other=""
     if [ -n "$other" ] && [ "$other" != "$own" ]; then

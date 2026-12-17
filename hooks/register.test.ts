@@ -159,7 +159,7 @@ test('the bar says the skill is being updated while a HUD source file is edited'
 
 test('the bar says the skill is being updated while a file of the installed skill is edited', () => {
   // Arrange
-  const input = { file_path: '/Users/someone/.claude/skills/desktop-walkthrough/SKILL.md' }
+  const input = { file_path: '/Users/someone/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/SKILL.md' }
 
   // Act
   const toolClass = classifyTool('Edit', input)
@@ -201,9 +201,9 @@ test('the bar says the skill is being updated while the checks of its workspace 
   expect(toolClass).toBe('skill')
 })
 
-test('the bar says the skill is being updated while a command runs in the installed skill folder', () => {
+test('the bar says the skill is being updated while a command runs in the installed plugin folder', () => {
   // Arrange
-  const input = { command: 'cd ~/.claude/skills/desktop-walkthrough && pnpm verify' }
+  const input = { command: 'cd ~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1 && pnpm verify' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -214,7 +214,7 @@ test('the bar says the skill is being updated while a command runs in the instal
 
 test('the bar says the skill is being updated while the acting check runs by its path', () => {
   // Arrange
-  const input = { command: '~/.claude/skills/desktop-walkthrough/scripts/hud-acting-check --no-screen' }
+  const input = { command: '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-acting-check --no-screen' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -236,7 +236,7 @@ test('the bar says the skill is being updated while the unit tests of the HUD ru
 
 test('running the dw helper is not taken for updating the skill', () => {
   // Arrange
-  const input = { command: '~/.claude/skills/desktop-walkthrough/scripts/dw say "次の場所を開きます"' }
+  const input = { command: '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "次の場所を開きます"' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -2254,13 +2254,13 @@ test('classifyTool recognizes all desktop-walkthrough check scripts and hud-test
     'scripts/hud-golden diff',
     'scripts/typecheck-hooks',
     '/Users/someone/repository/desktop-walkthrough/scripts/dw-check',
-    '~/.claude/skills/desktop-walkthrough/scripts/handout-check',
-    '~/.claude/skills/desktop-walkthrough/scripts/hud-golden diff',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/handout-check',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-golden diff',
     '/Users/someone/repository/desktop-walkthrough/scripts/typecheck-hooks',
     'swiftc desktop-walkthrough/hud-tests/unit/main.swift',
   ]
   const otherCommands = [
-    '~/.claude/skills/desktop-walkthrough/scripts/dw say "こんにちは"',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "こんにちは"',
     '/Users/someone/repository/desktop-walkthrough/scripts/dw',
     'scripts/deploy --prod',
     './scripts/dw front Safari',
@@ -2322,8 +2322,8 @@ test('only the commands that act on another app are named as waiting while the p
   const acting = [
     'agent-desktop click @e1',
     '$DW ad click @e1',
-    'DW=~/.claude/skills/desktop-walkthrough/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
-    '~/.claude/skills/desktop-walkthrough/scripts/dw front w-42 PhpStorm',
+    'DW=~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw front w-42 PhpStorm',
     'dw press cmd+return --in w-42',
     '$DW click-xy 10,20 --in w-42',
     '$DW code src/a.php:12-14 --in w-42',
@@ -2365,7 +2365,7 @@ test('only the commands that act on another app are named as waiting while the p
   ]
   const showing = [
     '$DW say "答えを右のページに出しました"',
-    '~/.claude/skills/desktop-walkthrough/scripts/dw say "次へ進みます" 2>&1 | tail -1',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "次へ進みます" 2>&1 | tail -1',
     '$DW step "答えの節"',
     '$DW explain /tmp/answer.md --title "質問の答え"',
     '$DW note /tmp/answer.md --title "質問の答え" --keep',
