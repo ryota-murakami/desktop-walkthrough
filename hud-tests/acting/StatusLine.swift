@@ -69,7 +69,7 @@ extension ActingCheck {
         //   fails_when=the question is missing, the give-back follows it, or an old card silences the next handoff
         //   seam=the HUD's captured announcements, the check's clock and one refresh of the card and bar
         //   no_claim=VoiceOver audio playback
-        report.test("W186", "VoiceOver hears just the question on a handoff, then hears a later handoff with the same card still open") { expect in
+        report.test("W186", "VoiceOver hears just the question on a handoff, then hears a new handoff after the card closes") { expect in
             // Arrange
             Session.busy(true)
             Session.act()
@@ -91,10 +91,19 @@ extension ActingCheck {
             hud.flushPendingGiveBack()
             expect.equal(Array(spoken[start...]), ["確認：見えますか"], "after the handoff delay")
 
-            // The card stays open through another turn. Its old question must not silence the handoff.
+            // An open Prompt card blocks a demonstration. No handoff is due until one actually runs.
             Session.busy(true)
             Session.act()
             hud.refresh()
+            expect.equal(hud.lastActivity, .waiting, "card still waiting")
+            expect.equal(exists(demonstrationPath), false, "no approval while a card is open")
+
+            // Close the card before the next demonstration. Its question must not silence this handoff.
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+            Session.act()
+            hud.refresh()
+            expect.equal(hud.lastActivity, .performing, "demonstration after the card closes")
             let next = spoken.count
             Session.busy(false)
             hud.refresh()
@@ -102,8 +111,6 @@ extension ActingCheck {
             clock.now += 0.6
             hud.refresh()
             expect.equal(Array(spoken[next...]), ["Claude の操作が終わりました"], "standalone handoff")
-            try? FileManager.default.removeItem(atPath: askPath)
-            hud.refresh()
 
             // A mode change can also carry the card's line after updateAsk spoke the question.
             FileManager.default.createFile(atPath: typingPath, contents: Data())
