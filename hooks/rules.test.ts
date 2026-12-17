@@ -144,9 +144,10 @@ test('a record of another session, a broken record and no record count as nothin
 // Value: protects=issue 101: the rules hold the commands that act on another app and never the ones that begin or
 //   end a walkthrough, so a walkthrough can start before its rules are handed over and can always be closed;
 //   fails_when=dw start, dw resume, dw end or dw clear is held for the rules, or a command that sends a key, a
-//   click or a focus change is not: also one written with a redirection between dw and its command, behind a
-//   program that runs another (arch, command), or as a Note whose --code stands behind a substitution (the outside
-//   review of the pull request ran each of these past the hold);
+//   click or a focus change is not: also one written with a redirection between dw and its command or against
+//   it, behind a program that runs another (arch, command, sudo, nice bash -c), or as a Note whose --code stands
+//   behind a substitution (the outside review of the pull request ran each of these past the hold); or the name
+//   of a test, which is one word of its runner's, is taken for a command;
 //   no_claim=that the bridge asks this function before a command runs (hooks/register.test.ts); a program made at
 //   run time (a script file, an alias), and what acts without dw or agent-desktop (open -a Safari)
 test('a command that acts on another app is held for the rules, and one that begins or ends a walkthrough is not', () => {
@@ -164,8 +165,14 @@ test('a command that acts on another app is held for the rules, and one that beg
     '$DW 2>/dev/null front w-42',
     '$DW front>/dev/null w-42',
     '$DW note "$(cat note.md)" --code src/a.ts:1 --in w-42',
+    '$DW note "$(cat note.md)" "--code" src/a.ts:1 --in w-42',
     '/usr/bin/arch -arm64 agent-desktop press Return',
     'command "$DW" front; echo done',
+    'command "$DW" 2>/dev/null front w-42',
+    '$DW "front">/dev/null w-42',
+    '$DW front&>/dev/null w-42',
+    'sudo -u me /opt/homebrew/bin/agent-desktop click @e1',
+    'nice bash -c "dw front w-42"',
   ]
   const notActing = [
     '$DW start --name demo',
@@ -176,8 +183,12 @@ test('a command that acts on another app is held for the rules, and one that beg
     '$DW explain page.md',
     '$DW note answer.md --keep',
     'bash -c "dw end"',
-    '$DW note answer.md --keep --title "about --code"',
+    '$DW note answer.md --keep --title "about the --codec"',
     '$DW say "a>b" 2>/dev/null',
+    // The name of a test is one word of the runner's, not a command
+    'pnpm test --grep "dw front w-42"',
+    'nice pnpm test --grep "dw front w-42"',
+    'command echo "$DW front w-42"',
   ]
 
   // Act
@@ -191,9 +202,10 @@ test('a command that acts on another app is held for the rules, and one that beg
 
 // Value: protects=issue 101: a call that starts a walkthrough is recognised, so that the bridge can refuse an
 //   action chained to it (the session does not own the walkthrough before that call);
-//   fails_when=dw start or dw resume among a call's commands is missed (also behind command or bash -c, with a
-//   quoted name, or with ";" right behind it), or a sentence that only names dw start is taken for one: on the bar,
-//   or as the name of a test a session that owns nothing runs (pnpm test --grep "dw start && dw front");
+//   fails_when=dw start or dw resume among a call's commands is missed (also behind command, xargs or bash -c,
+//   with a quoted name, with ";" right behind it, or with a redirection before it), or a sentence that only names
+//   dw start is taken for one: on the bar, or as the name of a test a session that owns nothing runs (pnpm test
+//   --grep "dw start && dw front", also behind nice);
 //   no_claim=a start inside a script file
 test('a call that starts or resumes a walkthrough is told from one that only names the command', () => {
   // Arrange
@@ -204,14 +216,18 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     'command "$DW" start; "$DW" front w-42',
     'command "$DW" "start" --name demo',
     'bash -c "dw start --name demo && dw front w-42"',
+    'bash -c "dw start; dw front w-42"',
+    'command "$DW" 2>/dev/null start; "$DW" front w-42',
+    "printf 'demo\\n' | xargs \"$DW\" start --name && \"$DW\" front w-42",
     '$DW say "dw start は済んでいます"',
     '$DW end',
     'pnpm test --grep "dw start && dw front w-42"',
+    'nice pnpm test --grep "dw start && dw front w-42"',
   ]
 
   // Act
   const results = commands.map((command) => startsAWalkthrough(command))
 
   // Assert
-  expect(results).toEqual([true, true, true, true, true, true, false, false, false])
+  expect(results).toEqual([true, true, true, true, true, true, true, true, true, false, false, false, false])
 })

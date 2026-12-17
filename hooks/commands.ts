@@ -226,6 +226,8 @@ export function simpleCommands(command: string): SimpleCommand[] {
     }
     // `2>&1`, `>&2`, `&>file`: this `&` belongs to a redirection and ends no command
     if (ch === '&' && ((curEndsPlain && /[<>]$/.test(cur)) || command[i + 1] === '>')) {
+      // `front&>/dev/null`: the redirection ends the word it is written against
+      if (hasToken && !(curEndsPlain && /[<>]$/.test(cur))) flushToken()
       if (!hasToken) curStartsPlain = true
       cur += ch
       hasToken = true
@@ -241,9 +243,12 @@ export function simpleCommands(command: string): SimpleCommand[] {
       flushToken()
       continue
     }
-    // `front>/dev/null`: a redirection written against a word ends that word (a number before it is its descriptor)
-    if ((ch === '>' || ch === '<') && hasToken && curEndsPlain && !/^[0-9]*$/.test(cur) && !/[<>&]$/.test(cur)) {
-      flushToken()
+    // `front>/dev/null`, `"front">/dev/null`: a redirection written against a word ends that word. A plain number
+    // before it is its descriptor (`2>`), and `>`, `<` or `&` before it belong to the same operator (`>>`, `&>`)
+    if ((ch === '>' || ch === '<') && hasToken) {
+      const isDescriptor = !curQuoted && /^[0-9]+$/.test(cur)
+      const continuesOperator = curEndsPlain && /[<>&]$/.test(cur)
+      if (!isDescriptor && !continuesOperator) flushToken()
     }
     if (!hasToken) curStartsPlain = true
     cur += ch
@@ -298,12 +303,11 @@ const HELD_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'clear',
 ])
 
-/** Programs that run another command given to them as words or as text: what they run cannot be read off the words. */
-const OPAQUE_PROGRAMS: ReadonlySet<string> = new Set([
-  'eval',
-  'sh',
-  'bash',
-  'zsh',
+/**
+ * Programs that run the program named among their own words (`command "$DW" front w-42`, `sudo -u u dw front`,
+ * `xargs "$DW" start --name`): the command they run is read off those words ({@link unwrapped}).
+ */
+const WRAPPERS: ReadonlySet<string> = new Set([
   'sudo',
   'env',
   'command',
@@ -321,29 +325,41 @@ const OPAQUE_PROGRAMS: ReadonlySet<string> = new Set([
   'pnpm',
 ])
 
+/** Programs that run a text as a command line (`bash -c "dw front w-42"`): what they run is looked for in the text. */
+const SHELLS: ReadonlySet<string> = new Set(['eval', 'sh', 'bash', 'zsh'])
+
+/** A word's last path component: the program's name of `/opt/homebrew/bin/agent-desktop`. */
+function baseName(word: string): string {
+  return word.slice(word.lastIndexOf('/') + 1)
+}
+
 /**
- * The programs of {@link OPAQUE_PROGRAMS} that run the command line given to them as it is written. Only behind
- * one of them is text that looks like `dw start` taken for a start: a test runner or `xargs` gets such text as an
- * argument of its own (`pnpm test --grep "dw start && dw front"`), and a session that owns no walkthrough must not
- * be refused its test.
+ * The command a wrapper runs, read off the wrapper's own words: `command "$DW" front w-42` is `$DW front w-42`.
+ *
+ * The first word that names `dw` or `agent-desktop` is the program, whatever options of the wrapper stand before
+ * it; a wrapper whose words name neither is returned as it is. A quoted sentence is one word, so the name of a
+ * test (`pnpm test --grep "dw start && dw front"`) is no command.
+ *
+ * @param cmd - A simple command.
+ * @returns The command the wrapper runs, or `cmd` itself.
  */
-const SHELL_WRAPPERS: ReadonlySet<string> = new Set([
-  'eval',
-  'sh',
-  'bash',
-  'zsh',
-  'sudo',
-  'env',
-  'command',
-  'exec',
-  'nohup',
-  'time',
-  'arch',
-  'nice',
-  'caffeinate',
-  'timeout',
-  'gtimeout',
-])
+function unwrapped(cmd: SimpleCommand): SimpleCommand {
+  if (!WRAPPERS.has(baseName(cmd.exe))) return cmd
+  const at = cmd.words.findIndex((word) => /^\$\{?DW\}?$/.test(word) || baseName(word) === 'dw' || baseName(word) === 'agent-desktop')
+  if (at === -1) return cmd
+  const words = cmd.words.slice(at + 1)
+  return {
+    exe: cmd.words[at]!,
+    exeSingleQuoted: false,
+    ...(words.length > 0 ? { firstArg: words[0]! } : {}),
+    words,
+  }
+}
+
+/** The simple commands of a command line, each wrapper replaced by the command it runs ({@link unwrapped}). */
+function commandsOf(command: string): SimpleCommand[] {
+  return simpleCommands(command).map(unwrapped)
+}
 
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 const LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set(['start', 'resume', 'end', 'clear'])
@@ -390,11 +406,16 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
   return cmd.firstArg === 'note' && cmd.words.some((word) => word === '--code' || word.startsWith('--code='))
 }
 
-/** True when what the simple command runs is not in its words: a variable as the program, or a program that runs another. */
-function isOpaque(cmd: SimpleCommand): boolean {
+/**
+ * True when what the simple command runs is not in its words: a variable as the program, a shell that is given a
+ * text (`bash -c "…"`, `eval "…"`), or a wrapper that runs such a shell (`nice bash -c "…"`).
+ */
+function runsText(cmd: SimpleCommand): boolean {
   if (isDwExecutable(cmd)) return false
   if (!cmd.exeSingleQuoted && cmd.exe.startsWith('$')) return true
-  return OPAQUE_PROGRAMS.has(cmd.exe.slice(cmd.exe.lastIndexOf('/') + 1))
+  const name = baseName(cmd.exe)
+  if (SHELLS.has(name)) return true
+  return WRAPPERS.has(name) && cmd.words.some((word) => SHELLS.has(baseName(word)))
 }
 
 /**
@@ -412,8 +433,10 @@ function isOpaque(cmd: SimpleCommand): boolean {
  * - True: a simple command that runs `agent-desktop`, or `dw` with `ad`, `press`, `click-xy`, `front`, `stage`,
  *   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, `start`, `resume`, `end`, `clear`, or `note` with a
  *   `--code` word
- * - True: a command whose program cannot be read off its words (`$AD click`, `bash -c "…"`, `sudo …`) and whose
- *   text names `agent-desktop` or an acting `dw` command: a click must not slip through while the user types
+ * - True: the same behind a program that runs the program named among its words (`command "$DW" front w-42`,
+ *   `sudo agent-desktop click @e1`)
+ * - True: a command whose program cannot be read off its words (`$AD click`, `bash -c "…"`) and whose text names
+ *   `agent-desktop` or an acting `dw` command: a click must not slip through while the user types
  * - False: every other command, also one that only names such a command inside a quoted sentence, or a file of
  *   the skill
  *
@@ -424,9 +447,8 @@ function isOpaque(cmd: SimpleCommand): boolean {
  * waitsWhileTyping('cat >> ~/.config/desktop-walkthrough/x/README.md')  // false
  */
 export function waitsWhileTyping(command: string): boolean {
-  const commands = simpleCommands(command)
-  if (commands.some(actsOnAnotherApp)) return true
-  return commands.some(isOpaque) && ACTING_TEXT.test(command)
+  if (commandsOf(command).some(actsOnAnotherApp)) return true
+  return simpleCommands(command).some(runsText) && ACTING_TEXT.test(command)
 }
 
 /**
@@ -448,12 +470,12 @@ export function waitsWhileTyping(command: string): boolean {
  * actsOnAnApp('$DW say "次は dw press です"')   // false
  */
 export function actsOnAnApp(command: string): boolean {
-  const commands = simpleCommands(command)
+  const commands = commandsOf(command)
   if (commands.some((cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd))) return true
   // A substitution ends the command it stands in, so `dw note "$(cat a.md)" --code …` loses its --code: a Note in
   // a command whose text names --code anywhere is held (one refused call too many costs a second try)
-  if (commands.some((cmd) => isDwExecutable(cmd) && cmd.firstArg === 'note') && /--code(?:[\s=]|$)/.test(command)) return true
-  return commands.some(isOpaque) && APP_ACTING_TEXT.test(command)
+  if (commands.some((cmd) => isDwExecutable(cmd) && cmd.firstArg === 'note') && /--code(?:["'\s=]|$)/.test(command)) return true
+  return simpleCommands(command).some(runsText) && APP_ACTING_TEXT.test(command)
 }
 
 /**
@@ -464,8 +486,9 @@ export function actsOnAnApp(command: string): boolean {
  * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
  *
  * @param command - The command's text.
- * @returns True when one of its simple commands is `dw start` or `dw resume`, or runs a command line (`command`,
- *   `env`, `bash -c`) and the text looks like one of the two.
+ * @returns True when one of its simple commands is `dw start` or `dw resume`, also behind a program that runs the
+ *   program named among its words (`command`, `env`, `xargs`), or when a shell is given a text (`bash -c "…"`)
+ *   that looks like one of the two.
  *
  * @example
  * startsAWalkthrough('$DW start --name demo && $DW front w-42')          // true
@@ -475,18 +498,12 @@ export function actsOnAnApp(command: string): boolean {
 export function startsAWalkthrough(command: string): boolean {
   // Asked of every Bash call of every session: a command without either word is not read word by word
   if (!/\b(?:start|resume)\b/.test(command)) return false
-  const commands = simpleCommands(command)
-  if (commands.some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))) return true
-  // Behind a program that runs a command line, the start is not in the words: the text is looked at, as for a
-  // command that acts. Not behind a test runner or xargs, whose own argument such text can be
-  return commands.some(runsACommandLine) && STARTING_TEXT.test(command)
-}
-
-/** True when the simple command's program runs the command line given to it: a variable as the program, or a wrapper. */
-function runsACommandLine(cmd: SimpleCommand): boolean {
-  if (isDwExecutable(cmd)) return false
-  if (!cmd.exeSingleQuoted && cmd.exe.startsWith('$')) return true
-  return SHELL_WRAPPERS.has(cmd.exe.slice(cmd.exe.lastIndexOf('/') + 1))
+  if (commandsOf(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))) {
+    return true
+  }
+  // A shell that is given a text: the start is not in the words, so the text is looked at, as for a command that
+  // acts. A test runner's own argument (`pnpm test --grep "dw start && dw front"`) is no such text
+  return simpleCommands(command).some(runsText) && STARTING_TEXT.test(command)
 }
 
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
