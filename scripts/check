@@ -334,13 +334,17 @@ pitfalls_held_by() {
       my $rest = $cell =~ s/\\\|/|/gr;
       while (length $rest) {
         if ($rest =~ s/^dw-check: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
-          # A quote or a backslash inside the reference is written with a backslash: read as dw-check prints the sentence
-          my $sentence = $1 =~ s/\\(.)/$1/gr;
+          # A quote or a backslash inside the reference is written with a backslash: read as dw-check prints the sentence.
+          # The capture is copied first: the group of the substitution sets $1 again while it reads, and perl 5.34
+          # (/usr/bin/perl) then lost the first letter of the name (issue 117)
+          my $written = $1;
+          my $sentence = $written =~ s/\\(.)/$1/gr;
           next if grep { $sentence =~ $_ } @sentences;
           print "$what: no pass line of scripts/dw-check prints \"$sentence\"\n";
         } elsif ($rest =~ s/^spec: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
           # The same for a title: the titles are kept as the test runner prints them
-          my $title = $1 =~ s/\\(.)/$1/gr;
+          my $written = $1;
+          my $title = $written =~ s/\\(.)/$1/gr;
           next if $titles{$title};
           print "$what: no test of hooks/ or packages/ has the title \"$title\"\n";
         } elsif ($rest =~ s/^skill-eval: ([A-Za-z0-9_-]+)\s*(?:;\s*|$)//) {
