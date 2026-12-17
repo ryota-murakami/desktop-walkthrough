@@ -15,7 +15,7 @@ import {
   rulesSubagentLine,
 } from './rules'
 import type { RuleText, RulesMessage, RulesWhy } from './rules'
-import { forgetRules, lookAgainAtRules, readRulesState, resetRulesRecord, writeRulesHanded } from './rulesRecord'
+import { forgetRules, lookAgainAtRules, mainLoopRequests, readRulesState, resetRulesRecord, writeRulesHanded } from './rulesRecord'
 import {
   awaitTimingReply,
   dropTimingPrompt,
@@ -92,8 +92,12 @@ type RulesTries = {
   failures: number
   /** Why the last one failed, for the line the agent reads. */
   reason: string
-  /** True once the agent was told to read the rules itself: only then do the commands that act run without them. */
-  told: boolean
+  /**
+   * The count of the main loop's requests ({@link mainLoopRequests}) when the agent was told to read the rules
+   * itself; undefined until then. The commands that act run without the rules only once a later request went
+   * out: that request carried the line, so a second command of the same response does not slip past it.
+   */
+  toldAtRequest: number | undefined
 }
 type RunningTool = { id: number; toolClass: ToolClass; startedAt: number }
 
@@ -273,7 +277,7 @@ function appendError($: EngineInterface, errorPath: string, message: string): Pr
  * fails the hand-over.
  *
  * @returns The message for a Claude Code session.
- * @throws When `scripts/rules` cannot be read.
+ * @throws When `scripts/rules` cannot be read, or none of its files can.
  */
 async function composeRules($: EngineInterface): Promise<RulesMessage> {
   const home = (await $.env.get('HOME')) ?? ''
@@ -290,7 +294,10 @@ async function composeRules($: EngineInterface): Promise<RulesMessage> {
     }
     texts.push({ file, text })
   }
-  return rulesMessage(texts)
+  const message = rulesMessage(texts)
+  // A list that names nothing, or of which no file can be read, hands nothing over: a failure, not rules in force
+  if (message.files.length === 0) throw new Error('no rule file of scripts/rules could be read')
+  return message
 }
 
 /**
@@ -301,7 +308,7 @@ async function composeRules($: EngineInterface): Promise<RulesMessage> {
  */
 async function rulesTries($: EngineInterface): Promise<RulesTries> {
   const session = await $.session.id()
-  if (S.rulesTries?.session !== session) S.rulesTries = { session, failures: 0, reason: '', told: false }
+  if (S.rulesTries?.session !== session) S.rulesTries = { session, failures: 0, reason: '', toldAtRequest: undefined }
   return S.rulesTries
 }
 
@@ -392,7 +399,7 @@ async function handRulesOverIfDue($: EngineInterface): Promise<void> {
  *
  * @returns
  * - undefined: the command may run (the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT}
- *   times and the agent was told to read them itself)
+ *   times and a request carried the line that tells the agent to read them itself)
  * - the line the call is answered with instead of running
  */
 async function holdForRules($: EngineInterface): Promise<string | undefined> {
@@ -405,10 +412,11 @@ async function holdForRules($: EngineInterface): Promise<string | undefined> {
     if (tries.failures === 0) return rulesHandedLine($.plugin.name)
     if (tries.failures < RULES_FAILURE_LIMIT) return rulesRetryLine($.plugin.name, tries.reason)
   }
-  // The hand-over cannot be made. The agent is told once to read the rules itself; only then do the commands run:
-  // a walkthrough is not left stuck, and the agent never acts without having been told
-  if (tries.told) return undefined
-  tries.told = true
+  // The hand-over cannot be made. The agent is told to read the rules itself, and the commands run once a request
+  // of the main loop carried that line: a walkthrough is not left stuck, and no command acts before the model was
+  // told (a second command of the same response gets the line again)
+  tries.toldAtRequest ??= mainLoopRequests()
+  if (mainLoopRequests() > tries.toldAtRequest) return undefined
   return rulesFailedLine($.plugin.name, tries.reason)
 }
 
@@ -1181,12 +1189,14 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const command = e.tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
     // Asked of every Bash call of every session: read once here
-    const startsWalkthrough = e.agentId === undefined && startsAWalkthrough(command)
+    const starts = startsAWalkthrough(command)
     // A walkthrough starts in a call of its own: the session owns it only once that call ran, so an action in the
-    // same call would run before anyone could hand it the rules (issue 101)
-    if (startsWalkthrough && actsOnAnApp(command)) {
+    // same call would run before anyone could hand it the rules (issue 101). A subagent's call too: it would make
+    // its session the owner and act in one go
+    if (starts && actsOnAnApp(command)) {
       return { deny: rulesOwnCallLine($.plugin.name) }
     }
+    const startsWalkthrough = starts && e.agentId === undefined
     // A subagent's conversation never holds the rules of the walkthrough (and ⏹ Stop does not reach it): what acts
     // on another app belongs to the main conversation
     if (e.agentId !== undefined && command !== '' && actsOnAnApp(command) && (await isOwner($))) {

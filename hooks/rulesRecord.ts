@@ -15,6 +15,9 @@ import { stateHome } from './timing'
  * - The row is `handed` while it waits. It is `in force` once the conversation holds a row after it: the engine
  *   stores an appended row where a request carries it, and nothing is after it while it waits.
  * - A row the conversation no longer holds is forgotten: the rules are `none` again.
+ * - A conversation that cannot be asked (both reads fail) says nothing: the Bridge then counts the requests the
+ *   main loop sent, and takes the first one after the hand-over to have carried the message. Without that, every
+ *   command that acts would hand the rules over again and be refused, with no end.
  * The hand-over itself (reading the files, the append, the failures) is register.ts's.
  */
 
@@ -23,6 +26,33 @@ const RULES_ROW = 'desktop-walkthrough.rules'
 
 /** What this process knows of one session's hand-over; undefined until the record on file was looked at. */
 let known: { session: string; record: RulesRecord | undefined } | undefined
+
+/** How many requests the main loop sent since the plugin was loaded ({@link noteMainLoopRequest}). */
+let requests = 0
+
+/** {@link requests} as it stood when the record now known was handed over, or was read from the file. */
+let requestsWhenHanded = 0
+
+/**
+ * Count a request of the main loop.
+ *
+ * Called by mirror.ts's `turn.step` hook (the plugin's one hook on that event) before the request goes out.
+ */
+export function noteMainLoopRequest(): void {
+  requests += 1
+}
+
+/**
+ * How many requests the main loop sent since the plugin was loaded.
+ *
+ * Called by register.ts, which lets the commands run after a failed hand-over only once a request carried the line
+ * that tells the agent so.
+ *
+ * @returns The count.
+ */
+export function mainLoopRequests(): number {
+  return requests
+}
 
 /** Where the record is: the state folder's `bridge/rules.json`. */
 async function rulesRecordPath($: EngineInterface): Promise<string> {
@@ -48,6 +78,7 @@ async function recordOf($: EngineInterface): Promise<RulesRecord | undefined> {
     onFile = undefined
   }
   known = { session, record: onFile?.session === session ? onFile : undefined }
+  requestsWhenHanded = requests
   return known.record
 }
 
@@ -85,24 +116,27 @@ async function rowsAfter($: EngineInterface, row: string): Promise<number | unde
  * - `carried`: a request was sent with it (a row is after it)
  * - `waiting`: it waits for a request
  * - `gone`: the conversation no longer holds it (a rewind, a restart that lost a waiting row)
+ * - `unknown`: the conversation could not be asked (the read by id and the read by name both failed)
  * together with the id the row has now: the engine stores a row under a new id when it is sent after a restart.
  */
 async function rowStanding(
   $: EngineInterface,
   record: RulesRecord,
-): Promise<{ standing: 'carried' | 'waiting' | 'gone'; row: string | undefined }> {
+): Promise<{ standing: 'carried' | 'waiting' | 'gone' | 'unknown'; row: string | undefined }> {
   if (record.row !== undefined) {
     const after = await rowsAfter($, record.row)
     if (after !== undefined) return { standing: after > 0 ? 'carried' : 'waiting', row: record.row }
   }
   // The id names nothing any more: the row is found by its name, or it is gone
-  let named: readonly { uuid?: string }[] = []
+  let named: readonly { uuid?: string }[] | undefined
   try {
     const rows = await $.session.messages({ name: RULES_ROW })
-    if (Array.isArray(rows)) named = rows
+    named = Array.isArray(rows) ? rows : undefined
   } catch {
-    named = []
+    named = undefined
   }
+  // Neither read was answered: nothing is known, and nothing is forgotten for it
+  if (named === undefined) return { standing: 'unknown', row: record.row }
   const row = named.at(-1)?.uuid
   if (row === undefined) return { standing: 'gone', row: undefined }
   const after = await rowsAfter($, row)
@@ -125,7 +159,10 @@ async function lookAtRow(
     await forgetRules($)
     return 'lost'
   }
-  const state = standing === 'carried' || record.state === 'in force' ? 'in force' : 'handed'
+  // A conversation that cannot be asked: a request the main loop sent since the hand-over is taken to have
+  // carried the message (the engine holds a row back only for a result that takes no folded text)
+  const carried = standing === 'carried' || (standing === 'unknown' && requests > requestsWhenHanded)
+  const state = carried || record.state === 'in force' ? 'in force' : 'handed'
   if (state !== record.state || row !== record.row) {
     // The file is a copy for `dw` and for a reloaded plugin: what could not be written is kept in memory
     await keep($, { ...record, state, row }, ownsWalkthrough).catch(() => undefined)
@@ -191,6 +228,7 @@ export async function writeRulesHanded(
   record: RulesRecord,
   ownsWalkthrough: () => Promise<boolean>,
 ): Promise<void> {
+  requestsWhenHanded = requests
   await keep($, record, ownsWalkthrough)
 }
 
@@ -217,4 +255,6 @@ export async function forgetRules($: EngineInterface): Promise<void> {
 /** Start over, as a reload does: called by register.ts when its own state is reset. */
 export function resetRulesRecord(): void {
   known = undefined
+  requests = 0
+  requestsWhenHanded = 0
 }
