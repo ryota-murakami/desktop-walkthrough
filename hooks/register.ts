@@ -130,6 +130,8 @@ const S = {
   seenMessage: undefined as string | undefined,
   inboxOffset: -1,
   controlOffset: -1,
+  // A new turn can start before its Prompt returns. Track each submission until its cursor is saved.
+  pendingPrompts: new Map<StopBoundary, string>(),
   anchoredOwnerKey: undefined as string | undefined,
   controlAnchoredKey: undefined as string | undefined,
   inboxAnchoredKey: undefined as string | undefined,
@@ -170,6 +172,7 @@ function resetSessionState() {
   S.seenMessage = undefined
   S.inboxOffset = -1
   S.controlOffset = -1
+  S.pendingPrompts.clear()
   S.anchoredOwnerKey = undefined
   S.controlAnchoredKey = undefined
   S.inboxAnchoredKey = undefined
@@ -758,15 +761,15 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
   }
 }
 
-type StopBoundary = { controlSize: number; stopSeq: number }
+type StopBoundary = { controlSize: number; stopSeq: number; runningTurn?: string }
 
 /** Current byte length of `control.jsonl` (0 if absent, -1 on non-ENOENT error), paired with `S.stopSeq`. */
 async function captureStopBoundary($: EngineInterface, controlPath: string): Promise<StopBoundary> {
-  const stopSeq = S.stopSeq
+  const { stopSeq, runningTurn } = S
   try {
-    return { controlSize: (await $.fs.stat(controlPath)).size, stopSeq }
+    return { controlSize: (await $.fs.stat(controlPath)).size, stopSeq, runningTurn }
   } catch (err: unknown) {
-    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, stopSeq }
+    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, stopSeq, runningTurn }
   }
 }
 
@@ -793,7 +796,9 @@ async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: stri
   try {
     // A heartbeat establishes ownership before a poll has necessarily read the presses.
     const offset =
-      S.controlAnchoredKey === ownerKey ? S.controlOffset : (await anchorStream($, p, ownerKey, 'control')).offset
+      S.controlAnchoredKey === ownerKey
+        ? S.controlOffset
+        : (await anchorStream($, p, ownerKey, 'control')).offset
     if (offset >= boundary.controlSize) return
     const control = await readNewLines($, p.control, offset)
     // A truncated stream no longer has the captured byte range.
@@ -845,7 +850,10 @@ async function liftStopIfSuperseded(
     // If Stop still stands, its command must remain available to the poller.
     return
   }
-  await commitSupersededControls($, p, ownerKey, boundary, through)
+  // Lifting the switch for a queued Prompt must still let Stop abort the ongoing turn.
+  if (boundary.runningTurn === undefined || boundary.runningTurn !== S.runningTurn) {
+    await commitSupersededControls($, p, ownerKey, boundary, through)
+  }
   await writeState($).catch(() => undefined)
 }
 
@@ -907,6 +915,18 @@ async function pollControl($: EngineInterface) {
     S.controlOffset = item.endOffset
     const c = item.parsed
     if (c.cmd === 'stop') {
+      // When next() has started a new turn, an older press cannot belong to it.
+      // Keep a Stop written during submission live, even before the Prompt returns.
+      if (
+        S.runningTurn !== undefined &&
+        [...S.pendingPrompts].some(
+          ([boundary, owner]) =>
+            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize,
+        )
+      ) {
+        await commitCursor($, p, ownerKey, 'control')
+        continue
+      }
       // Only check bridge/stop when a turnId is present and differs from the running turn so matching or legacy stops add zero I/O
       const hasTurnId = typeof c.turnId === 'string' && c.turnId.trim() !== ''
       if (hasTurnId && c.turnId !== S.runningTurn) {
@@ -1474,8 +1494,6 @@ export const register: Register = on => {
 
   // A prompt from the person (typed or sent from the HUD) lifts a prior stop once accepted, in the owning session only
   on('prompt.submit', async ($, e, next) => {
-    // A queued Prompt must leave the running turn's Stop for the control poll.
-    const wasIdle = S.runningTurn === undefined
     const p = await paths($)
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
@@ -1483,20 +1501,22 @@ export const register: Register = on => {
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
-    let result: Awaited<ReturnType<typeof next>>
+    if (ownerKey !== undefined && boundary !== undefined) S.pendingPrompts.set(boundary, ownerKey)
     try {
-      result = await next(e)
+      const result = await next(e)
+      const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
+      if (dropped) dropTimingPrompt(staged)
+      if (!dropped && ownerKey !== undefined && boundary !== undefined) {
+        if (boundary.runningTurn === undefined) await consumePendingResume($, p, ownerKey, boundary)
+        if (await isStopOn($)) await liftStopIfSuperseded($, p, boundary, ownerKey, false)
+      }
+      return result
     } catch (err: unknown) {
       dropTimingPrompt(staged)
       throw err
+    } finally {
+      if (boundary !== undefined) S.pendingPrompts.delete(boundary)
     }
-    const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
-    if (dropped) dropTimingPrompt(staged)
-    if (!dropped && ownerKey !== undefined && boundary !== undefined) {
-      if (wasIdle) await consumePendingResume($, p, ownerKey, boundary)
-      if (await isStopOn($)) await liftStopIfSuperseded($, p, boundary, ownerKey, false)
-    }
-    return result
   })
 
   on('tool.call', async ($, e, next) => {

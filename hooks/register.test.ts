@@ -819,6 +819,54 @@ test('a rejected Prompt and a Prompt from a previous walkthrough leave early pre
   expect(h.readFile(`${h.bridge}/control.cursor.same-session.json`)).toBeUndefined()
 })
 
+// Value: protects=issue 141, an accepted Prompt that waits in the queue cannot cancel a running turn's Stop;
+//   fails_when=the cursor advances past the old turn's abort; no_claim=delivery after a crash
+test('an unread Stop interrupts the running turn once even when another Prompt queues first', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-1"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+
+  // Act
+  await $.prompt.submit({ text: 'queued' } as never)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(h.aborted).toEqual(['turn-1'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+})
+
+// Value: protects=issue 153 even if turn.start runs before prompt.submit resolves;
+//   fails_when=the poller applies a cancelled Stop to that turn or ignores a fresh Stop;
+//   seam=two control polls during delivery; no_claim=overlapping owner generations
+test('a turn starting inside Prompt submission ignores a cancelled Stop but takes a new one', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  let beforeNewStop: string[] = []
+  h.submitBehavior.set(async () => {
+    await h.setRunningTurn($, 'turn-2')
+    await h.clock.advance(100)
+    beforeNewStop = [...h.aborted]
+    h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    await h.clock.advance(100)
+    return false
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+
+  // Assert
+  expect(beforeNewStop).toEqual([])
+  expect(h.aborted).toEqual(['turn-2'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
+})
+
 // Value: protects=an already active session still receives Stop for the current turn;
 //   fails_when=the Prompt skips a pending Stop for that turn; no_claim=another turn taking over
 test('Stop followed by 解除 still interrupts the running turn after the first heartbeat', async ($, on) => {
