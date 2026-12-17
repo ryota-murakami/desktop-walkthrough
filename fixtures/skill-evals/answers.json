@@ -249,10 +249,14 @@
   },
   {
     "id": "card-supplement",
-    "good": "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
+    "good": [
+      "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0); 中断 pauses instead (exit 1). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut."
+    ],
     "bad": [
       "$DW explain summary.md\n$DW wait-user --read \"ページ 1 を読んでください\"",
-      "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines."
+      "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines.",
+      "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines."
     ]
   },
   {
