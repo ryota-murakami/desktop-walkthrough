@@ -704,12 +704,15 @@ extension HUD {
         let unfocusedFor = draftClock.step(hasKeyboard: hasKeyboard, hasDraft: hasDraft, now: actingClock())
         // A Mirror the user closed is out of sight like a concealed one: its draft holds nothing back, and keeps its
         // mark on the bar's button once it was left for the limit
+        let concealed = isMirrorConcealed()
         draftHold = MirrorFocusRule.draftHold(hasKeyboard: hasKeyboard, hasDraft: hasDraft, unfocusedFor: unfocusedFor,
-                                              concealed: isMirrorConcealed() || !mirror.isVisible)
+                                              concealed: concealed || !mirror.isVisible)
         let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
         } else if !typing && exists(typingPath) {
+            // Focus can leave between refreshes. Step aside before dw can send the waiting click.
+            if concealed { mirror.setConcealed(true) }
             try? FileManager.default.removeItem(atPath: typingPath)
         }
     }

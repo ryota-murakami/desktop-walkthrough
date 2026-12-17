@@ -130,7 +130,7 @@ extension ActingCheck {
             finishSecond()
             expect.equal(popup.isOpenAndPlaced, true, "both folds finished")
 
-            // Repeat with real cached rows, including when Reduce motion is on.
+            // Repeat with the actual cached rows.
             popup.open("k2")
             popup.open("k1")
             expect.equal(noteOpen("k1", rows: 2), true, "the last header pressed owns the open page")

@@ -62,9 +62,11 @@ func mirrorFocusRuleTests(_ report: TestReport) {
         let suspended = MirrorFocusRule.canFocus(mirrorVisible: true, hudHidden: false, mirrorSuspended: true, claudeInFront: false)
         let claudeFront = MirrorFocusRule.canFocus(mirrorVisible: true, hudHidden: false, mirrorSuspended: false, claudeInFront: true)
         // With the chat in front an existing focus stays visible, but the Mirror cannot take new focus.
+        let typingDuringClick = MirrorFocusRule.isConcealed(hudHidden: false, mirrorSuspended: true, claudeInFront: false, inputFocused: true)
         let overChat = MirrorFocusRule.isConcealed(hudHidden: false, mirrorSuspended: false, claudeInFront: true, inputFocused: true)
         let hidingHUD = MirrorFocusRule.isConcealed(hudHidden: true, mirrorSuspended: false, claudeInFront: true, inputFocused: true)
         // Assert
+        expect.equal(typingDuringClick, false, "a click cannot conceal a focused Input box")
         expect.equal(overChat, false, "the summoned Mirror stays visible while typing over the chat")
         expect.equal(hidingHUD, true, "hiding the HUD still conceals the focused Mirror")
         expect.equal([visibleClear, closed, hudHidden, suspended, claudeFront],
