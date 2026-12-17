@@ -69,8 +69,29 @@ export interface RulesRecord {
   row?: string
 }
 
-/** How the rules message begins: by this a bridge tells it from a message the person wrote. */
-export const RULES_MESSAGE_START = '[desktop-walkthrough] The rules of this walkthrough'
+/** How the rules message begins. */
+const RULES_MESSAGE_START = '[desktop-walkthrough] The rules of this walkthrough'
+
+/** The rules message's last line. */
+const RULES_MESSAGE_END = /\n\[desktop-walkthrough\] End of the rules: \d+ files?\.\s*$/
+
+/**
+ * True for a text that is the rules message a bridge handed over: its first words and its last line, both.
+ *
+ * Why both: a person's own prompt may begin with the message's first words (a question about that very line), and
+ * a bridge that hid every such text from the Mirror hid the person's prompt. Called by the Antigravity bridge's
+ * transcript reader, which shows no row for the message.
+ *
+ * @param text - A user message of the conversation.
+ * @returns True when the text begins as the rules message does and ends with its last line.
+ *
+ * @example
+ * isRulesMessage(rulesMessage(texts).text)                                         // => true
+ * isRulesMessage('[desktop-walkthrough] The rules of this walkthrough: what is this line?') // => false
+ */
+export function isRulesMessage(text: string): boolean {
+  return text.startsWith(`${RULES_MESSAGE_START}, handed to you by the plugin.`) && RULES_MESSAGE_END.test(text)
+}
 
 /** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
 export const RULES_FAILURE_LIMIT = 3
@@ -135,7 +156,8 @@ export function rulePath(file: RuleFile, pluginRoot: string, home: string): stri
  * Build the message that hands the rules over.
  *
  * Every file is in it whole, under a line that names it, between a first and a last line of the plugin's own. A
- * file that could not be read is named where it would stand, so the agent knows what it did not get.
+ * file that could not be read is named where it would stand and in the first line, so the agent knows what it did
+ * not get and is not told that it has everything.
  *
  * @param texts - The files in the list's order, each with its text (undefined when it could not be read).
  * @returns The message, the files it holds and the names of those it misses.
@@ -147,9 +169,7 @@ export function rulePath(file: RuleFile, pluginRoot: string, home: string): stri
 export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
   const files: { name: string; chars: number }[] = []
   const missing: string[] = []
-  const parts: string[] = [
-    `${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.`,
-  ]
+  const parts: string[] = []
   for (const { file, text } of texts) {
     // A file that could not be read is said, not passed over
     if (text === undefined) {
@@ -161,6 +181,12 @@ export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
     parts.push(`===== ${file.name}: ${file.path} =====\n${text.endsWith('\n') ? text : `${text}\n`}`)
   }
   parts.push(`[desktop-walkthrough] End of the rules: ${files.length} ${files.length === 1 ? 'file' : 'files'}.`)
+  // The first line says what the message holds: every file, or every file but those it names as missing
+  const holds =
+    missing.length === 0
+      ? 'Every rule file is in this message: read none of them again.'
+      : `${missing.length} rule ${missing.length === 1 ? 'file' : 'files'} could not be read and ${missing.length === 1 ? 'is' : 'are'} named below as missing (${missing.join(', ')}); every other rule file is in this message: read none of those again.`
+  parts.unshift(`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. ${holds}`)
   return { text: parts.join('\n\n'), files, missing }
 }
 
@@ -283,6 +309,22 @@ export function rulesSubagentLine(plugin: string): string {
  */
 export function rulesRetryLine(plugin: string, reason: string): string {
   return `${plugin}: the rules of this walkthrough could not be handed to you yet (${reason}). Run this command again.`
+}
+
+/**
+ * The answer to a command that acts when a bridge can neither hand the rules over nor remember that it tried: it
+ * cannot tell the agent once and then let the commands run, so the commands stay held and the person is asked.
+ *
+ * @param plugin - The plugin's name.
+ * @param reason - What cannot be written.
+ * @returns The line.
+ *
+ * @example
+ * rulesBlockedLine('desktop-walkthrough', 'EISDIR: illegal operation on a directory')
+ * // => 'desktop-walkthrough: the plugin cannot hand you the rules of this walkthrough, and cannot keep count of its tries (EISDIR: illegal operation on a directory). Do not act: tell the user that the state folder of desktop-walkthrough cannot be written.'
+ */
+export function rulesBlockedLine(plugin: string, reason: string): string {
+  return `${plugin}: the plugin cannot hand you the rules of this walkthrough, and cannot keep count of its tries (${reason}). Do not act: tell the user that the state folder of desktop-walkthrough cannot be written.`
 }
 
 /**

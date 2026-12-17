@@ -339,6 +339,8 @@ function handRulesOver($: EngineInterface, why: RulesWhy): Promise<void> {
       })
       if (appended?.deny !== undefined) throw new Error(`session.append denied: ${appended.deny}`)
       tries.failures = 0
+      // The rules are on their way: what was said about reading them by hand is over
+      tries.toldAtRequest = undefined
       try {
         await writeRulesHanded(
           $,
@@ -380,6 +382,7 @@ function handRulesOver($: EngineInterface, why: RulesWhy): Promise<void> {
  * a turn's start, where the conversation is looked at again: a rewind or a restart may have taken the message away.
  * Ownership alone decides (a HUD that did not start is a reason to have the rules, not to go without them).
  * After {@link RULES_FAILURE_LIMIT} failures in a row nothing more is tried here: {@link holdForRules} tells the agent.
+ * The count ends with the walkthrough: the call that begins the next one starts it over.
  */
 async function handRulesOverIfDue($: EngineInterface): Promise<void> {
   if (!(await isOwner($))) return
@@ -1137,6 +1140,9 @@ export const register: Register = on => {
     const compacted = await next(e)
     if (e.agentId === undefined && e.trigger !== 'precompute' && compacted.skip === undefined) {
       await forgetRules($)
+      // The line that told the agent to read the rules itself went with the rest of the conversation: when this
+      // hand-over fails too, the agent is told again before a command acts
+      ;(await rulesTries($)).toldAtRequest = undefined
       if (await isOwner($)) await handRulesOver($, 'compaction')
     }
     return compacted
@@ -1242,8 +1248,12 @@ export const register: Register = on => {
     }
     const result = await next(e)
     // The call that ran `dw start` or `dw resume` made this session the owner: its rules follow it at once, so the
-    // model's next request has them (no other call is looked at: this hook runs in every session)
-    if (startsWalkthrough) await handRulesOverIfDue($)
+    // model's next request has them (no other call is looked at: this hook runs in every session). A walkthrough
+    // that begins counts its failed hand-overs from none: what stood in the way may be repaired by now
+    if (startsWalkthrough) {
+      S.rulesTries = undefined
+      await handRulesOverIfDue($)
+    }
     return result
   })
 
