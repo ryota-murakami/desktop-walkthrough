@@ -44,6 +44,8 @@ let stateDir: String = CommandLine.arguments.count > 1 && !CommandLine.arguments
     : "\(NSHomeDirectory())/.local/state/desktop-walkthrough"
 let bridgeDir = "\(stateDir)/bridge"
 let statusPath = "\(stateDir)/status.txt"
+/// The section's flow, written by `dw step --flow`. It replaces an old sentence and is never marked old.
+let flowPath = "\(stateDir)/flow.txt"
 /// Present while `dw click-xy` needs the mirror out of the way.
 let mirrorSuspendPath = "\(stateDir)/mirror-suspend"
 /// `dw stage` asks for frames here: `{"bar": [x, y, width], "explain": [x, y, width, height], "mirror": [x, y, width, height]}`
@@ -1233,13 +1235,15 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         if !isMovingSurfaces { applyPlaceRequest() }
         syncModState()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
         let pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
             layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: openCardLine(),
-            statusText: raw, statusWritten: mtime(statusPath), now: Date(), typingSentence: typingStatusText())
+            statusText: raw, statusWritten: mtime(statusPath), now: Date(),
+            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
         // The sentence the label shows, without the age mark, after the label's own flattening
         let flat = choice.sentence.replacingOccurrences(of: "\n", with: "  ")
         let markText = choice.mark ?? ""

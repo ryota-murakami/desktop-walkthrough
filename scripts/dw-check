@@ -372,6 +372,34 @@ else
   fail "a missing value: ${bar_miss:-stamps changed}"
 fi
 
+# Value: protects=issue 131, the section's flow stays, and issue 132, a sentence is marked old: dw step --flow
+#   writes the flow and the bar's sentence as one line, and a later dw step without --flow removes the file.
+#   A flow with a missing value is refused and leaves the section and the flow as they were;
+#   fails_when=flow.txt differs from the bar's sentence, a step without --flow leaves the file, or a refused
+#   flow changes the section;
+#   seam=cmd_step, flow.txt, status.txt and step read back;
+#   no_claim=the bar showing the flow after two minutes (U372, W183)
+printf 'kept-flow\n' > "$DW_HOME/flow.txt"
+printf 'kept' > "$DW_HOME/step"
+in_dw cmd_step "C" --flow "行目" </dev/null
+flow_refuse_ok=0
+if [ "$code" = 1 ] && [ "$(cat "$DW_HOME/step" 2>/dev/null)" = "kept" ] && [ "$(cat "$DW_HOME/flow.txt" 2>/dev/null)" = "kept-flow" ]; then
+  flow_refuse_ok=1
+fi
+in_dw cmd_step "A" --flow "x → y" </dev/null
+flow_want=$'【A】 x → y'
+flow_got=$(cat "$DW_HOME/flow.txt" 2>/dev/null || true)
+flow_status=$(cat "$DW_HOME/status.txt" 2>/dev/null || true)
+flow_step=$(cat "$DW_HOME/step" 2>/dev/null || true)
+in_dw cmd_step "B" </dev/null
+flow_after_step=$(cat "$DW_HOME/step" 2>/dev/null || true)
+if [ "$flow_refuse_ok" = 1 ] && [ "$code" = 0 ] && [ "$flow_got" = "$flow_want" ] && [ "$flow_status" = "$flow_want" ] \
+  && [ "$flow_step" = "A" ] && [ ! -e "$DW_HOME/flow.txt" ] && [ "$flow_after_step" = "B" ]; then
+  pass "dw step --flow writes the section's flow and the bar's sentence, and a later step removes the flow"
+else
+  fail "dw step --flow: refuse ${flow_refuse_ok} exit ${code} flow <${flow_got}> status <${flow_status}> step <${flow_step}> then <${flow_after_step}> file $([ -e "$DW_HOME/flow.txt" ] && echo kept || echo gone)"
+fi
+
 # Value: protects=issue 127: a sentence that has its value is shown, including one that starts with a hiragana
 #   word, a price, or an unexpanded $;
 #   fails_when=say_rejected grows to refuse one of these;

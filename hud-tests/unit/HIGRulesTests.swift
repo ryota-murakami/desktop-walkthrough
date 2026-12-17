@@ -1158,24 +1158,24 @@ func statusLineRuleTests(_ report: TestReport) {
         let at300 = StatusLineRule.age(written: written, now: written.addingTimeInterval(300))
         let future = StatusLineRule.age(written: written, now: written.addingTimeInterval(-1))
         let aged = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                       cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+                                       cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let card = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
                                        cardLine: "❓ 確認待ち：見えますか", statusText: "A", statusWritten: written,
-                                       now: written.addingTimeInterval(300), typingSentence: "入力中")
+                                       now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let notice = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: "配置しました", noteNotice: nil,
-                                         cardLine: "card", statusText: "A", statusWritten: written, now: written, typingSentence: "入力中")
+                                         cardLine: "card", statusText: "A", statusWritten: written, now: written, flowText: nil, typingSentence: "入力中")
         let stopped = StatusLineRule.line(mode: "stopped", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                          cardLine: "card", statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+                                          cardLine: "card", statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let stoppedUndelivered = StatusLineRule.line(mode: "stopped", notDelivered: notDelivered, pending: nil, layoutNotice: nil,
                                                      noteNotice: nil, cardLine: "card", statusText: "A", statusWritten: written,
-                                                     now: written.addingTimeInterval(300), typingSentence: "入力中")
+                                                     now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let typingUndelivered = StatusLineRule.line(mode: "typing", notDelivered: notDelivered, pending: nil, layoutNotice: "配置しました",
                                                     noteNotice: nil, cardLine: "card", statusText: "A", statusWritten: written,
-                                                    now: written, typingSentence: "入力中")
+                                                    now: written, flowText: nil, typingSentence: "入力中")
         let typing = StatusLineRule.line(mode: "typing", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                         cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+                                         cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let empty = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                        cardLine: nil, statusText: "", statusWritten: written, now: written.addingTimeInterval(300), typingSentence: "入力中")
+                                        cardLine: nil, statusText: "", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         // Assert
         expect.equal(at119, nil, "119 s")
         expect.equal(at120, "（2 分前）", "120 s")
@@ -1193,6 +1193,30 @@ func statusLineRuleTests(_ report: TestReport) {
         expect.equal(typing.sentence, "入力中", "the typing line")
         expect.equal(typing.mark, nil, "the typing line carries no mark")
         expect.equal(empty, StatusLineChoice(symbol: nil, sentence: "", mark: nil), "an empty status.txt")
+    }
+
+    // Value: protects=issue 131 and issue 132: a sentence under two minutes stays, and from 120 s the section's
+    //   flow replaces it with no age mark; with no flow the sentence stays and carries the mark;
+    //   fails_when=the flow replaces a sentence that is still current, the flow carries （N 分前）, or an old
+    //   sentence with no flow loses its mark;
+    //   why_new=the flow is a sentence of its own, and U370 has no flow;
+    //   seam=the text of flow.txt and the time of status.txt, as HUD.refresh reads them;
+    //   no_claim=the flash when the sentence gives way to the flow (W183)
+    report.test("U372", "from 120 s the section's flow replaces the sentence with no mark, and without a flow the sentence carries （2 分前）") { expect in
+        let written = Date(timeIntervalSince1970: 1_000)
+        let flow = "【A】 x → y"
+        let at119 = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                        cardLine: nil, statusText: "A", statusWritten: written,
+                                        now: written.addingTimeInterval(119), flowText: flow, typingSentence: "入力中")
+        let at120 = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                        cardLine: nil, statusText: "A", statusWritten: written,
+                                        now: written.addingTimeInterval(120), flowText: flow, typingSentence: "入力中")
+        let noFlow = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                         cardLine: nil, statusText: "A", statusWritten: written,
+                                         now: written.addingTimeInterval(120), flowText: nil, typingSentence: "入力中")
+        expect.equal(at119, StatusLineChoice(symbol: nil, sentence: "A", mark: nil), "119 s, the sentence stays")
+        expect.equal(at120, StatusLineChoice(symbol: nil, sentence: flow, mark: nil), "120 s, the flow, no mark")
+        expect.equal(noFlow, StatusLineChoice(symbol: nil, sentence: "A", mark: "（2 分前）"), "120 s without a flow")
     }
 }
 

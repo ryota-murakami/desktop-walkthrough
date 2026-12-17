@@ -1,6 +1,6 @@
 // The Status bar's sentence (issues 123, 124, 125, 127, 132): a card's line and back (W179), a waiting
 // input and a note's notice settled by a card (W180), the age mark drawn whole (W181), and the flash
-// when the words change (W182). Read from the HUD's own label. It runs after the other surfaces and
+// when the words change (W182), and an old sentence giving way to the section's flow (W183). Read from the HUD's own label. It runs after the other surfaces and
 // before the layouts, which move the bar. A display here has no notch, so the cover's hole is given
 // to the label, as W17 reads the hole the label kept.
 import AppKit
@@ -74,6 +74,7 @@ extension ActingCheck {
             if abs(hud.panel.frame.width - home.width) > 1 {
                 placeBar(x: home.minX, y: home.minY, width: home.width)
             }
+            try? FileManager.default.removeItem(atPath: flowPath)
             writeStatus("The acting check is running")
             reach { self.hud.label.stringValue == "The acting check is running" && self.hud.label.mark.isEmpty && !self.hud.askPanel.isVisible }
         }
@@ -294,6 +295,32 @@ extension ActingCheck {
             expect.equal(stopFlash, flashes, "a flash for Stop")
             if flashes { expect.equal(stopRed, true, "Stop's flash is red") }
             expect.equal(resumed, true, "the bar left Stop's line")
+        }
+
+        // Value: protects=issue 131, the section's flow stays, and issue 132, an old sentence gives way: once the
+        //   sentence is two minutes old the bar shows the flow, the age mark goes, and that change flashes;
+        //   fails_when=the old sentence stays, the flow carries the mark, or the change does not flash with the setting on;
+        //   seam=status.txt aged 300 s and flow.txt, read by the bar's own refresh;
+        //   no_claim=which sentence the rule picks at 119 s (U372)
+        report.test("W183", "an old sentence gives way to the section's flow, the mark goes, and the change flashes") { expect in
+            if abs(hud.panel.frame.width - home.width) > 1 {
+                placeBar(x: home.minX, y: home.minY, width: home.width)
+            }
+            settings.set("bar.flash", 1)
+            writeStatus("一文")
+            let shown = reach { self.hud.label.stringValue == "一文" && self.hud.label.mark.isEmpty }
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: statusPath)
+            let marked = reach { self.hud.label.mark == "（5 分前）" && self.hud.label.stringValue == "一文" }
+            clearChangeEffects()
+            let flow = "【節】 x → y"
+            try? (flow + "\n").write(toFile: flowPath, atomically: true, encoding: .utf8)
+            let replaced = reach { self.hud.label.stringValue == flow && self.hud.label.mark.isEmpty }
+            let flashed = playingFlash() != nil
+            try? FileManager.default.removeItem(atPath: flowPath)
+            expect.equal(shown, true, "the sentence showed")
+            expect.equal(marked, true, "the age mark showed")
+            expect.equal(replaced, true, "the flow replaced the old sentence")
+            expect.equal(flashed, !reduceMotion, "a flash when the sentence gives way to the flow (Reduce motion \(reduceMotion))")
         }
     }
 }

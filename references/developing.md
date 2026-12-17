@@ -364,6 +364,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U328 | a changed sentence fades in (0.2 s; 0.15 s under Reduce motion) and flashes (0.3 s) when the sentence or the mode changes, `bar.flash` is on and Reduce motion is off; the first line only fades, and the age mark is not a change (`BarChangeEffectRule`) | the same |
 | U370 | a sentence from `status.txt` carries `（N 分前）` from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none (`StatusLineRule`) | the same |
 | U371 | a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
+| U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U329 | Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together as one, and the modifiers of a key press as none (`ShortcutCaptureRule`) | the same |
 | U330 | a Prompt card dropped over the Explainer stays where it was dropped; one that follows the bar steps aside to the Explainer's free side, 8 pt from it (`LayoutRule.askStepAside`) | the same |
 | W119 | a Prompt card's left part is its drag handle; a card moved there is kept in `ask-position`, stays where it was put, and the next question opens there | the line carries the value found and the value expected |
@@ -378,7 +379,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | W128 | no window of the HUD lies above the status bar's level but the effects layer, one above it, and the Mirror is no non-activating panel and can take the keyboard | the same |
 | W129 | the first frame `note-shown.json` holds for a Note is the Note panel's frame one second later, for a Note that opens the panel and for a longer one that takes its place, both with the page `dw note` writes | `dw note` prints that frame at its first look (every 0.05 s): a frame reported before the Note was placed, or one the measure on screen then changes, would send the agent to a rectangle the Note has left (issue 80) |
 
-The Status bar's sentence (issues 123, 124, 125, 127, 132). U370 and U371 hold the choice and the notch window; these read the real label.
+The Status bar's sentence (issues 123, 124, 125, 127, 131, 132). U370, U371 and U372 hold the choice, the notch window and the section's flow; these read the real label.
 
 | Id | What | When it fails |
 | --- | --- | --- |
@@ -386,6 +387,7 @@ The Status bar's sentence (issues 123, 124, 125, 127, 132). U370 and U371 hold t
 | W180 | an input waiting on `応答を待っています…` is settled by a card published after it, and a note's notice ends when a card opens; `status.txt` is not rewritten | the same |
 | W181 | a sentence too long for the row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
 | W182 | with `bar.flash` on, two sentences a second apart each flash, the same sentence does not, the age mark does not and does not fade, and the setting off adds no flash; a new sentence flashes in the neutral colour and Stop flashes red (no flash under Reduce motion) | the same |
+| W183 | an old sentence gives way to the section's flow, the age mark goes, and the change flashes when `bar.flash` is on (no flash under Reduce motion) | the same |
 
 ## Checks for the code preview
 

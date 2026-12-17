@@ -41,7 +41,7 @@ Each surface has one job. Put each thing on the surface that fits it.
 
 ## Each step
 
-1. **Announce**: `$DW step "<section>"` once per section, then `$DW say "<what you are about to do and why>"` before every visible action, in Japanese, one line. The bar shows what `$DW say` and `$DW step` said last, and a stretch of other work needs a `$DW say` of its own. When you investigate or repair, say that: no silent stretches. The Bash tool is zsh: `set -- $var` does not split (`SH_WORD_SPLIT` is off), and every expansion passed to `$DW say` is quoted.
+1. **Announce**: `$DW step "<section>" --flow "<flow>"` once per section (the section's whole flow; it stays on the bar for the section and is never marked old), then `$DW say "<what you are about to do and why>"` before every visible action, in Japanese, one line. The bar shows what `$DW say` and `$DW step` said last, and a stretch of other work needs a `$DW say` of its own. Two minutes after a sentence, the bar shows the section's flow again. When you investigate or repair, say that: no silent stretches. The Bash tool is zsh: `set -- $var` does not split (`SH_WORD_SPLIT` is off), and every expansion passed to `$DW say` is quoted.
 2. **Act** the way a person would: menus, shortcuts, typing, the app's own dialogs. Run agent-desktop as `$DW ad <command>` so stop applies and it waits while the user types a message. What only shows something on the HUD (`say`, `step`, `explain`, `note` without `--code`) does not wait for a user who types: an answer is shown at once.
 3. **Check** the result against what was expected, then say what happened and what it means (the request sent, the code that ran, the rule being taught): one line on the bar, the rest in a page or a note when the user chose pages.
 

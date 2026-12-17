@@ -1332,8 +1332,11 @@ enum StatusLineRule {
     /// @param statusText - The text of `status.txt`, already trimmed. Empty stays empty.
     /// @param statusWritten - When `status.txt` was written. Nil when the file is missing.
     /// @param now - When the bar is reading.
+    /// @param flowText - The section's flow (`flow.txt`), when the file holds one. It takes the place of a
+    ///   sentence that is 120 s old or older, and it carries no mark: the flow is current for the whole section.
     /// @param typingSentence - The typing line.
-    /// @returns The first match: Stop, then typing, then pending, notices, the card, then `status.txt`.
+    /// @returns The first match: Stop, then typing, then pending, notices, the card, then `status.txt` while it
+    ///   is younger than 120 s, then the flow, then `status.txt` with its age mark.
     ///   The mark is set only for a non-empty sentence from `status.txt`.
     static func line(
         mode: String,
@@ -1345,6 +1348,7 @@ enum StatusLineRule {
         statusText: String,
         statusWritten: Date?,
         now: Date,
+        flowText: String?,
         typingSentence: String
     ) -> StatusLineChoice {
         switch mode {
@@ -1366,7 +1370,16 @@ enum StatusLineRule {
             if let layoutNotice { return StatusLineChoice(symbol: nil, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
             if let cardLine { return StatusLineChoice(symbol: nil, sentence: cardLine, mark: nil) }
-            // An empty file stays an empty line: there is no word for "no sentence", and no mark on it
+            // A sentence under two minutes is what was just said. After that the section's flow, when there is
+            // one, is the current line and is not called old. With no flow the sentence stays and carries the mark
+            let seconds = statusWritten.map { now.timeIntervalSince($0) }
+            let young = seconds.map { $0 < ageAfterSeconds } ?? !statusText.isEmpty
+            if young {
+                return StatusLineChoice(symbol: nil, sentence: statusText, mark: nil)
+            }
+            if let flowText, !flowText.isEmpty {
+                return StatusLineChoice(symbol: nil, sentence: flowText, mark: nil)
+            }
             let mark = statusText.isEmpty ? nil : statusWritten.flatMap { age(written: $0, now: now) }
             return StatusLineChoice(symbol: nil, sentence: statusText, mark: mark)
         }
