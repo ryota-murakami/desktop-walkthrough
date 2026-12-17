@@ -6,7 +6,6 @@
  * `bridge/bridge.lock`, serializing inbox/control cursor updates, stop transitions, and Mirror writes.
  */
 import { randomUUID } from 'node:crypto'
-import fs from 'node:fs'
 
 import { actsOnAnApp, startsAWalkthrough } from '../../../hooks/commands'
 import { rulesOwnCallLine } from '../../../hooks/rules'
