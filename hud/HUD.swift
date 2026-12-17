@@ -1266,7 +1266,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainer.refresh()
         notePopup.refresh()
         codePreviews.refresh()
-        updateAsk()
+        let announcedQuestion = updateAsk()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
@@ -1310,7 +1310,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
         settingsButton.isActive = settingsCard.isOpen
         // A changed mode's line is spoken there, in one sentence with a change of hands
-        applyActivity(currentActivity(), modeLine: modeChanged ? choice.sentence : nil)
+        applyActivity(currentActivity(), modeLine: modeChanged ? choice.sentence : nil, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward

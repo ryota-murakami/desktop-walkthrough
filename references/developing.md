@@ -380,11 +380,13 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | W128 | no window of the HUD lies above the status bar's level but the effects layer, one above it, and the Mirror is no non-activating panel and can take the keyboard | the same |
 | W129 | the first frame `note-shown.json` holds for a Note is the Note panel's frame one second later, for a Note that opens the panel and for a longer one that takes its place, both with the page `dw note` writes | `dw note` prints that frame at its first look (every 0.05 s): a frame reported before the Note was placed, or one the measure on screen then changes, would send the agent to a rectangle the Note has left (issue 80) |
 
-The Status bar's sentence (issues 123, 124, 125, 127, 131, 132). U370, U371 and U372 hold the choice, the notch window and the section's flow; these read the real label.
+The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 125, 127, 131, 132, 154). U370, U371 and U372 hold the choice, the notch window and the section's flow. The acting checks read the real label and capture what the HUD tells VoiceOver.
 
 | Id | What | When it fails |
 | --- | --- | --- |
 | W179 | a single refresh shows the new card's line and buttons together or restores `A` when the card closes. Neither card rewrites `status.txt` | the line carries the value found and the value expected |
+| W186 | VoiceOver hears only the new question when the Prompt card opens on a handoff, then hears a later handoff while the same card stays open | the same |
+| W187 | a question arriving during the 0.5 s delay cancels a pending handoff. A hidden HUD speaks neither the question nor the handoff | the same |
 | W180 | an input waiting on `応答を待っています…` is settled by a card published after it, and a note's notice ends when a card opens; `status.txt` is not rewritten | the same |
 | W181 | the age mark can take the next row. A sentence too long for the last row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
 | W182 | with `bar.flash` on, two sentences a second apart each flash, the same sentence does not, the age mark does not and does not fade, and the setting off adds no flash; a new sentence flashes in the neutral colour and Stop flashes red (no flash under Reduce motion) | the same |
