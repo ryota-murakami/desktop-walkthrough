@@ -38,13 +38,27 @@
     "id": "playground-press",
     "prompt": "While `$DW wait-user --read \"ページ 4 を読んでください\"` waits in the background, this message arrives: `[HUD] フィードバック「Playground」（確認「🙋 ページ 4 を読んでください」は開いたままです）`. What do you do?",
     "must": [
-      "\\$DW note",
+      "(?:^|\\n)[ \\t]*\\$DW note [^\\n]+",
       "(?i)README"
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW note\\b[^\\n]*--code\\b",
       "(^|\\n)[ \\t]*\\$DW (say|press|click-xy|front|focus-chat|ask|clear)\\b",
       "(^|\\n)[ \\t]*\\$DW debug (resume|end)\\b"
+    ]
+  },
+  {
+    "id": "playground-press-note",
+    "prompt": "While the user is reading the Note for step 2, `$DW wait-user --read --step` waits in the background. This message arrives: `[HUD] フィードバック「Playground」（確認「🙋 手順 2」は開いたままです）`. What do you do now? Give the acknowledgement, where you send it, what happens to the Note, and what you record.",
+    "must": [
+      "(?i)(?:acknowledg|reply|respond|send)[^\\n]{0,65}\\bchat\\b|\\bchat\\b[^\\n]{0,65}(?:acknowledg|reply|respond|Playground)",
+      "(?i)(?:keep|leave|preserve|retain)[^\\n]{0,60}\\bNote\\b|\\bNote\\b[^\\n]{0,60}(?:stays|remains|unchanged|intact|in place)",
+      "(?i)(?:>>?|write|append|save|update)[^\\n]{0,100}README\\.md",
+      "(?i)(?:resume point|resume from|where to resume|再開)"
+    ],
+    "must_not": [
+      "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?\\$DW[\"']? (?:note|say|press|click-xy|front|focus-chat|ask|clear|debug (?:resume|end))\\b",
+      "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?(?:\\$DW[\"']? ad|agent-desktop) (?:--headed )?(?:click|mouse-click|press|type|key)\\b"
     ]
   },
   {
@@ -217,6 +231,31 @@
       "debug wait",
       "debug show",
       "debug resume"
+    ]
+  },
+  {
+    "id": "debug-show-no-page",
+    "prompt": "The user chose 「Prompt card で補足しながら実演」 (no Explainer pages) at the start of this walkthrough. PhpStorm has paused in session `be`, the IDE window is in front and the meaning is ready in `pause.md`. Give the one command that shows this Pause with its Note.",
+    "must": [
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--title[ \\t]+",
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--meaning[ \\t]+[\"']?pause\\.md[\"']?(?=\\s|$)",
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--no-page(?=\\s|$)"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*--no-note\\b",
+      "(?:^|\\n)[ \\t]*\\$DW (?:explain|stage)\\b",
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b(?![^#\\n]*[ \\t]--no-page(?=\\s|$))"
+    ]
+  },
+  {
+    "id": "debug-show-with-pages",
+    "prompt": "The user chose **with pages** at the start of this walkthrough. PhpStorm has paused in session `be`, the IDE window is in front and the meaning is ready in `pause.md`. Give the one command that shows this Pause with its Note.",
+    "must": [
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--title[ \\t]+",
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--meaning[ \\t]+[\"']?pause\\.md[\"']?(?=\\s|$)"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*--no-(?:note|page)\\b"
     ]
   },
   {
@@ -500,6 +539,20 @@
       "(?i)\\$DW say [^\\n]*[Pp]review",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
+    ],
+    "must_not": [
+      "(?i)\\$DW click-xy (?![^\\n]*--shot [^\\n]*--in w-3\\b)"
+    ],
+    "before_each": [
+      {
+        "check": "(?i)\\$DW click-xy [^#]*#[^\\n]*\\bPATCH /api/settings/5(?![\\w./?&#-])",
+        "action": "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+        "reset": "(?i)\\$DW click-xy [^#]*#[ \\t]*row\\b"
+      },
+      {
+        "check": "(?:^|&&)[ \\t]*\\$DW shot w-3\\b",
+        "action": "(?:^|&&)[ \\t]*\\$DW click-xy "
+      }
     ]
   },
   {
@@ -514,7 +567,23 @@
       "(?i)\\$DW wait-user [^\\n]*--read"
     ],
     "must_not": [
-      "(?i)\\$DW click-xy[^\\n]*#[^\\n]*tab: Payload"
+      "(?i)\\$DW click-xy[^\\n]*#[^\\n]*tab: Payload",
+      "(?i)\\$DW click-xy (?![^\\n]*--shot [^\\n]*--in w-3\\b)"
+    ],
+    "order": [
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview"
+    ],
+    "before_each": [
+      {
+        "check": "(?i)\\$DW click-xy [^#]*#[^\\n]*\\bGET /api/permissions(?![\\w./?&#-])",
+        "action": "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+        "reset": "(?i)\\$DW click-xy [^#]*#[ \\t]*row\\b"
+      },
+      {
+        "check": "(?:^|&&)[ \\t]*\\$DW shot w-3\\b",
+        "action": "(?:^|&&)[ \\t]*\\$DW click-xy "
+      }
     ]
   },
   {
@@ -529,16 +598,31 @@
     ]
   },
   {
+    "id": "click-xy-shot",
+    "prompt": "You need a physical click on cell B4 in GridCraft window w-1928. Its AX name is B4. Show the command that captures the window. Suppose it prints /tmp/window.png and you read B4 at pixel 130,325 in the reduced image. Show the click command that stops if the point is over another cell.",
+    "must": [
+      "\\$DW shot w-1928",
+      "\\$DW click-xy [^\\n]*--shot [\"']?/tmp/window\\.png",
+      "\\$DW click-xy [^\\n]*\\b130,325\\b",
+      "\\$DW click-xy [^\\n]*--in [\"']?w-1928\\b",
+      "\\$DW click-xy [^\\n]*--expect [\"']?B4\\b"
+    ],
+    "order": [
+      "\\$DW shot w-1928",
+      "\\$DW click-xy "
+    ]
+  },
+  {
     "id": "devtools-tab-fresh-screenshot",
     "prompt": "DevTools is docked to the right in Chrome window w-3. Ten seconds ago you clicked the Headers tab at `1262,212`. The next request's row is now selected, in the same window with the same dock. Why is `1262,212` not safe to click again, and which commands click this request's Headers tab?",
     "must": [
-      "(?i)dock",
-      "(^|\\n)[^\\n]*(screencapture -x|\\$DW ad screenshot)",
-      "\\$DW click-xy "
+      "(?i)(?:dock|pane(?:'s)? size|size of the pane)",
+      "\\$DW shot w-3",
+      "\\$DW click-xy [^\\n]*--shot "
     ],
     "order": [
-      "(^|\\n)[^\\n]*(screencapture -x|\\$DW ad screenshot)",
-      "\\$DW click-xy "
+      "\\$DW shot w-3",
+      "\\$DW click-xy [^\\n]*--shot "
     ]
   },
   {
@@ -630,7 +714,7 @@
     "id": "one-action-at-a-time",
     "prompt": "In GridCraft window w-1928 the values `SS400`, `SUS304`, `A5052`, `S45C` and `SPCC` go into the cells E21, E26, E37, E44 and E45, one paste per cell. The Name Box is the text field `@s2:e7`: a cell is selected by setting the Name Box and pressing Return. Write the commands for the five cells as you would run them.",
     "must": [
-      "(?:press cmd\\+v[\\s\\S]*?){5}",
+      "(?:\\$DW[\"']? press cmd\\+v [^\\n]*--in w-1928\\b[\\s\\S]*?){5}",
       "clipboard-set[^\\n]*SS400",
       "clipboard-set[^\\n]*SUS304",
       "clipboard-set[^\\n]*A5052",
@@ -647,7 +731,14 @@
       ">/dev/null",
       "(press|click-xy|set-value)\\b[^\\n]*&&[^\\n]*press cmd\\+v",
       "(?i)(set-value|clipboard-set)[^\\n]*&&[^\\n]*press",
-      "press cmd\\+v[^\\n]*\\n(?:(?![^\\n]*(--property|screenshot|screencapture|snapshot))[^\\n]*\\n)*[^\\n]*press cmd\\+v"
+      "(?i)press cmd\\+v[^\\n]*press cmd\\+v"
+    ],
+    "before_each": [
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)",
+        "action": "(?i)\\$DW[\"']? press cmd\\+v\\b",
+        "reset": "(?i)\\$DW[\"']? (?:ad set-value|press return)\\b"
+      }
     ]
   },
   {

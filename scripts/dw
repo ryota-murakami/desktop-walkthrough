@@ -87,7 +87,10 @@
 #                                  bottom-left of the screen (DW_KEYCAST=0 dw press … sends them unshown)
 #   keycast "<combo>"              show a combination on that key display without pressing anything (for keys sent
 #                                  by another route)
-#   click-xy <X,Y> --in <w-ID|App> physical click only if focused; hides the mirror and the explainer for the click
+#   shot <w-ID>                    print the path of a shadowless window PNG, at most 1300 px on its longer side
+#   click-xy X,Y --in <w-ID|App> [--expect <name>]  click a screen point after checking focus and any given AX name
+#   click-xy --shot <png> X,Y --in <w-ID> [--expect <name>]
+#                                  use the pixel in the PNG from shot, keeping its .json alongside it
 #   layout <left w-ID> <right w-ID>  tile two windows side by side
 #   stage <w-ID> [PERCENT]         app window left, explainer right (PERCENT of the screen, default 42), bar under the app
 #   debug cookie <name>[=<value>] --url <url> [--session <name>]
@@ -2214,7 +2217,13 @@ cmd_front() {
 # Parse the trailing "--in <target>" shared by press and click-xy, and verify focus
 require_focus() {
   [ "${1:-}" = "--in" ] && [ -n "${2:-}" ] || die "missing --in <w-ID|App>: keys and coordinates go to whatever is focused, so name the target"
-  is_focused "$2" || die "refused: $2 is not focused (focused: $(focused_brief)). Run: dw front $2"
+  if ! is_focused "$2"; then
+    local focused
+    focused=$(focused_brief)
+    # The Input box may have taken focus while agent-desktop checked the target.
+    yield_to_user
+    die "refused: $2 is not focused (focused: $focused). Run: dw front $2"
+  fi
 }
 
 # Tell the HUD which keys the walkthrough sends: it draws them large at the bottom-left of the screen,
@@ -2283,23 +2292,127 @@ cmd_ad() {
   return "$status"
 }
 
-cmd_click_xy() {
-  local xy="${1:?usage: dw click-xy <X,Y> --in <w-ID|App>}" rc=0; shift
-  gate; require_focus "$@"
+# Capture and click use the same inventory to check the window's identity, focus and bounds.
+shot_window() {
+  # cmd_shot compares two inventories. Key order in bounds can differ.
+  windows_json | jq -ceS --arg id "$1" '
+    first(.[] | select(.id == $id and .visible and .bounds.width > 0 and .bounds.height > 0))
+    | {id,pid,bounds,is_focused}'
+}
+
+# dw shot keeps the window's point dimensions beside the shadowless image the agent reads.
+cmd_shot() (
+  local id="${1:-}" window png pixels
+  [[ "$id" =~ ^w-[0-9]+$ ]] && [ "$#" = 1 ] || die "usage: dw shot <w-ID>"
+  stop_gate
+  window=$(shot_window "$id") || die "$id is not on screen"
+  umask 077
+  # The subshell's EXIT trap can run after local variables go out of scope in Bash 3.2.
+  shot_dir=$(mktemp -d "${TMPDIR:-/tmp}/dw-shot.XXXXXXXX") || die "cannot make the shot folder"
+  png="$shot_dir/window.png"
+  # Only the parent shell records dw.out. This subshell owns just the temporary files.
+  builtin trap 'rm -f "$shot_dir/window.png" "$shot_dir/window.png.json"; rmdir "$shot_dir" 2>/dev/null' EXIT
+  screencapture -x -o -l "${id#w-}" "$png" && [ -s "$png" ] || die "could not capture $id"
+  [ "$(shot_window "$id")" = "$window" ] || die "$id changed during capture: take another shot"
+  # Scale only down. Read back both actual dimensions, including any rounding by sips.
+  pixels=$(shot_pixels "$png") || die "cannot read $png"
+  if [ "${pixels% *}" -gt 1300 ] || [ "${pixels#* }" -gt 1300 ]; then
+    sips -Z 1300 "$png" >/dev/null || die "cannot scale $png"
+    pixels=$(shot_pixels "$png") || die "cannot read the resized shot"
+  fi
+  jq -c --argjson w "${pixels% *}" --argjson h "${pixels#* }" '. + {pixels:[$w,$h]}' <<< "$window" > "$png.json" || die "cannot save the shot dimensions"
+  builtin trap - EXIT
+  printf '%s\n' "$png"
+)
+
+# Read the actual PNG size for cmd_shot and reject a later resize in shot_point.
+shot_pixels() {
+  sips -g pixelWidth -g pixelHeight "$1" | awk '
+    /pixelWidth:/ {w=$2} /pixelHeight:/ {h=$2}
+    END {if (!(w+0 > 0 && h+0 > 0)) exit 1; print w, h}'
+}
+
+# A window can move between capture and click. Map both axes to the current origin
+# only while the focused window still has the same identity and size.
+shot_point() {
+  local file="$1" target="$2" xy="$3" window pixels
+  [ -f "$file" ] && [ -f "$file.json" ] || die "use the PNG from dw shot (keep its .json beside it)"
+  pixels=$(shot_pixels "$file") || die "cannot read $file"
+  window=$(shot_window "$target") || { yield_to_user; die "$target is not on screen"; }
+  jq -er --argjson now "$window" --arg xy "$xy" --arg pixels "$pixels" '
+    ($xy | split(",") | map(tonumber)) as [$x,$y] |
+    .pixels as [$w,$h] |
+    select(.id == $now.id and .pid == $now.pid and $now.is_focused and
+      .bounds.width == $now.bounds.width and .bounds.height == $now.bounds.height and
+      (.pixels | join(" ")) == $pixels and $x >= 0 and $x < $w and $y >= 0 and $y < $h) |
+    $now.bounds | [(.x + $x * .width / $w | floor), (.y + $y * .height / $h | floor)] | join(",")
+  ' "$file.json" || {
+    # A focus change caused by the user typing takes priority over retaking the shot.
+    yield_to_user
+    die "refused: point outside the shot, or image, focus or window changed. Run dw shot $target again"
+  }
+}
+
+# After the floating panels hide, require the name of the element at the proposed click.
+expect_at_point() {
+  local hud="$1" xy="$2" name="$3" actual
+  actual=$("$hud" --element-at "${xy%,*}" "${xy#*,}") || actual=""
+  # The Input box can take focus while AX is answering, even if the lookup itself failed.
+  yield_to_user
+  [ -n "$actual" ] || die "no accessible name at $xy: check the target and Accessibility permission"
+  [ "$actual" = "$name" ] || die "refused: expected '$name' at $xy, found '$actual'"
+}
+
+# Both forms of dw click-xy suspend the Mirror and recheck the target before sending a click.
+cmd_click_xy() (
+  local shot="" expected="" xy="" target="" result pixel="" hud status=0 checked
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --shot) shot="${2:?--shot needs the PNG from dw shot}"; shift 2 ;;
+      --expect) expected="${2:?--expect needs an element name}"; shift 2 ;;
+      --in) target="${2:?--in needs a window}"; shift 2 ;;
+      *) [ -z "$xy" ] || die "unexpected argument: $1"; xy="$1"; shift ;;
+    esac
+  done
+  [[ "$xy" =~ ^-?[0-9]+,-?[0-9]+$ ]] || die "usage: dw click-xy [--shot <file>] X,Y --in <window> [--expect <name>]"
+  if [ -n "$shot" ] && ! [[ "$target" =~ ^w-[0-9]+$ ]]; then die "--shot needs --in <w-ID> from dw shot"; fi
+  gate; require_focus --in "$target"
+  # A first build may take seconds. Keep the Mirror visible until the helper is ready.
+  if [ -n "$expected" ]; then
+    hud=$(hud_binary) || die "could not build the HUD for the Accessibility check"
+    # An older binary could launch another HUD when it sees an unknown flag.
+    grep -qF -- '--element-at' "$hud" || die "the HUD has no --element-at mode: rebuild it before clicking"
+  fi
   yield_to_user
   mark_action
-  # The mirror and the note float above apps and would swallow a click that lands on them
-  touch "$DW_HOME/mirror-suspend"; sleep 0.45
-  # Yield right before the click, always removing mirror-suspend so the user's input box never stays hidden
-  (yield_to_user)
-  rc=$?
-  if [ "$rc" != 0 ]; then
-    rm -f "$DW_HOME/mirror-suspend"
-    exit "$rc"
+  touch "$DW_HOME/mirror-suspend" || die "could not suspend the Mirror"
+  # Clean up within this subshell. The parent shell records dw.out.
+  builtin trap 'rm -f "$DW_HOME/mirror-suspend"' EXIT
+  sleep 0.45
+  yield_to_user
+  if [ -n "$shot" ]; then
+    pixel="$xy"
+    xy=$(shot_point "$shot" "$target" "$pixel") || exit $?
   fi
-  ad --headed mouse-click --xy "$xy" | jq -c '{ok, error: .error.code}'
-  sleep 0.3; rm -f "$DW_HOME/mirror-suspend"
-}
+  if [ -n "$expected" ]; then
+    expect_at_point "$hud" "$xy" "$expected"
+    # The AX lookup can take seconds. Its answer only applies to this window at this position.
+    if [ -n "$shot" ]; then
+      checked=$(shot_point "$shot" "$target" "$pixel") || exit $?
+      [ "$checked" = "$xy" ] || die "the window changed during the Accessibility check: take another shot"
+    fi
+  fi
+  # shot_point already verified focus and bounds together. A separate inventory
+  # could wait for focus to return after the window moved and accept stale points.
+  if [ -z "$shot" ]; then require_focus --in "$target"; fi
+  yield_to_user
+  result=$(ad --headed mouse-click --xy "$xy") || status=$?
+  sleep 0.3
+  # Keep the click's JSON on stdout, including a refusal that agent-desktop exits 0 for.
+  jq -ce '{ok, error: .error.code}' <<< "$result" || die "could not read the click result"
+  if [ "$status" != 0 ]; then exit "$status"; fi
+  jq -e '.ok == true' <<< "$result" >/dev/null
+)
 
 # How far under the primary display's top edge dw starts the windows it places: the `top` of the HUD's
 # layout.json (the Status bar's lower edge, while the bar is in Default Layout) when dw may use it, else 33.
@@ -6662,6 +6775,7 @@ case "${1:-}" in
   front)    shift; cmd_front "$@" ;;
   press)    shift; cmd_press "$@" ;;
   keycast)  shift; cmd_keycast "$@" ;;
+  shot)     shift; cmd_shot "$@" ;;
   click-xy) shift; cmd_click_xy "$@" ;;
   layout)   shift; cmd_layout "$@" ;;
   stage)    shift; cmd_stage "$@" ;;

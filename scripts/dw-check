@@ -1490,6 +1490,144 @@ click_sees_suspend() {
   "$@"
 }
 
+# Value: protects=issue 137: a point in column B of a reduced Retina shot is mapped into the same
+#   cell after the window moves. A mismatched AX name, a resize, a different window or a point
+#   outside the picture refuses the click and restores the Mirror;
+#   fails_when=the image's pixel position is halved or sent unchanged, or a failed check still clicks;
+#   seam=two focused window inventories, shadowless capture, sips, AX hit and the click log;
+#   no_claim=what the app calls the cell in its AX tree
+shot_stand_ins() {
+  windows_json() {
+    local left="${shot_left:-100}" focused=true
+    # The Input box can take focus after the initial check but before the pointer moves.
+    if [ -e "$DW_HOME/type-on-focus" ] && [ -e "$DW_HOME/mirror-suspend" ]; then touch "$DW_HOME/typing"; fi
+    if [ -f "$DW_HOME/typing" ]; then focused=false; fi
+    # Simulate a drag while the system is looking up the element.
+    if [ -f "$DW_HOME/moved" ]; then left=300; fi
+    # An inventory can reorder JSON keys without changing the window.
+    if [ -f "$DW_HOME/captured" ]; then
+      printf '[{"id":"%s","pid":71,"visible":true,"is_focused":%s,"bounds":{"width":%s,"height":801,"x":%s,"y":60}}]\n' \
+        "${shot_id:-w-1928}" "$focused" "${shot_width:-1600}" "$left"
+    else
+      echo '[{"id":"w-1928","pid":71,"visible":true,"is_focused":true,"bounds":{"x":100,"y":60,"width":1600,"height":801}}]'
+    fi
+  }
+  screencapture() {
+    [ "$*" = "-x -o -l 1928 ${*: -1}" ] || return 1
+    touch "$DW_HOME/captured"
+    echo original > "${*: -1}"
+    [ ! -f "$DW_HOME/fail-capture" ]
+  }
+  sips() {
+    if [ "$1" = -Z ]; then
+      [ "$2" = 1300 ] && echo resized > "$3"
+    elif grep -q resized "${*: -1}"; then
+      # Rounding the height means using the width's scale for both axes misses by a point.
+      printf 'pixelWidth: 1300\npixelHeight: 651\n'
+    else
+      printf 'pixelWidth: 3200\npixelHeight: 1602\n'
+    fi
+  }
+  hud_binary() {
+    # A first build can take seconds. The Mirror must stay available until it finishes.
+    [ ! -f "$DW_HOME/mirror-suspend" ] || touch "$DW_HOME/built-while-hidden"
+    echo "$DW_HOME/shot_hit"
+  }
+  ad() {
+    echo "$*" >> "$DW_HOME/clicks"
+    if [ -f "$DW_HOME/fail-click" ]; then echo '{"ok":false,"error":{"code":"CLICK_FAILED"}}'; else echo '{"ok":true}'; fi
+  }
+  timing_command_begin
+  "$@"
+}
+# Arrange
+shot_home="$scratch/shot home"
+mkdir -p "$shot_home/timing"
+cat > "$shot_home/shot_hit" <<'HIT'
+#!/bin/bash
+[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 459" ] || exit 1
+if [ -f "$(dirname "$0")/move-on-hit" ]; then touch "$(dirname "$0")/moved"; fi
+if [ -f "$(dirname "$0")/type-on-hit" ]; then touch "$(dirname "$0")/typing"; fi
+echo B4
+HIT
+chmod +x "$shot_home/shot_hit"
+TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
+shot_png="$out"
+shot_click() {
+  DW_HOME="$shot_home" shot_left=200 in_dw_with_trap shot_stand_ins cmd_click_xy --shot "$shot_png" "$1" --in "${shot_id:-w-1928}" "${@:2}"
+}
+# Act
+shot_click 130,325 --expect B4
+shot_sent="$code:$out"
+shot_events=$(cut -f2 "$shot_home/timing/dw.tsv" | tr '\n' ' ')
+shot_click 130,325 --expect C4
+shot_wrong="$code:$out"
+shot_width=1400 shot_click 130,325
+shot_resized=$code
+shot_id=w-1929 shot_click 130,325
+shot_other=$code
+shot_click 1300,325
+shot_outside=$code
+touch "$shot_home/move-on-hit"
+shot_click 130,325 --expect B4
+# Assert
+if [ "$shot_sent" = '0:{"ok":true,"error":null}' ] && [[ "$shot_wrong" = "1:"*"found 'B4'"* ]] \
+  && [ "$shot_resized:$shot_other:$shot_outside:$code" = 1:1:1:1 ] && [ ! -e "$shot_home/mirror-suspend" ] \
+  && [[ "$out" = *"changed during the Accessibility check"* ]] \
+  && [ "$(cat "$shot_home/clicks")" = "--headed mouse-click --xy 360,459" ]; then
+  pass "dw shot maps the reduced picture to B4 and click-xy refuses a different name, size, window or an out-of-bounds pixel"
+else
+  fail "dw shot: $shot_png | B4 $shot_sent | C4 $shot_wrong | resized $shot_resized other $shot_other outside $shot_outside moved $code | $out"
+fi
+if [ "$shot_events" = "dw.in dw.out dw.in dw.out " ] && [ ! -e "$shot_home/built-while-hidden" ]; then
+  pass "dw shot and dw click-xy each finish once and the Mirror stays open during a HUD build"
+else
+  fail "dw shot and dw click-xy marks: $shot_events | build while hidden: $(test -e "$shot_home/built-while-hidden" && echo yes)"
+fi
+# Value: protects=issues 107 and 137, the Input box takes focus during the AX or final focus check;
+#   fails_when=the click reaches the app or reports lost focus instead of yielding;
+#   seam=the AX helper raises typing and the next inventory reports lost focus; no_claim=an in-flight click
+# Arrange
+rm -f "$shot_home/move-on-hit" "$shot_home/moved" "$shot_home/clicks"
+echo "$$" > "$shot_home/hud.pid"
+touch "$shot_home/type-on-hit"
+# Act
+shot_click 130,325 --expect B4
+shot_typing=$code
+rm -f "$shot_home/typing"
+DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in w-1928 --expect B4
+screen_typing=$code
+rm -f "$shot_home/typing" "$shot_home/type-on-hit"
+touch "$shot_home/type-on-focus"
+shot_click 130,325
+shot_focus=$code
+rm -f "$shot_home/typing"
+DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in w-1928
+# Assert
+if [ "$shot_typing:$screen_typing:$shot_focus:$code" = 75:75:75:75 ] && [ ! -e "$shot_home/clicks" ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+  pass "dw click-xy with a shot or a screen point yields to typing during the AX or final focus check without clicking"
+else
+  fail "dw click-xy with typing during AX $shot_typing:$screen_typing or focus $shot_focus:$code, output <$out>"
+fi
+rm -f "$shot_home/type-on-focus" "$shot_home/typing" "$shot_home/hud.pid"
+# A failed click still needs to release the Mirror and tell the caller it failed.
+touch "$shot_home/fail-click"
+shot_click 130,325
+if [ "$code" = 1 ] && [ "$out" = '{"ok":false,"error":"CLICK_FAILED"}' ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+  pass "dw click-xy reports a failed click with its error code and a nonzero status"
+else
+  fail "dw click-xy after a failed click ($code): $out"
+fi
+# A capture that writes a partial file must not leave it in a second shot directory.
+touch "$shot_home/fail-capture"
+TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
+if [ "$code" = 1 ] && [ "$out" = "dw: could not capture w-1928" ] \
+  && [ "$(find "$shot_home" -type d -name 'dw-shot.*')" = "${shot_png%/*}" ]; then
+  pass "dw shot removes a partial capture without disturbing an earlier shot"
+else
+  fail "dw shot after a failed capture ($code): $out"
+fi
+
 # Value: protects=a click by coordinates lands on the page and not on the Mirror or a Note, which float above every
 #   app: dw click-xy writes mirror-suspend before the click (the HUD hides what floats while the file is there) and
 #   removes it after the click, so the user's input box comes back;
