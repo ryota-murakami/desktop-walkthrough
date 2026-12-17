@@ -1260,6 +1260,7 @@ act_refused click-xy 40,50 --in w-10
 act_refused press return --in w-10
 act_refused code demo.php:3 --in w-10
 act_refused note "read" --in w-10 --code demo.php:3
+act_refused note "read" --step --title --code demo.php:3 --in w-10
 act_refused layout w-10 w-11
 act_refused stage w-10
 act_refused focus-chat
@@ -6066,6 +6067,18 @@ notes_fresh() {
 #   seam=dw's own cmd_note under a scratch state, the HUD's frame reported by hud_shows_notes;
 #   no_claim=the HUD folding the first Note (W106)
 # Arrange
+notes_fresh
+# A title can name the option itself. Only a real --code should need the Mac.
+note_with_preflight() {
+  check_demonstration note "$@" || return $?
+  cmd_note "$@"
+}
+in_dw hud_shows_notes note_with_preflight "About the option" --title "--code"
+if [ "$code" = 0 ] && [ "$(jq -r .title "$DW_HOME/explain/note.json")" = --code ]; then
+  pass "a Note titled --code appears outside a demonstration"
+else
+  fail "a Note titled --code outside a demonstration: $code $out"
+fi
 notes_fresh
 printf '{"id":"plain-1","title":"説明","width":460,"anchor":null,"seq":1}' > "$DW_HOME/explain/note.json"
 # Act

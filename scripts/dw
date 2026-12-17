@@ -1803,8 +1803,17 @@ check_demonstration() {
   case "${1:-}" in
     ask|wait-user|watch-inbox|gate) end_demonstration; return ;;
     front|click-xy|press|focus-chat|code|layout|stage) ;;
-    note) for word in "$@"; do [ "$word" != --code ] || break; done
-          [ "$word" = --code ] || return 0 ;;
+    note)
+      # Skip the values cmd_note consumes, so a title of "--code" never asks to take the Mac.
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --code) break ;;
+          --title|--anchor|--width|--in|--match|--step|--replace|--place|--planned|--step-key|--step-expect)
+            shift ;;
+        esac
+        shift || return 0
+      done
+      [ "$#" -gt 0 ] || return 0 ;;
     term) case "${2:-}" in open|run|close) ;; check) end_demonstration; return ;; *) return 0 ;; esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
       end) debug_has_browser || return 0 ;; *) return 0 ;; esac ;;
