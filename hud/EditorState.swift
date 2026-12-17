@@ -28,6 +28,19 @@ func runEditorModeIfAsked() {
     let arguments = CommandLine.arguments
     guard arguments.count > 1 else { return }
     switch arguments[1] {
+    case "--element-at":
+        guard arguments.count == 4, let x = Float(arguments[2]), let y = Float(arguments[3]) else { editorModeUsage() }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 2)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, x, y, &hit) == .success, let hit else { exit(1) }
+        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXRoleAttribute] {
+            if let name = axValue(hit, key) as? String, !name.isEmpty {
+                print(name)
+                exit(0)
+            }
+        }
+        exit(1)
     case "--editor-state":
         guard arguments.count == 3 || arguments.count == 4, let pid = pid_t(arguments[2]) else { editorModeUsage() }
         exit(printEditorState(pid: pid, title: arguments.count == 4 ? arguments[3] : nil))
@@ -43,7 +56,7 @@ func runEditorModeIfAsked() {
 }
 
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
     exit(64)
 }
 

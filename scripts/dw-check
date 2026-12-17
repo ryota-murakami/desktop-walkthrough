@@ -1166,6 +1166,62 @@ click_sees_suspend() {
   "$@"
 }
 
+# Value: protects=issue 137: a point in column B of a reduced Retina shot is mapped into the same
+#   cell after the window moves. A mismatched AX name, a resize, a different window or a point
+#   outside the picture refuses the click and restores the Mirror;
+#   fails_when=the image's pixel position is halved or sent unchanged, or a failed check still clicks;
+#   seam=two focused window inventories, shadowless capture, sips, AX hit and the click log;
+#   no_claim=what the app calls the cell in its AX tree
+shot_stand_ins() {
+  windows_json() {
+    printf '[{"id":"%s","pid":71,"visible":true,"is_focused":true,"bounds":{"x":%s,"y":60,"width":%s,"height":800}}]\n' \
+      "${shot_id:-w-1928}" "${shot_left:-100}" "${shot_width:-1600}"
+  }
+  screencapture() {
+    [ "$*" = "-x -o -l 1928 ${*: -1}" ] || return 1
+    echo original > "${*: -1}"
+  }
+  sips() {
+    if [ "$1" = -Z ]; then
+      [ "$2" = 1300 ] && echo resized > "$3"
+    elif grep -q resized "${*: -1}"; then
+      printf 'pixelWidth: 1300\npixelHeight: 650\n'
+    else
+      printf 'pixelWidth: 3200\npixelHeight: 1600\n'
+    fi
+  }
+  hud_binary() { echo shot_hit; }
+  shot_hit() {
+    [ -f "$DW_HOME/mirror-suspend" ] && [ "$*" = "--element-at 360 460" ] || return 1
+    echo B4
+  }
+  ad() { echo "$*" >> "$DW_HOME/clicks"; echo '{"ok":true}'; }
+  "$@"
+}
+shot_home="$scratch/shot home"
+mkdir -p "$shot_home"
+TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw shot_stand_ins cmd_shot w-1928
+shot_png="$out"
+shot_click() {
+  DW_HOME="$shot_home" shot_left=200 in_dw shot_stand_ins cmd_click_xy --shot "$shot_png" "$1" --in "${shot_id:-w-1928}" --expect "$2"
+}
+shot_click 130,325 B4
+shot_sent="$code:$out"
+shot_click 130,325 C4
+shot_wrong="$code:$out"
+shot_width=1400 shot_click 130,325 B4
+shot_resized=$code
+shot_id=w-1929 shot_click 130,325 B4
+shot_other=$code
+shot_click 1300,325 B4
+if [ "$shot_sent" = '0:{"ok":true,"error":null}' ] && [[ "$shot_wrong" = "1:"*"found 'B4'"* ]] \
+  && [ "$shot_resized:$shot_other:$code" = 1:1:1 ] && [ ! -e "$shot_home/mirror-suspend" ] \
+  && [ "$(cat "$shot_home/clicks")" = "--headed mouse-click --xy 360,460" ]; then
+  pass "dw shot maps the reduced picture to B4 and click-xy refuses a different name, size, window or an out-of-bounds pixel"
+else
+  fail "dw shot: $shot_png | B4 $shot_sent | C4 $shot_wrong | resized $shot_resized other $shot_other outside $code | $out"
+fi
+
 # Value: protects=a click by coordinates lands on the page and not on the Mirror or a Note, which float above every
 #   app: dw click-xy writes mirror-suspend before the click (the HUD hides what floats while the file is there) and
 #   removes it after the click, so the user's input box comes back;

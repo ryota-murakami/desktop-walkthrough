@@ -87,7 +87,9 @@
 #                                  bottom-left of the screen (DW_KEYCAST=0 dw press … sends them unshown)
 #   keycast "<combo>"              show a combination on that key display without pressing anything (for keys sent
 #                                  by another route)
-#   click-xy <X,Y> --in <w-ID|App> physical click only if focused; hides the mirror and the explainer for the click
+#   shot <w-ID>                    print the path of a shadowless window PNG, at most 1300 px on its longer side
+#   click-xy [--shot <png>] X,Y --in <w-ID|App> [--expect <name>]
+#                                  click screen points or pixels of a shot of w-ID, checking focus and the AX name
 #   layout <left w-ID> <right w-ID>  tile two windows side by side
 #   stage <w-ID> [PERCENT]         app window left, explainer right (PERCENT of the screen, default 42), bar under the app
 #   debug cookie <name>[=<value>] --url <url> [--session <name>]
@@ -2123,23 +2125,91 @@ cmd_ad() {
   return "$status"
 }
 
-cmd_click_xy() {
-  local xy="${1:?usage: dw click-xy <X,Y> --in <w-ID|App>}" rc=0; shift
-  gate; require_focus "$@"
+# dw shot keeps the window's point dimensions beside the exact, shadowless image the agent reads.
+# Origin can change between capture and click. A new window or a resize needs another shot.
+shot_window() {
+  windows_json | jq -ce --arg id "$1" '
+    first(.[] | select(.id == $id and .visible and .bounds.width > 0 and .bounds.height > 0))
+    | {id,pid,bounds,is_focused}'
+}
+
+cmd_shot() (
+  local id="${1:-}" window dir png pixels
+  [[ "$id" =~ ^w-[0-9]+$ ]] && [ "$#" = 1 ] || die "usage: dw shot <w-ID>"
+  stop_gate
+  window=$(shot_window "$id") || die "$id is not on screen"
+  umask 077
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/dw-shot.XXXXXXXX") || die "cannot make the shot folder"
+  png="$dir/window.png"
+  trap 'rm -f "$png" "$png.json"; rmdir "$dir" 2>/dev/null' EXIT
+  screencapture -x -o -l "${id#w-}" "$png" && [ -s "$png" ] || die "could not capture $id"
+  [ "$(shot_window "$id")" = "$window" ] || die "$id changed during capture: take another shot"
+  # Scale only down. Read back both actual dimensions, including any rounding by sips.
+  pixels=$(shot_pixels "$png") || die "cannot read $png"
+  if [ "${pixels% *}" -gt 1300 ] || [ "${pixels#* }" -gt 1300 ]; then
+    sips -Z 1300 "$png" >/dev/null || die "cannot scale $png"
+    pixels=$(shot_pixels "$png") || die "cannot read the resized shot"
+  fi
+  jq -c --argjson w "${pixels% *}" --argjson h "${pixels#* }" '. + {pixels:[$w,$h]}' <<< "$window" > "$png.json" || die "cannot save the shot dimensions"
+  trap - EXIT
+  printf '%s\n' "$png"
+)
+
+shot_pixels() {
+  sips -g pixelWidth -g pixelHeight "$1" | awk '
+    /pixelWidth:/ {w=$2} /pixelHeight:/ {h=$2}
+    END {if (!(w+0 > 0 && h+0 > 0)) exit 1; print w, h}'
+}
+
+shot_point() {
+  local file="$1" target="$2" xy="$3" window pixels
+  [ -f "$file" ] && [ -f "$file.json" ] || die "use the PNG from dw shot (keep its .json beside it)"
+  window=$(shot_window "$target") || die "$target is not on screen"
+  pixels=$(shot_pixels "$file") || die "cannot read $file"
+  jq -er --argjson now "$window" --arg xy "$xy" --arg pixels "$pixels" '
+    ($xy | split(",") | map(tonumber)) as [$x,$y] |
+    .pixels as [$w,$h] |
+    select(.id == $now.id and .pid == $now.pid and $now.is_focused and
+      .bounds.width == $now.bounds.width and .bounds.height == $now.bounds.height and
+      (.pixels | join(" ")) == $pixels and $x >= 0 and $x < $w and $y >= 0 and $y < $h) |
+    $now.bounds | [(.x + $x * .width / $w | floor), (.y + $y * .height / $h | floor)] | join(",")
+  ' "$file.json" || die "refused: point outside the shot, or image, focus or window changed. Run dw shot $target again"
+}
+
+# Ask the system for the element under the pointer after the floating panels stepped aside.
+expect_at_point() {
+  local xy="$1" name="$2" hud actual
+  hud=$(hud_binary) || die "could not build the HUD for the Accessibility check"
+  actual=$("$hud" --element-at "${xy%,*}" "${xy#*,}") || die "no accessible element at $xy: check Accessibility permission"
+  [ "$actual" = "$name" ] || die "refused: expected '$name' at $xy, found '$actual'"
+}
+
+cmd_click_xy() (
+  local shot="" expected="" xy="" target="" result
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --shot) shot="${2:?--shot needs the PNG from dw shot}"; shift 2 ;;
+      --expect) expected="${2:?--expect needs an element name}"; shift 2 ;;
+      --in) target="${2:?--in needs a window}"; shift 2 ;;
+      *) [ -z "$xy" ] || die "unexpected argument: $1"; xy="$1"; shift ;;
+    esac
+  done
+  [[ "$xy" =~ ^-?[0-9]+,-?[0-9]+$ ]] || die "usage: dw click-xy [--shot <file>] X,Y --in <window> [--expect <name>]"
+  gate; require_focus --in "$target"
   yield_to_user
   mark_action
-  # The mirror and the note float above apps and would swallow a click that lands on them
-  touch "$DW_HOME/mirror-suspend"; sleep 0.45
-  # Yield right before the click, always removing mirror-suspend so the user's input box never stays hidden
-  (yield_to_user)
-  rc=$?
-  if [ "$rc" != 0 ]; then
-    rm -f "$DW_HOME/mirror-suspend"
-    exit "$rc"
-  fi
-  ad --headed mouse-click --xy "$xy" | jq -c '{ok, error: .error.code}'
-  sleep 0.3; rm -f "$DW_HOME/mirror-suspend"
-}
+  touch "$DW_HOME/mirror-suspend" || die "could not suspend the Mirror"
+  trap 'rm -f "$DW_HOME/mirror-suspend"' EXIT
+  sleep 0.45
+  yield_to_user
+  if [ -n "$shot" ]; then xy=$(shot_point "$shot" "$target" "$xy") || exit 1; fi
+  if [ -n "$expected" ]; then expect_at_point "$xy" "$expected"; fi
+  require_focus --in "$target"
+  yield_to_user
+  result=$(ad --headed mouse-click --xy "$xy") || die "click failed: $result"
+  sleep 0.3
+  jq -ce '{ok, error: .error.code} | if .ok then . else error(.error // "click failed") end' <<< "$result"
+)
 
 # How far under the primary display's top edge dw starts the windows it places: the `top` of the HUD's
 # layout.json (the Status bar's lower edge, while the bar is in Default Layout) when dw may use it, else 33.
@@ -6381,6 +6451,7 @@ case "${1:-}" in
   front)    shift; cmd_front "$@" ;;
   press)    shift; cmd_press "$@" ;;
   keycast)  shift; cmd_keycast "$@" ;;
+  shot)     shift; cmd_shot "$@" ;;
   click-xy) shift; cmd_click_xy "$@" ;;
   layout)   shift; cmd_layout "$@" ;;
   stage)    shift; cmd_stage "$@" ;;
