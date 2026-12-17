@@ -6493,8 +6493,11 @@ trap() {
   esac
   # Not local: the trap runs after this function has returned. Held as text and eval'd then, so a
   # quote, a dollar or a backtick in the command is still data when the trap is set (bash 3.2 has no @Q)
-  # and "$CODE_WORK" inside it expands when the trap runs, not now
+  # and "$CODE_WORK" inside it expands when the trap runs, not now.
+  # The names are expanded from the single-quoted trap text. Shellcheck does not count that as a use.
+  # shellcheck disable=SC2034
   timing_exit_command=$1
+  # shellcheck disable=SC2034
   timing_signal_command=$1
   shift
   for sig in "$@"; do
