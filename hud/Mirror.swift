@@ -571,9 +571,9 @@ extension HUD {
         inputBox.keyboardChanged()
         updateTypingFlag()
     }
-    /// Show the mirror unless it is switched off; conceal it while it is suspended for a click or the
-    /// real chat window is in front (it comes back on the desktop it was on, not on the one the user
-    /// went to next).
+    /// Hide the Mirror when switched off. While the HUD is visible, keep the Mirror
+    /// on its desktop and conceal it for dw click-xy or the foreground chat window
+    /// unless the Input box has the keyboard.
     func updateMirrorVisibility() {
         let off = !settings.isOn("mirror.visible")
         // Use the same decision for the panel and the typing flag.
