@@ -799,6 +799,10 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
         shown = n
         isLoadingPage = true
+        // The hand-over is this load, not the render that follows it. The build id is in the file dw explain wrote
+        if timingLogIsOpen(), let html = try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8) {
+            timingPageHanded(TimingRule.buildId(inPage: html))
+        }
         // Read access to the whole folder: pages load the shared libraries from `vendor/`
         webView.loadFileURL(URL(fileURLWithPath: "\(explainDir)/\(page.file)"), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         updateHeader()

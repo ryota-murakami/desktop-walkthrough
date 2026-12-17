@@ -257,6 +257,33 @@ func timingPageRendered(_ buildId: String?) {
     if descriptor >= 0 { close(descriptor) }
 }
 
+/// Leave the mark of a build at the moment it is handed to the page's web view: an empty file `timing/pages/<build>.in`.
+///
+/// Why it exists: `dw timing` splits the drawing of a page out of the `dw explain` that was running. The render mark
+/// (`timingPageRendered`) says when the page came on screen; this one says when the HUD gave that build to WebKit.
+/// `dw` reads both (`timing_page_shown`). With no timing folder (no walkthrough keeps a log) nothing is written and
+/// the folder is not made. Called by the Explainer immediately before `loadFileURL`.
+///
+/// @param buildId - The id embedded in the page; a page without one, or with one that is no id, leaves no mark.
+func timingPageHanded(_ buildId: String?) {
+    guard let name = TimingRule.handedMarkName(buildId) else { return }
+    let folder = "\(stateDir)/timing"
+    var isFolder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { return }
+    try? FileManager.default.createDirectory(atPath: "\(folder)/pages", withIntermediateDirectories: false,
+                                             attributes: [.posixPermissions: 0o700])
+    // Made only when no mark stands there, and never through a link. The name is `<id>.in` (handedMarkName)
+    let descriptor = open("\(folder)/pages/\(name)", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    if descriptor >= 0 { close(descriptor) }
+}
+
+/// Whether a walkthrough is keeping a timing log. The hand-over mark is left only then, so a page shown with no
+/// walkthrough does not read its own file for an id nobody will use.
+func timingLogIsOpen() -> Bool {
+    var isFolder: ObjCBool = false
+    return FileManager.default.fileExists(atPath: "\(stateDir)/timing", isDirectory: &isFolder) && isFolder.boolValue
+}
+
 /// `journal.md`, and never into a journal the record does not have ({@link SharedFile.append}).
 ///
 /// @param text - The line after its time.
