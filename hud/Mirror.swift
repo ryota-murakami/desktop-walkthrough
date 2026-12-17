@@ -498,11 +498,11 @@ extension HUD {
     /// that requests suspension meanwhile sees typing at its last check and yields (issue 107).
     /// Hiding the whole HUD gives the keyboard back first.
     func isMirrorConcealed() -> Bool {
-        if !hudHidden && mirrorIsKey() && inputBox.hasFirstResponder { return false }
         return MirrorFocusRule.isConcealed(
             hudHidden: hudHidden,
             mirrorSuspended: exists(mirrorSuspendPath),
-            claudeInFront: isClaudeInFront()
+            claudeInFront: isClaudeInFront(),
+            inputFocused: !hudHidden && mirrorIsKey() && inputBox.hasFirstResponder
         )
     }
 
