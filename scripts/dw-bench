@@ -419,7 +419,8 @@ press_and_confirm() {
   [ -n "$id" ] || { echo "the press had no card" >> "$run_log"; return 1; }
   presses=$(grep -c $'\tcard.press\t' "$DW_HOME/timing/hud.tsv" 2> /dev/null || true)
   [ -n "$presses" ] || presses=0
-  press_next || { echo "the press could not be made" >> "$run_log"; return 1; }
+  # The helper names the button it clicked. That line is a log, not a measurement
+  press_next >> "$run_log" 2>&1 || { echo "the press could not be made" >> "$run_log"; return 1; }
   start=$(date +%s)
   while :; do
     [ -f "$DW_HOME/ask-answer.$id" ] && return 0
@@ -624,8 +625,10 @@ if [ "$session" = 1 ]; then
       if ($dw + $webkit + $tools + $model != $total) { push @wrong, "$run $row: the stages are not $total"; next }
       if ($run eq "warm-up") { $warm{$row} = [$total, $commands, $outside, $dw, $webkit, $tools, $model]; next }
       next unless exists $limit{$row};
-      if (exists $sample{$row}{$run}) { push @wrong, "$run measured $row twice"; next }
-      $sample{$row}{$run} = [$total, $commands, $outside, $dw, $webkit, $tools, $model];
+      # A run has one hud, one first page and one question, and two presses, which may both be the same row
+      my $once = $row eq "hud" || $row eq "first-page" || $row eq "question";
+      if ($once && @{ $sample{$row}{$run} || [] }) { push @wrong, "$run measured $row twice"; next }
+      push @{ $sample{$row}{$run} }, [$total, $commands, $outside, $dw, $webkit, $tools, $model];
       $dw_max = $dw if $dw > $dw_max;
     }
     my $s = sub { sprintf "%.2f s", $_[0] / 1000 };
@@ -644,10 +647,11 @@ if [ "$session" = 1 ]; then
     printf "%3s %9s %9s %6s\n", "n", "median", "p95", "limit";
     for my $row (@rows) {
       my ($id, $words) = @$row;
-      my @m = sort { $a->[0] <=> $b->[0] } map { $sample{$id}{"run-$_"} } grep { exists $sample{$id}{"run-$_"} } 1 .. $ENV{RUNS};
+      my @m = sort { $a->[0] <=> $b->[0] } map { @{ $sample{$id}{"run-$_"} || [] } } 1 .. $ENV{RUNS};
       if (!@m) {
         my $other = $id eq "next" ? "next-prepared" : $id eq "next-prepared" ? "next" : "";
-        my $other_n = $other ? scalar grep { exists $sample{$other}{"run-$_"} } 1 .. $ENV{RUNS} : 0;
+        my $other_n = 0;
+        if ($other) { $other_n += scalar @{ $sample{$other}{"run-$_"} || [] } for 1 .. $ENV{RUNS} }
         if ($other && $other_n) {
           my $why = $id eq "next" ? "every 次へ was prepared" : "no 次へ was prepared";
           printf "%3d %9s %9s %4d s      not measured  %s (%s)\n", 0, "-", "-", $limit{$id} / 1000, $words, $why;
