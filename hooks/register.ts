@@ -98,7 +98,6 @@ type Paths = {
   toolAt: string
   ack: string
   inboxFailed: string
-  inboxStart: string
   bridge: string
 }
 
@@ -147,6 +146,7 @@ const S = {
   ackUnwritten: {} as { inbox?: string; control?: string },
   /** The text of this session's cursor file as it was written last ({@link commitInboxCursor}); undefined before. */
   inboxCursorOnFile: undefined as string | undefined,
+  controlCursorOnFile: undefined as string | undefined,
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
@@ -179,6 +179,7 @@ function resetSessionState() {
   S.givenUpUnwritten = false
   S.ackUnwritten = {}
   S.inboxCursorOnFile = undefined
+  S.controlCursorOnFile = undefined
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
@@ -222,7 +223,6 @@ async function paths($: EngineInterface): Promise<Paths> {
     toolAt: `${bridge}/tool-at`,
     ack: `${bridge}/ack`,
     inboxFailed: `${bridge}/inbox-failed.json`,
-    inboxStart: `${bridge}/inbox.offset`,
     bridge,
   }
   return S.paths
@@ -837,6 +837,7 @@ async function pollControl($: EngineInterface) {
   if (S.controlAnchoredKey !== ownerKey) return
   if (control.lines.length === 0) {
     S.controlOffset = control.offset
+    await commitCursor($, p, ownerKey, 'control')
     return
   }
   if (!(await isSameActiveOwner($, p, ownerKey))) {
@@ -868,12 +869,15 @@ async function pollControl($: EngineInterface) {
       S.runningTools = []
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
       await abortRunningTurn($)
+      if (S.controlAnchoredKey !== ownerKey) return
+      await commitCursor($, p, ownerKey, 'control')
       await syncToolRunning($, p, ownerKey)
       if (await isSameActiveOwner($, p, ownerKey)) {
         await pushFeed($, [{ role: 'hud', text: '⏹ 停止ボタンが押されました（処理を中断）', ts: Date.now() }]).catch(() => undefined)
       }
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
+    await commitCursor($, p, ownerKey, 'control')
     await writeState($).catch(() => undefined)
     // The HUD shows the press as "on its way" until this says the session took it
     await publishAck($, p, 'control', JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }))
@@ -912,8 +916,8 @@ async function publishAck($: EngineInterface, p: Paths, kind: 'inbox' | 'control
 }
 
 /** The path of this session's cursor file for an owner generation (`<session id>:<mtime of bridge/owner>`). */
-function inboxCursorPath(p: Paths, ownerKey: string): string {
-  return `${p.bridge}/inbox.cursor.${ownerKey.slice(0, ownerKey.lastIndexOf(':'))}.json`
+function cursorPath(p: Paths, ownerKey: string, kind: 'inbox' | 'control'): string {
+  return `${p.bridge}/${kind}.cursor.${ownerKey.slice(0, ownerKey.lastIndexOf(':'))}.json`
 }
 
 /** Read a file of the state folder as text; undefined when it is missing or cannot be read. */
@@ -947,55 +951,45 @@ async function readTextIfThere($: EngineInterface, path: string): Promise<string
 }
 
 /**
- * Where the Bridge starts to read `bridge/inbox.jsonl` when it takes a walkthrough.
- *
- * Why it exists: the Bridge took the inbox at its end at its first look, up to 600 ms after the HUD came up. A
- * message the user sent before that look was skipped, and the bar said 20 s later that it had not arrived
- * (issue 105). `dw start` writes the right place before the HUD starts.
- *
- * In this order:
- * 1. This session's own cursor file, when it names this very owner generation: a Bridge that was loaded again
- *    (plugins reloaded) goes on where the one before it stopped, and hands no message over twice.
- * 2. `bridge/inbox.offset`, which `dw start` and `dw resume` write before `bridge/owner`: the end of the inbox
- *    as it was when this walkthrough began. What an earlier owner was sent lies before it.
- * 3. The inbox's end, as before: no usable offset on file.
- *
- * Called by the 600 ms tick, once for each owner generation this session takes.
- *
- * @param ownerKey - The owner generation ({@link ownerGenerationKey}).
- * @returns `offset`: the byte offset to start at. `givenUp`: for case 1, the failures the earlier Bridge listed
- *   (`bridge/inbox-failed.json` stays); undefined for a walkthrough that begins, whose list starts empty.
- * @throws When the inbox exists and its size cannot be read, or this session's cursor file exists and cannot be
- *   read: the tick tries again.
+ * Start each stream at its own saved byte position for this generation. Otherwise use the boundary that
+ * dw start published before the owner, so even inputs before the first heartbeat arrive (105, 141).
+ * Only fall back to EOF for a missing or invalid boundary. An I/O error retries on the next heartbeat.
  */
-async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string): Promise<{ offset: number; givenUp: GivenUp[] | undefined }> {
+async function anchorStream($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
   let size = 0
   try {
-    size = (await $.fs.stat(p.inbox)).size
+    size = (await $.fs.stat(p[kind])).size
   } catch (err: unknown) {
-    if (!(await isConfirmedMissing($, p.inbox, err))) throw err
+    if (!(await isConfirmedMissing($, p[kind], err))) throw err
   }
   const fits = (offset: unknown): offset is number => typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
   // Read outside the try below: a cursor that is there and cannot be read is not "no cursor"
-  const saved = await readTextIfThere($, inboxCursorPath(p, ownerKey))
+  const saved = await readTextIfThere($, cursorPath(p, ownerKey, kind))
   try {
     const own = JSON.parse(saved ?? 'null') as { owner?: unknown; offset?: unknown } | null
     if (own !== null && own.owner === ownerKey && fits(own.offset)) {
-      let givenUp: GivenUp[] = []
-      try {
-        const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as { failed?: unknown } | null
-        if (Array.isArray(listed?.failed)) givenUp = (listed.failed as GivenUp[]).slice(-GIVEN_UP_LIMIT)
-      } catch {
-        // A list that does not parse: the next failure writes a new one
-      }
-      return { offset: own.offset, givenUp }
+      return { offset: own.offset, resumed: true }
     }
   } catch {
     // A cursor file that does not parse is no cursor
   }
-  const start = (await readTextOrNothing($, p.inboxStart))?.trim() ?? ''
-  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), givenUp: undefined }
-  return { offset: size, givenUp: undefined }
+  const start = (await readTextIfThere($, `${p.bridge}/${kind}.offset`))?.trim() ?? ''
+  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), resumed: false }
+  return { offset: size, resumed: false }
+}
+
+/** A reload keeps the failure list that goes with the inbox cursor. */
+async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string) {
+  const { offset, resumed } = await anchorStream($, p, ownerKey, 'inbox')
+  if (!resumed) return { offset, givenUp: undefined }
+  let givenUp: GivenUp[] = []
+  try {
+    const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as { failed?: unknown } | null
+    if (Array.isArray(listed?.failed)) givenUp = (listed.failed as GivenUp[]).slice(-GIVEN_UP_LIMIT)
+  } catch {
+    // A list that does not parse: the next failure writes a new one
+  }
+  return { offset, givenUp }
 }
 
 /**
@@ -1010,12 +1004,16 @@ async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string): Prom
  * @param ownerKey - The owner generation the cursor belongs to.
  */
 async function commitInboxCursor($: EngineInterface, p: Paths, ownerKey: string): Promise<void> {
-  if (S.givenUpUnwritten) return
-  const cursor = JSON.stringify({ owner: ownerKey, offset: S.inboxOffset })
-  if (cursor === S.inboxCursorOnFile) return
+  if (!S.givenUpUnwritten) await commitCursor($, p, ownerKey, 'inbox')
+}
+
+async function commitCursor($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
+  const key = kind === 'inbox' ? 'inboxCursorOnFile' : 'controlCursorOnFile'
+  const cursor = JSON.stringify({ owner: ownerKey, offset: kind === 'inbox' ? S.inboxOffset : S.controlOffset })
+  if (cursor === S[key]) return
   try {
-    await $.fs.write(inboxCursorPath(p, ownerKey), cursor)
-    S.inboxCursorOnFile = cursor
+    await $.fs.write(cursorPath(p, ownerKey, kind), cursor)
+    S[key] = cursor
   } catch {
     // Written at the next call
   }
@@ -1310,9 +1308,12 @@ export const register: Register = on => {
         // Anchor control.jsonl and inbox.jsonl independently so an inbox stat failure never disables Stop polling
         if (S.controlAnchoredKey !== ownerKey) {
           try {
-            const offset = (await readNewLines($, p.control, -1)).offset
+            const { offset } = await anchorStream($, p, ownerKey, 'control')
             if (S.anchoredOwnerKey !== ownerKey) return
             S.controlOffset = offset
+            S.controlCursorOnFile = undefined
+            await commitCursor($, p, ownerKey, 'control')
+            if (S.anchoredOwnerKey !== ownerKey) return
             S.controlAnchoredKey = ownerKey
           } catch {
             // Retry on the next 600 ms tick

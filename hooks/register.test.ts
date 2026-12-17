@@ -354,8 +354,9 @@ type TestHarness = {
   writeBlocker: { set: (fn: ((path: string, text: string) => Promise<void>) | undefined) => void }
   appendBehavior: { set: (fn: ((text: string) => Promise<string | undefined>) | undefined) => void }
   submitBehavior: { set: (fn: ((text: string) => Promise<boolean | undefined>) | undefined) => void }
+  ran: unknown[]
   toolRunBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
-  toolCallBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
+  toolCheckBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
   compactBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
   setRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
   completeRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
@@ -402,7 +403,7 @@ async function setupBridgeHarness(
   let onAppend: ((text: string) => Promise<string | undefined>) | undefined
   let onSubmit: ((text: string) => Promise<boolean | undefined>) | undefined
   let onToolRun: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
-  let onToolCall: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
+  let onToolCheck: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
   let onCompact: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
 
   const utf8Len = (s: string) => new TextEncoder().encode(s).byteLength
@@ -550,7 +551,9 @@ async function setupBridgeHarness(
     submitted.push(text)
     return { text }
   })
+  const ran: unknown[] = []
   hook('tool.run', async (_: unknown, e: Record<string, unknown>) => {
+    ran.push(e.command ?? e.tool)
     if (onToolRun) return await onToolRun(e)
     return { result: 'ok' }
   })
@@ -572,9 +575,9 @@ async function setupBridgeHarness(
     for (const [index, text] of [...STEP_PIECES].entries()) yield { kind: 'text', index, text }
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: {} }
   })
-  hook('tool.call', async (_: unknown, e: Record<string, unknown>) => {
-    if (onToolCall) return await onToolCall(e)
-    return { result: 'ok' }
+  hook('tool.check', async (_: unknown, e: Record<string, unknown>) => {
+    if (onToolCheck) await onToolCheck(e)
+    return { decision: 'allow' }
   })
   // The engine's own compaction: the conversation is replaced by its summary (here: by nothing)
   hook('session.compact', async (_: unknown, e: Record<string, unknown>) => {
@@ -633,14 +636,15 @@ async function setupBridgeHarness(
         onSubmit = fn
       },
     },
+    ran,
     toolRunBehavior: {
       set: (fn) => {
         onToolRun = fn
       },
     },
-    toolCallBehavior: {
+    toolCheckBehavior: {
       set: (fn) => {
-        onToolCall = fn
+        onToolCheck = fn
       },
     },
     compactBehavior: {
@@ -656,6 +660,29 @@ async function setupBridgeHarness(
     },
   }
 }
+
+// Value: protects=issue 141: a press before the first heartbeat aborts this turn, never the next one;
+//   fails_when=the first look skips a press or a reload replays it;
+//   seam=session.start resets the Bridge as a reload does;
+//   no_claim=an engine crash during the abort
+test('Stop between dw start and the first tick aborts once across a reload', async ($, on) => {
+  const h = await setupBridgeHarness($, on)
+  const stop = '{"cmd":"stop"}\n'
+  h.writeFile(`${h.bridge}/control.jsonl`, stop)
+  h.writeFile(`${h.bridge}/control.offset`, String(byteLength(stop)))
+  await h.setRunningTurn($, 'turn-1')
+  h.appendFile(`${h.bridge}/control.jsonl`, stop)
+  await h.clock.advance(700)
+  expect(h.aborted).toEqual(['turn-1'])
+
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+  expect(h.aborted).toEqual(['turn-1'])
+  h.appendFile(`${h.bridge}/control.jsonl`, stop)
+  await h.clock.advance(100)
+  expect(h.aborted).toEqual(['turn-1', 'turn-2'])
+})
 
 // Value: protects=a stop appended to control.jsonl aborts the running turn within one 100 ms fast-timer tick;
 //   fails_when=pollHud remains on the 600 ms loop so advancing 100 ms misses the stop;
@@ -1653,9 +1680,12 @@ test('two overlapping tool.run calls keep the newer call when the earlier call e
 test('bridge/tool-running appears only in tool.run and not while only tool.call is running', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
-  let seenDuringToolCall: string | undefined
-  h.toolCallBehavior.set(async () => {
-    seenDuringToolCall = h.readFile(`${h.bridge}/tool-running`)
+  const observations: (string | undefined)[] = []
+  h.toolCheckBehavior.set(async () => {
+    observations.push(h.readFile(`${h.bridge}/tool-running`))
+  })
+  h.toolRunBehavior.set(async () => {
+    observations.push(h.readFile(`${h.bridge}/tool-running`))
     return { result: 'ok' }
   })
 
@@ -1663,7 +1693,9 @@ test('bridge/tool-running appears only in tool.run and not while only tool.call 
   await $.tool.call({ tool: 'Bash', command: 'echo perm' } as never)
 
   // Assert
-  expect(seenDuringToolCall).toBeUndefined()
+  expect(observations.length).toBe(2)
+  expect(observations[0]).toBeUndefined()
+  expect(JSON.parse(observations[1] ?? '{}')).toMatchObject({ count: 1 })
   expect(h.readFile(`${h.bridge}/tool-running`)).toBeUndefined()
 })
 
@@ -3177,6 +3209,7 @@ test('a command that acts is refused until the model was sent the rules, and the
   expect(refusalOf(again)).toBeUndefined()
   expect(rulesRecordOf(h)?.state).toBe('in force')
   expect(h.appended.length).toBe(1)
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: the rules are in force only once the conversation holds the message, not once some
@@ -3208,6 +3241,7 @@ test('a request that did not carry the rules leaves the commands held, the one t
     undefined,
   ])
   expect(h.appended).toEqual([])
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: bridge/rules.json, which dw rules shows, says "in force" once a request carried the
@@ -3289,6 +3323,7 @@ test('a line for the bar, a page and the end of a walkthrough are never held for
   // Assert
   expect(refusals).toEqual([undefined, undefined, undefined, undefined, undefined])
   expect(h.appended).toEqual([])
+  expect(h.ran).toEqual(commands)
 })
 
 // Value: protects=issue 101: whichever agent acts in a walkthrough holds its rules. A subagent's conversation is
@@ -3316,6 +3351,7 @@ test("a subagent's command that acts in the walkthrough is refused, its other co
   )
   expect(others.map(refusalOf)).toEqual([undefined, undefined, undefined])
   expect(h.appended).toEqual([])
+  expect(h.ran).toEqual(['git status', '$DW say "コードを読んでいます"', 'Read'])
 })
 
 // Value: protects=issue 101: a session that owns no walkthrough is left alone: nothing is refused and nothing is
@@ -3339,6 +3375,7 @@ test('a session that owns no walkthrough is neither held nor handed the rules', 
   expect([refusalOf(fromMain), refusalOf(fromSubagent)]).toEqual([undefined, undefined])
   expect(h.appended).toEqual([])
   expect(rulesRecordOf(h)).toBeUndefined()
+  expect(h.ran).toEqual(['agent-desktop click @e1', '$DW front w-42'])
 })
 
 // Value: protects=issue 101: the rules follow the walkthrough, not the HUD. A session whose dw start made it the
@@ -3424,6 +3461,7 @@ test("a precompute, a subagent's compaction and a refused compaction leave the r
   expect(h.appended).toEqual([])
   expect(rulesRecordOf(h)?.state).toBe('in force')
   expect(refusalOf(acting)).toBeUndefined()
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: the record says what the Bridge did, the conversation says what it still holds. A
@@ -3487,6 +3525,7 @@ test('a rules message the engine stored under a new id is found by its name, and
   expect(refusalOf(acting)).toBeUndefined()
   expect(h.appended).toEqual([])
   expect(rulesRecordOf(h)?.state).toBe('in force')
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: the rules are handed over once a session, and a hand-over to another session does not
@@ -3593,6 +3632,7 @@ test('a conversation that cannot be asked is handed the rules once, and its comm
   ])
   expect(h.appended).toHaveLength(1)
   expect(rulesRecordOf(h)?.state).toBe('in force')
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: the same when only the reads by a row's id fail and the row is still found by its
@@ -3615,6 +3655,7 @@ test('a conversation that answers by name alone lets the commands run after the 
   // Assert
   expect([refusalOf(first), refusalOf(afterRequest)]).toEqual([RULES_HANDED_LINE, undefined])
   expect(h.appended).toHaveLength(1)
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: a message that holds no rule file is no hand-over. When none of the list's files can
@@ -3699,6 +3740,7 @@ test('after a compaction the agent is told again to read the rules itself before
     'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.',
     undefined,
   ])
+  expect(h.ran).toEqual(['$DW front w-42', '$DW front w-42'])
 })
 
 // Value: protects=issue 101: what stood in the way of a hand-over can be repaired: a walkthrough that begins counts
@@ -3725,6 +3767,7 @@ test('a walkthrough that is started again is handed the rules, also after three 
   expect(h.appended).toHaveLength(1)
   expect([refusalOf(beforeTheRequest), refusalOf(afterTheRequest)]).toEqual([RULES_HANDED_LINE, undefined])
   expect(rulesRecordOf(h)?.state).toBe('in force')
+  expect(h.ran).toEqual(['$DW start --name demo', '$DW front w-42'])
 })
 
 // Value: protects=issue 101: the hand-over is remembered by the Bridge itself, and bridge/rules.json is its copy.
@@ -3753,6 +3796,7 @@ test('a record that cannot be written does not make the Bridge hand the rules ov
   expect(h.appended.length).toBe(1)
   // The reason in the line is the engine's own for a write that failed
   expect(h.readFile(`${h.bridge}/errors.txt`) ?? '').toContain('rules: the record could not be written (')
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: a hand-over that fails does not lock a walkthrough. Each failure is said to the agent
@@ -3791,6 +3835,7 @@ test('a hand-over that fails is said and tried again, and after three failures t
   ])
   expect(failureLines.length).toBe(3)
   expect(rulesRecordOf(h)).toBeUndefined()
+  expect(h.ran).toEqual(['$DW front w-42'])
 })
 
 // Value: protects=issue 101: the agent never acts without the rules unless it was told to read them itself. When
@@ -3828,6 +3873,7 @@ test('after three failed hand-overs the agent is told before any command acts, a
     undefined,
     'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: the conversation is busy). Run this command again.',
   ])
+  expect(h.ran).toEqual(['$DW start --name demo', '$DW front w-42'])
 })
 
 // Value: protects=issue 101: stop comes before the rules. After the user pressed ⏹ Stop, a command that acts is
