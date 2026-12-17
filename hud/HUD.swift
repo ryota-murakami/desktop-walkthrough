@@ -377,6 +377,10 @@ func startHUD() -> HUD {
     claimStateFolder()
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+    // Launched from the shell, the HUD inherits default QoS. Give its event loop an app's main
+    // thread QoS so the Input box and the input method can exchange replies under load (issue 108).
+    // The command-line modes that never show a HUD do not enter startHUD.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
     // Follow the system's Light and Dark appearance (HIG: Dark Mode); surfaces that need to stay
     // dark (the status bar, dark TUI Mirror, Code preview) set hudDarkAppearance on their own panel.
     app.appearance = nil
@@ -1321,7 +1325,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A bar dragged, resized or moved by a layout: dw's file and the Layout row say where it is now. Not while
         // the surfaces move: the bar's frame is then a step of the move, and the move writes the file at its end
         if !isMovingSurfaces { writeLayoutFile() }
-        panel.orderFrontRegardless()
+        // Ordering an already visible bar can wait on the window server. While typing, raise it
+        // only if it needs to reappear or another HUD surface can cover it at the same level.
+        if draftHold != .typing || !panel.isVisible || !panel.occlusionState.contains(.visible)
+            || askPanel.isVisible || settingsCard.isOpen {
+            panel.orderFrontRegardless()
+        }
         // Out of sight while the user has hidden the HUD
         panel.setConcealed(false)
     }
