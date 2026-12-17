@@ -980,6 +980,62 @@ describe('A press on the Prompt card while Stop is set (issue 71)', () => {
     expect(Number(readTrimmed(onlyPress.inboxOffset))).toBe(108)
     expect(fs.existsSync(onlyPress.ack)).toBe(false)
   })
+
+  it('writes no inbox ack past a dropped card press whose listing failed, on a hook event and on a watch-claim, and still delivers the typed message', () => {
+    // Value: protects=an inbox ack never reaches past a card press that was dropped while Stop was on and could not be listed in bridge/inbox-failed.json, so the HUD cannot read that ack as the press arriving, and the typed message of the same batch is delivered all the same; fails_when=the ack is written although the list's write threw, or the typed message is held back because of it; no_claim=does not prove what the HUD shows for the press afterwards (no ack and no listing: its own time limit decides), nor a real Antigravity run. The write is made to fail by a folder standing where the list's file goes.
+    // Arrange
+    const now = 1_700_000_000_000
+    const batch =
+      '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n{"text":"続けてください"}\n'
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'on')
+    commitOffset(paths.controlOffset, 0)
+    commitOffset(paths.inboxOffset, 0)
+    fs.mkdirSync(paths.inboxFailed)
+    fs.writeFileSync(paths.inbox, batch, 'utf8')
+    const { paths: idle } = makeTempHome()
+    activateOwner(idle, 'conv-owner', 'gen-1', now)
+    atomicWrite(idle.stop, 'on')
+    writeBridgeState(idle, { busy: false, stopped: true, sessionId: 'conv-owner', at: now })
+    commitOffset(idle.inboxOffset, 0)
+    fs.mkdirSync(idle.inboxFailed)
+    fs.writeFileSync(idle.inbox, batch, 'utf8')
+    let claimed = ''
+
+    // Act
+    const delivered = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      { now: () => now },
+    )
+    const claim = handleWatchClaim(
+      idle,
+      'conv-owner',
+      'gen-1',
+      (text) => {
+        claimed += text
+      },
+      () => now,
+    )
+
+    // Assert
+    expect(delivered.stdout).toEqual({
+      injectSteps: [
+        {
+          userMessage: 'The user sent this message from the HUD while you were working:\n続けてください',
+        },
+      ],
+    })
+    expect(Number(readTrimmed(paths.inboxOffset))).toBe(141)
+    expect(fs.existsSync(paths.ack)).toBe(false)
+    expect(claim.exitCode).toBe(0)
+    expect(claimed).toBe('続けてください\n')
+    expect(claim.stderr).toContain('inbox-failed write failed')
+    expect(Number(readTrimmed(idle.inboxOffset))).toBe(141)
+    expect(fs.existsSync(idle.ack)).toBe(false)
+  })
 })
 
 describe('Transcript conversion, schema validity, and stale-revision protection', () => {
