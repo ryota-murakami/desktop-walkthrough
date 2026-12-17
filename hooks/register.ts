@@ -53,7 +53,16 @@ import {
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
- * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session
+ * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session.
+ *                                    Never written past a message whose failure is not yet in
+ *                                    `bridge/inbox-failed.json`
+ * - `bridge/inbox.offset`  dw → mod   where the inbox ended when `dw start` or `dw resume` began this walkthrough:
+ *                                    the Bridge starts reading there, so a message sent before its first look
+ *                                    arrives (issue 105)
+ * - `bridge/inbox.cursor.<session id>.json`  mod → mod  `{ owner, offset }`: how far this session's Bridge has dealt
+ *                                    with the inbox in the owner generation `owner`. A Bridge that is loaded again
+ *                                    goes on from there. One file per session, so that a session that lost the
+ *                                    walkthrough cannot write over the next owner's cursor; `dw start` removes them
  * - `bridge/inbox-failed.json`  mod → HUD  `{ failed: [{ at, text, card, startOffset, offset }] }`: the HUD messages
  *                                    this Bridge did not hand over in the walkthrough it owns (given up after five
  *                                    tries, or a card's press dropped while Stop was on), twenty at most, each with
@@ -91,6 +100,7 @@ type Paths = {
   toolAt: string
   ack: string
   inboxFailed: string
+  inboxStart: string
   bridge: string
 }
 
@@ -132,8 +142,13 @@ const S = {
   inboxGivenUp: [] as GivenUp[],
   /** True while `bridge/inbox-failed.json` does not hold {@link S.inboxGivenUp}: its last write failed ({@link publishGivenUp}). */
   givenUpUnwritten: false,
-  /** The ack of a delivery that could not be written into `bridge/ack` ({@link publishAck}); undefined once one was. */
-  ackUnwritten: undefined as string | undefined,
+  /**
+   * The acks that could not be written into `bridge/ack`, one of each kind ({@link publishAck}): a Stop's ack that
+   * is written does not take a message's waiting ack with it.
+   */
+  ackUnwritten: {} as { inbox?: string; control?: string },
+  /** The text of this session's cursor file as it was written last ({@link commitInboxCursor}); undefined before. */
+  inboxCursorOnFile: undefined as string | undefined,
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
@@ -164,7 +179,8 @@ function resetSessionState() {
   S.inboxFailures = 0
   S.inboxGivenUp = []
   S.givenUpUnwritten = false
-  S.ackUnwritten = undefined
+  S.ackUnwritten = {}
+  S.inboxCursorOnFile = undefined
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
@@ -208,6 +224,7 @@ async function paths($: EngineInterface): Promise<Paths> {
     toolAt: `${bridge}/tool-at`,
     ack: `${bridge}/ack`,
     inboxFailed: `${bridge}/inbox-failed.json`,
+    inboxStart: `${bridge}/inbox.offset`,
     bridge,
   }
   return S.paths
@@ -880,7 +897,7 @@ async function pollControl($: EngineInterface) {
     if (!(await isSameActiveOwner($, p, ownerKey))) return
     await writeState($).catch(() => undefined)
     // The HUD shows the press as "on its way" until this says the session took it
-    await publishAck($, p, JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }))
+    await publishAck($, p, 'control', JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }))
   }
 }
 
@@ -889,17 +906,116 @@ async function pollControl($: EngineInterface) {
  *
  * Why it exists: the ack is the only thing the HUD takes for the delivery of a message (issue 126), and a write
  * that failed was passed over: the bar then said that a message the session had taken had not arrived. An ack
- * that could not be written is kept and written at the next look at the inbox ({@link pollInbox}); a newer ack
- * takes its place.
+ * that could not be written is kept, one of each kind, and written at the next look at the inbox
+ * ({@link pollInbox}); a newer ack of its kind takes its place.
  *
+ * A message's ack says how far the Bridge has read, and the HUD takes it for every line up to there. So it is
+ * never written while a failure waits to be written into `bridge/inbox-failed.json`: the HUD would read the
+ * failed line as delivered (issue 140). The list is written first; when that fails again, the ack waits.
+ *
+ * @param kind - `inbox` for a message, `control` for a Stop.
  * @param ack - The ack's JSON text.
  */
-async function publishAck($: EngineInterface, p: Paths, ack: string): Promise<void> {
+async function publishAck($: EngineInterface, p: Paths, kind: 'inbox' | 'control', ack: string): Promise<void> {
+  if (kind === 'inbox' && S.givenUpUnwritten) {
+    await publishGivenUp($, p)
+    if (S.givenUpUnwritten) {
+      S.ackUnwritten.inbox = ack
+      return
+    }
+  }
   try {
     await $.fs.write(p.ack, ack)
-    S.ackUnwritten = undefined
+    delete S.ackUnwritten[kind]
   } catch {
-    S.ackUnwritten = ack
+    S.ackUnwritten[kind] = ack
+  }
+}
+
+/** The path of this session's cursor file for an owner generation (`<session id>:<mtime of bridge/owner>`). */
+function inboxCursorPath(p: Paths, ownerKey: string): string {
+  return `${p.bridge}/inbox.cursor.${ownerKey.slice(0, ownerKey.lastIndexOf(':'))}.json`
+}
+
+/** Read a file of the state folder as text; undefined when it is missing or cannot be read. */
+async function readTextOrNothing($: EngineInterface, path: string): Promise<string | undefined> {
+  try {
+    if (!(await $.fs.exists(path))) return undefined
+    return String(await $.fs.read(path))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Where the Bridge starts to read `bridge/inbox.jsonl` when it takes a walkthrough.
+ *
+ * Why it exists: the Bridge took the inbox at its end at its first look, up to 600 ms after the HUD came up. A
+ * message the user sent before that look was skipped, and the bar said 20 s later that it had not arrived
+ * (issue 105). `dw start` writes the right place before the HUD starts.
+ *
+ * In this order:
+ * 1. This session's own cursor file, when it names this very owner generation: a Bridge that was loaded again
+ *    (plugins reloaded) goes on where the one before it stopped, and hands no message over twice.
+ * 2. `bridge/inbox.offset`, which `dw start` and `dw resume` write before `bridge/owner`: the end of the inbox
+ *    as it was when this walkthrough began. What an earlier owner was sent lies before it.
+ * 3. The inbox's end, as before: no usable offset on file.
+ *
+ * Called by the 600 ms tick, once for each owner generation this session takes.
+ *
+ * @param ownerKey - The owner generation ({@link ownerGenerationKey}).
+ * @returns `offset`: the byte offset to start at. `givenUp`: for case 1, the failures the earlier Bridge listed
+ *   (`bridge/inbox-failed.json` stays); undefined for a walkthrough that begins, whose list starts empty.
+ * @throws When the inbox exists and its size cannot be read: the tick tries again.
+ */
+async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string): Promise<{ offset: number; givenUp: GivenUp[] | undefined }> {
+  let size = 0
+  try {
+    size = (await $.fs.stat(p.inbox)).size
+  } catch (err: unknown) {
+    if (!(await isConfirmedMissing($, p.inbox, err))) throw err
+  }
+  const fits = (offset: unknown): offset is number => typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
+  try {
+    const own = JSON.parse((await readTextOrNothing($, inboxCursorPath(p, ownerKey))) ?? 'null') as { owner?: unknown; offset?: unknown } | null
+    if (own !== null && own.owner === ownerKey && fits(own.offset)) {
+      let givenUp: GivenUp[] = []
+      try {
+        const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as { failed?: unknown } | null
+        if (Array.isArray(listed?.failed)) givenUp = (listed.failed as GivenUp[]).slice(-GIVEN_UP_LIMIT)
+      } catch {
+        // A list that does not parse: the next failure writes a new one
+      }
+      return { offset: own.offset, givenUp }
+    }
+  } catch {
+    // A cursor file that does not parse is no cursor
+  }
+  const start = (await readTextOrNothing($, p.inboxStart))?.trim() ?? ''
+  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), givenUp: undefined }
+  return { offset: size, givenUp: undefined }
+}
+
+/**
+ * Write how far this session's Bridge has dealt with the inbox into its cursor file.
+ *
+ * Called by {@link pollInbox} after each line it has dealt with, and by the tick after it took the inbox. It
+ * writes only when the place or the owner changed, so a look at an unchanged inbox writes nothing. While a
+ * failure waits to be written into `bridge/inbox-failed.json`, nothing is written: the cursor on file stays
+ * behind that line, and a Bridge that is loaded again deals with the line again and lists it. A write that
+ * fails is passed over: the cursor in memory is right, and the next call writes the file.
+ *
+ * @param ownerKey - The owner generation the cursor belongs to.
+ */
+async function commitInboxCursor($: EngineInterface, p: Paths, ownerKey: string): Promise<void> {
+  if (S.givenUpUnwritten) return
+  const cursor = JSON.stringify({ owner: ownerKey, offset: S.inboxOffset })
+  if (cursor === S.inboxCursorOnFile) return
+  try {
+    await $.fs.write(inboxCursorPath(p, ownerKey), cursor)
+    S.inboxCursorOnFile = cursor
+  } catch {
+    // Written at the next call
   }
 }
 
@@ -955,9 +1071,11 @@ async function pollInbox($: EngineInterface) {
     return
   }
   if (S.inboxAnchoredKey !== ownerKey) return
-  // What the HUD reads of the last deliveries and could not be written then
+  // What the HUD reads of the last deliveries and could not be written then: the list first, since a message's
+  // ack is not written while the list waits
   if (S.givenUpUnwritten) await publishGivenUp($, p)
-  if (S.ackUnwritten !== undefined) await publishAck($, p, S.ackUnwritten)
+  if (S.ackUnwritten.control !== undefined) await publishAck($, p, 'control', S.ackUnwritten.control)
+  if (S.ackUnwritten.inbox !== undefined) await publishAck($, p, 'inbox', S.ackUnwritten.inbox)
   if (S.inboxAnchoredKey !== ownerKey) return
   if (inbox.lines.length === 0) {
     S.inboxOffset = inbox.offset
@@ -967,6 +1085,7 @@ async function pollInbox($: EngineInterface) {
       // The inbox starts over: the places of the lines that were given up mean nothing in it
       S.inboxGivenUp = []
     }
+    await commitInboxCursor($, p, ownerKey)
     return
   }
   // Re-verify active ownership under the exact generation that read inbox.jsonl
@@ -982,6 +1101,7 @@ async function pollInbox($: EngineInterface) {
         S.inboxOffset = item.endOffset
         S.inboxFailedOffset = -1
         S.inboxFailures = 0
+        await commitInboxCursor($, p, ownerKey)
         continue
       }
       // Partial line without trailing newline: wait for the next tick once writing finishes
@@ -996,8 +1116,10 @@ async function pollInbox($: EngineInterface) {
       S.inboxOffset = item.endOffset
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
-      // The press went nowhere: the HUD says so, and does not take the next line's ack for it
+      // The press went nowhere: the HUD says so, and does not take the next line's ack for it. The cursor goes
+      // on file after the list, so that a Bridge that is loaded in between deals with the press again
       if (text !== '') await noteGivenUp($, p, item, text, true)
+      await commitInboxCursor($, p, ownerKey)
       continue
     }
     let submittedViaPrompt = false
@@ -1063,6 +1185,7 @@ async function pollInbox($: EngineInterface) {
         // same in the Mirror. Not bridge/ack, and a list: the next message's ack, or the next failure, would
         // write over this one within the same poll
         await noteGivenUp($, p, item, text, isCard)
+        await commitInboxCursor($, p, ownerKey)
         await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
         continue
       }
@@ -1077,8 +1200,12 @@ async function pollInbox($: EngineInterface) {
     if (droppedCard) {
       // Stop came between the two looks at it: the press went nowhere, and the HUD says so
       await noteGivenUp($, p, item, text, true)
+      await commitInboxCursor($, p, ownerKey)
       continue
     }
+    // The session has the message: the cursor goes on file before anything else is written, so that a Bridge
+    // that is loaded again does not hand the message over a second time
+    await commitInboxCursor($, p, ownerKey)
     // Discard shared-file completion effects if another session took ownership while delivery was pending
     if (!(await isSameActiveOwner($, p, ownerKey))) {
       await deactivateIfSameGeneration($, ownerKey)
@@ -1090,7 +1217,12 @@ async function pollInbox($: EngineInterface) {
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
     await pushFeed($, [{ role: 'hud', text: `✉️ HUDから送信: ${text}`, ts: Date.now() }]).catch(() => undefined)
-    await publishAck($, p, JSON.stringify({ kind: 'inbox', at: Date.now(), startOffset: item.startOffset, offset: S.inboxOffset }))
+    await publishAck(
+      $,
+      p,
+      'inbox',
+      JSON.stringify({ kind: 'inbox', at: Date.now(), startOffset: item.startOffset, offset: S.inboxOffset }),
+    )
   }
 }
 
@@ -1186,18 +1318,25 @@ export const register: Register = on => {
         }
         if (S.inboxAnchoredKey !== ownerKey) {
           try {
-            const offset = (await readNewLines($, p.inbox, -1)).offset
+            const anchor = await anchorInbox($, p, ownerKey)
             if (S.anchoredOwnerKey !== ownerKey) return
-            S.inboxOffset = offset
+            S.inboxOffset = anchor.offset
             S.inboxFailedOffset = -1
             S.inboxFailures = 0
-            // A new walkthrough: what the last one could not deliver is not its business, and the messages'
-            // texts do not stay on file behind it
-            S.inboxGivenUp = []
             S.givenUpUnwritten = false
-            S.ackUnwritten = undefined
-            await $.fs.remove(p.inboxFailed).catch(() => undefined)
+            S.ackUnwritten = {}
+            S.inboxCursorOnFile = undefined
+            if (anchor.givenUp === undefined) {
+              // A new walkthrough: what the last one could not deliver is not its business, and the messages'
+              // texts do not stay on file behind it
+              S.inboxGivenUp = []
+              await $.fs.remove(p.inboxFailed).catch(() => undefined)
+            } else {
+              // This Bridge was loaded again in a walkthrough that goes on: its list goes on too
+              S.inboxGivenUp = anchor.givenUp
+            }
             S.inboxAnchoredKey = ownerKey
+            await commitInboxCursor($, p, ownerKey)
           } catch {
             // Keep inbox polling disabled until inbox.jsonl anchors on a later 600 ms tick
           }

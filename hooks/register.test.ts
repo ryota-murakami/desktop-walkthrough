@@ -1028,8 +1028,9 @@ test('messages that are given up after five tries are listed in bridge/inbox-fai
 })
 
 // Value: protects=issue 126: what the HUD reads of a delivery is written also when its first write fails: the
-//   list of the messages that were given up, and the ack of a message the session took, are written at the next
-//   look at the inbox; and the list of an earlier walkthrough is gone once the session takes a new one;
+//   list of the messages that were given up is written again before the next message's ack (issue 140), the
+//   ack of a message the session took is written at the next look at the inbox; and the list of an earlier
+//   walkthrough is gone once the session takes a new one;
 //   fails_when=a write that failed is passed over (the cursor is past the line by then: the HUD said after 20 s
 //   that a message the session had taken had not arrived, or never said that one was given up), or the texts of
 //   an earlier walkthrough's failed messages stay on file and are read by the next HUD (CodeRabbit on pull
@@ -1067,10 +1068,275 @@ test('a failed write of bridge/inbox-failed.json or bridge/ack is made again at 
 
   // Assert
   expect(listAfterTaking).toBeUndefined()
-  expect(afterFirstWrites).toEqual({ list: undefined, ack: undefined })
+  // The list was written again in the fifth look, before the next message's ack was tried; that ack failed
+  expect({ list: afterFirstWrites.list !== undefined, ack: afterFirstWrites.ack }).toEqual({ list: true, ack: undefined })
   const list = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<Record<string, unknown>> }
   expect((list.failed ?? []).map(({ text, offset }) => ({ text, offset }))).toEqual([{ text: '届かないメッセージ', offset: 39 }])
   expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox', startOffset: 39, offset: 72 })
+})
+
+/** The count of a text's bytes in UTF-8: the places in the inbox are byte offsets. */
+const byteLength = (text: string): number => new TextEncoder().encode(text).length
+
+// Value: protects=issue 105: a message the user sends before the Bridge's first look arrives: the Bridge starts
+//   where dw start says the inbox ended when the walkthrough began, and what lies before that is not handed over;
+//   fails_when=the Bridge takes the inbox at its end at its first look (the message was skipped, and the bar
+//   said 20 s later that it had not arrived), or it starts at the inbox's beginning and replays an earlier
+//   walkthrough's messages;
+//   seam=bridge/inbox.offset and bridge/owner written as dw start writes them, the line appended as the HUD does;
+//   no_claim=that dw start writes the offset before the owner (scripts/dw-check), and a real session
+//   (scripts/delivery-live-check --before-first-tick)
+test("a message written after dw start and before the Bridge's first look is handed over, and an earlier walkthrough's is not", async ($, on) => {
+  // Arrange: an earlier walkthrough's line, the offset dw start wrote behind it, and a line the HUD appended
+  // before the Bridge's first 600 ms tick
+  const h = await setupBridgeHarness($, on)
+  const earlier = '{"text":"前の説明で送った文"}\n'
+  const first = '{"text":"最初の一秒に送った文"}\n'
+  h.writeFile(`${h.bridge}/inbox.jsonl`, earlier)
+  h.writeFile(`${h.bridge}/inbox.offset`, `${byteLength(earlier)}\n`)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, first)
+
+  // Act: the Bridge's first tick, then its look at the inbox
+  await h.clock.advance(600)
+  await h.clock.advance(100)
+
+  // Assert
+  expect(h.submitted).toEqual(['最初の一秒に送った文'])
+  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({
+    kind: 'inbox',
+    startOffset: byteLength(earlier),
+    offset: byteLength(earlier + first),
+  })
+})
+
+// Value: protects=issue 105: a Bridge that is loaded again in a walkthrough that goes on (plugins reloaded) goes
+//   on from the place it kept on file: a message written while it was away arrives, and none arrives twice;
+//   fails_when=the Bridge's place lives in memory only (after a reload it took the inbox at its end, and the
+//   message written meanwhile was skipped), or the place on file lags and a message is handed over again;
+//   seam=session.start a second time, which resets the Bridge's state as a reload does;
+//   no_claim=a Bridge that is unloaded between a hand-over and the write of its place (one await)
+test('a Bridge that is loaded again goes on from the place it kept on file: nothing is skipped and nothing arrives twice', async ($, on) => {
+  // Arrange: the Bridge owns the walkthrough and has handed one message over
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"一通目"}\n')
+  await h.clock.advance(100)
+  const placeOnFile = JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-15.json`) ?? '{}') as { offset?: number }
+
+  // Act: the Bridge is loaded again, and a message is written before its first tick
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"留守中の文"}\n')
+  await h.clock.advance(600)
+  await h.clock.advance(100)
+
+  // Assert
+  expect(placeOnFile.offset).toBe(byteLength('{"text":"一通目"}\n'))
+  expect(h.submitted).toEqual(['一通目', '留守中の文'])
+})
+
+// Value: protects=issue 105: a session that takes a walkthrough again after another session had it starts where
+//   dw resume says, not at the place it kept from its own earlier turn as owner: what the other session was
+//   sent is not handed over, and a message written right after the resume is;
+//   fails_when=the Bridge trusts its own cursor file across owner generations (it would replay the other
+//   session's messages), or takes the inbox at its end (the message written before its tick is skipped);
+//   seam=bridge/owner rewritten with a later time, as each dw start or dw resume does;
+//   no_claim=the other session's own Bridge
+test("a session that takes the walkthrough again starts where dw resume says, not at its own earlier place", async ($, on) => {
+  // Arrange: this session owned the walkthrough and was sent one message
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"自分の一通目"}\n')
+  await h.clock.advance(100)
+  // Arrange: another session takes it and is sent a message
+  h.writeFile(`${h.bridge}/owner`, 'other-session\n', Date.now() + 1000)
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"ほかのセッションが受けた文"}\n')
+
+  // Act: dw resume gives the walkthrough back (the inbox's end, then the owner), and the HUD appends a line
+  // before this Bridge's next tick
+  h.writeFile(`${h.bridge}/inbox.offset`, `${byteLength(h.readFile(`${h.bridge}/inbox.jsonl`) ?? '')}\n`)
+  h.writeFile(`${h.bridge}/owner`, 'sess-15\n', Date.now() + 2000)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"戻ってからの文"}\n')
+  await h.clock.advance(600)
+  await h.clock.advance(100)
+
+  // Assert
+  expect(h.submitted).toEqual(['自分の一通目', '戻ってからの文'])
+})
+
+// Value: protects=issue 105: an offset on file that cannot be this inbox's (no number, or beyond the inbox's
+//   end) is not used: the Bridge takes the inbox at its end, as it did before;
+//   fails_when=a broken bridge/inbox.offset makes the Bridge read from a place that is not a line's start, or
+//   replay the inbox from its beginning;
+//   no_claim=how such a file comes to be (dw start writes a number or removes the file: scripts/dw-check)
+test("an offset on file that cannot be this inbox's is not used: the Bridge takes the inbox at its end", async ($, on) => {
+  // Arrange: an offset that is no number, and a line before the first tick
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/inbox.offset`, 'not-a-number\n')
+  h.writeFile(`${h.bridge}/inbox.jsonl`, '{"text":"数字でない offset の前の文"}\n')
+  await h.clock.advance(600)
+  await h.clock.advance(100)
+  const afterNoNumber = [...h.submitted]
+
+  // Act: a new owner generation with an offset beyond the inbox's end, a line before the tick and one after
+  h.writeFile(`${h.bridge}/inbox.offset`, '99999\n')
+  h.writeFile(`${h.bridge}/owner`, 'sess-15\n', Date.now() + 1000)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"大きすぎる offset の前の文"}\n')
+  await h.clock.advance(600)
+  await h.clock.advance(100)
+  const afterTooLarge = [...h.submitted]
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"そのあとの文"}\n')
+  await h.clock.advance(100)
+
+  // Assert
+  expect(afterNoNumber).toEqual([])
+  expect(afterTooLarge).toEqual([])
+  expect(h.submitted).toEqual(['そのあとの文'])
+})
+
+// Value: protects=issue 140: bridge/ack never reaches the end of a message that was not handed over while
+//   bridge/inbox-failed.json does not name that message: the HUD takes an ack for every line up to its offset;
+//   fails_when=the list's write fails and the ack of the next message is written all the same (the HUD said
+//   届きました of the message the Bridge had given up, until the list was written 100 ms later);
+//   seam=every write of bridge/ack is looked at in the test's bottom hook, with the list as it is on file then;
+//   no_claim=a list that can never be written (the ack then waits for good, and the bar says after 20 s that
+//   the message has not arrived)
+test('no ack reaches past a message that was given up while its failure is not on file', async ($, on) => {
+  // Arrange: a turn runs, the engine refuses the first message every time, and the list's first write fails
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-order')
+  await h.clock.advance(600)
+  h.appendBehavior.set(async (text) => (text.includes('届かない') ? 'permanent-failure' : undefined))
+  let refusedListWrites = 1
+  const acksPastAnUnlistedFailure: string[] = []
+  h.writeBlocker.set(async (path, text) => {
+    if (path === `${h.bridge}/inbox-failed.json` && refusedListWrites > 0) {
+      refusedListWrites -= 1
+      throw new Error('EIO: the list')
+    }
+    if (path !== `${h.bridge}/ack`) return
+    const ack = JSON.parse(text) as { kind?: string; offset?: number }
+    const listed = (JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{"failed":[]}') as { failed: Array<{ offset?: number }> }).failed
+    // The first line ends at byte 39
+    if (ack.kind === 'inbox' && (ack.offset ?? 0) >= 39 && !listed.some((entry) => entry.offset === 39)) acksPastAnUnlistedFailure.push(text)
+  })
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n')
+
+  // Act: the five tries, in the last of which the second message is handed over, and one more look
+  for (let i = 0; i < 6; i += 1) await h.clock.advance(100)
+
+  // Assert
+  expect(acksPastAnUnlistedFailure).toEqual([])
+  expect(h.appended.some((text) => text.includes('次のメッセージ'))).toBe(true)
+  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox', offset: 72 })
+  expect((JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<{ offset?: number }> }).failed?.map((entry) => entry.offset)).toEqual([39])
+})
+
+// Value: protects=issue 140: a message's ack whose write failed is written at a later look, also when a Stop
+//   was acked in between: each kind of ack waits in a place of its own;
+//   fails_when=one place holds the waiting ack of both kinds, and the Stop's ack that is written empties it (the
+//   message's ack was never written, and the bar said after 20 s that a delivered message had not arrived);
+//   seam=bridge/ack refuses a message's ack until the test lets it through; every ack that is written is noted;
+//   no_claim=which of the two acks the one file holds in the end (the HUD follows one input at a time)
+test("a message's ack that could not be written is written later, also when a Stop was acked in between", async ($, on) => {
+  // Arrange: a turn runs, and a message's ack cannot be written
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-slots')
+  await h.clock.advance(600)
+  let refusesAMessagesAck = true
+  const written: Array<{ kind?: string; offset?: number }> = []
+  h.writeBlocker.set(async (path, text) => {
+    if (path !== `${h.bridge}/ack`) return
+    const ack = JSON.parse(text) as { kind?: string; offset?: number }
+    if (ack.kind === 'inbox' && refusesAMessagesAck) throw new Error('EIO: the ack')
+    written.push({ kind: ack.kind, offset: ack.offset })
+  })
+  const message = '{"text":"届いた文"}\n'
+
+  // Act: the message is handed over, a Stop is acked, then a message's ack can be written again
+  h.appendFile(`${h.bridge}/inbox.jsonl`, message)
+  await h.clock.advance(100)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  await h.clock.advance(100)
+  refusesAMessagesAck = false
+  await h.clock.advance(100)
+
+  // Assert
+  expect(h.appended.some((text) => text.includes('届いた文'))).toBe(true)
+  expect(written).toEqual([
+    { kind: 'control', offset: 15 },
+    { kind: 'inbox', offset: byteLength(message) },
+  ])
+})
+
+// Value: protects=issue 105's review: the Bridge's place is written when it changes, and never at a look that
+//   finds nothing new: the look runs ten times a second for the whole walkthrough;
+//   fails_when=the cursor file is written at every look (ten writes a second), or it is not written when the
+//   Bridge takes the inbox (a Bridge that is loaded before the first message would have no place on file);
+//   no_claim=the count of stat calls of an idle look (the test "an idle 100 ms fast-timer tick makes exactly
+//   two fs.stat calls" holds it)
+test("the Bridge's place is written when it takes the inbox and when a line is dealt with, and at no idle look", async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const cursor = `${h.bridge}/inbox.cursor.sess-15.json`
+  const cursorWrites = (): number => h.fsCalls.filter((call) => call.op === 'write' && call.path === cursor).length
+
+  // Act: the Bridge takes the inbox, looks ten times at an unchanged inbox, then deals with one line
+  await h.clock.advance(600)
+  const afterTaking = { writes: cursorWrites(), offset: (JSON.parse(h.readFile(cursor) ?? '{}') as { offset?: number }).offset }
+  for (let i = 0; i < 10; i += 1) await h.clock.advance(100)
+  const afterIdleLooks = cursorWrites()
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"一通"}\n')
+  await h.clock.advance(100)
+
+  // Assert
+  expect(afterTaking).toEqual({ writes: 1, offset: 0 })
+  expect(afterIdleLooks).toBe(1)
+  expect({ writes: cursorWrites(), offset: (JSON.parse(h.readFile(cursor) ?? '{}') as { offset?: number }).offset }).toEqual({
+    writes: 2,
+    offset: byteLength('{"text":"一通"}\n'),
+  })
+})
+
+// Value: protects=issue 105's review: a session that lost the walkthrough while a delivery was pending writes its
+//   place into its own file only, under the owner generation it had: the next owner's cursor and the offset dw
+//   start wrote stay as they are;
+//   fails_when=the cursor is one file for every session, or the Bridge writes bridge/inbox.offset (a late write
+//   of the displaced session would make the next owner start at a wrong place, or hand its messages over again
+//   after a reload);
+//   seam=prompt.submit held open while bridge/owner changes, as in the test of a displaced owner's ack;
+//   no_claim=the next owner's own Bridge
+test("a session that lost the walkthrough writes its place into its own file only, under the generation it had", async ($, on) => {
+  // Arrange: this session owns the walkthrough, and a delivery is pending
+  const h = await setupBridgeHarness($, on, { sessionId: 'sess-old' })
+  await h.clock.advance(600)
+  const generationBefore = (JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-old.json`) ?? '{}') as { owner?: string }).owner
+  let releaseSubmit: (() => void) | undefined
+  h.submitBehavior.set(async () => {
+    await new Promise<void>((resolve) => {
+      releaseSubmit = resolve
+    })
+    return false
+  })
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"交代の直前の文"}\n')
+  await h.clock.advance(100)
+
+  // Act: another session's dw start takes the walkthrough and its Bridge writes its place; then the pending
+  // delivery of the old owner ends
+  h.writeFile(`${h.bridge}/inbox.offset`, '31\n')
+  h.writeFile(`${h.bridge}/owner`, 'sess-new\n', Date.now() + 1000)
+  h.writeFile(`${h.bridge}/inbox.cursor.sess-new.json`, '{"owner":"sess-new:1","offset":31}')
+  releaseSubmit?.()
+  await Promise.resolve()
+  await h.clock.advance(100)
+
+  // Assert
+  const own = JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-old.json`) ?? '{}') as { owner?: string; offset?: number }
+  expect(h.submitted).toEqual(['交代の直前の文'])
+  expect(generationBefore?.startsWith('sess-old:')).toBe(true)
+  expect(own).toEqual({ owner: generationBefore, offset: byteLength('{"text":"交代の直前の文"}\n') })
+  expect(h.readFile(`${h.bridge}/inbox.cursor.sess-new.json`)).toBe('{"owner":"sess-new:1","offset":31}')
+  expect(h.readFile(`${h.bridge}/inbox.offset`)).toBe('31\n')
 })
 
 // Value: protects=issue 126: a message from the Mirror that begins with "/" (a file's path, pasted first) reaches an
