@@ -1288,24 +1288,149 @@ enum BarChangeAnimation: Equatable {
     case flash(seconds: Double)
 }
 
+/// Which colour a flash of the Status bar uses.
+enum BarFlashColor: Equatable {
+    /// The mode's colour: red while stopped, orange otherwise.
+    case mode
+    /// A neutral colour, for a sentence that changed while the mode stayed.
+    case sentence
+}
+
 /// What the Status bar plays when its line changes.
 ///
 /// Why it exists: the bar is at the edge of the user's vision all day and its line changes many times a
-/// minute. Every change played a slide, a flash and a sweep, and the bar kept moving. A new line now
-/// only fades in; the bar flashes only when the mode changes (stopped, typing), and nothing flashes
-/// while "Reduce motion" is on. Read by `HUD.playChangeEffect`, which plays exactly what this returns.
+/// minute. Every change fades in. The bar also flashes when the mode changes or the sentence changes,
+/// and nothing flashes while "Reduce motion" is on or `bar.flash` is off. The age mark is not a change.
+/// Read by `HUD.playChangeEffect`, which plays exactly what this returns.
 enum BarChangeEffectRule {
     /// The animations of one change of the line, in the order `HUD.playChangeEffect` adds them (they start together).
     ///
-    /// @param modeChanged - True when the mode changed (stopped, the user typing), not the text alone.
+    /// @param modeChanged - True when the mode changed (stopped, the user typing).
+    /// @param sentenceChanged - True when the sentence on the label changed. The age mark is not part of it.
     /// @param flashSettingOn - The setting `bar.flash`.
     /// @param reduceMotion - The system's "Reduce motion".
-    /// @returns A fade always (0.2 s, 0.15 s with Reduce motion); a flash of 0.3 s with it only for a
-    ///   changed mode with the setting on and Reduce motion off.
-    static func animations(modeChanged: Bool, flashSettingOn: Bool, reduceMotion: Bool) -> [BarChangeAnimation] {
+    /// @returns A fade always (0.2 s, 0.15 s with Reduce motion). A flash of 0.3 s with it when the setting
+    ///   is on, Reduce motion is off, and the mode or the sentence changed. The first line (both false) fades only.
+    ///
+    /// @example
+    /// ```swift
+    /// BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true, reduceMotion: false)
+    /// // [.fade(seconds: 0.2), .flash(seconds: 0.3)]
+    /// ```
+    static func animations(modeChanged: Bool, sentenceChanged: Bool, flashSettingOn: Bool, reduceMotion: Bool) -> [BarChangeAnimation] {
         var animations: [BarChangeAnimation] = [.fade(seconds: reduceMotion ? 0.15 : 0.2)]
-        // A flash moves the whole bar: for a change of mode only, and never with Reduce motion
-        if modeChanged, flashSettingOn, !reduceMotion { animations.append(.flash(seconds: 0.3)) }
+        // A flash moves the whole bar: a new sentence or a new mode, never the age mark, never with Reduce motion
+        if (modeChanged || sentenceChanged), flashSettingOn, !reduceMotion { animations.append(.flash(seconds: 0.3)) }
         return animations
+    }
+
+    /// The flash's colour. A mode change wins when the sentence changed in the same look.
+    ///
+    /// @param modeChanged - True when the mode changed.
+    /// @returns `.mode` when the mode changed, `.sentence` when only the sentence did.
+    static func flashColor(modeChanged: Bool) -> BarFlashColor {
+        modeChanged ? .mode : .sentence
+    }
+}
+
+/// The sentence the Status bar shows, and the age mark beside a sentence from `status.txt`.
+struct StatusLineChoice: Equatable {
+    /// SF Symbol before the sentence. Nil for the agent's own narration, a card and a notice.
+    var symbol: String?
+    /// The words, without the age mark.
+    var sentence: String
+    /// `（N 分前）` beside a sentence from `status.txt` that is at least 120 s old. Nil otherwise.
+    var mark: String?
+}
+
+/// Which sentence the Status bar shows, and when a sentence from `status.txt` carries an age mark.
+///
+/// Why it exists: the bar used to keep a sentence after the step that wrote it was over, and a card
+/// wrote over `status.txt`, so the sentence came back wrong once the card was gone. `HUD.refresh`
+/// hands over what it has read and shows what this returns. Nothing here stands in front of a Stop
+/// line or a line for an input that was not delivered.
+enum StatusLineRule {
+    /// Seconds before a sentence from `status.txt` carries `（N 分前）`.
+    static let ageAfterSeconds = 120.0
+
+    /// The age mark for a file written at `written`, read at `now`.
+    ///
+    /// @param written - When `status.txt` was last written.
+    /// @param now - When the bar is reading it.
+    /// @returns Nil under 120 s and for a time in the future. Otherwise `（N 分前）` with N = whole minutes, at least 2.
+    ///
+    /// @example
+    /// ```swift
+    /// StatusLineRule.age(written: Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 300)) // "（5 分前）"
+    /// ```
+    static func age(written: Date, now: Date) -> String? {
+        let seconds = now.timeIntervalSince(written)
+        // A clock behind the file, or a sentence newer than two minutes, carries no mark
+        guard seconds >= ageAfterSeconds else { return nil }
+        return "（\(Int(seconds / 60)) 分前）"
+    }
+
+    /// The line for one look.
+    ///
+    /// @param mode - `stopped`, `typing`, or anything else (the walkthrough is running).
+    /// @param notDelivered - The line for an input that was not delivered, when there is one.
+    /// @param pending - The line for an input on its way, when `pendingStatus` has one. Used only while running.
+    /// @param layoutNotice - The layout's short notice, when it is showing.
+    /// @param noteNotice - A note's notice, when it is showing.
+    /// @param cardLine - The open card's `line`, when the card has one.
+    /// @param statusText - The text of `status.txt`, already trimmed. Empty stays empty.
+    /// @param statusWritten - When `status.txt` was written. Nil when the file is missing.
+    /// @param now - When the bar is reading.
+    /// @param flowText - The section's flow (`flow.txt`), when the file holds one. It takes the place of a
+    ///   sentence that is 120 s old or older, and it carries no mark: the flow is current for the whole section.
+    /// @param typingSentence - The typing line.
+    /// @returns The first match: Stop, then typing, then pending, notices, the card, then `status.txt` while it
+    ///   is younger than 120 s, then the flow, then `status.txt` with its age mark.
+    ///   The mark is set only for a non-empty sentence from `status.txt`.
+    static func line(
+        mode: String,
+        notDelivered: (symbol: String, sentence: String)?,
+        pending: (symbol: String?, sentence: String)?,
+        layoutNotice: String?,
+        noteNotice: String?,
+        cardLine: String?,
+        statusText: String,
+        statusWritten: Date?,
+        now: Date,
+        flowText: String?,
+        typingSentence: String
+    ) -> StatusLineChoice {
+        switch mode {
+        case "stopped":
+            if let notDelivered {
+                return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
+            }
+            return StatusLineChoice(symbol: "stop.circle.fill",
+                                    sentence: "停止しました。ミラーの入力欄からメッセージを送ると再開します", mark: nil)
+        case "typing":
+            if let notDelivered {
+                return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
+            }
+            if let layoutNotice { return StatusLineChoice(symbol: nil, sentence: layoutNotice, mark: nil) }
+            if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
+            return StatusLineChoice(symbol: "keyboard", sentence: typingSentence, mark: nil)
+        default:
+            if let pending { return StatusLineChoice(symbol: pending.symbol, sentence: pending.sentence, mark: nil) }
+            if let layoutNotice { return StatusLineChoice(symbol: nil, sentence: layoutNotice, mark: nil) }
+            if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
+            if let cardLine { return StatusLineChoice(symbol: nil, sentence: cardLine, mark: nil) }
+            // A sentence under two minutes is what was just said. After that the section's flow, when there is
+            // one, is the current line and is not called old. With no flow the sentence stays and carries the mark
+            let seconds = statusWritten.map { now.timeIntervalSince($0) }
+            let young = seconds.map { $0 < ageAfterSeconds } ?? !statusText.isEmpty
+            if young {
+                return StatusLineChoice(symbol: nil, sentence: statusText, mark: nil)
+            }
+            if let flowText, !flowText.isEmpty {
+                return StatusLineChoice(symbol: nil, sentence: flowText, mark: nil)
+            }
+            let mark = statusText.isEmpty ? nil : statusWritten.flatMap { age(written: $0, now: now) }
+            return StatusLineChoice(symbol: nil, sentence: statusText, mark: mark)
+        }
     }
 }

@@ -970,3 +970,56 @@ func notchHoleTests(_ report: TestReport) {
         expect.equal(secondDisplay, CGRect(x: 302, y: -7, width: 220, height: 32), "the hole when the bar touches a display whose notch the line does not cross")
     }
 }
+
+/// U371: a window hanging from the notch, and the hole it forces (`NotchBandRule`).
+func notchBandTests(_ report: TestReport) {
+    // Value: protects=issue 125: the status line stays clear of a window another app has drawn across the notch,
+    //   measured from that window and not from a fixed width, and a narrow bar behind the window keeps today's hole;
+    //   fails_when=no window returns a cover, a window behind the bar or beside the notch or as wide as the screen
+    //   widens the hole, or a cover that leaves no 160 pt piece replaces the hardware notch;
+    //   why_new=notchHole sees hardware rectangles only;
+    //   seam=rectangles as numbers, the window measured on this Mac (x 520, 688 by 207 pt, top at the screen's top)
+    //   and the notch at x 771.5 to 956.5;
+    //   no_claim=the window list CoreGraphics returns, and how the line is drawn (the acting check)
+    report.test("U371", "a window in front of the bar that hangs from the notch is the hole, and one that leaves the line no room is not") { expect in
+        // Arrange: this Mac's screen and notch, the measured window, and the bar at the back of the list
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let notch = CGRect(x: 771.5, y: 1085, width: 185, height: 32)
+        let measured = CGRect(x: 520, y: 910, width: 688, height: 207)
+        let bar = NotchBandRule.Window(pid: 1, rect: CGRect(x: 0, y: 1087, width: 1728, height: 30), isBar: true)
+        let hudPid: Int32 = 42
+        func window(_ rect: CGRect, pid: Int32 = 7) -> NotchBandRule.Window {
+            NotchBandRule.Window(pid: pid, rect: rect, isBar: false)
+        }
+        let wide = CGRect(x: 20, y: 1090, width: 1430, height: 20)
+        let narrow = CGRect(x: 600, y: 1090, width: 480, height: 20)
+        // Act
+        let none = NotchBandRule.cover(notch: notch, screen: screen, windows: [bar], hudPid: hudPid)
+        let front = NotchBandRule.cover(notch: notch, screen: screen, windows: [window(measured), bar], hudPid: hudPid)
+        let behind = NotchBandRule.cover(notch: notch, screen: screen, windows: [bar, window(measured)], hudPid: hudPid)
+        let fullWidth = NotchBandRule.cover(notch: notch, screen: screen, windows: [window(CGRect(x: 0, y: 910, width: 1728, height: 207)), bar], hudPid: hudPid)
+        let low = NotchBandRule.cover(notch: notch, screen: screen, windows: [window(CGRect(x: 520, y: 870, width: 688, height: 207)), bar], hudPid: hudPid)
+        let beside = NotchBandRule.cover(notch: notch, screen: screen, windows: [window(CGRect(x: 100, y: 910, width: 200, height: 207)), bar], hudPid: hudPid)
+        let own = NotchBandRule.cover(notch: notch, screen: screen, windows: [window(measured, pid: hudPid), bar], hudPid: hudPid)
+        let two = NotchBandRule.cover(notch: notch, screen: screen, windows: [
+            window(CGRect(x: 500, y: 910, width: 400, height: 207)),
+            window(CGRect(x: 800, y: 910, width: 500, height: 207)),
+            bar,
+        ], hudPid: hudPid)
+        let wideHole = NotchBandRule.hole(text: wide, cover: front, hardwareNotches: [notch])
+        let narrowHole = NotchBandRule.hole(text: narrow, cover: front, hardwareNotches: [notch])
+        let hardware = ActingRule.notchHole(text: narrow, notches: [notch])
+        // Assert
+        expect.equal(none, nil, "no window")
+        expect.equal(front, measured, "the measured window in front of the bar")
+        expect.equal(behind, nil, "the same window behind the bar")
+        expect.equal(fullWidth, nil, "a window as wide as the screen")
+        expect.equal(low, nil, "a window whose top is 40 pt below the screen's top")
+        expect.equal(beside, nil, "a window beside the notch")
+        expect.equal(own, nil, "a window of the HUD's own pid")
+        expect.equal(two, CGRect(x: 500, y: 910, width: 800, height: 207), "two windows and the notch")
+        expect.equal(wide.minX + (wideHole?.minX ?? 0), 510, "the wide line's hole starts 10 pt before the window")
+        expect.equal(wide.minX + (wideHole?.maxX ?? 0), 1218, "the wide line's hole ends 10 pt after the window")
+        expect.equal(narrowHole, hardware, "a narrow line behind the window keeps the hardware notch")
+    }
+}

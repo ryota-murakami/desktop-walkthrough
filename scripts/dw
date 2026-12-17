@@ -1576,46 +1576,113 @@ cmd_records() {
   done
 }
 
+# A line with a value missing is not a sentence the owner can read. Prints the detail and returns 0
+# when the line is refused, 1 when it may be shown. Called by cmd_say and cmd_step on the raw
+# argument, before any file is written. Rules 2 and 3 are literal prefixes; rule 4 starts perl only
+# when the line starts with one of the eight particles (bash 3.2 has no multi-byte classes).
+say_rejected() {
+  local line="$1" bare counter
+  # leading blanks go before the "starts with" tests; the empty-quote test uses the argument as given
+  while :; do case "$line" in ' '*|$'\t'*|$'\n'*) line="${line#?}" ;; '　'*) line="${line#　}" ;; *) break ;; esac; done
+  bare="${1//[[:space:]]/}"; bare="${bare//　/}"
+  case "$bare" in *'「」'*) echo 'empty 「」'; return 0 ;; *'『』'*) echo 'empty 『』'; return 0 ;; esac
+  for counter in 行目 列目 番目 件目 個目 回目 枚目 段目 つ目 ページ目 文字目; do
+    case "$line" in "$counter"*) echo "starts with $counter"; return 0 ;; esac
+  done
+  case "$line" in を*) echo 'starts with を'; return 0 ;; esac
+  case "$line" in
+    に*|へ*|と*|で*|の*|が*|は*|も*)
+      /usr/bin/perl -CA -Mutf8 -e 'exit($ARGV[0] =~ /\A[にへとでのがはも][\x{4E00}-\x{9FFF}\x{30A1}-\x{30FA}A-Za-z0-9\x{FF10}-\x{FF19}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}「『（("“]/ ? 0 : 1)' -- "$line" && { echo 'starts with a particle'; return 0; } ;;
+  esac
+  return 1
+}
+
 cmd_say() {
   # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
   stop_gate
+  local step text detail
+  # The section prefix is added after this check, so a missing value is judged on the words themselves
+  if detail=$(say_rejected "$*"); then
+    echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
+    return 1
+  fi
   note_owner; ensure_hud; mark_narration
-  local step text
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
-  printf '%s\n' "$text" > "$DW_HOME/status.txt"
+  if ! printf '%s\n' "$text" > "$DW_HOME/status.txt"; then
+    echo "dw: the line was not shown ($DW_HOME/status.txt could not be written)" >&2
+    return 1
+  fi
   printf '%s %s\n' "$(date +%H:%M:%S)" "$text" >> "$DW_HOME/narration.log"
   [ -n "${DW_JOURNAL_SKIP:-}" ] || journal "▶ $*"
 }
 
-# A new section: the prefix of the status line, and a heading in the journal
+# A new section: the prefix of the status line, and a heading in the journal.
+# `dw step "<section>" --flow "<flow>"` also keeps the section's whole flow in flow.txt. The bar shows that
+# flow once the sentence is two minutes old, and the flow is never marked old. A step without --flow, and
+# dw start and dw end, remove the file, so a section that has no flow does not keep the previous one's.
 cmd_step() {
-  local dir
+  local dir detail section flow have_flow=0 said say_status
   # Stop ends the command here, before anything changes: dw say's own check comes after the section and the run
   # were changed, and a stopped command would have ended the run all the same. A user who types does not hold it
   stop_gate
+  if [ "${2:-}" = "--flow" ]; then
+    if [ "$#" -ne 3 ] || [ -z "$1" ] || [ -z "${3:-}" ]; then
+      echo "dw: step --flow needs the section and the flow" >&2
+      return 1
+    fi
+    section="$1"
+    flow="$3"
+    have_flow=1
+  else
+    section="$*"
+  fi
+  # A missing value leaves the section file as it was: the check runs before that write. The flow is a sentence too
+  if detail=$(say_rejected "$section"); then
+    echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
+    return 1
+  fi
+  if [ "$have_flow" = 1 ] && detail=$(say_rejected "$flow"); then
+    echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
+    return 1
+  fi
   # A new section starts a new run of steps (issue 81), also under a name that was used before. The section's
   # name and the run change together under the Notes' lock: a dw note --step that is writing its step is not cut
   # in two, and a lock that cannot be had fails the command (the old run would go on counting under the new name).
   # The name first: when it cannot be written the run stays, with the section it belongs to
   if [ -d "$EXPLAIN/steps" ]; then
     hold_lock "$EXPLAIN/.note-lock" 5 || { echo "dw: the section was not changed: another dw note is at work (run dw step again)" >&2; return 1; }
-    if ! printf '%s' "$*" > "$DW_HOME/step" 2>/dev/null; then
+    if ! printf '%s' "$section" > "$DW_HOME/step" 2>/dev/null; then
       release_lock 5
       echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2; return 1
     fi
+    # The section has changed. The previous flow must not stay and be shown under the new name when
+    # the steps folder cannot be cleared (the command then returns before the flow is written again)
+    rm -f "$DW_HOME/flow.txt"
     if ! steps_clear; then
       release_lock 5
-      echo "dw: the section is \"$*\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2; return 1
+      echo "dw: the section is \"$section\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2; return 1
     fi
     release_lock 5
-  elif ! printf '%s' "$*" > "$DW_HOME/step" 2>/dev/null; then
+  elif ! printf '%s' "$section" > "$DW_HOME/step" 2>/dev/null; then
     echo "dw: the section was not changed ($DW_HOME/step could not be written)" >&2; return 1
+  else
+    rm -f "$DW_HOME/flow.txt"
   fi
   dir=$(record_dir)
-  [ -n "$dir" ] && journal_writable "$dir" && printf '\n## %s\n\n' "$*" >> "$dir/journal.md"
-  DW_JOURNAL_SKIP=1 cmd_say "$*"
+  [ -n "$dir" ] && journal_writable "$dir" && printf '\n## %s\n\n' "$section" >> "$dir/journal.md"
+  if [ "$have_flow" = 1 ]; then said="$flow"; else said="$section"; fi
+  DW_JOURNAL_SKIP=1 cmd_say "$said"
+  say_status=$?
+  # The file holds the same line the bar is showing, so two minutes later the rule can put it back
+  if [ "$have_flow" = 1 ] && [ "$say_status" = 0 ]; then
+    if ! cp "$DW_HOME/status.txt" "$DW_HOME/flow.txt"; then
+      echo "dw: the section is \"$section\" and the bar shows the flow, but $DW_HOME/flow.txt could not be written: after two minutes the bar will not keep it" >&2
+      return 1
+    fi
+  fi
+  return "$say_status"
 }
 
 # ---- questions to the user ----------------------------------------------------------------------
@@ -1721,7 +1788,7 @@ publish_ask_waiter() {
 # "dw ask --wait" keeps waiting for the same question. With --until-answered (for a wait that runs as a
 # background task) the wait has no limit of its own.
 cmd_ask() {
-  local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless=""
+  local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
@@ -1787,22 +1854,29 @@ cmd_ask() {
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
+    # The bar shows this while the card is open, and returns to status.txt when the card is gone
+    if [ "$kind" = ask ]; then
+      line="${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）"
+    else
+      line="${icon} あなたの番：${text}（終わったらHUDの「${ok_label}」）"
+    fi
     # "read" is there only for a reading card. Written under a name of its own and renamed over ask.json:
     # a > would empty ask.json before jq writes it, and a press or a dw that died then would leave it empty
     if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
+      --arg line "$line" \
       --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
-      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons} + (if $reading then {read: true} else {} end)' \
+      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons, line: $line} + (if $reading then {read: true} else {} end)' \
       > "$DW_HOME/ask.json.$$"; then
       rm -f "$DW_HOME/ask.json.$$"
       die "the question could not be written to $DW_HOME/ask.json"
     fi
-    # The card and the line that says who waits for it go out together, one dw at a time: two dw that open a card at
-    # once would else leave the card of one with the line of the other, and that card's answer would find nobody waiting
+    # The card, which carries its own line, goes out one dw at a time: two dw that open a card at
+    # once would else leave one card's answer with nobody waiting
     if ! hold_lock "$DW_HOME/.ask-lock" 4 5; then
       rm -f "$DW_HOME/ask.json.$$"
       return 1
     fi
-    # The line first: the HUD reads without the lock, and a card it showed before its line was there would find
+    # The waiter first: the HUD reads without the lock, and a card it showed before its waiter was there would find
     # nobody waiting for its answer
     if ! publish_ask_waiter "$id"; then
       rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter.$$"
@@ -1814,18 +1888,12 @@ cmd_ask() {
     rm -f "$DW_HOME/ask-playground"
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     release_lock 4
-    if [ "$kind" = ask ]; then
-      printf '%s\n' "${icon} 確認待ち：${text}（HUDの ${ok_label}／${no_label} で答えてください）" > "$DW_HOME/status.txt"
-    else
-      printf '%s\n' "${icon} あなたの番：${text}（終わったらHUDの「${ok_label}」）" > "$DW_HOME/status.txt"
-    fi
     printf '%s %s\n' "$(date +%H:%M:%S)" "$kind: $text" >> "$DW_HOME/narration.log"
     journal "${icon} ${text}（${ok_label}／${no_label}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
   fi
   hidden_note "the question"
   # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.
-  # A new card's line went out with the card. --wait takes the line for a card that is still the one open: another dw
-  # may have opened its own since, and writes its own line over this one
+  # --wait does not rewrite the card's line: another dw may have opened its own card since
   if [ "$text" = "--wait" ]; then
     hold_lock "$DW_HOME/.ask-lock" 4 5 || return 1
     [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
@@ -5450,7 +5518,7 @@ cmd_start() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 30 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
-  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
+  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/flow.txt" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
@@ -5717,7 +5785,7 @@ cmd_end() {
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
-  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" \
+  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" "$DW_HOME/flow.txt" \
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \
     "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/place.json"
   rm -f "$BRIDGE/owner" "$BRIDGE/watch.gen" "$BRIDGE/harness" "$BRIDGE/tool-running"
@@ -6528,7 +6596,7 @@ case "${1:-}" in
   end)      cmd_end ;;
   effort)   shift; cmd_effort "$@" ;;
   clear)    cmd_clear ;;
-  step)     shift; cmd_step "$*" ;;
+  step)     shift; cmd_step "$@" ;;
   say)      shift; cmd_say "$*" ;;
   # The page's time is written here, not in cmd_explain (whose text the explain protocol's check holds to its model)
   explain)  shift; explain_place=$(explain_page_place "$@")

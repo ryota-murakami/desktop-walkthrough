@@ -70,15 +70,13 @@ import {
  *                                    next message's ack nor the next failure writes over one the HUD has not read.
  *                                    Removed when the session takes a new walkthrough
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
- * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
+ * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
  */
 const FEED_LIMIT = 300
 /** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
 const HUD_STALE_MS = 8000
-/** Bash commands of the skill (`dw`, agent-desktop): they narrate through `dw say`, so the bar shows no line for them. */
-const GUI_COMMAND = /agent-desktop|desktop-walkthrough|(^|[\s;&|(])dw\s/
 /** Maximum consecutive delivery failures for one inbox line before skipping it. */
 const MAX_INBOX_RETRIES = 5
 
@@ -534,27 +532,8 @@ function syncToolRunning($: EngineInterface, p: Paths, expectedOwnerKey?: string
   return next
 }
 
-/** Tools that only look: a line about them tells the person nothing about what is happening on screen. */
+/** Tools that only look: they leave the class of the call before them. The bar's sentence is not theirs to write. */
 const QUIET_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'ToolSearch', 'TodoWrite'])
-
-/**
- * Whether a tool call may replace the status line of the bar with its own description.
- *
- * Why it exists: the bar showed `Read: /tmp/…png` for minutes while the person was meant to answer a
- * question, because every un-narrated tool call overwrote the narration. Called by the `tool.call` hook.
- *
- * @param tool - Name of the tool being called.
- * @param isGuiCommand - True for `dw` / agent-desktop commands, which narrate through `dw say`.
- * @param questionPending - True while a `dw ask` / `dw wait-user` question is open: its line stays.
- * @returns False when the line already on the bar should stay.
- *
- * @example
- * showsToolOnBar('Read', false, false) // false: the last narration stays
- * showsToolOnBar('Bash', false, false) // true: an un-narrated command is shown
- */
-export function showsToolOnBar(tool: string, isGuiCommand: boolean, questionPending: boolean): boolean {
-  return !isGuiCommand && !questionPending && !QUIET_TOOLS.has(tool)
-}
 
 /** What a tool call is, for the state the bar shows at its trailing end. */
 export type ToolClass = 'skill' | 'waiting' | 'other'
@@ -1491,7 +1470,6 @@ export const register: Register = on => {
         const held = await holdForRules($)
         if (held !== undefined) return { deny: held }
       }
-      const isGuiCommand = GUI_COMMAND.test(command)
       const p = await paths($)
       // Write tool-at BEFORE waiting for typing so a call that started before a new HUD message
       // never clears that message's pending "応答を待っています…" bar once the wait ends
@@ -1508,14 +1486,9 @@ export const register: Register = on => {
         // Another session may have taken the walkthrough over during the wait: its bar is not this call's to write
         if (waited && !(await isOwner($))) return next(e)
       }
-      // `dw say` narrates in the person's language; only un-narrated tools get this generic line,
-      // never over an open question and never for a tool that only looks
-      // The class of this call, for the state badge of the bar
+      // The class of this call, for the state badge of the bar. The sentence on the bar is what `dw say` wrote
       const toolClass = classifyTool(e.tool, input)
       if (toolClass !== undefined && (await isHudAlive($))) await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
-      if ((await isHudAlive($)) && showsToolOnBar(e.tool, isGuiCommand, await $.fs.exists(p.ask))) {
-        await $.fs.write(p.status, describeTool(e.tool, input)).catch(() => undefined)
-      }
     }
     const result = await next(e)
     // The call that ran `dw start` or `dw resume` made this session the owner: its rules follow it at once, so the

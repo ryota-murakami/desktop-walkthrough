@@ -14,7 +14,7 @@ $DW handout <record> --out <path>    # another record (dw records lists them), a
 - A replaced Handout keeps its permissions, group, and ACL (a new one gets what any new file in its folder gets) and its Finder tags when they can be copied (a warning reports when they could not). Nobody else can read the file while it is written; if `dw` is stopped mid-export, the renderer stops too and writes nothing.
 - On volumes without atomic renames (exFAT, some network shares), it writes only to a new path.
 - On success it prints `handout: written <path> (N pages, M diagrams, K warnings)` (exit `0`) and appends a line to the record's `journal.md`.
-- The output works offline in any browser: paging, `#N` links, table of contents, zoom, copying code, printing every page. Send `handout.html`; `handbook.md` is the raw Markdown of every page.
+- The output works offline in any browser, with the pages in the Explainer's order and look: paging, `#N` links, table of contents, zoom, copying code, printing every page. Send `handout.html`; `handbook.md` is the raw Markdown of every page. Image pixels are not scanned; review every screenshot before sharing.
 - A file that is not a Handout is never replaced at either path.
 
 ## Audience markers

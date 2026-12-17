@@ -650,7 +650,67 @@ enum ActingRule {
         let margin = CGFloat(notchMargin)
         return CGRect(x: notch.minX - margin - text.minX, y: text.maxY - notch.maxY, width: notch.width + margin * 2, height: notch.height)
     }
+}
 
+/// A window another app has drawn across the menu-bar band, and the hole it forces on the status line.
+///
+/// Why it exists: on this Mac a window can sit in front of the hardware notch and cover the status
+/// line, which `safeAreaInsets` does not report. `HUD.textCover` reads the on-screen windows and
+/// `HUD.refresh` gives the cover to {@link NotchBandRule.hole}. The hardware notch stays the hole
+/// when no window qualifies, and when the cover would leave less than 160 pt of the row free in one piece.
+enum NotchBandRule {
+    /// One on-screen window, already in AppKit points (origin at the bottom left).
+    struct Window {
+        var pid: Int32
+        /// The window's rectangle.
+        var rect: CGRect
+        /// True for the HUD's own bar panel.
+        var isBar: Bool
+    }
+
+    /// The smallest rectangle that holds the hardware notch and every window that covers its middle.
+    ///
+    /// A window qualifies when it comes before the bar, its pid is not the HUD's, its top is within
+    /// 1 pt of the screen's top, its x-range holds the middle of the hardware notch, and it is
+    /// narrower than the screen by at least 40 pt. No window in front of the bar means no cover.
+    ///
+    /// @param notch - The hardware notch. Nil on a display without one.
+    /// @param screen - The screen's frame.
+    /// @param windows - On-screen windows, front to back.
+    /// @param hudPid - The HUD's pid. Its windows do not qualify.
+    /// @returns The cover, or nil when nothing qualifies. The measured window that contains the notch
+    ///   returns that window's rectangle.
+    static func cover(notch: CGRect?, screen: CGRect, windows: [Window], hudPid: Int32) -> CGRect? {
+        guard let notch, let barIndex = windows.firstIndex(where: { $0.isBar }) else { return nil }
+        let midX = notch.midX
+        let qualifying = windows.prefix(barIndex).filter { window in
+            window.pid != hudPid
+                && abs(window.rect.maxY - screen.maxY) <= 1
+                && window.rect.minX <= midX && window.rect.maxX >= midX
+                && window.rect.width <= screen.width - 40
+        }
+        guard !qualifying.isEmpty else { return nil }
+        return qualifying.reduce(notch) { $0.union($1.rect) }
+    }
+
+    /// The hole in the status label: the cover when one piece of the row stays at least 160 pt, else the hardware notch.
+    ///
+    /// @param text - The label's rectangle on screen.
+    /// @param cover - {@link NotchBandRule.cover}. Nil uses the hardware notches only.
+    /// @param hardwareNotches - The display notches, as {@link HUD.notchRects} returns them.
+    /// @returns The span {@link ActingRule.notchHole} would leave empty, in the label's coordinates.
+    static func hole(text: CGRect, cover: CGRect?, hardwareNotches: [CGRect]) -> CGRect? {
+        if let cover, let covered = ActingRule.notchHole(text: text, notches: [cover]) {
+            let left = max(0, covered.minX)
+            let right = max(0, text.width - covered.maxX)
+            // A cover that eats the row is not used: the hardware notch's hole stays
+            if max(left, right) >= 160 { return covered }
+        }
+        return ActingRule.notchHole(text: text, notches: hardwareNotches)
+    }
+}
+
+extension ActingRule {
     /// True when this transition is a standalone give-back (eligible for the short question-coalescing hold).
     static func isGiveBack(before: Bool, after: Bool, modeLine: String?, hudHidden: Bool = false) -> Bool {
         !hudHidden && before && !after && modeLine == nil

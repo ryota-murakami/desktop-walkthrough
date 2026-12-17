@@ -312,7 +312,7 @@ extension HUD {
             case .stop: reacted = modBusy != true
             // The agent called a tool or narrated, or its turn ended after answering in the chat
             default:
-                reacted = written(toolAtPath) || written(statusPath) || written(actionStampPath) || written(narrationStampPath)
+                reacted = written(toolAtPath) || written(statusPath) || written(actionStampPath) || written(narrationStampPath) || written(askPath)
                     || (pending.sawBusy && modBusy == false)
                     || (modBusy == nil && now.timeIntervalSince(delivered) > 3)
             }
