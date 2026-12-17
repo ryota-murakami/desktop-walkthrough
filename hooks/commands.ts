@@ -235,6 +235,11 @@ export function simpleCommands(command: string): SimpleCommand[] {
       curEndsPlain = true
       continue
     }
+    // `>|file`: the pipe character belongs to the redirection and ends no command
+    if (ch === '|' && curEndsPlain && cur.endsWith('>')) {
+      cur += ch
+      continue
+    }
     if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
       flushCommand()
       continue
@@ -266,7 +271,7 @@ const SHELL_KEYWORDS: ReadonlySet<string> = new Set(['if', 'then', 'else', 'elif
 /** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `&>`). */
 const REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<>|>|<)|&>>?)$/
 
-/** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `&>log`). */
+/** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `>|out.txt`, `&>log`). */
 const REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/
 
 /** True when the program's word runs `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
@@ -356,9 +361,47 @@ function unwrapped(cmd: SimpleCommand): SimpleCommand {
   }
 }
 
-/** The simple commands of a command line, each wrapper replaced by the command it runs ({@link unwrapped}). */
-function commandsOf(command: string): SimpleCommand[] {
-  return simpleCommands(command).map(unwrapped)
+/**
+ * The texts a simple command hands to a shell to run: the word behind `-c` of `sh`, `bash` or `zsh` (also behind a
+ * wrapper: `nice bash -c "…"`), and the words of `eval` put together.
+ *
+ * @param cmd - A simple command.
+ * @returns The texts, none for a command that runs no shell on a text.
+ */
+function shellTexts(cmd: SimpleCommand): string[] {
+  const all = [cmd.exe, ...cmd.words]
+  const texts: string[] = []
+  for (const [at, word] of all.entries()) {
+    const name = baseName(word)
+    if (name === 'eval') {
+      texts.push(all.slice(at + 1).join(' '))
+      break
+    }
+    if (!SHELLS.has(name)) continue
+    // `-c`, also among other letters of one option (`-lc`): the word behind it is the text
+    const option = all.findIndex((candidate, index) => index > at && /^-[A-Za-z]*c[A-Za-z]*$/.test(candidate))
+    if (option !== -1 && all[option + 1] !== undefined) texts.push(all[option + 1]!)
+    break
+  }
+  return texts
+}
+
+/**
+ * The simple commands of a command line, each wrapper replaced by the command it runs ({@link unwrapped}), with
+ * the commands of every text a shell is given to run (`bash -c "…"`, `eval "…"`) read the same way.
+ *
+ * @param command - The command line.
+ * @param depth - How many shells deep this text stands; a text more than three deep is not read.
+ * @returns The commands, a shell's own before those of its text.
+ */
+function commandsOf(command: string, depth = 0): SimpleCommand[] {
+  const commands: SimpleCommand[] = []
+  for (const cmd of simpleCommands(command)) {
+    commands.push(unwrapped(cmd))
+    if (depth >= 3) continue
+    for (const text of shellTexts(cmd)) commands.push(...commandsOf(text, depth + 1))
+  }
+  return commands
 }
 
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
@@ -501,8 +544,9 @@ export function startsAWalkthrough(command: string): boolean {
   if (commandsOf(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))) {
     return true
   }
-  // A shell that is given a text: the start is not in the words, so the text is looked at, as for a command that
-  // acts. A test runner's own argument (`pnpm test --grep "dw start && dw front"`) is no such text
+  // A program whose command is not in its words (a variable as the program, a shell whose text is not behind
+  // -c): the text is looked at, as for a command that acts. A test runner's own argument
+  // (`pnpm test --grep "dw start && dw front"`) is no such text
   return simpleCommands(command).some(runsText) && STARTING_TEXT.test(command)
 }
 

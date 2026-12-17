@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { actsOnAnApp, startsAWalkthrough } from './commands'
-import { parseRulesList, parseRulesRecord, rulePath, rulesFor, rulesMessage, rulesState } from './rules'
+import { isRulesMessage, parseRulesList, parseRulesRecord, rulePath, rulesFor, rulesMessage, rulesState } from './rules'
 
 // Value: protects=issue 101: the message the bridges hand to the agent holds every rule file whole, each under the
 //   line that names it, in the list's order, between the plugin's own first and last line;
@@ -34,8 +34,9 @@ test('the rules message holds every file whole, in order, between the first and 
 })
 
 // Value: protects=issue 101: a rule file that is gone does not stop the hand-over: the agent gets the others and is
-//   told which one it did not get;
-//   fails_when=a missing file empties the message, is passed over in silence, or is counted as handed over;
+//   told which one it did not get, in the first line too;
+//   fails_when=a missing file empties the message, is passed over in silence, is counted as handed over, or the
+//   first line still says that every rule file is in the message (CodeRabbit on the pull request);
 //   no_claim=that the bridge also writes the name into bridge/errors.txt (hooks/register.test.ts)
 test('a rule file that could not be read is named in the message, and the others are handed over', () => {
   // Arrange
@@ -50,7 +51,7 @@ test('a rule file that could not be read is named in the message, and the others
   // Assert
   expect(message).toEqual({
     text: [
-      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
+      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. 1 rule file could not be read and is named below as missing (notes); every other rule file is in this message: read none of those again.',
       '===== notes: ~/.config/desktop-walkthrough/notes.md is missing =====',
       '===== hud: references/hud.md =====\n# The HUD\n',
       '[desktop-walkthrough] End of the rules: 1 file.',
@@ -58,6 +59,28 @@ test('a rule file that could not be read is named in the message, and the others
     files: [{ name: 'hud', chars: 10 }],
     missing: ['notes'],
   })
+})
+
+// Value: protects=issue 101: a text is taken for the rules message only when it begins as the message does and ends
+//   with its last line, so the Mirror hides the message a bridge handed over and nothing a person wrote;
+//   fails_when=a person's prompt that begins with the message's first words (a question about that line) is taken
+//   for the message and dropped from the Mirror (CodeRabbit on the pull request), or the message itself is not
+//   recognised, with every file or with one missing;
+//   no_claim=that the Antigravity bridge asks this function (packages/agy-bridge's bridge.spec.ts)
+test('the rules message is told from a prompt of the person that begins with its first words', () => {
+  // Arrange
+  const whole = rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }]).text
+  const withOneMissing = rulesMessage([
+    { file: { name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' }, text: undefined },
+    { file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' },
+  ]).text
+  const question = '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. What does this line mean?'
+
+  // Act
+  const answers = [isRulesMessage(whole), isRulesMessage(withOneMissing), isRulesMessage(question), isRulesMessage('次へ')]
+
+  // Assert
+  expect(answers).toEqual([true, true, false, false])
 })
 
 // Value: protects=issue 101: scripts/rules is read as it is written: a name, a path and the harness of a file one
@@ -173,6 +196,11 @@ test('a command that acts on another app is held for the rules, and one that beg
     '$DW front&>/dev/null w-42',
     'sudo -u me /opt/homebrew/bin/agent-desktop click @e1',
     'nice bash -c "dw front w-42"',
+    'bash -c "$DW 2>/dev/null front w-42"',
+    '$DW >|/tmp/dw-out front w-42',
+    'eval "$DW" 2>/dev/null front w-42',
+    // A shell whose text is not behind -c: looked for in the text
+    'bash <<< "dw front w-42"',
   ]
   const notActing = [
     '$DW start --name demo',
@@ -203,7 +231,8 @@ test('a command that acts on another app is held for the rules, and one that beg
 // Value: protects=issue 101: a call that starts a walkthrough is recognised, so that the bridge can refuse an
 //   action chained to it (the session does not own the walkthrough before that call);
 //   fails_when=dw start or dw resume among a call's commands is missed (also behind command, xargs or bash -c,
-//   with a quoted name, with ";" right behind it, or with a redirection before it), or a sentence that only names
+//   with a quoted name, with ";" right behind it, or with a redirection before it, also one written ">|" and one
+//   inside a shell's text: CodeRabbit ran both past the check), or a sentence that only names
 //   dw start is taken for one: on the bar, or as the name of a test a session that owns nothing runs (pnpm test
 //   --grep "dw start && dw front", also behind nice);
 //   no_claim=a start inside a script file
@@ -219,6 +248,10 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     'bash -c "dw start; dw front w-42"',
     'command "$DW" 2>/dev/null start; "$DW" front w-42',
     "printf 'demo\\n' | xargs \"$DW\" start --name && \"$DW\" front w-42",
+    'bash -c "$DW 2>/dev/null start --name demo; agent-desktop press Return"',
+    '$DW >|/tmp/dw-out start --name demo; agent-desktop press Return',
+    'bash -lc "cd /tmp && $DW start --name demo"',
+    'bash <<< "dw start; dw front w-42"',
     '$DW say "dw start は済んでいます"',
     '$DW end',
     'pnpm test --grep "dw start && dw front w-42"',
@@ -229,5 +262,5 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
   const results = commands.map((command) => startsAWalkthrough(command))
 
   // Assert
-  expect(results).toEqual([true, true, true, true, true, true, true, true, true, false, false, false, false])
+  expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false])
 })
