@@ -5542,6 +5542,12 @@ cmd_start() {
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
   hold_lock "$BRIDGE/bridge.lock" 6 || return 1
+  # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
+  if ! rm -f "$DW_HOME/flow.txt"; then
+    release_lock 6
+    echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw start again" >&2
+    return 1
+  fi
   # The log of where this walkthrough's time goes: what an earlier walkthrough left goes into its record now, and
   # the new log starts once this session is the owner (timing_begin below), with the time this command began
   timing_archive
@@ -5553,7 +5559,7 @@ cmd_start() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 30 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
-  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/flow.txt" "$DW_HOME/place.json"
+  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
@@ -5783,7 +5789,7 @@ cmd_resume() {
 }
 
 cmd_end() {
-  local i debug_left=0 debug_ended="" old_hud
+  local i cleanup_failed=0 debug_ended="" old_hud
   mkdir -p "$BRIDGE"
   # A program left paused would hang its page or its request after the walkthrough: the Debug sessions
   # and the Debug browser end first. What could not be ended is said, the walkthrough ends all the same,
@@ -5795,7 +5801,7 @@ cmd_end() {
     # IDE's calls (minutes at worst), it would keep every other dw command and the HUD's hooks waiting
     hold_lock "$BRIDGE/bridge.lock" 6 || return 1
     release_lock 6
-    debug_end || { debug_left=1; echo "dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again" >&2; }
+    debug_end || { cleanup_failed=1; echo "dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again" >&2; }
     debug_ended=1
   fi
   # Acquire bridge.lock (fd 6) before dismantling the HUD or removing ownership files so a concurrent
@@ -5820,7 +5826,12 @@ cmd_end() {
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
-  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" "$DW_HOME/flow.txt" \
+  # Report a leftover flow without skipping ownership and agent-desktop cleanup.
+  if ! rm -f "$DW_HOME/flow.txt"; then
+    cleanup_failed=1
+    echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw end again" >&2
+  fi
+  rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/step" \
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \
     "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/place.json"
   rm -f "$BRIDGE/owner" "$BRIDGE/watch.gen" "$BRIDGE/harness" "$BRIDGE/tool-running"
@@ -5833,18 +5844,17 @@ cmd_end() {
   end_ad_session
   release_lock 6
   echo "ended: HUD closed, agent-desktop session ended (terminals from 'dw term open' stay open: dw term close -n NAME)"
-  # Read by cmd_clear: the walkthrough did end, although the status says something of dw debug is left
-  DW_END_DEBUG_LEFT=$debug_left
-  return "$debug_left"
+  # Tell cmd_clear that shutdown completed even if a Debug session or the flow remains.
+  DW_END_CLEANUP_FAILED=$cleanup_failed
+  return "$cleanup_failed"
 }
 
 # End the walkthrough and close the terminals it opened; a terminal still running a command is left open
 cmd_clear() {
   local d name
-  # A Debug session that could not be ended does not keep the walkthrough's windows open: only an end
-  # that did not happen at all stops here
-  DW_END_DEBUG_LEFT=0
-  cmd_end >/dev/null || [ "$DW_END_DEBUG_LEFT" = 1 ] || return 1
+  # Close the terminals after shutdown even when cleanup failed. Stop if shutdown itself was blocked.
+  DW_END_CLEANUP_FAILED=0
+  cmd_end >/dev/null || [ "$DW_END_CLEANUP_FAILED" = 1 ] || return 1
   echo "ended: HUD closed, agent-desktop session ended"
   for d in "$DW_HOME"/term/*/; do
     [ -d "$d" ] || continue
@@ -5852,7 +5862,7 @@ cmd_clear() {
     ( DW_CLEAR_CLOSING=1 "$0" term close -n "$name" ) 2>&1 | sed 's/^/  /'
   done
   echo "cleared: nothing of the walkthrough is left on screen (files you edited and app windows stay as they are)"
-  return "$DW_END_DEBUG_LEFT"
+  return "$DW_END_CLEANUP_FAILED"
 }
 
 # ---- handout: a record's pages as one file to share ----------------------------------------------
