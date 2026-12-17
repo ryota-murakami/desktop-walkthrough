@@ -1,7 +1,6 @@
 import type { EngineInterface, Register, RenderPropsOf, TurnStepChunk, TurnStepInput } from 'claude-code'
 
 import type { LiveDocument, Row, Text, ToolCall, TranscriptDocument } from '../packages/protocol/src/index'
-import { maskSecrets } from './secrets'
 import { noteTimingReplyText, noteTimingRequest, stateHome } from './timing'
 
 /**
@@ -46,7 +45,8 @@ const THOUGHT_FRESH_MS = 5000
 const THOUGHT_SLACK_MS = 300
 
 /**
- * Cut a long text down to its head and say how long the whole was; hide secrets in what is kept.
+ * Cut a long text down to its head and say how long the whole was. The text is kept as it is: a value is
+ * masked only when the Explainer is exported as a Handout (issue 113).
  *
  * Why it exists: a tool's result can be megabytes, and a Row shows its first lines and a count of
  * the rest. Called by {@link clipValue} for every text of a tool's input and result.
@@ -67,10 +67,9 @@ export function clipText(text: string, maxLines = HEAD_LINES, maxChars = HEAD_CH
     if (lines === maxLines && cut === -1) cut = at
     lines += 1
   }
-  if (cut === -1 && text.length <= maxChars) return maskSecrets(text)
+  if (cut === -1 && text.length <= maxChars) return text
   const end = Math.min(cut === -1 ? text.length : cut, maxChars)
-  // Masked with some text past the cut, so a secret that straddles it is still recognized whole
-  return { head: maskSecrets(text.slice(0, end + 256)).slice(0, end), lines, chars: text.length }
+  return { head: text.slice(0, end), lines, chars: text.length }
 }
 
 /**
@@ -203,10 +202,9 @@ const M = {
   aliases: new Map<string, string>(),
 }
 
-/** Text of a prompt or reply as a Row carries it: secrets hidden, an extreme length cut. */
+/** Text of a prompt or reply as a Row carries it: an extreme length cut. */
 function rowText(text: string): string {
-  const masked = maskSecrets(text)
-  return masked.length > TEXT_CHARS ? `${masked.slice(0, TEXT_CHARS)}…` : masked
+  return text.length > TEXT_CHARS ? `${text.slice(0, TEXT_CHARS)}…` : text
 }
 
 /** A tool call as a Row carries it. */
@@ -294,7 +292,7 @@ export function buildRow(id: string, captured: Captured): Row | undefined {
     }
     case 'CommandOutput': {
       const { command, args, text, isErrored } = captured.props
-      return { kind: 'command-output', id, command, args: maskSecrets(args), text: rowText(text), isErrored }
+      return { kind: 'command-output', id, command, args, text: rowText(text), isErrored }
     }
     case 'TurnDuration': {
       const { word, durationMs } = captured.props
@@ -308,9 +306,9 @@ export function buildRow(id: string, captured: Captured): Row | undefined {
       }
     }
     case 'InfoNotice':
-      return { kind: 'notice', id, text: maskSecrets(captured.props.text), command: captured.props.command }
+      return { kind: 'notice', id, text: captured.props.text, command: captured.props.command }
     case 'Log':
-      return { kind: 'log', id, plugin: captured.plugin, text: maskSecrets(captured.text.slice(0, LOG_CHARS)) }
+      return { kind: 'log', id, plugin: captured.plugin, text: captured.text.slice(0, LOG_CHARS) }
   }
 }
 
@@ -353,8 +351,8 @@ function dropEarlierDrawing(props: RenderPropsOf['UserMessage']) {
 /**
  * Keep what the terminal just drew for one row.
  *
- * Called by every drawing hook of {@link registerMirror}. It only stores references: cutting and
- * masking wait for {@link flushMirror}, so a Session without a HUD pays next to nothing.
+ * Called by every drawing hook of {@link registerMirror}. It only stores references: cutting waits
+ * for {@link flushMirror}, so a Session without a HUD pays next to nothing.
  */
 function capture(id: string, captured: Captured, now = Date.now()) {
   const known = M.captured.get(id)
@@ -574,8 +572,8 @@ export function captureTool(id: string, props: RenderPropsOf['ToolUse'], now = D
 /**
  * The Rows as they stand now, oldest first.
  *
- * Called by {@link flushMirror} when the Transcript changed. Cutting and masking happen here, for
- * the rows whose data changed since the last call.
+ * Called by {@link flushMirror} when the Transcript changed. Cutting happens here, for the rows
+ * whose data changed since the last call.
  */
 export function currentRows(): Row[] {
   for (const id of M.stale) {
@@ -812,7 +810,7 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     return next(e)
   })
   on('ui.render', { component: 'Spinner' }, ($, e, next) => {
-    setLive({ spinner: { word: maskSecrets(e.props.message ?? e.props.word), suffix: e.props.suffix, mode: e.props.mode } })
+    setLive({ spinner: { word: e.props.message ?? e.props.word, suffix: e.props.suffix, mode: e.props.mode } })
     return next(e)
   })
   on('ui.render', { component: 'PromptHint' }, ($, e, next) => {

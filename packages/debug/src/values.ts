@@ -1,8 +1,9 @@
 /**
  * Which run-time values a Pause shows, and how each is written: the ones the agent asked for, then
- * the ones the paused line names, six at most, each as one short line with secrets masked.
+ * the ones the paused line names, six at most, each as one short line: as it is for the user at the HUD
+ * ({@link valueLine}), and with secrets masked for a Handout ({@link handoutValueLine}; issue 113).
  *
- * `dw debug show` calls {@link chooseValues} with the frame's values, then {@link valueLine} on each.
+ * `dw debug show` calls {@link chooseValues} with the frame's values, then both on each.
  */
 import { maskSecrets } from '../../../hooks/secrets'
 import type { Value } from './backend'
@@ -301,7 +302,28 @@ export function splitValues(list: string): string[] {
 }
 
 /**
- * Writes one value as a Note and a page show it; `dw debug show` calls it on each chosen value.
+ * Writes one value as the HUD shows it (the Note and the page's own reader); `dw debug show` calls it on
+ * each chosen value.
+ *
+ * Why nothing is replaced: the plugin has one user, who asked to see the value (issue 113). What other
+ * people get is {@link handoutValueLine}.
+ *
+ * @param chosen - The value's name and text.
+ * @returns `name = value` on one line: white space collapsed, cut to 80 characters (79 and `…`).
+ * @example
+ * valueLine({ name: 'count', value: '3' })            // => 'count = 3'
+ * valueLine({ name: 'apiKey', value: '"ghp_abc"' })   // => 'apiKey = "ghp_abc"'
+ */
+export function valueLine(chosen: ChosenValue): string {
+  return cutValueLine(`${chosen.name} = ${chosen.value}`.replace(/\s+/g, ' ').trim())
+}
+
+/**
+ * Writes one value as a Handout shows it: the one place a value is masked (issue 113). `dw debug show`
+ * calls it on each chosen value, beside {@link valueLine}.
+ *
+ * Why it is made at the Pause and not when the Handout is exported: the mask needs the value before its
+ * cut (a credential cut at 80 characters can lose the part a shape is known by) and the value's name.
  *
  * @param chosen - The value's name and text.
  * @returns `name = value` on one line: white space collapsed, the value of a secret-named name, of
@@ -309,13 +331,17 @@ export function splitValues(list: string): string[] {
  *   preview (`body = Object {password: •••}`), and every secret-shaped text replaced with `•••`, cut
  *   to 80 characters (79 and `…`).
  * @example
- * valueLine({ name: 'count', value: '3' })          // => 'count = 3'
- * valueLine({ name: 'apiKey', value: '"ghp_…"' })   // => 'apiKey = •••'
+ * handoutValueLine({ name: 'count', value: '3' })          // => 'count = 3'
+ * handoutValueLine({ name: 'apiKey', value: '"ghp_…"' })   // => 'apiKey = •••'
  */
-export function valueLine(chosen: ChosenValue): string {
+export function handoutValueLine(chosen: ChosenValue): string {
   const isSecret = soundsSecret(chosen.name) || SECRET_SUPERGLOBAL.test(chosen.name)
   const shown = isSecret ? SECRET_MASK : maskSecretFields(chosen.value)
-  const line = maskSecrets(`${chosen.name} = ${shown}`.replace(/\s+/g, ' ').trim())
+  return cutValueLine(maskSecrets(`${chosen.name} = ${shown}`.replace(/\s+/g, ' ').trim()))
+}
+
+/** A value's line cut to 80 characters (79 and `…`), counted in whole characters. */
+function cutValueLine(line: string): string {
   const characters = [...line]
   if (characters.length <= VALUE_LINE_MAX_CHARS) return line
   return `${characters.slice(0, VALUE_LINE_MAX_CHARS - 1).join('')}…`

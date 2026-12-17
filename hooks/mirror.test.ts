@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import {
+  buildRow,
   captureGroup,
   captureReply,
   captureTool,
@@ -39,15 +40,87 @@ test('a long command output reaches the Mirror as its first lines and the size o
   expect(carried).toEqual({ head: 'line 1\nline 2', lines: 5, chars: 34 })
 })
 
-test('a secret in a tool result is hidden before it reaches the Mirror', () => {
+// Value: protects=issue 113: the Mirror shows a tool's result, a Prompt and a reply as they are, also when they hold a
+//   token: nothing is masked on the HUD;
+//   fails_when=clipValue, clipText or the row builder puts a text through a masker again (the Row shows `•••`), for a
+//   Prompt, a reply, or a tool's input and output (the output handed with the row, and the one kept from the result);
+//   no_claim=the bar and the feed (hooks/register.test.ts) and a Handout (scripts/handout-check)
+test('a tool result, a Prompt and a reply with a token in them reach the Mirror as they are', () => {
   // Arrange
-  const result = { stdout: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me`, interrupted: false }
+  const result = {
+    stdout: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me`,
+    interrupted: false,
+  }
+  const prompt = {
+    component: 'UserMessage',
+    props: { text: `send Authorization: Bearer ${TOKEN}`, origin: { kind: 'human' } },
+  }
+  const reply = {
+    component: 'AssistantMessage',
+    props: { text: `I sent Authorization: Bearer ${TOKEN}`, isFirstOfReply: true },
+  }
+  // A call whose output the terminal hands with the row, and one whose output the Bridge kept from the result
+  const shown = {
+    component: 'ToolUse',
+    props: {
+      tool: 'Bash',
+      input: { command: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me` },
+      isRunning: false,
+      isInterrupted: false,
+      isErrored: false,
+      output: { stdout: `Authorization: Bearer ${TOKEN}` },
+    },
+  }
+  const kept = {
+    component: 'ToolUse',
+    props: {
+      tool: 'Bash',
+      input: { command: 'env' },
+      isRunning: false,
+      isInterrupted: false,
+      isErrored: false,
+    },
+    result: { output: { stdout: `API_KEY=${TOKEN}` } },
+  }
 
   // Act
   const carried = clipValue(result)
+  const rows = [
+    buildRow('p1', prompt as never),
+    buildRow('r1', reply as never),
+    buildRow('t1', shown as never),
+    buildRow('t2', kept as never),
+  ]
 
   // Assert
-  expect(carried).toEqual({ stdout: "curl -H 'Authorization: Bearer •••' https://api.test/me", interrupted: false })
+  expect(carried).toEqual({
+    stdout: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me`,
+    interrupted: false,
+  })
+  expect(rows).toEqual([
+    { kind: 'prompt', id: 'p1', text: `send Authorization: Bearer ${TOKEN}`, origin: 'human' },
+    { kind: 'reply', id: 'r1', text: `I sent Authorization: Bearer ${TOKEN}`, isFirstOfReply: true },
+    {
+      kind: 'tool',
+      id: 't1',
+      tool: 'Bash',
+      input: { command: `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me` },
+      isRunning: false,
+      isErrored: false,
+      isInterrupted: false,
+      output: { stdout: `Authorization: Bearer ${TOKEN}` },
+    },
+    {
+      kind: 'tool',
+      id: 't2',
+      tool: 'Bash',
+      input: { command: 'env' },
+      isRunning: false,
+      isErrored: false,
+      isInterrupted: false,
+      output: { stdout: `API_KEY=${TOKEN}` },
+    },
+  ])
 })
 
 test('a long list in a tool result is cut and says how many items were left out', () => {
@@ -123,7 +196,7 @@ test('a row that follows the redraw of one earlier row still goes last', () => {
   expect(placement.order).toEqual(['a', 'b', 'c', 'new'])
 })
 
-test('the spinner line counts streamed text, thinking and tool arguments, and nothing for the engine\'s own items', () => {
+test("the spinner line counts streamed text, thinking and tool arguments, and nothing for the engine's own items", () => {
   // Arrange
   const chunks = [
     { kind: 'text', index: 0, text: 'done' },
@@ -134,7 +207,7 @@ test('the spinner line counts streamed text, thinking and tool arguments, and no
   ] as const
 
   // Act
-  const chars = chunks.map(chunk => chunkChars(chunk))
+  const chars = chunks.map((chunk) => chunkChars(chunk))
 
   // Assert
   expect(chars).toEqual([4, 3, 7, 0, 0])
@@ -151,7 +224,12 @@ const call = (id: string, tool: string, input: unknown) => ({
 })
 
 /** A folded run as the terminal hands it to its line. */
-const run = (calls: ReturnType<typeof call>[], isActive: boolean) => ({ calls, isActive, isExpanded: false, isCallsOnly: true })
+const run = (calls: ReturnType<typeof call>[], isActive: boolean) => ({
+  calls,
+  isActive,
+  isExpanded: false,
+  isCallsOnly: true,
+})
 
 test('a call drawn on its own while its input arrives is shown once after it joins a folded run', () => {
   // Arrange
@@ -163,7 +241,7 @@ test('a call drawn on its own while its input arrives is shown once after it joi
   captureGroup('run-1', run([call('call-1', 'Bash', { command: 'ls src' })], true))
 
   // Assert
-  expect(currentRows().map(row => `${row.kind} ${row.id}`)).toEqual(['tool-group run-1', 'tool call-2'])
+  expect(currentRows().map((row) => `${row.kind} ${row.id}`)).toEqual(['tool-group run-1', 'tool call-2'])
 })
 
 test('a folded run drawn again under a new id is shown once, where it stood', () => {
@@ -176,7 +254,10 @@ test('a folded run drawn again under a new id is shown once, where it stood', ()
   captureGroup('run-once-whole', run([call('call-1', 'Read', { file_path: 'a.ts' })], true))
 
   // Assert
-  expect(currentRows().map(row => `${row.kind} ${row.id}`)).toEqual(['tool-group run-once-whole', 'tool call-2'])
+  expect(currentRows().map((row) => `${row.kind} ${row.id}`)).toEqual([
+    'tool-group run-once-whole',
+    'tool call-2',
+  ])
 })
 
 test('a folded run says how long the model thought inside it', () => {
@@ -193,7 +274,15 @@ test('a folded run says how long the model thought inside it', () => {
     {
       kind: 'tool-group',
       id: 'run-1',
-      calls: [{ tool: 'Read', input: { file_path: 'a.ts' }, isRunning: false, isErrored: false, isInterrupted: false }],
+      calls: [
+        {
+          tool: 'Read',
+          input: { file_path: 'a.ts' },
+          isRunning: false,
+          isErrored: false,
+          isInterrupted: false,
+        },
+      ],
       isActive: true,
       thoughtMs: 19200,
     },
@@ -209,7 +298,9 @@ test('thinking that ends before the terminal draws its run is given to that run'
   captureGroup('run-1', run([], false))
 
   // Assert
-  expect(currentRows()).toEqual([{ kind: 'tool-group', id: 'run-1', calls: [], isActive: false, thoughtMs: 8200 }])
+  expect(currentRows()).toEqual([
+    { kind: 'tool-group', id: 'run-1', calls: [], isActive: false, thoughtMs: 8200 },
+  ])
 })
 
 test('a run that holds no call and no thinking shows nothing', () => {
@@ -233,9 +324,9 @@ test('a run that goes on under a new id keeps the thinking it held', () => {
   captureGroup('run-once-whole', run([call('call-1', 'Read', { file_path: 'a.ts' })], true))
 
   // Assert
-  expect(currentRows().map(row => (row.kind === 'tool-group' ? `${row.id} ${row.thoughtMs}` : row.kind))).toEqual([
-    'run-once-whole 8200',
-  ])
+  expect(
+    currentRows().map((row) => (row.kind === 'tool-group' ? `${row.id} ${row.thoughtMs}` : row.kind)),
+  ).toEqual(['run-once-whole 8200'])
 })
 
 test('a folded call that the ctrl+o view draws in full stays folded', () => {
@@ -247,16 +338,24 @@ test('a folded call that the ctrl+o view draws in full stays folded', () => {
   captureTool('call-1', { ...call('call-1', 'Read', { file_path: 'a.ts' }), isExpanded: true })
 
   // Assert
-  expect(currentRows().map(row => `${row.kind} ${row.id}`)).toEqual(['tool-group run-1'])
+  expect(currentRows().map((row) => `${row.kind} ${row.id}`)).toEqual(['tool-group run-1'])
 })
 
 test('a call that ran says how long the terminal showed it running', () => {
   // Arrange
   resetMirror()
-  captureTool('call-1', { ...call('call-1', 'Bash', { command: 'pnpm build' }), isRunning: true, isExpanded: false }, 10_000)
+  captureTool(
+    'call-1',
+    { ...call('call-1', 'Bash', { command: 'pnpm build' }), isRunning: true, isExpanded: false },
+    10_000,
+  )
 
   // Act
-  captureTool('call-1', { ...call('call-1', 'Bash', { command: 'pnpm build' }), isExpanded: false, output: { stdout: 'ok' } }, 51_000)
+  captureTool(
+    'call-1',
+    { ...call('call-1', 'Bash', { command: 'pnpm build' }), isExpanded: false, output: { stdout: 'ok' } },
+    51_000,
+  )
 
   // Assert
   expect(currentRows()).toEqual([
@@ -284,7 +383,7 @@ test('a reply the terminal draws again under its own id after a compaction is sh
   captureReply('2f84b0e2-79df-4460-9d7e-bf56f6a1f31b', { text: 'Tests pass.', isFirstOfReply: true })
 
   // Assert
-  expect(currentRows().map(row => `${row.kind} ${row.id}`)).toEqual([
+  expect(currentRows().map((row) => `${row.kind} ${row.id}`)).toEqual([
     'reply 2f84b0e2-79df-4460-9d7e-000000000000',
     'tool call-1',
   ])
@@ -299,7 +398,10 @@ test('two blocks of one reply stay two rows', () => {
   captureReply('2f84b0e2-79df-4460-9d7e-000000000001', { text: 'Then the result.', isFirstOfReply: false })
 
   // Assert
-  expect(currentRows().map(row => (row.kind === 'reply' ? row.text : row.kind))).toEqual(['First the plan.', 'Then the result.'])
+  expect(currentRows().map((row) => (row.kind === 'reply' ? row.text : row.kind))).toEqual([
+    'First the plan.',
+    'Then the result.',
+  ])
 })
 
 // Value: protects=issue 80: with no effort chosen (no agent-effort file), a walkthrough step the session sends at
@@ -338,7 +440,7 @@ test('the effort dw effort chose replaces the harder level of a walkthrough step
 // Value: protects=issue 80: dw effort session sends every step at the session's own effort, xhigh included;
 //   fails_when=session is read as an unknown word (medium) or as any level;
 //   no_claim=none beyond protects
-test('dw effort session leaves a walkthrough step at the session\'s own effort', () => {
+test("dw effort session leaves a walkthrough step at the session's own effort", () => {
   // Arrange
   const setting = 'session\n'
 
@@ -392,7 +494,7 @@ test('an unknown word in the effort file sends a walkthrough step at medium', ()
   const words = ['fast\n', 'xhigh\n', '']
 
   // Act
-  const sent = words.map(word => walkthroughEffort('xhigh', word))
+  const sent = words.map((word) => walkthroughEffort('xhigh', word))
 
   // Assert
   expect(sent).toEqual(['medium', 'medium', 'medium'])

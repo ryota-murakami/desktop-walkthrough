@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { waitsWhileTyping } from './commands'
-import { classifyTool, isStaleStopCommand, maskSecrets, showsToolOnBar } from './register'
+import { classifyTool, isStaleStopCommand, showsToolOnBar } from './register'
+import { maskSecrets } from './secrets'
 import { isSkillCommand, timingLine, timingTag, timingToolDetail } from './timing'
 
 // Fake credentials are assembled at run time so secret scanners (gitleaks, gstack-redact) do not
@@ -12,7 +13,7 @@ const GITHUB_TOKEN = ['ghp', 'y'.repeat(36)].join('_')
 const SEARCH_KEY = ['tvly', 'dev', 'z'.repeat(32)].join('-')
 const OPAQUE = ['k9f3a7c1', 'e5b2d8f6', 'a4c0'].join('')
 
-test('the mirror hides the signature of a signed verification link', () => {
+test("the Handout's masker hides the signature of a signed verification link", () => {
   // Arrange
   const command = `open 'https://app.test/email/verify/1/abc?expires=1&signature=${SIGNATURE}'`
 
@@ -23,7 +24,7 @@ test('the mirror hides the signature of a signed verification link', () => {
   expect(shown).toBe("open 'https://app.test/email/verify/1/abc?expires=1&signature=•••'")
 })
 
-test('the mirror hides a bearer token written into a curl command', () => {
+test("the Handout's masker hides a bearer token written into a curl command", () => {
   // Arrange
   const command = `curl -H 'Authorization: Bearer ${TOKEN}' https://api.test/me`
 
@@ -34,7 +35,7 @@ test('the mirror hides a bearer token written into a curl command', () => {
   expect(shown).toBe("curl -H 'Authorization: Bearer •••' https://api.test/me")
 })
 
-test('the mirror keeps a command that reads its token from 1Password readable', () => {
+test("the Handout's masker keeps a command that reads its token from 1Password readable", () => {
   // Arrange
   const command = `API_TOKEN="$(op read 'op://Personal/item/credential')" && curl -H "Authorization: Bearer $API_TOKEN" https://api.test/me`
 
@@ -45,7 +46,7 @@ test('the mirror keeps a command that reads its token from 1Password readable', 
   expect(shown).toBe(command)
 })
 
-test('the mirror hides an Anthropic API key but keeps its prefix', () => {
+test("the Handout's masker hides an Anthropic API key but keeps its prefix", () => {
   // Arrange
   const text = `export ANTHROPIC_KEY_FILE=/dev/null; echo ${ANTHROPIC_KEY}`
 
@@ -56,7 +57,7 @@ test('the mirror hides an Anthropic API key but keeps its prefix', () => {
   expect(shown).toBe('export ANTHROPIC_KEY_FILE=/dev/null; echo sk-ant-•••')
 })
 
-test('the mirror hides a GitHub token pasted into a remote URL', () => {
+test("the Handout's masker hides a GitHub token pasted into a remote URL", () => {
   // Arrange
   const command = `git remote set-url origin https://${GITHUB_TOKEN}@github.com/acme/app.git`
 
@@ -67,7 +68,7 @@ test('the mirror hides a GitHub token pasted into a remote URL', () => {
   expect(shown).toBe('git remote set-url origin https://ghp_•••@github.com/acme/app.git')
 })
 
-test('the mirror hides a machine-made value of a secret variable and keeps its name', () => {
+test("the Handout's masker hides a machine-made value of a secret variable and keeps its name", () => {
   // Arrange
   const command = `SESSION_SECRET=${OPAQUE} node server.js`
 
@@ -78,7 +79,7 @@ test('the mirror hides a machine-made value of a secret variable and keeps its n
   expect(shown).toBe('SESSION_SECRET=••• node server.js')
 })
 
-test('the mirror leaves a local database password that is a plain word readable', () => {
+test("the Handout's masker leaves a local database password that is a plain word readable", () => {
   // Arrange
   const command = 'PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432'
 
@@ -89,7 +90,7 @@ test('the mirror leaves a local database password that is a plain word readable'
   expect(shown).toBe('PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432')
 })
 
-test('the mirror leaves the token a listing continues from readable', () => {
+test("the Handout's masker leaves the token a listing continues from readable", () => {
   // Arrange
   const command = `curl "https://api.test/v1/items?pageSize=50&pageToken=${OPAQUE}"`
 
@@ -100,9 +101,10 @@ test('the mirror leaves the token a listing continues from readable', () => {
   expect(shown).toBe(command)
 })
 
-test('the mirror leaves commit hashes and ordinary commands unchanged', () => {
+test("the Handout's masker leaves commit hashes and ordinary commands unchanged", () => {
   // Arrange
-  const command = 'git show 85c2a72f1e0b9d3c4a5b6c7d8e9f0a1b2c3d4e5f --stat && php artisan test --filter=Chapter10'
+  const command =
+    'git show 85c2a72f1e0b9d3c4a5b6c7d8e9f0a1b2c3d4e5f --stat && php artisan test --filter=Chapter10'
 
   // Act
   const shown = maskSecrets(command)
@@ -276,7 +278,7 @@ test('looking at a file outside the skill keeps the state already shown', () => 
   expect(toolClass).toBeUndefined()
 })
 
-test('the mirror hides an API key that a link carries under the service\'s own parameter name', () => {
+test("the Handout's masker hides an API key that a link carries under the service's own parameter name", () => {
   // Arrange: what a process list shows of a server started with its key in the address
   const line = `npm exec mcp-remote https://mcp.search.test/mcp/?searchApiKey=${OPAQUE}`
 
@@ -287,7 +289,7 @@ test('the mirror hides an API key that a link carries under the service\'s own p
   expect(shown).toBe('npm exec mcp-remote https://mcp.search.test/mcp/?searchApiKey=•••')
 })
 
-test('the mirror hides a search API key wherever it stands', () => {
+test("the Handout's masker hides a search API key wherever it stands", () => {
   // Arrange
   const line = `export KEY_FOR_SEARCH="${SEARCH_KEY}"`
 
@@ -298,7 +300,7 @@ test('the mirror hides a search API key wherever it stands', () => {
   expect(shown).toBe('export KEY_FOR_SEARCH="tvly-dev-•••"')
 })
 
-test('the mirror leaves a page number and a sort key in a link readable', () => {
+test("the Handout's masker leaves a page number and a sort key in a link readable", () => {
   // Arrange
   const link = 'https://app.test/items?page=12&sortkey=created_at&zipcode=1500001'
 
@@ -452,15 +454,22 @@ async function setupBridgeHarness(
     aborted.push(e.turnId)
     return { value: undefined }
   })
-  hook('session.append', async (_: unknown, e: { message?: { content?: { text?: string }[] } }, next: (arg: unknown) => Promise<unknown>) => {
-    const text = e.message?.content?.[0]?.text ?? ''
-    if (onAppend) {
-      const deny = await onAppend(text)
-      if (deny !== undefined) return { deny }
-    }
-    appended.push(text)
-    return next(e)
-  })
+  hook(
+    'session.append',
+    async (
+      _: unknown,
+      e: { message?: { content?: { text?: string }[] } },
+      next: (arg: unknown) => Promise<unknown>,
+    ) => {
+      const text = e.message?.content?.[0]?.text ?? ''
+      if (onAppend) {
+        const deny = await onAppend(text)
+        if (deny !== undefined) return { deny }
+      }
+      appended.push(text)
+      return next(e)
+    },
+  )
   hook('prompt.submit', async (_: unknown, e: { text?: string }) => {
     const text = e.text ?? ''
     if (onSubmit) {
@@ -498,13 +507,41 @@ async function setupBridgeHarness(
     writeFile,
     appendFile,
     readFile,
-    statBlocker: { set: fn => { onStat = fn } },
-    readBlocker: { set: (fn: ((path: string) => Promise<void>) | undefined) => { onRead = fn } },
-    writeBlocker: { set: (fn: ((path: string, text: string) => Promise<void>) | undefined) => { onWrite = fn } },
-    appendBehavior: { set: fn => { onAppend = fn } },
-    submitBehavior: { set: fn => { onSubmit = fn } },
-    toolRunBehavior: { set: fn => { onToolRun = fn } },
-    toolCallBehavior: { set: fn => { onToolCall = fn } },
+    statBlocker: {
+      set: (fn) => {
+        onStat = fn
+      },
+    },
+    readBlocker: {
+      set: (fn: ((path: string) => Promise<void>) | undefined) => {
+        onRead = fn
+      },
+    },
+    writeBlocker: {
+      set: (fn: ((path: string, text: string) => Promise<void>) | undefined) => {
+        onWrite = fn
+      },
+    },
+    appendBehavior: {
+      set: (fn) => {
+        onAppend = fn
+      },
+    },
+    submitBehavior: {
+      set: (fn) => {
+        onSubmit = fn
+      },
+    },
+    toolRunBehavior: {
+      set: (fn) => {
+        onToolRun = fn
+      },
+    },
+    toolCallBehavior: {
+      set: (fn) => {
+        onToolCall = fn
+      },
+    },
     setRunningTurn: async (engine, turnId) => {
       await engine.turn.start({ turnId } as never)
     },
@@ -550,7 +587,9 @@ test('an inbox message during a running turn reaches session.append at the next 
   await h.clock.advance(100)
 
   // Assert
-  expect(h.appended).toEqual(['The user sent this message from the HUD while you were working:\n質問があります'])
+  expect(h.appended).toEqual([
+    'The user sent this message from the HUD while you were working:\n質問があります',
+  ])
   const ack = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as { kind?: string; offset?: number }
   expect(ack.kind).toBe('inbox')
   expect(ack.offset).toBe(expectedBytes)
@@ -599,14 +638,19 @@ test("a card's press queued while Stop is set does not reach the session and doe
   const stopWhileStopped = h.readFile(`${h.bridge}/stop`)
   const ackWhileStopped = h.readFile(`${h.bridge}/ack`)
   h.writeFile(`${h.bridge}/stop`, 'off')
-  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"card":true,"text":"[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）"}\n')
+  h.appendFile(
+    `${h.bridge}/inbox.jsonl`,
+    '{"card":true,"text":"[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）"}\n',
+  )
   await h.clock.advance(100)
 
   // Assert
   expect(submittedWhileStopped).toEqual([])
   expect(stopWhileStopped).toBe('on')
   expect(ackWhileStopped).toBe(undefined)
-  expect(h.submitted).toEqual(['[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）'])
+  expect(h.submitted).toEqual([
+    '[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）',
+  ])
 })
 
 // Value: protects=issue 71: a Stop that comes while a card's press is on its way stays set: pressed after the Bridge
@@ -624,7 +668,7 @@ test("a Stop that comes while a card's press is on its way stays set", async ($,
 
   // Act: Stop is set between the Bridge's two looks at it for the line
   let stopReads = 0
-  h.readBlocker.set(async path => {
+  h.readBlocker.set(async (path) => {
     if (path === `${h.bridge}/stop` && ++stopReads === 2) h.writeFile(`${h.bridge}/stop`, 'on')
   })
   h.appendFile(`${h.bridge}/inbox.jsonl`, pressed)
@@ -707,10 +751,10 @@ test('a running fast-timer tick skips overlapping ticks and resumes on the next 
   await h.clock.advance(600)
   let releaseStat!: () => void
   let stalledOnce = false
-  h.statBlocker.set(async path => {
+  h.statBlocker.set(async (path) => {
     if (!stalledOnce && path === `${h.bridge}/control.jsonl`) {
       stalledOnce = true
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve) => {
         releaseStat = resolve
       })
     }
@@ -721,9 +765,13 @@ test('a running fast-timer tick skips overlapping ticks and resumes on the next 
   // then append Stop and verify the NEXT tick aborts turn-overlap (proving controlPolling cleared).
   h.fsCalls.length = 0
   await h.clock.advance(100)
-  const controlCallsDuringStall = h.fsCalls.filter(c => c.op === 'stat' && c.path === `${h.bridge}/control.jsonl`).length
+  const controlCallsDuringStall = h.fsCalls.filter(
+    (c) => c.op === 'stat' && c.path === `${h.bridge}/control.jsonl`,
+  ).length
   await h.clock.advance(100)
-  const controlCallsAfterSkippedTick = h.fsCalls.filter(c => c.op === 'stat' && c.path === `${h.bridge}/control.jsonl`).length
+  const controlCallsAfterSkippedTick = h.fsCalls.filter(
+    (c) => c.op === 'stat' && c.path === `${h.bridge}/control.jsonl`,
+  ).length
   releaseStat()
   await Promise.resolve()
   await Promise.resolve()
@@ -765,10 +813,15 @@ test('an inbox message whose delivery throws twice is retried and delivered once
 
   // Assert
   expect(attempts).toBe(3)
-  expect(h.appended).toEqual(['The user sent this message from the HUD while you were working:\n再試行テスト'])
+  expect(h.appended).toEqual([
+    'The user sent this message from the HUD while you were working:\n再試行テスト',
+  ])
   expect(ackAfterFail1).toBeUndefined()
   expect(ackAfterFail2).toBeUndefined()
-  const ackAfterSuccess = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as { kind?: string; offset?: number }
+  const ackAfterSuccess = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as {
+    kind?: string
+    offset?: number
+  }
   expect(ackAfterSuccess.kind).toBe('inbox')
   expect(ackAfterSuccess.offset).toBe(expectedBytes)
   expect(h.readFile(`${h.bridge}/errors.txt`)).toBeUndefined()
@@ -804,8 +857,8 @@ test('an inbox message that fails five times is skipped with one error line and 
     .trim()
     .split('\n')
     .filter(Boolean)
-    .map(l => JSON.parse(l) as { role: string; text: string })
-  expect(feedRows.some(r => r.role === 'hud' && r.text === '✉️ メッセージを渡せませんでした')).toBe(true)
+    .map((l) => JSON.parse(l) as { role: string; text: string })
+  expect(feedRows.some((r) => r.role === 'hud' && r.text === '✉️ メッセージを渡せませんでした')).toBe(true)
 })
 
 // Value: protects=state.json written by the Bridge advertises tools: true so the HUD enables bridge/tool-running reads;
@@ -819,7 +872,10 @@ test('state.json written by this Bridge advertises tools: true', async ($, on) =
   await h.clock.advance(600)
 
   // Assert
-  const state = JSON.parse(h.readFile(`${h.bridge}/state.json`) ?? '{}') as { tools?: boolean; sessionId?: string }
+  const state = JSON.parse(h.readFile(`${h.bridge}/state.json`) ?? '{}') as {
+    tools?: boolean
+    sessionId?: string
+  }
   expect(state.tools).toBe(true)
   expect(state.sessionId).toBe('sess-15')
 })
@@ -882,7 +938,7 @@ test('two overlapping tool.run calls report count 2 and revert to the earlier ca
   const resolvers: (() => void)[] = []
   let notifyReady: (() => void) | undefined
   h.toolRunBehavior.set(async () => {
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       resolvers.push(resolve)
       notifyReady?.()
     })
@@ -891,7 +947,7 @@ test('two overlapping tool.run calls report count 2 and revert to the earlier ca
   const waitForResolver = (count: number, dispatch: Promise<unknown>) =>
     withTimerDeadline(
       Promise.race([
-        new Promise<void>(resolve => {
+        new Promise<void>((resolve) => {
           if (resolvers.length >= count) {
             resolve()
             return
@@ -907,7 +963,7 @@ test('two overlapping tool.run calls report count 2 and revert to the earlier ca
           () => {
             throw new Error(`tool.run settled before reaching resolver #${count}`)
           },
-          err => {
+          (err) => {
             throw err
           },
         ),
@@ -966,7 +1022,7 @@ test('two overlapping tool.run calls keep the newer call when the earlier call e
   const resolvers: (() => void)[] = []
   let notifyReady: (() => void) | undefined
   h.toolRunBehavior.set(async () => {
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       resolvers.push(resolve)
       notifyReady?.()
     })
@@ -975,7 +1031,7 @@ test('two overlapping tool.run calls keep the newer call when the earlier call e
   const waitForResolver = (count: number, dispatch: Promise<unknown>) =>
     withTimerDeadline(
       Promise.race([
-        new Promise<void>(resolve => {
+        new Promise<void>((resolve) => {
           if (resolvers.length >= count) {
             resolve()
             return
@@ -991,7 +1047,7 @@ test('two overlapping tool.run calls keep the newer call when the earlier call e
           () => {
             throw new Error(`tool.run settled before reaching resolver #${count}`)
           },
-          err => {
+          (err) => {
             throw err
           },
         ),
@@ -1129,7 +1185,7 @@ test('Stop in control.jsonl still aborts the running turn when reading inbox.jso
   await h.setRunningTurn($, 'turn-inbox-err')
   await h.clock.advance(600)
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"unreadable"}\n')
-  h.readBlocker.set(async path => {
+  h.readBlocker.set(async (path) => {
     if (path === `${h.bridge}/inbox.jsonl`) throw new Error('EACCES')
   })
 
@@ -1149,7 +1205,7 @@ test('an auxiliary stop write failure after prompt.submit succeeds does not retr
   const h = await setupBridgeHarness($, on)
   h.writeFile(`${h.bridge}/stop`, 'on')
   await h.clock.advance(600)
-  h.writeBlocker.set(async path => {
+  h.writeBlocker.set(async (path) => {
     if (path === `${h.bridge}/stop`) throw new Error('EIO')
   })
 
@@ -1206,8 +1262,14 @@ test('same-owner heartbeat recovery preserves unread inbox offset and delivers m
   await h.clock.advance(100)
 
   // Assert
-  expect(h.appended).toEqual(['The user sent this message from the HUD while you were working:\n復旧直後のメッセージ'])
-  const ack = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as { kind?: string; startOffset?: number; offset?: number }
+  expect(h.appended).toEqual([
+    'The user sent this message from the HUD while you were working:\n復旧直後のメッセージ',
+  ])
+  const ack = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as {
+    kind?: string
+    startOffset?: number
+    offset?: number
+  }
   expect(ack.kind).toBe('inbox')
   expect(ack.startOffset).toBe(0)
   expect(ack.offset).toBe(expectedBytes)
@@ -1224,7 +1286,7 @@ test('Stop processed while prompt.submit is pending aborts immediately and stays
   await h.clock.advance(600)
   let releaseSubmit: (() => void) | undefined
   h.submitBehavior.set(async () => {
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       releaseSubmit = resolve
     })
     return false
@@ -1255,14 +1317,14 @@ test('Stop aborts immediately even when feed writes fail and inbox read stalls',
   await h.setRunningTurn($, 'turn-stall-and-feed-err')
   await h.clock.advance(600)
   let releaseInboxRead: (() => void) | undefined
-  h.readBlocker.set(async path => {
+  h.readBlocker.set(async (path) => {
     if (path === `${h.bridge}/inbox.jsonl`) {
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve) => {
         releaseInboxRead = resolve
       })
     }
   })
-  h.writeBlocker.set(async path => {
+  h.writeBlocker.set(async (path) => {
     if (path === `${h.bridge}/feed.jsonl`) throw new Error('EIO')
   })
 
@@ -1292,7 +1354,7 @@ test('a transient non-ENOENT stat error on inbox.jsonl preserves the committed c
 
   // Act: fail stat once with EACCES, then recover
   let failOnce = true
-  h.statBlocker.set(async path => {
+  h.statBlocker.set(async (path) => {
     if (path === `${h.bridge}/inbox.jsonl` && failOnce) {
       failOnce = false
       throw new Error('EACCES: permission denied')
@@ -1315,7 +1377,7 @@ test('a displaced owner discards shared-file completion writes after prompt.subm
   await h.clock.advance(600)
   let releaseSubmit: (() => void) | undefined
   h.submitBehavior.set(async () => {
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       releaseSubmit = resolve
     })
     return false
@@ -1348,11 +1410,11 @@ test('a tool that starts during a HUD heartbeat gap is published to bridge/tool-
 
   let releaseTool: (() => void) | undefined
   let readyResolve: (() => void) | undefined
-  const toolReady = new Promise<void>(resolve => {
+  const toolReady = new Promise<void>((resolve) => {
     readyResolve = resolve
   })
   h.toolRunBehavior.set(async () => {
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       releaseTool = resolve
       readyResolve?.()
     })
@@ -1408,7 +1470,7 @@ test('Stop polling activates immediately even when inbox.jsonl stat fails during
   h.writeFile(`${h.bridge}/control.jsonl`, '')
   h.writeFile(`${h.bridge}/inbox.jsonl`, '')
   await h.setRunningTurn($, 'turn-inbox-init-err')
-  h.statBlocker.set(async path => {
+  h.statBlocker.set(async (path) => {
     if (path === `${h.bridge}/inbox.jsonl`) throw new Error('EACCES: inbox unreadable')
   })
 
@@ -1430,7 +1492,7 @@ test('losing ownership during a fifth retry ends the inbox batch without deliver
   await h.setRunningTurn($, 'turn-batch-handoff')
   await h.clock.advance(600)
   let attempts = 0
-  h.appendBehavior.set(async text => {
+  h.appendBehavior.set(async (text) => {
     if (text.includes('line-1')) {
       attempts += 1
       if (attempts === 5) {
@@ -1461,7 +1523,7 @@ test('a transient stat failure on bridge/owner preserves unread inbox lines with
   await h.setRunningTurn($, 'turn-owner-stat')
   await h.clock.advance(600)
   let failOwnerStatOnce = true
-  h.statBlocker.set(async path => {
+  h.statBlocker.set(async (path) => {
     if (path === `${h.bridge}/owner` && failOwnerStatOnce) {
       failOwnerStatOnce = false
       throw new Error('EIO: transient stat failure')
@@ -1475,7 +1537,9 @@ test('a transient stat failure on bridge/owner preserves unread inbox lines with
   await h.clock.advance(100)
 
   // Assert
-  expect(h.appended).toEqual(['The user sent this message from the HUD while you were working:\n落ちないメッセージ'])
+  expect(h.appended).toEqual([
+    'The user sent this message from the HUD while you were working:\n落ちないメッセージ',
+  ])
 })
 
 // Value: protects=a partial (newline-less) control.jsonl write appended while prompt.submit is pending keeps bridge/stop on conservatively;
@@ -1645,8 +1709,8 @@ test('classifyTool recognizes all desktop-walkthrough check scripts and hud-test
   ]
 
   // Act
-  const skillClasses = skillCommands.map(command => classifyTool('Bash', { command }))
-  const otherClasses = otherCommands.map(command => classifyTool('Bash', { command }))
+  const skillClasses = skillCommands.map((command) => classifyTool('Bash', { command }))
+  const otherClasses = otherCommands.map((command) => classifyTool('Bash', { command }))
 
   // Assert
   expect(skillClasses).toEqual(skillCommands.map(() => 'skill'))
@@ -1667,13 +1731,15 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   await h.clock.advance(100)
   const toolAtDuringWait = h.readFile(`${h.bridge}/tool-at`)
   const toolClassDuringWait = h.readFile(`${h.bridge}/tool-class`)
-  const writesDuringWait = h.fsCalls.filter(c => c.op === 'write' && c.path === `${h.bridge}/tool-at`).length
+  const writesDuringWait = h.fsCalls.filter(
+    (c) => c.op === 'write' && c.path === `${h.bridge}/tool-at`,
+  ).length
   // End typing and let the 500 ms wait tick finish
   h.files.delete(`${h.home}/typing`)
   await h.clock.advance(500)
   await pending
   const toolClassAfterWait = h.readFile(`${h.bridge}/tool-class`)
-  const writesAfterWait = h.fsCalls.filter(c => c.op === 'write' && c.path === `${h.bridge}/tool-at`).length
+  const writesAfterWait = h.fsCalls.filter((c) => c.op === 'write' && c.path === `${h.bridge}/tool-at`).length
 
   // Assert
   expect(toolAtDuringWait).not.toBeUndefined()
@@ -1765,8 +1831,8 @@ test('only the commands that act on another app are named as waiting while the p
   ]
 
   // Act
-  const actingResults = acting.map(command => waitsWhileTyping(command))
-  const showingResults = showing.map(command => waitsWhileTyping(command))
+  const actingResults = acting.map((command) => waitsWhileTyping(command))
+  const showingResults = showing.map((command) => waitsWhileTyping(command))
 
   // Assert
   expect(actingResults).toEqual(acting.map(() => true))
@@ -1787,17 +1853,21 @@ test('while the person types, a line for the bar runs at once and a click waits 
   let clickDone = false
 
   // Act: three commands start while typing is on; 600 ms pass (more than one look of the wait)
-  const say = $.tool.call({ tool: 'Bash', command: '$DW say "答えを右のページに出しました"' } as never).then(result => {
-    sayDone = true
-    return result
-  })
+  const say = $.tool
+    .call({ tool: 'Bash', command: '$DW say "答えを右のページに出しました"' } as never)
+    .then((result) => {
+      sayDone = true
+      return result
+    })
   const write = $.tool
     .call({ tool: 'Bash', command: 'cat >> ~/.config/desktop-walkthrough/walkthroughs/x/README.md' } as never)
-    .then(result => {
+    .then((result) => {
       writeDone = true
       return result
     })
-  const click = $.tool.call({ tool: 'Bash', command: '$DW ad click @e1' } as never).then(() => (clickDone = true))
+  const click = $.tool
+    .call({ tool: 'Bash', command: '$DW ad click @e1' } as never)
+    .then(() => (clickDone = true))
   await h.clock.advance(600)
   const duringTyping = { sayDone, writeDone, clickDone }
   // The typing ends
@@ -1805,7 +1875,7 @@ test('while the person types, a line for the bar runs at once and a click waits 
   await h.clock.advance(500)
   const [sayResult, writeResult] = await Promise.all([say, write, click])
   // A call that was refused carries the reason under `deny`
-  const refusals = [sayResult, writeResult].map(result => (result as { deny?: string } | undefined)?.deny)
+  const refusals = [sayResult, writeResult].map((result) => (result as { deny?: string } | undefined)?.deny)
 
   // Assert
   expect(duringTyping).toEqual({ sayDone: true, writeDone: true, clickDone: false })
@@ -1856,8 +1926,8 @@ async function timingFiles(h: TestHarness): Promise<{ path: string; events: stri
       text: file.text,
       events: file.text
         .split('\n')
-        .filter(line => line !== '')
-        .map(line => line.split('\t').slice(1).join(' ').trim()),
+        .filter((line) => line !== '')
+        .map((line) => line.split('\t').slice(1).join(' ').trim()),
     }))
 }
 
@@ -1880,7 +1950,10 @@ test('the timing log of a turn holds its prompt, its start, its tool calls and i
   keepTimingLog(h)
 
   // Act: the command, one turn, a dw command with a token in it, a wait
-  await $.prompt.submit({ text: '/desktop-walkthrough 続き', command: { name: 'desktop-walkthrough', args: '続き' } } as never)
+  await $.prompt.submit({
+    text: '/desktop-walkthrough 続き',
+    command: { name: 'desktop-walkthrough', args: '続き' },
+  } as never)
   await h.setRunningTurn($, 'turn-1')
   await $.tool.run({ tool: 'Bash', command: `dw note 'the key is ${GITHUB_TOKEN}' --title secret` } as never)
   await $.tool.run({ tool: 'AskUserQuestion', questions: [] } as never)
@@ -1888,8 +1961,16 @@ test('the timing log of a turn holds its prompt, its start, its tool calls and i
 
   // Assert
   const written = await timingFiles(h)
-  expect(written.map(file => file.events)).toEqual([
-    ['prompt skill', 'turn.start', 'tool.start other', 'tool.end other', 'tool.start waiting', 'tool.end waiting', 'turn.end'],
+  expect(written.map((file) => file.events)).toEqual([
+    [
+      'prompt skill',
+      'turn.start',
+      'tool.start other',
+      'tool.end other',
+      'tool.start waiting',
+      'tool.end waiting',
+      'turn.end',
+    ],
   ])
   // The tag of ("sess-15", "gen-1"), the time of the turn's first line and the turn's number
   expect(written[0]?.path).toMatch(/\/timing\/turn-4ae12bf2-\d+-\d+\.tsv$/)
@@ -1917,7 +1998,7 @@ test('no timing is written without the timing folder, nor by a session that does
   await $.tool.run({ tool: 'Bash', command: 'dw say x' } as never)
   await h.completeRunningTurn($, 'turn-1')
   await timingWritesSettled()
-  const withoutFolder = [...h.files.keys()].filter(path => path.includes('timing'))
+  const withoutFolder = [...h.files.keys()].filter((path) => path.includes('timing'))
   // The folder appears, and the walkthrough passes to another session
   h.writeFile(`${h.home}/timing`, '')
   h.files.set(`${h.bridge}/owner`, { text: 'another-session\n', mtimeMs: Date.now() })
@@ -1948,8 +2029,12 @@ test('a turn that began before this session owned the walkthrough is written who
   })
 
   // Act: the command and 600 tool calls; then dw start (it names this session and its generation, and makes the folder)
-  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
-  for (let call = 0; call < 600; call++) await $.tool.run({ tool: 'Read', file_path: '/project/README.md' } as never)
+  await $.prompt.submit({
+    text: '/desktop-walkthrough',
+    command: { name: 'desktop-walkthrough', args: '' },
+  } as never)
+  for (let call = 0; call < 600; call++)
+    await $.tool.run({ tool: 'Read', file_path: '/project/README.md' } as never)
   const beforeOwning = (await timingFiles(h)).length
   h.files.set(`${h.bridge}/owner`, { text: 'sess-15\n', mtimeMs: Date.now() })
   keepTimingLog(h)
@@ -1962,15 +2047,19 @@ test('a turn that began before this session owned the walkthrough is written who
 
   // Assert: 1 prompt + 1 start + 601 calls of two lines + 1 end = 1,205 lines of the first turn
   const written = await timingFiles(h)
-  const firstTurn = written.slice(0, 2).flatMap(file => file.events)
+  const firstTurn = written.slice(0, 2).flatMap((file) => file.events)
   expect(beforeOwning).toBe(0)
-  expect(written.map(file => file.events.length)).toEqual([1000, 205, 2])
+  expect(written.map((file) => file.events.length)).toEqual([1000, 205, 2])
   expect(firstTurn.slice(0, 3)).toEqual(['prompt skill', 'turn.start', 'tool.start other'])
-  expect(firstTurn.filter(event => event === 'tool.start other').length).toBe(601)
-  expect(firstTurn.filter(event => event === 'tool.end other').length).toBe(601)
+  expect(firstTurn.filter((event) => event === 'tool.start other').length).toBe(601)
+  expect(firstTurn.filter((event) => event === 'tool.end other').length).toBe(601)
   expect(firstTurn[firstTurn.length - 1]).toBe('turn.end')
   expect(written[2]?.events).toEqual(['turn.start', 'turn.end'])
-  expect(written.map(file => file.path.replace(/.*\/turn-4ae12bf2-\d+-\d+/, 'turn'))).toEqual(['turn.tsv', 'turn-1.tsv', 'turn.tsv'])
+  expect(written.map((file) => file.path.replace(/.*\/turn-4ae12bf2-\d+-\d+/, 'turn'))).toEqual([
+    'turn.tsv',
+    'turn-1.tsv',
+    'turn.tsv',
+  ])
 })
 
 // Value: protects=a prompt that started no turn leaves no line for the next turn: one that was refused, and one
@@ -1985,13 +2074,19 @@ test('a prompt that was refused or failed leaves no line, and two turns of one m
 
   // Act: a prompt that is dropped, a prompt whose submission throws, then two turns started by no prompt
   h.submitBehavior.set(async () => true)
-  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+  await $.prompt.submit({
+    text: '/desktop-walkthrough',
+    command: { name: 'desktop-walkthrough', args: '' },
+  } as never)
   h.submitBehavior.set(async () => {
     throw new Error('the submission failed')
   })
   const failed = await $.prompt
     .submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
-    .then(() => 'resolved', () => 'rejected')
+    .then(
+      () => 'resolved',
+      () => 'rejected',
+    )
   h.submitBehavior.set(undefined)
   await h.setRunningTurn($, 'turn-1')
   await h.completeRunningTurn($, 'turn-1')
@@ -2001,11 +2096,11 @@ test('a prompt that was refused or failed leaves no line, and two turns of one m
   // Assert
   const written = await timingFiles(h)
   expect(failed).toBe('rejected')
-  expect(written.map(file => file.events)).toEqual([
+  expect(written.map((file) => file.events)).toEqual([
     ['turn.start', 'turn.end'],
     ['turn.start', 'turn.end'],
   ])
-  expect(new Set(written.map(file => file.path)).size).toBe(2)
+  expect(new Set(written.map((file) => file.path)).size).toBe(2)
 })
 
 // Value: protects=a turn that ends one walkthrough and starts the next writes into the second one's log only what
@@ -2014,13 +2109,16 @@ test('a prompt that was refused or failed leaves no line, and two turns of one m
 //   fails_when=the whole turn, with the first walkthrough's "prompt skill", is written again under the second
 //   walkthrough's tag (its "HUD on screen" would be measured from a prompt that started another walkthrough);
 //   no_claim=that dw start writes a new generation for each walkthrough (scripts/dw-check)
-test('a turn that goes from one walkthrough to the next leaves the first one\'s lines out of the second one\'s log', async ($, on) => {
+test("a turn that goes from one walkthrough to the next leaves the first one's lines out of the second one's log", async ($, on) => {
   // Arrange: the first walkthrough of this session
   const h = await setupBridgeHarness($, on)
   keepTimingLog(h, 'gen-1')
 
   // Act: the command and a tool call in the first walkthrough; dw end and dw start (a new generation); a tool call
-  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+  await $.prompt.submit({
+    text: '/desktop-walkthrough',
+    command: { name: 'desktop-walkthrough', args: '' },
+  } as never)
   await h.setRunningTurn($, 'turn-1')
   await $.tool.run({ tool: 'Bash', command: 'dw say one' } as never)
   await timingWritesSettled()
@@ -2030,10 +2128,12 @@ test('a turn that goes from one walkthrough to the next leaves the first one\'s 
 
   // Assert: the tags of ("sess-15", "gen-1") and ("sess-15", "gen-2")
   const written = await timingFiles(h)
-  const first = written.filter(file => file.path.includes('/turn-4ae12bf2-'))
-  const second = written.filter(file => file.path.includes('/turn-49e12a5f-'))
-  expect(first.map(file => file.events)).toEqual([['prompt skill', 'turn.start', 'tool.start other', 'tool.end other']])
-  expect(second.map(file => file.events)).toEqual([['tool.start waiting', 'tool.end waiting', 'turn.end']])
+  const first = written.filter((file) => file.path.includes('/turn-4ae12bf2-'))
+  const second = written.filter((file) => file.path.includes('/turn-49e12a5f-'))
+  expect(first.map((file) => file.events)).toEqual([
+    ['prompt skill', 'turn.start', 'tool.start other', 'tool.end other'],
+  ])
+  expect(second.map((file) => file.events)).toEqual([['tool.start waiting', 'tool.end waiting', 'turn.end']])
   expect(written.length).toBe(2)
 })
 
@@ -2042,16 +2142,20 @@ test('a turn that goes from one walkthrough to the next leaves the first one\'s 
 //   fails_when=a write that failed half way leaves the turn as "nothing written", so that after dw end and dw start
 //   the whole turn, with the first walkthrough's prompt, goes into the second walkthrough's log;
 //   no_claim=the lines of the file that failed (they were never on disk: they go with the turn into the next log)
-test('lines that reached one walkthrough\'s log are not written again into the next, also when a later file of that write failed', async ($, on) => {
+test("lines that reached one walkthrough's log are not written again into the next, also when a later file of that write failed", async ($, on) => {
   // Arrange: a turn of 1,203 lines before this session owns anything; then its first walkthrough, whose second file cannot be written
   const h = await setupBridgeHarness($, on)
   h.files.set(`${h.bridge}/owner`, { text: 'another-session\n', mtimeMs: Date.now() })
-  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+  await $.prompt.submit({
+    text: '/desktop-walkthrough',
+    command: { name: 'desktop-walkthrough', args: '' },
+  } as never)
   await h.setRunningTurn($, 'turn-1')
-  for (let call = 0; call < 600; call++) await $.tool.run({ tool: 'Read', file_path: '/project/README.md' } as never)
+  for (let call = 0; call < 600; call++)
+    await $.tool.run({ tool: 'Read', file_path: '/project/README.md' } as never)
   h.files.set(`${h.bridge}/owner`, { text: 'sess-15\n', mtimeMs: Date.now() })
   keepTimingLog(h, 'gen-1')
-  h.writeBlocker.set(async path => {
+  h.writeBlocker.set(async (path) => {
     // The turn's second file: turn-<tag>-<time>-<turn>-1.tsv
     if (/\/timing\/turn-4ae12bf2-\d+-\d+-1\.tsv$/.test(path)) throw new Error('the disk is full')
   })
@@ -2066,8 +2170,10 @@ test('lines that reached one walkthrough\'s log are not written again into the n
 
   // Assert: the first 1,000 lines are in the first walkthrough's log alone; 1 prompt + 1 start + 602 calls of two lines + 1 end = 1,207
   const written = await timingFiles(h)
-  const first = written.filter(file => file.path.includes('/turn-4ae12bf2-')).flatMap(file => file.events)
-  const second = written.filter(file => file.path.includes('/turn-49e12a5f-')).flatMap(file => file.events)
+  const first = written.filter((file) => file.path.includes('/turn-4ae12bf2-')).flatMap((file) => file.events)
+  const second = written
+    .filter((file) => file.path.includes('/turn-49e12a5f-'))
+    .flatMap((file) => file.events)
   expect(first.length).toBe(1000)
   expect(first[0]).toBe('prompt skill')
   expect(second.length).toBe(207)
@@ -2079,10 +2185,21 @@ test('lines that reached one walkthrough\'s log are not written again into the n
  * Ask the model once in the running turn, as the query loop does: one `turn.step` that streams the given
  * pieces of text through every plugin's hook. `between` runs after each piece reached this consumer.
  */
-async function askModel($: HarnessEngine, turnId: string, index: number, pieces: string[], between?: (piece: string) => Promise<void>) {
+async function askModel(
+  $: HarnessEngine,
+  turnId: string,
+  index: number,
+  pieces: string[],
+  between?: (piece: string) => Promise<void>,
+) {
   STEP_PIECES.length = 0
   STEP_PIECES.push(...pieces)
-  const stream = ($.turn.step as unknown as (e: unknown) => AsyncIterable<{ kind: string; text?: string }>)({ turnId, index, model: 'the-test-model', messageCount: 1 })
+  const stream = ($.turn.step as unknown as (e: unknown) => AsyncIterable<{ kind: string; text?: string }>)({
+    turnId,
+    index,
+    model: 'the-test-model',
+    messageCount: 1,
+  })
   for await (const chunk of stream) {
     if (chunk.kind === 'text' && between !== undefined) await between(chunk.text ?? '')
   }
@@ -2109,12 +2226,12 @@ test('the first text after the model was asked again with a typed HUD message is
   // Act: a card's press arrives and the model writes; then a typed message arrives while the model still writes
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"card":true,"text":"[HUD] フィードバック「読んでいます」"}\n')
   await h.clock.advance(100)
-  await askModel($, 'turn-1', 0, ['I am reading the file.', 'Still the same request.'], async piece => {
+  await askModel($, 'turn-1', 0, ['I am reading the file.', 'Still the same request.'], async (piece) => {
     if (piece !== 'I am reading the file.') return
     h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"これは何ですか"}\n')
     await h.clock.advance(100)
   })
-  const afterTheRequestThatRan = (await timingFiles(h)).flatMap(file => file.events)
+  const afterTheRequestThatRan = (await timingFiles(h)).flatMap((file) => file.events)
   // The model is asked again, now with the message
   await askModel($, 'turn-1', 1, ['   \n', 'The answer is this.', 'And more.'])
   await h.completeRunningTurn($, 'turn-1')
@@ -2122,7 +2239,9 @@ test('the first text after the model was asked again with a typed HUD message is
   // Assert
   expect(h.appended.length).toBe(2)
   expect(afterTheRequestThatRan).toEqual(['turn.start'])
-  expect((await timingFiles(h)).map(file => file.events)).toEqual([['turn.start', 'reply.first', 'turn.end']])
+  expect((await timingFiles(h)).map((file) => file.events)).toEqual([
+    ['turn.start', 'reply.first', 'turn.end'],
+  ])
 })
 
 // Value: protects=a prompt that is not the walkthrough's command starts no measurement, and a tool class the Bridge
@@ -2131,11 +2250,18 @@ test('the first text after the model was asked again with a typed HUD message is
 //   class's name is written as it comes; no_claim=none beyond protects
 test('only /desktop-walkthrough is the skill prompt, and an unknown tool class is written as other', () => {
   // Arrange
-  const commands = [{ name: 'desktop-walkthrough' }, { name: 'dw:desktop-walkthrough' }, { name: 'compact' }, undefined]
+  const commands = [
+    { name: 'desktop-walkthrough' },
+    { name: 'dw:desktop-walkthrough' },
+    { name: 'compact' },
+    undefined,
+  ]
 
   // Act
-  const isSkill = commands.map(command => isSkillCommand(command))
-  const details = ['skill', 'waiting', 'other', undefined, 'rm -rf /'].map(toolClass => timingToolDetail(toolClass))
+  const isSkill = commands.map((command) => isSkillCommand(command))
+  const details = ['skill', 'waiting', 'other', undefined, 'rm -rf /'].map((toolClass) =>
+    timingToolDetail(toolClass),
+  )
 
   // Assert
   expect(isSkill).toEqual([true, true, false, false])
@@ -2171,10 +2297,18 @@ test('the tag of a walkthrough in its timing file names is the one dw computes f
  *
  * @returns The step as the model received it.
  */
-async function sendStep($: HarnessEngine, step: { turnId: string; effort?: string | number; agentId?: string }) {
+async function sendStep(
+  $: HarnessEngine,
+  step: { turnId: string; effort?: string | number; agentId?: string },
+) {
   STEP_PIECES.length = 0
   SENT_STEPS.length = 0
-  const stream = ($.turn.step as unknown as (e: unknown) => AsyncIterable<unknown>)({ index: 0, model: 'the-test-model', messageCount: 1, ...step })
+  const stream = ($.turn.step as unknown as (e: unknown) => AsyncIterable<unknown>)({
+    index: 0,
+    model: 'the-test-model',
+    messageCount: 1,
+    ...step,
+  })
   for await (const _chunk of stream) {
     // Nothing is written: only the request matters here
   }
@@ -2186,7 +2320,7 @@ async function sendStep($: HarnessEngine, step: { turnId: string; effort?: strin
 //   fails_when=the turn.step hook passes the step on unchanged, or lowers it to another level;
 //   seam=the Bridge's own hooks; turn.step raised as the query loop raises it, the model is the test's bottom hook;
 //   no_claim=what the real API does with the level (measured by a probe: the prompt cache is kept)
-test('the owner\'s main-loop step that the session sends at xhigh reaches the model at medium during a walkthrough', async ($, on) => {
+test("the owner's main-loop step that the session sends at xhigh reaches the model at medium during a walkthrough", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
@@ -2205,7 +2339,7 @@ test('the owner\'s main-loop step that the session sends at xhigh reaches the mo
 //   low);
 //   seam=the Bridge's own hooks and its 200 ms writer of bridge/mirror-live.json;
 //   no_claim=the Mirror page's drawing of it (packages/mirror)
-test('the Mirror\'s live state names the effort the owner\'s step went out with', async ($, on) => {
+test("the Mirror's live state names the effort the owner's step went out with", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   h.writeFile(`${h.home}/agent-effort`, 'low\n')
@@ -2225,7 +2359,7 @@ test('the Mirror\'s live state names the effort the owner\'s step went out with'
 // Value: protects=issue 80: dw effort session leaves the owner's steps at the session's own effort;
 //   fails_when=the hook does not read the file, or reads session as an unknown word (medium);
 //   seam=the Bridge's own hooks; no_claim=none beyond protects
-test('dw effort session sends the owner\'s step at the session\'s own effort', async ($, on) => {
+test("dw effort session sends the owner's step at the session's own effort", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   h.writeFile(`${h.home}/agent-effort`, 'session\n')
@@ -2244,7 +2378,7 @@ test('dw effort session sends the owner\'s step at the session\'s own effort', a
 //   fails_when=the effort is rewritten before the hook's check of the loop, so every agent of the session thinks at
 //   medium;
 //   seam=the Bridge's own hooks; no_claim=none beyond protects
-test('a subagent\'s step keeps its own effort during a walkthrough', async ($, on) => {
+test("a subagent's step keeps its own effort during a walkthrough", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
@@ -2300,7 +2434,7 @@ test('a session that lost the walkthrough since the last poll sends its next ste
 //   none (a model without levels is sent no level);
 //   fails_when=the hook gives such a step the setting's level, or adds an effort field the step did not have;
 //   seam=the Bridge's own hooks; no_claim=none beyond protects
-test('the owner\'s step with a numeric effort or none reaches the model as it came', async ($, on) => {
+test("the owner's step with a numeric effort or none reaches the model as it came", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
@@ -2318,7 +2452,7 @@ test('the owner\'s step with a numeric effort or none reaches the model as it ca
 // Value: protects=issue 80: the setting only lowers: the owner's step below it keeps its own level;
 //   fails_when=a step at low is raised to medium;
 //   seam=the Bridge's own hooks; no_claim=none beyond protects
-test('the owner\'s step already below the chosen effort keeps its own level', async ($, on) => {
+test("the owner's step already below the chosen effort keeps its own level", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
@@ -2334,7 +2468,7 @@ test('the owner\'s step already below the chosen effort keeps its own level', as
 // Value: protects=issue 80: a word in agent-effort that dw effort does not write counts as no setting, medium;
 //   fails_when=an unknown word leaves the step at the session's xhigh, or reaches the model as a level;
 //   seam=the Bridge's own hooks; no_claim=none beyond protects
-test('an unknown word in the effort file sends the owner\'s step at medium', async ($, on) => {
+test("an unknown word in the effort file sends the owner's step at medium", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   h.writeFile(`${h.home}/agent-effort`, 'fast\n')
@@ -2346,4 +2480,35 @@ test('an unknown word in the effort file sends the owner\'s step at medium', asy
 
   // Assert
   expect(sent?.effort).toBe('medium')
+})
+
+// Value: protects=issue 113: nothing is masked on the HUD. A command with a token in it is on the bar as the agent
+//   ran it, and a Prompt sent from the HUD's Input box is in the feed as it was typed;
+//   fails_when=the tool.call hook or pushFeed puts the text through a masker again (the bar or the feed shows `•••`);
+//   no_claim=the Rows of the Mirror (hooks/mirror.test.ts) and a Handout, which stops on such a value
+//   (scripts/handout-check)
+test('the bar and the feed show a token as it is: nothing is masked on the HUD', async ($, on) => {
+  // Arrange: this session owns a walkthrough, a turn runs, and the bridge has looked at the inbox once
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+
+  // Act: a command with a token in it, then a Prompt from the HUD with the same token
+  await $.tool.call({
+    tool: 'Bash',
+    command: `gh api user -H 'Authorization: Bearer ${GITHUB_TOKEN}'`,
+  } as never)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, `${JSON.stringify({ text: `the key is ${GITHUB_TOKEN}` })}\n`)
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.readFile(`${h.home}/status.txt`)).toBe(
+    `Bash\n$ gh api user -H 'Authorization: Bearer ${GITHUB_TOKEN}'`,
+  )
+  const fromHud = (h.readFile(`${h.bridge}/feed.jsonl`) ?? '')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { text: string }).text)
+  expect(fromHud).toEqual([`✉️ HUDから送信: the key is ${GITHUB_TOKEN}`])
 })

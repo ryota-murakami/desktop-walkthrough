@@ -12,7 +12,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util'
 
-import { maskSecrets } from '../../../hooks/secrets'
 import {
   DebugError,
   LeftBreakpointsError,
@@ -54,7 +53,7 @@ import { closeLeftoverIdeBrowser, realHost, type IdeBrowserHost, type IdeBrowser
 import { JetBrainsBackend, missingFromToolset } from './jetbrains'
 import { debugLayout } from './layout'
 import { McpClient, McpUnreachableError } from './mcp'
-import { noteMarkdown, pageMarkdown, type PauseSnapshot, type PauseSteps } from './pausePage'
+import { noteMarkdown, pageForms, type PauseSnapshot, type PauseSteps } from './pausePage'
 import {
   DebugState,
   withDebuggerSession,
@@ -72,7 +71,7 @@ import { processStartedAt } from './utils/processStartedAt'
 import { readNumber } from './utils/readNumber'
 import { readString } from './utils/readString'
 import { waitRequestTimeout } from './utils/waitRequestTimeout'
-import { chooseValues, splitValues, valueLine } from './values'
+import { chooseValues, handoutValueLine, splitValues, valueLine } from './values'
 
 /** A command called the wrong way: printed as `dw: <message>`, without a `DEBUG_` code. */
 class UsageError extends Error {}
@@ -600,7 +599,7 @@ async function attach(context: Context, args: string[]): Promise<number> {
         .join('\n')
       throw new DebugError(
         'DEBUG_CONFIG',
-        `"${started.config}" failed to start${output === '' ? '' : `:\n${maskSecrets(output)}`}`,
+        `"${started.config}" failed to start${output === '' ? '' : `:\n${output}`}`,
       )
     }
     // Written back also when the record is gone by now (a dw debug end after this process was taken
@@ -1195,6 +1194,7 @@ async function show(context: Context, args: string[]): Promise<number> {
     line: pause.line,
     label: top?.label ?? '',
     valueLines: chosen.map(valueLine),
+    handoutValueLines: chosen.map(handoutValueLine),
     // The moment, not the seconds left: what is left is worked out when it is printed, after the
     // picture and the page took their time
     holdUntil: session.holdLimit === null ? null : pause.since + session.holdLimit,
@@ -1257,7 +1257,8 @@ function shownPause(scratch: string): PauseSnapshot & ShownSource {
   const file = readString(record, 'file')
   const shown = readString(record, 'shownFile')
   const line = readNumber(record, 'line')
-  const valueLines = record['valueLines']
+  const stringsOf = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
   if (
     n === undefined ||
     session === undefined ||
@@ -1274,7 +1275,8 @@ function shownPause(scratch: string): PauseSnapshot & ShownSource {
     shownFile: shown,
     line,
     label: readString(record, 'label') ?? '',
-    valueLines: Array.isArray(valueLines) ? valueLines.filter((entry) => typeof entry === 'string') : [],
+    valueLines: stringsOf(record['valueLines']),
+    handoutValueLines: stringsOf(record['handoutValueLines']),
     source: readString(record, 'source') ?? null,
   }
 }
@@ -1328,17 +1330,22 @@ async function showMarkdown(context: Context, args: string[]): Promise<number> {
   const meaning = fs.readFileSync(meaningFile, 'utf8')
   const page = path.join(scratch, 'page.md')
   const note = path.join(scratch, 'note.md')
-  fs.writeFileSync(
-    page,
-    pageMarkdown({
-      meaning,
-      title: requiredOption('show', values, 'title'),
-      snapshot,
-      source,
-      picture: textOption(values, 'picture') ?? null,
-      steps: stepsFile === undefined ? null : pauseSteps(stepsFile),
-    }),
-  )
+  const forms = pageForms({
+    meaning,
+    title: requiredOption('show', values, 'title'),
+    snapshot,
+    source,
+    picture: textOption(values, 'picture') ?? null,
+    steps: stepsFile === undefined ? null : pauseSteps(stepsFile),
+  })
+  fs.writeFileSync(page, forms.page)
+  // The two forms beside the page, when a mask changes it: scripts/dw shows the page only after its own filter
+  // gave each reader exactly their form back, and else shows the Handout's form alone (debug_page_for_readers)
+  for (const reader of ['hud', 'handout'] as const) {
+    const form = path.join(scratch, `page.${reader}.md`)
+    if (forms.hud === forms.handout) fs.rmSync(form, { force: true })
+    else fs.writeFileSync(form, forms[reader])
+  }
   fs.writeFileSync(note, noteMarkdown({ meaning, valueLines: snapshot.valueLines }))
   const meaningBytes = Buffer.byteLength(meaning)
   context.print(

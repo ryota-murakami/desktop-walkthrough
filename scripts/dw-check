@@ -252,8 +252,6 @@ in_dw_body() {
   ensure_hud() { :; }
   # It posts key events to the whole Mac: the cases that look at it define their own
   release_modifiers() { :; }
-  # It runs the HUD's program, which no case builds: a Note's text passes as it is, unless a case brings a masker
-  mask_secrets() { cat; }
   explain_vendor() { :; }
   handout_renderer() { :; }
   sleep() { :; }
@@ -2910,6 +2908,26 @@ fi
 rm -f "$DW_HOME/record_dir"
 
 echo "== audience markers"
+
+# Value: protects=issue 113: dw handout hands the Handout's secret scan the text the Handout carries, line for line.
+#   With keep-lines the filter prints an empty line for every line the audience does not read, so a finding's line
+#   number is the line of the record's file, and a value in a hud-only block is not in the text at all;
+#   fails_when=the kept text is shorter than the page (a finding would name another line), or holds a line of the
+#   other audience's block;
+#   seam=dw's own explain_filter; no_claim=that the Handout's scan reads this text (scripts/handout-check)
+# Arrange: a page of 12 lines with a block for each audience
+printf '%s\n' 'a' '<!-- hud-only -->' '' 'for the user' '' '<!-- /hud-only -->' '<!-- handout-only -->' '' 'for a Handout' '' '<!-- /handout-only -->' 'z' > "$scratch/two-readers.md"
+# Act
+in_dw explain_filter handout "$scratch/two-readers.md" /dev/null keep-lines
+kept_lines="$code:$(printf '%s\n' "$out" | wc -l | tr -d ' '):$(printf '%s\n' "$out" | sed -n '1p;9p;12p' | tr '\n' '|'):$(printf '%s\n' "$out" | grep -c 'for the user')"
+in_dw explain_filter hud "$scratch/two-readers.md" /dev/null
+hud_lines="$code:$(printf '%s\n' "$out" | tr '\n' '|')"
+# Assert
+if [ "$kept_lines" = "0:12:a|for a Handout|z|:0" ] && [ "$hud_lines" = "0:a||for the user||z|" ]; then
+  pass "explain_filter keep-lines prints the Handout's text with the page's own line numbers, and without it the lines the audience reads"
+else
+  fail "explain_filter keep-lines: kept '$kept_lines' | hud '$hud_lines'"
+fi
 printf '本文\r\n<!-- hud-only -->\r\nHUD だけの段落\r\n<!-- /hud-only -->\r\n' > "$scratch/crlf.md"
 in_dw explain_filter handout "$scratch/crlf.md" /dev/null
 if [ "$code" = 0 ] && grep -q '本文' <<< "$out" && ! grep -q 'HUD だけの段落' <<< "$out"; then
@@ -5689,56 +5707,59 @@ else
 fi
 rm -f "$scratch/other-dw-published" "$DW_HOME/ask-waiter" "$DW_HOME/.ask-lock"
 
-echo "== dw note: a Note's title and text are masked before they are shown or kept"
+echo "== dw note: a Note's title and text are shown and kept as they are (issue 113)"
 
-# The masker's stand-in: the word HIMITSU and what follows it is masked, as the HUD's program masks a token. Then "$@"
-note_masker() { mask_secrets() { sed 's/HIMITSU[A-Za-z0-9]*/•••/g'; }; "$@"; }
-# A masker that answers for the empty text dw note tries it with, and fails for a Note's text. Then "$@"
-masker_fails_on_text() { mask_secrets() { local text; text=$(cat); [ -z "$text" ]; }; "$@"; }
-# No masker at all: the HUD's program could not be built or is older than the flag. Then "$@"
-no_masker() { mask_secrets() { return 1; }; "$@"; }
+# The HUD's program is not there to be found, and a look for it leaves a mark. Then "$@"
+no_hud_program() { hud_binary() { echo looked >> "$scratch/hud-program.looks"; return 1; }; "$@"; }
 
-# Value: protects=a Note's title and text pass the masker before anything is written: the page the panel loads, the
-#   Note's file (its title is the panel's header, is said by VoiceOver, and is on the bar when a sixth Note closes it),
-#   the record's copy, the journal's line and the command's own output hold the masked words;
-#   fails_when=dw note writes the title or the text as it was given to any of them (as it did before the first review
-#   of pull request 82 said so);
-#   seam=mask_secrets replaced by note_masker (U320 holds the HUD's program to masking a token); the HUD's frame
-#   reported by hud_shows_notes;
-#   no_claim=which shapes are secrets (U210), and that the HUD's program is built and run by dw (tried in the VM)
-# Arrange
+# Value: protects=issue 113, criterion 1: nothing is masked on the HUD. A Note's title and text reach the page the
+#   panel loads, the Note's file, the record's copy and the journal's line as they were given, also with a
+#   token-shaped value in them; and dw note does not need the HUD's program for it (it asked that program to mask
+#   them, five to six starts a Note);
+#   fails_when=dw note puts the title or the text through a masker again, or looks for the HUD's program before it
+#   shows a Note;
+#   why_new=the case before it held the opposite (the masked words), and went with the mask;
+#   seam=hud_binary replaced by one that fails and leaves a mark; the HUD's frame reported by hud_shows_notes;
+#   no_claim=a Handout: it stops on such a value in what it carries (scripts/handout-check)
+# Arrange: the value is put together here, so that no scanner takes this file for a leak
 notes_fresh
+rm -f "$scratch/hud-program.looks"
+note_token="ghp_$(printf '%s' yyyyyyyyyyyyyyyyyy yyyyyyyyyyyyyyyyyy)"
 # Act
-in_dw note_masker hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --keep --title "HIMITSUxyz の説明"
+in_dw no_hud_program hud_shows_notes cmd_note "鍵は $note_token です" --keep --title "$note_token の説明"
 # Assert
 kept=$(kept_ids | tr -d ' ')
-if [ "$code" = 0 ] && ! printf '%s' "$out" | grep -q HIMITSU && ! grep -rq HIMITSU "$DW_HOME/explain" "$RECORDS/notes" \
-  && [ "$(jq -r .title "$DW_HOME/explain/kept/$kept.json" 2>/dev/null)" = "••• の説明" ] \
-  && grep -q '鍵は ••• です' "$DW_HOME/explain/kept/$kept.html" \
-  && grep -rq '鍵は ••• です' "$RECORDS/notes/notes" && grep -q '💡 メモ「••• の説明」' "$RECORDS/notes/journal.md"; then
-  pass "dw note masks its title and its text before the page, the Note's file, the record, the journal and its own output"
+if [ "$code" = 0 ] && [ ! -e "$scratch/hud-program.looks" ] \
+  && [ "$(jq -r .title "$DW_HOME/explain/kept/$kept.json" 2>/dev/null)" = "$note_token の説明" ] \
+  && grep -q "鍵は $note_token です" "$DW_HOME/explain/kept/$kept.html" \
+  && grep -rq "鍵は $note_token です" "$RECORDS/notes/notes" && grep -q "💡 メモ「$note_token の説明」" "$RECORDS/notes/journal.md" \
+  && ! grep -rq '•••' "$DW_HOME/explain/kept" "$RECORDS/notes"; then
+  pass "dw note shows and keeps a title and a text with a token in them as they are, without the HUD's program"
 else
-  fail "dw note and a secret-shaped title and text (exit $code): $out | $(grep -rl HIMITSU "$DW_HOME/explain" "$RECORDS/notes" 2>&1 | tr '\n' ' ') | kept '$kept' $(cat "$DW_HOME/explain/kept/$kept.json" 2>&1) | $(cat "$RECORDS/notes/journal.md" 2>&1 | tr '\n' ' ')"
+  fail "dw note and a token-shaped title and text (exit $code): $out | looks for the program: $(cat "$scratch/hud-program.looks" 2>/dev/null | wc -l | tr -d ' ') | kept '$kept' $(cat "$DW_HOME/explain/kept/$kept.json" 2>&1) | $(cat "$RECORDS/notes/journal.md" 2>&1 | tail -n 2)"
 fi
 
-# Value: protects=a Note whose text cannot be checked for secrets is not shown: with no masker dw note ends before it
-#   writes anything, and with one that fails on the text it leaves no copy of the text behind;
-#   fails_when=dw note shows the Note unmasked when the HUD's program is missing, or leaves the unmasked text in
-#   explain/note.md;
-#   seam=mask_secrets replaced by one that fails; no_claim=why the real program would fail (a failed build, an old build)
-# Arrange
+# Value: protects=a Note whose file is no UTF-8 text is not shown, and nothing of it is written: jq would put U+FFFD in
+#   place of the byte, and the panel would show another text than the record keeps (the HUD's masker refused such a
+#   file as a side effect; the outside review of issue 113's pull request found the refusal gone with the masker);
+#   fails_when=dw note shows the Note with a replacement character, or writes the file into the record;
+#   seam=a file with the byte 0xFF; the HUD's frame reported by hud_shows_notes; no_claim=text in another encoding
+#   that happens to be valid UTF-8
+# Arrange: a byte that is no UTF-8, and a value over U+10FFFF (macOS iconv takes that one for UTF-8)
 notes_fresh
+printf 'hello\n\364\220\200\200\n' > "$scratch/over-unicode.md"
+printf 'hello\n\377\n' > "$scratch/not-utf8.md"
 # Act
-in_dw no_masker hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --title "題"
-without="$code:$(printf '%s' "$out" | grep -c 'could not be checked for secrets'):$(find "$DW_HOME/explain" -type f | wc -l | tr -d ' ')"
-in_dw masker_fails_on_text hud_shows_notes cmd_note "鍵は HIMITSUabc123 です" --title "題"
-failed="$code:$(printf '%s' "$out" | grep -c 'could not be checked for secrets')"
+in_dw hud_shows_notes cmd_note "$scratch/over-unicode.md" --title "題"
+over_unicode="$code:$(printf '%s' "$out" | grep -c 'its text is not UTF-8')"
+in_dw hud_shows_notes cmd_note "$scratch/not-utf8.md" --title "題"
 # Assert
-if [ "$without" = "1:1:0" ] && [ "$failed" = "1:1" ] && [ ! -e "$DW_HOME/explain/note.json" ] \
-  && ! grep -rq HIMITSU "$DW_HOME/explain" "$RECORDS/notes"; then
-  pass "dw note shows no Note whose text cannot be checked for secrets, and leaves no copy of the text"
+if [ "$over_unicode" = "1:1" ] && [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'its text is not UTF-8' && [ ! -e "$DW_HOME/explain/note.json" ] \
+  && [ ! -e "$DW_HOME/explain/note.md" ] && [ -z "$(find "$RECORDS/notes/notes" -type f 2>/dev/null)" ] \
+  && ! grep -q 'メモ「題」' "$RECORDS/notes/journal.md" 2>/dev/null; then
+  pass "dw note shows no Note whose file is not UTF-8 text, and writes nothing of it"
 else
-  fail "dw note without a working masker: none $without | fails on text $failed | $(find "$DW_HOME/explain" -type f 2>&1 | tr '\n' ' ') | $(grep -rl HIMITSU "$DW_HOME/explain" "$RECORDS/notes" 2>&1 | tr '\n' ' ')"
+  fail "dw note and a file that is no UTF-8 text: a value over U+10FFFF '$over_unicode' (1:1) | a lone byte (exit $code): $out | $(find "$DW_HOME/explain" "$RECORDS/notes" -type f 2>&1 | tr '\n' ' ')"
 fi
 
 echo "== dw note --step: the steps of a run, drawn above the Note (issue 81)"
@@ -7489,6 +7510,58 @@ if [ -n "$readme_way_back" ] && [ "$wb_fail_code" != 0 ] \
   pass "CLAUDE.md's way back copies kept files before removing current ones, stops on copy failure, and handles an empty layout-before/"
 else
   fail "CLAUDE.md way back: fail_code=$wb_fail_code width_kept=$([ -f "$wb_dir/hud-width" ] && echo yes || echo no) empty_code=$wb_empty_code"
+fi
+
+echo "== scripts/check: only the Handout's builder and a Pause's Handout form import the masker (issue 113)"
+# masks_only_for_a_handout cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
+masks_lint() {
+  # shellcheck source=/dev/null
+  (source "$scratch/masks-only.sh" && masks_only_for_a_handout "$1" 2>&1; printf 'exit %s' "$?")
+}
+sed -n '/^masks_only_for_a_handout() {$/,/^}$/p' scripts/check > "$scratch/masks-only.sh"
+# Value: protects=the step of scripts/check that holds the owner's rule of issue 113: it passes a tree in which only
+#   the Handout's builder, the two files of packages/debug that make a Pause's Handout form and the masker's own
+#   tests import the masker; it fails, naming the line, on an import anywhere else and on a masker of dw's or the
+#   HUD's own;
+#   fails_when=either kind of line is found and not counted (the step prints it and passes), or an allowed import
+#   fails the step;
+#   why_new=the step ran on the repository's own tree only, which holds no such line (CodeRabbit on the pull request);
+#   seam=masks_only_for_a_handout cut out of scripts/check by sed and run over trees of the case's own;
+#   no_claim=that scripts/check runs the step (its list of steps is its own)
+# Arrange: a tree as the rule wants it, one with an import in the Bridge, one with a masker in dw, one with one in the HUD
+for tree in masks-clean masks-import masks-dw masks-hud; do
+  mkdir -p "$scratch/$tree/hooks" "$scratch/$tree/packages/handout/src/builder" "$scratch/$tree/packages/debug/src" "$scratch/$tree/scripts" "$scratch/$tree/hud"
+  printf '%s\n' "import { findSecrets } from '../../../../hooks/secrets'" > "$scratch/$tree/packages/handout/src/builder/scan.ts"
+  printf '%s\n' "import { maskSecrets } from '../../../hooks/secrets'" > "$scratch/$tree/packages/debug/src/values.ts"
+  printf '%s\n' "import { maskSecrets } from '../../../hooks/secrets'" > "$scratch/$tree/packages/debug/src/pausePage.spec.ts"
+  printf '%s\n' "import { findSecrets, maskSecrets } from './secrets'" > "$scratch/$tree/hooks/secrets.test.ts"
+  printf '%s\n' "export function rowText(text: string) { return text }" > "$scratch/$tree/hooks/mirror.ts"
+  printf '%s\n' 'cmd_note() { :; }' > "$scratch/$tree/scripts/dw"
+  printf '%s\n' 'let text = raw' > "$scratch/$tree/hud/CodePreview.swift"
+done
+printf '%s\n' "import { maskSecrets } from './secrets'" "export function rowText(text: string) { return maskSecrets(text) }" > "$scratch/masks-import/hooks/mirror.ts"
+printf '%s\n' 'mask_secrets() { cat; }' 'cmd_note() { :; }' > "$scratch/masks-dw/scripts/dw"
+printf '%s\n' 'let text = maskCodeSecrets(raw)' > "$scratch/masks-hud/hud/CodePreview.swift"
+# Act
+masks_clean=$(masks_lint "$scratch/masks-clean")
+masks_import=$(masks_lint "$scratch/masks-import")
+masks_dw=$(masks_lint "$scratch/masks-dw")
+masks_hud=$(masks_lint "$scratch/masks-hud")
+# Assert
+masks_rule="values are masked only for a Handout (issue 113): take the mask out, or make the Handout's form in packages/debug"
+if [ "$masks_clean" = "exit 0" ] \
+  && [ "$masks_import" = "hooks/mirror.ts:1:import { maskSecrets } from './secrets'
+${masks_rule}
+exit 1" ] \
+  && [ "$masks_dw" = "scripts/dw:1:mask_secrets() { cat; }
+${masks_rule}
+exit 1" ] \
+  && [ "$masks_hud" = "hud/CodePreview.swift:1:let text = maskCodeSecrets(raw)
+${masks_rule}
+exit 1" ]; then
+  pass "scripts/check passes a tree where only the Handout's side imports the masker, and names an import in the Bridge and a masker of dw's or the HUD's"
+else
+  fail "masks_only_for_a_handout: clean '$masks_clean' / an import in the Bridge '$masks_import' / a masker in dw '$masks_dw' / one in the HUD '$masks_hud'"
 fi
 
 echo "== scripts/check: HUD.usableFrame is the one reader of a screen's visible frame"
@@ -12271,10 +12344,11 @@ else
 fi
 
 # Value: protects=issue 50, criterion 8: show writes a page into the record with the paused line's values on its row of
-#   the code (source: run) and a picture of the browser, a Note with the same values, and a journal line; a secret
-#   never reaches any of them, nor the command's output;
-#   fails_when=the values sit on another row, the fence lacks `source: run`, or the token under the name apiKey is
-#   written to the page, the handbook, a note, the journal or the output;
+#   the code (source: run) and a picture of the browser, a Note with the same values, and a journal line; and issue
+#   113, criterion 3: the user sees a value as it is (the Note, the page's hud-only block), and what a Handout reads
+#   of the page holds the token under the name apiKey as `•••`;
+#   fails_when=the values sit on another row, the fence lacks `source: run`, the HUD's fence or the Note is masked,
+#   or the token is in the text a Handout reads of the page;
 #   seam=the stand-in IDE's frame values; screencapture writes a file; no HUD (dw says so: exit 3);
 #   no_claim=that the HUD draws the page and the Note, and that the picture shows the browser: live check L3
 # Arrange: a paused session, and the Debug browser whose window is pictured
@@ -12284,21 +12358,26 @@ debug_dw wait
 debug_browser_record
 # Act
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md"
+show_code=$code
+show_out=$out
 # Assert
 page=$(find "$debug_record/pages" -name '*.md' 2>/dev/null | head -n 1)
 picture=$(find "$debug_record/images" -name '*.png' -exec basename {} \; 2>/dev/null | head -n 1)
-if [ "$code" = 3 ] && grep -qx 'source: run' "$page" && grep -qx '3: count = 3' "$page" && grep -qx '3: apiKey = •••' "$page" \
+in_dw explain_filter handout "$page" /dev/null
+for_handout=$out
+if [ "$show_code" = 3 ] && grep -qx 'source: run' "$page" && grep -qx '3: count = 3' "$page" && grep -qx '3: apiKey = •••' "$page" \
+  && grep -qx '<!-- hud-only -->' "$page" && grep -qx '<!-- handout-only -->' "$page" && grep -q '^3: apiKey = "ghp_' "$page" \
+  && printf '%s\n' "$for_handout" | grep -qx '3: apiKey = •••' && ! printf '%s' "$for_handout" | grep -q 'ghp_' \
+  && grep -q 'apiKey = "ghp_' "$debug_home/explain/note.md" \
   && grep -q "<img src=\"../images/$picture\"" "$page" && [ -s "$debug_home/explain/images/$picture" ] \
   && [ "$(sed 's/ [^ ]*$//' "$debug_dir/captures")" = "-x -o -l 7" ] \
   && grep -qF '`count = 3`' "$debug_home/explain/note.md" \
   && grep -q '⏸ 停止 1「送信」 a.ts:3（s）' "$debug_record/journal.md" \
-  && printf '%s\n' "$out" | grep -qx 'debug show: pause 1 a.ts:3' \
-  && ! grep -rq 'ghp_' "$debug_record" "$debug_home/explain/note.md" "$debug_home/explain/pages" && ! printf '%s' "$out" | grep -q 'ghp_'; then
-  pass "dw debug show writes the Pause's page, picture, Note and journal line, and no secret reaches any of them"
+  && printf '%s\n' "$show_out" | grep -qx 'debug show: pause 1 a.ts:3'; then
+  pass "dw debug show writes the Pause's page, picture, Note and journal line: a value as it is for the HUD, masked for a Handout"
 else
-  fail "dw debug show (exit $code): $out | page: $(cat "$page" 2>&1)"
+  fail "dw debug show (exit $show_code): $show_out | page: $(cat "$page" 2>&1) | for a Handout: $for_handout"
 fi
-
 # Value: protects=issue 81: a Pause shown with dw debug show is a step of the run: its name the title, its place the
 #   paused line; the page starts with the count and the step, and the Note's page holds the same run; a second show
 #   of the same Pause rewrites its step instead of adding one; --no-step shows a Pause that is no step; the step's
@@ -12314,7 +12393,8 @@ debug_note_steps() { sed -n '/<script id="dw-data"/,/<\/script>/p' "$debug_home/
 debug_run_steps() { jq -c '[.current, [.steps[] | [.n, .name, .place, .key]]]' "$debug_home/explain/steps/run.json" 2>&1; }
 # The key of the Pause shown: its session, its number and the second it began, as the session's record holds it
 pause_ref="pause:s:1:$(jq -r '.s.pause.since' "$debug_home/debug/sessions.json")"
-first_show="$(debug_run_steps)|$(head -n 1 "$page")|$(debug_note_steps '.steps | [.current, .view, [.rows[] | [.n, .name, .place, .state]]]')"
+# The page as the HUD's reader gets it (the page holds a second form for a Handout: its apiKey is masked there)
+first_show="$(debug_run_steps)|$(in_dw explain_filter hud "$page" /dev/null; printf '%s\n' "$out" | grep -m 1 .)|$(debug_note_steps '.steps | [.current, .view, [.rows[] | [.n, .name, .place, .state]]]')"
 # Act
 debug_dw show s --title "送信（直した）" --meaning "$debug_dir/m.md" --no-page
 second_show=$(debug_run_steps)
@@ -12326,6 +12406,84 @@ if [ "$first_show" = '[1,[[1,"送信","a.ts:3","'"$pause_ref"'"]]]|**ステッ�
   pass "dw debug show makes the Pause a step of the run on its page and its Note, once however often it is shown, and --no-step leaves it out"
 else
   fail "dw debug show and the run of steps: first $first_show | second $second_show | after --no-step $(debug_run_steps) note $(debug_note_steps '.steps' 2>&1)"
+fi
+
+# Value: protects=issue 113: a Pause's page reaches the record in two forms only when dw's own filter gives each reader
+#   exactly their form. With a meaning that ends inside a code fence (the fence takes what follows it for code, the
+#   markers of the two readers too), the page is the Handout's form alone: no marker, the token under the name apiKey
+#   as `•••`, and dw says so;
+#   fails_when=dw debug show shows the page of two forms without checking it (a Handout made from the record would
+#   hold the token: the first two shapes of this change did), or checks it and still writes the HUD's form;
+#   seam=the Pause of the cases above; no HUD (exit 3); --no-step and --no-note, so the run and the Note stay as the
+#   cases above left them; no_claim=every text that does not divide (the case below gives the check itself three)
+# Arrange
+printf 'カートを送る。\n\n~~~text\n閉じていないフェンス\n' > "$debug_dir/open-fence.md"
+# Act
+debug_dw show s --title "フェンス" --meaning "$debug_dir/open-fence.md" --no-step --no-note
+fence_page=$(find "$debug_record/pages" -name '*.md' | sort | tail -n 1)
+# Assert
+if [ "$code" = 3 ] && printf '%s' "$out" | grep -q 'the page shows the values masked, as a Handout reads them' \
+  && grep -q '閉じていないフェンス' "$fence_page" && grep -qx '3: apiKey = •••' "$fence_page" \
+  && ! grep -q -e 'ghp_' -e 'hud-only' -e 'handout-only' "$fence_page"; then
+  pass "dw debug show writes the Handout's form alone when the page does not divide for the two readers, and says so"
+else
+  fail "dw debug show with a meaning that ends inside a code fence (exit $code): $out | page: $(cat "$fence_page" 2>&1)"
+fi
+
+# Value: protects=the check itself (debug_page_for_readers): a page of two forms stays as it is when dw's filter gives
+#   each reader exactly their form, and becomes the Handout's form when it does not: a form with a fence left open,
+#   and a form whose own lines read as markers (as the outside review built one: the readers' texts would be
+#   swapped; its markers have no partners, so dw explain refuses the page, and the check does not announce it);
+#   fails_when=a page whose filtered text differs from a form by one line is shown in two forms (the fourth page: dw's
+#   filter reads it without an error for both readers, and only the comparison can tell), a page with one form
+#   file missing is shown unchecked, or dw says a page is shown masked that dw explain then refuses (a meaning
+#   whose own marker has no partner: the refusal names that marker);
+#   seam=dw's own explain_filter; the forms written by hand, as packages/debug writes them (pausePage.spec.ts holds
+#   their shape); no_claim=that dw debug show calls the check (the case above)
+two_forms() {
+  # $1 = folder, $2 = the HUD's form, $3 = the Handout's form
+  mkdir -p "$1"
+  printf '%s\n' "$2" > "$1/page.hud.md"; printf '%s\n' "$3" > "$1/page.handout.md"
+  printf '<!-- hud-only -->\n\n%s\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\n%s\n\n<!-- /handout-only -->\n' "$2" "$3" > "$1/page.md"
+}
+# Arrange: a page that divides; one whose HUD form leaves a fence open; one whose forms hold marker lines of their own
+two_forms "$scratch/forms-fine" 'session = "alice-42"' 'session = •••'
+cp "$scratch/forms-fine/page.md" "$scratch/forms-fine/page.before.md"
+two_forms "$scratch/forms-fence" "$(printf '~~~text\nopen\n\nsession = "alice-42"')" "$(printf '~~~text\nopen\n\nsession = •••')"
+two_forms "$scratch/forms-markers" "$(printf '<!-- /hud-only -->\n\n<!-- handout-only -->\n\nsession = "alice-42"')" "$(printf '<!-- /hud-only -->\n\n<!-- handout-only -->\n\nsession = •••')"
+# A page dw's filter reads without an error, whose HUD text is not the HUD's form by one line
+two_forms "$scratch/forms-one-line" 'session = "alice-42"' 'session = •••'
+printf 'one more line\nsession = "alice-42"\n' > "$scratch/forms-one-line/page.hud.md"
+in_dw explain_filter hud "$scratch/forms-one-line/page.md" /dev/null
+one_line_filter=$code
+in_dw explain_filter handout "$scratch/forms-one-line/page.md" /dev/null
+one_line_filter="$one_line_filter$code"
+# A page with its HUD form missing
+two_forms "$scratch/forms-half" 'session = "alice-42"' 'session = •••'
+rm -f "$scratch/forms-half/page.hud.md"
+# A page whose forms hold a marker without its partner (the meaning's own): dw explain will refuse the page
+two_forms "$scratch/forms-broken" "$(printf '<!-- hud-only -->\n\nsession = "alice-42"')" "$(printf '<!-- hud-only -->\n\nsession = •••')"
+# Act
+in_dw debug_page_for_readers "$scratch/forms-fine"
+divides="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-fine/page.md" "$scratch/forms-fine/page.before.md" && echo same)"
+in_dw debug_page_for_readers "$scratch/forms-fence"
+with_fence="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-fence/page.md" "$scratch/forms-fence/page.handout.md" && echo handout)"
+in_dw debug_page_for_readers "$scratch/forms-markers"
+with_markers="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-markers/page.md" "$scratch/forms-markers/page.handout.md" && echo handout)"
+in_dw debug_page_for_readers "$scratch/forms-one-line"
+one_line="$one_line_filter:$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-one-line/page.md" "$scratch/forms-one-line/page.handout.md" && echo handout)"
+in_dw debug_page_for_readers "$scratch/forms-half"
+half="$code:$(cmp -s "$scratch/forms-half/page.md" "$scratch/forms-half/page.handout.md" && echo handout)"
+in_dw debug_page_for_readers "$scratch/forms-broken"
+broken="$code:$(printf '%s' "$out" | grep -c 'values masked'):$(cmp -s "$scratch/forms-broken/page.md" "$scratch/forms-broken/page.handout.md" && echo handout)"
+in_dw explain_filter hud "$scratch/forms-broken/page.md" /dev/null
+broken="$broken:$code"
+# Assert
+if [ "$divides" = "0:0:same" ] && [ "$with_fence" = "0:1:handout" ] && [ "$with_markers" = "0:0:handout" ] \
+  && [ "$one_line" = "00:0:1:handout" ] && [ "$half" = "0:handout" ] && [ "$broken" = "0:0:handout:1" ]; then
+  pass "a Pause's page keeps its two forms only when dw's filter gives each reader exactly their form, and is the Handout's form otherwise"
+else
+  fail "debug_page_for_readers: a page that divides '$divides' (0:0:same) | a fence left open '$with_fence' (0:1:handout) | marker lines of its own '$with_markers' (0:0:handout: not announced, dw explain refuses its markers) | one line off '$one_line' (00:0:1:handout) | a form missing '$half' (0:handout) | a marker without its partner '$broken' (0:0:handout:1: the Handout's form, not announced, and one dw explain refuses)"
 fi
 
 # Value: protects=a Pause's page lists its step only when the Note can add that step: with an earlier step's text
@@ -13417,7 +13575,7 @@ esac
 # Arrange
 rm -rf "$debug_dir/show-scratch" "$debug_dir/show-started"
 perl -e 'setpgrp(0, 0); exec @ARGV' /bin/bash -c 'source "$1"; DW_HOME="$2"; folder="$3"; gate() { :; }; note_owner() { :; }; yield_to_user() { :; }
-  ensure_hud() { :; }; mask_secrets() { cat; }
+  ensure_hud() { :; }
   mktemp() { mkdir -p "$folder/show-scratch" && printf "%s" "$folder/show-scratch"; }
   debug_run() { : > "$folder/show-started"; command sleep 30; }
   cmd_debug show s --title t --meaning "$folder/m.md"' probe "$scratch/dwlib" "$debug_home" "$debug_dir" > /dev/null 2>&1 &

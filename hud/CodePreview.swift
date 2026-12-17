@@ -1079,11 +1079,10 @@ final class CodePreviews {
                                           notice: [CodePreviewNotice.tooManyRows(fileLines: fileLines), CodePreviewNotice.second],
                                           note: nil, isValuesNote: false, values: [:], valueSource: nil, mayArrive: false)
             }
-            let text = maskCodeSecrets(raw)
             let noteInfo = codePreviewNote(lines: link.lines, fileLines: fileLines, values: link.values, source: link.valueSource)
             let activeValues = (noteInfo?.isValues == true) ? link.values.filter { $0.key >= 1 && $0.key <= fileLines } : [:]
             let activeSource = activeValues.isEmpty ? nil : (link.valueSource ?? .example)
-            return CodePreviewContent(link: link, anchor: anchor, text: text,
+            return CodePreviewContent(link: link, anchor: anchor, text: raw,
                                       open: codePreviewRows(lines: link.lines, fileLines: fileLines),
                                       marked: codePreviewMarked(lines: link.lines, fileLines: fileLines), notice: nil,
                                       note: noteInfo?.text, isValuesNote: noteInfo?.isValues ?? false,

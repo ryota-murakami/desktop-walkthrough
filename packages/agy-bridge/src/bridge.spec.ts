@@ -275,8 +275,8 @@ describe('PreToolUse hook gate and tool classification', () => {
     expect(result).toEqual({ stdout: null, exitCode: 0 })
   })
 
-  it('emits empty stdout on allow and masks secrets in status.txt for active owner', () => {
-    // Value: protects=allowed Antigravity tools pass through without permission-prompt override and never leak secrets to status.txt; fails_when=PreToolUse emits {} or leaks tokens into status.txt; no_claim=StatusHUD rendering of status.txt
+  it('emits empty stdout on allow and writes the command as it is to status.txt for the active owner', () => {
+    // Value: protects=allowed Antigravity tools pass through without permission-prompt override, and the bar's line is the command as the agent ran it (issue 113: nothing is masked on the HUD); fails_when=PreToolUse emits {} or puts the status line through a masker again; no_claim=StatusHUD rendering of status.txt
     // Arrange
     const now = 1_700_000_000_000
     const { paths } = makeTempHome()
@@ -308,8 +308,7 @@ describe('PreToolUse hook gate and tool classification', () => {
     expect(readTrimmed(paths.toolClass)).toBe('other')
     const status = readTrimmed(paths.status)
     expect(status).toContain('run_command: Fetch user profile')
-    expect(status).not.toContain(token)
-    expect(status).toContain('Authorization: Bearer •••')
+    expect(status).toContain(`Authorization: Bearer ${token}`)
   })
 
   it('denies tool execution when HUD stop flag is on', () => {
@@ -883,9 +882,9 @@ describe('A press on the Prompt card while Stop is set (issue 71)', () => {
   })
 })
 
-describe('Transcript conversion, secret masking, schema validity, and stale-revision protection', () => {
-  it('converts representative Antigravity transcript into @dw/protocol-valid documents with ordered GENERIC pairing and masked secrets', () => {
-    // Value: protects=Mirror renders Antigravity prompts, replies, parallel tool calls, outputs, and errors without schema mismatch or secret leaks; fails_when=Zod schema rejects output, GENERIC pairing misaligns, JSON-encoded args stay stringified, or secrets survive; no_claim=WebView visual layout
+describe('Transcript conversion, schema validity, and stale-revision protection', () => {
+  it('converts representative Antigravity transcript into @dw/protocol-valid documents with ordered GENERIC pairing and every text as it is', () => {
+    // Value: protects=Mirror renders Antigravity prompts, replies, parallel tool calls, outputs, and errors without schema mismatch, each text as it is also when it holds a key (issue 113); fails_when=Zod schema rejects output, GENERIC pairing misaligns, JSON-encoded args stay stringified, or a text is masked; no_claim=WebView visual layout
     // Arrange
     // Assemble fake key at runtime matching hooks/register.test.ts so secret scanners never flag this public test
     const secret = ['sk', 'proj', 'a1b2c3d4e5f6g7h8i9j0'.repeat(2)].join('-')
@@ -940,7 +939,7 @@ describe('Transcript conversion, secret masking, schema validity, and stale-revi
     expect(parsedTranscript.rows[0]).toEqual({
       kind: 'prompt',
       id: 'prompt-0',
-      text: 'hi with sk-proj-•••',
+      text: `hi with ${secret}`,
       origin: 'composer',
     })
     expect(parsedTranscript.rows[1]).toEqual({
@@ -967,18 +966,18 @@ describe('Transcript conversion, secret masking, schema validity, and stale-revi
       isRunning: false,
       isErrored: false,
       isInterrupted: false,
-      output: 'Command exited with code 0.\n1 (sk-proj-•••)',
+      output: `Command exited with code 0.\n1 (${secret})`,
     })
     expect(parsedTranscript.rows[4]).toEqual({
       kind: 'notice',
       id: 'notice-4',
-      text: 'Rate limit hit for sk-proj-•••',
+      text: `Rate limit hit for ${secret}`,
       command: null,
     })
     expect(parsedLive.isBusy).toBe(true)
     expect(parsedLive.responseLength).toBe(100)
     expect(converted.feed.map((e) => e.role)).toEqual(['you', 'agent', 'tool', 'tool', 'hud'])
-    expect(JSON.stringify(converted)).not.toContain(secret)
+    expect(JSON.stringify(converted)).not.toContain('•••')
     expect(unwrapToolArgs({ flag: 'true', count: '42', raw: 'plain text' })).toEqual({
       flag: true,
       count: 42,
@@ -1417,8 +1416,8 @@ describe('CodeRabbit review hardening regressions', () => {
     expect(fs.readFileSync(paths.errors, 'utf8')).toContain('processControlBatch writeAck')
   })
 
-  it('omits startedAt when composer step lacks created_at, keeps untimed feed timestamps stable, preserves newer rows on stale Stop, and redacts secret input keys', () => {
-    // Value: protects=untimed steps produce stable live/feed docs, stale Stop clears busy without clobbering newer rows, and secret object keys are masked; fails_when=any of these transcript invariants break; no_claim=WebView animation state
+  it('omits startedAt when composer step lacks created_at, keeps untimed feed timestamps stable, preserves newer rows on stale Stop, and keeps input keys as they are', () => {
+    // Value: protects=untimed steps produce stable live/feed docs, stale Stop clears busy without clobbering newer rows, and a tool's input keeps its keys as they are, also key-shaped ones (issue 113); fails_when=any of these transcript invariants break; no_claim=WebView animation state
     // Arrange
     const { paths } = makeTempHome()
     const steps = [
@@ -1430,15 +1429,14 @@ describe('CodeRabbit review hardening regressions', () => {
     expect(second.live.startedAt).toBeUndefined()
     expect(first.feed).toEqual(second.feed)
 
-    // Secret object keys (including colliding redacted keys) must be masked in clipValue
+    // Keys that look like tokens stay as they are in clipValue
     const secretA = ['ghp', `1111111111${'a'.repeat(26)}`].join('_')
     const secretB = ['ghp', `2222222222${'b'.repeat(26)}`].join('_')
     const clippedObj = clipValue({ [secretA]: 'v1', [secretB]: 'v2', Path: '/tmp/ok.ts' }) as Record<
       string,
       unknown
     >
-    expect(Object.keys(clippedObj).join(',')).not.toContain('1111111111')
-    expect(Object.keys(clippedObj).join(',')).not.toContain('2222222222')
+    expect(Object.keys(clippedObj)).toEqual([secretA, secretB, 'Path'])
     expect(clippedObj.Path).toBe('/tmp/ok.ts')
     expect(Object.keys(clippedObj)).toHaveLength(3)
 
@@ -1843,13 +1841,12 @@ describe('CodeRabbit review hardening regressions', () => {
     expect(Number(readTrimmed(paths.inboxOffset))).toBe(fs.statSync(paths.inbox).size)
   })
 
-  it('masks full tool text before clipping, bounds feed/notices, avoids false errors, and scopes isRunning to current turn', () => {
-    // Value: protects=long credentials are never partially retained, read_file/stdout text never triggers false isErrored, old unfinished calls are not marked running, and feed/notice strings are bounded; fails_when=any of these four transcript invariants break; no_claim=Mirror WebView CSS truncation
-    // Arrange — secret whose required digit lies well past end + 256 (assembled at runtime)
+  it('clips tool text as it is, bounds feed/notices, avoids false errors, and scopes isRunning to current turn', () => {
+    // Value: protects=a long text is cut to its head as it is (issue 113: nothing is masked on the HUD), read_file/stdout text never triggers false isErrored, old unfinished calls are not marked running, and feed/notice strings are bounded; fails_when=any of these four transcript invariants break; no_claim=Mirror WebView CSS truncation
+    // Arrange — a key-shaped text far longer than the cut (assembled at runtime)
     const longSecret = ['sk', 'proj', `${'a'.repeat(400)}9`].join('-')
     const clipped = clipText(`token=${longSecret}`, 40, 60)
-    expect(typeof clipped === 'string' ? clipped : clipped.head).not.toContain('aaaa')
-    expect(typeof clipped === 'string' ? clipped : clipped.head).toContain('sk-proj-•••')
+    expect(typeof clipped === 'string' ? clipped : clipped.head).toBe(`token=${longSecret}`.slice(0, 60))
     expect(typeof clipped === 'object' ? clipped.chars : 0).toBe(`token=${longSecret}`.length)
 
     const hugeCmd = `echo ${'x'.repeat(10_000)}`
@@ -2853,8 +2850,8 @@ describe('Incremental transcript conversion under bridge.lock', () => {
     expect(readJson<TranscriptCache>(paths.transcriptCache)?.offset).toBe(fs.statSync(transcriptPath).size)
   })
 
-  it('enforces ROW_LIMIT, FEED_LIMIT, dropped count, and secret masking across incremental syncs without persisting raw secrets in cache', () => {
-    // Value: protects=long incremental sessions stay bounded to ROW_LIMIT=400 / FEED_LIMIT=300 and never leak raw credentials to mirror-transcript.json, feed.jsonl, or transcript-cache.json; fails_when=dropped drifts, caps overflow, or secrets survive in any bridge file; no_claim=hooks/secrets.ts pattern completeness
+  it('enforces ROW_LIMIT, FEED_LIMIT and the dropped count across incremental syncs, with every text as it is', () => {
+    // Value: protects=long incremental sessions stay bounded to ROW_LIMIT=400 / FEED_LIMIT=300 and write the same documents as one fresh conversion, each text as it is (issue 113); fails_when=dropped drifts, caps overflow, an incremental sync differs from a fresh conversion, or a bridge file holds a mask; no_claim=what a Handout does with such a text
     // Arrange
     const now = 1_700_000_000_000
     const { home, paths } = makeTempHome()
@@ -2910,7 +2907,7 @@ describe('Incremental transcript conversion under bridge.lock', () => {
     fs.appendFileSync(transcriptPath, `${batch2.map((s) => JSON.stringify(s)).join('\n')}\n`, 'utf8')
     expect(syncTranscript(paths, 'conv-cap', transcriptPath, false, now + 100)).toBe(true)
 
-    // Assert — Exact match with fresh conversion, strict bounds, and zero raw secrets anywhere on disk
+    // Assert — Exact match with fresh conversion, strict bounds, and no mask in any bridge file
     const fresh = convertTranscript([...batch1, ...batch2], 'conv-cap', false, now + 100)
     const rawTranscript = fs.readFileSync(paths.mirrorTranscript, 'utf8')
     const rawFeed = fs.readFileSync(paths.feed, 'utf8')
@@ -2923,10 +2920,8 @@ describe('Incremental transcript conversion under bridge.lock', () => {
     expect(parsedDoc.rows).toHaveLength(400)
     expect(parsedDoc.dropped).toBe(12)
     expect(rawFeed.trim().split('\n')).toHaveLength(300)
-    for (const blob of [rawTranscript, rawFeed, rawCache]) {
-      expect(blob).not.toContain(secretA)
-      expect(blob).not.toContain(secretB)
-    }
+    for (const blob of [rawTranscript, rawFeed, rawCache]) expect(blob).not.toContain('•••')
+    expect(rawTranscript).toContain(secretA)
   })
 
   it('reads strictly O(delta) bytes from transcript_full.jsonl on incremental append and 0 bytes when unchanged', () => {

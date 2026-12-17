@@ -12,7 +12,7 @@ import { EXCERPT_CONTEXT_LINES, PICTURE_WIDTH_PX, SECRET_MASK } from './constant
 import { escapeHtml } from './utils/escapeHtml'
 import { inlineCode } from './utils/inlineCode'
 
-/** What `dw debug show` read at a Pause, with the values already chosen, masked and cut. */
+/** What `dw debug show` read at a Pause, with the values already chosen and cut. */
 export type PauseSnapshot = {
   /** The Pause's number across all sessions, from 1. */
   n: number
@@ -26,8 +26,10 @@ export type PauseSnapshot = {
   line: number
   /** The label of frame 0. */
   label: string
-  /** One `name = value` line per chosen value. */
+  /** One `name = value` line per chosen value, as the HUD shows it: nothing replaced. */
   valueLines: string[]
+  /** The same lines as a Handout shows them (secret-named and secret-shaped values as `•••`), in the same order. */
+  handoutValueLines: string[]
 }
 
 /**
@@ -64,17 +66,53 @@ const PRIVATE_KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/
  * excerpt('a\nb\nc\n', 9) // => null
  */
 export function excerpt(source: string, line: number): { code: string; row: number } | null {
+  return excerptOf(source, line, (lines) => lines)
+}
+
+/**
+ * The lines around the paused line as a Handout shows them: {@link excerpt} with every credential
+ * written in the source masked (issue 113: the one reader a mask is for).
+ *
+ * Why it is made at the Pause: a private key is masked line by line from where it begins in the file,
+ * so one whose first line lies above the excerpt does not show its body. Only the whole file tells that.
+ * Called by {@link pageMarkdown}.
+ *
+ * @param source - The whole file's text.
+ * @param line - The paused line, counted from 1.
+ * @returns As {@link excerpt}, the same rows, each line masked.
+ * @example
+ * handoutExcerpt('const key = "ghp_…"\nrun(key)\n', 2) // => { code: 'const key = "ghp_•••"\nrun(key)', row: 2 }
+ */
+export function handoutExcerpt(source: string, line: number): { code: string; row: number } | null {
+  return excerptOf(source, line, maskedLines)
+}
+
+/** {@link excerpt} over the file's lines as `shownLines` gives them (as they are, or masked). */
+function excerptOf(
+  source: string,
+  line: number,
+  shownLines: (lines: string[]) => string[],
+): { code: string; row: number } | null {
   const lines = source.split(/\r?\n/)
   // The text after a file's last line break is no line
   if (lines.at(-1) === '') lines.pop()
   if (!Number.isInteger(line) || line < 1 || line > lines.length) return null
   const firstLine = Math.max(1, line - EXCERPT_CONTEXT_LINES)
   const lastLine = Math.min(lines.length, line + EXCERPT_CONTEXT_LINES)
-  // The page goes into the record and the handbook: a credential written in the source is masked like
-  // one among the values. A private key is masked line by line from where it begins in the file, so
-  // one whose first line lies above the excerpt does not show its body
+  return {
+    code: shownLines(lines)
+      .slice(firstLine - 1, lastLine)
+      .join('\n'),
+    row: line - firstLine + 1,
+  }
+}
+
+/** A file's lines with every credential masked, read with the whole file in view. */
+function maskedLines(lines: string[]): string[] {
+  // A private key is masked line by line from where it begins in the file, so one whose first line lies
+  // above an excerpt does not show its body
   let isInPrivateKey = false
-  const shown = lines.map((text, index) => {
+  return lines.map((text, index) => {
     if (PRIVATE_KEY_BEGIN.test(text)) isInPrivateKey = true
     let masked = isInPrivateKey ? SECRET_MASK : maskSecrets(text)
     if (PRIVATE_KEY_END.test(text)) isInPrivateKey = false
@@ -89,7 +127,6 @@ export function excerpt(source: string, line: number): { code: string; row: numb
     }
     return masked
   })
-  return { code: shown.slice(firstLine - 1, lastLine).join('\n'), row: line - firstLine + 1 }
 }
 
 /**
@@ -101,51 +138,141 @@ export function excerpt(source: string, line: number): { code: string; row: numb
  * @param page.source - The paused file's text, or `null` when the local file could not be read.
  * @param page.picture - The picture's file name under `images/`, or `null` when there is none.
  * @param page.steps - The run this Pause is a step of, or `null`/absent when it is none (`--no-step`).
- * @returns
- * - With steps: first the count and the list of steps ({@link stepsBlock})
- * - The meaning (a secret-shaped text in it masked), the paused position, the code around the line, a
- *   `values` fence on the line's row, the picture
- * - Without values: no `values` fence. Without a picture: no image line
- * - Without the file (or with a line it does not have): no code and no fence, the values as a list
+ * @returns The page for its two readers ({@link forTwoReaders}), with the two forms it was made of:
+ * - `hud`: every block as it is, for the user at the HUD
+ * - `handout`: the same page with the values, the code, the meaning and the step names masked
+ * - `page`: both in one file. `scripts/dw` shows it only after its own filter gave each reader exactly their
+ *   form back (`debug_page_for_readers`): a code fence or a marker line in the meaning or in the paused file can
+ *   change what the markers mean, and no rule written here could rule that out for every text
+ *
+ *   The blocks of a form, in order: with steps, the count and the list of steps ({@link stepsBlock}); the
+ *   meaning; the paused position; the code around the line with a `values` fence on the line's row (no fence
+ *   without values; without the file, or with a line it does not have, the values as a list); the picture
+ *   (never masked).
  * @example
- * pageMarkdown({ meaning: 'カートを送る。', title: '1/3 送信', snapshot, source: fileText, picture: 'pause-20261209-231500-1.png' })
+ * pageForms({ meaning: 'カートを送る。', title: '1/3 送信', snapshot, source: fileText, picture: 'pause-20261209-231500-1.png' })
  */
-export function pageMarkdown(page: {
+export function pageForms(page: {
   meaning: string
   title: string
   snapshot: PauseSnapshot
   source: string | null
   picture: string | null
   steps?: PauseSteps | null
-}): string {
+}): { page: string; hud: string; handout: string } {
   const { snapshot } = page
-  const blocks = [
-    page.steps === undefined || page.steps === null ? '' : stepsBlock(page.steps),
-    // The meaning is written at the Pause, with the run-time values in view: one quoted in it is
-    // masked like the values themselves
-    maskSecrets(page.meaning).trim(),
-    // The frame's label is code too: as plain text, PHP's `__invoke` or `{closure}` would be read as Markdown
-    `**止まった位置** ${inlineCode(maskSecrets(`${snapshot.shownFile}:${snapshot.line}`))}（${snapshot.label === '' ? '' : `${inlineCode(maskSecrets(snapshot.label))}・`}${escapeHtml(snapshot.session)}）`,
-  ]
-  const around = page.source === null ? null : excerpt(page.source, snapshot.line)
-  if (around === null) {
-    // No code to hang the values on: they follow the position as a list
-    if (snapshot.valueLines.length > 0) blocks.push(valueList(snapshot.valueLines))
-  } else {
-    const { code } = around
-    const fence = fenceFor(code)
-    blocks.push(`${fence}${languageOf(snapshot.file)}\n${code}\n${fence}`)
-    if (snapshot.valueLines.length > 0) {
-      const rows = snapshot.valueLines.map((valueLine) => `${around.row}: ${valueLine}`)
-      blocks.push(['```values', 'source: run', ...rows, '```'].join('\n'))
-    }
-  }
-  if (page.picture !== null) {
+  const steps = page.steps ?? null
+  // Line ends as dw's filter writes them: it drops the carriage return of a file saved with CR LF, and a form that
+  // kept it would differ from what the filter gives its reader by those bytes alone
+  const meaning = page.meaning.replace(/\r\n?/g, '\n')
+  // One line: a line break in the title would put a line of its own into the page, where a fence or a marker counts
+  const title = page.title.replace(/\s*[\r\n]+\s*/g, ' ')
+  const picture =
+    page.picture === null
+      ? ''
+      : `<img src="../images/${escapeHtml(page.picture)}" alt="${escapeHtml(title)} のときのブラウザ" width="${PICTURE_WIDTH_PX}">`
+  const whole = (blocks: string[]) => `${blocks.filter((block) => block !== '').join('\n\n')}\n`
+  const hud = whole([
+    steps === null ? '' : stepsBlock(steps),
+    meaning.trim(),
+    positionLine(snapshot, (text) => text),
+    codeWithValues(
+      snapshot,
+      snapshot.valueLines,
+      page.source === null ? null : excerpt(page.source, snapshot.line),
+    ),
+    picture,
+  ])
+  const handout = whole([
+    steps === null ? '' : stepsBlock(steps, 'handout'),
+    // The meaning is written at the Pause, with the run-time values in view: one quoted in it is masked
+    // like the values themselves
+    maskSecrets(meaning).trim(),
+    positionLine(snapshot, maskSecrets),
+    codeWithValues(
+      snapshot,
+      snapshot.handoutValueLines,
+      page.source === null ? null : handoutExcerpt(page.source, snapshot.line),
+    ),
+    picture,
+  ])
+  return { page: forTwoReaders([hud, handout]), hud, handout }
+}
+
+/**
+ * The Explainer page of a Pause as one text: {@link pageForms}' `page`.
+ *
+ * @param page - As for {@link pageForms}.
+ * @returns The page's Markdown.
+ * @example
+ * pageMarkdown({ meaning: 'カートを送る。', title: '1/3 送信', snapshot, source: fileText, picture: null })
+ */
+export function pageMarkdown(page: Parameters<typeof pageForms>[0]): string {
+  return pageForms(page).page
+}
+
+/**
+ * A page for its two readers: the user at the HUD, and whoever gets the Handout.
+ *
+ * Why it exists: the user sees everything as it is, and a value is masked only for a Handout (issue 113).
+ * A page is one file for both, so a page that reads differently for the two is written twice, between
+ * the audience markers `dw explain` and `dw handout` already read. The whole page and not the block that
+ * differs, with the first marker above all free text: a code fence the meaning leaves open then swallows
+ * the closing marker, and `dw`'s filter refuses the page, where a marker further down would be taken for
+ * code. That is the common case only: `scripts/dw` checks every such page with its filter before it shows
+ * it ({@link pageForms}). Called by {@link pageForms}.
+ *
+ * @param forms - The page as the HUD shows it, and as a Handout shows it, each ending in a line break.
+ * @returns
+ * - The page once when both forms are equal: a page with nothing to mask is what it was before
+ * - Else the HUD's form in a `hud-only` block followed by the Handout's form in a `handout-only` block, each
+ *   marker on a line of its own with an empty line before and after
+ * @example
+ * forTwoReaders(['count = 3\n', 'count = 3\n']) // => 'count = 3\n'
+ * forTwoReaders(['key = abc\n', 'key = •••\n'])
+ * // => '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->\n'
+ */
+export function forTwoReaders([hud, handout]: [hud: string, handout: string]): string {
+  if (hud === handout) return hud
+  return `<!-- hud-only -->\n\n${hud}\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\n${handout}\n<!-- /handout-only -->\n`
+}
+
+/** The paused position as one line: the file and line, the frame's label, the session. */
+function positionLine(snapshot: PauseSnapshot, shown: (text: string) => string): string {
+  // The frame's label is code too: as plain text, PHP's `__invoke` or `{closure}` would be read as Markdown
+  return `**止まった位置** ${inlineCode(shown(`${snapshot.shownFile}:${snapshot.line}`))}（${snapshot.label === '' ? '' : `${inlineCode(shown(snapshot.label))}・`}${escapeHtml(snapshot.session)}）`
+}
+
+/**
+ * The code around the paused line with its values on the line's row, as one block (a `values` fence
+ * belongs to the code right above it).
+ *
+ * @param snapshot - The Pause.
+ * @param valueLines - One `name = value` line per value, in the form of the reader.
+ * @param around - The lines around the paused line in the form of the reader, or `null` without the file.
+ * @returns The code fence and the `values` fence; the code alone without values; the values as a list
+ *   without the code; `''` with neither.
+ */
+function codeWithValues(
+  snapshot: PauseSnapshot,
+  valueLines: string[],
+  around: { code: string; row: number } | null,
+): string {
+  // No code to hang the values on: they follow the position as a list
+  if (around === null) return valueLines.length > 0 ? valueList(valueLines) : ''
+  const fence = fenceFor(around.code)
+  const blocks = [`${fence}${languageOf(snapshot.file)}\n${around.code}\n${fence}`]
+  if (valueLines.length > 0) {
     blocks.push(
-      `<img src="../images/${escapeHtml(page.picture)}" alt="${escapeHtml(page.title)} のときのブラウザ" width="${PICTURE_WIDTH_PX}">`,
+      [
+        '```values',
+        'source: run',
+        ...valueLines.map((valueLine) => `${around.row}: ${valueLine}`),
+        '```',
+      ].join('\n'),
     )
   }
-  return `${blocks.filter((block) => block !== '').join('\n\n')}\n`
+  return blocks.join('\n\n')
 }
 
 /**
@@ -153,14 +280,14 @@ export function pageMarkdown(page: {
  *
  * @param note.meaning - The content of the `--meaning` file.
  * @param note.valueLines - One `name = value` line per chosen value.
- * @returns The meaning (a secret-shaped text in it masked), then `**値**` and the values as a list of
- *   inline code; the meaning alone when there are none.
+ * @returns The meaning as it is, then `**値**` and the values as a list of inline code; the meaning alone
+ *   when there are none. A Note is never in a Handout, so nothing is masked.
  * @example
  * noteMarkdown({ meaning: 'カートを送る。', valueLines: ['count = 3'] })
  * // => 'カートを送る。\n\n**値**\n\n- `count = 3`\n'
  */
 export function noteMarkdown(note: { meaning: string; valueLines: string[] }): string {
-  const blocks = [maskSecrets(note.meaning).trim()]
+  const blocks = [note.meaning.trim()]
   if (note.valueLines.length > 0) blocks.push('**値**', valueList(note.valueLines))
   return `${blocks.filter((block) => block !== '').join('\n\n')}\n`
 }
@@ -173,20 +300,23 @@ export function noteMarkdown(note: { meaning: string; valueLines: string[] }): s
  * Called by {@link pageMarkdown}.
  *
  * @param run - The run with this Pause's step in it.
+ * @param reader - `hud` (the default): names and places as they are. `handout`: each masked, and the plan's
+ *   names masked as one text, so a key on one line of the plan and its value on the next are read together.
  * @returns `**ステップ 2/5**` (the total only for a planned run that still fits its plan), then an HTML
  *   ordered list: each explained step's name and place, the current one bold with `（現在）`, each
- *   planned step that is to come with `（これから）`. Names and places are escaped, and masked like
- *   the page's other text.
+ *   planned step that is to come with `（これから）`. Names and places are escaped.
  * @example
  * stepsBlock({ current: 2, steps: [{ n: 1, name: '送信', place: 'Cart.tsx:42' }, { n: 2, name: '検証', place: null }], planned: [] })
  * // => '**ステップ 2**\n\n<ol>\n<li>送信 <code>Cart.tsx:42</code></li>\n<li><strong>検証</strong>（現在）</li>\n</ol>'
  */
-export function stepsBlock(run: PauseSteps): string {
+export function stepsBlock(run: PauseSteps, reader: 'hud' | 'handout' = 'hud'): string {
   const done = run.steps.length
   const fitsPlan = run.planned.length > 0 && run.planned.length >= done
   // One line each: a blank line inside the list would end its HTML block, and what follows it would be read
   // as Markdown (a name `alpha\n\n**beta**` showed a bold "beta")
-  const shown = (text: string) => escapeHtml(maskSecrets(text).replace(/\s*[\r\n]+\s*/g, ' '))
+  const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, ' ')
+  const shown = (text: string) => escapeHtml(oneLine(reader === 'handout' ? maskSecrets(text) : text))
+  const planned = reader === 'handout' ? maskedTogether(run.planned.map(oneLine)) : run.planned
   const items = run.steps.map((step) => {
     const name = shown(step.name)
     const place = step.place === null ? '' : ` <code>${shown(step.place)}</code>`
@@ -195,11 +325,21 @@ export function stepsBlock(run: PauseSteps): string {
       : `<li>${name}${place}</li>`
   })
   // The steps the plan names beyond those explained: still to come
-  for (const name of fitsPlan ? run.planned.slice(done) : []) {
-    items.push(`<li>${shown(name)}（これから）</li>`)
+  for (const name of fitsPlan ? planned.slice(done) : []) {
+    items.push(`<li>${escapeHtml(oneLine(name))}（これから）</li>`)
   }
   const count = `**ステップ ${run.current}${fitsPlan ? `/${run.planned.length}` : ''}**`
   return `${count}\n\n<ol>\n${items.join('\n')}\n</ol>`
+}
+
+/**
+ * Texts of one line each, masked as one text of that many lines: what a masker finds only with the line
+ * above in view (a key, then its value) is found. When the mask takes line ends with it (a private key over
+ * several texts), no text can be told from another, and every one is masked whole.
+ */
+function maskedTogether(lines: string[]): string[] {
+  const together = maskSecrets(lines.join('\n')).split('\n')
+  return together.length === lines.length ? together : lines.map(() => SECRET_MASK)
 }
 
 function valueList(valueLines: string[]): string {

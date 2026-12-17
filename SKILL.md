@@ -56,7 +56,7 @@ Only when the user chose pages at the start (Start, step 2). Choose by where the
 - One page per idea, written for the user's level: what this piece is for, why it is built this way, what would break without it. Put the page up before the action it explains, and `$DW say` which page to read.
 - A diagram for anything with a sequence, a relation or a before/after. `dw explain` reports each diagram that failed to render: fix the source and run it again with `--replace`.
 - **Tie every diagram to the real thing.** Under each diagram include, as far as it exists, the real screen (annotated screenshot or ` ```record ` log) and a table of GitHub commit-permalink code links, with matching numbers and colours. Fix every link `$DW explain` reports (no preview, past the end of its file).
-- **Show realistic values inline.** After a code block, or for a code link, add a ` ```values ` block: values observed in a run, else from tests or seeds, else domain-shaped; never `foo`/`bar`/`123` or secrets.
+- **Show realistic values inline.** After a code block, or for a code link, add a ` ```values ` block: values observed in a run, else from tests or seeds, else domain-shaped; never `foo`/`bar`/`123`.
 - `$DW step "<section>"` before the first page of a section: a page is filed under the section that is current when it is written.
 - A mistake found later is corrected in place: `$DW explain <file.md> --page N`.
 - A sentence that only makes sense on the HUD (「右の画面で」) goes between `<!-- hud-only -->` and `<!-- /hud-only -->`, each on its own line at column 0, so the record's Handout reads well without it (audience markers: `references/handout.md`).
@@ -74,8 +74,6 @@ One selection and one note per idea: move both as the explanation moves. A new n
 **Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. The note then shows the steps so far above its text, the current one highlighted, and the user presses an earlier step to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
 
 **A question from the mirror** gets its answer in a note shown with `--keep`, titled with the question it answers: the next question often builds on it, so it stays (five at most) until the user closes it. A question about code marks that code too: save the pasted lines to a file, say on the bar which file opens, then `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`; the editor changes to that file. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
-
-Nothing secret goes on a page or in a note (`dw note` masks secret-shaped values: a net, not permission).
 
 Never coin analogies or rewordings on the bar, pages, or notes (e.g. calling a shared callee 「合流」). Use exact names from code and official docs, and state inputs, outputs, and behavior.
 
@@ -118,7 +116,6 @@ The exit status is the answer, of these commands and of every `dw` command that 
 - **Results are compared, not assumed.** A saved file is diffed against its source, a clipboard against the text it should hold, a form submission against the database or the next page, and each browser window against the account it should be signed in as.
 - **Demonstrate with the GUI, verify with anything.** The steps being taught go through the apps. Reading files, a database or an HTTP status to confirm a result is fine; say that it is a check.
 - **Ask before anything that leaves the machine or cannot be undone**: external services, deploys, accounts, payments, messages to other people, and system-level fixes (restarting system processes, changing global settings). Say what you intend and wait. Describe what a button will do from what the screen says ("creating also starts a deploy"), not from memory.
-- **Secrets never reach the chat or the mirror.** API keys, passwords and signed or one-time links go from their source (`op read`, a private file) straight to where they are used; print only names, lengths or hosts, and check that a redaction worked before showing its output. The mirror and the code previews mask secret-shaped values, and `$DW end` / `$DW clear` remove cached copies: safety nets, not permission.
 - **When input lands in the wrong place, stop and say so.** Report what was touched, restore it from the source of truth, then fix the cause before continuing.
 
 ## Pause or finish
@@ -138,7 +135,7 @@ $DW handout                          # running record, else last one → <record
 $DW handout <record> --out <path>    # another record (dw records lists them), another path
 ```
 
-Run it as a background command and read its last line (`handout: written <path> (N pages, M diagrams, K warnings)` on exit `0`). Send `handout.html`; `handbook.md` is raw Markdown. A failure exits `1` with a `HANDOUT_*` code and writes nothing: `references/handout.md` has the fix for each code, the audience markers and what a Handout may carry. Review screenshots yourself before sharing: pixels are not scanned for secrets.
+Run it as a background command and read its last line (`handout: written <path> (N pages, M diagrams, K warnings)` on exit `0`). Send `handout.html`; `handbook.md` is raw Markdown. A failure exits `1` with a `HANDOUT_*` code and writes nothing: `references/handout.md` has the fix for each code, the audience markers and what a Handout may carry. A Handout goes to other people: a value that must not leave stands in a `hud-only` block (the markers around whole fenced blocks, never inside a fence). Review screenshots yourself before sharing: pixels are not scanned for secrets.
 
 ## Debug
 

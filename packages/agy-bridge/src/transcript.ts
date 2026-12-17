@@ -5,13 +5,13 @@
  * Why it exists: Antigravity has no `on('ui.render')` terminal drawing hook; instead it appends
  * structured JSONL records per step to `transcriptPath`. Both full rebuilds and incremental byte-cursor
  * syncs run through the same single-pass reducer so incremental appends stay O(delta) under `bridge.lock`
- * while guaranteeing byte-identical Mirror output and secret masking via `hooks/secrets.ts`.
+ * while guaranteeing byte-identical Mirror output (rows a cache built before issue 113 keep the masks they
+ * were cached with: the cache's version did not change).
  */
 import fs from 'node:fs'
 
 import type { LiveDocument, Row, Text, ToolRow, TranscriptDocument } from '@dw/protocol'
 
-import { maskSecrets } from '../../../hooks/secrets'
 import { atomicWrite, logBridgeError, readBridgeState, readJson, writeBridgeState } from './fs'
 import type { BridgePaths, BridgeState, FeedEntry } from './types'
 
@@ -47,14 +47,14 @@ export interface TranscriptStep {
 }
 
 /**
- * Cut a long text down to its head while preserving whole-text counts and masking secrets.
+ * Cut a long text down to its head while preserving whole-text counts. The text is kept as it is (issue 113).
  *
  * Mirrors `clipText` in `hooks/mirror.ts`.
  *
  * @param text - Raw string from a tool input or output.
  * @param maxLines - Maximum lines to retain.
  * @param maxChars - Maximum characters to retain.
- * @returns Masked string when short, otherwise a {@link Text} clipped descriptor.
+ * @returns The string itself when short, otherwise a {@link Text} clipped descriptor.
  */
 export function clipText(text: string, maxLines = HEAD_LINES, maxChars = HEAD_CHARS): Text {
   let lines = 1
@@ -63,29 +63,17 @@ export function clipText(text: string, maxLines = HEAD_LINES, maxChars = HEAD_CH
     if (lines === maxLines && origCut === -1) origCut = at
     lines += 1
   }
-  // Mask the full original text before clipping so credentials requiring evidence past the cut
-  // (e.g. a trailing digit or closing delimiter) are never retained in unmasked form.
-  const masked = maskSecrets(text)
-  if (origCut === -1 && text.length <= maxChars && masked.length <= maxChars) return masked
-  let maskedCut = -1
-  let maskedLines = 1
-  for (let at = masked.indexOf('\n'); at !== -1; at = masked.indexOf('\n', at + 1)) {
-    if (maskedLines === maxLines && maskedCut === -1) {
-      maskedCut = at
-      break
-    }
-    maskedLines += 1
-  }
-  const end = Math.min(maskedCut === -1 ? masked.length : maskedCut, maxChars)
-  return { head: masked.slice(0, end), lines, chars: text.length }
+  if (origCut === -1 && text.length <= maxChars) return text
+  const end = Math.min(origCut === -1 ? text.length : origCut, maxChars)
+  return { head: text.slice(0, end), lines, chars: text.length }
 }
 
 /**
- * Recursively clip and mask an arbitrary tool argument or output value for the Mirror.
+ * Recursively clip an arbitrary tool argument or output value for the Mirror.
  *
  * @param value - Unstructured value from transcript JSON.
  * @param depth - Current recursion depth guard.
- * @returns Safe, bounded, secret-masked value.
+ * @returns The value, bounded in depth, list length and text length.
  */
 export function clipValue(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') return clipText(value)
@@ -97,16 +85,7 @@ export function clipValue(value: unknown, depth = 0): unknown {
     return kept
   }
   const out: Record<string, unknown> = {}
-  for (const [rawKey, item] of Object.entries(value as Record<string, unknown>)) {
-    const maskedKey = maskSecrets(rawKey)
-    let key = maskedKey
-    if (Object.hasOwn(out, key)) {
-      let suffix = 2
-      while (Object.hasOwn(out, `${maskedKey}#${suffix}`)) {
-        suffix += 1
-      }
-      key = `${maskedKey}#${suffix}`
-    }
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     // Use defineProperty so an own "__proto__" key is preserved instead of invoking the prototype setter.
     Object.defineProperty(out, key, {
       value: clipValue(item, depth + 1),
@@ -118,10 +97,9 @@ export function clipValue(value: unknown, depth = 0): unknown {
   return out
 }
 
-/** Mask and bound a prompt, reply, notice, or feed summary text block. */
+/** Bound a prompt, reply, notice, or feed summary text block. */
 function rowText(text: string, maxChars = TEXT_CHARS): string {
-  const masked = maskSecrets(text)
-  return masked.length > maxChars ? `${masked.slice(0, maxChars)}…` : masked
+  return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text
 }
 
 /**
@@ -459,7 +437,7 @@ function reconcileRunningFlags(state: TranscriptAccumulator, isBusy: boolean): b
  * Advance `state` by one ordered batch of newly parsed `TranscriptStep` records.
  *
  * Preserves associative equivalence (`apply(apply(empty, A), B) === apply(empty, A ++ B)`),
- * ordered `PLANNER_RESPONSE` -> contiguous `GENERIC` pairing across batches, secret masking,
+ * ordered `PLANNER_RESPONSE` -> contiguous `GENERIC` pairing across batches,
  * and `ROW_LIMIT` / `FEED_LIMIT` truncation.
  */
 function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly TranscriptStep[]): ApplyMutation {

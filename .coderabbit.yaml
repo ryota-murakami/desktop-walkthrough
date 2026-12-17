@@ -19,14 +19,16 @@ reviews:
   merge_risk_instructions: >-
     High risk: scripts/dw (every command of the walkthrough runs through it, on macOS's bash 3.2),
     hooks/ (it runs inside the user's Claude Code session), hooks/secrets.ts (what it lets through
-    is shown on screen and written to records), the lock code (hold_lock, release_lock) and
+    reaches a Handout, the one file that goes to other people), the lock code (hold_lock,
+    release_lock) and
     anything that quits a process or deletes a file outside dw's own state folder.
     Low risk: changes to documents only, to tests only, and to fixtures only.
 
   security_risk_instructions: >-
-    The tool runs on one Mac for one user and offers no network service. Its HUD shows the
-    agent's conversation on screen, and walkthrough records and Handouts are files a user may
-    share: a secret that passes the masker (hooks/secrets.ts) is the main risk. dw debug talks to
+    The tool runs on one Mac for one user and offers no network service. Its HUD, its Notes and
+    its walkthrough records show every text as it is: the one user sees them, and nothing there
+    is masked (issue 113). A Handout is the one file that goes to other people: a secret that
+    its scan (hooks/secrets.ts) or a Pause's Handout form lets through is the main risk. dw debug talks to
     an IDE's MCP server and to a Chrome debugging port on 127.0.0.1 only; the headers file it
     sends to the IDE is a credential. dw debug's state and the cached code files are kept at
     modes 0700 and 0600. A change that prints another process's arguments, sends a header to
@@ -63,10 +65,11 @@ reviews:
         Hold limit and so on). Flag a second name for the same thing in code, comments,
         messages or documents.
 
-        Secrets: every text that reaches the HUD, a record, a Note or a Handout must pass
-        `maskSecrets` (hooks/secrets.ts). Flag a path that skips it. Flag a credential-shaped
-        literal in any file, also in a test: tests build such values at run time
-        (`'a1B2c3D4'.repeat(2)`).
+        Secrets: values are masked only for a Handout (issue 113, the owner's rule). Do not ask
+        for a mask on the HUD, the Mirror, a Note, a record, a log or the Draft's file: flag a
+        mask added there. Flag a text that reaches a Handout without its scan or without a
+        Pause's Handout form. Flag a credential-shaped literal in any file, also in a test:
+        tests build such values at run time (`'a1B2c3D4'.repeat(2)`).
 
         Tests: many tests carry a `Value:` comment with `protects=`, `fails_when=` and
         `no_claim=`. It is wanted: do not ask to shorten or remove it. Where a test has one, check
@@ -131,7 +134,8 @@ reviews:
           size, and a wait without a limit.
         - A hooks module may import only files in hooks/. Flag an import from packages/ or
           from node_modules.
-        - hooks/secrets.ts is the one masker for the HUD, the records and the Handout, and it is
+        - hooks/secrets.ts is the Handout's masker (its scan, and the Handout form of a Pause's
+          page in packages/debug); no hooks module imports it. It is
           bundled into packages/handout/dist and packages/debug/dist: a change needs `pnpm build`
           in the same pull request. Its patterns must read a long text once: flag a pattern that
           reads the rest of a long run again from each of its characters. For a new pattern, name
@@ -160,8 +164,9 @@ reviews:
           code that prints it, logs it, or sends it to an address other than the IDE's.
         - A record of a session is the only handle on a paused program. Flag a path that drops
           a session's record or a breakpoint dw set while the IDE may still hold it.
-        - Values shown at a Pause go through `valueLine`: flag a path that shows a value, a
-          source line or the user's explanation without masking.
+        - A Pause's page is written for two readers: a block as it is (`valueLine`, `excerpt`)
+          for the HUD, and its Handout form (`handoutValueLine`, `handoutExcerpt`, `maskSecrets`)
+          in a `handout-only` block. Flag a block whose Handout form is its raw form.
         - Tests run against the stand-ins in fixtures/debug/. Flag a test that needs a real
           IDE, a real Chrome or a fixed port.
 

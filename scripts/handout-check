@@ -372,6 +372,69 @@ else
   fail "secret: $out"
 fi
 
+# Value: protects=issue 113, criterion 4: the Handout's secret scan reads what the Handout carries. A value in a
+#   hud-only block (the user sees it at the HUD) does not stop the export and is not in the file; the same value in
+#   text the Handout shows still stops it, and the line it names is the line of the record's file, also below a
+#   hud-only block;
+#   fails_when=the scan reads both audiences again (a Pause page with a value the user saw would stop every export),
+#   the block's text reaches handout.html, or the line counts only the lines the Handout reads (17 for the link below);
+#   why_new=the case above holds a value in text both audiences read, with no block before it;
+#   seam=the real dw handout, renderer and builder; no_claim=which shapes count as a secret (hooks/secrets.ts)
+new_record secret-for-hud
+printf '\n<!-- hud-only -->\n\n[設定](https://docs.test/a?signature=%s)\n\n<!-- /hud-only -->\n' "$SIGNATURE" >> "$RECORDS/secret-for-hud/pages/01-書き出しの流れ.md"
+export_record secret-for-hud
+for_hud="$code:$(grep -c "$SIGNATURE" "$RECORDS/secret-for-hud/handout.html" 2>/dev/null)"
+new_record secret-below-block
+printf '\n<!-- hud-only -->\n\nHUD だけの行\n\n<!-- /hud-only -->\n\n[設定](https://docs.test/a?signature=%s)\n' "$SIGNATURE" >> "$RECORDS/secret-below-block/pages/01-書き出しの流れ.md"
+export_record secret-below-block
+if [ "$for_hud" = "0:0" ] && [ "$code" = 1 ] && grep -q 'HANDOUT_SECRET page 1:22: a secret shape (signed-url-parameter)' <<< "$out" \
+  && ! grep -q "$SIGNATURE" <<< "$out" && [ ! -e "$RECORDS/secret-below-block/handout.html" ]; then
+  pass "a signed link in a hud-only block is left out of the Handout without stopping it, and one below such a block stops it at the record's line"
+else
+  fail "secret in a hud-only block: export and matches in the file '$for_hud' (expected 0:0) | below a block: exit $code: $out"
+fi
+
+# Value: protects=a page whose hud-only block is never closed stops the export (HANDOUT_MARKER), and no file is written:
+#   here a code fence left open inside the block takes the closing marker for code. The value in it has no shape a
+#   scan knows (a session name), so only the markers keep it out of a Handout;
+#   fails_when=dw reads a block that is never closed as closed, or exports the page with the block's text in it;
+#   why_new=no case held a block left open by a fence, with a value no scan would find;
+#   seam=the real dw handout, renderer and builder; a page written by hand in the shape of a Pause's page.
+#   no_claim=that dw debug show never writes such a page: it checks each page with its filter before it shows it
+#   (scripts/dw-check, "a Pause's page keeps its two forms only when …")
+new_record open-fence
+cat >> "$RECORDS/open-fence/pages/01-書き出しの流れ.md" <<'MD'
+
+<!-- hud-only -->
+
+- 途中で止めたときの値です。
+
+  ~~~text
+  閉じていないフェンス
+
+```values
+source: run
+1: session = "alice-42"
+```
+
+<!-- /hud-only -->
+
+<!-- handout-only -->
+
+```values
+source: run
+1: session = •••
+```
+
+<!-- /handout-only -->
+MD
+export_record open-fence
+if [ "$code" = 1 ] && grep -q 'HANDOUT_MARKER' <<< "$out" && ! grep -q 'alice-42' <<< "$out" && [ ! -e "$RECORDS/open-fence/handout.html" ]; then
+  pass "a page whose HUD form leaves a code fence open stops the export (HANDOUT_MARKER) and no Handout is written"
+else
+  fail "a page for two readers with a fence left open: exit $code: $out | handout: $([ -e "$RECORDS/open-fence/handout.html" ] && grep -c 'alice-42' "$RECORDS/open-fence/handout.html")"
+fi
+
 new_record bad-diagram
 printf '\n```mermaid\nflowchart LR\n  A --> \n```\n' >> "$RECORDS/bad-diagram/pages/02-判定の仕組み.md"
 export_record bad-diagram

@@ -8,7 +8,6 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 
-import { maskSecrets } from '../../../hooks/secrets'
 import {
   classifyAntigravityTool,
   describeAntigravityTool,
@@ -529,7 +528,7 @@ export function handleHookEvent(
         return { stdout: null, exitCode: 0 }
       }
       const mayShowStatus = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask))
-      const statusText = mayShowStatus ? maskSecrets(describeAntigravityTool(toolName, args)) : undefined
+      const statusText = mayShowStatus ? describeAntigravityTool(toolName, args) : undefined
       const checkTyping = holdsForTyping && now() - started < TYPING_WAIT_LIMIT_MS
       let commitOutcome: PreToolCommitResult = 'committed'
       try {

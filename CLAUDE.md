@@ -8,6 +8,7 @@ This plugin is ryotamurakami's own, for this Mac (the one [references/this-mac.m
 
 - Never weigh "other users", "end users" or "another machine" in a design, a question, a review or a doc.
 - How ryotamurakami works goes into `SKILL.md` and `references/`; a fact about this Mac goes into `references/this-mac.md`.
+- A value is masked only when the Explainer is exported as a Handout (issue 113). Never add a mask to the HUD, the Mirror, a Note, a record or a log; `scripts/check` fails on one.
 
 ## Requirements
 
@@ -37,7 +38,7 @@ agy plugin enable desktop-walkthrough
 | Path | Role |
 | --- | --- |
 | `SKILL.md`, `skills/desktop-walkthrough/SKILL.md` | Dual-harness operating manual (symlinked under `skills/`, hard cap `<= 24,000` bytes for Antigravity) |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/secrets.ts`, `hooks/commands.ts`) |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/commands.ts`), and the Handout's masker (`hooks/secrets.ts`, which no hooks module imports) |
 | `.antigravity-plugin/plugin.json`, `hooks.json`, `scripts/agy-hook`, `packages/agy-bridge` | Antigravity plugin manifest, root lifecycle hooks, fast-path wrapper, and committed Node ESM bridge (`dist/bridge.mjs`) |
 | `packages/protocol`, `packages/mirror`, `packages/handout`, `packages/codepreview` | Zod bridge/UI schemas, single-file Mirror page (`dist/index.html`), Handout builder/controller (`dist/`), inline HTML script specs |
 | `packages/debug`, `fixtures/debug/` | `dw debug`'s IDE side as one committed Node ESM bundle (`dist/debug.mjs`): the `DebuggerBackend` seam with its `jetbrains` backend (PhpStorm's Debugger MCP Toolset over MCP), state files, values, Pause page and Note Markdown; and the stand-in IDE and Chrome its tests and `scripts/dw-check` run against |

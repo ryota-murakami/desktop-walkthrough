@@ -1,7 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
-import { maskSecrets } from './secrets'
 import { waitsWhileTyping } from './commands'
 import {
   awaitTimingReply,
@@ -13,7 +12,6 @@ import {
   stageTimingPrompt,
 } from './timing'
 
-export { maskSecrets } from './secrets'
 
 /**
  * hud-bridge: connects a Claude Code session to the desktop-walkthrough HUD through plain files,
@@ -262,9 +260,7 @@ async function abortRunningTurn($: EngineInterface) {
  */
 async function pushFeed($: EngineInterface, entries: FeedEntry[], force = false) {
   if (entries.length === 0 && !force) return
-  // Secrets are hidden here, the one place every mirror entry passes through
-  const shown = entries.map(entry => ({ ...entry, text: maskSecrets(entry.text) }))
-  S.feed = [...S.feed, ...shown].slice(-FEED_LIMIT)
+  S.feed = [...S.feed, ...entries].slice(-FEED_LIMIT)
   await $.fs.write((await paths($)).feed, S.feed.map(e => JSON.stringify(e)).join('\n') + '\n')
 }
 
@@ -1016,7 +1012,7 @@ export const register: Register = on => {
       const toolClass = classifyTool(e.tool, input)
       if (toolClass !== undefined && (await isHudAlive($))) await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
       if ((await isHudAlive($)) && showsToolOnBar(e.tool, isGuiCommand, await $.fs.exists(p.ask))) {
-        await $.fs.write(p.status, maskSecrets(describeTool(e.tool, input))).catch(() => undefined)
+        await $.fs.write(p.status, describeTool(e.tool, input)).catch(() => undefined)
       }
     }
     return next(e)

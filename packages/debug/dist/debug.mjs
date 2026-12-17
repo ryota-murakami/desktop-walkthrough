@@ -5,205 +5,6 @@ import os from "node:os";
 import crypto, { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-// ../../hooks/secrets.ts
-/**
-* Secrets never reach the HUD: every text the Bridge writes for it passes {@link maskSecrets}. They
-* never reach a Handout either: `dw handout` stops on any {@link findSecrets} finds in a page.
-*
-* Why it is a file of its own: the feed, the status line and the Mirror's documents are written by
-* different parts of the Bridge, and all of them must hide the same values the same way; the Handout
-* builder (packages/handout) bundles this file at build time, so an export refuses what the Mirror hides.
-*
-* The shapes are those of the `secret-guard` plugin (github.com/laststance/claude-plugins, the file
-* plugins/secret-guard/hooks/constants.ts). That plugin keeps the same values out of the conversation
-* itself: it refuses a shell command that spells one out and masks them in what tools return, so with
-* it installed most of what reaches the Bridge is masked already. What the person types is not, and
-* not everyone has the plugin, so the Bridge masks on its own. A hooks module may import only its
-* own files: the list here is a copy, and a change to one is made in the other too.
-*/
-/** What a masked value is replaced with. A prefix or a name that says what it was stays in front of it. */
-var MASK = "•••";
-/** A value that stands for a secret without being one: a variable, a command substitution, a placeholder. */
-var REFERENCE = "(?![$`{<%])";
-/**
-* A name that ends in `token` and is no secret: the place to continue a listing from
-* (`nextPageToken`, `continuation_token`, `sync-token`).
-*/
-var NOT_A_PAGE_TOKEN = "(?![A-Za-z0-9_.-]*(?:page|next|continuation|cursor|sync)[_-]?token\\b)";
-/** The characters a value takes in a link's query. Anything else (a bracket, a pipe) is code, not a link. */
-var URL_VALUE = "[A-Za-z0-9._~%+/=-]";
-/**
-* The characters of a value that only its variable's name gives away. A bracket, a dot or a backslash
-* means the text is code, which is shown as it is.
-*/
-var NAMED_VALUE = "[A-Za-z0-9_+/=~@%!^#*-]";
-/** A value that looks made by a machine: it has a letter and a digit. Words such as `postgres` or `changeme` do not. */
-var mixed = (chars) => `(?=${chars}*\\d)(?=${chars}*[A-Za-z])`;
-/**
-* A value in a link's query that stands for a secret without being one. A `%` followed by two
-* hexadecimal digits is an escaped character of the value itself (`%2B` is `+`, which a signature
-* may begin with); any other `%` starts a placeholder (`%s`, `%TOKEN%`).
-*/
-var URL_REFERENCE = "(?![$`{<]|%(?![0-9A-Fa-f]{2}))";
-/** The characters of an Authorization header's credential. */
-var CREDENTIAL = "[A-Za-z0-9._~+/=-]";
-/**
-* A credential of sixteen characters or more, taken up to its last character that is no full stop:
-* a full stop after it ends the sentence, and stays readable. The sixteen are counted with that full
-* stop, as they were when it was masked too, so a token of fifteen characters that ends a sentence
-* is still a credential.
-*/
-var LONG_CREDENTIAL = `(?=${CREDENTIAL}{16})${CREDENTIAL}*[A-Za-z0-9_~+/=-]`;
-/**
-* A credential that looks made by a machine: it has a digit, or, letters alone, two capitals at most
-* one small letter apart beside small letters (random letters, `AbCd`, `dXNl`). A word of prose after
-* `Bearer` has neither, and neither has a camelCase placeholder (`YourGitHubTokenHere`), whose capitals
-* each start a word. Each look reads the credential once from where it starts, so a long run of
-* letters costs as much as reading it, never its square.
-*/
-var machineMade = `(?:(?=${CREDENTIAL}*\\d)|(?=${CREDENTIAL}*?[A-Z][a-z]?[A-Z])(?=[A-Z0-9._~+/=-]*[a-z]))`;
-/**
-* The credential of an explicit `Authorization: Basic` header, at any length: base64 of
-* `user:password`, whole groups of four with their padding, and not followed by more of a word (a
-* full stop that ends the sentence may follow).
-* `a:b` encodes to four characters, so no length floor applies. It must look encoded (a digit, `+`,
-* `/` or `=`, or, letters alone, two capitals at most one small letter apart beside small letters):
-* a word of prose (`Basic auth`, `Basic Auth`, `Basic AuthData`) does not.
-*/
-var BASIC_CREDENTIAL = "(?:(?=[A-Za-z]*[0-9+/=])|(?=[A-Za-z0-9+/]*?[A-Z][a-z]?[A-Z])(?=[A-Z0-9+/=]*[a-z]))(?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])";
-/**
-* Whether the credential of an `Authorization: Basic` header is base64 of `user:password`: printable
-* characters with a colon among them. Either side of the colon may be empty: a token is sent as
-* `:token` or as `token:` where there is no user name or no password. A credential of letters alone
-* that does not look encoded (`YjphYmdh`) is one all the same, and a word of prose (`auth`,
-* `AuthData`) decodes to no such pair. Called for the shape `authorization-header` that goes by what
-* the credential decodes to.
-*
-* @param credential - The header's credential: whole groups of four base64 characters, padded or not.
-* @returns Whether it decodes to a user name, a colon and a password.
-*
-* @example
-* decodesToUserAndPassword('YjphYmdh') // true: `b:abga`
-* decodesToUserAndPassword('OmlhYmdh') // true: `:iabga`, no user name
-* decodesToUserAndPassword('AuthData') // false
-*/
-function decodesToUserAndPassword(credential) {
-	try {
-		return /^[\x20-\x7e]*:[\x20-\x7e]*$/.test(atob(credential));
-	} catch {
-		return false;
-	}
-}
-/** A word as a pattern that matches it in any case (HTTP header names and schemes are case-insensitive). */
-var anyCase = (word) => word.replace(/[A-Za-z]/g, (letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`);
-/**
-* The shapes a secret takes in text, each with what is shown in its place (`$1`, `$2` are the
-* pattern's groups), in the order they are applied: a later one never matches what an earlier one left.
-*
-* Why it exists: the Mirror shows every command and result of the Session, and a signed
-* email-verification link once reached it inside a command. A reference such as `$TOKEN`,
-* `"$(op read …)"` or `op://…` does not match, so a command that fetches a secret stays readable.
-* Shapes that go only by a name (`PASSWORD=`, `"token":`) ask for a value that looks made by a
-* machine, so a local `POSTGRES_PASSWORD=postgres` stays readable. Applied by {@link maskSecrets};
-* searched by {@link findSecrets}, which reports a shape by its name (the first element), a stable
-* word a message can print where the value must not be.
-*/
-var SECRET_PATTERNS = [
-	[
-		"private-key",
-		/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?-----END \1PRIVATE KEY-----/g,
-		`-----BEGIN $1PRIVATE KEY-----${MASK}-----END $1PRIVATE KEY-----`
-	],
-	[
-		"private-key-head",
-		/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[A-Za-z0-9+/=\s]{40,}/g,
-		`-----BEGIN $1PRIVATE KEY-----${MASK}`
-	],
-	[
-		"authorization-header",
-		new RegExp(`\\b(?:(${anyCase("Bearer")})[ \\t]+${REFERENCE}${machineMade}${LONG_CREDENTIAL}|(${anyCase("Authorization")}:[ \\t]*${anyCase("Basic")})[ \\t]+${REFERENCE}(?:${BASIC_CREDENTIAL}|${machineMade}${LONG_CREDENTIAL}))`, "g"),
-		`$1$2 ${MASK}`
-	],
-	[
-		"authorization-header",
-		new RegExp(`\\b(${anyCase("Authorization")}:[ \\t]*${anyCase("Basic")})[ \\t]+${REFERENCE}((?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])`, "g"),
-		`$1 ${MASK}`,
-		(groups) => decodesToUserAndPassword(groups[2] ?? "")
-	],
-	[
-		"json-web-token",
-		/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-		`eyJ${MASK}`
-	],
-	[
-		"prefixed-api-key",
-		/\b(gh[pousr]_|npm_|hf_|gsk_|r8_|lin_api_|ntn_|sbp_|phx_|shp(?:at|ss|ca|pa)_|whsec_|(?:sk|rk)_(?:live|test)_|tvly-(?:dev-)?|xai-|pplx-|dop_v1_)[A-Za-z0-9]{20,}/g,
-		`$1${MASK}`
-	],
-	[
-		"prefixed-api-key-with-dashes",
-		/\b(sk-(?:ant-|proj-|svcacct-)?|github_pat_|glpat-|xox[abeprs]-|ops_eyJ|sntry[su]_|figd_)([A-Za-z0-9_-]{20,})/g,
-		`$1${MASK}`,
-		(groups) => /\d/.test(groups[2] ?? "")
-	],
-	[
-		"short-prefix-api-key",
-		/\b(AIza(?=[0-9A-Za-z_-]{35})|ya29\.(?=[A-Za-z0-9._-]{30})|SG\.(?=[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16})|re_(?=[A-Za-z0-9]{6,}_[A-Za-z0-9]{16}))[A-Za-z0-9._-]{16,}/g,
-		`$1${MASK}`
-	],
-	[
-		"aws-access-key-id",
-		/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g,
-		`$1${MASK}`
-	],
-	[
-		"webhook-url",
-		/(https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/|https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/)[A-Za-z0-9_-]{20,}/g,
-		`$1${MASK}`
-	],
-	[
-		"signed-url-parameter",
-		new RegExp(`([?&]${NOT_A_PAGE_TOKEN}[A-Za-z0-9_.-]*(?:signature|sig|token|api[_-]?key|secret|password|passwd|credentials?)=)${URL_REFERENCE}${mixed(URL_VALUE)}${URL_VALUE}{16,}`, "gi"),
-		`$1${MASK}`
-	],
-	[
-		"connection-string-password",
-		new RegExp(`(\\b[a-z][a-z0-9+.-]{0,31}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed("[^\\s@/]")}[^\\s@/]{8,}(@)`, "gi"),
-		`$1${MASK}$2`
-	],
-	[
-		"secret-variable",
-		new RegExp(`\\b(?![A-Za-z0-9_]*(?:PAGE|NEXT|CONTINUATION|CURSOR|SYNC)_?TOKEN=)([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?))=(["']?)${REFERENCE}${mixed(NAMED_VALUE)}${NAMED_VALUE}{12,}\\2(?=$|[\\s;&|)\\]},])`, "gm"),
-		`$1=$2${MASK}$2`
-	],
-	[
-		"json-secret-field",
-		new RegExp(`("${NOT_A_PAGE_TOKEN}[A-Za-z0-9_.-]*(?:api[_-]?key|private[_-]?key|token|secret|password|passwd|credentials?)"\\s*:\\s*")${REFERENCE}${mixed("[^\"\\s]")}[^"\\s]{12,}(")`, "gi"),
-		`$1${MASK}$2`
-	]
-];
-/**
-* Hide every literal secret in a text shown on the HUD (see {@link SECRET_PATTERNS}).
-*
-* Called by {@link pushFeed} for every mirror entry, by the `tool.call` hook for the status line and
-* by the Mirror's row builder, so no path to the screen skips it.
-*
-* @param text - A prompt, an agent message, a tool call or its result.
-* @returns The same text with each secret value replaced by `•••`.
-*
-* @example
-* maskSecrets('open https://app.test/verify?expires=1&signature=0f3a9c…') // '…&signature=•••'
-*/
-function maskSecrets(text) {
-	return SECRET_PATTERNS.reduce((shown, [, pattern, replacement, accepts]) => {
-		if (accepts === void 0) return shown.replace(pattern, replacement);
-		return shown.replace(pattern, (...found) => {
-			const groups = found.slice(0, found.findIndex((part) => typeof part === "number")).map((part) => typeof part === "string" ? part : "");
-			if (!accepts(groups)) return groups[0] ?? "";
-			return replacement.replace(/\$(\d)/g, (_reference, group) => groups[Number(group)] ?? "");
-		});
-	}, text);
-}
 // src/backend.ts
 /**
 * A failure of `dw debug` with its stable code.
@@ -1928,9 +1729,9 @@ var JetBrainsBackend = class {
 		return path.resolve(this.options.project, plainPath(filePath));
 	}
 };
-/** The failure of a tool as the command's failure. The tool's text may quote values: secrets are masked. */
+/** The failure of a tool as the command's failure, with the tool's own text. */
 function toolFailure(error, code) {
-	return new DebugError(code, `${error.tool}: ${maskSecrets(error.text)}`);
+	return new DebugError(code, `${error.tool}: ${error.text}`);
 }
 /**
 * Says what the IDE's tool list lacks of what this backend sends; `connect` and `dw doctor` call it
@@ -2112,6 +1913,204 @@ function debugLayout(screen) {
 		}
 	};
 }
+// ../../hooks/secrets.ts
+/**
+* The masker of a Handout, the one file of a walkthrough that goes to other people: `dw handout` stops
+* on any shape {@link findSecrets} finds in what the Handout carries, and a Pause's page gets its
+* Handout form from {@link maskSecrets} (packages/debug: `values.ts`, `pausePage.ts`).
+*
+* Nothing else imports this file. The HUD, the Mirror, Notes, records and logs show every text as it
+* is: the plugin has one user, who sees them (issue 113, the owner's rule of 2026-12-17). `scripts/check`
+* ("masks: only the Handout's builder and a Pause's Handout form import the masker") fails on another
+* import. The file stays in hooks/ because both users bundle it from here at build time.
+*
+* The shapes are those of the `secret-guard` plugin (github.com/laststance/claude-plugins, the file
+* plugins/secret-guard/hooks/constants.ts). The list here is a copy, and a change to one is made in the
+* other too.
+*/
+/** What a masked value is replaced with. A prefix or a name that says what it was stays in front of it. */
+var MASK = "•••";
+/** A value that stands for a secret without being one: a variable, a command substitution, a placeholder. */
+var REFERENCE = "(?![$`{<%])";
+/**
+* A name that ends in `token` and is no secret: the place to continue a listing from
+* (`nextPageToken`, `continuation_token`, `sync-token`).
+*/
+var NOT_A_PAGE_TOKEN = "(?![A-Za-z0-9_.-]*(?:page|next|continuation|cursor|sync)[_-]?token\\b)";
+/** The characters a value takes in a link's query. Anything else (a bracket, a pipe) is code, not a link. */
+var URL_VALUE = "[A-Za-z0-9._~%+/=-]";
+/**
+* The characters of a value that only its variable's name gives away. A bracket, a dot or a backslash
+* means the text is code, which is shown as it is.
+*/
+var NAMED_VALUE = "[A-Za-z0-9_+/=~@%!^#*-]";
+/** A value that looks made by a machine: it has a letter and a digit. Words such as `postgres` or `changeme` do not. */
+var mixed = (chars) => `(?=${chars}*\\d)(?=${chars}*[A-Za-z])`;
+/**
+* A value in a link's query that stands for a secret without being one. A `%` followed by two
+* hexadecimal digits is an escaped character of the value itself (`%2B` is `+`, which a signature
+* may begin with); any other `%` starts a placeholder (`%s`, `%TOKEN%`).
+*/
+var URL_REFERENCE = "(?![$`{<]|%(?![0-9A-Fa-f]{2}))";
+/** The characters of an Authorization header's credential. */
+var CREDENTIAL = "[A-Za-z0-9._~+/=-]";
+/**
+* A credential of sixteen characters or more, taken up to its last character that is no full stop:
+* a full stop after it ends the sentence, and stays readable. The sixteen are counted with that full
+* stop, as they were when it was masked too, so a token of fifteen characters that ends a sentence
+* is still a credential.
+*/
+var LONG_CREDENTIAL = `(?=${CREDENTIAL}{16})${CREDENTIAL}*[A-Za-z0-9_~+/=-]`;
+/**
+* A credential that looks made by a machine: it has a digit, or, letters alone, two capitals at most
+* one small letter apart beside small letters (random letters, `AbCd`, `dXNl`). A word of prose after
+* `Bearer` has neither, and neither has a camelCase placeholder (`YourGitHubTokenHere`), whose capitals
+* each start a word. Each look reads the credential once from where it starts, so a long run of
+* letters costs as much as reading it, never its square.
+*/
+var machineMade = `(?:(?=${CREDENTIAL}*\\d)|(?=${CREDENTIAL}*?[A-Z][a-z]?[A-Z])(?=[A-Z0-9._~+/=-]*[a-z]))`;
+/**
+* The credential of an explicit `Authorization: Basic` header, at any length: base64 of
+* `user:password`, whole groups of four with their padding, and not followed by more of a word (a
+* full stop that ends the sentence may follow).
+* `a:b` encodes to four characters, so no length floor applies. It must look encoded (a digit, `+`,
+* `/` or `=`, or, letters alone, two capitals at most one small letter apart beside small letters):
+* a word of prose (`Basic auth`, `Basic Auth`, `Basic AuthData`) does not.
+*/
+var BASIC_CREDENTIAL = "(?:(?=[A-Za-z]*[0-9+/=])|(?=[A-Za-z0-9+/]*?[A-Z][a-z]?[A-Z])(?=[A-Z0-9+/=]*[a-z]))(?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])";
+/**
+* Whether the credential of an `Authorization: Basic` header is base64 of `user:password`: printable
+* characters with a colon among them. Either side of the colon may be empty: a token is sent as
+* `:token` or as `token:` where there is no user name or no password. A credential of letters alone
+* that does not look encoded (`YjphYmdh`) is one all the same, and a word of prose (`auth`,
+* `AuthData`) decodes to no such pair. Called for the shape `authorization-header` that goes by what
+* the credential decodes to.
+*
+* @param credential - The header's credential: whole groups of four base64 characters, padded or not.
+* @returns Whether it decodes to a user name, a colon and a password.
+*
+* @example
+* decodesToUserAndPassword('YjphYmdh') // true: `b:abga`
+* decodesToUserAndPassword('OmlhYmdh') // true: `:iabga`, no user name
+* decodesToUserAndPassword('AuthData') // false
+*/
+function decodesToUserAndPassword(credential) {
+	try {
+		return /^[\x20-\x7e]*:[\x20-\x7e]*$/.test(atob(credential));
+	} catch {
+		return false;
+	}
+}
+/** A word as a pattern that matches it in any case (HTTP header names and schemes are case-insensitive). */
+var anyCase = (word) => word.replace(/[A-Za-z]/g, (letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`);
+/**
+* The shapes a secret takes in text, each with what is shown in its place (`$1`, `$2` are the
+* pattern's groups), in the order they are applied: a later one never matches what an earlier one left.
+*
+* Why it exists: the Mirror shows every command and result of the Session, and a signed
+* email-verification link once reached it inside a command. A reference such as `$TOKEN`,
+* `"$(op read …)"` or `op://…` does not match, so a command that fetches a secret stays readable.
+* Shapes that go only by a name (`PASSWORD=`, `"token":`) ask for a value that looks made by a
+* machine, so a local `POSTGRES_PASSWORD=postgres` stays readable. Applied by {@link maskSecrets};
+* searched by {@link findSecrets}, which reports a shape by its name (the first element), a stable
+* word a message can print where the value must not be.
+*/
+var SECRET_PATTERNS = [
+	[
+		"private-key",
+		/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?-----END \1PRIVATE KEY-----/g,
+		`-----BEGIN $1PRIVATE KEY-----${MASK}-----END $1PRIVATE KEY-----`
+	],
+	[
+		"private-key-head",
+		/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[A-Za-z0-9+/=\s]{40,}/g,
+		`-----BEGIN $1PRIVATE KEY-----${MASK}`
+	],
+	[
+		"authorization-header",
+		new RegExp(`\\b(?:(${anyCase("Bearer")})[ \\t]+${REFERENCE}${machineMade}${LONG_CREDENTIAL}|(${anyCase("Authorization")}:[ \\t]*${anyCase("Basic")})[ \\t]+${REFERENCE}(?:${BASIC_CREDENTIAL}|${machineMade}${LONG_CREDENTIAL}))`, "g"),
+		`$1$2 ${MASK}`
+	],
+	[
+		"authorization-header",
+		new RegExp(`\\b(${anyCase("Authorization")}:[ \\t]*${anyCase("Basic")})[ \\t]+${REFERENCE}((?:[A-Za-z0-9+/]{4}){1,256}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)(?![A-Za-z0-9_~+/=-]|\\.[A-Za-z0-9._~+/=-])`, "g"),
+		`$1 ${MASK}`,
+		(groups) => decodesToUserAndPassword(groups[2] ?? "")
+	],
+	[
+		"json-web-token",
+		/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+		`eyJ${MASK}`
+	],
+	[
+		"prefixed-api-key",
+		/\b(gh[pousr]_|npm_|hf_|gsk_|r8_|lin_api_|ntn_|sbp_|phx_|shp(?:at|ss|ca|pa)_|whsec_|(?:sk|rk)_(?:live|test)_|tvly-(?:dev-)?|xai-|pplx-|dop_v1_)[A-Za-z0-9]{20,}/g,
+		`$1${MASK}`
+	],
+	[
+		"prefixed-api-key-with-dashes",
+		/\b(sk-(?:ant-|proj-|svcacct-)?|github_pat_|glpat-|xox[abeprs]-|ops_eyJ|sntry[su]_|figd_)([A-Za-z0-9_-]{20,})/g,
+		`$1${MASK}`,
+		(groups) => /\d/.test(groups[2] ?? "")
+	],
+	[
+		"short-prefix-api-key",
+		/\b(AIza(?=[0-9A-Za-z_-]{35})|ya29\.(?=[A-Za-z0-9._-]{30})|SG\.(?=[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16})|re_(?=[A-Za-z0-9]{6,}_[A-Za-z0-9]{16}))[A-Za-z0-9._-]{16,}/g,
+		`$1${MASK}`
+	],
+	[
+		"aws-access-key-id",
+		/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g,
+		`$1${MASK}`
+	],
+	[
+		"webhook-url",
+		/(https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/|https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/)[A-Za-z0-9_-]{20,}/g,
+		`$1${MASK}`
+	],
+	[
+		"signed-url-parameter",
+		new RegExp(`([?&]${NOT_A_PAGE_TOKEN}[A-Za-z0-9_.-]*(?:signature|sig|token|api[_-]?key|secret|password|passwd|credentials?)=)${URL_REFERENCE}${mixed(URL_VALUE)}${URL_VALUE}{16,}`, "gi"),
+		`$1${MASK}`
+	],
+	[
+		"connection-string-password",
+		new RegExp(`(\\b[a-z][a-z0-9+.-]{0,31}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed("[^\\s@/]")}[^\\s@/]{8,}(@)`, "gi"),
+		`$1${MASK}$2`
+	],
+	[
+		"secret-variable",
+		new RegExp(`\\b(?![A-Za-z0-9_]*(?:PAGE|NEXT|CONTINUATION|CURSOR|SYNC)_?TOKEN=)([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?))=(["']?)${REFERENCE}${mixed(NAMED_VALUE)}${NAMED_VALUE}{12,}\\2(?=$|[\\s;&|)\\]},])`, "gm"),
+		`$1=$2${MASK}$2`
+	],
+	[
+		"json-secret-field",
+		new RegExp(`("${NOT_A_PAGE_TOKEN}[A-Za-z0-9_.-]*(?:api[_-]?key|private[_-]?key|token|secret|password|passwd|credentials?)"\\s*:\\s*")${REFERENCE}${mixed("[^\"\\s]")}[^"\\s]{12,}(")`, "gi"),
+		`$1${MASK}$2`
+	]
+];
+/**
+* Hide every literal secret in a text that a Handout would carry (see {@link SECRET_PATTERNS}).
+*
+* Called by packages/debug for the Handout form of a Pause's values, code and words, and by the Handout's
+* builder for the messages it prints. Nothing on the HUD passes through it (issue 113).
+*
+* @param text - A value's line, a line of code, a meaning, or a message of the export.
+* @returns The same text with each secret value replaced by `•••`.
+*
+* @example
+* maskSecrets('open https://app.test/verify?expires=1&signature=0f3a9c…') // '…&signature=•••'
+*/
+function maskSecrets(text) {
+	return SECRET_PATTERNS.reduce((shown, [, pattern, replacement, accepts]) => {
+		if (accepts === void 0) return shown.replace(pattern, replacement);
+		return shown.replace(pattern, (...found) => {
+			const groups = found.slice(0, found.findIndex((part) => typeof part === "number")).map((part) => typeof part === "string" ? part : "");
+			if (!accepts(groups)) return groups[0] ?? "";
+			return replacement.replace(/\$(\d)/g, (_reference, group) => groups[Number(group)] ?? "");
+		});
+	}, text);
+}
 // src/utils/inlineCode.ts
 /**
 * Wraps a text as Markdown inline code, whatever backticks it holds; the Note and the page use it
@@ -2171,26 +2170,51 @@ var PRIVATE_KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/;
 * excerpt('a\nb\nc\n', 9) // => null
 */
 function excerpt(source, line) {
+	return excerptOf(source, line, (lines) => lines);
+}
+/**
+* The lines around the paused line as a Handout shows them: {@link excerpt} with every credential
+* written in the source masked (issue 113: the one reader a mask is for).
+*
+* Why it is made at the Pause: a private key is masked line by line from where it begins in the file,
+* so one whose first line lies above the excerpt does not show its body. Only the whole file tells that.
+* Called by {@link pageMarkdown}.
+*
+* @param source - The whole file's text.
+* @param line - The paused line, counted from 1.
+* @returns As {@link excerpt}, the same rows, each line masked.
+* @example
+* handoutExcerpt('const key = "ghp_…"\nrun(key)\n', 2) // => { code: 'const key = "ghp_•••"\nrun(key)', row: 2 }
+*/
+function handoutExcerpt(source, line) {
+	return excerptOf(source, line, maskedLines);
+}
+/** {@link excerpt} over the file's lines as `shownLines` gives them (as they are, or masked). */
+function excerptOf(source, line, shownLines) {
 	const lines = source.split(/\r?\n/);
 	if (lines.at(-1) === "") lines.pop();
 	if (!Number.isInteger(line) || line < 1 || line > lines.length) return null;
 	const firstLine = Math.max(1, line - 6);
 	const lastLine = Math.min(lines.length, line + 6);
-	let isInPrivateKey = false;
 	return {
-		code: lines.map((text, index) => {
-			if (PRIVATE_KEY_BEGIN.test(text)) isInPrivateKey = true;
-			let masked = isInPrivateKey ? SECRET_MASK : maskSecrets(text);
-			if (PRIVATE_KEY_END.test(text)) isInPrivateKey = false;
-			const above = lines[index - 1];
-			if (!isInPrivateKey && above !== void 0) {
-				const together = maskSecrets(`${above}\n${masked}`).split("\n");
-				if (together.length === 2 && together[1] !== void 0) masked = together[1];
-			}
-			return masked;
-		}).slice(firstLine - 1, lastLine).join("\n"),
+		code: shownLines(lines).slice(firstLine - 1, lastLine).join("\n"),
 		row: line - firstLine + 1
 	};
+}
+/** A file's lines with every credential masked, read with the whole file in view. */
+function maskedLines(lines) {
+	let isInPrivateKey = false;
+	return lines.map((text, index) => {
+		if (PRIVATE_KEY_BEGIN.test(text)) isInPrivateKey = true;
+		let masked = isInPrivateKey ? SECRET_MASK : maskSecrets(text);
+		if (PRIVATE_KEY_END.test(text)) isInPrivateKey = false;
+		const above = lines[index - 1];
+		if (!isInPrivateKey && above !== void 0) {
+			const together = maskSecrets(`${above}\n${masked}`).split("\n");
+			if (together.length === 2 && together[1] !== void 0) masked = together[1];
+		}
+		return masked;
+	});
 }
 /**
 * Builds the Explainer page of a Pause.
@@ -2201,55 +2225,111 @@ function excerpt(source, line) {
 * @param page.source - The paused file's text, or `null` when the local file could not be read.
 * @param page.picture - The picture's file name under `images/`, or `null` when there is none.
 * @param page.steps - The run this Pause is a step of, or `null`/absent when it is none (`--no-step`).
-* @returns
-* - With steps: first the count and the list of steps ({@link stepsBlock})
-* - The meaning (a secret-shaped text in it masked), the paused position, the code around the line, a
-*   `values` fence on the line's row, the picture
-* - Without values: no `values` fence. Without a picture: no image line
-* - Without the file (or with a line it does not have): no code and no fence, the values as a list
+* @returns The page for its two readers ({@link forTwoReaders}), with the two forms it was made of:
+* - `hud`: every block as it is, for the user at the HUD
+* - `handout`: the same page with the values, the code, the meaning and the step names masked
+* - `page`: both in one file. `scripts/dw` shows it only after its own filter gave each reader exactly their
+*   form back (`debug_page_for_readers`): a code fence or a marker line in the meaning or in the paused file can
+*   change what the markers mean, and no rule written here could rule that out for every text
+*
+*   The blocks of a form, in order: with steps, the count and the list of steps ({@link stepsBlock}); the
+*   meaning; the paused position; the code around the line with a `values` fence on the line's row (no fence
+*   without values; without the file, or with a line it does not have, the values as a list); the picture
+*   (never masked).
 * @example
-* pageMarkdown({ meaning: 'カートを送る。', title: '1/3 送信', snapshot, source: fileText, picture: 'pause-20261209-231500-1.png' })
+* pageForms({ meaning: 'カートを送る。', title: '1/3 送信', snapshot, source: fileText, picture: 'pause-20261209-231500-1.png' })
 */
-function pageMarkdown(page) {
+function pageForms(page) {
 	const { snapshot } = page;
-	const blocks = [
-		page.steps === void 0 || page.steps === null ? "" : stepsBlock(page.steps),
-		maskSecrets(page.meaning).trim(),
-		`**止まった位置** ${inlineCode(maskSecrets(`${snapshot.shownFile}:${snapshot.line}`))}（${snapshot.label === "" ? "" : `${inlineCode(maskSecrets(snapshot.label))}・`}${escapeHtml(snapshot.session)}）`
-	];
-	const around = page.source === null ? null : excerpt(page.source, snapshot.line);
-	if (around === null) {
-		if (snapshot.valueLines.length > 0) blocks.push(valueList(snapshot.valueLines));
-	} else {
-		const { code } = around;
-		const fence = fenceFor(code);
-		blocks.push(`${fence}${languageOf(snapshot.file)}\n${code}\n${fence}`);
-		if (snapshot.valueLines.length > 0) {
-			const rows = snapshot.valueLines.map((valueLine) => `${around.row}: ${valueLine}`);
-			blocks.push([
-				"```values",
-				"source: run",
-				...rows,
-				"```"
-			].join("\n"));
-		}
-	}
-	if (page.picture !== null) blocks.push(`<img src="../images/${escapeHtml(page.picture)}" alt="${escapeHtml(page.title)} のときのブラウザ" width="860">`);
-	return `${blocks.filter((block) => block !== "").join("\n\n")}\n`;
+	const steps = page.steps ?? null;
+	const meaning = page.meaning.replace(/\r\n?/g, "\n");
+	const title = page.title.replace(/\s*[\r\n]+\s*/g, " ");
+	const picture = page.picture === null ? "" : `<img src="../images/${escapeHtml(page.picture)}" alt="${escapeHtml(title)} のときのブラウザ" width="860">`;
+	const whole = (blocks) => `${blocks.filter((block) => block !== "").join("\n\n")}\n`;
+	const hud = whole([
+		steps === null ? "" : stepsBlock(steps),
+		meaning.trim(),
+		positionLine(snapshot, (text) => text),
+		codeWithValues(snapshot, snapshot.valueLines, page.source === null ? null : excerpt(page.source, snapshot.line)),
+		picture
+	]);
+	const handout = whole([
+		steps === null ? "" : stepsBlock(steps, "handout"),
+		maskSecrets(meaning).trim(),
+		positionLine(snapshot, maskSecrets),
+		codeWithValues(snapshot, snapshot.handoutValueLines, page.source === null ? null : handoutExcerpt(page.source, snapshot.line)),
+		picture
+	]);
+	return {
+		page: forTwoReaders([hud, handout]),
+		hud,
+		handout
+	};
+}
+/**
+* A page for its two readers: the user at the HUD, and whoever gets the Handout.
+*
+* Why it exists: the user sees everything as it is, and a value is masked only for a Handout (issue 113).
+* A page is one file for both, so a page that reads differently for the two is written twice, between
+* the audience markers `dw explain` and `dw handout` already read. The whole page and not the block that
+* differs, with the first marker above all free text: a code fence the meaning leaves open then swallows
+* the closing marker, and `dw`'s filter refuses the page, where a marker further down would be taken for
+* code. That is the common case only: `scripts/dw` checks every such page with its filter before it shows
+* it ({@link pageForms}). Called by {@link pageForms}.
+*
+* @param forms - The page as the HUD shows it, and as a Handout shows it, each ending in a line break.
+* @returns
+* - The page once when both forms are equal: a page with nothing to mask is what it was before
+* - Else the HUD's form in a `hud-only` block followed by the Handout's form in a `handout-only` block, each
+*   marker on a line of its own with an empty line before and after
+* @example
+* forTwoReaders(['count = 3\n', 'count = 3\n']) // => 'count = 3\n'
+* forTwoReaders(['key = abc\n', 'key = •••\n'])
+* // => '<!-- hud-only -->\n\nkey = abc\n\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\nkey = •••\n\n<!-- /handout-only -->\n'
+*/
+function forTwoReaders([hud, handout]) {
+	if (hud === handout) return hud;
+	return `<!-- hud-only -->\n\n${hud}\n<!-- /hud-only -->\n\n<!-- handout-only -->\n\n${handout}\n<!-- /handout-only -->\n`;
+}
+/** The paused position as one line: the file and line, the frame's label, the session. */
+function positionLine(snapshot, shown) {
+	return `**止まった位置** ${inlineCode(shown(`${snapshot.shownFile}:${snapshot.line}`))}（${snapshot.label === "" ? "" : `${inlineCode(shown(snapshot.label))}・`}${escapeHtml(snapshot.session)}）`;
+}
+/**
+* The code around the paused line with its values on the line's row, as one block (a `values` fence
+* belongs to the code right above it).
+*
+* @param snapshot - The Pause.
+* @param valueLines - One `name = value` line per value, in the form of the reader.
+* @param around - The lines around the paused line in the form of the reader, or `null` without the file.
+* @returns The code fence and the `values` fence; the code alone without values; the values as a list
+*   without the code; `''` with neither.
+*/
+function codeWithValues(snapshot, valueLines, around) {
+	if (around === null) return valueLines.length > 0 ? valueList(valueLines) : "";
+	const fence = fenceFor(around.code);
+	const blocks = [`${fence}${languageOf(snapshot.file)}\n${around.code}\n${fence}`];
+	if (valueLines.length > 0) blocks.push([
+		"```values",
+		"source: run",
+		...valueLines.map((valueLine) => `${around.row}: ${valueLine}`),
+		"```"
+	].join("\n"));
+	return blocks.join("\n\n");
 }
 /**
 * Builds the Note of a Pause: the meaning, then the values.
 *
 * @param note.meaning - The content of the `--meaning` file.
 * @param note.valueLines - One `name = value` line per chosen value.
-* @returns The meaning (a secret-shaped text in it masked), then `**値**` and the values as a list of
-*   inline code; the meaning alone when there are none.
+* @returns The meaning as it is, then `**値**` and the values as a list of inline code; the meaning alone
+*   when there are none. A Note is never in a Handout, so nothing is masked.
 * @example
 * noteMarkdown({ meaning: 'カートを送る。', valueLines: ['count = 3'] })
 * // => 'カートを送る。\n\n**値**\n\n- `count = 3`\n'
 */
 function noteMarkdown(note) {
-	const blocks = [maskSecrets(note.meaning).trim()];
+	const blocks = [note.meaning.trim()];
 	if (note.valueLines.length > 0) blocks.push("**値**", valueList(note.valueLines));
 	return `${blocks.filter((block) => block !== "").join("\n\n")}\n`;
 }
@@ -2261,25 +2341,37 @@ function noteMarkdown(note) {
 * Called by {@link pageMarkdown}.
 *
 * @param run - The run with this Pause's step in it.
+* @param reader - `hud` (the default): names and places as they are. `handout`: each masked, and the plan's
+*   names masked as one text, so a key on one line of the plan and its value on the next are read together.
 * @returns `**ステップ 2/5**` (the total only for a planned run that still fits its plan), then an HTML
 *   ordered list: each explained step's name and place, the current one bold with `（現在）`, each
-*   planned step that is to come with `（これから）`. Names and places are escaped, and masked like
-*   the page's other text.
+*   planned step that is to come with `（これから）`. Names and places are escaped.
 * @example
 * stepsBlock({ current: 2, steps: [{ n: 1, name: '送信', place: 'Cart.tsx:42' }, { n: 2, name: '検証', place: null }], planned: [] })
 * // => '**ステップ 2**\n\n<ol>\n<li>送信 <code>Cart.tsx:42</code></li>\n<li><strong>検証</strong>（現在）</li>\n</ol>'
 */
-function stepsBlock(run) {
+function stepsBlock(run, reader = "hud") {
 	const done = run.steps.length;
 	const fitsPlan = run.planned.length > 0 && run.planned.length >= done;
-	const shown = (text) => escapeHtml(maskSecrets(text).replace(/\s*[\r\n]+\s*/g, " "));
+	const oneLine = (text) => text.replace(/\s*[\r\n]+\s*/g, " ");
+	const shown = (text) => escapeHtml(oneLine(reader === "handout" ? maskSecrets(text) : text));
+	const planned = reader === "handout" ? maskedTogether(run.planned.map(oneLine)) : run.planned;
 	const items = run.steps.map((step) => {
 		const name = shown(step.name);
 		const place = step.place === null ? "" : ` <code>${shown(step.place)}</code>`;
 		return step.n === run.current ? `<li><strong>${name}</strong>${place}（現在）</li>` : `<li>${name}${place}</li>`;
 	});
-	for (const name of fitsPlan ? run.planned.slice(done) : []) items.push(`<li>${shown(name)}（これから）</li>`);
+	for (const name of fitsPlan ? planned.slice(done) : []) items.push(`<li>${escapeHtml(oneLine(name))}（これから）</li>`);
 	return `${`**ステップ ${run.current}${fitsPlan ? `/${run.planned.length}` : ""}**`}\n\n<ol>\n${items.join("\n")}\n</ol>`;
+}
+/**
+* Texts of one line each, masked as one text of that many lines: what a masker finds only with the line
+* above in view (a key, then its value) is found. When the mask takes line ends with it (a private key over
+* several texts), no text can be told from another, and every one is masked whole.
+*/
+function maskedTogether(lines) {
+	const together = maskSecrets(lines.join("\n")).split("\n");
+	return together.length === lines.length ? together : lines.map(() => SECRET_MASK);
 }
 function valueList(valueLines) {
 	return valueLines.map((valueLine) => `- ${inlineCode(valueLine)}`).join("\n");
@@ -2868,9 +2960,10 @@ function frame4(value) {
 // src/values.ts
 /**
 * Which run-time values a Pause shows, and how each is written: the ones the agent asked for, then
-* the ones the paused line names, six at most, each as one short line with secrets masked.
+* the ones the paused line names, six at most, each as one short line: as it is for the user at the HUD
+* ({@link valueLine}), and with secrets masked for a Handout ({@link handoutValueLine}; issue 113).
 *
-* `dw debug show` calls {@link chooseValues} with the frame's values, then {@link valueLine} on each.
+* `dw debug show` calls {@link chooseValues} with the frame's values, then both on each.
 */
 /** A `--values` entry made of these characters alone is a name or a dotted path; anything else is an expression. */
 var NAME_OR_PATH = /^[A-Za-z0-9_$.]+$/;
@@ -3115,7 +3208,27 @@ function splitValues(list) {
 	return entries.map((piece) => piece.trim()).filter((piece) => piece !== "");
 }
 /**
-* Writes one value as a Note and a page show it; `dw debug show` calls it on each chosen value.
+* Writes one value as the HUD shows it (the Note and the page's own reader); `dw debug show` calls it on
+* each chosen value.
+*
+* Why nothing is replaced: the plugin has one user, who asked to see the value (issue 113). What other
+* people get is {@link handoutValueLine}.
+*
+* @param chosen - The value's name and text.
+* @returns `name = value` on one line: white space collapsed, cut to 80 characters (79 and `…`).
+* @example
+* valueLine({ name: 'count', value: '3' })            // => 'count = 3'
+* valueLine({ name: 'apiKey', value: '"ghp_abc"' })   // => 'apiKey = "ghp_abc"'
+*/
+function valueLine(chosen) {
+	return cutValueLine(`${chosen.name} = ${chosen.value}`.replace(/\s+/g, " ").trim());
+}
+/**
+* Writes one value as a Handout shows it: the one place a value is masked (issue 113). `dw debug show`
+* calls it on each chosen value, beside {@link valueLine}.
+*
+* Why it is made at the Pause and not when the Handout is exported: the mask needs the value before its
+* cut (a credential cut at 80 characters can lose the part a shape is known by) and the value's name.
 *
 * @param chosen - The value's name and text.
 * @returns `name = value` on one line: white space collapsed, the value of a secret-named name, of
@@ -3123,12 +3236,15 @@ function splitValues(list) {
 *   preview (`body = Object {password: •••}`), and every secret-shaped text replaced with `•••`, cut
 *   to 80 characters (79 and `…`).
 * @example
-* valueLine({ name: 'count', value: '3' })          // => 'count = 3'
-* valueLine({ name: 'apiKey', value: '"ghp_…"' })   // => 'apiKey = •••'
+* handoutValueLine({ name: 'count', value: '3' })          // => 'count = 3'
+* handoutValueLine({ name: 'apiKey', value: '"ghp_…"' })   // => 'apiKey = •••'
 */
-function valueLine(chosen) {
+function handoutValueLine(chosen) {
 	const shown = soundsSecret(chosen.name) || SECRET_SUPERGLOBAL.test(chosen.name) ? SECRET_MASK : maskSecretFields(chosen.value);
-	const line = maskSecrets(`${chosen.name} = ${shown}`.replace(/\s+/g, " ").trim());
+	return cutValueLine(maskSecrets(`${chosen.name} = ${shown}`.replace(/\s+/g, " ").trim()));
+}
+/** A value's line cut to 80 characters (79 and `…`), counted in whole characters. */
+function cutValueLine(line) {
 	const characters = [...line];
 	if (characters.length <= 80) return line;
 	return `${characters.slice(0, 79).join("")}…`;
@@ -3545,7 +3661,7 @@ async function attach(context, args) {
 			await takeBack(context, backend, placed.set, project);
 			if (started.wroteConfig !== null) context.warn(started.configLeft === "undeletable" ? `debug attach: ${shownFile(project, started.wroteConfig)} could not be deleted (it is as dw wrote it): delete it by hand` : `debug attach: ${shownFile(project, started.wroteConfig)} stays (it was changed since dw wrote it)`);
 			const output = (started.output ?? "").trim().split(/\r?\n/).slice(0, 20).join("\n");
-			throw new DebugError("DEBUG_CONFIG", `"${started.config}" failed to start${output === "" ? "" : `:\n${maskSecrets(output)}`}`);
+			throw new DebugError("DEBUG_CONFIG", `"${started.config}" failed to start${output === "" ? "" : `:\n${output}`}`);
 		}
 		try {
 			context.state.updateSession(name, (stored) => {
@@ -3973,6 +4089,7 @@ async function show(context, args) {
 		line: pause.line,
 		label: top?.label ?? "",
 		valueLines: chosen.map(valueLine),
+		handoutValueLines: chosen.map(handoutValueLine),
 		holdUntil: session.holdLimit === null ? null : pause.since + session.holdLimit,
 		since: pause.since
 	};
@@ -4028,7 +4145,7 @@ function shownPause(scratch) {
 	const file = readString(record, "file");
 	const shown = readString(record, "shownFile");
 	const line = readNumber(record, "line");
-	const valueLines = record["valueLines"];
+	const stringsOf = (value) => Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
 	if (n === void 0 || session === void 0 || file === void 0 || shown === void 0 || line === void 0) throw new UsageError(`debug show: no Pause was read into ${scratch}`);
 	return {
 		n,
@@ -4037,7 +4154,8 @@ function shownPause(scratch) {
 		shownFile: shown,
 		line,
 		label: readString(record, "label") ?? "",
-		valueLines: Array.isArray(valueLines) ? valueLines.filter((entry) => typeof entry === "string") : [],
+		valueLines: stringsOf(record["valueLines"]),
+		handoutValueLines: stringsOf(record["handoutValueLines"]),
 		source: readString(record, "source") ?? null
 	};
 }
@@ -4093,14 +4211,20 @@ async function showMarkdown(context, args) {
 	const meaning = fs.readFileSync(meaningFile, "utf8");
 	const page = path.join(scratch, "page.md");
 	const note = path.join(scratch, "note.md");
-	fs.writeFileSync(page, pageMarkdown({
+	const forms = pageForms({
 		meaning,
 		title: requiredOption("show", values, "title"),
 		snapshot,
 		source,
 		picture: textOption(values, "picture") ?? null,
 		steps: stepsFile === void 0 ? null : pauseSteps(stepsFile)
-	}));
+	});
+	fs.writeFileSync(page, forms.page);
+	for (const reader of ["hud", "handout"]) {
+		const form = path.join(scratch, `page.${reader}.md`);
+		if (forms.hud === forms.handout) fs.rmSync(form, { force: true });
+		else fs.writeFileSync(form, forms[reader]);
+	}
 	fs.writeFileSync(note, noteMarkdown({
 		meaning,
 		valueLines: snapshot.valueLines
