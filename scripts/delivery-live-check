@@ -5,30 +5,39 @@
 # engine takes it. A message that began with a file's path was refused by the engine five times and dropped, and no
 # test had the engine in it. A headless session (claude -p, kept open on its input) loads a scratch copy of this
 # plugin's Bridge, runs one command that makes it the owner of a walkthrough (a stand-in for dw start: no HUD is
-# built, nothing is drawn), and ends its turn. Then this script writes lines into bridge/inbox.jsonl as the HUD's
-# Input box writes them, one at a time while the session is idle:
+# built, nothing is drawn; like dw start it writes bridge/inbox.offset before bridge/owner), and ends its turn.
+# Then this script writes lines into bridge/inbox.jsonl as the HUD's Input box writes them, one at a time while
+# the session is idle, without waiting for the Bridge: it starts reading where the stand-in said (issue 105):
 #   1. a message that begins with a path ("/Users/me/Desktop/a.png …"), which asks for the path's last three letters
 #   2. an ordinary message, which asks for one word
 # Each must start a turn whose answer shows that the model read it, and the Bridge must ack each line with the
 # place where it ends (what the HUD takes for "arrived"). The conversation must hold the first behind the mark
 # "[HUD] " and the second as it was written. Nothing may be listed in bridge/inbox-failed.json.
 #
+# With --before-first-tick the first message is in the inbox before the Bridge can take the walkthrough, as a
+# message sent in the HUD's first second is (issue 105): the stand-in appends its line before it writes
+# bridge/owner, and the Bridge's 600 ms tick is slowed to 5 s in the scratch copy. The message may then arrive
+# while the first turn still runs, so its answer is looked for in any turn, and no second message is sent.
+#
 # Asks a model (the session's own account), so it is run by hand: scripts/check does not run it.
 #
-# Usage: scripts/delivery-live-check [--model MODEL] [--keep]
-#   --model MODEL   the session's model (default: sonnet)
-#   --keep          keep the scratch folder (its path is printed) to read the session's output
-# Exit: 0 both messages arrived and were answered; 1 otherwise; 2 usage.
+# Usage: scripts/delivery-live-check [--model MODEL] [--before-first-tick] [--keep]
+#   --model MODEL         the session's model (default: sonnet)
+#   --before-first-tick   the message is written before the Bridge has taken the walkthrough (see above)
+#   --keep                keep the scratch folder (its path is printed) to read the session's output
+# Exit: 0 every message arrived and was answered; 1 otherwise; 2 usage.
 set -u
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 
 model=sonnet
 keep=0
+before_first_tick=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) model="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
     --keep) keep=1; shift ;;
+    --before-first-tick) before_first_tick=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -68,10 +77,28 @@ for file in "$repo"/hooks/*.ts; do
   case "$file" in *.test.ts) ;; *) cp "$file" "$plugin/hooks/" ;; esac
 done
 cp -R "$repo/packages/protocol/src" "$plugin/packages/protocol/src"
+path_message="/Users/me/Desktop/a.png What are the last three letters of the path this message begins with? Answer with those three letters only."
+if [ "$before_first_tick" = 1 ]; then
+  # No tick of the Bridge may fall between the stand-in's two writes: its 600 ms tick becomes 5 s in this copy
+  [ "$(grep -c '\$\.clock\.every(600,' "$plugin/hooks/register.ts")" = 1 ] \
+    || { echo "delivery-live-check: hooks/register.ts has no single \$.clock.every(600, to slow down" >&2; exit 1; }
+  sed -i '' 's/\$\.clock\.every(600,/$.clock.every(5000,/' "$plugin/hooks/register.ts"
+  export DW_STANDIN_FIRST_MESSAGE="$path_message"
+fi
 cat > "$plugin/scripts/dw" <<'EOF'
 #!/bin/bash
 mkdir -p "$DW_HOME/bridge"
 if [ "${1:-}" = start ]; then
+  # As dw start: where the inbox ends now, then the owner. In between, the line of a message that is sent before
+  # the Bridge's first look (--before-first-tick)
+  if [ -f "$DW_HOME/bridge/inbox.jsonl" ]; then
+    wc -c < "$DW_HOME/bridge/inbox.jsonl" | tr -d ' ' > "$DW_HOME/bridge/inbox.offset"
+  else
+    echo 0 > "$DW_HOME/bridge/inbox.offset"
+  fi
+  if [ -n "${DW_STANDIN_FIRST_MESSAGE:-}" ]; then
+    jq -cn --arg text "$DW_STANDIN_FIRST_MESSAGE" '{text: $text}' >> "$DW_HOME/bridge/inbox.jsonl"
+  fi
   printf '%s\n' "${CLAUDE_CODE_SESSION_ID:-}" > "$DW_HOME/bridge/owner"
   echo "started (a stand-in: no HUD). owner: ${CLAUDE_CODE_SESSION_ID:-none}"
 else
@@ -130,12 +157,12 @@ conversation_rows() {
   done
   echo "$rows"
 }
-# Wait until the Bridge has taken the walkthrough, $1 seconds at most: it writes bridge/state.json with the
-# session's id in the same look in which it takes the inbox at its end. A line written before that is not read
-wait_for_bridge() {
-  local limit="$1" waited=0
-  until jq -e --arg sid "$sid" '.sessionId == $sid' "$state/bridge/state.json" >/dev/null 2>&1; do
-    [ "$waited" -lt "$((limit * 2))" ] || return 1
+# Wait until the answer of some turn holds the word $1 (in any case), $2 seconds at most
+wait_for_answer() {
+  local waited=0
+  until jq -r 'select(.type == "result") | (.result // "")' "$stream" 2>/dev/null | grep -qi -- "$1"; do
+    kill -0 "$session" 2>/dev/null || return 1
+    [ "$waited" -lt "$(($2 * 2))" ] || return 1
     sleep 0.5
     waited=$((waited + 1))
   done
@@ -166,14 +193,28 @@ if [ "$(cat "$state/bridge/owner" 2>/dev/null)" = "$sid" ]; then
 else
   note_failure "bridge/owner is '$(cat "$state/bridge/owner" 2>/dev/null)', not the session ($sid)"
 fi
-if wait_for_bridge 30; then
-  pass_line "the Bridge took the walkthrough, and the inbox at its end"
-else
-  note_failure "the Bridge did not take the walkthrough within 30 s (no bridge/state.json with the session's id)"
-fi
 
-if [ "$failures" = 0 ]; then
-  end=$(send_from_hud "/Users/me/Desktop/a.png What are the last three letters of the path this message begins with? Answer with those three letters only.")
+if [ "$before_first_tick" = 1 ] && [ "$failures" = 0 ]; then
+  # The stand-in wrote the message's line before bridge/owner, so it was in the inbox before the Bridge's look
+  end=$(wc -c < "$state/bridge/inbox.jsonl" | tr -d ' ')
+  if wait_for_answer png 60; then
+    pass_line "the message written before the Bridge's first look was answered: $(jq -r 'select(.type == "result") | (.result // "") | gsub("\n"; " ")' "$stream" | grep -i png | head -n 1 | cut -c1-80)"
+  else
+    note_failure "the message written before the Bridge's first look got no answer within 60 s; answers so far: $(jq -r 'select(.type == "result") | (.result // "") | gsub("\n"; " ")' "$stream" | tr '\n' '|' | cut -c1-200)"
+  fi
+  acked_through "$end" "the message written before the Bridge's first look"
+  if [ "$(conversation_rows 'contains("/Users/me/Desktop/a.png What")')" -ge 1 ]; then
+    pass_line "the conversation holds the message"
+  else
+    note_failure "the conversation holds no row with the message: $(conversation_texts)"
+  fi
+  if [ -e "$state/bridge/inbox-failed.json" ]; then
+    note_failure "bridge/inbox-failed.json lists a delivery that was given up: $(cut -c1-300 "$state/bridge/inbox-failed.json")"
+  else
+    pass_line "no delivery was given up (no bridge/inbox-failed.json)"
+  fi
+elif [ "$failures" = 0 ]; then
+  end=$(send_from_hud "$path_message")
   if wait_for_turns 2 180; then
     answer=$(answer_of_turn 2)
     case "$(printf '%s' "$answer" | tr 'A-Z' 'a-z')" in
@@ -234,7 +275,11 @@ wait "$beat" 2>/dev/null
 beat=""
 
 if [ "$failures" = 0 ]; then
-  echo "delivery-live-check: both messages arrived and were answered"
+  if [ "$before_first_tick" = 1 ]; then
+    echo "delivery-live-check: the message written before the Bridge's first look arrived and was answered"
+  else
+    echo "delivery-live-check: both messages arrived and were answered"
+  fi
   exit 0
 fi
 echo "delivery-live-check: $failures check(s) failed"

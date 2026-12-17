@@ -5648,6 +5648,59 @@ rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/reco
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
 
+# Value: protects=issues 105 and 140: dw start tells the bridges where the inbox ended when the walkthrough began
+#   (bridge/inbox.offset: the end of its last complete line, written no later than bridge/owner), and starts the
+#   walkthrough without the earlier one's list of failed deliveries and without any session's place in the inbox; for
+#   an inbox that is there and cannot be read it leaves no offset, so that both bridges take the inbox at its end;
+#   and when an old offset can be neither replaced nor removed, it ends before it names the owner or removes a place;
+#   fails_when=an old offset stays on file under a new owner (the Bridge starts there and replays), the offset is missing or names another place (a message sent in the HUD's first second is skipped, or
+#   an earlier walkthrough's messages are replayed: an unreadable inbox once gave 0), the owner is written before the
+#   offset (a Bridge that looks in between starts at an old place), or inbox-failed.json or a cursor file outlives
+#   the walkthrough (the next HUD reads an old failure, a Bridge goes on from an old place);
+#   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
+#   no_claim=that the Claude Code Bridge starts at the offset (hooks/register.test.ts), and Antigravity's bridge
+#   (packages/agy-bridge)
+# Arrange: an inbox with one complete line (30 bytes) and a part of the next, an earlier walkthrough's list, two places
+mkdir -p "$DW_HOME/bridge"
+printf '{"text":"前の説明の文"}\n{"text":"書きかけ' > "$DW_HOME/bridge/inbox.jsonl"
+printf '{"failed":[{"at":1,"startOffset":0,"offset":9,"text":"前の説明の文","card":false}]}' > "$DW_HOME/bridge/inbox-failed.json"
+printf '{"owner":"sess-a:1","offset":3}' > "$DW_HOME/bridge/inbox.cursor.sess-a.json"
+printf '{"owner":"sess-b:2","offset":9}' > "$DW_HOME/bridge/inbox.cursor.sess-b.json"
+# Act
+in_dw start_stand_ins cmd_start --name delivery-start
+delivery_start="$code:$(cat "$DW_HOME/bridge/inbox.offset" 2>/dev/null)"
+delivery_left=""
+for delivery_file in "$DW_HOME/bridge/inbox-failed.json" "$DW_HOME/bridge"/inbox.cursor.*.json; do
+  [ -e "$delivery_file" ] && delivery_left="$delivery_left${delivery_file##*/} "
+done
+# The two files' times with their fractions: the offset's is not later than the owner's
+delivery_order=$(awk -v offset="$(stat -f %Fm "$DW_HOME/bridge/inbox.offset" 2>/dev/null)" -v owner="$(stat -f %Fm "$DW_HOME/bridge/owner" 2>/dev/null)" \
+  'BEGIN { if (offset == "" || owner == "") print "a file is missing"; else if (offset + 0 <= owner + 0) print "offset first"; else print "owner first" }')
+# Act: the inbox is there and cannot be read
+chmod 000 "$DW_HOME/bridge/inbox.jsonl"
+in_dw start_stand_ins cmd_start --name delivery-start-unreadable
+delivery_unreadable="$code:$([ -e "$DW_HOME/bridge/inbox.offset" ] && echo "offset $(cat "$DW_HOME/bridge/inbox.offset")" || echo "no offset")"
+chmod 600 "$DW_HOME/bridge/inbox.jsonl"
+# Act: the offset can be neither written nor removed (a folder that is not empty stands there), with a place and
+# an owner of the walkthrough before on file
+rm -rf "$DW_HOME/bridge/inbox.offset" && mkdir "$DW_HOME/bridge/inbox.offset" && : > "$DW_HOME/bridge/inbox.offset/held"
+printf '{"owner":"sess-a:1","offset":3}' > "$DW_HOME/bridge/inbox.cursor.sess-a.json"
+printf 'owner-before' > "$DW_HOME/bridge/owner"
+in_dw start_stand_ins cmd_start --name delivery-start-stuck
+delivery_stuck_said="$out"
+delivery_stuck="$code:$(cat "$DW_HOME/bridge/owner" 2>/dev/null):$([ -e "$DW_HOME/bridge/inbox.cursor.sess-a.json" ] && echo "place kept" || echo "place removed")"
+rm -rf "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/inbox.cursor.sess-a.json"
+# Assert
+if [ "$delivery_start" = "0:30" ] && [ -z "$delivery_left" ] && [ "$delivery_order" = "offset first" ] && [ "$delivery_unreadable" = "0:no offset" ] \
+  && [ "$delivery_stuck" = "1:owner-before:place kept" ] && [[ "$delivery_stuck_said" == *"could be neither written nor removed"* ]]; then
+  pass "dw start writes the inbox's end before the owner, removes the old list and places, leaves no offset for an inbox it cannot read, and names no owner when an old offset cannot be replaced"
+else
+  fail "dw start and the inbox: start $delivery_start (expected 0:30) | left: ${delivery_left:-none} | order: $delivery_order | unreadable inbox: $delivery_unreadable (expected 0:no offset) | an offset that cannot be replaced: $delivery_stuck (expected 1:owner-before:place kept), said: $(printf '%s' "$delivery_stuck_said" | tail -n 2 | tr '\n' ' ' | cut -c1-200)"
+fi
+rm -rf "$RECORDS/delivery-start" "$RECORDS/delivery-start-unreadable" "$RECORDS/delivery-start-stuck" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/bridge/inbox.jsonl" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+
 # Value: protects=issue 98 with the Draft part of issue 91: the Draft of the Mirror's Input box is the user's own text:
 #   dw end (which dw clear runs) and dw start leave mirror-draft.txt and the box's height (mirror-input-height) as they
 #   are, so the next HUD shows them again;

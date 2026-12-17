@@ -241,6 +241,12 @@ extension HUD {
     /// the agent reacted, how far is the bar. Called about thirty times a second; with nothing sent and nothing
     /// pending it returns at once.
     func updatePending() {
+        // The ack is read before the list of failed deliveries. The Bridge writes the list first and the ack
+        // after it, so the list this look reads next holds every failure the ack reaches past. Read the other
+        // way round, a list and an ack that are both written between the two reads would show 届きました for
+        // one look (issue 140)
+        let followsAMessage = pendingInput.map { $0.route == .message && $0.delivered == nil && !$0.notSent } ?? false
+        let messageAck = followsAMessage ? readFileSnapshot(bridgeAckPath) : nil
         noteFailedDeliveries()
         let now = Date()
         // The line of a delivery that was given up stays for 6 s, then the bar goes back to what it showed
@@ -274,10 +280,9 @@ extension HUD {
             // (the conversation's own, and the row of a delivery that was given up), and a new row was once taken
             // for the delivery: the bar said that a dropped message had arrived (issue 126)
             case .message:
-                let ack = readFileSnapshot(bridgeAckPath)
                 taken = BridgeAckRule.matches(
-                    ackData: ack?.data,
-                    ackMtime: ack?.mtime,
+                    ackData: messageAck?.data,
+                    ackMtime: messageAck?.mtime,
                     since: pending.at,
                     expectedKind: BridgeAckRule.expectedAckKind(isStop: false),
                     through: pending.inboxEnd

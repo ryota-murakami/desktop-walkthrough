@@ -899,6 +899,143 @@ describe('A press on the Prompt card while Stop is set (issue 71)', () => {
     expect(afterStop.exitCode).toBe(0)
     expect(captured).toBe('[HUD] ❓ このファイルを消しますか → 「続ける」を押しました\n')
   })
+
+  it('lists a card press dropped while Stop is on, delivers the typed message past it, and lists a batch that is only that press without an ack', () => {
+    // Value: protects=a card press dropped while Stop is on is named in bridge/inbox-failed.json with its text and the byte span of its line, so the HUD does not read a later inbox ack as the press arriving, while a typed message in the same batch is still delivered and the cursor moves past both lines; a batch that is only that press is listed, the cursor moves, and no ack is written; fails_when=the press is left out of the list, the typed message is dropped with it, the cursor stays on the press, or the only-press batch writes an ack; no_claim=five failed delivery tries (Claude Code's pollInbox)
+    // Arrange
+    const now = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'on')
+    commitOffset(paths.controlOffset, 0)
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(
+      paths.inbox,
+      '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n{"text":"続けてください"}\n',
+      'utf8',
+    )
+
+    // Act
+    const delivered = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      { now: () => now },
+    )
+
+    // Assert
+    expect(delivered.stdout).toEqual({
+      injectSteps: [
+        {
+          userMessage: 'The user sent this message from the HUD while you were working:\n続けてください',
+        },
+      ],
+    })
+    expect(readJson(paths.inboxFailed)).toEqual({
+      failed: [
+        {
+          at: 1_700_000_000_000,
+          startOffset: 0,
+          offset: 108,
+          text: '[HUD] ❓ このファイルを消しますか → 「続ける」を押しました',
+          card: true,
+        },
+      ],
+    })
+    expect(Number(readTrimmed(paths.inboxOffset))).toBe(141)
+
+    // Arrange (the batch holds only the dropped press)
+    const { paths: onlyPress } = makeTempHome()
+    activateOwner(onlyPress, 'conv-owner', 'gen-1', now)
+    atomicWrite(onlyPress.stop, 'on')
+    commitOffset(onlyPress.controlOffset, 0)
+    commitOffset(onlyPress.inboxOffset, 0)
+    fs.writeFileSync(
+      onlyPress.inbox,
+      '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n',
+      'utf8',
+    )
+
+    // Act
+    const onlyDropped = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      onlyPress,
+      { now: () => now },
+    )
+
+    // Assert
+    expect(onlyDropped.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readJson(onlyPress.inboxFailed)).toEqual({
+      failed: [
+        {
+          at: 1_700_000_000_000,
+          startOffset: 0,
+          offset: 108,
+          text: '[HUD] ❓ このファイルを消しますか → 「続ける」を押しました',
+          card: true,
+        },
+      ],
+    })
+    expect(Number(readTrimmed(onlyPress.inboxOffset))).toBe(108)
+    expect(fs.existsSync(onlyPress.ack)).toBe(false)
+  })
+
+  it('writes no inbox ack past a dropped card press whose listing failed, on a hook event and on a watch-claim, and still delivers the typed message', () => {
+    // Value: protects=an inbox ack never reaches past a card press that was dropped while Stop was on and could not be listed in bridge/inbox-failed.json, so the HUD cannot read that ack as the press arriving, and the typed message of the same batch is delivered all the same; fails_when=the ack is written although the list's write threw, or the typed message is held back because of it; no_claim=does not prove what the HUD shows for the press afterwards (no ack and no listing: its own time limit decides), nor a real Antigravity run. The write is made to fail by a folder standing where the list's file goes.
+    // Arrange
+    const now = 1_700_000_000_000
+    const batch =
+      '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n{"text":"続けてください"}\n'
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.stop, 'on')
+    commitOffset(paths.controlOffset, 0)
+    commitOffset(paths.inboxOffset, 0)
+    fs.mkdirSync(paths.inboxFailed)
+    fs.writeFileSync(paths.inbox, batch, 'utf8')
+    const { paths: idle } = makeTempHome()
+    activateOwner(idle, 'conv-owner', 'gen-1', now)
+    atomicWrite(idle.stop, 'on')
+    writeBridgeState(idle, { busy: false, stopped: true, sessionId: 'conv-owner', at: now })
+    commitOffset(idle.inboxOffset, 0)
+    fs.mkdirSync(idle.inboxFailed)
+    fs.writeFileSync(idle.inbox, batch, 'utf8')
+    let claimed = ''
+
+    // Act
+    const delivered = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      { now: () => now },
+    )
+    const claim = handleWatchClaim(
+      idle,
+      'conv-owner',
+      'gen-1',
+      (text) => {
+        claimed += text
+      },
+      () => now,
+    )
+
+    // Assert
+    expect(delivered.stdout).toEqual({
+      injectSteps: [
+        {
+          userMessage: 'The user sent this message from the HUD while you were working:\n続けてください',
+        },
+      ],
+    })
+    expect(Number(readTrimmed(paths.inboxOffset))).toBe(141)
+    expect(fs.existsSync(paths.ack)).toBe(false)
+    expect(claim.exitCode).toBe(0)
+    expect(claimed).toBe('続けてください\n')
+    expect(claim.stderr).toContain('inbox-failed write failed')
+    expect(Number(readTrimmed(idle.inboxOffset))).toBe(141)
+    expect(fs.existsSync(idle.ack)).toBe(false)
+  })
 })
 
 describe('Transcript conversion, schema validity, and stale-revision protection', () => {
@@ -1121,6 +1258,29 @@ describe('Raw-byte JSONL cursor and watch-claim delivery semantics', () => {
     // Assert (pass 2)
     expect(second.records).toEqual([{ text: '途中まで書いた' }])
     expect(second.nextOffset).toBe(fs.statSync(paths.inbox).size)
+  })
+
+  it("returns each record's byte span when a multi-byte line, a blank line and a non-JSON line are read from a non-zero offset", () => {
+    // Value: protects=each inbox record's span is the byte offset of the first byte of its own line and the byte right behind its newline, so a multi-byte character, a blank line and a line that is not a JSON object never shift the next record, including when the read starts past the first line; fails_when=spans are counted from a decoded string, a blank or non-object line gets a span, or the spans start at 0; no_claim=a partial trailing line (the cursor test above)
+    // Arrange: 24 bytes already read, then {"text":"あ"} (15 bytes, あ is 3), a blank line, "not json", and {"text":"next"}
+    const { paths } = makeTempHome()
+    commitOffset(paths.inboxOffset, 24)
+    fs.writeFileSync(
+      paths.inbox,
+      '{"text":"already read"}\n{"text":"あ"}\n\nnot json\n{"text":"next"}\n',
+      'utf8',
+    )
+
+    // Act
+    const batch = peekUnreadJsonl(paths.inbox, paths.inboxOffset)
+
+    // Assert
+    expect(batch.records).toEqual([{ text: 'あ' }, { text: 'next' }])
+    expect(batch.spans).toEqual([
+      { start: 24, end: 39 },
+      { start: 49, end: 65 },
+    ])
+    expect(batch.nextOffset).toBe(65)
   })
 
   it('delivers two queued prompts on idle watch-claim, lifts stop, writes ack, and never advances offset on stdout failure', () => {
@@ -1520,6 +1680,7 @@ describe('CodeRabbit review hardening regressions', () => {
     // Assert
     expect(batch).toEqual({
       records: [],
+      spans: [],
       nextOffset: 0,
       initializedToEnd: false,
       consumedCompleteBytes: false,

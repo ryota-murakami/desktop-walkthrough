@@ -85,6 +85,8 @@ export interface BridgePaths {
   state: string
   inbox: string
   inboxOffset: string
+  /** `bridge/inbox-failed.json`: deliveries the bridge gave up. A card press dropped while Stop is on is one of them. */
+  inboxFailed: string
   control: string
   controlOffset: string
   stop: string

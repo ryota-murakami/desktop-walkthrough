@@ -32,6 +32,7 @@ function resolvePaths(customHome) {
 		state: path.join(bridge, "state.json"),
 		inbox: path.join(bridge, "inbox.jsonl"),
 		inboxOffset: path.join(bridge, "inbox.offset"),
+		inboxFailed: path.join(bridge, "inbox-failed.json"),
 		control: path.join(bridge, "control.jsonl"),
 		controlOffset: path.join(bridge, "control.offset"),
 		stop: path.join(bridge, "stop"),
@@ -452,6 +453,48 @@ function clearToolRunning(p) {
 	try {
 		fs.unlinkSync(p.toolRunning);
 	} catch {}
+}
+/**
+* Read `bridge/inbox-failed.json` as `{ failed: [...] }`.
+*
+* A missing file, unreadable file, or any other shape is an empty list: the next write replaces it.
+*/
+function readGivenUp(filePath) {
+	let parsed;
+	try {
+		parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+	} catch {
+		return [];
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || !("failed" in parsed)) return [];
+	return Array.isArray(parsed.failed) ? parsed.failed : [];
+}
+/**
+* Append card presses dropped while Stop is on to `bridge/inbox-failed.json`, keeping the last 20.
+*
+* Called before the inbox cursor moves past those lines, so the HUD does not read a later ack as the
+* press arriving. Does nothing when `dropped` is empty. A missing file, or one that is not
+* `{ failed: [...] }`, starts an empty list.
+*
+* @param p - The bridge's paths (`inboxFailed` is `bridge/inbox-failed.json`).
+* @param dropped - Presses left out of this batch, each with the byte span of its line.
+* @param now - When the presses were given up, in ms since 1970 (the caller's clock, not `Date.now()`).
+* @returns Nothing.
+* @throws When the file cannot be written.
+* @example
+* noteGivenUp(paths, [{ text: '続ける', startOffset: 0, offset: 40 }], 1_700_000_000_000)
+* // bridge/inbox-failed.json holds { failed: [{ at: 1700000000000, startOffset: 0, offset: 40, text: '続ける', card: true }] }
+*/
+function noteGivenUp(p, dropped, now) {
+	if (dropped.length === 0) return;
+	const listed = [...readGivenUp(p.inboxFailed), ...dropped.map((press) => ({
+		at: now,
+		startOffset: press.startOffset,
+		offset: press.offset,
+		text: press.text,
+		card: true
+	}))].slice(-20);
+	atomicWrite(p.inboxFailed, JSON.stringify({ failed: listed }));
 }
 /** Record an acknowledgement in `bridge/ack` so `Pending.swift` can advance delivery progress. */
 function writeAck(p, kind, offset, now = Date.now()) {
@@ -1526,15 +1569,22 @@ function findLastNewlineOffset(filePath, fileSize) {
 		fs.closeSync(fd);
 	}
 }
+/** True when a parsed JSON value is an object. Arrays and other values are not inbox records. */
+function isJsonObject(item) {
+	return typeof item === "object" && item !== null && !Array.isArray(item);
+}
 /**
 * Read unread complete JSON lines from `filePath` starting at the byte offset in `offsetPath`.
 *
 * Does NOT commit `nextOffset` — callers call {@link commitOffset} only after handling/flushing
 * output, so a broken pipe or crash before delivery never silently drops a message.
+* Each record's {@link UnreadBatch.spans} entry is measured from the file's bytes, so a multi-byte
+* character cannot move the next line's place.
 *
 * @param filePath - JSONL file written by the HUD (`inbox.jsonl` or `control.jsonl`).
 * @param offsetPath - Persisted raw-byte cursor file (`inbox.offset` or `control.offset`).
-* @returns Parsed records and the new raw-byte offset to commit.
+* @returns Parsed records, the byte span of each record's line, and the new raw-byte offset to commit.
+*   `spans` is empty wherever `records` is empty.
 */
 function peekUnreadJsonl(filePath, offsetPath) {
 	let stat;
@@ -1543,6 +1593,7 @@ function peekUnreadJsonl(filePath, offsetPath) {
 	} catch {
 		return {
 			records: [],
+			spans: [],
 			nextOffset: 0,
 			initializedToEnd: false,
 			consumedCompleteBytes: false
@@ -1554,12 +1605,14 @@ function peekUnreadJsonl(filePath, offsetPath) {
 	} catch (err) {
 		if (err?.code === "ENOENT") return {
 			records: [],
+			spans: [],
 			nextOffset: findLastNewlineOffset(filePath, stat.size),
 			initializedToEnd: true,
 			consumedCompleteBytes: false
 		};
 		return {
 			records: [],
+			spans: [],
 			nextOffset: 0,
 			initializedToEnd: false,
 			consumedCompleteBytes: false
@@ -1568,12 +1621,14 @@ function peekUnreadJsonl(filePath, offsetPath) {
 	const parsed = /^\d+$/.test(rawOffset) ? Number(rawOffset) : NaN;
 	if (!Number.isSafeInteger(parsed) || parsed < 0 || stat.size < parsed) return {
 		records: [],
+		spans: [],
 		nextOffset: findLastNewlineOffset(filePath, stat.size),
 		initializedToEnd: true,
 		consumedCompleteBytes: false
 	};
 	if (stat.size === parsed) return {
 		records: [],
+		spans: [],
 		nextOffset: parsed,
 		initializedToEnd: false,
 		consumedCompleteBytes: false
@@ -1595,6 +1650,7 @@ function peekUnreadJsonl(filePath, offsetPath) {
 	const lastNewline = slice.lastIndexOf(10);
 	if (lastNewline === -1) return {
 		records: [],
+		spans: [],
 		nextOffset: parsed,
 		initializedToEnd: false,
 		consumedCompleteBytes: false
@@ -1602,16 +1658,29 @@ function peekUnreadJsonl(filePath, offsetPath) {
 	const completeBytes = slice.subarray(0, lastNewline + 1);
 	const nextOffset = parsed + completeBytes.length;
 	const records = [];
-	for (const line of completeBytes.toString("utf8").split("\n")) {
-		const trimmed = line.trim();
+	const spans = [];
+	let lineStart = 0;
+	for (let index = 0; index < completeBytes.length; index += 1) {
+		if (completeBytes[index] !== 10) continue;
+		const start = parsed + lineStart;
+		const end = parsed + index + 1;
+		const lineBytes = completeBytes.subarray(lineStart, index);
+		lineStart = index + 1;
+		const trimmed = lineBytes.toString("utf8").trim();
 		if (trimmed === "") continue;
 		try {
 			const item = JSON.parse(trimmed);
-			if (typeof item === "object" && item !== null && !Array.isArray(item)) records.push(item);
+			if (!isJsonObject(item)) continue;
+			records.push(item);
+			spans.push({
+				start,
+				end
+			});
 		} catch {}
 	}
 	return {
 		records,
+		spans,
 		nextOffset,
 		initializedToEnd: false,
 		consumedCompleteBytes: true
@@ -2936,31 +3005,48 @@ function isStopActiveForPreTool(p, runningTurn) {
 	return stopOn;
 }
 /**
-* The texts of a batch of HUD inbox records that reach the session.
+* The texts of a batch of HUD inbox records that reach the session, and the card presses left out.
 *
 * Why it exists: a press on the Prompt card (a record marked `"card": true`) answers a question asked
 * before ⏹ Stop and may be a stray click; delivered, it would lift Stop, which only a typed Prompt
 * should (issue 71). While Stop is set such records are left out and the cursor moves past them, as
-* `hooks/register.ts` does. Called by {@link peekInboxPrompts} and {@link handleWatchClaim}.
+* `hooks/register.ts` does. Each one with a non-empty text is returned in `dropped` with its span, so
+* the caller can list it in `bridge/inbox-failed.json` before that cursor move (issue 140). Called by
+* {@link peekInboxPrompts} and {@link handleWatchClaim}.
 *
 * @param records - The unread records of `inbox.jsonl`, in order.
+* @param spans - The byte span of each record's own line, in the same order as `records`.
 * @param stopOn - True while `bridge/stop` is `"on"`.
-* @returns The trimmed texts to deliver (empty texts are left out too), and whether a typed Prompt is among them:
-*   only that lifts Stop. A press on the card delivered while Stop was off leaves `bridge/stop` as it is, so a Stop
-*   the user presses while the delivery is on its way stays set.
+* @returns The trimmed texts to deliver (empty texts are left out too), whether a typed Prompt is among them
+*   (only that lifts Stop), and the card presses left out because Stop is on. A press on the card delivered
+*   while Stop was off leaves `bridge/stop` as it is, so a Stop the user presses while the delivery is on its
+*   way stays set.
 */
-function deliverableTexts(records, stopOn) {
+function deliverableTexts(records, spans, stopOn) {
 	const texts = [];
+	const dropped = [];
 	let typed = false;
-	for (const record of records) {
+	for (let index = 0; index < records.length; index += 1) {
+		const record = records[index];
+		if (record === void 0) continue;
 		const text = typeof record.text === "string" ? record.text.trim() : "";
-		if (text === "" || stopOn && record.card === true) continue;
+		if (text === "") continue;
+		if (stopOn && record.card === true) {
+			const span = spans[index];
+			if (span !== void 0) dropped.push({
+				text,
+				startOffset: span.start,
+				offset: span.end
+			});
+			continue;
+		}
 		texts.push(text);
 		if (record.card !== true) typed = true;
 	}
 	return {
 		texts,
-		typed
+		typed,
+		dropped
 	};
 }
 /**
@@ -2969,9 +3055,12 @@ function deliverableTexts(records, stopOn) {
 *
 * Initializes a missing offset and advances past complete rejected/blank lines (without ack), but
 * leaves `inbox.offset`, `stop`, and `bridge/ack` untouched until {@link publishInboxDelivery}
-* confirms the hook response was written completely.
+* confirms the hook response was written completely. A card press dropped while Stop is on is
+* listed before the cursor moves past it, including when the batch has nothing left to deliver.
+*
+* @param now - The caller's clock. A dropped press is stamped with `now()`, not `Date.now()`.
 */
-function peekInboxPrompts(p) {
+function peekInboxPrompts(p, now) {
 	const batch = peekUnreadJsonl(p.inbox, p.inboxOffset);
 	if (batch.initializedToEnd) {
 		commitOffset(p.inboxOffset, batch.nextOffset);
@@ -2981,15 +3070,21 @@ function peekInboxPrompts(p) {
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
 	}
-	const { texts, typed } = deliverableTexts(batch.records, isStopOn(p));
+	const { texts, typed, dropped } = deliverableTexts(batch.records, batch.spans, isStopOn(p));
 	if (texts.length === 0) {
+		try {
+			noteGivenUp(p, dropped, now());
+		} catch (err) {
+			logBridgeError(p, "peekInboxPrompts noteGivenUp", err);
+		}
 		commitOffset(p.inboxOffset, batch.nextOffset);
 		return;
 	}
 	return {
 		texts,
 		nextOffset: batch.nextOffset,
-		typed
+		typed,
+		dropped
 	};
 }
 /** Best-effort Mirror transcript sync that logs errors without replacing a prepared hook response. */
@@ -3017,6 +3112,13 @@ function tryWriteBridgeState(p, context, state) {
 */
 function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq, transcriptPath, hudUp, markOtherClass, deps, now) {
 	if (deps.writeStdout) deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`);
+	let pressesListed = true;
+	try {
+		noteGivenUp(p, pending.dropped, now());
+	} catch (err) {
+		pressesListed = false;
+		logBridgeError(p, `${event} noteGivenUp`, err);
+	}
 	let offsetCommitted = false;
 	try {
 		commitOffset(p.inboxOffset, pending.nextOffset);
@@ -3029,7 +3131,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
 	}
-	if (offsetCommitted) try {
+	if (offsetCommitted && pressesListed) try {
 		writeAck(p, "inbox", pending.nextOffset, now());
 	} catch (err) {
 		logBridgeError(p, `${event} writeAck`, err);
@@ -3314,7 +3416,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			atomicWrite(p.stop, "off");
 			processControlBatch(p, now(), activeTurnId);
 		}
-		const pendingInbox = peekInboxPrompts(p);
+		const pendingInbox = peekInboxPrompts(p, now);
 		confirmRulesTold(p, sid);
 		if (pendingInbox) {
 			const rules = dueRules(p, sid, now(), deps);
@@ -3387,7 +3489,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const runningTurnId = existing?.sessionId === sid && existing.busy && typeof existing.turnId === "string" && existing.turnId.trim() !== "" ? existing.turnId : void 0;
 	processControlBatch(p, now(), runningTurnId);
 	if (event === "PostInvocation") {
-		const pendingInbox = peekInboxPrompts(p);
+		const pendingInbox = peekInboxPrompts(p, now);
 		if (pendingInbox) return publishInboxDelivery(p, event, {
 			injectSteps: [{ userMessage: formatInjectedPrompts(pendingInbox.texts) }],
 			terminationBehavior: "force_continue"
@@ -3417,7 +3519,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		};
 	}
 	if (payload.continuationActive !== true && !isStopOn(p)) {
-		if (peekInboxPrompts(p)) {
+		if (peekInboxPrompts(p, now)) {
 			writeBridgeState(p, {
 				busy: true,
 				turnId: runningTurnId ?? randomUUID(),
@@ -3487,9 +3589,19 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 		if (batch.consumedCompleteBytes) commitOffset(p.inboxOffset, batch.nextOffset);
 		return { exitCode: 11 };
 	}
-	const { texts, typed } = deliverableTexts(batch.records, isStopOn(p));
+	const { texts, typed, dropped } = deliverableTexts(batch.records, batch.spans, isStopOn(p));
 	if (texts.length === 0) {
+		const warnings = [];
+		try {
+			noteGivenUp(p, dropped, now());
+		} catch (err) {
+			warnings.push(`watch-inbox: inbox-failed write failed: ${String(err)}`);
+		}
 		commitOffset(p.inboxOffset, batch.nextOffset);
+		if (warnings.length > 0) return {
+			exitCode: 11,
+			stderr: `${warnings.join("\n")}\n`
+		};
 		return { exitCode: 11 };
 	}
 	const output = `${texts.join("\n\n")}\n`;
@@ -3501,14 +3613,21 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 			stderr: `watch-inbox: stdout write failed: ${String(err)}\n`
 		};
 	}
-	commitOffset(p.inboxOffset, batch.nextOffset);
 	const warnings = [];
+	let pressesListed = true;
+	try {
+		noteGivenUp(p, dropped, now());
+	} catch (err) {
+		pressesListed = false;
+		warnings.push(`watch-inbox: inbox-failed write failed: ${String(err)}`);
+	}
+	commitOffset(p.inboxOffset, batch.nextOffset);
 	if (typed) try {
 		atomicWrite(p.stop, "off");
 	} catch (err) {
 		warnings.push(`watch-inbox: stop write failed: ${String(err)}`);
 	}
-	try {
+	if (pressesListed) try {
 		writeAck(p, "inbox", batch.nextOffset, now());
 	} catch (err) {
 		warnings.push(`watch-inbox: ack write failed: ${String(err)}`);

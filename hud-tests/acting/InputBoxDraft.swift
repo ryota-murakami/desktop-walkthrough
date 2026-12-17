@@ -411,7 +411,8 @@ extension ActingCheck {
         //   arrive (also while Stop is on, and when Stop is pressed right after), and Return sends it again; a box the
         //   user has written in since keeps its text; the failure is said of the input whose line the record names,
         //   and another input sent since keeps its own progress; a row in the feed, or the ack of an earlier line, is
-        //   no delivery; the Playground mark the line used up is back for the next try;
+        //   no delivery, and neither is an ack that reaches past the line when the list names the line (issue 140);
+        //   the Playground mark the line used up is back for the next try;
         //   fails_when=the bar says the message arrived because the feed got a row (the user waited for an answer to a
         //   message nobody got, 2026-12-17) or because an earlier line was acked, the text is gone from the box, a text
         //   the user wrote since is replaced, the Prompt sent last comes back in place of the one that was given up, a
@@ -529,6 +530,15 @@ extension ActingCheck {
         spin(0.05)
         bridgeAcked(through: secondOfTwoEnd)
         let secondOfTwo = progress()
+        // Act: the Bridge gave a Prompt up and handed the line behind it over: at one look, the list names the
+        // Prompt's line and the ack reaches past it
+        startOver()
+        let reachedEnd = send("失敗した文の次の行が届いた")
+        let reaching: [String: Any] = ["kind": "inbox", "at": Date().timeIntervalSince1970 * 1000, "startOffset": reachedEnd, "offset": reachedEnd + 40]
+        try? JSONSerialization.data(withJSONObject: reaching).write(to: URL(fileURLWithPath: bridgeAckPath))
+        bridgeGaveUp(text: "失敗した文の次の行が届いた", lineEnd: reachedEnd)
+        settle()
+        let failureWithAReachingAck = [hud.inputBox.text, hud.label.stringValue, progress()]
         // Act: one text is sent twice: the first arrives, the Bridge gives the second up
         startOver()
         let sameFirstEnd = send("同じ文")
@@ -597,6 +607,8 @@ extension ActingCheck {
         w177.equal(firstOfTwo, ["先に送った文", notArrived, "メッセージ on its way"],
                    "the box, the bar's line and the second Prompt's progress after the first of two was given up")
         w177.equal(secondOfTwo, "メッセージ arrived", "the second Prompt's progress once the Bridge acked its line")
+        w177.equal(failureWithAReachingAck, ["失敗した文の次の行が届いた", notArrived, "none"],
+                   "the box, the bar's line and the progress when the list names the Prompt's line and the ack reaches past it")
         w177.equal(sameTextSentTwice, ["メッセージ arrived", "同じ文", "none", "the first is still remembered true", "the second is still remembered false"],
                    "the first send's progress, then the box, the progress and what is remembered after the second send of the same text was given up")
         w177.equal(anotherText, ["", "said false", "メッセージ on its way"],
