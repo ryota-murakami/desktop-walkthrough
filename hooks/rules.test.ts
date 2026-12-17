@@ -243,6 +243,10 @@ test('a command that acts on another app is held for the rules, and one that beg
     // sentence elsewhere on a line whose shell text is read; a word of another program
     'cat > notes.md <<EOF\n$DW front w-42\nagent-desktop click @e1\nEOF',
     '$DW note "$(cat a.md)" --keep --title "about --code"',
+    // A title value can be the exact flag name. A sourced file cannot turn a separate sentence into a click.
+    '$DW note "$(cat a.md)" --title "--code"',
+    'source .envrc; $DW say "agent-desktop で確認します"',
+    "env -i printf '%s\\n' dw front",
     "bash -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
     "env printf '%s\\n' dw front",
   ]

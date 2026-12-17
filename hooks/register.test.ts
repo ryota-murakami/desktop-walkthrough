@@ -1871,6 +1871,12 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
 test('only the commands that act on another app are named as waiting while the person types', () => {
   // Arrange
   const acting = [
+    // Issue 103. A quoted here-document cannot hide the click on the next line.
+    "cat > /tmp/p.md <<'EOF'\nIt's a note\nEOF\nagent-desktop click @e1",
+    // A substitution inside the Note leaves its --code on that Note.
+    '"$DW" note "$(cat x.md)" --code a.ts:3',
+    // command runs dw with the quoted name of the action.
+    "command dw 'front' w-42",
     'agent-desktop click @e1',
     '$DW ad click @e1',
     'DW=~/.claude/skills/desktop-walkthrough/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
@@ -1915,6 +1921,10 @@ test('only the commands that act on another app are named as waiting while the p
     'echo "done: `$DW front w-42`"',
   ]
   const showing = [
+    // Issue 103. An example in a file runs no click.
+    "cat > /tmp/p.md <<'EOF'\nagent-desktop click @e1 で押します\nEOF\n$DW explain /tmp/p.md",
+    // A sentence that follows a test runner runs no agent-desktop.
+    'pnpm test; $DW say "agent-desktop で確認します"',
     '$DW say "答えを右のページに出しました"',
     '~/.claude/skills/desktop-walkthrough/scripts/dw say "次へ進みます" 2>&1 | tail -1',
     '$DW step "答えの節"',
@@ -1963,10 +1973,10 @@ test('only the commands that act on another app are named as waiting while the p
 test('a here-document, a substitution, a wrapper and a sentence elsewhere on the line are read as the shell takes them', () => {
   // Arrange
   const acting = [
-    // The five rows of the issue's table that wait
-    "cat > /tmp/p.md <<'EOF'\nIt's a note\nEOF\nagent-desktop click @e1",
-    '"$DW" note "$(cat x.md)" --code a.ts:3',
-    "command dw 'front' w-42",
+    // Quoting the delimiter with $'…' cannot hide the click that follows.
+    "cat <<$'EOF'\ntext\nEOF\nagent-desktop click @e1",
+    // A step named --title cannot consume the real --code flag.
+    '$DW note a.md --step "--title" --code a.ts:3 --in w-42',
     // A plain delimiter: an apostrophe in the body opens no quote
     "cat > /tmp/p.md <<EOF\nIt's a note\nEOF\nagent-desktop click @e1",
     "cat > /tmp/p.md <<-EOF\n\tIt's a note\n\tEOF\nagent-desktop click @e1",
@@ -2071,9 +2081,10 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     'ref=a.ts:3; dw note /tmp/note.md ${ref:+--code="$ref"}',
   ]
   const showing = [
-    // The two rows of the issue's table that do not wait
-    "cat > /tmp/p.md <<'EOF'\nagent-desktop click @e1 で押します\nEOF\n$DW explain /tmp/p.md",
-    'pnpm test; $DW say "agent-desktop で確認します"',
+    // Even an empty quoted delimiter opens a literal here-document, ending at a blank line.
+    "cat <<''\nagent-desktop click @e1\n\n$DW say done",
+    // cmd_note takes the next word as a title even when the title equals the flag.
+    '$DW note "$(cat a.md)" --title "--code"',
     // A plain delimiter: the body's lines are text
     "cat > /tmp/p.md <<EOF\nagent-desktop click @e1 で押します\nIt's a note\ndw front w-42\nEOF\n$DW explain /tmp/p.md",
     'git commit -m "$(cat <<EOF\nfix: dw front waits\n\nagent-desktop click is held\nEOF\n)"',
@@ -2097,6 +2108,13 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     'timeout 5 printf "%s\\n" dw front w-42',
     'sudo -u me printf "%s\\n" agent-desktop',
     'nice pnpm test --grep "agent-desktop click"',
+    // A switch that takes no value leaves printf as the program. dw and front are still its arguments.
+    "env -i printf '%s\\n' dw front",
+    "env -- printf '%s\\n' dw front",
+    "command -p printf '%s\\n' dw front",
+    "sudo -E printf '%s\\n' dw front",
+    // A file argument and the sentence in the next command are separate.
+    "bash run.sh; printf '%s\\n' 'dw front w-42'",
     // A program whose path's last part is written out is read by it
     '"$HOME/bin/vitest" run -t "dw front w-42"',
     '"$(pwd)/node_modules/.bin/vitest" run -t "agent-desktop click"',
@@ -2138,6 +2156,8 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
 //   a fifth of what the slowest of the three defects took
 test('a very long command line is read without an overflow and within three seconds', () => {
   // Arrange
+  // Each line consists of a continuation alone. Looking from every one to the end takes quadratic time.
+  const manyContinuations = 'cat <<EOF\n' + '\\\n'.repeat(20_000) + 'agent-desktop click\nEOF'
   const manyCommands = `cat <<EOF\n$(:${';:'.repeat(125_000)})\nEOF`
   const manyNotes = `cat <<'EOF'\n${'dw note '.repeat(25_000)}\nEOF`
   const manyNotesUnreadable = `${'dw note '.repeat(25_000)}| sh`
@@ -2147,6 +2167,7 @@ test('a very long command line is read without an overflow and within three seco
   // Act
   const startedAt = performance.now()
   const results = [
+    waitsWhileTyping(manyContinuations),
     waitsWhileTyping(manyCommands),
     waitsWhileTyping(manyNotes),
     waitsWhileTyping(manyNotesUnreadable),
@@ -2156,7 +2177,7 @@ test('a very long command line is read without an overflow and within three seco
   const elapsed = performance.now() - startedAt
 
   // Assert
-  expect(results).toEqual([false, false, false, false, false])
+  expect(results).toEqual([false, false, false, false, false, false])
   expect(elapsed).toBeLessThan(3000)
 })
 
