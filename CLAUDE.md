@@ -35,12 +35,21 @@ See [PR #142](https://github.com/ryota-murakami/desktop-walkthrough/pull/142) fo
 
 ## Local Dev Linking
 
-For live editing without reinstalling on every edit:
+Migrate while the HUD is idle. If the skills CLI installed this project, move its two discovery links out of the Claude Code and agent skills folders first. Keep both links for rollback.
+
+Install once from GitHub so the cache excludes local worktrees and build output. Then point the marketplace at this checkout for live edits. Verify that `readFromFolder` points here. The cache in `installPath` can hold a different version.
 
 ```sh
-# Claude Code (loads as desktop-walkthrough@skills-dir; run /reload-plugins after hooks/ changes)
-ln -s ~/repository/desktop-walkthrough ~/.claude/skills/desktop-walkthrough
+claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-walkthrough
+claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
+claude plugin list --json | jq '.[] | select(.id | startswith("desktop-walkthrough@")) | {id, enabled, readFromFolder}'
+```
 
+Expect only `desktop-walkthrough@desktop-walkthrough`, enabled. Check that both old discovery links are absent. If the plugin fails to load, uninstall that marketplace entry and restore both links to their original folders.
+
+After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. Start `/desktop-walkthrough:desktop-walkthrough` and check that `dw start` prints `bridge:   connected`. Keep the two agent-desktop skills installed separately.
+
+```sh
 # Antigravity (Gemini) (re-install from git archive or link directly)
 ln -s ~/repository/desktop-walkthrough ~/.gemini/config/plugins/desktop-walkthrough
 agy plugin enable desktop-walkthrough

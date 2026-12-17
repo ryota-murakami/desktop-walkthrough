@@ -2897,9 +2897,10 @@ fi
 #   seam=HOME is a scratch folder that holds a copy for each harness; no_claim=that the copies on this Mac agree
 #   (dw doctor itself says that)
 # Arrange and Act: a copy that is older than this one, then one that is newer, then no copy at all
-mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin" "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin"
+mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin"
 printf '{"version":"0.0.1"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
-cp .claude-plugin/plugin.json "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin/plugin.json"
+# An absent Claude Code must still let the Antigravity checks run in isolation.
+claude() { return 127; }
 own_version=$(jq -r .version .claude-plugin/plugin.json)
 HOME="$scratch/doctor-home" in_dw doctor_installs
 differing="$out"
@@ -2914,6 +2915,42 @@ if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this cop
   pass "dw doctor names the harness whose copy of the plugin is another version, and says nothing when the copies agree"
 else
   fail "dw doctor beside a copy of another version: older elsewhere '$differing' | newer elsewhere '$newer_elsewhere' | without copies: '$out'"
+fi
+
+# Value: protects=#120. A versioned marketplace install can drift from the checkout
+#   fails_when=doctor looks in a skills folder, includes a disabled entry or splits installPath
+#   seam=the observed claude plugin list --json fields; no_claim=marketplace availability
+# Arrange
+marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
+mkdir -p "$marketplace/.claude-plugin"
+printf '{"version":"0.0.1"}\n' > "$marketplace/.claude-plugin/plugin.json"
+claude() {
+  [ "$*" = "plugin list --json" ] || return 1
+  jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
+    '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
+      {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
+        + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
+}
+
+# Act
+marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+installed="$out"
+# With a local marketplace, the session runs the checkout even when the cached copy is older.
+marketplace_source="$scratch/Claude Code/checkout"
+mkdir -p "$marketplace_source/.claude-plugin"
+cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
+export marketplace_source
+marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+live_version="$out"
+unset marketplace_source
+marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
+unset -f claude
+
+# Assert
+if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] && [ -z "$live_version" ] && [ -z "$out" ]; then
+  pass "dw doctor names the enabled Claude Code marketplace install, ignoring inline and disabled entries"
+else
+  fail "dw doctor missed the enabled Claude Code install or flagged an inactive one: $installed / $live_version / $out"
 fi
 rm -rf "$DW_HOME/explain"
 
