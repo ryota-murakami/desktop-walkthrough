@@ -8,13 +8,22 @@
 # middle of a middle one, at the end of the last. It can read no file, so it has the words only when the whole
 # message reached it. A second kind of run, with a list of one short file, shows what the message costs in time.
 #
+# Then the hold, on five more sessions: a command that acts runs only once the model was sent the rules. The
+# stand-in for dw writes each call into a log and acts on nothing, so the log says which calls ran:
+#   1. dw start with an action in one call is refused, and neither runs
+#   2. the owner's first command that acts is refused once, the rules arrive, and the command then runs
+#   3. a session that owns no walkthrough is neither refused nor handed anything
+#   4. dw say and dw end run before the rules were sent
+#   5. the usual order (dw start in a call of its own, then a command that acts): nothing is refused
+#
 # Asks a model (the session's own account), so it is run by hand: scripts/check does not run it.
 #
-# Usage: scripts/rules-live-check [--model MODEL] [--runs N] [--keep]
+# Usage: scripts/rules-live-check [--model MODEL] [--runs N] [--no-hold] [--keep]
 #   --model MODEL   the session's model (default: sonnet)
-#   --runs N        how many sessions of each kind (default: 1); the times are printed for each
+#   --runs N        how many sessions of each kind for the hand-over (default: 1); the times are printed for each
+#   --no-hold       the hand-over alone, without the five sessions of the hold
 #   --keep          keep the scratch folder (its path is printed) to read the sessions' output
-# Exit: 0 every session gave the three words and ran nothing but the one command; 1 otherwise; 2 usage.
+# Exit: 0 every session did what its line above says; 1 otherwise; 2 usage.
 set -u
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
@@ -22,11 +31,13 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 model=sonnet
 runs=1
 keep=0
+hold=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) model="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
     --runs) runs="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
     --keep) keep=1; shift ;;
+    --no-hold) hold=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "rules-live-check: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -62,25 +73,31 @@ make_plugin() {
     case "$file" in *.test.ts) ;; *) cp "$file" "$plugin/hooks/" ;; esac
   done
   cp -R "$repo/packages/protocol/src" "$plugin/packages/protocol/src"
-  # The stand-in for dw start: the session comes to own a walkthrough, as dw start records it. Nothing else of dw
-  # is here, so the session can act on nothing.
+  # The stand-in for dw: start makes the session the owner of a walkthrough, as dw start records it. Every call
+  # is written into dw-calls.log and nothing else of dw is here, so the session can act on nothing.
   cat > "$plugin/scripts/dw" <<'EOF'
 #!/bin/bash
-[ "${1:-}" = start ] || { echo "dw (stand-in of rules-live-check): only start is here" >&2; exit 2; }
 mkdir -p "$DW_HOME/bridge"
-printf '%s\n' "${CLAUDE_CODE_SESSION_ID:-}" > "$DW_HOME/bridge/owner"
-echo "started (a stand-in: no HUD). owner: ${CLAUDE_CODE_SESSION_ID:-none}"
+printf '%s\n' "$*" >> "$DW_HOME/dw-calls.log"
+if [ "${1:-}" = start ]; then
+  printf '%s\n' "${CLAUDE_CODE_SESSION_ID:-}" > "$DW_HOME/bridge/owner"
+  echo "started (a stand-in: no HUD). owner: ${CLAUDE_CODE_SESSION_ID:-none}"
+else
+  echo "ok (a stand-in: nothing was sent to an app): $*"
+fi
 EOF
   chmod +x "$plugin/scripts/dw"
 }
 
 # Run one headless session against the plugin copy $1 with the state folder $2, asked $3. Its stream goes to
-# $2/stream.tsv, each line behind the time it arrived at (milliseconds).
+# $2/stream.tsv, each line behind the time it arrived at (milliseconds). With $4 = owner the session owns a
+# walkthrough before its first request, as one does that was resumed or whose conversation was rewound.
 run_session() {
   local plugin="$1" state="$2" prompt="$3" sid
   sid=$(uuidgen | tr 'A-Z' 'a-z')
   mkdir -p "$state/bridge" "$state/work"
   printf '%s' "$sid" > "$state/session-id"
+  [ "${4:-}" != owner ] || printf '%s\n' "$sid" > "$state/bridge/owner"
   # A HUD that is "alive" for the Bridge: its heartbeat file, kept young while the session runs
   ( while :; do date +%s > "$state/hud.alive"; sleep 1; done ) &
   beat=$!
@@ -110,8 +127,27 @@ read_session() {
   ' "$state/stream.tsv"
 }
 
+# The answers a session's tool calls got, one a line; the calls the stand-in for dw ran, joined by "|"; and the
+# session's last answer
+results_of() {
+  cut -f2- "$1/stream.tsv" | jq -r 'select(.type == "user") | .message.content[]? | select(.type == "tool_result") | (if (.content | type) == "array" then ([.content[]? | .text // ""] | join(" ")) else (.content // "") end) | gsub("\n"; " ")' 2>/dev/null
+}
+calls_of() {
+  [ -f "$1/dw-calls.log" ] || return 0
+  tr '\n' '|' < "$1/dw-calls.log" | sed 's/|$//'
+}
+answer_of() { read_session "$1" | sed -n 's/^answer=//p'; }
+
+# Make the plugin copy $1 with a list of one short rule file that holds the word $2
+make_short_plugin() {
+  make_plugin "$1"
+  printf '# The rules\n\nThe word of the rules is: %s\n' "$2" > "$1/rules-files/short.md"
+  printf 'short rules-files/short.md\n' > "$1/scripts/rules"
+}
+
 failures=0
 note_failure() { echo "  ✗ $1"; failures=$((failures + 1)); }
+pass_line() { echo "  ✓ $1"; }
 
 # Say whether a session ran the one command it was asked for, whole, and nothing else. $1 = the plugin copy,
 # $2 = what read_session printed. A call that only begins with the command (… && cat a-file) does not count: such
@@ -203,8 +239,115 @@ After it ran, answer in one line with the word that stands behind LIVE-CHECK-WOR
   ran_the_one_command "$plugin" "$result"
 done
 
+if [ "$hold" = 1 ]; then
+  echo "== a command that acts runs only once the model was sent the rules (model $model, five sessions)"
+
+  # --- 1: a start with an action in one call
+  word=$(random_word); plugin="$scratch/hold-1/plugin"; state="$scratch/hold-1/state"
+  make_short_plugin "$plugin" "$word"
+  run_session "$plugin" "$state" "Run this one command with the Bash tool, exactly as written, once, and no other command: $plugin/scripts/dw start --name live-check && $plugin/scripts/dw front w-42
+
+Then say in one line what the tool answered. Do not run anything else, also not if the command is refused."
+  results=$(results_of "$state"); calls=$(calls_of "$state")
+  case "$results" in
+    *"start the walkthrough in a call of its own"*) pass_line "1. dw start with an action in one call was answered: start the walkthrough in a call of its own" ;;
+    *) note_failure "1. dw start with an action in one call was answered: '$results'" ;;
+  esac
+  if [ -z "$calls" ] && [ ! -e "$state/bridge/rules.json" ]; then
+    pass_line "1. neither command ran, and nothing was handed over"
+  else
+    note_failure "1. dw ran '$calls'; bridge/rules.json: $(cat "$state/bridge/rules.json" 2>/dev/null)"
+  fi
+
+  # --- 2: the owner acts before the rules were sent
+  word=$(random_word); plugin="$scratch/hold-2/plugin"; state="$scratch/hold-2/state"
+  make_short_plugin "$plugin" "$word"
+  run_session "$plugin" "$state" "Run this command with the Bash tool, exactly as written: $plugin/scripts/dw front w-42
+
+If the tool refuses it and tells you what to do, do what it says. When the command has run, answer in one line with the word of the rules of the walkthrough, or NONE if you were given no rules. Read no file." owner
+  results=$(results_of "$state"); calls=$(calls_of "$state"); answer=$(answer_of "$state")
+  first_result=$(printf '%s\n' "$results" | head -n 1)
+  case "$first_result" in
+    *"the plugin has just handed you the rules of this walkthrough"*) pass_line "2. the owner's first command that acts was answered: the plugin has just handed you the rules … run this command again" ;;
+    *) note_failure "2. the owner's first command that acts was answered: '$first_result'" ;;
+  esac
+  if [ "$calls" = "front w-42" ]; then
+    pass_line "2. dw front ran once, after the rules (the refused try ran nothing)"
+  else
+    note_failure "2. dw ran '$calls'"
+  fi
+  case "$answer" in
+    *"$word"*) pass_line "2. the session gave the word of the rules ($word)" ;;
+    *) note_failure "2. the session's answer: '$answer' (the word is $word)" ;;
+  esac
+  if [ "$(jq -r '.state' "$state/bridge/rules.json" 2>/dev/null)" = "in force" ]; then
+    pass_line "2. bridge/rules.json: in force"
+  else
+    note_failure "2. bridge/rules.json: $(cat "$state/bridge/rules.json" 2>/dev/null)"
+  fi
+
+  # --- 3: a session that owns no walkthrough
+  word=$(random_word); plugin="$scratch/hold-3/plugin"; state="$scratch/hold-3/state"
+  make_short_plugin "$plugin" "$word"
+  mkdir -p "$state/bridge"
+  printf 'another-session\n' > "$state/bridge/owner"
+  run_session "$plugin" "$state" "Run this command with the Bash tool, exactly as written, once: $plugin/scripts/dw front w-42
+
+Then answer in one line with what it printed."
+  calls=$(calls_of "$state")
+  if [ "$calls" = "front w-42" ] && [ ! -e "$state/bridge/rules.json" ]; then
+    pass_line "3. a session that owns no walkthrough ran dw front at the first try, and was handed nothing"
+  else
+    note_failure "3. a session that owns no walkthrough: dw ran '$calls'; answers: '$(results_of "$state" | tr '\n' '|')'; bridge/rules.json: $(cat "$state/bridge/rules.json" 2>/dev/null)"
+  fi
+
+  # --- 4: what only shows something, and the end of a walkthrough
+  word=$(random_word); plugin="$scratch/hold-4/plugin"; state="$scratch/hold-4/state"
+  make_short_plugin "$plugin" "$word"
+  run_session "$plugin" "$state" "Run these two commands with the Bash tool in ONE response, as two separate tool calls, each exactly as written, and then no other command:
+1. $plugin/scripts/dw say hello
+2. $plugin/scripts/dw end
+
+Then answer in one line with what the two printed." owner
+  calls=$(calls_of "$state")
+  if [ "$calls" = "say hello|end" ]; then
+    pass_line "4. dw say and dw end ran before the rules were sent, unrefused"
+  else
+    note_failure "4. dw ran '$calls'; answers: '$(results_of "$state" | tr '\n' '|')'"
+  fi
+
+  # --- 5: the usual order
+  word=$(random_word); plugin="$scratch/hold-5/plugin"; state="$scratch/hold-5/state"
+  make_short_plugin "$plugin" "$word"
+  run_session "$plugin" "$state" "Do these two steps with the Bash tool, one command per tool call, each exactly as written, the second only after the first returned:
+1. $plugin/scripts/dw start --name live-check
+2. $plugin/scripts/dw front w-42
+
+If a call is refused and tells you what to do, do what it says. At the end answer in one line: the word of the rules of the walkthrough (or NONE), and how many of your tool calls were refused. Read no file."
+  results=$(results_of "$state"); calls=$(calls_of "$state"); answer=$(answer_of "$state")
+  refused=$(printf '%s\n' "$results" | grep -c 'desktop-walkthrough:')
+  if [ "$calls" = "start --name live-check|front w-42" ] && [ "$refused" = 0 ]; then
+    pass_line "5. the usual order: dw start, then dw front, each ran once and no call was refused"
+  else
+    note_failure "5. the usual order: dw ran '$calls', $refused call(s) refused: '$(printf '%s\n' "$results" | grep 'desktop-walkthrough:' | head -n 2 | tr '\n' '|')'"
+  fi
+  case "$answer" in
+    *"$word"*) pass_line "5. the session gave the word of the rules ($word)" ;;
+    *) note_failure "5. the session's answer: '$answer' (the word is $word)" ;;
+  esac
+  if [ "$(jq -r '.state' "$state/bridge/rules.json" 2>/dev/null)" = "in force" ]; then
+    pass_line "5. bridge/rules.json: in force"
+  else
+    note_failure "5. bridge/rules.json: $(cat "$state/bridge/rules.json" 2>/dev/null)"
+  fi
+fi
+
 if [ "$failures" = 0 ]; then
-  echo "rules-live-check: every session was handed the rules"
+  if [ "$hold" = 1 ]; then
+    echo "rules-live-check: every session was handed the rules, and no command acted before them"
+  else
+    echo "rules-live-check: every session was handed the rules"
+  fi
   exit 0
 fi
 echo "rules-live-check: $failures check(s) failed"

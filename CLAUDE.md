@@ -64,7 +64,7 @@ scripts/skill-eval.mjs run after . --out <dir>     # Ask a headless Claude the m
 scripts/dw-bench --runs 10                         # The commands' share of a walkthrough's waits on the real HUD (VM or CI only), against issue 80's limits
 scripts/hud-typing-bench --check                   # How long a key takes to show in the Mirror's Input box on the real HUD (VM or CI only); --tree <checkout> measures another version
 scripts/dw timing [<record>]                       # Where the time of a walkthrough went: each wait split into commands and the rest
-scripts/rules-live-check --runs 3                  # A real headless Claude is handed the rules and gives three random words written into them (asks a model: by hand)
+scripts/rules-live-check --runs 3                  # Real headless Claudes: one is handed the rules and gives three random words written into them, five show that no command acts before the rules (asks a model: by hand)
 ```
 
 Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop.
