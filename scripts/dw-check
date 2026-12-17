@@ -8371,9 +8371,12 @@ fi
 # Value: protects=issue 84: a row can name a test whose title, or a case whose pass sentence, has a quote in it: the
 #   cell writes the quote as \" and the check reads it as the title and the sentence are printed;
 #   fails_when=the backslash stays in the name the check looks up, so a row that names a real test with a quote in
-#   its title (or a real case with one in its sentence) fails as a name no check has;
+#   its title (or a real case with one in its sentence) fails as a name no check has; or the name is read with its
+#   first letter lost under the system's perl (issue 117: 5.34 read `" title that says "no"`, so the case failed
+#   wherever perl is /usr/bin/perl, the Cua VM among them);
 #   seam=pitfalls_held_by cut out of scripts/check and run in a scratch folder that has a spec, a dw-check and a
-#   tasks.json of the case's own; no_claim=a backslash before a character other than a quote or a backslash
+#   tasks.json of the case's own, once with the perl the PATH gives and once with the system's (/usr/bin first);
+#   no_claim=a backslash before a character other than a quote or a backslash
 # Arrange
 mkdir -p "$scratch/held-quotes/scripts" "$scratch/held-quotes/hooks" "$scratch/held-quotes/fixtures/skill-evals" "$scratch/held-quotes/references"
 cat > "$scratch/held-quotes/scripts/dw-check" <<'EOF'
@@ -8392,15 +8395,17 @@ cat > "$scratch/held-quotes/references/p.md" <<'EOF'
 | a quoted sentence | c | r | dw-check: "a case that says \"no\"" |
 | another title | c | r | spec: "a title that says \"yes\"" |
 EOF
-# Act
+# Act: with the perl the PATH gives, and with the system's
 quoted=$(cd "$scratch/held-quotes" && . "$scratch/pitfalls-held-by.sh" && { pitfalls_held_by references/p.md; echo "exit $?"; })
+quoted_system=$(cd "$scratch/held-quotes" && PATH="/usr/bin:$PATH" && . "$scratch/pitfalls-held-by.sh" && { pitfalls_held_by references/p.md; echo "exit $?"; })
 # Assert: the two rows that name what exists pass; the third is told with the quotes its title would be printed with
-if [ "$quoted" = 'references/p.md, "Quotes", the row "another title": no test of hooks/ or packages/ has the title "a title that says "yes""
+quoted_expected='references/p.md, "Quotes", the row "another title": no test of hooks/ or packages/ has the title "a title that says "yes""
 '"$held_hint"'
-exit 1' ]; then
+exit 1'
+if [ "$quoted" = "$quoted_expected" ] && [ "$quoted_system" = "$quoted_expected" ]; then
   pass "scripts/check's Held by check reads a quote written with a backslash in a cell as the quote of a test's title and of a pass sentence"
 else
-  fail "the Held by check on a title and a pass sentence with quotes in them: $quoted"
+  fail "the Held by check on a title and a pass sentence with quotes in them: with the PATH's perl '$quoted' | with the system's perl '$quoted_system'"
 fi
 
 # Value: protects=issue 84: a question holds a row only when its written answers prove its patterns: the good answer
