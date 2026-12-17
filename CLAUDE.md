@@ -19,7 +19,7 @@ Work in units that can be verified and merged together. Read the issue **and its
 3. **Run `gstack-qa` in the Cua VM** (`local:dw-ui-check`). Verify the revision under review. Map each acceptance check to its test or observation, record any changed checks and identify gaps. Keep GUI suites on the VM or CI.
 4. **Run `gstack-ship` from the feature branch.** Integrate the current base, run the required tests and reviews, audit release files and docs, then verify the final content before push and PR creation. Keep the private ship record outside the checkout. Link the issues and include the tested revision, evidence and remaining gaps in the PR or its evidence comment. Use `Closes` only for issues fully covered by the change.
 5. **Resolve review and merge.** Run `coderabbit-resolver` on the PR. CodeRabbit's incremental review is off. Confirm the initial review or use the resolver's single fallback review if the bot cannot provide one. Check inline threads and findings in the review body. Validate fixes before pushing, answer false positives with evidence and resolve the threads. Go straight to CI after fixes without requesting another review. Run the resolver's `scripts/check-ci-status.sh` on the final head. With no unresolved threads, merge using `gh pr merge "$PR_NUMBER" --merge --match-head-commit "$VERIFIED_SHA"` with the SHA returned by that check. If the head moves, repeat the gate.
-6. **Verify delivery.** Check the merge on `main` and the linked issues. Update the idle checkout and the VM's `~/dw-main`, then verify the Claude Code installation. Reload the plugin after hook changes. Refresh Antigravity's copy when idle if it still uses a copy. Keep any unverified requirement open and record where to resume.
+6. **Verify delivery.** Check the merge on `main` and the linked issues. Update the idle checkout and the VM's `~/dw-main`, then verify the Claude Code installation. Reload the plugin after hook changes. Check that Antigravity still links to this checkout. Start a new conversation after changes to `hooks.json`. Keep any unverified requirement open and record where to resume.
 
 See [PR #142](https://github.com/ryota-murakami/desktop-walkthrough/pull/142) for the [spec](https://github.com/ryota-murakami/desktop-walkthrough/issues/105#issuecomment-7804170970), [engineering review](https://github.com/ryota-murakami/desktop-walkthrough/issues/105#issuecomment-7804326399) and [evidence by acceptance check](https://github.com/ryota-murakami/desktop-walkthrough/pull/142#issuecomment-7806453111).
 
@@ -50,9 +50,12 @@ Expect only `desktop-walkthrough@desktop-walkthrough`, enabled. Check that both 
 After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. Start `/desktop-walkthrough:desktop-walkthrough` and check that `dw start` prints `bridge:   connected`. Keep the two agent-desktop skills installed separately.
 
 ```sh
-# Antigravity (Gemini) (re-install from git archive or link directly)
+# Antigravity reads the same checkout as Claude Code.
+mkdir -p ~/.gemini/config/plugins
 ln -s ~/repository/desktop-walkthrough ~/.gemini/config/plugins/desktop-walkthrough
+agy plugin validate ~/.gemini/config/plugins/desktop-walkthrough --json
 agy plugin enable desktop-walkthrough
+test ~/.gemini/config/plugins/desktop-walkthrough -ef ~/repository/desktop-walkthrough
 ```
 
 ## Repo Map

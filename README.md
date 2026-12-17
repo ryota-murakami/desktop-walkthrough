@@ -15,7 +15,7 @@ claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
 
 Run `/desktop-walkthrough:desktop-walkthrough` with the task. Check for `bridge:   connected` when the HUD starts. For live edits on this Mac, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
 
-Antigravity runs a copy in `~/.gemini/config/plugins/desktop-walkthrough`: install it again after a change ([references/antigravity.md](references/antigravity.md)).
+[Link Antigravity to the same checkout](references/antigravity.md#install-in-antigravity) so the HUD and the Mirror always use the same sources.
 
 ## Usage
 
