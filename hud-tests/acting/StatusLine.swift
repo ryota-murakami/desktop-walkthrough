@@ -104,6 +104,20 @@ extension ActingCheck {
             expect.equal(Array(spoken[next...]), ["Claude の操作が終わりました"], "standalone handoff")
             try? FileManager.default.removeItem(atPath: askPath)
             hud.refresh()
+
+            // A mode change can also carry the card's line after updateAsk spoke the question.
+            FileManager.default.createFile(atPath: typingPath, contents: Data())
+            hud.refresh()
+            expect.equal(hud.lastMode, "typing", "mode with the Input box in use")
+            let afterTyping = spoken.count
+            try? FileManager.default.removeItem(atPath: typingPath)
+            publishCard(id: "w186-after-typing", text: "次へ進みますか", ok: "進む", no: "戻る", line: "確認待ち：次へ進みますか")
+            hud.refresh()
+            expect.equal(hud.lastMode, "running", "mode after the Input box gives back the keyboard")
+            expect.equal(hud.label.stringValue, "確認待ち：次へ進みますか", "card line after typing")
+            expect.equal(Array(spoken[afterTyping...]), ["確認：次へ進みますか"], "one question after typing")
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
         }
 
         // Value: protects=the question wins when it arrives during the delay, and a hidden HUD stays silent

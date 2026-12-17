@@ -1276,9 +1276,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
         let pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
+        let cardLine = openCardLine()
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
-            layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: openCardLine(),
+            layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: cardLine,
             statusText: raw, statusWritten: mtime(statusPath), now: Date(),
             flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
         // The sentence the label shows, without the age mark, after the label's own flattening
@@ -1313,8 +1314,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects())
         }
         settingsButton.isActive = settingsCard.isOpen
-        // A changed mode's line is spoken there, in one sentence with a change of hands
-        applyActivity(currentActivity(), modeLine: modeChanged ? choice.sentence : nil, announcedQuestion: announcedQuestion)
+        // Ending typing can show the new card in the same refresh. VoiceOver already heard
+        // that question, but a separate takeover or a higher-priority notice still needs speech.
+        let repeatedQuestion = announcedQuestion && m == "running" && choice.sentence == cardLine
+        let modeLine = modeChanged && !repeatedQuestion ? choice.sentence : nil
+        applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
