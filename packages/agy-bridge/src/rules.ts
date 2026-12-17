@@ -24,6 +24,7 @@ import {
   rulesHandedLine,
   rulesMessage,
   rulesState,
+  rulesSubagentLine,
   type RuleText,
   type RulesMessage,
   type RulesRecord,
@@ -97,10 +98,24 @@ function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
 }
 
 /**
- * Say whether the rules are due for a session, and why.
+ * What the record says a session needs: the rules for the first time, again because the last time is long ago, or
+ * nothing.
  *
- * Called at `PreInvocation`. Antigravity's hooks report no compaction, so the rules are handed over again when
- * the last time is older than {@link RULES_AGE_LIMIT_MS}.
+ * Antigravity's hooks report no compaction, so a hand-over older than {@link RULES_AGE_LIMIT_MS} no longer counts:
+ * neither for handing the rules over nor for letting a command act.
+ *
+ * @returns `start`, `age`, or undefined while the rules are in force.
+ */
+function rulesNeed(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy | undefined {
+  const record = readRulesRecord(p)
+  if (rulesState(record, sessionId) === 'none' || record === undefined) return 'start'
+  return nowMs - record.at > RULES_AGE_LIMIT_MS ? 'age' : undefined
+}
+
+/**
+ * Say whether the rules are to be handed over now, and why.
+ *
+ * Called at `PreInvocation`.
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation that owns the walkthrough.
@@ -108,16 +123,15 @@ function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
  * @returns
  * - `start`: nothing was handed to this session
  * - `age`: the last hand-over is older than the limit
- * - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row
+ * - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row (the
+ *   agent is then told by {@link holdForRules})
  *
  * @example
  * rulesDue(p, 'conv-1', Date.now()) // => 'start' in a session that was handed nothing
  */
 export function rulesDue(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy | undefined {
   if (readRulesFailures(p, sessionId).count >= RULES_FAILURE_LIMIT) return undefined
-  const record = readRulesRecord(p)
-  if (rulesState(record, sessionId) === 'none' || record === undefined) return 'start'
-  return nowMs - record.at > RULES_AGE_LIMIT_MS ? 'age' : undefined
+  return rulesNeed(p, sessionId, nowMs)
 }
 
 /**
@@ -205,19 +219,21 @@ export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unkno
  *
  * Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
  * when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
- * or when a hand-over failed: the next `PreInvocation` injects them, and the command runs when it is sent again.
+ * or when a hand-over failed (also the one that renews them after two hours): the next `PreInvocation` injects
+ * them, and the command runs when it is sent again.
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation that owns the walkthrough.
+ * @param nowMs - The time, in milliseconds.
  * @returns
  * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself)
  * - the reason the call is denied with
  *
  * @example
- * holdForRules(p, 'conv-1') // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
+ * holdForRules(p, 'conv-1', Date.now()) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
  */
-export function holdForRules(p: BridgePaths, sessionId: string): string | undefined {
-  if (rulesState(readRulesRecord(p), sessionId) !== 'none') return undefined
+export function holdForRules(p: BridgePaths, sessionId: string, nowMs: number): string | undefined {
+  if (rulesNeed(p, sessionId, nowMs) === undefined) return undefined
   const failures = readRulesFailures(p, sessionId)
   if (failures.count < RULES_FAILURE_LIMIT) return rulesHandedLine(PLUGIN_NAME)
   // Told once already: a walkthrough is not left stuck behind a hand-over that cannot be made
@@ -229,4 +245,19 @@ export function holdForRules(p: BridgePaths, sessionId: string): string | undefi
     return undefined
   }
   return rulesFailedLine(PLUGIN_NAME, failures.reason)
+}
+
+/**
+ * The answer to a subagent's command that acts in a walkthrough.
+ *
+ * A subagent's conversation is never given the rules (the bridge serves the main conversation alone), so what acts
+ * on another app is refused there. Called at `PreToolUse` for a subagent whose root conversation owns the walkthrough.
+ *
+ * @returns The reason the call is denied with.
+ *
+ * @example
+ * subagentMayNotAct() // => 'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, …'
+ */
+export function subagentMayNotAct(): string {
+  return rulesSubagentLine(PLUGIN_NAME)
 }

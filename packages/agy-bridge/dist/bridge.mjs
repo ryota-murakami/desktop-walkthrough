@@ -811,6 +811,8 @@ var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
 	"end",
 	"clear"
 ]);
+/** In a command that cannot be read word by word: `dw` by its name or by the manual's `$DW` / `${DW}`, up to its first argument. */
+var DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+`;
 /**
 * In a command that cannot be read word by word: the pattern for text that looks like one of the given `dw`
 * commands, or like `agent-desktop`. `dw` is found by its name or by the manual's `$DW` / `${DW}` (so
@@ -823,12 +825,14 @@ var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
 */
 function actingText(subcommands) {
 	const names = [...subcommands].join("|");
-	return new RegExp(`agent-desktop|(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`);
+	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`);
 }
 /** Text that looks like a command that waits while the user types. */
 var ACTING_TEXT = actingText(HELD_SUBCOMMANDS);
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
 var APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)));
+/** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
+var STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)(?:\\s|$)`);
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd) {
 	if (isAgentDesktopExecutable(cmd)) return true;
@@ -904,15 +908,19 @@ function actsOnAnApp(command) {
 * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
 *
 * @param command - The command's text.
-* @returns True when one of its simple commands is `dw start` or `dw resume`.
+* @returns True when one of its simple commands is `dw start` or `dw resume`, or runs another program (`command`,
+*   `env`, `bash -c`) and the text looks like one of the two.
 *
 * @example
-* startsAWalkthrough('$DW start --name demo && $DW front w-42')   // true
-* startsAWalkthrough('$DW say "dw start は済んでいます"')            // false
+* startsAWalkthrough('$DW start --name demo && $DW front w-42')          // true
+* startsAWalkthrough('command "$DW" start --name demo && "$DW" front x') // true
+* startsAWalkthrough('$DW say "dw start は済んでいます"')                   // false
 */
 function startsAWalkthrough(command) {
 	if (!/\b(?:start|resume)\b/.test(command)) return false;
-	return simpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"));
+	const commands = simpleCommands(command);
+	if (commands.some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"))) return true;
+	return commands.some(isOpaque) && STARTING_TEXT.test(command);
 }
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
 function beginsOrEndsAWalkthrough(cmd) {
@@ -1066,7 +1074,8 @@ function parseRulesRecord(text) {
 		at: value.at,
 		why: "why" in value && isRulesWhy(value.why) ? value.why : "start",
 		files: "files" in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
-		missing: "missing" in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === "string") : []
+		missing: "missing" in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === "string") : [],
+		..."row" in value && typeof value.row === "string" ? { row: value.row } : {}
 	};
 }
 /**
@@ -1094,6 +1103,19 @@ function rulesHandedLine(plugin) {
 */
 function rulesOwnCallLine(plugin) {
 	return `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`;
+}
+/**
+* The answer to a subagent's command that acts in a walkthrough: the rules are in the main conversation alone.
+*
+* @param plugin - The plugin's name.
+* @returns The line.
+*
+* @example
+* rulesSubagentLine('desktop-walkthrough')
+* // => 'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.'
+*/
+function rulesSubagentLine(plugin) {
+	return `${plugin}: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.`;
 }
 /**
 * The answer to a command that acts once the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row: the agent
@@ -1426,10 +1448,23 @@ function readRulesFailures(p, sessionId) {
 	};
 }
 /**
-* Say whether the rules are due for a session, and why.
+* What the record says a session needs: the rules for the first time, again because the last time is long ago, or
+* nothing.
 *
-* Called at `PreInvocation`. Antigravity's hooks report no compaction, so the rules are handed over again when
-* the last time is older than {@link RULES_AGE_LIMIT_MS}.
+* Antigravity's hooks report no compaction, so a hand-over older than {@link RULES_AGE_LIMIT_MS} no longer counts:
+* neither for handing the rules over nor for letting a command act.
+*
+* @returns `start`, `age`, or undefined while the rules are in force.
+*/
+function rulesNeed(p, sessionId, nowMs) {
+	const record = readRulesRecord(p);
+	if (rulesState(record, sessionId) === "none" || record === void 0) return "start";
+	return nowMs - record.at > 72e5 ? "age" : void 0;
+}
+/**
+* Say whether the rules are to be handed over now, and why.
+*
+* Called at `PreInvocation`.
 *
 * @param p - Resolved bridge paths.
 * @param sessionId - The conversation that owns the walkthrough.
@@ -1437,16 +1472,15 @@ function readRulesFailures(p, sessionId) {
 * @returns
 * - `start`: nothing was handed to this session
 * - `age`: the last hand-over is older than the limit
-* - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row
+* - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row (the
+*   agent is then told by {@link holdForRules})
 *
 * @example
 * rulesDue(p, 'conv-1', Date.now()) // => 'start' in a session that was handed nothing
 */
 function rulesDue(p, sessionId, nowMs) {
 	if (readRulesFailures(p, sessionId).count >= 3) return void 0;
-	const record = readRulesRecord(p);
-	if (rulesState(record, sessionId) === "none" || record === void 0) return "start";
-	return nowMs - record.at > 72e5 ? "age" : void 0;
+	return rulesNeed(p, sessionId, nowMs);
 }
 /**
 * Read the rule files of `scripts/rules` and build the message that hands them over to an Antigravity agent.
@@ -1529,19 +1563,21 @@ function noteRulesFailure(p, sessionId, error) {
 *
 * Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
 * when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
-* or when a hand-over failed: the next `PreInvocation` injects them, and the command runs when it is sent again.
+* or when a hand-over failed (also the one that renews them after two hours): the next `PreInvocation` injects
+* them, and the command runs when it is sent again.
 *
 * @param p - Resolved bridge paths.
 * @param sessionId - The conversation that owns the walkthrough.
+* @param nowMs - The time, in milliseconds.
 * @returns
 * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself)
 * - the reason the call is denied with
 *
 * @example
-* holdForRules(p, 'conv-1') // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
+* holdForRules(p, 'conv-1', Date.now()) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
 */
-function holdForRules(p, sessionId) {
-	if (rulesState(readRulesRecord(p), sessionId) !== "none") return void 0;
+function holdForRules(p, sessionId, nowMs) {
+	if (rulesNeed(p, sessionId, nowMs) === void 0) return void 0;
 	const failures = readRulesFailures(p, sessionId);
 	if (failures.count < 3) return rulesHandedLine(PLUGIN_NAME);
 	if (failures.told) return void 0;
@@ -1555,6 +1591,20 @@ function holdForRules(p, sessionId) {
 		return;
 	}
 	return rulesFailedLine(PLUGIN_NAME, failures.reason);
+}
+/**
+* The answer to a subagent's command that acts in a walkthrough.
+*
+* A subagent's conversation is never given the rules (the bridge serves the main conversation alone), so what acts
+* on another app is refused there. Called at `PreToolUse` for a subagent whose root conversation owns the walkthrough.
+*
+* @returns The reason the call is denied with.
+*
+* @example
+* subagentMayNotAct() // => 'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, …'
+*/
+function subagentMayNotAct() {
+	return rulesSubagentLine(PLUGIN_NAME);
 }
 /** Long tool input/output clipping limits (matches `hooks/mirror.ts`). */
 var HEAD_LINES = 40;
@@ -2412,7 +2462,7 @@ function dueRules(p, sid, nowMs, deps) {
 				try {
 					commitRulesHandOver(p, sid, message, why, nowMs);
 				} catch (err) {
-					logBridgeError(p, "PreInvocation commitRulesHandOver", err);
+					noteRulesFailure(p, sid, err);
 				}
 			}
 		};
@@ -2681,7 +2731,19 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const sleepMs = deps.sleepMs ?? defaultSleepMs;
 	const commitHud = deps.commitPreToolHudState ?? commitPreToolHudState;
 	const conversationId = payload.conversationId;
-	if (isSubagent(payload)) return passthrough(event);
+	if (isSubagent(payload)) {
+		if (event === "PreToolUse") {
+			const command = commandOfTool(payload.toolCall?.name ?? "", payload.toolCall?.args ?? {});
+			if (command !== "" && actsOnAnApp(command) && isAntigravityOwner(p, payload.rootConversationId)) return {
+				stdout: {
+					decision: "deny",
+					reason: subagentMayNotAct()
+				},
+				exitCode: 0
+			};
+		}
+		return passthrough(event);
+	}
 	if (event === "SessionStart") {
 		if (conversationId) appendModLog(p, conversationId, new Date(now()));
 		if (isAntigravityOwner(p, conversationId)) {
@@ -2766,8 +2828,8 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		}
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
-		if (hudUp && actsOnAnApp(commandOfTool(toolName, args))) {
-			const held = holdForRules(p, sid);
+		if (actsOnAnApp(commandOfTool(toolName, args))) {
+			const held = holdForRules(p, sid, now());
 			if (held !== void 0) return {
 				stdout: {
 					decision: "deny",
@@ -2895,7 +2957,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			processControlBatch(p, now(), activeTurnId);
 		}
 		const pendingInbox = peekInboxPrompts(p);
-		const rules = hudUp ? dueRules(p, sid, now(), deps) : void 0;
+		const rules = dueRules(p, sid, now(), deps);
 		if (pendingInbox) {
 			let delivered;
 			try {

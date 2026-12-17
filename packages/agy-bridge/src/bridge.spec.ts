@@ -1272,8 +1272,8 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
     expect(invocations).toHaveLength(1)
   })
 
-  it('starts Node from a session that owns nothing only for a call that may start a walkthrough, and denies one that also acts', () => {
-    // Value: protects=issue 101 on Antigravity: `dw start … && dw front …` is refused through the real wrapper before the session owns a walkthrough, and every other tool call of such a session still leaves in about a millisecond without Node; fails_when=the fast path lets the chained start through (the first action runs without the rules), or starts Node for calls that start nothing; no_claim=how long Node takes for the one call that reaches it
+  it('starts Node from a session that owns nothing only for a call that may start a walkthrough and act, and denies it', () => {
+    // Value: protects=issue 101 on Antigravity: `dw start … && dw front …` is refused through the real wrapper before the session owns a walkthrough, and every other tool call of such a session still leaves in about a millisecond without Node: a start by itself, and a call whose payload only talks about dw start (the user's last message is in every payload); fails_when=the fast path lets the chained start through (the first action runs without the rules), or starts Node for a call that cannot act; no_claim=how long Node takes for the one call that reaches it
     // Arrange: no walkthrough runs; a recording `node` shim is first on PATH
     const { home } = makeTempHome()
     const shimDir = path.join(home, 'node-shim-bin')
@@ -1289,11 +1289,12 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       fs.existsSync(callsFile)
         ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).length
         : 0
-    const answerTo = (CommandLine: string) =>
+    const answerTo = (CommandLine: string, lastUserInput = '') =>
       execFileSync(AGY_HOOK, ['PreToolUse'], {
         input: JSON.stringify({
           conversationId: 'conv-new',
           rootConversationId: 'conv-new',
+          lastUserInput,
           toolCall: { name: 'run_command', args: { CommandLine } },
         }),
         env,
@@ -1301,21 +1302,71 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       })
 
     // Act
-    const unrelated = [answerTo('npm start'), answerTo('$DW say "こんにちは"'), answerTo('git status')]
-    const callsForUnrelated = nodeCalls()
-    const startAlone = answerTo('$DW start --name demo')
+    const withoutNode = [
+      answerTo('npm start'),
+      answerTo('$DW say "こんにちは"'),
+      answerTo('git status && ls', 'dw start して、それから dw front で前に出して'),
+      answerTo('$DW start --name demo'),
+    ]
+    const callsWithoutNode = nodeCalls()
     const startAndAct = answerTo('$DW start --name demo && $DW front Safari')
 
     // Assert
-    expect(unrelated).toEqual(['', '', ''])
-    expect(callsForUnrelated).toBe(0)
-    expect(startAlone).toBe('')
+    expect(withoutNode).toEqual(['', '', '', ''])
+    expect(callsWithoutNode).toBe(0)
     expect(JSON.parse(startAndAct)).toEqual({
       decision: 'deny',
       reason:
         'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
     })
-    expect(nodeCalls()).toBe(2)
+    expect(nodeCalls()).toBe(1)
+  })
+
+  it("denies a command that acts from a subagent of the walkthrough's owner, and starts no Node for its other calls", () => {
+    // Value: protects=issue 101 on Antigravity: whichever agent acts in a walkthrough holds its rules: a subagent's conversation is never given them, so its command that acts is refused through the real wrapper, while its calls that cannot act still leave without Node; fails_when=a subagent of the owner clicks or types with no rules (the outside review of the pull request), or every tool call of a subagent starts Node; no_claim=the main conversation's own hold (the tests of the hand-over)
+    // Arrange: conv-owner owns a walkthrough; a recording `node` shim is first on PATH
+    const now = Date.now()
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    const shimDir = path.join(home, 'node-shim-bin')
+    const callsFile = path.join(home, 'node-calls.log')
+    fs.mkdirSync(shimDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(shimDir, 'node'),
+      `#!/bin/sh\necho called >> ${JSON.stringify(callsFile)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
+      { mode: 0o755 },
+    )
+    const env = { ...process.env, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
+    const nodeCalls = () =>
+      fs.existsSync(callsFile)
+        ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).length
+        : 0
+    const fromSubagent = (CommandLine: string) =>
+      execFileSync(AGY_HOOK, ['PreToolUse'], {
+        input: JSON.stringify({
+          conversationId: 'conv-sub',
+          rootConversationId: 'conv-owner',
+          toolCall: { name: 'run_command', args: { CommandLine } },
+        }),
+        env,
+        encoding: 'utf8',
+      })
+
+    // Act
+    const cannotAct = [fromSubagent('git status'), fromSubagent('pnpm test')]
+    const callsForThose = nodeCalls()
+    const showing = fromSubagent('$DW say "コードを読んでいます"')
+    const acting = fromSubagent('$DW front w-42')
+
+    // Assert
+    expect(cannotAct).toEqual(['', ''])
+    expect(callsForThose).toBe(0)
+    expect(showing).toBe('')
+    expect(JSON.parse(acting)).toEqual({
+      decision: 'deny',
+      reason:
+        'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.',
+    })
   })
 
   it('serializes concurrent processes via kernel flock(2) so a queued inbox prompt is delivered exactly once', async () => {
@@ -3407,6 +3458,68 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     expect(readTrimmed(paths.inboxOffset)).toBe('45')
   })
 
+  it("counts a hand-over as failed when it goes out with the person's HUD message and cannot be written", () => {
+    // Value: protects=issue 101 on Antigravity: a broken pipe is a failed hand-over also when a HUD message goes out with the rules: it is counted and written to bridge/errors.txt, and neither the rules nor the message count as delivered; fails_when=the failure leaves no trace (the hand-over would be tried with no end and nobody could see why), the record says "in force", or the HUD message is marked as taken; no_claim=why a pipe would break
+    // Arrange: a HUD message waits, and the hook's output cannot be written
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, '{"text":"ここをもう一度説明して"}\n', 'utf8')
+
+    // Act
+    const broken = () =>
+      handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+        now: () => clock,
+        rulesRoots: makeRulesRoots(),
+        writeStdout: () => {
+          throw new Error('EPIPE')
+        },
+      })
+
+    // Assert
+    expect(broken).toThrow('EPIPE')
+    expect(readJson<Record<string, unknown>>(paths.rulesFailed)).toEqual({
+      session: 'conv-owner',
+      count: 1,
+      reason: 'EPIPE',
+      told: false,
+    })
+    expect(fs.readFileSync(paths.errors, 'utf8')).toContain(
+      '[agy-bridge] rules: the hand-over failed (EPIPE)',
+    )
+    expect(recordOf(paths)).toBeUndefined()
+    expect(readTrimmed(paths.inboxOffset)).toBe('0')
+  })
+
+  it("starts a session's count of failed hand-overs at nothing, whatever another session left", () => {
+    // Value: protects=issue 101 on Antigravity: the three failures that end the hand-over are one session's own: a walkthrough taken up by a new conversation is handed the rules although the last conversation's hand-over failed three times; fails_when=the new session is handed nothing because of a file the old session left (it would act with no rules and never be told); no_claim=that the old session's failures are kept (the file is the new session's from its first failure on)
+    // Arrange: the last conversation gave up after three failures and was told
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    atomicWrite(
+      paths.rulesFailed,
+      `${JSON.stringify({ session: 'conv-before', count: 3, reason: 'EPIPE', told: true })}\n`,
+    )
+
+    // Act
+    const response = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      {
+        now: () => clock,
+        rulesRoots: makeRulesRoots(),
+      },
+    )
+
+    // Assert
+    expect(response.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ session: 'conv-owner', state: 'in force', why: 'start' })
+    expect(fs.existsSync(paths.rulesFailed)).toBe(false)
+  })
+
   it('denies a command that acts until the rules were handed over, and lets it run after the next PreInvocation', () => {
     // Value: protects=issue 101 on Antigravity: no command acts on another app before the model was given the rules (dw start and an action in one response); fails_when=the click runs without the rules, or stays denied after the PreInvocation that injected them; no_claim=that Antigravity sends the injected message with the request that follows (as it does for a HUD message)
     // Arrange
@@ -3474,6 +3587,168 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     expect(acting.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
     expect(request.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
     expect(recordOf(paths)).toMatchObject({ session: 'conv-owner', state: 'in force' })
+  })
+
+  it('answers a command that acts with the stop line, not the rules line, after Stop', () => {
+    // Value: protects=issue 101 on Antigravity: stop comes before the rules: a stopped walkthrough tells the agent to wait, not to read the rules and send the command again; fails_when=PreToolUse answers with the rules line while bridge/stop is on; no_claim=how the invocation itself is ended (the tests of the 4-step precedence)
+    // Arrange: the user pressed Stop before the rules were handed over
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    atomicWrite(paths.stop, 'on')
+
+    // Act
+    const response = handleHookEvent(
+      'PreToolUse',
+      {
+        conversationId: 'conv-owner',
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+      },
+      paths,
+      { now: () => clock },
+    )
+
+    // Assert
+    expect(response.stdout).toEqual({
+      decision: 'deny',
+      reason:
+        'desktop-walkthrough: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.',
+    })
+  })
+
+  it('hands the rules over and holds a command that acts while no HUD answers', () => {
+    // Value: protects=issue 101 on Antigravity: the rules follow the walkthrough, not the HUD: a session whose dw start made it the owner while the HUD did not come up is given the rules all the same, and its commands that act wait for them; fails_when=a HUD that failed to start leaves the agent with neither the rules nor the hold (the outside review of the pull request); no_claim=why a HUD does not start
+    // Arrange: the owner's HUD wrote its last heartbeat a minute ago
+    const start = 1_700_000_000_000
+    const clock = start + 60_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', start, 'none')
+    const rulesRoots = makeRulesRoots()
+
+    // Act
+    const acting = handleHookEvent(
+      'PreToolUse',
+      {
+        conversationId: 'conv-owner',
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+      },
+      paths,
+      { now: () => clock, rulesRoots },
+    )
+    const request = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 1 },
+      paths,
+      {
+        now: () => clock,
+        rulesRoots,
+      },
+    )
+
+    // Assert
+    expect(acting.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(request.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+  })
+
+  it('holds a command that acts when the rules are over two hours old and could not be handed over again', () => {
+    // Value: protects=issue 101 on Antigravity: a hand-over older than two hours no longer counts (the context may have been compacted since), also not for letting a command act: when it cannot be renewed the command is held, and after three failures the agent is told once to read the rules itself; fails_when=an old record keeps the commands running while every renewal fails, and the agent is never told (the outside review of the pull request); no_claim=that the context was compacted (the bridge cannot know)
+    // Arrange: the rules were handed over at the start; two hours later the list of rule files is gone
+    const start = 1_700_000_000_000
+    const later = start + 2 * 60 * 60 * 1000 + 1
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', start)
+    fs.utimesSync(paths.alive, new Date(later), new Date(later))
+    const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-agy-norules-'))
+    tempDirs.push(emptyRoot)
+    const deps = { now: () => later, rulesRoots: { pluginRoot: emptyRoot, home: emptyRoot } }
+    const request = () =>
+      handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 3 }, paths, deps).stdout
+    const front = () =>
+      (
+        handleHookEvent(
+          'PreToolUse',
+          {
+            conversationId: 'conv-owner',
+            toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+          },
+          paths,
+          deps,
+        ).stdout as { reason?: string } | null
+      )?.reason
+
+    // Act
+    request()
+    const afterOneFailure = front()
+    request()
+    request()
+    const afterThreeFailures = front()
+    const afterBeingTold = front()
+
+    // Assert
+    expect(afterOneFailure).toBe(HANDED_LINE)
+    expect(afterThreeFailures).toMatch(
+      /^desktop-walkthrough: the plugin could not hand you the rules \(ENOENT: /,
+    )
+    expect(afterBeingTold).toBeUndefined()
+  })
+
+  it('stops injecting the rules after three hand-overs whose record could not be written', () => {
+    // Value: protects=issue 101 on Antigravity: a record that cannot be written does not make the bridge inject the rules at every request for ever (over 100,000 characters each): each such hand-over counts as failed, and after three the bridge stops; fails_when=the message is injected again and again with no end (the outside review of the pull request); no_claim=why the record's file would be unwritable
+    // Arrange: a folder stands where bridge/rules.json would be written
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    fs.mkdirSync(path.join(paths.rules, 'in-the-way'), { recursive: true })
+    const rulesRoots = makeRulesRoots()
+    const request = () =>
+      handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+        now: () => clock,
+        rulesRoots,
+      }).stdout
+
+    // Act
+    const answers = [request(), request(), request(), request()]
+
+    // Assert
+    expect(answers).toEqual([
+      { injectSteps: [{ userMessage: RULES_MESSAGE }] },
+      { injectSteps: [{ userMessage: RULES_MESSAGE }] },
+      { injectSteps: [{ userMessage: RULES_MESSAGE }] },
+      {},
+    ])
+  })
+
+  it("denies a subagent's command that acts in the walkthrough of its root conversation, and nothing else of it", () => {
+    // Value: protects=issue 101 on Antigravity: a subagent's conversation is never given the rules, so its command that acts on another app is refused and the step goes back to the main conversation; what only shows something, and a subagent of a conversation that owns no walkthrough, is left alone; fails_when=a subagent of the owner acts with no rules, or every command of every subagent is refused; no_claim=the wrapper's fast path for subagents (the subprocess tests)
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const answerTo = (rootConversationId: string, CommandLine: string) =>
+      handleHookEvent(
+        'PreToolUse',
+        {
+          conversationId: 'conv-sub',
+          rootConversationId,
+          toolCall: { name: 'run_command', args: { CommandLine } },
+        },
+        paths,
+        { now: () => clock },
+      ).stdout
+
+    // Act
+    const acting = answerTo('conv-owner', '$DW front w-42')
+    const showing = answerTo('conv-owner', '$DW say "コードを読んでいます"')
+    const ofAnotherRoot = answerTo('conv-other', '$DW front w-42')
+
+    // Assert
+    expect(acting).toEqual({
+      decision: 'deny',
+      reason:
+        'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.',
+    })
+    expect(showing).toBeNull()
+    expect(ofAnotherRoot).toBeNull()
   })
 
   it('never denies for the rules a command that only shows something or that ends the walkthrough', () => {

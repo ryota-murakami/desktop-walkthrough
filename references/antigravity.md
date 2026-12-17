@@ -6,7 +6,7 @@
 
 - **Tool names**: read `AskUserQuestion` as `ask_question`, `Bash` as `run_command`, `Read`/`Edit`/`Write` as `read_file`/`edit_file`/`write_file`.
 - **Idle HUD messages**: before ending a turn when the user may reply from the HUD Mirror (or click a timed-out prompt card), launch `$DW watch-inbox` as a background `run_command` (`WaitMsBeforeAsync: 500`). When the user submits a HUD message while idle, `watch-inbox` prints it and exits `0`, waking the session via Reactive Wakeup: re-arm it before the next idle pause.
-- **The rules**: run `$DW start` in a `run_command` of its own. At the model request that follows it, the bridge injects the rules of the walkthrough as one user message (the files `$DW rules` lists, this guide among them). A command that acts before that message is denied once: send it again. Antigravity reports no compaction, so the bridge injects the message again every two hours.
+- **The rules**: run `$DW start` in a `run_command` of its own. At the model request that follows it, the bridge injects the rules of the walkthrough as one user message (the files `$DW rules` lists, this guide among them). A command that acts before that message is denied once: send it again. A subagent's command that acts is always denied: act from the main conversation. Antigravity reports no compaction, so the bridge injects the message again every two hours.
 - **Bridge not loaded**: when `$DW start` prints `bridge: not loaded in this session`, ask the user to enable `desktop-walkthrough` in Plugins Manager and start a new conversation, then carry on: the status bar and settings still work, while mirror/inbox/mid-command stop do not.
 
 ## Install in Antigravity

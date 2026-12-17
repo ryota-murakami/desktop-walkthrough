@@ -46,6 +46,7 @@ import {
   holdForRules,
   noteRulesFailure,
   rulesDue,
+  subagentMayNotAct,
   type RulesRoots,
 } from './rules'
 import { syncTranscript } from './transcript'
@@ -91,7 +92,9 @@ function dueRules(p: BridgePaths, sid: string, nowMs: number, deps: HookRuntimeD
         try {
           commitRulesHandOver(p, sid, message, why, nowMs)
         } catch (err) {
-          logBridgeError(p, 'PreInvocation commitRulesHandOver', err)
+          // Without its record the message would be injected again at every request: counted as a failed
+          // hand-over, so that it ends after the limit
+          noteRulesFailure(p, sid, err)
         }
       },
     }
@@ -456,8 +459,15 @@ export function handleHookEvent(
   const commitHud = deps.commitPreToolHudState ?? commitPreToolHudState
   const conversationId = payload.conversationId
 
-  // Never gate or overwrite bridge state from subagents.
+  // Never gate or overwrite bridge state from subagents. One thing is refused there: a subagent's conversation
+  // never holds the rules of the walkthrough, so its command that acts on another app (issue 101).
   if (isSubagent(payload)) {
+    if (event === 'PreToolUse') {
+      const command = commandOfTool(payload.toolCall?.name ?? '', payload.toolCall?.args ?? {})
+      if (command !== '' && actsOnAnApp(command) && isAntigravityOwner(p, payload.rootConversationId)) {
+        return { stdout: { decision: 'deny', reason: subagentMayNotAct() }, exitCode: 0 }
+      }
+    }
     return passthrough(event)
   }
 
@@ -556,9 +566,10 @@ export function handleHookEvent(
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
     // A command that acts on another app runs only once the rules of the walkthrough were handed over: the next
-    // PreInvocation injects them, and the command runs when it is sent again
-    if (hudUp && actsOnAnApp(commandOfTool(toolName, args))) {
-      const held = holdForRules(p, sid)
+    // PreInvocation injects them, and the command runs when it is sent again. Whether a HUD runs or not: a
+    // walkthrough whose HUD did not start needs its rules all the more
+    if (actsOnAnApp(commandOfTool(toolName, args))) {
+      const held = holdForRules(p, sid, now())
       if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
     }
     const isGui = isGuiToolCall(toolName, args)
@@ -699,7 +710,7 @@ export function handleHookEvent(
     const pendingInbox = peekInboxPrompts(p)
     // The rules of the walkthrough, when this session was not handed them yet: they go first, so the model reads
     // them before the person's message (issue 101). A walkthrough that is stopped gets its stop notice alone.
-    const rules = hudUp ? dueRules(p, sid, now(), deps) : undefined
+    const rules = dueRules(p, sid, now(), deps)
 
     // Step 4: decide inject vs terminate vs continue
     if (pendingInbox) {

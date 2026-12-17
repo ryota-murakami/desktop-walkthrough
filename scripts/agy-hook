@@ -51,14 +51,27 @@ find_jq() {
 # Read stdin once (hooks deliver one camelCase JSON object on stdin).
 PAYLOAD=$(cat)
 
-# True for a tool call that may start a walkthrough: the one thing a session that owns no walkthrough reaches
-# Node for. The bridge refuses a call that starts a walkthrough and acts in one go (issue 101), and it must do so
-# before the session owns anything. A cheap superset: the letters "dw" and, after them, "start" or "resume";
-# Node reads the command word by word.
-may_start_a_walkthrough() {
+# True for a tool call that may start a walkthrough and act in one go: the one thing a session that owns no
+# walkthrough reaches Node for. The bridge refuses such a call (issue 101), and it must do so before the session
+# owns anything. A cheap superset, in two looks: the whole payload first (no process is started for a call
+# without the words), then the command line alone, since the user's last message is in the payload too: "dw" and,
+# after it, "start" or "resume", with a second command in the same line. Node reads the command word by word.
+may_start_and_act() {
+  local jq_bin command_line
   [ "$EVENT" = "PreToolUse" ] || return 1
   case "$PAYLOAD" in
-    *[dD][wW]*start*|*[dD][wW]*resume*) return 0 ;;
+    *[dD][wW]*start*|*[dD][wW]*resume*) ;;
+    *) return 1 ;;
+  esac
+  jq_bin=$(find_jq) || return 1
+  command_line=$(printf '%s' "$PAYLOAD" | "$jq_bin" -r 'if .toolCall.name == "run_command" then (.toolCall.args.CommandLine // "") else "" end' 2>/dev/null) || return 1
+  case "$command_line" in
+    *[dD][wW]*start*|*[dD][wW]*resume*) ;;
+    *) return 1 ;;
+  esac
+  # A start by itself acts on nothing: only a line with a second command can
+  case "$command_line" in
+    *'&&'*|*';'*|*'|'*|*$'\n'*) return 0 ;;
   esac
   return 1
 }
@@ -80,13 +93,20 @@ if [ "$EVENT" != "SessionStart" ]; then
         RCID="${IDS#*$'\t'}"
         if [ "$CID" != "$OWNER" ] || { [ -n "$RCID" ] && [ "$RCID" != "$OWNER" ]; }; then
           OURS=0
+          # A subagent of the owner: its command that acts on another app is refused by the bridge (it does not
+          # hold the rules). Only a tool call that names dw or agent-desktop can be one
+          if [ "$EVENT" = "PreToolUse" ] && [ "$RCID" = "$OWNER" ]; then
+            case "$PAYLOAD" in
+              *[dD][wW]*|*agent-desktop*) OURS=1 ;;
+            esac
+          fi
         fi
       else
         OURS=0
       fi
     fi
   fi
-  [ "$OURS" = 1 ] || may_start_a_walkthrough || passthrough
+  [ "$OURS" = 1 ] || may_start_and_act || passthrough
 fi
 
 # Locate Node even when Antigravity launches hooks with a minimal GUI PATH.
