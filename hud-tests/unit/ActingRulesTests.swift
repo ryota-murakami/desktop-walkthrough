@@ -351,7 +351,7 @@ func activityRuleTests(_ report: TestReport) {
 
     // Value: protects=BridgeAckRule requires a matching bridge/ack kind written strictly after the press so Antigravity feed rewrites never trigger false delivery;
     //   fails_when=stale ack, mismatched kind (control vs inbox), or malformed JSON counts as delivered;
-    //   no_claim=Claude Code legacy feedPath fallback (unchanged in Pending.swift)
+    //   no_claim=that Pending.swift asks this rule for a message on both harnesses (W177), and Claude Code's feed row of a stop
     report.test("U141", "BridgeAckRule accepts only a newer bridge/ack whose kind matches the pending route") { expect in
         // Arrange
         let pressedAt = Date(timeIntervalSinceReferenceDate: 100)
@@ -369,36 +369,69 @@ func activityRuleTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 126: a bridge/inbox-failed.json that names a message the Bridge gave up is read as that, with the
-    //   message's text and whether it was a card's press, and only when it was written after the message was sent;
-    //   fails_when=a failed delivery is taken for an arrival or for nothing, a record from before the message is taken
-    //   for this message's, or an ordinary ack (inbox, control) or a broken file is taken for a failure;
-    //   no_claim=what the HUD does with it (W177), and that the Bridge writes it (hooks/register.test.ts)
-    report.test("U368", "BridgeAckRule reads a newer bridge/inbox-failed.json of a message the Bridge gave up, with its text and whether it was a card's press") { expect in
+    //   message's text and whether it was a card's press;
+    //   fails_when=a failed delivery is taken for an arrival or for nothing, or an ordinary ack (inbox, control), a
+    //   broken or half-written file or no file is taken for a failure;
+    //   no_claim=which input the record names (U369), what the HUD does with it (W177), and that the Bridge writes it
+    //   (hooks/register.test.ts)
+    report.test("U368", "BridgeAckRule reads a bridge/inbox-failed.json of a message the Bridge gave up, with its text and whether it was a card's press") { expect in
         // Arrange
         let sentAt = Date(timeIntervalSinceReferenceDate: 100)
         let afterSend = Date(timeIntervalSinceReferenceDate: 101)
-        let beforeSend = Date(timeIntervalSinceReferenceDate: 99)
         let failedTyped = "{\"kind\":\"inbox-failed\",\"at\":101000,\"text\":\"/Users/me/a.png 見て\",\"card\":false}".data(using: .utf8)
         let failedCard = "{\"kind\":\"inbox-failed\",\"at\":101000,\"text\":\"[HUD] フィードバック「読んでいます」\",\"card\":true}".data(using: .utf8)
         let failedBare = "{\"kind\":\"inbox-failed\",\"at\":101000}".data(using: .utf8)
         let delivered = "{\"kind\":\"inbox\",\"at\":101000}".data(using: .utf8)
-        let corrupt = "not-json".data(using: .utf8)
+        let halfWritten = "{\"kind\":\"inbox-failed\",\"at\":1010".data(using: .utf8)
         // Act
-        let typed = BridgeAckRule.failedDelivery(recordData: failedTyped, recordMtime: afterSend, since: sentAt)
-        let card = BridgeAckRule.failedDelivery(recordData: failedCard, recordMtime: afterSend, since: sentAt)
-        let bare = BridgeAckRule.failedDelivery(recordData: failedBare, recordMtime: afterSend, since: sentAt)
-        let stale = BridgeAckRule.failedDelivery(recordData: failedTyped, recordMtime: beforeSend, since: sentAt)
-        let arrival = BridgeAckRule.failedDelivery(recordData: delivered, recordMtime: afterSend, since: sentAt)
-        let broken = BridgeAckRule.failedDelivery(recordData: corrupt, recordMtime: afterSend, since: sentAt)
-        let noFile = BridgeAckRule.failedDelivery(recordData: nil, recordMtime: nil, since: sentAt)
+        let typed = BridgeAckRule.failedDelivery(recordData: failedTyped)
+        let card = BridgeAckRule.failedDelivery(recordData: failedCard)
+        let bare = BridgeAckRule.failedDelivery(recordData: failedBare)
+        let arrival = BridgeAckRule.failedDelivery(recordData: delivered)
+        let broken = BridgeAckRule.failedDelivery(recordData: halfWritten)
+        let noFile = BridgeAckRule.failedDelivery(recordData: nil)
         // Assert
         expect.equal(typed, BridgeAckRule.FailedDelivery(text: "/Users/me/a.png 見て", isCard: false), "a typed message the Bridge gave up")
         expect.equal(card, BridgeAckRule.FailedDelivery(text: "[HUD] フィードバック「読んでいます」", isCard: true), "a card's press the Bridge gave up")
-        expect.equal(bare, BridgeAckRule.FailedDelivery(text: "", isCard: false), "a failed ack without a text")
-        expect.equal([stale == nil, arrival == nil, broken == nil, noFile == nil], [true, true, true, true],
-                     "no failure is read from an ack older than the message, from an arrival, from a broken file, or from no file")
+        expect.equal(bare, BridgeAckRule.FailedDelivery(text: "", isCard: false), "a record without a text")
+        expect.equal([arrival == nil, broken == nil, noFile == nil], [true, true, true],
+                     "no failure is read from an arrival, from a half-written file, or from no file")
         expect.equal(BridgeAckRule.matches(ackData: failedTyped, ackMtime: afterSend, since: sentAt, expectedKind: "inbox"), false,
                      "a failed delivery is no arrival")
+    }
+
+    // Value: protects=issue 126: a failed delivery is said of the input its record names: the one this HUD sent with
+    //   that very text before the record was written, the oldest of several, whatever blanks stand around the text;
+    //   fails_when=the record is taken for whatever input is on its way (a message given up after a button was
+    //   pressed was said of the button), a record from before the input was sent or one that names another text
+    //   (another walkthrough's) is taken for it, the newer of two equal texts is taken, or two texts that differ
+    //   only in how a letter is composed are taken for one (the wrong spelling came back into the box);
+    //   no_claim=what the HUD does with the input (W177)
+    report.test("U369", "BridgeAckRule finds the input a failed delivery names: the oldest one sent with that very text before the record was written") { expect in
+        // Arrange: é as one code point, and as e with a combining accent
+        let composed = "caf\u{E9} を見て"
+        let decomposed = "cafe\u{301} を見て"
+        let sent: [(inboxText: String, at: Date)] = [
+            (inboxText: "最初のメッセージ", at: Date(timeIntervalSinceReferenceDate: 100)),
+            (inboxText: decomposed, at: Date(timeIntervalSinceReferenceDate: 101)),
+            (inboxText: composed, at: Date(timeIntervalSinceReferenceDate: 102)),
+            (inboxText: "最初のメッセージ", at: Date(timeIntervalSinceReferenceDate: 103)),
+            (inboxText: "後から送った文", at: Date(timeIntervalSinceReferenceDate: 110)),
+        ]
+        let writtenAt = Date(timeIntervalSinceReferenceDate: 105)
+        // Act
+        let oldestOfTwo = BridgeAckRule.sentInput(named: "最初のメッセージ", writtenAt: writtenAt, among: sent)
+        let byBytes = BridgeAckRule.sentInput(named: composed, writtenAt: writtenAt, among: sent)
+        let withBlanks = BridgeAckRule.sentInput(named: "\u{FEFF} 最初のメッセージ\n", writtenAt: writtenAt, among: sent)
+        let sentLater = BridgeAckRule.sentInput(named: "後から送った文", writtenAt: writtenAt, among: sent)
+        let neverSent = BridgeAckRule.sentInput(named: "別の walkthrough の文", writtenAt: writtenAt, among: sent)
+        let nothingSent = BridgeAckRule.sentInput(named: "最初のメッセージ", writtenAt: writtenAt, among: [])
+        // Assert
+        expect.equal(oldestOfTwo, 0, "the index of the input for a text that was sent twice")
+        expect.equal(byBytes, 2, "the index of the input for é in one code point, when the same letter was also sent as two")
+        expect.equal(withBlanks, 0, "the index of the input for a text with a byte order mark, a blank and a line end around it")
+        expect.equal([sentLater == nil, neverSent == nil, nothingSent == nil], [true, true, true],
+                     "no input is named by a record written before it was sent, by a text nobody sent, or when nothing was sent")
     }
 
     // Value: protects=MirrorPage extracts sessionId from the first 512 bytes of mirror-transcript.json even when a multi-byte UTF-8 character straddles byte 512;

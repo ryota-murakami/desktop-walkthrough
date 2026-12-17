@@ -483,10 +483,14 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
-    /// The Prompts the Input box sent last, newest last: each as its inbox line carries it and as the user wrote
-    /// it. When the Bridge gives a delivery up, its record names the line's text, and the user's own text goes back
-    /// into the box ({@link HUD.noteNotDelivered}). Filled by {@link HUD.submitPrompt}, twenty at most.
-    var sentPrompts: [(inboxText: String, userText: String)] = []
+    /// The inputs whose lines this HUD wrote into the Bridge's inbox, oldest first, twenty at most. When the Bridge
+    /// gives a delivery up, its record names the line's text, and this says which input that was
+    /// ({@link HUD.noteFailedDeliveries}). Filled by {@link HUD.rememberSent}.
+    var sentInputs: [SentInput] = []
+    /// When the record of a failed delivery that was read last was written: each record is said once.
+    var failedRecordSeen: Date?
+    /// A delivery the Bridge gave up, for the 6 s the bar says so: the input's words, and when it was noticed.
+    var notDeliveredNotice: (label: String, at: Date)?
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()
@@ -1214,7 +1218,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // The symbol before the line says what kind of line it is; the agent's own narration has none
         let status: (symbol: String?, tint: NSColor, text: String)
         switch m {
-        case "stopped": status = ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
+        // A message that did not go is said ahead of the line that asks for a message: the user has just sent one
+        case "stopped": status = notSentStatus() ?? ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
         // What a press of the user's just did is said ahead of the typing line: a card or the settings card takes no
         // keyboard from the Mirror's Input box, so `typing` is still on then
         case "typing": status = notSentStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) }

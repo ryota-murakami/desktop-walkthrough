@@ -750,6 +750,7 @@ extension HUD {
             noteNotSent(label)
             return
         }
+        rememberSent(label, inboxText: text, at: sentAt)
         appendJournal("💬 フィードバック「\(label)」")
         // The mark is for the card that was pressed, and notePending below reads ask.json again: a card dw put there
         // a moment ago would be on screen by then, and would get the mark of a press it never had
@@ -829,9 +830,12 @@ extension HUD {
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
+            // The mark the line uses up: put back when the Bridge gives the line up
+            let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
             sent = appendLine(inboxPath, ["text": lateMessage, "card": true])
             // A card that was there held another id, or none: replaced, not withdrawn
             if sent {
+                rememberSent(label, inboxText: lateMessage, playgroundMark: usedMark, at: pressedAt)
                 appendJournal(AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label, route: route,
                                                                         replacedByAnotherCard: held != nil))
                 // The reminder is used up once the line that carries it is written
@@ -892,10 +896,13 @@ extension HUD {
             guard unlink(out.path) == 0 else { return }
             let sentAt = Date()
             // The card went at the press: all that is left to say is that the answer did not reach the agent
+            // The mark the line uses up: put back when the Bridge gives the line up
+            let usedMark = out.carriesPlayground ? (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) : nil
             guard appendLine(inboxPath, ["text": out.lateMessage, "card": true]) else {
                 noteNotSent(out.label)
                 return
             }
+            rememberSent(out.label, inboxText: out.lateMessage, playgroundMark: usedMark, at: sentAt)
             appendJournal(out.journalLine)
             if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
             notePending(out.label, route: .message, at: sentAt)

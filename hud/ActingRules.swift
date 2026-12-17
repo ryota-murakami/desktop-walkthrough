@@ -64,19 +64,42 @@ enum BridgeAckRule {
     ///
     /// Why it exists: the Bridge tries a message five times and then goes on to the next. Its only trace was a
     /// row in the feed, and the feed's new row was taken for "the session took it": the bar said the message
-    /// had arrived, and the user waited for an answer to a message nobody got. Called by {@link HUD.updatePending}
-    /// for a message that is on its way, before anything counts as a delivery.
+    /// had arrived, and the user waited for an answer to a message nobody got. Called by
+    /// {@link HUD.noteFailedDeliveries} for a record written since the one it read last.
     ///
     /// @param recordData - The bytes of `bridge/inbox-failed.json`, nil when there is no file.
-    /// @param recordMtime - When that file was written.
-    /// @param since - When the message was sent: a record from before it is about another message.
-    /// @returns The failed delivery, or nil when the file is older than the message, cannot be read, or says
-    ///   anything else (an ack's `inbox` or `control`).
-    static func failedDelivery(recordData: Data?, recordMtime: Date?, since: Date) -> FailedDelivery? {
-        guard let recordMtime, recordMtime > since, let recordData,
+    /// @returns The failed delivery, or nil when the file cannot be read (one that is half written is read again
+    ///   at the next look) or says anything else (an ack's `inbox` or `control`).
+    static func failedDelivery(recordData: Data?) -> FailedDelivery? {
+        guard let recordData,
               let obj = try? JSONSerialization.jsonObject(with: recordData) as? [String: Any],
               obj["kind"] as? String == "inbox-failed" else { return nil }
         return FailedDelivery(text: obj["text"] as? String ?? "", isCard: obj["card"] as? Bool ?? false)
+    }
+
+    /// Which of the inputs this HUD sent a failed delivery names.
+    ///
+    /// Why it exists: the record was taken for the outcome of whatever input was on its way. A message the Bridge
+    /// gave up after a button was pressed was said of the button, and a record another walkthrough left could be
+    /// said of this one's message. The record names the text of its line, so the input is the one sent with that
+    /// very text before the record was written; of several, the oldest, as the Bridge reads the inbox in order.
+    /// The texts are compared byte for byte (`é` as one code point is another text than `e` with a combining
+    /// accent, which Swift's `==` takes for the same), without the blanks around them, which the Bridge takes off.
+    /// Called by {@link HUD.noteFailedDeliveries}.
+    ///
+    /// @param text - The text the record names.
+    /// @param writtenAt - When the record was written.
+    /// @param sent - The inputs this HUD sent, oldest first: each line's text and when it was sent.
+    /// @returns The index into `sent`, or nil when the record names none of them.
+    static func sentInput(named text: String, writtenAt: Date, among sent: [(inboxText: String, at: Date)]) -> Int? {
+        let named = withoutBlanksAround(text)
+        return sent.firstIndex { $0.at < writtenAt && withoutBlanksAround($0.inboxText).utf8.elementsEqual(named.utf8) }
+    }
+
+    /// A text without the blanks and line ends around it, as the Bridge's `trim()` leaves it: that also takes off
+    /// a byte order mark (U+FEFF), which Foundation's set of blanks does not hold.
+    private static func withoutBlanksAround(_ text: String) -> String {
+        text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
     }
 }
 

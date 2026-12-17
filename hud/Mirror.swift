@@ -728,7 +728,10 @@ extension HUD {
         let sentAt = Date()
         // The first Prompt after a Playground press on the open card carries the reminder to check the state
         let playgroundSince = playgroundMarkForPrompt().map { AskNotificationRule.clock($0) }
-        let prompt = AskNotificationRule.promptCarryingPlayground(text.trimmingCharacters(in: .whitespacesAndNewlines), since: playgroundSince)
+        let userText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = AskNotificationRule.promptCarryingPlayground(userText, since: playgroundSince)
+        // The mark the line uses up: put back when the Bridge gives the line up, so that the next try carries it
+        let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
         guard appendLine(inboxPath, ["text": prompt]) else {
             noteNotSent("メッセージ")
             return false
@@ -736,10 +739,9 @@ extension HUD {
         // Used up once the line that carries it is written
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)
-        // Kept as the user wrote it, beside what the line carries (a Playground reminder may stand before it): the
+        // Kept as the user wrote it, beside what the line carries (a Playground reminder may stand behind it): the
         // user's text goes back into the box when the Bridge cannot hand the line to the session
-        sentPrompts.append((inboxText: prompt, userText: text.trimmingCharacters(in: .whitespacesAndNewlines)))
-        if sentPrompts.count > 20 { sentPrompts.removeFirst(sentPrompts.count - 20) }
+        rememberSent("メッセージ", inboxText: prompt, userText: userText, playgroundMark: usedMark, at: sentAt)
         notePending("メッセージ", route: .message, at: sentAt)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
         return true
