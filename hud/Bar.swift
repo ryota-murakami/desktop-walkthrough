@@ -132,6 +132,19 @@ final class StatusLabel: NSView {
                         let shown = source.substring(with: NSRange(location: start, length: rest))
                         return span.to - (span.from + textWidth(shown)) + 0.5 >= markWidth
                     }()
+                    // Nothing follows the sentence but its age. Put the whole mark in the next
+                    // span when it fits there, with no continuation glyph for words that do not exist.
+                    if fitsFull >= rest, !sentenceFitsWithMark, index + 1 < spans.count {
+                        let next = spans[index + 1]
+                        if next.to - next.from >= markWidth {
+                            let shown = source.substring(from: start)
+                            pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
+                                                width: textWidth(shown), spanEnd: span.to, truncated: false))
+                            pieces.append(Piece(text: "", color: .labelColor, originX: next.from, y: y,
+                                                width: 0, spanEnd: next.to, truncated: false))
+                            return pieces
+                        }
+                    }
                     if !isLast && beforeWideHole && sentenceFitsWithMark {
                         let shown = source.substring(with: NSRange(location: start, length: rest))
                         pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,

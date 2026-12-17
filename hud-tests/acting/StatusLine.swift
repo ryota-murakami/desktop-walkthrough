@@ -200,6 +200,13 @@ extension ActingCheck {
             // Act: a sentence that fits in the part before the hole
             hud.label.stringValue = "短い文"
             let short = hud.label.laidOutSentence
+            // The words fit with space for a continuation, but the age needs the next span.
+            let edge = ceil(("短い文 ⋯" as NSString).size(withAttributes: [.font: hud.label.font]).width) + 2
+            for gap: CGFloat in [180, 708] {
+                hud.label.hole = NSRect(x: edge, y: -10, width: gap, height: hud.label.bounds.height + 20)
+                expect.equal(hud.label.laidOutMark, mark, "the age after a \(gap) pt hole")
+                expect.equal(hud.label.laidOutSentence, "短い文", "no continuation before the age alone")
+            }
             hud.label.stringValue = sentence
             // Assert
             expect.equal(fresh, true, "the new sentence showed with no mark")
@@ -247,7 +254,8 @@ extension ActingCheck {
             // Act: the same sentence again
             clearChangeEffects()
             writeStatus("二文")
-            spin(0.4)
+            // Observe this refresh before either animation could expire.
+            hud.refresh()
             let sameFlash = playingFlash() != nil
             let sameFade = hud.label.layer?.animation(forKey: "change") != nil
             // Act: the age mark appears

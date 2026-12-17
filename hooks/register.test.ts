@@ -135,6 +135,8 @@ test('a tool call leaves status.txt byte for byte and still writes tool-at', asy
   // Arrange: a tool that only looks keeps the class of the call before it
   h.writeFile(`${h.bridge}/tool-class`, 'skill', 1_700_000_000_000)
   const classBeforeRead = h.files.get(`${h.bridge}/tool-class`)
+  const toolAtWrites = () => h.fsCalls.filter((call) => call.op === 'write' && call.path === `${h.bridge}/tool-at`).length
+  const writesBeforeRead = toolAtWrites()
 
   // Act
   await $.tool.call({ tool: 'Read', file_path: '/tmp/a.png' } as never)
@@ -142,6 +144,7 @@ test('a tool call leaves status.txt byte for byte and still writes tool-at', asy
   // Assert
   expect(h.files.get(`${h.home}/status.txt`)).toEqual(seeded)
   expect(h.readFile(`${h.bridge}/tool-at`)).toBeDefined()
+  expect(toolAtWrites()).toBe(writesBeforeRead + 1)
   expect(h.files.get(`${h.bridge}/tool-class`)).toEqual(classBeforeRead)
 })
 
