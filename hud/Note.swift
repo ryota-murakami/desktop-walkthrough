@@ -292,6 +292,13 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var barInLayout: () -> Bool = { false }
     /// Suppresses `windowDidMove` drag handling while the panel's frame is set here.
     private var isPlacing = false
+    // A fold can finish after the next one has started. The headers can already have their final
+    // widths while AppKit is still moving the panel (issue 110).
+    private var foldsInFlight = 0
+    var isOpenAndPlaced: Bool {
+        guard let openID else { return false }
+        return (heights[openID] ?? 0) > 0 && !placesBesideAnchor && foldsInFlight == 0 && !isPlacing
+    }
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -541,7 +548,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             if let page = frames.page { webView.frame = page }
             return
         }
-        isPlacing = true
+        foldsInFlight += 1
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = NoteRule.foldSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -549,7 +556,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             panel.animator().setFrame(frame, display: true)
             for (header, f) in frames.headers { header.animator().frame = f }
             if let page = frames.page { webView.animator().frame = page }
-        }, completionHandler: { [weak self] in self?.isPlacing = false })
+        }, completionHandler: { [weak self] in self?.foldsInFlight -= 1 })
     }
 
     /// Size the panel to the open Note and its folded rows, and put it beside the anchor of the Note
@@ -595,7 +602,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     func windowDidMove(_ notification: Notification) {
-        guard !isPlacing else { return }
+        guard !isPlacing, foldsInFlight == 0 else { return }
         if NSEvent.pressedMouseButtons & 1 == 1 { return }
         handleDragged()
     }
