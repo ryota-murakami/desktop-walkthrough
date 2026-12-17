@@ -381,6 +381,25 @@ fi
 #   no_claim=the bar showing the flow after two minutes (U372, W183)
 printf 'kept-flow\n' > "$DW_HOME/flow.txt"
 printf 'kept' > "$DW_HOME/step"
+# Value: protects=--flow argument count; fails_when=invalid arguments change files or omit guidance;
+#   why_new=the missing value case has three arguments; seam=none; no_claim=HUD rendering
+flow_bar_before=$(bar_kept)
+flow_before=$(bar_stamp "$DW_HOME/flow.txt")
+# Exercise both sides of the three-argument limit.
+for flow_argument in missing surplus; do
+  if [ "$flow_argument" = missing ]; then
+    in_dw cmd_step C --flow </dev/null
+  else
+    in_dw cmd_step C --flow "x → y" extra </dev/null
+  fi
+  if [ "$code" = 1 ] && [ "$out" = "dw: step --flow needs the section and the flow" ] \
+    && [ "$(bar_kept)" = "$flow_bar_before" ] && [ "$(bar_stamp "$DW_HOME/flow.txt")" = "$flow_before" ]; then
+    pass "dw step refuses a $flow_argument --flow argument without changing files"
+  else
+    fail "dw step $flow_argument --flow argument: exit $code, output <$out>, check section and flow files"
+  fi
+done
+
 in_dw cmd_step "C" --flow "行目" </dev/null
 flow_refuse_ok=0
 if [ "$code" = 1 ] && [ "$(cat "$DW_HOME/step" 2>/dev/null)" = "kept" ] && [ "$(cat "$DW_HOME/flow.txt" 2>/dev/null)" = "kept-flow" ]; then
@@ -398,6 +417,43 @@ if [ "$flow_refuse_ok" = 1 ] && [ "$code" = 0 ] && [ "$flow_got" = "$flow_want" 
   pass "dw step --flow writes the section's flow and the bar's sentence, and a later step removes the flow"
 else
   fail "dw step --flow: refuse ${flow_refuse_ok} exit ${code} flow <${flow_got}> status <${flow_status}> step <${flow_step}> then <${flow_after_step}> file $([ -e "$DW_HOME/flow.txt" ] && echo kept || echo gone)"
+fi
+
+# Value: protects=dw step reports a failed dw say write; fails_when=an unseen line enters narration.log or succeeds;
+#   why_new=normal status.txt accepts writes; seam=none; no_claim=HUD rendering
+# A directory refuses the write regardless of the account's permissions.
+mv "$DW_HOME/status.txt" "$DW_HOME/saved-status"
+mkdir "$DW_HOME/status.txt"
+log_before=$(cksum "$DW_HOME/narration.log")
+printf 'old flow\n' > "$DW_HOME/flow.txt"
+in_dw cmd_step C --flow "unseen line" </dev/null
+if [ "$code" = 1 ] && [[ "$out" == *"status.txt could not be written"* ]] \
+  && [ "$(cksum "$DW_HOME/narration.log")" = "$log_before" ] && [ ! -e "$DW_HOME/flow.txt" ]; then
+  pass "dw step reports the failed status write without logging the line or keeping the old flow"
+else
+  fail "dw step failed status write: exit $code, output <$out>"
+fi
+rmdir "$DW_HOME/status.txt"
+mv "$DW_HOME/saved-status" "$DW_HOME/status.txt"
+
+# Value: protects=dw step reports a failed flow copy and keeps the new sentence;
+#   fails_when=the old flow survives or the caller sees success; why_new=normal copies succeed;
+#   seam=none; no_claim=real disk errors (cp stand-in)
+# in_dw calls this only for the failed flow copy case.
+flow_copy_fails() {
+  cp() {
+    if [ "${!#}" = "$DW_HOME/flow.txt" ]; then return 1; fi
+    command cp "$@"
+  }
+  "$@"
+}
+printf 'old flow\n' > "$DW_HOME/flow.txt"
+in_dw flow_copy_fails cmd_step D --flow "x → y" </dev/null
+if [ "$code" = 1 ] && [[ "$out" == *"flow.txt could not be written"* ]] && [ ! -e "$DW_HOME/flow.txt" ] \
+  && [ "$(cat "$DW_HOME/step")" = D ] && [ "$(cat "$DW_HOME/status.txt")" = "【D】 x → y" ]; then
+  pass "dw step reports a failed flow copy and keeps the new sentence without the old flow"
+else
+  fail "dw step failed flow copy: exit $code, output <$out>"
 fi
 
 # Value: protects=issue 127: a sentence that has its value is shown, including one that starts with a hiragana
@@ -5873,16 +5929,27 @@ rm -rf "$RECORDS/delivery-start" "$RECORDS/delivery-start-unreadable" "$RECORDS/
 #   fails_when=a clean-up of dw takes the Draft with the flags and the files it removes;
 #   seam=dw's own cmd_end and cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
 #   no_claim=that the HUD writes the Draft when it is asked to quit and shows it at its next start (W150, W151)
+# Value: protects=dw end and dw start clear flow.txt; fails_when=either retains the previous flow;
+#   why_new=dw step only checks section changes; seam=none; no_claim=HUD rendering (start_stand_ins)
 # Arrange
 printf '書きかけの質問\n二行目' > "$DW_HOME/mirror-draft.txt"
 printf '8\n' > "$DW_HOME/mirror-input-height"
 mkdir -p "$DW_HOME/bridge"
 # Act
+printf 'old flow\n' > "$DW_HOME/flow.txt"
 in_dw start_stand_ins cmd_end
+flow_after_end=gone
+[ ! -e "$DW_HOME/flow.txt" ] || flow_after_end=kept
 draft_after_end="$code:$(cat "$DW_HOME/mirror-draft.txt" 2>/dev/null):$(cat "$DW_HOME/mirror-input-height" 2>/dev/null)"
+printf 'old flow\n' > "$DW_HOME/flow.txt"
 in_dw start_stand_ins cmd_start --name draft-start
 draft_after_start="$code:$(cat "$DW_HOME/mirror-draft.txt" 2>/dev/null):$(cat "$DW_HOME/mirror-input-height" 2>/dev/null)"
 # Assert
+if [ "$flow_after_end" = gone ] && [ ! -e "$DW_HOME/flow.txt" ]; then
+  pass "dw end and dw start each remove the previous section's flow"
+else
+  fail "dw end and dw start: flow after end $flow_after_end, after start $([ -e "$DW_HOME/flow.txt" ] && echo kept || echo gone)"
+fi
 draft_kept='0:書きかけの質問
 二行目:8'
 if [ "$draft_after_end" = "$draft_kept" ] && [ "$draft_after_start" = "$draft_kept" ]; then
