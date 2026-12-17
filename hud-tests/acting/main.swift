@@ -99,7 +99,7 @@ if let dup = strdup("hud-acting-check: ended before finishing (quit through AppK
         _exit(1)
     }
 }
-// 270 s, was 180. W179 to W183 (the card's line, the age mark, the flash, the section's flow) and the
+// 270 s, was 180. W180 to W183 and W188 (the card's line, the age mark, the flash, the section's flow) and the
 // same suite with Reduce motion off no longer finish inside 180 s on the CI runner. The limit is the
 // suite's own budget. It is not a looser assertion.
 installEndings(folder: scratchFolder, limit: flags.contains("--first-launch") ? 30 : 270)

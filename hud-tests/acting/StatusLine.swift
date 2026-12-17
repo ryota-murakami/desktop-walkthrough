@@ -1,4 +1,4 @@
-// The Status bar's sentence (issues 123, 124, 125, 127, 132): a card's line and back (W179), a waiting
+// The Status bar's sentence (issues 123, 124, 125, 127, 132): a card's line and back (W188), a waiting
 // input and a note's notice settled by a card (W180), the age mark drawn whole (W181), and the flash
 // when the words change (W182), an old sentence giving way to the section's flow (W183) and a Prompt
 // card's announcement on a handoff (W186 and W187, issue 154). It runs after the other surfaces and
@@ -149,7 +149,7 @@ extension ActingCheck {
         }
     }
 
-    /// W179 to W183, W186 and W187: the sentence on the real bar and the Prompt card's announcement.
+    /// W180 to W183 and W186 to W188: the sentence on the real bar and the Prompt card's announcement.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -175,7 +175,7 @@ extension ActingCheck {
         //   seam=ask.json written as dw ask writes it, then removed as the card is answered; the bar's line and the
         //   card's buttons; status.txt read back;
         //   no_claim=dw writing the line (scripts/dw-check) and which sentence the rule picks (U370)
-        report.test("W179", "a card's line replaces A and A returns when the card is gone, and the next card shows its own line and buttons, without rewriting status.txt") { expect in
+        report.test("W188", "a card's line replaces A and A returns when the card is gone, and the next card shows its own line and buttons, without rewriting status.txt") { expect in
             // Arrange
             writeStatus("A")
             let showing = reach { self.hud.label.stringValue == "A" && self.hud.label.mark.isEmpty }

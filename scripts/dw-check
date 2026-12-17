@@ -8840,6 +8840,21 @@ else
   fail "indexed_cases: repository '$repo_index' / U2 left out '$left_out_index' / suites apart '$apart_index' / a suite with no case '$empty_index'"
 fi
 
+# A second file using an existing id in the same suite must not hide behind its index entry.
+# Arrange
+printf '%s\n' 'report.record("W1", "another case", expectation)' > "$scratch/index-left-out/hud-tests/acting/Another.swift"
+# Act
+duplicate_index=$(indexed_cases_lint "$scratch/index-left-out")
+# Assert
+if [ "$duplicate_index" = "hud-tests/acting/: duplicate test id W1
+hud-tests/unit/: not named in references/developing.md: U2
+$index_hint
+exit 1" ]; then
+  pass "the HUD index refuses the same test id in two files of one suite"
+else
+  fail "indexed_cases with two acting cases named W1: $duplicate_index"
+fi
+
 # The acting check's capture cases in a table of ids, as pixelTests in hud-tests/acting/Captures.swift, beside S records
 # and a run that checked nothing: the guide names R0 and S3, and leaves R3 and S4 out
 mkdir -p "$scratch/index-captures/references" "$scratch/index-captures/hud-tests/unit" "$scratch/index-captures/hud-tests/acting" \

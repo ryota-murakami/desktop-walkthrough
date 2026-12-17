@@ -1168,7 +1168,7 @@ func barChangeEffectTests(_ report: TestReport) {
     }
 }
 
-/// U370: which sentence the bar shows, and the age mark (`StatusLineRule`).
+/// U373: which sentence the bar shows, and the age mark (`StatusLineRule`).
 func statusLineRuleTests(_ report: TestReport) {
     // Value: protects=issue 132, a sentence staying as if it were current, and issue 124's card: the bar shows the
     //   open card's line and returns to status.txt when no card is open; a sentence from status.txt carries
@@ -1178,7 +1178,7 @@ func statusLineRuleTests(_ report: TestReport) {
     //   why_new=the choice lived in HUD.refresh;
     //   seam=the values HUD.refresh reads; it shows the sentence and the mark returned;
     //   no_claim=the label's drawing of the mark (the acting check)
-    report.test("U370", "a sentence from status.txt carries （N 分前） from 120 s, and a card, a notice, Stop and a not-delivered line carry none") { expect in
+    report.test("U373", "a sentence from status.txt carries （N 分前） from 120 s, and a card, a notice, Stop and a not-delivered line carry none") { expect in
         // Arrange
         let written = Date(timeIntervalSince1970: 1_000)
         let stop = "停止しました。ミラーの入力欄からメッセージを送ると再開します"
@@ -1230,7 +1230,7 @@ func statusLineRuleTests(_ report: TestReport) {
     //   flow replaces it with no age mark; with no flow the sentence stays and carries the mark;
     //   fails_when=the flow replaces a sentence that is still current, the flow carries （N 分前）, or an old
     //   sentence with no flow loses its mark;
-    //   why_new=the flow is a sentence of its own, and U370 has no flow;
+    //   why_new=the flow is a sentence of its own, and U373 has no flow;
     //   seam=the text of flow.txt and the time of status.txt, as HUD.refresh reads them;
     //   no_claim=the flash when the sentence gives way to the flow (W183)
     report.test("U372", "from 120 s the section's flow replaces the sentence with no mark, and without a flow the sentence carries （2 分前）") { expect in
