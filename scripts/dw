@@ -2403,6 +2403,7 @@ cmd_front() {
   focused=$(focused_brief)
   yield_to_user
   [ -n "$front" ] || die "could not bring $target to the front (focused: $focused)"
+  fit_window "$target" focused
   echo "front: $focused"
 }
 
@@ -2624,9 +2625,10 @@ cmd_click_xy() (
 # `pid` in layout.json) and the bar is on the primary display (`primary`). A file that is no JSON, fails jq,
 # lacks `pid`/`primary`/`top`, or holds an odd `top` (such as 48.0, negative, or >= screen height) is ignored.
 # Optional $1: primary display height in points (rejects top >= $1). Prints the number; status 0 when it came
-# from layout.json, 1 for 33. Called by cmd_stage and cmd_layout.
+# from layout.json, 1 for 33. With 'edges', append the visible bottom, width and height if measured.
+# Called by fit_window and the commands that place windows explicitly.
 layout_top() {
-  local max_h="${1:-}" pid="" top=""
+  local max_h="${1:-}" pid="" top="" edges=""
   # Never open layout.json when hud.pid is absent, non-numeric, or names a dead process
   [ -f "$DW_HOME/hud.pid" ] || { echo 33; return 1; }
   { IFS= read -r pid < "$DW_HOME/hud.pid"; } 2>/dev/null || true
@@ -2634,19 +2636,53 @@ layout_top() {
   case "$pid" in ''|*[!0-9]*) echo 33; return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || { echo 33; return 1; }
   [ -f "$DW_HOME/layout.json" ] || { echo 33; return 1; }
-  top=$(jq -r --arg pid "$pid" \
+  edges=$(jq -r --arg pid "$pid" --arg mode "${2:-}" --arg max "$max_h" \
     'if type == "object" and (.pid | tostring) == $pid and .primary == true
         and (.top | type) == "number" and (.top | tostring | test("^[0-9]+$")) and .top < 100000
         and ((.screen | type) != "array" or ((.screen | length) == 4 and (.screen[3] | type) == "number" and .top < .screen[3]))
-     then .top else empty end' "$DW_HOME/layout.json" 2>/dev/null) || { echo 33; return 1; }
+     then if $mode == "edges" and (.screen | type) == "array" and .screen[:2] == [0,0]
+          and (.bottom | type) == "number" and (.bottom | tostring | test("^[0-9]+$"))
+          and .bottom > .top and .bottom <= .screen[3] and ($max == "" or .screen[3] == ($max | tonumber))
+          and (.screen[2:] | all(type == "number" and . > 0 and . < 100000 and . == floor))
+          then [.top, .bottom, (.screen[2] | floor), (.screen[3] | floor)] | join(" ")
+          else .top end
+     else empty end' "$DW_HOME/layout.json" 2>/dev/null) || { echo 33; return 1; }
+  top=${edges%% *}
   case "$top" in ''|*[!0-9]*) echo 33; return 1 ;; esac
   if [ -n "$max_h" ]; then
     case "$max_h" in ''|*[!0-9]*) ;; *)
       [ "$top" -lt "$max_h" ] || { echo 33; return 1; }
     esac
   fi
-  echo "$top"
+  echo "$edges"
   return 0
+}
+
+# Fit only the window a demonstration shows: front identifies the focused window, Terminal, the IDE
+# and the Debug browser have a window ID. Never follow focus or move a window on another display.
+fit_window() {
+  local edges top bottom width height id frame
+  edges=$(layout_top "" edges) || return 0
+  [[ "$edges" == *" "* ]] || return 0
+  read -r top bottom width height <<< "$edges"
+  # An already clear window stays where it is. Keep x, width and the lower edge up to the Dock.
+  frame=$(windows_json | jq -r --arg target "$1" --arg mode "${2:-}" \
+    --argjson top "$top" --argjson bottom "$bottom" --argjson w "$width" --argjson h "$height" '
+    [.[] | select(if $mode == "focused" then .is_focused and (.id == $target or .app_name == $target) else .id == $target end)]
+    | if length != 1 then "missing" else .[0] end
+    | if . == "missing" then . else
+        select(.visible and (.id | test("^w-[0-9]+$"))) | .id as $id | .bounds
+        | select(.x + .width/2 >= 0 and .x + .width/2 < $w and .y >= 0 and .y < $h)
+        | select(.y < $top or .y + .height > $bottom)
+        | ([.y, $top] | max | ceil) as $y
+        | ([.y + .height, $bottom] | min | floor) as $end
+        | [$id, (.x | floor), $y, (.width | floor), ($end - $y)] | join(" ")
+      end') || die "cannot read the frame of $1"
+  yield_to_user
+  [ -n "$frame" ] || return 0
+  [ "$frame" != missing ] || die "cannot locate $1 for Default Layout"
+  id=${frame%% *}
+  place_window "$id" "${frame#* }" "$edges" layout "$bottom" || exit 1
 }
 
 # True (exit 0) when the running HUD's layout.json says the bar is in Default Layout on a display other
@@ -2677,16 +2713,15 @@ cmd_layout() {
   h=$(printf '%s' "$displays" | jq -r '[.data[] | select(.is_primary)][0].bounds.height | floor')
   [ -n "$w" ] && [ "$w" != null ] && [ -n "$h" ] && [ "$h" != null ] || die "could not read the display size"
   # Under the Status bar while it is in Default Layout on the primary display, else 33 pt under the top
-  top=$(layout_top "$h") || true
+  local edges bottom
+  edges=$(layout_top "$h" edges) || true
+  read -r top bottom _ <<< "$edges"
   yield_to_user
   mark_action
   local half=$((w / 2)) id x
   for pair in "$left:0" "$right:$half"; do
     id=${pair%%:*}; x=${pair##*:}
-    yield_to_user
-    ad move-window --window-id "$id" --x "$x" --y "$top" >/dev/null 2>&1 || die "cannot move $id (on another desktop? run: dw front $id)"
-    yield_to_user
-    ad resize-window --window-id "$id" --width "$half" --height $((h - top)) >/dev/null 2>&1
+    place_window "$id" "$x $top $half $((${bottom:-$h} - top))" "$edges" || exit 1
   done
   echo "layout: $left | $right (${half}pt each)"
 }
@@ -2719,19 +2754,21 @@ cmd_stage() {
   w=$(printf '%s' "$displays" | jq -r '[.data[] | select(.is_primary)][0].bounds.width | floor')
   h=$(printf '%s' "$displays" | jq -r '[.data[] | select(.is_primary)][0].bounds.height | floor')
   [ -n "$w" ] && [ "$w" != null ] && [ -n "$h" ] && [ "$h" != null ] || die "could not read the display size"
-  if top=$(layout_top "$h"); then
+  local edges bottom=""
+  if edges=$(layout_top "$h" edges); then
+    read -r top bottom _ <<< "$edges"
     strip=0; keep_bar=1; bar_note="status bar under the menu bar"
   elif layout_in_other_display; then
     top=33; strip=0; keep_bar=1; bar_note="status bar on another display"
+  else
+    top=33
   fi
   # A Dock that stays on screen at the bottom takes the strip the bar would use: sit above it
-  dock=$(dock_room)
+  if [ -n "$bottom" ]; then dock=$((h - bottom)); else dock=$(dock_room); fi
   ew=$((w * pct / 100)); aw=$((w - ew))
   yield_to_user
   mark_action
-  ad move-window --window-id "$win" --x 0 --y "$top" >/dev/null 2>&1 || die "cannot move $win (on another desktop? run: dw front $win)"
-  yield_to_user
-  ad resize-window --window-id "$win" --width "$aw" --height $((h - top - strip - dock)) >/dev/null 2>&1
+  place_window "$win" "0 $top $aw $((h - top - strip - dock))" "$edges" || exit 1
   yield_to_user
   # HUD frames are in screen points from the bottom-left corner; the HUD applies the request on its next tick.
   # A bar in Default Layout (on this display or another) is not moved: the request carries no bar
@@ -2799,6 +2836,7 @@ cmd_term_open() {
   tty=$(osascript -e "tell application \"Terminal\" to return tty of (first tab of window id $id)" 2>/dev/null)
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|[-\/])(fish|zsh|bash|sh)$/ {print $1; exit}')
   [ -n "$pid" ] || die "no shell found on $tty"
+  fit_window "w-$id"
   echo "$pid" > "$(term_dir)/shell_pid"
   shell=$(ps -o comm= -p "$pid" | sed 's/^-//; s|.*/||')
   # Record every command's exit status in a file, so success is read from the shell itself
@@ -2822,6 +2860,7 @@ cmd_term_run() {
   gate
   term_require
   term_busy && die "terminal '$term_name' is busy with a running command: dw term check"
+  fit_window "w-$(term_id)"
   # Give way right before sending so no command runs and no journal line is left if the user typed or stopped
   yield_to_user
   mark_action
@@ -4913,6 +4952,7 @@ code_open() {
   done
   yield_to_user
   code_title_shows "$title" "$CODE_FILE" || die "the IDE opened another file: its window's title is \"$title\", not $CODE_FILE: nothing was selected"
+  fit_window "$CODE_WID"
   # From here the IDE is asked about this window by its title: another window of the same IDE (another project) may
   # come to the front meanwhile
   CODE_TITLE="$title"
@@ -5119,7 +5159,7 @@ debug_browser_is_live() {
 # processes and recorded as the Debug browser, owned by the IDE, so dw debug layout, show and cookie
 # use it and dw debug end never quits it
 debug_attach() {
-  local line name profile ide found="" pid dir port url i
+  local line name profile ide found="" pid dir port url i wid
   gate; note_owner
   yield_to_user
   # Its one line names the session, wherever the name stood among the arguments
@@ -5144,7 +5184,9 @@ debug_attach() {
   url=$(jq -r --arg name "$name" '.[$name].pageUrl // empty' "$DEBUG_HOME/sessions.json" 2>/dev/null)
   # Recorded with its session too: a cookie for this session's page goes to it, whichever Chrome is recorded last
   debug_run browser-record --pid "$pid" --port "$port" --url "${url:-about:blank}" --profile "$dir" --session "$name" || return 1
-  echo "debug browser: $(debug_window_of "$pid" | grep . || echo 'w-?') pid $pid port $port (opened by the IDE)"
+  wid=$(debug_window_of "$pid")
+  if [ -n "$wid" ]; then fit_window "$wid"; fi
+  echo "debug browser: ${wid:-w-?} pid $pid port $port (opened by the IDE)"
 }
 
 # The Chrome an IDE opened for a debug session: the browser process (not one of its helpers) whose
@@ -5240,26 +5282,50 @@ debug_cookie() {
   journal "🍪 デバッグブラウザに cookie「${pair%%=*}」を設定"
 }
 
-# Move window ID to FRAME ("x y width height", screen points from the top-left corner)
-debug_place() {
-  local id="$1" x y width height attempt frame=""
+# Move a named window to "x y width height" in top-left screen points. fit_window, stage and layout
+# check the measured space under the bar. Debug layout also needs a precise frame for its Note.
+place_window() {
+  local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured="" limit
   read -r x y width height <<< "$2"
-  # A window that has just been moved can drop the resize that follows (seen with PhpStorm): its place and its
-  # size are read back, and the window is placed again while either is not the one asked for
+  # fit_window prefers the old lower edge but allows a minimum height down to the Dock.
+  # Explicit placement must stay within the requested frame (the Debug browser has a Note below).
+  limit="${5:-$((y + height))}"
+  if [[ "$edges" == *" "* ]]; then
+    measured=1
+    [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock"
+  fi
+  # Shrink before moving under the bar. AppKit can refuse to shrink a window once a move
+  # put its lower edge behind the Dock. A shorter window may only grow after the move.
   for attempt in 1 2 3; do
+    # The user can choose 解除 or move the bar between any two calls.
+    if [ -n "$measured" ] && [ "$(layout_top "" edges)" != "$edges" ]; then die "Default Layout changed while placing $id"; fi
     yield_to_user
+    if [ -n "$measured" ]; then
+      ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
+      [ "$(layout_top "" edges)" = "$edges" ] || die "Default Layout changed while placing $id"
+      yield_to_user
+    fi
     ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id (on another desktop? run: dw front $id)"
-    yield_to_user
-    ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
+    # No measured frame from this HUD: keep the original stage and layout behavior.
+    if [ -z "$measured" ]; then
+      yield_to_user
+      ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
+      [ "$mode" = layout ] && return 0
+    fi
     frame=$(ad list-windows 2>/dev/null | jq -r --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
+      --arg measured "$measured" --arg mode "$mode" --argjson limit "$limit" \
       '[.data[]? | select(.id == $id)][0].bounds
        | if . == null then "gone"
-         elif ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 and ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2 then "ok"
+         elif ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2
+           and ($measured == "" or (.y >= $y and .y + .height <= $limit))
+           and (if $mode == "layout" then ((.width - $w) | fabs) <= 12 and .height >= ($h - 24)
+                else ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 end) then "ok"
          else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end')
+    yield_to_user
     [ "$frame" = ok ] && return 0
     [ "$attempt" = 3 ] || sleep 0.3
   done
-  echo "debug layout: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size" >&2
+  echo "$mode: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size" >&2
   return 1
 }
 
@@ -5280,8 +5346,10 @@ debug_layout() {
   w=$(printf '%s' "$displays" | jq -r '[.data[] | select(.is_primary)][0].bounds.width | floor')
   h=$(printf '%s' "$displays" | jq -r '[.data[] | select(.is_primary)][0].bounds.height | floor')
   [ -n "$w" ] && [ "$w" != null ] && [ -n "$h" ] && [ "$h" != null ] || die "could not read the display size"
-  top=$(layout_top "$h") || true
-  dock=$(dock_room)
+  local edges bottom
+  edges=$(layout_top "$h" edges) || true
+  read -r top bottom _ <<< "$edges"
+  if [ -n "$bottom" ]; then dock=$((h - bottom)); else dock=$(dock_room); fi
   # The same screen plans the frames and, once the windows took them, records them
   screen=(--width "$w" --height "$h" --top "$top" --dock "$dock" ${browser_pct:+--browser "$browser_pct"} ${note_pct:+--note "$note_pct"})
   frames=$(debug_run layout "${screen[@]}") || return 1
@@ -5289,10 +5357,10 @@ debug_layout() {
   mark_action
   # The window the page is debugged in: dw debug show pictures this one
   ( umask 077; mkdir -p "$DEBUG_HOME" && printf '%s\n' "$browser" > "$DEBUG_HOME/browser-window" )
-  debug_place "$browser" "$(jq -r '.browser | map(tostring) | join(" ")' <<< "$frames")" || placed=1
+  place_window "$browser" "$(jq -r '.browser | map(tostring) | join(" ")' <<< "$frames")" "$edges" "debug layout" || placed=1
   # The window ids are single words: the list is split on purpose
   for id in $ides; do
-    debug_place "$id" "$(jq -r '.ide | map(tostring) | join(" ")' <<< "$frames")" || placed=1
+    place_window "$id" "$(jq -r '.ide | map(tostring) | join(" ")' <<< "$frames")" "$edges" "debug layout" || placed=1
   done
   # The Note's place (layout.json) is kept only for windows that took their frames: a window that kept a
   # size of its own, or the gate ending the command above, leaves the place of the layout before

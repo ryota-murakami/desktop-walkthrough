@@ -8409,6 +8409,100 @@ if [ "$result" = "0|stage: w-42 1003pt wide on the left | explainer 725pt on the
 else
   fail "dw stage with a top of 76 and a Dock on screen: $result"
 fi
+# A live HUD and two visible windows of one app. Only the named one is shown. Keep the calls across
+# the subshells in dw, and read back what the app took, as agent-desktop does in the VM.
+measured_windows() {
+  local scenario="$1"
+  shift
+  ad() {
+    case "$1" in
+      list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1728,"height":1117}}]}' ;;
+      list-windows) cat "$scratch/windows" ;;
+      move-window|resize-window)
+        echo "$*" >> "$scratch/stage-moves"
+        if [ "$scenario" = stop ]; then echo on > "$BRIDGE/stop"; fi
+        if [ "$scenario" = off ]; then layout_file "" "$$" true; fi
+        if [ "$scenario" = refused ] || [ "$scenario:$1" = fixed:resize-window ]; then return 0; fi
+        jq --arg id "$3" --arg call "$1" --argjson a "$5" --argjson b "$7" \
+          '(.data[] | select(.id == $id).bounds) += (if $call == "move-window" then {x:$a,y:$b} else {width:$a,height:$b} end)' \
+          "$scratch/windows" > "$scratch/windows.next" && mv "$scratch/windows.next" "$scratch/windows" ;;
+    esac
+  }
+  # Start with one full-height window and one shorter one. The Dock occupies the bottom 90 pt.
+  defaults() { echo 1; }
+  echo "$$" > "$DW_HOME/hud.pid"
+  printf '{"pid":%s,"primary":true,"screen":[0,0,1728,1117],"top":60,"bottom":1027}\n' "$$" > "$DW_HOME/layout.json"
+  printf '%s\n' '{"data":[{"id":"w-7","app_name":"Editor","visible":true,"is_focused":false,"bounds":{"x":920,"y":30,"width":730,"height":522}},
+    {"id":"w-42","app_name":"Editor","visible":true,"is_focused":true,"bounds":{"x":38,"y":30,"width":816,"height":997}}]}' > "$scratch/windows"
+  : > "$scratch/stage-moves"
+  "$@"
+}
+
+# Value: protects=issue 104: an app shown by dw fits between the Status bar and the Dock. Returning to
+#   it takes no more height and leaves the other window of the same app alone;
+#   fails_when=dw just raises a covered title bar or blindly takes 30 pt off the height every time;
+#   seam=measured_windows replaces agent-desktop and the HUD file, in_dw replaces the gate;
+#   no_claim=the app's willingness to move (VM frames)
+show_twice() { cmd_front Editor && cmd_front w-42; }
+in_dw measured_windows active show_twice
+if [ "$code" = 0 ] && [ "$(jq -c '[.data[].bounds]' "$scratch/windows")" = '[{"x":920,"y":30,"width":730,"height":522},{"x":38,"y":60,"width":816,"height":967}]' ] \
+    && [ "$(wc -l < "$scratch/stage-moves" | tr -d ' ')" = 2 ]; then
+  pass "dw front shows only the named window under the bar and above the Dock, once"
+else
+  fail "dw front under the bar (exit $code): $out | $(cat "$scratch/windows" "$scratch/stage-moves")"
+fi
+
+# Value: protects=issue 104: both app windows and the Explainer end at the Dock measured by the HUD;
+#   fails_when=dw layout uses the entire screen or dw stage estimates the Dock from tile size;
+#   seam=measured_windows with defaults reporting a hidden Dock
+in_dw measured_windows active cmd_layout w-42 w-7
+both="$code $(jq -c '[.data[].bounds | [.x,.y,.width,.height]]' "$scratch/windows")"
+in_dw measured_windows active cmd_stage w-42
+if [ "$both" = '0 [[864,60,864,967],[0,60,864,967]]' ] && [ "$code" = 0 ] \
+    && [ "$(jq -c '.data[1].bounds' "$scratch/windows")" = '{"x":0,"y":60,"width":1003,"height":967}' ] \
+    && [ "$(jq -c . "$DW_HOME/place.json")" = '{"explain":[1003,90,725,967]}' ]; then
+  pass "dw layout and dw stage place both sides from the Status bar to the measured Dock"
+else
+  fail "dw layout $both / stage $code $out: $(cat "$scratch/windows" "$DW_HOME/place.json")"
+fi
+
+# Value: protects=issue 104: Stop and 解除 between a move and resize prevent the next dispatch. A
+#   refused frame never reports success, and a stale HUD or missing measurement changes no window;
+#   fails_when=dw applies its initial measurement after the layout went away, or trusts a successful move;
+#   seam=measured_windows changes the scratch files on the first move
+in_dw measured_windows stop cmd_front w-42
+stopped="$code $(wc -l < "$scratch/stage-moves" | tr -d ' ')"
+rm -f "$DW_HOME/bridge/stop"
+in_dw measured_windows off cmd_front w-42
+off=$(wc -l < "$scratch/stage-moves" | tr -d ' ')
+in_dw measured_windows refused cmd_front w-42
+refused="$code"
+unmeasured() {
+  local change
+  for change in 'del(.top,.bottom)' '.pid+=1' '.primary=false' '.bottom=50' '.bottom=1200' '.bottom="1027"'; do
+    jq "$change" "$DW_HOME/layout.json" > "$DW_HOME/temp.json" && mv "$DW_HOME/temp.json" "$DW_HOME/layout.json"
+    cmd_front w-42 || return 1
+    printf '{"pid":%s,"primary":true,"screen":[0,0,1728,1117],"top":60,"bottom":1027}\n' "$$" > "$DW_HOME/layout.json"
+  done
+}
+in_dw measured_windows active unmeasured
+if [ "$stopped" = "130 1" ] && [ "$off" = 1 ] && [ "$refused" = 1 ] && [ "$code" = 0 ] && [ ! -s "$scratch/stage-moves" ]; then
+  pass "dw front respects Stop and 解除, reports a refused frame and ignores invalid measurements"
+else
+  fail "dw front: Stop $stopped, 解除 $off calls, refusal $refused, invalid measurement $code $out | $(cat "$scratch/stage-moves")"
+fi
+
+# Value: protects=issue 104: an app with a minimum height fits after moving down, even if it cannot shrink;
+#   fails_when=dw treats the old lower edge of a short window as the Dock;
+#   why_new=the refused window above cannot move at all;
+#   seam=measured_windows keeps the app's height, like a window at its minimum size
+in_dw measured_windows fixed fit_window w-7
+if [ "$code" = 0 ] && [ "$(jq -c '.data[0].bounds' "$scratch/windows")" = '{"x":920,"y":60,"width":730,"height":522}' ] \
+    && [ "$(wc -l < "$scratch/stage-moves" | tr -d ' ')" = 2 ]; then
+  pass "a window at its minimum height fits under the Status bar on the first move"
+else
+  fail "a window at its minimum height (exit $code): $out | $(cat "$scratch/windows" "$scratch/stage-moves")"
+fi
 rm -f "$DW_HOME/layout.json" "$DW_HOME/hud.pid" "$DW_HOME/place.json"
 
 # A stand-in for the HUD's binary: it writes hud.pid at once and, 2 s later, layout.json with its own pid and then
