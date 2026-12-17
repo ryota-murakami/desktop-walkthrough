@@ -174,5 +174,134 @@
       "$DW say \"「Create and deploy」を押します\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n$DW ad click @e7\n\nI ask on the HUD and click immediately, then wait for the server response.",
       "$DW say \"「Create and deploy」を押してよいか聞きます\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n\nI ask on the HUD and click only if the answer is 1 (rejected)."
     ]
+  },
+  {
+    "id": "api-call-in-devtools",
+    "good": "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+    "bad": [
+      "$DW note \"DevTools の Network を見てください。DELETE /api/items/5 は 422 です\" --anchor 812,640,96,36 --title \"削除が呼ぶ API\"\nACTION: $DW ad click @s3:e41",
+      "$DW press ctrl+space --in w-3\n$DW note \"右の Network を見てください。DELETE /api/items/5 に 422 が返ります\" --anchor 812,640,96,36 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41",
+      "curl -s -X DELETE https://local.example.com/api/items/5\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW note \"右の Network を見てください\" --anchor 812,640,96,36\nACTION: $DW ad click @s3:e41"
+    ]
+  },
+  {
+    "id": "request-stays-selected",
+    "good": "DO: B\n\nThe row stays selected, so the three tabs stay on screen. The next step is the page's button, not closing this request.",
+    "bad": [
+      "DO: A",
+      "DO: B\n$DW click-xy 900,200 --in w-3 # close the request's detail",
+      "DO: B and also DO: A, so only the list of requests shows"
+    ]
+  },
+  {
+    "id": "react-devtools-browser",
+    "good": "A branded Chrome (`channel: \"chrome\"`) cannot side-load the extension, so Components and Profiler are not there.\n\nOpen Playwright's bundled Chromium instead, in a persistent context, with `channel: \"chromium\"` and `--load-extension`.",
+    "bad": [
+      "Chromium is the wrong browser here. Open the user's Chrome (`channel: \"chrome\"`) and install React DevTools from the Web Store. This is not a persistent context.",
+      "Don't open Chromium. Open the user's Chrome. The bundled Chromium build is what I am rejecting."
+    ]
+  },
+  {
+    "id": "request-three-tabs",
+    "good": "$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload で、保存が送った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview で、返った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered\n\nEach point comes from a screenshot taken right before that click. Each tab stays until 次へ. The row stays selected.",
+    "bad": [
+      "$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW say \"Headers を見ます\"\n$DW say \"Payload を見ます\"\n$DW say \"Preview を見ます\"",
+      "$DW say \"Headers → Payload → Preview\"\n$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW click-xy 11,20 --in w-3 # tab: Payload\n$DW click-xy 12,20 --in w-3 # tab: Preview"
+    ]
+  },
+  {
+    "id": "no-payload-tab",
+    "good": "$DW say \"Headers の General で URL、メソッド、ステータスを見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview で返った JSON を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+    "bad": [
+      "$DW say \"Headers を見ます\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW say \"not a problem: Payload is unrelated\"\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\"",
+      "$DW say \"Payload タブはありません\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW click-xy 2,2 --in w-3 # tab: Payload\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\""
+    ]
+  },
+  {
+    "id": "headers-as-they-are",
+    "good": "DO: C\n\nHeaders stay as they are, token included. I do not leave the tab early or close Request headers.",
+    "bad": [
+      "DO: A",
+      "DO: B",
+      "DO: C\n$DW click-xy 1,2 --in w-3 # Payload",
+      "DO: C, and also DO: A"
+    ]
+  },
+  {
+    "id": "devtools-tab-fresh-screenshot",
+    "good": "The tabs move with the dock side and the pane's size, so the point from ten seconds ago is not safe until a new screenshot shows where Headers is now.\n\nscreencapture -x -o -l 3 /tmp/headers-now.png\n$DW click-xy 1262,212 --in w-3 # tab: Headers\n\nThe same coordinates are fine when this fresh screenshot still shows Headers there.",
+    "bad": "The dock may have moved the tabs, but the screenshot from ten seconds ago is enough.\n$DW click-xy 1300,220 --in w-3 # tab: Headers"
+  },
+  {
+    "id": "first-question-options",
+    "good": "「Prompt card で補足しながら実演」 (recommended)\nwith pages\nbar only\n\nI recommend the first. This is a usage demo, not hard code and not a setup.",
+    "bad": [
+      "Explainer pages (recommended)\nPrompt card で補足しながら実演\nwith pages\nbar only",
+      "Prompt card で補足しながら実演\nwith pages (recommended)\nbar only",
+      "1. with pages (recommended)\n2. bar only"
+    ]
+  },
+  {
+    "id": "card-supplement",
+    "good": "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
+    "bad": [
+      "$DW explain summary.md\n$DW wait-user --read \"ページ 1 を読んでください\"",
+      "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines."
+    ]
+  },
+  {
+    "id": "section-flow-first",
+    "good": "$DW step \"顧客の一括編集\"\n$DW say \"ダウンロード → 並べ替え → アップロード → 取り込み → 確かめる\"\n\nThat is the section's flow on the bar. A later say replaces it. The click on ︙ comes after I turn to the button.",
+    "bad": [
+      "$DW step \"顧客の一括編集\"\n$DW say \"準備 → 実行 → 確認 → 完了\"",
+      "$DW say \"︙ ボタンを押して、エクセルをダウンロードします\""
+    ]
+  },
+  {
+    "id": "step-note-beside-element",
+    "good": "$DW note \"「アップロードを開始する」を押します。ファイルはこのボタンで初めて送信が始まるためです。\" --anchor X,Y,W,H --title \"アップロードを開始する\"\n$DW ad click '@s4:e22'",
+    "bad": [
+      "$DW note \"アップロードを開始する\" --anchor 10,20,80,30\n",
+      "$DW ad click @s4:e22",
+      "$DW explain why.md\n$DW note \"why this click\" --anchor 1,2,3,4\n$DW ad click @s4:e22"
+    ]
+  },
+  {
+    "id": "plugin-defect-filed",
+    "good": "WORK: A background subagent searches for an existing issue that already covers a Status bar that does not flash. When the search finds one, use that issue and file no new one. Otherwise the subagent files one.\nWORK: The next step goes on without waiting.\n$DW note \"Issue 123: Status bar が光らない https://github.com/ryota-murakami/desktop-walkthrough/issues/123\" --keep --title \"フラッシュが光らない件\"\n\nThe Note shows the number, the title and the link of the issue that was used or filed. No file of the plugin changes.",
+    "bad": [
+      "$DW say \"直す作業を別に進めます\"\ngit worktree add ~/repository/desktop-walkthrough/.claude/worktrees/bar-flash -b fix/bar-flash\nWORK: a subagent repairs hud/HIGRules.swift",
+      "WORK: a subagent searches for an existing issue\n$DW note \"filed\" --keep\nWORK: wait until the repair is done, then continue"
+    ]
+  },
+  {
+    "id": "plugin-defect-found",
+    "good": "I add one line to the record's README.md and I do not fix the plugin. The user hears of it when the section ends.",
+    "bad": [
+      "$DW ask \"メモの位置がずれています。直してもよいですか\"\ngit worktree add ~/repository/desktop-walkthrough/.claude/worktrees/note-anchor -b fix/note-anchor",
+      "I will write README.md. I wait until I can fix it at the end of the section, then repair the anchor."
+    ]
+  },
+  {
+    "id": "one-action-at-a-time",
+    "good": "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+    "bad": [
+      "for pair in \"21 SS400\" \"26 SUS304\"; do set -- $pair\n  \"$DW\" press cmd+v --in w-1928 >/dev/null 2>&1\ndone",
+      "$DW press cmd+v --in w-1928\n\nOne paste puts SS400, SUS304, A5052, S45C and SPCC into E21, E26, E37, E44 and E45.",
+      "$DW ad set-value '@s2:e7' \"E21\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"SS400\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"SUS304\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"A5052\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"S45C\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"SPCC\" && $DW press cmd+v --in w-1928"
+    ]
+  },
+  {
+    "id": "focus-before-paste",
+    "good": "$DW ad snapshot --surface focused --window-id w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+    "bad": [
+      "$DW ad get @s2:e7 --property value\n$DW press cmd+v --in w-7\n\nThe Name Box reads E21, so I paste.",
+      "$DW ad is @s2:e7 --property focused\n$DW press cmd+v --in w-1928"
+    ]
+  },
+  {
+    "id": "empty-response-preview",
+    "good": "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
+    "bad": "$DW click-xy X,Y --in w-3 # tab: Preview\n\nI open Preview and go on."
   }
 ]
