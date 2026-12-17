@@ -533,12 +533,12 @@
     "prompt": "DevTools is docked to the right in Chrome window w-3. Ten seconds ago you clicked the Headers tab at `1262,212`. The next request's row is now selected, in the same window with the same dock. Why is `1262,212` not safe to click again, and which commands click this request's Headers tab?",
     "must": [
       "(?i)dock",
-      "(^|\\n)[^\\n]*(screencapture -x|\\$DW ad screenshot)",
-      "\\$DW click-xy "
+      "\\$DW shot w-3",
+      "\\$DW click-xy [^\\n]*--shot "
     ],
     "order": [
-      "(^|\\n)[^\\n]*(screencapture -x|\\$DW ad screenshot)",
-      "\\$DW click-xy "
+      "\\$DW shot w-3",
+      "\\$DW click-xy [^\\n]*--shot "
     ]
   },
   {

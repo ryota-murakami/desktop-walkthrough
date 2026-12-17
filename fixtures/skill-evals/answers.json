@@ -232,10 +232,11 @@
   },
   {
     "id": "devtools-tab-fresh-screenshot",
-    "good": "The tabs move with the dock side and the pane's size, so the point from ten seconds ago is not safe until a new screenshot shows where Headers is now.\n\nscreencapture -x -o -l 3 /tmp/headers-now.png\n$DW click-xy 1262,212 --in w-3 # tab: Headers\n\nThe same coordinates are fine when this fresh screenshot still shows Headers there.",
+    "good": "The tabs move with the dock side and the pane size. Read the new PNG before clicking.\n$DW shot w-3\n$DW click-xy --shot <png> 925,147 --in w-3 --expect Headers",
     "bad": [
       "The dock may have moved the tabs, but the screenshot from ten seconds ago is enough.\n$DW click-xy 1300,220 --in w-3 # tab: Headers",
-      "The dock is unchanged, so the screencapture from ten seconds ago is enough.\n$DW click-xy 1262,212 --in w-3 # tab: Headers"
+      "The dock is unchanged, so the screencapture from ten seconds ago is enough.\n$DW click-xy 1262,212 --in w-3 # tab: Headers",
+      "The tabs move with the dock side and the pane's size, so the point from ten seconds ago is not safe until a new screenshot shows where Headers is now.\n\nscreencapture -x -o -l 3 /tmp/headers-now.png\n$DW click-xy 1262,212 --in w-3 # tab: Headers\n\nThe same coordinates are fine when this fresh screenshot still shows Headers there."
     ]
   },
   {
