@@ -2248,12 +2248,13 @@ shot_point() {
 expect_at_point() {
   local xy="$1" name="$2" hud actual
   hud=$(hud_binary) || die "could not build the HUD for the Accessibility check"
+  grep -qF -- '--element-at' "$hud" || die "the HUD has no --element-at mode: rebuild it before clicking"
   actual=$("$hud" --element-at "${xy%,*}" "${xy#*,}") || die "no accessible element at $xy: check Accessibility permission"
   [ "$actual" = "$name" ] || die "refused: expected '$name' at $xy, found '$actual'"
 }
 
 cmd_click_xy() (
-  local shot="" expected="" xy="" target="" result
+  local shot="" expected="" xy="" target="" result pixel=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --shot) shot="${2:?--shot needs the PNG from dw shot}"; shift 2 ;;
@@ -2270,8 +2271,17 @@ cmd_click_xy() (
   trap 'rm -f "$DW_HOME/mirror-suspend"' EXIT
   sleep 0.45
   yield_to_user
-  if [ -n "$shot" ]; then xy=$(shot_point "$shot" "$target" "$xy") || exit 1; fi
-  if [ -n "$expected" ]; then expect_at_point "$xy" "$expected"; fi
+  if [ -n "$shot" ]; then
+    pixel="$xy"
+    xy=$(shot_point "$shot" "$target" "$pixel") || exit 1
+  fi
+  if [ -n "$expected" ]; then
+    expect_at_point "$xy" "$expected"
+    # The AX lookup can take seconds. Its answer only applies to this window at this position.
+    if [ -n "$shot" ] && [ "$(shot_point "$shot" "$target" "$pixel")" != "$xy" ]; then
+      die "the window changed during the Accessibility check: take another shot"
+    fi
+  fi
   require_focus --in "$target"
   yield_to_user
   result=$(ad --headed mouse-click --xy "$xy") || die "click failed: $result"

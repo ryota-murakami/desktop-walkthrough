@@ -1356,16 +1356,18 @@ shot_stand_ins() {
       printf 'pixelWidth: 3200\npixelHeight: 1600\n'
     fi
   }
-  hud_binary() { echo shot_hit; }
-  shot_hit() {
-    [ -f "$DW_HOME/mirror-suspend" ] && [ "$*" = "--element-at 360 460" ] || return 1
-    echo B4
-  }
+  hud_binary() { echo "$DW_HOME/shot_hit"; }
   ad() { echo "$*" >> "$DW_HOME/clicks"; echo '{"ok":true}'; }
   "$@"
 }
 shot_home="$scratch/shot home"
 mkdir -p "$shot_home"
+cat > "$shot_home/shot_hit" <<'HIT'
+#!/bin/bash
+[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 460" ] || exit 1
+echo B4
+HIT
+chmod +x "$shot_home/shot_hit"
 TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw shot_stand_ins cmd_shot w-1928
 shot_png="$out"
 shot_click() {
