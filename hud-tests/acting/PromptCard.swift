@@ -384,7 +384,8 @@ extension ActingCheck {
             expect.equal(lateRemembered, "次へ | \(lateLine) | \(lateEnd)", "what is remembered of the late answer")
             expect.equal(takeBackRemembered, "続ける | \(takeBackLine) | \(takeBackEnd)", "what is remembered of the answer taken back")
             expect.equal([feedbackLine, lateLine, takeBackLine],
-                         ["[HUD] フィードバック「読んでいます」", "[HUD] 🙋 解説 7 を読んでください → 「次へ」を押しました", "[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"],
+                         ["[HUD] フィードバック「読んでいます」（確認「🙋 解説 7 を読んでください」は開いたままです）",
+                          "[HUD] 🙋 解説 7 を読んでください → 「次へ」を押しました", "[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"],
                          "the three lines the controls wrote into the inbox")
             expect.equal(afterFeedbackFailed, [notArrived("読んでいます"), "次へ"],
                          "the bar's line and the input it follows after the button's line was given up: the answer pressed since keeps its progress")
