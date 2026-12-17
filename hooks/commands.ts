@@ -305,6 +305,9 @@ const OPAQUE_PROGRAMS: ReadonlySet<string> = new Set([
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 const LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set(['start', 'resume', 'end', 'clear'])
 
+/** In a command that cannot be read word by word: `dw` by its name or by the manual's `$DW` / `${DW}`, up to its first argument. */
+const DW_IN_TEXT = `(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+`
+
 /**
  * In a command that cannot be read word by word: the pattern for text that looks like one of the given `dw`
  * commands, or like `agent-desktop`. `dw` is found by its name or by the manual's `$DW` / `${DW}` (so
@@ -317,9 +320,7 @@ const LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set(['start', 'resume', '
  */
 function actingText(subcommands: Iterable<string>): RegExp {
   const names = [...subcommands].join('|')
-  return new RegExp(
-    `agent-desktop|(?:(?:^|[\\s;&|(/"'\`])dw|\\$\\{?DW\\}?)["']?\\s+(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`,
-  )
+  return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})(?:\\s|$)|note\\s[^;&|\\n]*--code(?:[\\s=]|$))`)
 }
 
 /** Text that looks like a command that waits while the user types. */
@@ -327,6 +328,9 @@ const ACTING_TEXT = actingText(HELD_SUBCOMMANDS)
 
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
 const APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)))
+
+/** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
+const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)(?:\\s|$)`)
 
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd: SimpleCommand): boolean {
@@ -408,16 +412,21 @@ export function actsOnAnApp(command: string): boolean {
  * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
  *
  * @param command - The command's text.
- * @returns True when one of its simple commands is `dw start` or `dw resume`.
+ * @returns True when one of its simple commands is `dw start` or `dw resume`, or runs another program (`command`,
+ *   `env`, `bash -c`) and the text looks like one of the two.
  *
  * @example
- * startsAWalkthrough('$DW start --name demo && $DW front w-42')   // true
- * startsAWalkthrough('$DW say "dw start は済んでいます"')            // false
+ * startsAWalkthrough('$DW start --name demo && $DW front w-42')          // true
+ * startsAWalkthrough('command "$DW" start --name demo && "$DW" front x') // true
+ * startsAWalkthrough('$DW say "dw start は済んでいます"')                   // false
  */
 export function startsAWalkthrough(command: string): boolean {
   // Asked of every Bash call of every session: a command without either word is not read word by word
   if (!/\b(?:start|resume)\b/.test(command)) return false
-  return simpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))
+  const commands = simpleCommands(command)
+  if (commands.some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))) return true
+  // Behind a program that runs another, the start is not in the words: the text is looked at, as for a command that acts
+  return commands.some(isOpaque) && STARTING_TEXT.test(command)
 }
 
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */

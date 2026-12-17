@@ -65,6 +65,8 @@ export interface RulesRecord {
   why: RulesWhy
   files: { name: string; chars: number }[]
   missing: string[]
+  /** Claude Code: the id of the appended row, by which the Bridge asks the conversation where the row stands. */
+  row?: string
 }
 
 /** How the rules message begins: by this a bridge tells it from a message the person wrote. */
@@ -222,6 +224,7 @@ export function parseRulesRecord(text: string): RulesRecord | undefined {
     why: 'why' in value && isRulesWhy(value.why) ? value.why : 'start',
     files: 'files' in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
     missing: 'missing' in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === 'string') : [],
+    ...('row' in value && typeof value.row === 'string' ? { row: value.row } : {}),
   }
 }
 
@@ -251,6 +254,20 @@ export function rulesHandedLine(plugin: string): string {
  */
 export function rulesOwnCallLine(plugin: string): string {
   return `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`
+}
+
+/**
+ * The answer to a subagent's command that acts in a walkthrough: the rules are in the main conversation alone.
+ *
+ * @param plugin - The plugin's name.
+ * @returns The line.
+ *
+ * @example
+ * rulesSubagentLine('desktop-walkthrough')
+ * // => 'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.'
+ */
+export function rulesSubagentLine(plugin: string): string {
+  return `${plugin}: a subagent does not hold the rules of this walkthrough, so it may not act on another app. Hand this step back to the main conversation.`
 }
 
 /**

@@ -12,9 +12,10 @@ import {
   rulesMessage,
   rulesOwnCallLine,
   rulesRetryLine,
+  rulesSubagentLine,
 } from './rules'
 import type { RuleText, RulesMessage, RulesWhy } from './rules'
-import { forgetRules, readRulesState, resetRulesRecord, writeRulesHanded } from './rulesRecord'
+import { forgetRules, lookAgainAtRules, readRulesState, resetRulesRecord, writeRulesHanded } from './rulesRecord'
 import {
   awaitTimingReply,
   dropTimingPrompt,
@@ -83,6 +84,17 @@ type Paths = {
 }
 
 type FeedEntry = { role: 'you' | 'agent' | 'tool' | 'hud'; text: string; ts: number }
+/** The hand-overs of the rules that failed in a row, for one session. */
+type RulesTries = {
+  /** The session the count belongs to: `/clear` gives the session a new id without a new start. */
+  session: string
+  /** How many hand-overs failed in a row; at {@link RULES_FAILURE_LIMIT} no more are tried. */
+  failures: number
+  /** Why the last one failed, for the line the agent reads. */
+  reason: string
+  /** True once the agent was told to read the rules itself: only then do the commands that act run without them. */
+  told: boolean
+}
 type RunningTool = { id: number; toolClass: ToolClass; startedAt: number }
 
 /** Bridge state; module variables start over on every reload, the files carry what the HUD needs. */
@@ -109,10 +121,8 @@ const S = {
   errorWriteChain: Promise.resolve(),
   /** The hand-over of the rules that is running: a second check waits for it and appends nothing again. */
   rulesHandOver: undefined as Promise<void> | undefined,
-  /** Hand-overs of the rules that failed in a row; at the limit the commands that act are run again. */
-  rulesFailures: 0,
-  /** Why the last hand-over failed, for the line the agent reads. */
-  rulesFailure: '',
+  /** The failed hand-overs of one session ({@link rulesTries}). */
+  rulesTries: undefined as RulesTries | undefined,
 }
 
 /** Reset in-memory session state on session start or reload. */
@@ -138,8 +148,7 @@ function resetSessionState() {
   S.toolSyncChain = Promise.resolve()
   S.errorWriteChain = Promise.resolve()
   S.rulesHandOver = undefined
-  S.rulesFailures = 0
-  S.rulesFailure = ''
+  S.rulesTries = undefined
   resetRulesRecord()
 }
 
@@ -285,47 +294,69 @@ async function composeRules($: EngineInterface): Promise<RulesMessage> {
 }
 
 /**
+ * The count of failed hand-overs for the session as it is now.
+ *
+ * A session's id changes at `/clear` with no new start, so the count is kept by id: a new conversation begins at
+ * none. Called by {@link handRulesOver}, {@link handRulesOverIfDue} and {@link holdForRules}.
+ */
+async function rulesTries($: EngineInterface): Promise<RulesTries> {
+  const session = await $.session.id()
+  if (S.rulesTries?.session !== session) S.rulesTries = { session, failures: 0, reason: '', told: false }
+  return S.rulesTries
+}
+
+/**
  * Hand the rules of the walkthrough to this session as one message (issue 101).
  *
  * Why it exists: a rule file the agent must choose to read is skipped. The message is appended to the running
- * session, so the model's next request holds every rule file whole and the agent does nothing for it.
+ * session, so a request of the model soon holds every rule file whole and the agent does nothing for it.
  * Called after the tool call that made this session the owner, at a turn's start, before a command that acts and
  * after a compaction. One hand-over runs at a time: a second call while one runs returns that one.
- * A failure (the append is denied or throws) leaves the rules at `none`, counts in `S.rulesFailures` and writes a
- * line into `bridge/errors.txt`; the next call tries again.
+ * A failure (the list cannot be read, the append is denied or throws) leaves the rules at `none`, is counted
+ * ({@link rulesTries}) and written into `bridge/errors.txt`; the next call tries again.
  *
  * @param why - What made the hand-over due; kept in the record.
- * @returns Resolves once the message is appended and the record written, or the failure is noted.
+ * @returns Resolves once the message is appended and recorded, or the failure is noted.
  */
 function handRulesOver($: EngineInterface, why: RulesWhy): Promise<void> {
   if (S.rulesHandOver !== undefined) return S.rulesHandOver
   const run = async () => {
     const p = await paths($)
+    const tries = await rulesTries($)
     try {
       const message = await composeRules($)
-      // The name is how the row is found again (conversationHoldsTheRules); the terminal draws its first line, dim
-      const result = (await $.session.append({
+      // The name is how the row is found again once the engine stored it under a new id (rulesRecord.ts); the
+      // terminal draws the row's first line, dim
+      const appended = await $.session.append({
         message: { type: 'user', name: 'desktop-walkthrough.rules', content: [{ type: 'text', text: message.text }] },
-      })) as { deny?: string } | undefined
-      if (result?.deny !== undefined) throw new Error(`session.append denied: ${result.deny}`)
-      S.rulesFailures = 0
-      // The walkthrough may have been taken over while the files were read: its record is not this session's to write
-      if (!(await isOwner($))) return
-      await writeRulesHanded($, {
-        session: await $.session.id(),
-        state: 'handed',
-        at: Date.now(),
-        why,
-        files: message.files,
-        missing: message.missing,
       })
+      if (appended?.deny !== undefined) throw new Error(`session.append denied: ${appended.deny}`)
+      tries.failures = 0
+      try {
+        await writeRulesHanded(
+          $,
+          {
+            session: tries.session,
+            state: 'handed',
+            at: Date.now(),
+            why,
+            files: message.files,
+            missing: message.missing,
+            ...(appended?.uuid === undefined ? {} : { row: appended.uuid }),
+          },
+          () => isOwner($),
+        )
+      } catch (err: unknown) {
+        // The message is appended and remembered by this process: only the copy on file is missing
+        await appendError($, p.errors, `rules: the record could not be written (${err instanceof Error ? err.message : String(err)})`)
+      }
       if (message.missing.length > 0) {
         await appendError($, p.errors, `rules: not handed over, missing: ${message.missing.join(', ')} (scripts/rules)`)
       }
     } catch (err: unknown) {
-      S.rulesFailures += 1
-      S.rulesFailure = err instanceof Error ? err.message : String(err)
-      await appendError($, p.errors, `rules: the hand-over failed (${S.rulesFailure})`)
+      tries.failures += 1
+      tries.reason = err instanceof Error ? err.message : String(err)
+      await appendError($, p.errors, `rules: the hand-over failed (${tries.reason})`)
     }
   }
   const handOver = run().finally(() => {
@@ -336,47 +367,28 @@ function handRulesOver($: EngineInterface, why: RulesWhy): Promise<void> {
 }
 
 /**
- * True while the conversation holds the rules message, or still waits to be sent it.
+ * Hand the rules over when this session owns a walkthrough and its conversation does not hold them.
  *
- * Why it exists: the record says what the Bridge did, not what the conversation still holds. A rewind cuts the
- * message out, and a restart loses a message that still waited; the record then says more than is true.
- * Called by {@link handRulesOverIfDue}, once a turn.
- *
- * @returns False when no row of the name is in the conversation, or the read is refused.
- */
-async function conversationHoldsTheRules($: EngineInterface): Promise<boolean> {
-  try {
-    const rows = await $.session.messages({ name: 'desktop-walkthrough.rules' })
-    return Array.isArray(rows) && rows.length > 0
-  } catch {
-    return false
-  }
-}
-
-/**
- * Hand the rules over when this session owns a live walkthrough and its conversation does not hold them.
- *
- * Called after the call that ran `dw start` or `dw resume`, so the model's next request has the rules, and at a
- * turn's start, for a conversation that lost them between turns (a rewind, a restart, a failed hand-over).
- * After {@link RULES_FAILURE_LIMIT} failures in a row nothing more is tried here (a command that acts tells the agent).
+ * Called after the call that ran `dw start` or `dw resume`, so that the model's next request has the rules, and at
+ * a turn's start, where the conversation is looked at again: a rewind or a restart may have taken the message away.
+ * Ownership alone decides (a HUD that did not start is a reason to have the rules, not to go without them).
+ * After {@link RULES_FAILURE_LIMIT} failures in a row nothing more is tried here: {@link holdForRules} tells the agent.
  */
 async function handRulesOverIfDue($: EngineInterface): Promise<void> {
-  if (S.rulesFailures >= RULES_FAILURE_LIMIT) return
-  if (!(await isActive($))) return
-  if ((await readRulesState($)) === 'none') return handRulesOver($, 'start')
-  if (await conversationHoldsTheRules($)) return
-  // The record says they were handed over, the conversation does not hold them
-  await forgetRules($)
-  await handRulesOver($, 'lost')
+  if (!(await isOwner($))) return
+  if ((await rulesTries($)).failures >= RULES_FAILURE_LIMIT) return
+  const state = await lookAgainAtRules($, () => isOwner($))
+  if (state === 'none') await handRulesOver($, 'start')
+  else if (state === 'lost') await handRulesOver($, 'lost')
 }
 
 /**
  * Decide whether a command that acts may run, by where the rules stand (issue 101).
  *
- * A command that acts is run only while the rules are `in force`: a request was sent after the message was
- * appended. In `none` the message is appended first; in `handed` nothing is appended again, so two tool calls of
- * one response cannot slip an action in between the append and the request that carries it.
- * Called by the `tool.call` hook for the owner's session, after the stop check.
+ * A command that acts is run only while the rules are `in force`: the conversation holds a row after the rules
+ * message, so a request carried it. In `none` the message is appended first; in `handed` nothing is appended
+ * again, so two tool calls of one response cannot slip an action in between the append and the request that
+ * carries it. Called by the `tool.call` hook for the main conversation of the owner's session, after the stop check.
  *
  * @returns
  * - undefined: the command may run (the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT}
@@ -384,15 +396,20 @@ async function handRulesOverIfDue($: EngineInterface): Promise<void> {
  * - the line the call is answered with instead of running
  */
 async function holdForRules($: EngineInterface): Promise<string | undefined> {
-  const state = await readRulesState($)
+  const state = await readRulesState($, () => isOwner($))
   if (state === 'in force') return undefined
   if (state === 'handed') return rulesHandedLine($.plugin.name)
-  // Told once already: a walkthrough is not left stuck behind a hand-over that cannot be made
-  if (S.rulesFailures >= RULES_FAILURE_LIMIT) return undefined
-  await handRulesOver($, 'before acting')
-  if (S.rulesFailures >= RULES_FAILURE_LIMIT) return rulesFailedLine($.plugin.name, S.rulesFailure)
-  if (S.rulesFailures > 0) return rulesRetryLine($.plugin.name, S.rulesFailure)
-  return rulesHandedLine($.plugin.name)
+  const tries = await rulesTries($)
+  if (tries.failures < RULES_FAILURE_LIMIT) {
+    await handRulesOver($, 'before acting')
+    if (tries.failures === 0) return rulesHandedLine($.plugin.name)
+    if (tries.failures < RULES_FAILURE_LIMIT) return rulesRetryLine($.plugin.name, tries.reason)
+  }
+  // The hand-over cannot be made. The agent is told once to read the rules itself; only then do the commands run:
+  // a walkthrough is not left stuck, and the agent never acts without having been told
+  if (tries.told) return undefined
+  tries.told = true
+  return rulesFailedLine($.plugin.name, tries.reason)
 }
 
 /** End the main loop's running turn, the id taken from memory or from the state file. */
@@ -434,6 +451,9 @@ async function writeState($: EngineInterface) {
     at: Date.now(),
     // Tells StatusHUD this Bridge maintains `bridge/tool-running` so it can tell thinking from acting
     tools: true,
+    // Tells `dw start` that this Bridge hands the rules of a walkthrough to the agent (issue 101): a session that
+    // loaded the plugin before that answers without it, and dw start then says what to do
+    rules: true,
   }
   await $.fs.write((await paths($)).state, JSON.stringify(state))
 }
@@ -1096,9 +1116,9 @@ export const register: Register = on => {
         // A new turn starts as "other work" until a tool call or `dw` says more
         await $.fs.write((await paths($)).toolClass, 'other').catch(() => undefined)
         await writeState($)
-        // A turn that begins without the rules (a rewind, a restart, a hand-over that failed) gets them first
-        await handRulesOverIfDue($)
       }
+      // A turn that begins without the rules (a rewind, a restart, a hand-over that failed) gets them first
+      await handRulesOverIfDue($)
     }
     return next(e)
   })
@@ -1109,7 +1129,7 @@ export const register: Register = on => {
     const compacted = await next(e)
     if (e.agentId === undefined && e.trigger !== 'precompute' && compacted.skip === undefined) {
       await forgetRules($)
-      if (await isActive($)) await handRulesOver($, 'compaction')
+      if (await isOwner($)) await handRulesOver($, 'compaction')
     }
     return compacted
   })
@@ -1126,6 +1146,9 @@ export const register: Register = on => {
         await writeState($)
         await syncFeed($).catch(() => undefined)
       }
+      // The request that carried the rules may be the turn's last, with no command after it: the record on file,
+      // which `dw rules` shows, follows the conversation at the turn's end (rules in force are not looked up again)
+      if (await isOwner($)) await readRulesState($, () => isOwner($)).catch(() => undefined)
     }
     return done
   })
@@ -1164,14 +1187,20 @@ export const register: Register = on => {
     if (startsWalkthrough && actsOnAnApp(command)) {
       return { deny: rulesOwnCallLine($.plugin.name) }
     }
+    // A subagent's conversation never holds the rules of the walkthrough (and ⏹ Stop does not reach it): what acts
+    // on another app belongs to the main conversation
+    if (e.agentId !== undefined && command !== '' && actsOnAnApp(command) && (await isOwner($))) {
+      return { deny: rulesSubagentLine($.plugin.name) }
+    }
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
     if (e.agentId === undefined && (await isOwner($))) {
       if (await isStopOn($)) {
         await abortRunningTurn($)
         return { deny: `${$.plugin.name}: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.` }
       }
-      // A command that acts on another app runs only while the rules of the walkthrough are in force
-      if (actsOnAnApp(command) && (await isHudAlive($))) {
+      // A command that acts on another app runs only while the rules of the walkthrough are in force (whether a
+      // HUD runs or not: a walkthrough whose HUD did not start needs its rules all the more)
+      if (actsOnAnApp(command)) {
         const held = await holdForRules($)
         if (held !== undefined) return { deny: held }
       }
