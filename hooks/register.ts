@@ -132,6 +132,8 @@ const S = {
   controlOffset: -1,
   // A new turn can start before its Prompt returns. Track each submission until its cursor is saved.
   pendingPrompts: new Map<StopBoundary, string>(),
+  // A queued Prompt cannot retire its predecessor's Stop until that turn ends.
+  queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number } | undefined,
   anchoredOwnerKey: undefined as string | undefined,
   controlAnchoredKey: undefined as string | undefined,
   inboxAnchoredKey: undefined as string | undefined,
@@ -173,6 +175,7 @@ function resetSessionState() {
   S.inboxOffset = -1
   S.controlOffset = -1
   S.pendingPrompts.clear()
+  S.queuedPrompt = undefined
   S.anchoredOwnerKey = undefined
   S.controlAnchoredKey = undefined
   S.inboxAnchoredKey = undefined
@@ -781,6 +784,14 @@ async function captureStopBoundary($: EngineInterface, controlPath: string): Pro
  */
 async function commitSupersededControls($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary, through: number) {
   if (through <= 0 || !(await isSameOwner($, p, ownerKey)) || S.stopSeq !== boundary.stopSeq) return
+  // A queued Prompt lifts the switch, but Stop must still abort the active turn.
+  // Keep the furthest complete record if two submissions finish out of order.
+  if (boundary.runningTurn !== undefined && boundary.runningTurn === S.runningTurn) {
+    if (S.queuedPrompt?.ownerKey !== ownerKey || S.queuedPrompt.through < through) {
+      S.queuedPrompt = { boundary, ownerKey, through }
+    }
+    return
+  }
   S.controlOffset = S.controlAnchoredKey === ownerKey ? Math.max(S.controlOffset, through) : through
   S.controlAnchoredKey = ownerKey
   await commitCursor($, p, ownerKey, 'control')
@@ -850,10 +861,7 @@ async function liftStopIfSuperseded(
     // If Stop still stands, its command must remain available to the poller.
     return
   }
-  // Lifting the switch for a queued Prompt must still let Stop abort the ongoing turn.
-  if (boundary.runningTurn === undefined || boundary.runningTurn !== S.runningTurn) {
-    await commitSupersededControls($, p, ownerKey, boundary, through)
-  }
+  await commitSupersededControls($, p, ownerKey, boundary, through)
   await writeState($).catch(() => undefined)
 }
 
@@ -1476,10 +1484,16 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
+      const queued = S.queuedPrompt
+      S.queuedPrompt = undefined
       S.runningTurn = undefined
       S.runningTools = []
       noteTurnComplete()
       noteTimingTurnEnd($)
+      // The turn may finish between control polls. Save the cursor before the next turn or a reload.
+      if (queued && queued.boundary.runningTurn === e.turnId) {
+        await commitSupersededControls($, await paths($), queued.ownerKey, queued.boundary, queued.through)
+      }
       if (await isActive($)) {
         await syncToolRunning($, await paths($))
         await writeState($)
@@ -1507,7 +1521,7 @@ export const register: Register = on => {
       const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
       if (dropped) dropTimingPrompt(staged)
       if (!dropped && ownerKey !== undefined && boundary !== undefined) {
-        if (boundary.runningTurn === undefined) await consumePendingResume($, p, ownerKey, boundary)
+        await consumePendingResume($, p, ownerKey, boundary)
         if (await isStopOn($)) await liftStopIfSuperseded($, p, boundary, ownerKey, false)
       }
       return result
