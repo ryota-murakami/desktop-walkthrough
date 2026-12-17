@@ -415,6 +415,8 @@ export function actsOnAnApp(command: string): boolean {
  * startsAWalkthrough('$DW say "dw start は済んでいます"')            // false
  */
 export function startsAWalkthrough(command: string): boolean {
+  // Asked of every Bash call of every session: a command without either word is not read word by word
+  if (!/\b(?:start|resume)\b/.test(command)) return false
   return simpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))
 }
 

@@ -1096,9 +1096,9 @@ export const register: Register = on => {
         // A new turn starts as "other work" until a tool call or `dw` says more
         await $.fs.write((await paths($)).toolClass, 'other').catch(() => undefined)
         await writeState($)
+        // A turn that begins without the rules (a rewind, a restart, a hand-over that failed) gets them first
+        await handRulesOverIfDue($)
       }
-      // A turn that begins without the rules (a compaction between turns, a plugin loaded anew) gets them first
-      await handRulesOverIfDue($)
     }
     return next(e)
   })
@@ -1157,9 +1157,11 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
     const command = e.tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
+    // Asked of every Bash call of every session: read once here
+    const startsWalkthrough = e.agentId === undefined && startsAWalkthrough(command)
     // A walkthrough starts in a call of its own: the session owns it only once that call ran, so an action in the
     // same call would run before anyone could hand it the rules (issue 101)
-    if (e.agentId === undefined && startsAWalkthrough(command) && actsOnAnApp(command)) {
+    if (startsWalkthrough && actsOnAnApp(command)) {
       return { deny: rulesOwnCallLine($.plugin.name) }
     }
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
@@ -1202,7 +1204,7 @@ export const register: Register = on => {
     const result = await next(e)
     // The call that ran `dw start` or `dw resume` made this session the owner: its rules follow it at once, so the
     // model's next request has them (no other call is looked at: this hook runs in every session)
-    if (e.agentId === undefined && startsAWalkthrough(command)) await handRulesOverIfDue($)
+    if (startsWalkthrough) await handRulesOverIfDue($)
     return result
   })
 

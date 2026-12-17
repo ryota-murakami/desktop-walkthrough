@@ -911,6 +911,7 @@ function actsOnAnApp(command) {
 * startsAWalkthrough('$DW say "dw start は済んでいます"')            // false
 */
 function startsAWalkthrough(command) {
+	if (!/\b(?:start|resume)\b/.test(command)) return false;
 	return simpleCommands(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"));
 }
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
@@ -2896,7 +2897,13 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const pendingInbox = peekInboxPrompts(p);
 		const rules = hudUp ? dueRules(p, sid, now(), deps) : void 0;
 		if (pendingInbox) {
-			const delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
+			let delivered;
+			try {
+				delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
+			} catch (err) {
+				if (rules !== void 0) noteRulesFailure(p, sid, err);
+				throw err;
+			}
 			rules?.commit();
 			return delivered;
 		}

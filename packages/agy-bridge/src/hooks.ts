@@ -703,25 +703,32 @@ export function handleHookEvent(
 
     // Step 4: decide inject vs terminate vs continue
     if (pendingInbox) {
-      const delivered = publishInboxDelivery(
-        p,
-        event,
-        {
-          injectSteps: [
-            ...(rules === undefined ? [] : [rules.step]),
-            { userMessage: formatInjectedPrompts(pendingInbox.texts) },
-          ],
-        },
-        pendingInbox,
-        sid,
-        activeTurnId,
-        prevSeq,
-        payload.transcriptPath,
-        hudUp,
-        isNewTurn,
-        deps,
-        now,
-      )
+      let delivered: HookResponse
+      try {
+        delivered = publishInboxDelivery(
+          p,
+          event,
+          {
+            injectSteps: [
+              ...(rules === undefined ? [] : [rules.step]),
+              { userMessage: formatInjectedPrompts(pendingInbox.texts) },
+            ],
+          },
+          pendingInbox,
+          sid,
+          activeTurnId,
+          prevSeq,
+          payload.transcriptPath,
+          hudUp,
+          isNewTurn,
+          deps,
+          now,
+        )
+      } catch (err) {
+        // The output could not be written: the rules did not reach the conversation either
+        if (rules !== undefined) noteRulesFailure(p, sid, err)
+        throw err
+      }
       // The output is written: the rules reached the conversation with the person's message
       rules?.commit()
       return delivered

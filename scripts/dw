@@ -6196,8 +6196,8 @@ cmd_rules() {
     fi
   done < <(rules_list)
   # The last hand-over, as a bridge recorded it (only a bridge writes the record)
+  [ ! -s "$BRIDGE/rules.json" ] || need jq
   if [ -s "$BRIDGE/rules.json" ] && record_sid=$(jq -r '.session // empty' "$BRIDGE/rules.json" 2>/dev/null) && [ -n "$record_sid" ]; then
-    need jq
     sid=$(session_id)
     state=$(jq -r '.state // "?"' "$BRIDGE/rules.json")
     at=$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")
