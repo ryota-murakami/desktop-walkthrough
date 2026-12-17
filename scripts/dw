@@ -1549,7 +1549,10 @@ cmd_say() {
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
-  printf '%s\n' "$text" > "$DW_HOME/status.txt"
+  if ! printf '%s\n' "$text" > "$DW_HOME/status.txt"; then
+    echo "dw: the line was not shown ($DW_HOME/status.txt could not be written)" >&2
+    return 1
+  fi
   printf '%s %s\n' "$(date +%H:%M:%S)" "$text" >> "$DW_HOME/narration.log"
   [ -n "${DW_JOURNAL_SKIP:-}" ] || journal "▶ $*"
 }
@@ -1593,6 +1596,9 @@ cmd_step() {
       release_lock 5
       echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2; return 1
     fi
+    # The section has changed. The previous flow must not stay and be shown under the new name when
+    # the steps folder cannot be cleared (the command then returns before the flow is written again)
+    rm -f "$DW_HOME/flow.txt"
     if ! steps_clear; then
       release_lock 5
       echo "dw: the section is \"$section\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2; return 1
@@ -1600,10 +1606,9 @@ cmd_step() {
     release_lock 5
   elif ! printf '%s' "$section" > "$DW_HOME/step" 2>/dev/null; then
     echo "dw: the section was not changed ($DW_HOME/step could not be written)" >&2; return 1
+  else
+    rm -f "$DW_HOME/flow.txt"
   fi
-  # A step with no flow drops the previous section's. Done after the section is written, so a refused line
-  # above leaves the old flow in place
-  [ "$have_flow" = 1 ] || rm -f "$DW_HOME/flow.txt"
   dir=$(record_dir)
   [ -n "$dir" ] && journal_writable "$dir" && printf '\n## %s\n\n' "$section" >> "$dir/journal.md"
   if [ "$have_flow" = 1 ]; then said="$flow"; else said="$section"; fi
