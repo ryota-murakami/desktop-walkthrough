@@ -59,6 +59,7 @@ export function resolvePaths(customHome?: string): BridgePaths {
     transcriptCache: path.join(bridge, 'transcript-cache.json'),
     lock: path.join(bridge, 'bridge.lock'),
     rules: path.join(bridge, 'rules.json'),
+    rulesCheckpoint: path.join(bridge, 'rules-checkpoint.json'),
     rulesFailed: path.join(bridge, 'rules-failed.json'),
   }
 }

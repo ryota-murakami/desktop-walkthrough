@@ -6324,10 +6324,8 @@ rules_line() {
   # answers too, and hands over nothing (Antigravity's bridge is started anew for every hook)
   elif [ "$harness" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
-  # The record says the conversation holds them only when a request carried the message ("in force"), and on
-  # Antigravity only for two hours (RULES_AGE_LIMIT_MS of hooks/rules.ts): after that its bridge hands them over again
-  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg harness "$harness" \
-      '.session == $sid and .state == "in force" and ($harness != "antigravity" or (now * 1000 - (.at // 0)) <= 7200000)' \
+  # Both bridges keep a hand-over until the conversation changes. Elapsed time says nothing about compaction.
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' \
       "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
