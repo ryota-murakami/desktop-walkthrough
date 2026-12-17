@@ -208,8 +208,8 @@ extension HUD {
 
     /// The line of the card on screen, when that card carries one.
     ///
-    /// Why it exists: `refresh` chooses the bar's sentence before `updateAsk` reads `ask.json`, so it
-    /// uses the line kept at the previous look. A card shows its line one look after it opens.
+    /// Called by `refresh` just after `updateAsk`. A second read of `ask.json` could give the
+    /// Status bar the instructions for a different card from the one whose buttons are visible.
     ///
     /// @returns The card's `line`, or nil when no card is open or the card has no line.
     func openCardLine() -> String? {

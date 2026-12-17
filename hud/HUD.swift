@@ -1261,6 +1261,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // overwrite the frames it asks for
         if !isMovingSurfaces { applyPlaceRequest() }
         syncModState()
+        // The Prompt card follows the current Note or Explainer. Read its buttons and its line
+        // together before choosing the sentence for this refresh of the Status bar.
+        explainer.refresh()
+        notePopup.refresh()
+        codePreviews.refresh()
+        updateAsk()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
@@ -1303,9 +1309,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects())
         }
         settingsButton.isActive = settingsCard.isOpen
-        explainer.refresh()
-        notePopup.refresh()
-        codePreviews.refresh()
         // A changed mode's line is spoken there, in one sentence with a change of hands
         applyActivity(currentActivity(), modeLine: modeChanged ? choice.sentence : nil)
         updateMirrorVisibility()
@@ -1314,7 +1317,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainButton.isActive = explainer.isInSight
         mirrorButton.isActive = settings.isOn("mirror.visible") && !mirror.isOnAnotherSpace
         showDraftOnMirrorButton()
-        updateAsk()
         settingsCard.follow()
         // A bar dragged, resized or moved by a layout: dw's file and the Layout row say where it is now. Not while
         // the surfaces move: the bar's frame is then a step of the move, and the move writes the file at its end

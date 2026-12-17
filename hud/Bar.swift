@@ -84,6 +84,8 @@ final class StatusLabel: NSView {
         let ellipsis = "…"
         let ellipsisWidth = textWidth(ellipsis)
         let source = flat as NSString
+        // Each fit check uses a UTF-16 offset into the same sentence, including retries with more rows.
+        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: flat, attributes: [.font: font]))
 
         struct Piece {
             var text: String
@@ -94,13 +96,11 @@ final class StatusLabel: NSView {
             var spanEnd: CGFloat
             var truncated: Bool
         }
-        /// How many characters from `start` fit in `budget` points.
+        /// How many UTF-16 units from `start` fit in `budget` points at a line break.
         func fitCount(_ start: Int, _ budget: CGFloat) -> Int {
             let rest = source.length - start
             guard rest > 0, budget > 0 else { return 0 }
-            let part = source.substring(from: start)
-            let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: part, attributes: [.font: font]))
-            return min(max(CTTypesetterSuggestLineBreak(typesetter, 0, Double(budget)), 0), rest)
+            return min(max(CTTypesetterSuggestLineBreak(typesetter, start, Double(budget)), 0), rest)
         }
         // Lay the text out in `rows` rows; nil when it needs more rows than that
         func layout(rows: Int, mustFit: Bool) -> [Piece]? {
@@ -165,7 +165,7 @@ final class StatusLabel: NSView {
                     // The mark's width comes off the last span. It is left out only when that span is shorter than the mark.
                     let reserveMark = isLast && markWidth > 0 && markWidth < width
                     let budget = reserveMark ? width - markWidth : width
-                    let fits = fitCount(start, budget)
+                    let fits = reserveMark ? fitCount(start, budget) : fitsFull
                     if isLast {
                         if mustFit && fits < rest { return nil }
                         if fits >= rest {

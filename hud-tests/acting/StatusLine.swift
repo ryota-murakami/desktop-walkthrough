@@ -61,7 +61,7 @@ extension ActingCheck {
         return zip(a, b).allSatisfy { abs($0 - $1) < 0.04 }
     }
 
-    /// W179 to W182: the sentence on the real bar.
+    /// W179 to W183: the sentence on the real bar.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -96,15 +96,19 @@ extension ActingCheck {
             let secondLine = "🙋 あなたの番：次の画面です（終わったらHUDの「見た」）"
             // Act: the card opens
             publishCard(id: "w179-1", text: "見えますか", ok: "続ける", no: "キャンセル", line: firstLine)
-            let first = reach { self.hud.label.stringValue == firstLine && self.hud.askOK.label == "続ける" && self.hud.askNo.label == "キャンセル" }
+            // Inspect one refresh. Waiting for a second tick hides a sentence left by the previous card.
+            hud.refresh()
+            let first = hud.label.stringValue == firstLine && hud.askOK.label == "続ける" && hud.askNo.label == "キャンセル"
             let duringFirst = statusFile()
             // Act: a second card takes its place
             publishCard(id: "w179-2", text: "次の画面です", ok: "見た", no: "まだ", line: secondLine)
-            let second = reach { self.hud.askID == "w179-2" && self.hud.label.stringValue == secondLine && self.hud.askOK.label == "見た" && self.hud.askNo.label == "まだ" }
+            hud.refresh()
+            let second = hud.askID == "w179-2" && hud.label.stringValue == secondLine && hud.askOK.label == "見た" && hud.askNo.label == "まだ"
             let duringSecond = statusFile()
             // Act: the card is answered (its file goes)
             try? FileManager.default.removeItem(atPath: askPath)
-            let back = reach { self.hud.label.stringValue == "A" && !self.hud.askPanel.isVisible }
+            hud.refresh()
+            let back = hud.label.stringValue == "A" && !hud.askPanel.isVisible
             let after = statusFile()
             // Assert
             expect.equal(showing, true, "the bar showed A")

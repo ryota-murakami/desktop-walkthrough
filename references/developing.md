@@ -384,7 +384,7 @@ The Status bar's sentence (issues 123, 124, 125, 127, 131, 132). U370, U371 and 
 
 | Id | What | When it fails |
 | --- | --- | --- |
-| W179 | with `A` in `status.txt`, a card's line replaces it and `A` returns when the card is gone; a second card shows its own line and its own buttons; the card does not rewrite `status.txt` | the line carries the value found and the value expected |
+| W179 | a single refresh shows the new card's line and buttons together or restores `A` when the card closes. Neither card rewrites `status.txt` | the line carries the value found and the value expected |
 | W180 | an input waiting on `応答を待っています…` is settled by a card published after it, and a note's notice ends when a card opens; `status.txt` is not rewritten | the same |
 | W181 | a sentence too long for the row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
 | W182 | with `bar.flash` on, two sentences a second apart each flash, the same sentence does not, the age mark does not and does not fade, and the setting off adds no flash; a new sentence flashes in the neutral colour and Stop flashes red (no flash under Reduce motion) | the same |
