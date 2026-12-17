@@ -6179,8 +6179,10 @@ cmd_rules() {
   local wanted="${1:-}" name file found="" sid record_sid state at why count missing to
   [ -f "$SKILL_DIR/scripts/rules" ] || die "the list of rule files is missing: $SKILL_DIR/scripts/rules"
   if [ -n "$wanted" ]; then
+    # The whole list is read, also behind the name that is wanted: a reader that stops early leaves the list's
+    # writer with a closed pipe, and in a session that ignores SIGPIPE it then says "write error: Broken pipe"
     while IFS=$'\t' read -r name file; do
-      [ "$name" = "$wanted" ] && { found="$file"; break; }
+      if [ -z "$found" ] && [ "$name" = "$wanted" ]; then found="$file"; fi
     done < <(rules_list)
     [ -n "$found" ] || { echo "dw: rules: no rule file is named '$wanted' (dw rules lists them)" >&2; exit 2; }
     [ -f "$found" ] || { echo "dw: rules: the rule file '$wanted' is missing: $found" >&2; exit 3; }

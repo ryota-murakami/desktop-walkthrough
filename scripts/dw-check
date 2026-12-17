@@ -6584,8 +6584,9 @@ rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME
 #   list's order, which of them are missing, and the last hand-over as a bridge recorded it; with a name it prints
 #   that one file, which is what a bridge's line asks of the agent when it cannot hand the rules over;
 #   fails_when=the list shows Antigravity's file on Claude Code (or not on Antigravity), a missing file looks
-#   present, an unknown name or a missing file prints nothing and exits 0, or the hand-over of another session is
-#   said to be this one's;
+#   present, an unknown name or a missing file prints nothing and exits 0, the hand-over of another session is
+#   said to be this one's, or a file's text comes with "write error: Broken pipe" lines in a session that ignores
+#   SIGPIPE (CI's runner did, at the pull request's first run);
 #   seam=dw's own cmd_rules on this repository's scripts/rules, with a home folder that holds the notes and no
 #   agent-desktop skill;
 #   no_claim=that the bridges read the list the same way (the case after the next)
@@ -6600,6 +6601,9 @@ HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID
 rules_on_antigravity="$code:$(printf '%s\n' "$out" | awk '/^  / { printf "%s%s ", $1, ($2 == "MISSING" ? "!" : "") }')"
 HOME="$scratch/rules-home" in_dw cmd_rules notes
 rules_one="$code:$out"
+# The same in a session that ignores SIGPIPE (a tool run by a program that set it so, as CI's runner does): the
+# list's reader must not stop before the list's writer is done, or the writer says "write error: Broken pipe"
+rules_one_no_sigpipe=$(trap '' PIPE; HOME="$scratch/rules-home" in_dw cmd_rules skill; printf '%s:%s' "$code" "$(printf '%s\n' "$out" | grep -c 'Broken pipe')")
 HOME="$scratch/rules-home" in_dw cmd_rules nope
 rules_unknown="$code:$out"
 HOME="$scratch/rules-home" in_dw cmd_rules agent-desktop
@@ -6613,13 +6617,14 @@ rules_handed_elsewhere="$(printf '%s\n' "$out" | tail -n 1)"
 if [ "$rules_on_claude" = "0:skill this-mac notes pitfalls hud explainer-markup records handout debug agent-desktop! agent-desktop-macos! :last hand-over: none yet" ] \
   && [ "$rules_on_antigravity" = "0:skill antigravity this-mac notes pitfalls hud explainer-markup records handout debug agent-desktop! agent-desktop-macos! " ] \
   && [ "$rules_one" = "0:# Notes" ] \
+  && [ "$rules_one_no_sigpipe" = "0:0" ] \
   && [ "$rules_unknown" = "2:dw: rules: no rule file is named 'nope' (dw rules lists them)" ] \
   && [ "$rules_gone" = "3:dw: rules: the rule file 'agent-desktop' is missing: $scratch/rules-home/.claude/skills/agent-desktop/SKILL.md" ] \
   && [ "$rules_handed" = "last hand-over: 2 file(s) to this session at 2026-12-17 03:04 (compaction), in force, missing: notes" ] \
   && [ "$rules_handed_elsewhere" = "last hand-over: 2 file(s) to another session at 2026-12-17 03:04 (compaction), in force, missing: notes" ]; then
   pass "dw rules lists the harness's rule files in order with the missing ones and the last hand-over, prints one by name, and exits 2 for an unknown name and 3 for a missing file"
 else
-  fail "dw rules: on Claude Code '$rules_on_claude' | on Antigravity '$rules_on_antigravity' | one file '$rules_one' | unknown '$rules_unknown' | missing '$rules_gone' | handed over '$rules_handed' | to another session '$rules_handed_elsewhere'"
+  fail "dw rules: on Claude Code '$rules_on_claude' | on Antigravity '$rules_on_antigravity' | one file '$rules_one' | the first file with SIGPIPE ignored (exit:lines that say Broken pipe) '$rules_one_no_sigpipe' | unknown '$rules_unknown' | missing '$rules_gone' | handed over '$rules_handed' | to another session '$rules_handed_elsewhere'"
 fi
 rm -f "$DW_HOME/bridge/rules.json"
 
