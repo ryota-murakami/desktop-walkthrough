@@ -101,21 +101,85 @@ final class AskGrip: HoverCursorView {
 /// Why it exists: a `dw` that ends between the HUD's look at the waiter and its write never takes the
 /// answer (issue 71, point 1); the HUD follows the file until it is gone ({@link HUD.followAskAnswer}).
 /// Made by {@link HUD.answerAsk}.
-struct AskAnswerOut {
+struct AskAnswerOut: Codable {
     /// Only the winner of the rename can retry. A failed append keeps the claimed file on disk.
     var claimed = false
     /// The id of the card answered.
     let cardID: String
     /// `ask-answer.<id>`.
-    let path: String
+    var path: String { askAnswerPath(for: cardID) }
     /// The words on the pressed answer, for the bar.
     let label: String
     /// The late answer's message, sent to the inbox if the answer is taken back.
     let lateMessage: String
     /// The journal line of that late answer.
     let journalLine: String
-    /// True when the late answer carries the Playground reminder: `ask-playground` goes once it is sent.
-    let carriesPlayground: Bool
+    /// Only this Playground press can go with the answer, and only if a Prompt has not used it.
+    let playground: Date?
+    /// A restart between the inbox write and unlink must not send the same press twice.
+    var claimID = UUID().uuidString
+    var checkInbox = false
+    var retrySave = false
+    var walkthrough = AskAnswerOut.currentWalkthrough()
+    var inboxStart: UInt64 = 0
+    private static let attribute = "io.laststance.desktop-walkthrough.ask-answer"
+
+    /// Bind a press to the walkthrough that owns its inbox, even when the same Session starts another.
+    static func currentWalkthrough() -> String? {
+        guard let gen = try? String(contentsOfFile: "\(bridgeDir)/watch.gen", encoding: .utf8),
+              !gen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let owner = try? String(contentsOfFile: mirrorOwnerPath, encoding: .utf8) else { return nil }
+        return gen + "\n" + owner
+    }
+
+    /// Attach the late message before the rename. The waiter still reads exactly "<id> ok|no".
+    /// Only a winning rename leaves a .pending file, which dw start and dw end already remove.
+    mutating func saveForRestart() {
+        guard walkthrough != nil, !cardID.hasPrefix("act-") else { return }
+        // The inbox spans walkthroughs. A restart need only read lines written since this claim.
+        var info = stat()
+        if lstat(inboxPath, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG { inboxStart = UInt64(info.st_size) }
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        let file = claimed ? path + ".pending" : path
+        retrySave = data.withUnsafeBytes { setxattr(file, Self.attribute, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) } != 0
+    }
+
+    /// At the first refresh recover only this walkthrough's claims, never live answers or approvals.
+    static func recovered() -> [AskAnswerOut] {
+        guard let current = currentWalkthrough(), let names = try? FileManager.default.contentsOfDirectory(atPath: stateDir) else { return [] }
+        return names.sorted().compactMap { name in
+            guard name.hasPrefix("ask-answer."), name.hasSuffix(".pending") else { return nil }
+            let path = "\(stateDir)/\(name)"
+            let size = getxattr(path, attribute, nil, 0, 0, XATTR_NOFOLLOW)
+            guard size > 0 else { return nil }
+            var data = Data(count: size)
+            guard data.withUnsafeMutableBytes({ getxattr(path, attribute, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }) == size,
+                  var out = try? JSONDecoder().decode(Self.self, from: data), out.walkthrough == current,
+                  out.path + ".pending" == path, !out.cardID.hasPrefix("act-") else { return nil }
+            out.claimed = true
+            out.checkInbox = true
+            out.retrySave = false
+            return out
+        }
+    }
+
+    /// Check a recovered claim once. If the inbox is unreadable wait until we can tell.
+    func alreadySent() -> Bool? {
+        let fd = open(inboxPath, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return errno == ENOENT ? false : nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        do {
+            if inboxStart <= UInt64(info.st_size) { try file.seek(toOffset: inboxStart) }
+            let data = try file.readToEnd() ?? Data()
+            return data.split(separator: 10).contains { line in
+                guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
+                return entry["claimID"] as? String == claimID
+            }
+        } catch { return nil }
+    }
 }
 
 extension HUD {
@@ -896,9 +960,10 @@ extension HUD {
         // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
         // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter. After a
         // Playground press on this card, its last line reminds the agent to check the state first
-        let playgroundSince = playgroundMark(for: cardID).map { AskNotificationRule.clock($0) }
+        let playground = playgroundMark(for: cardID)
+        let playgroundSince = playground.map { AskNotificationRule.clock($0) }
         let lateMessage = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label, secondAnswer: answer != "ok",
-                                                                readingCard: askIsReadingCard, playgroundSince: playgroundSince)
+                                                                readingCard: askIsReadingCard, playgroundSince: route == .answer ? nil : playgroundSince)
         let sent: Bool
         switch route {
         case .answer:
@@ -913,10 +978,10 @@ extension HUD {
             let path = askAnswerPath(for: cardID)
             sent = (try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)) != nil
             if sent {
-                askAnswersOut.append(AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
+                askAnswersOut.append(AskAnswerOut(cardID: cardID, label: label, lateMessage: lateMessage,
                                             journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
                                                                                                    route: .lateAnswer, replacedByAnotherCard: false),
-                                            carriesPlayground: playgroundSince != nil))
+                                            playground: playground))
             }
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
@@ -991,6 +1056,7 @@ extension HUD {
                     continue
                 case .takeBack:
                     // dw can still win its final poll between the waiter check and this rename.
+                    out.saveForRestart()
                     guard rename(out.path, claimedPath) == 0 else {
                         if errno != ENOENT { askAnswersOut.append(out) }
                         continue
@@ -999,22 +1065,38 @@ extension HUD {
                 }
             }
             // A new walkthrough clears the previous walkthrough's answer files.
-            guard exists(claimedPath) else { continue }
+            guard exists(claimedPath), out.walkthrough == AskAnswerOut.currentWalkthrough() else { continue }
             let ownsLine = pendingInput?.id.belongsToAnswer(out.cardID) == true
             let sentAt = Date()
             // A later card may already have its own Playground mark.
-            let mark = out.carriesPlayground ? (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) : nil
-            let usedMark = mark.flatMap { AskNotificationRule.playgroundMark(contents: $0, cardID: out.cardID) == nil ? nil : $0 }
-            guard let lineEnd = appendedLineEnd(inboxPath, ["text": out.lateMessage, "card": true]) else {
+            let mark = out.playground == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
+            let usedMark = mark.flatMap { AskNotificationRule.playgroundMark(contents: $0, cardID: out.cardID) == out.playground ? $0 : nil }
+            if out.checkInbox {
+                guard let sent = out.alreadySent() else {
+                    askAnswersOut.append(out)
+                    continue
+                }
+                if sent {
+                    if usedMark != nil { unlink(askPlaygroundPath) }
+                    unlink(claimedPath)
+                    continue
+                }
+                out.checkInbox = false
+            }
+            let since = usedMark == nil ? nil : out.playground.map { AskNotificationRule.clock($0) }
+            let text = AskNotificationRule.promptCarryingPlayground(out.lateMessage, since: since)
+            guard let lineEnd = appendedLineEnd(inboxPath, ["text": text, "card": true, "claimID": out.claimID]) else {
+                // A full disk may have prevented both writes. Keep the in-memory retry too.
+                if out.retrySave { out.saveForRestart() }
                 askAnswersOut.append(out)
                 // Announce the first failure only. Repeated refreshes leave the current status alone.
                 if ownsLine && pendingInput?.notSent == false { noteNotSent(out.label, answerID: out.cardID) }
                 continue
             }
-            unlink(claimedPath)
-            rememberSent(out.label, inboxText: out.lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
+            rememberSent(out.label, inboxText: text, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
             appendJournal(out.journalLine)
             if usedMark != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
+            unlink(claimedPath)
             if ownsLine { notePending(out.label, route: .message, at: sentAt, byUser: false, answerID: out.cardID) }
         }
     }

@@ -560,10 +560,11 @@ extension HUD {
     /// Shift+Tab in the Input box leaves 質問 and typing intact until the page has an Answers area.
     /// A later key, click or focus change cancels the transfer while WebKit checks the page.
     ///
-    /// @returns True when the page handles the key, including an empty Answers area.
+    /// @returns True to consume Shift+Tab even if no Answer is available.
     private func focusAnswers() -> Bool {
         let web = mirrorPage.webView
-        guard mirrorPage.isReady, !web.isHidden else { return false }
+        // Passing this key to NSTextView while the feed is showing inserts a tab in the Draft.
+        guard mirrorPage.isReady, !web.isHidden else { return true }
         let request = UUID()
         inputBox.pendingAnswerFocus = request
         web.evaluateJavaScript("!!document.querySelector('.answers')") { [weak self] result, _ in
@@ -651,13 +652,12 @@ extension HUD {
     ///
     /// @returns True while the page is what the Mirror shows.
     func updateMirrorPage() -> Bool {
-        let paged = mirrorPage.isAvailable
+        let paged = mirrorPage.refresh(zoom: zoom)
         if mirrorPage.webView.isHidden == paged {
             mirrorPage.webView.isHidden = !paged
             scroll.isHidden = paged
             applyMirrorOpacity()
         }
-        if paged { mirrorPage.refresh(zoom: zoom) }
         return paged
     }
 
@@ -808,6 +808,8 @@ extension HUD {
         }
         finishQuestion()
         answers.refresh(self)
+        // A local echo can be the first thing the page has to show.
+        _ = updateMirrorPage()
         // Used up once the line that carries it is written
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)

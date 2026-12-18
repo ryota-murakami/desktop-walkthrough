@@ -66,10 +66,8 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         super.init()
     }
 
-    /// True when the page is there and the Transcript on file is the owning Session's: the Mirror then
-    /// shows the page, not the feed. A Transcript that a Session before it left behind is not shown.
-    var isAvailable: Bool {
-        guard exists(mirrorPagePath), exists(mirrorTranscriptPath) else { return false }
+    /// Only hand over the Transcript and live state when the Transcript belongs to this Session.
+    private var hasCurrentTranscript: Bool {
         let modified = mtime(mirrorTranscriptPath)
         if modified != transcriptSessionStamp {
             transcriptSessionStamp = modified
@@ -111,17 +109,33 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     /// Hand the page what changed since the last call: the zoom, the Transcript, the live state.
     ///
     /// @param zoom - The Mirror's text size, as a factor of the page's base size.
-    func refresh(zoom: CGFloat) {
-        guard isAvailable else { return }
+    /// @returns Whether the page should take the feed's place.
+    func refresh(zoom: CGFloat) -> Bool {
+        guard exists(mirrorPagePath), exists(mirrorOwnerPath) else { return false }
+        let current = hasCurrentTranscript
+        // Discard an old Transcript when the next Session is still waiting for its own.
+        // A matching replacement can be handed to the existing page without a navigation.
+        if !current && transcriptStamp != nil {
+            isLoading = false
+            transcriptStamp = nil
+        }
+        // Warm up WebKit while the feed is visible, even if the first Bridge write is late.
         load()
-        guard isReady else { return }
+        guard isReady else { return current }
         if zoom != zoomSent {
             zoomSent = zoom
             // The page's text size is one variable; 13 px is its size at zoom 1, the Mirror's base
             webView.evaluateJavaScript("document.documentElement.style.setProperty('--mirror-font-size', '\(13 * zoom)px')")
         }
-        hand(mirrorTranscriptPath, to: "receiveTranscript", stamp: &transcriptStamp)
-        hand(mirrorLivePath, to: "receiveLive", stamp: &liveStamp)
+        if current {
+            hand(mirrorTranscriptPath, to: "receiveTranscript", stamp: &transcriptStamp)
+            hand(mirrorLivePath, to: "receiveLive", stamp: &liveStamp)
+        }
+        // A Bridge without a Transcript can still answer a send in the feed. Show the waiting
+        // page and its local Prompts only while that feed is empty.
+        if current { return true }
+        let bytes = try? FileManager.default.attributesOfItem(atPath: feedPath)[.size] as? NSNumber
+        return (bytes?.int64Value ?? 0) == 0
     }
 
     /// Give one document to the page when its file changed. The file is JSON, which is a JavaScript

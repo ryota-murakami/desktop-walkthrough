@@ -153,6 +153,8 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
     }
   }
   const failure = current && ['failed', 'lost', 'empty', 'stopped'].includes(current.state)
+  // The Answer id identifies only the first Prompt. Let the reader choose which question to restore.
+  const restoreEach = failure && current.items.filter((item) => item.kind === 'prompt').length > 1
   return (
     <section
       ref={area}
@@ -240,18 +242,28 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
             <Columns className="transcript">
               {current.items.map((item, i) =>
                 item.kind === 'prompt' ? (
-                  <button
-                    className="answer-prompt"
-                    data-full={item.id === fullPrompt}
-                    key={item.id}
-                    onClick={() => setFullPrompt(item.id === fullPrompt ? undefined : item.id)}
-                  >
-                    <span>❯ {item.text}</span>
-                    {item.context && <span>（{item.context}）</span>}
-                    <time dateTime={new Date(item.sentAt ?? item.deliveredAt).toISOString()}>
-                      {formatClockTime(item.sentAt ?? item.deliveredAt)}
-                    </time>
-                  </button>
+                  <div key={item.id} className={restoreEach ? 'answer-prompt-row' : undefined}>
+                    <button
+                      id={'answer-prompt-' + item.id}
+                      className="answer-prompt"
+                      data-full={item.id === fullPrompt}
+                      onClick={() => setFullPrompt(item.id === fullPrompt ? undefined : item.id)}
+                    >
+                      <span>❯ {item.text}</span>
+                      {item.context && <span>（{item.context}）</span>}
+                      <time dateTime={new Date(item.sentAt ?? item.deliveredAt).toISOString()}>
+                        {formatClockTime(item.sentAt ?? item.deliveredAt)}
+                      </time>
+                    </button>
+                    {restoreEach && (
+                      <button
+                        aria-describedby={'answer-prompt-' + item.id}
+                        onClick={() => send('restore', item.id)}
+                      >
+                        入力欄に戻す
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <AnswerText text={item.text} key={'reply-' + i} />
                 ),
@@ -269,7 +281,9 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
             {current.state === 'failed' && (
               <button onClick={() => send('retry', current.id)}>もう一度送る</button>
             )}
-            {failure && <button onClick={() => send('restore', current.id)}>入力欄に戻す</button>}
+            {failure && !restoreEach && (
+              <button onClick={() => send('restore', current.id)}>入力欄に戻す</button>
+            )}
           </div>
         </>
       )}

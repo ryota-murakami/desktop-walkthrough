@@ -103,7 +103,7 @@ extension ActingCheck {
         Session.busy(true, tools: true, turnId: "questions")
         Session.toolRunning(true)
         for path in [
-            inboxPath, bridgeAckPath, bridgeInboxFailedPath, mirrorDraftPath, mirrorLivePath,
+            inboxPath, bridgeAckPath, bridgeInboxFailedPath, mirrorDraftPath, mirrorLivePath, feedPath,
             "\(bridgeDir)/inbox.offset", "\(bridgeDir)/answer-receipts.json", askPath,
         ] {
             try? FileManager.default.removeItem(atPath: path)
@@ -115,7 +115,9 @@ extension ActingCheck {
         try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
         let transcript =
             #"{"v":1,"sessionId":"questions","dropped":0,"rows":[{"kind":"tool","tool":"Bash","id":"running","input":{"command":"pwd"},"isRunning":true,"isErrored":false,"isInterrupted":false}]}"#
-        try? transcript.write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+        // The first Transcript is late. A previous Session's file must not delay or accompany the local echo.
+        try? transcript.replacingOccurrences(of: "questions", with: "previous").write(
+            toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
         try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
         try? "Membership".write(toFile: "\(stateDir)/step", atomically: true, encoding: .utf8)
         let reading =
@@ -125,7 +127,7 @@ extension ActingCheck {
         hud.refresh()
         settings.set("mirror.visible", 1)
         _ = hud.updateMirrorPage()
-        let ready = reach(within: 10) { web.isReady }
+        let ready = reach(within: 10) { web.isReady && self.hud.updateMirrorPage() }
         spin(0.3)
 
         // Value: protects=質問 and Esc during a running turn (#96); fails_when=the button wakes the session
@@ -181,6 +183,12 @@ extension ActingCheck {
             expect.equal(hud.modBusy == true && exists(typingPath), true, "busy turn and active typing")
 
             // Act
+            try? #"{"role":"agent","text":"回答中"}"#.write(toFile: feedPath, atomically: true, encoding: .utf8)
+            expect.equal(hud.updateMirrorPage(), false, "the previous feed stays visible before a local Prompt")
+            shiftTabInInputBox()
+            expect.equal(box.text, "説明して", "Shift+Tab leaves the Draft alone with only a feed")
+            try? FileManager.default.removeItem(atPath: feedPath)
+            expect.equal(hud.updateMirrorPage(), true, "the waiting page replaces the empty feed")
             shiftTabInInputBox()
             let stayed = box.hasFirstResponder && exists(typingPath)
             _ = answerPage("document.readyState")
@@ -222,6 +230,7 @@ extension ActingCheck {
         // Bridge poll or are lost on redraw; no_claim=the real model (scripts/delivery-live-check)
         report.test("W209", "three Prompts appear within 200 ms each while tools run and survive redraw") { expect in
             expect.equal(ready, true, "the committed Mirror page is ready")
+            expect.equal(web.webView.isHidden, false, "the page is visible before the first Transcript")
             for (index, text) in prompts.enumerated() {
                 let start = Date()
                 let id = (try? Data(contentsOf: URL(fileURLWithPath: inboxPath)))?.count ?? 0
@@ -230,6 +239,19 @@ extension ActingCheck {
                 let took = Date().timeIntervalSince(start)
                 expect.equal(sent && took <= 0.2, true, "send \(index+1) painted in \(took) s")
                 expect.equal(count, String(index + 1), "Prompt count")
+                if index == 0 {
+                    expect.equal(web.webView.isHidden, false, "the first Prompt is visible without a Transcript")
+                    expect.equal(answerPage("document.body.innerText.includes('pwd')"), "false", "no older Session")
+                    // A Bridge that only publishes the feed must still be able to answer the first send.
+                    _ = appendLine(feedPath, ["role": "agent", "text": "この列を選択します", "ts": 1])
+                    hud.reloadFeed(force: false)
+                    expect.equal(hud.scroll.isHidden, false, "the Bridge replied in the feed")
+                    expect.equal(hud.textView.string.contains("この列を選択します"), true, "the reply stays readable")
+                    try? transcript.write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+                    expect.equal(hud.updateMirrorPage(), true, "the matching Transcript replaces the feed")
+                    try? FileManager.default.removeItem(atPath: feedPath)
+                    _ = reach(within: 10) { web.isReady }
+                }
                 items.append([
                     "kind": "prompt", "id": id, "text": text, "sentAt": start.timeIntervalSince1970 * 1000,
                     "deliveredAt": start.timeIntervalSince1970 * 1000, "readAt": start.timeIntervalSince1970 * 1000,
@@ -423,6 +445,27 @@ extension ActingCheck {
             expect.equal(hud.answers.preparing, [18], "the live Answer still waits for the reply")
             let count = answerPage("document.querySelector('.answer-controls')?.innerText")
             expect.equal(count.contains("2/2"), true, "the missing Answer stays reachable (\(count))")
+
+            // Cursor commit precedes both the inbox ack and the live write. A later control ack
+            // can also replace the inbox ack before the HUD reads it.
+            let start = "\(bridgeDir)/inbox.offset"
+            defer { try? FileManager.default.removeItem(atPath: start) }
+            try? "18".write(toFile: start, atomically: true, encoding: .utf8)
+            for control in [false, true] {
+                try? FileManager.default.removeItem(atPath: bridgeAckPath)
+                if control {
+                    try? #"{"kind":"control","offset":75}"#.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+                }
+                try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+                try? #"{"v":1,"isBusy":true,"answers":[],"restoredInboxOffset":36}"#
+                    .write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+                hud.answers.refresh(hud)
+                let status = answerPage("document.querySelector('.answer-status')?.innerText")
+                expect.equal(receipt()["startOffset"] as? Int, 18, "exclude the previous walkthrough")
+                expect.equal(receipt()["acknowledged"] as? Int, 0, "no inbox ack")
+                expect.equal(status.contains("回答を復元できませんでした") && status.contains("入力欄に戻す"), true,
+                             "without inbox ack, control \(control) (\(status))")
+            }
         }
 
         // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
@@ -435,7 +478,10 @@ extension ActingCheck {
             try? #"{"v":1,"isBusy":true}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
             Session.busy(true, tools: true, turnId: "legacy")
             hud.syncModState()
-            let old = Answers()
+            // The HUD timer also publishes to this page while WebKit paints.
+            let old = hud.answers
+            let originalSound = old.sound
+            defer { old.sound = originalSound }
             var sounds = [String]()
             old.sound = { sounds.append($0) }
             let line = #"{"text":"古い Bridge"}"# + "\n"
@@ -445,9 +491,18 @@ extension ActingCheck {
             old.refresh(hud)
             expect.equal(old.preparing, [0], "waiting for idle")
             expect.equal(sounds.isEmpty, true, "ack alone has no sound")
-            // Housekeeping saw the owner exit. The old busy state still parses.
-            let now = Date()
-            hud.ownerGoneSince = now
+            // Exercise the same owner check as the timer, which can run while WebKit paints.
+            let owner = FileManager.default.contents(atPath: ownerPidPath)
+            defer {
+                if let owner { try? owner.write(to: URL(fileURLWithPath: ownerPidPath), options: .atomic) }
+                else { try? FileManager.default.removeItem(atPath: ownerPidPath) }
+                hud.housekeeping()
+            }
+            try? String(Int32.max).write(toFile: ownerPidPath, atomically: true, encoding: .utf8)
+            hud.housekeeping()
+            expect.equal(hud.ownerGoneSince != nil && hud.modBusy == true, true, "owner exited with busy state on disk")
+            // End at wall-clock time so a regular refresh also sees the elapsed deadline.
+            let now = Date().addingTimeInterval(-121)
             old.refresh(hud, now: now)
             old.refresh(hud, now: now.addingTimeInterval(119))
             expect.equal(old.preparing, [0], "before the connection deadline")
@@ -456,7 +511,8 @@ extension ActingCheck {
             let lost = answerPage("document.querySelector('.answer-status')?.innerText")
             expect.equal(lost.contains("接続が切れました"), true, "owner exited (\(lost))")
             expect.equal(lost.contains("入力欄に戻す"), true, "lost Answer can be restored")
-            hud.ownerGoneSince = nil
+            try? String(getpid()).write(toFile: ownerPidPath, atomically: true, encoding: .utf8)
+            hud.housekeeping()
             old.refresh(hud)
             expect.equal(old.preparing, [0], "reconnected")
             Session.busy(false)
@@ -571,6 +627,8 @@ extension ActingCheck {
             try? "{\"failed\":[{\"offset\":\(line.utf8.count)}]}".write(toFile: bridgeInboxFailedPath, atomically: true, encoding: .utf8)
             hud.refresh()
             _ = hud.updateMirrorPage()
+            expect.equal(reach(within: 10) { web.isReady }, true, "new Session page is ready")
+            hud.refresh()
             let failed = answerPage("document.querySelector('.answer-status')?.innerText")
             // Act
             let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()")

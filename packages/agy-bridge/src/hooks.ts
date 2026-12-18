@@ -12,6 +12,7 @@ import { rulesOwnCallLine, rulesRetryLine } from '../../../hooks/rules'
 import { classifyAntigravityTool, commandOfTool, holdsWhileTyping } from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
+  activeStopAt,
   appendModLog,
   appendTiming,
   atomicWrite,
@@ -465,12 +466,9 @@ function publishInboxDelivery(
     logBridgeError(p, `${event} commitOffset`, err)
   }
   // A newer or simultaneous Stop wins. liftStop also checks the switch timestamp under its lock.
-  if (
-    pending.typed &&
-    (stopAt === undefined || (pending.typed.at !== undefined && pending.typed.at > stopAt))
-  ) {
+  if (pending.typed) {
     try {
-      liftStop(p, pending.typed.at)
+      liftStop(p, pending.typed.at, stopAt)
     } catch (err) {
       logBridgeError(p, `${event} clearStop`, err)
     }
@@ -811,14 +809,14 @@ export function handleHookEvent(
       : stopBeforeControl
     let chatAt: number | undefined
     if (priorStop && promptAt !== undefined) {
-      const stamp = readTrimmed(p.stopAt)
-      if (!stamp && !control.freshStop && !pendingInbox?.typed) {
+      const stamp = activeStopAt(p)
+      if (stamp === undefined && !control.freshStop && !pendingInbox?.typed) {
         // Preserve the older HUD's new-turn behavior for an unstamped, previously read Stop.
         chatAt = promptAt
       } else {
         // watch-claim may have drained the inbox. Invocation zero alone cannot prove a chat Prompt.
         const at = lastChatPromptAt(payload.transcriptPath)
-        const pressed = Math.max(Number(stamp), control.freshStop?.at ?? 0)
+        const pressed = Math.max(stamp ?? 0, control.freshStop?.at ?? 0)
         if (at !== undefined && pressed > 0 && at > pressed && at <= promptAt) chatAt = at
       }
     }
@@ -1143,7 +1141,10 @@ export function handleWatchClaim(
   // must not turn a delivered prompt into a failed-output status.
   if (typed) {
     try {
-      liftStop(p, typed.at)
+      // Consume an idle Stop only after stdout succeeds. Otherwise PreInvocation would replay
+      // the untagged press during Reactive Wakeup, after the Prompt left the inbox.
+      const control = processControlBatch(p, now(), undefined)
+      liftStop(p, typed.at, control.freshStop?.at)
     } catch (err) {
       warnings.push(`watch-inbox: stop write failed: ${String(err)}`)
     }

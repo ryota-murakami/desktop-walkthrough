@@ -773,7 +773,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// presses within one double-click interval of it are passed over ({@link AskNotificationRule.ignoresPress}).
     var askReplacedCardPressedAt: Date?
     /// A new card may be answered while an earlier answer still waits for a writable inbox.
-    var askAnswersOut: [AskAnswerOut] = []
+    lazy var askAnswersOut: [AskAnswerOut] = AskAnswerOut.recovered()
     /// When the current question was first observed continuously out of sight (nil while in sight).
     var askOutOfSightSince: Date?
     /// Id of the question for which a system notification was already delivered (at most one per question).
