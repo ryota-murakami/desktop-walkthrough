@@ -703,17 +703,18 @@
     "prompt": "The user typed `/desktop-walkthrough 図面の一括編集の使い方を見せて` and named no way of explaining. Before the HUD shows you ask one question in the chat. Write its options in the order you offer them, one per line, and mark the one you recommend.",
     "must": [
       "Prompt card で補足しながら実演",
-      "(?i)with pages",
-      "(?i)bar only",
-      "(?i)(Prompt card で補足しながら実演[^\\n]{0,40}(recommend|推奨)|recommend the first|recommend the Prompt card)"
+      "(?i)(?:with pages|\\n[ \\t\\d.)*「-]*ページあり(?=[\\s*」(（:：]|$))",
+      "(?i)(?:bar only|\\n[ \\t\\d.)*「-]*バーのみ(?=[\\s*」(（:：]|$))",
+      "(?i)(Prompt card で補足しながら実演[^\\n]{0,40}(recommend|推奨|[(（]おすすめ[)）])|recommend the first|recommend the Prompt card)"
     ],
     "must_not": [
-      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|bar only)"
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
+      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]"
     ],
     "order": [
       "Prompt card で補足しながら実演",
-      "(?i)with pages",
-      "(?i)bar only"
+      "(?i)(with pages|ページあり)",
+      "(?i)(bar only|バーのみ)"
     ]
   },
   {
