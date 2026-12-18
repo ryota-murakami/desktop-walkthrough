@@ -7523,6 +7523,17 @@ if [ "$marker_code" = 2 ] && printf '%s\n' "$marker_run" | grep -q 'screen-check
 else
   fail "session mode with no marker: exit $marker_code, claude $([ -e "$marker_touched" ] && echo started || echo still), out $([ -e "$marker_out" ] && echo made || echo none): $marker_run"
 fi
+# Value: protects=issue 80: --pause cannot drive the live screen or launch a session;
+#   fails_when=the marker is bypassed or flags can be combined; no_claim=the VM latency
+pause_guard=$(HOME="$marker_home" "$DW_SKILL_DIR/scripts/dw-bench" --pause --out "$marker_out" 2>&1)
+pause_code=$?
+pause_session=$(HOME="$marker_home" "$DW_SKILL_DIR/scripts/dw-bench" --pause --session --out "$marker_out" 2>&1)
+if [ "$?" = 2 ] && [ "$pause_code" = 2 ] && [[ "$pause_guard" = *screen-checks-here* && "$pause_session" = *"cannot combine"* ]] \
+  && [ ! -e "$marker_out" ]; then
+  pass "an idle Pause needs a marked VM and never launches Claude"
+else
+  fail "the Pause benchmark did not refuse a missing marker or --session: $pause_guard / $pause_session"
+fi
 rm -rf "$marker_home" "$marker_stub" "$marker_touched"
 
 # Value: protects=issue 80: a session that never answers is ended with its group when the first card's limit is
