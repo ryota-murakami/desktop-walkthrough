@@ -3426,7 +3426,18 @@ explain_build() {
     | sed 's/</\\u003c/g' > "$data"
   rm -f "$shown"
   # The page is listed only once its HTML is in place: a build that cannot write it lists nothing
-  if ! { awk -v data="$data" '/<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next } { print }' \
+  # Plain HUD pages need no Mermaid. Keep it for diagrams, escaped or raw HTML
+  # (which can supply a language class), and every Handout, which checks all libraries.
+  if ! { awk -v data="$data" -v audience="$audience" '
+      /<!--DW_DATA-->/ {
+        while ((getline line < data) > 0) {
+          if (index(line, "mermaid") || index(line, "\\u003c") || index(line, "&")) diagram = 1
+          print line
+        }
+        next
+      }
+      audience == "hud" && !diagram && index($0, "<script src=\"../vendor/mermaid.js\">") { next }
+      { print }' \
     "$SKILL_DIR/explainer/page.html" > "$EXPLAIN/$file.part.$$" && mv "$EXPLAIN/$file.part.$$" "$EXPLAIN/$file"; }; then
     rm -f "$EXPLAIN/$file.part.$$" "$data"
     return 2
