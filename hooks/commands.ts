@@ -38,6 +38,8 @@ interface Word {
 
 /** A substitution that is open (`$(…)`, `<(…)`, a backtick), with the command it stands in as it was read so far. */
 interface Substitution {
+  /** The surrounding list resumes after the substitution. */
+  listStart: number
   /** Nesting in the surrounding command, restored after the substitution. */
   loopDepth: number
   kind: 'paren' | 'backtick'
@@ -118,15 +120,17 @@ export function simpleCommands(command: string): SimpleCommand[] {
  * then looks at the text itself ({@link matchesCommand}).
  *
  * @param command - The command line as the agent wrote it, or the body of a here-document.
- * @param readDefaults - Use known program paths in parameter defaults for the Bridge decisions only.
+ * @param scope - Bridge decisions read known program paths in parameter defaults. Only waits ignore background jobs.
  * @param isBody - True for the body of a here-document with a plain delimiter: the shell expands it like a text
  *   in double quotes in which a double quote is a character like any other, so only its substitutions hold
  *   commands.
  * @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
  * @returns The simple commands, and whether a quote was still open at the text's end.
  */
-function scanned(command: string, readDefaults = false, isBody = false, loopDepth = 0): Scanned {
+function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, loopDepth = 0): Scanned {
   const result: SimpleCommand[] = []
+  // A trailing & backgrounds the entire list joined by pipelines, && or ||.
+  let listStart = 0
   let tokens: Word[] = []
   let cur = ''
   let hasToken = false
@@ -146,7 +150,7 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
   // Bound repeated searches for malformed input. Each miss scans to the end of the command.
   let failedLooks = 0
   // A trailing redirect applies to the commands inside the group.
-  const groups: { end: string; first: number; depth: number; forHeader?: Word[] }[] = []
+  const groups: { end: string; first: number; listStart: number; depth: number; forHeader?: Word[] }[] = []
   let closedGroup: number | undefined
 
   /** Match a loop or group's closer only in its own shell, never across a substitution. */
@@ -155,6 +159,7 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
     if (group?.end !== end || group.depth !== substitutions.length) return
     groups.pop()
     closedGroup = group.first
+    listStart = group.listStart
     if (end === 'done') loopDepth -= 1
   }
 
@@ -172,9 +177,11 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
         groups.push({
           end: cur === '{' ? '}' : 'done',
           first: result.length,
+          listStart,
           depth: substitutions.length,
           ...(cur === 'for' ? { forHeader: tokens } : {}),
         })
+        listStart = result.length
       }
     }
     tokens.push({
@@ -266,6 +273,7 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
   /** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
   const openSubstitution = (kind: Substitution['kind'], mark: string, resumeDouble: boolean, arithmetic = false): void => {
     substitutions.push({
+      listStart,
       loopDepth,
       kind,
       mark,
@@ -282,6 +290,7 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
     })
     // The shell expands a for list once, before the first iteration. Outer loops still repeat it.
     if (groups.at(-1)?.forHeader === tokens) loopDepth -= 1
+    listStart = result.length
     tokens = []
     cur = ''
     hasToken = false
@@ -298,6 +307,7 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
     flushCommand()
     const frame = substitutions.pop()!
     loopDepth = frame.loopDepth
+    listStart = frame.listStart
     // A here-document that was opened inside it and never got its body goes with it
     heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length)
     tokens = frame.tokens
@@ -332,7 +342,7 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
     // Read a complete path default before stripping quotes. Escaped and single-quoted dollars never reach here.
     // Keep the ordinary argument checks, including after a wrapper. A directory such as ${ROOT:-/opt}/bin
     // still leaves the program name to the scanner.
-    if (readDefaults && !cur && ch === '$' && command[i + 1] === '{') {
+    if (scope && !cur && ch === '$' && command[i + 1] === '{') {
       const path = /\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^{}"'\x60\\;&|<>()]+)\}(?=["'\s;&|<>)]|$)/y
       path.lastIndex = i
       const fallback = path.exec(command)?.[1]
@@ -445,7 +455,8 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
       const top = substitutions[substitutions.length - 1]
       if (top?.kind === 'paren') top.parenDepth += 1
       flushCommand()
-      groups.push({ end: ')', first: result.length, depth: substitutions.length })
+      groups.push({ end: ')', first: result.length, listStart, depth: substitutions.length })
+      listStart = result.length
       continue
     }
     if (ch === ')') {
@@ -493,7 +504,14 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
       if (opened !== undefined) heredocs.push({ ...opened, depth: substitutions.length })
     }
     if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
+      const endsList = ch === ';' || (ch === '\n' && (hasToken || tokens.length > 0 || closedGroup !== undefined))
       flushCommand()
+      // && and |& join two commands. Only a lone & lets the agent keep working.
+      if (scope === 'foreground') {
+        if ((ch === '&' || ch === '|') && command[i + 1] === '&') i += 1
+        else if (ch === '&') result.splice(listStart)
+        else if (endsList) listStart = result.length
+      }
       // The bodies of this command's here-documents follow one another: each ends with the line that holds its
       // delimiter alone. A new line inside a substitution is not the end of the line of the command around it
       const due = ch === '\n' ? heredocs.filter((heredoc) => heredoc.depth === substitutions.length) : []
@@ -514,7 +532,7 @@ function scanned(command: string, readDefaults = false, isBody = false, loopDept
           }
           // The shell expands a body behind a plain delimiter: what it runs there are the substitutions
           if (!heredoc.literal) {
-            const inBody = scanned(command.slice(i + 1, body.end), readDefaults, true, loopDepth)
+            const inBody = scanned(command.slice(i + 1, body.end), scope, true, loopDepth)
             for (const inner of inBody.commands) result.push(inner)
             if (inBody.endsInsideAQuote) bodyEndsInsideAQuote = true
             for (const [from, to] of inBody.comments) comments.push([i + 1 + from, i + 1 + to])
@@ -876,16 +894,18 @@ function unwrapped(cmd: SimpleCommand, depth = 0): SimpleCommand {
     }
   }
   if (at === -1) return cmd
+  return unwrapped(commandAt(cmd, at), depth + 1)
+}
+
+/** Read only the program and arguments a wrapper or shell passes to a script, leaving out its own options. */
+function commandAt(cmd: SimpleCommand, at: number): SimpleCommand {
   const words = cmd.words.slice(at + 1)
-  return unwrapped(
-    {
-      exe: cmd.words[at]!,
-      exeSingleQuoted: false,
-      ...(words.length > 0 ? { firstArg: words[0]! } : {}),
-      words,
-    },
-    depth + 1,
-  )
+  return {
+    exe: cmd.words[at]!,
+    exeSingleQuoted: false,
+    ...(words.length > 0 ? { firstArg: words[0]! } : {}),
+    words,
+  }
 }
 
 /**
@@ -918,9 +938,9 @@ function envSplit(words: string[], programAt: number): { text: string; rest: str
  *
  * @param run - A simple command, its wrappers taken off ({@link unwrapped}).
  * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
- *   file or its input. file names the script when the shell reads a file.
+ *   file or its input. fileAt points to the script when the shell reads a file.
  */
-function shellTexts(run: SimpleCommand): { texts: string[]; readsMore: boolean; file?: string } {
+function shellTexts(run: SimpleCommand): { texts: string[]; readsMore: boolean; fileAt?: number } {
   const program = baseName(run.exe)
   if (program === 'eval') return { texts: [run.words.join(' ')], readsMore: false }
   if (!SHELLS.has(program)) return { texts: [], readsMore: false }
@@ -932,7 +952,7 @@ function shellTexts(run: SimpleCommand): { texts: string[]; readsMore: boolean; 
     // The first word that is no option: the text behind -c, or the file the shell reads
     if (!isOptions && !word.startsWith('--')) {
       if (hasCommandOption) return { texts: [word], readsMore: readsInput }
-      return { texts: [], readsMore: true, ...(!readsInput && word !== '-' ? { file: word } : {}) }
+      return { texts: [], readsMore: true, ...(!readsInput && word !== '-' ? { fileAt: at } : {}) }
     }
     if (word === '--rcfile' || word === '--init-file') at += 1
     if (!isOptions) continue
@@ -954,13 +974,15 @@ function shellTexts(run: SimpleCommand): { texts: string[]; readsMore: boolean; 
  * @param command - The Bash call as the agent wrote it.
  * @param matches - The decision for a program and its actual arguments.
  * @param matchesText - The conservative text check for typing and rules. Omit for syntax-only decisions.
+ * @param scope - Only a foreground job can make the agent wait for the user.
  */
 function matchesCommand(
   command: string,
   matches: (cmd: SimpleCommand, inLoop: boolean, discardsOutput: boolean) => boolean,
   matchesText?: (text: string) => boolean,
+  scope: 'all' | 'foreground' = 'all',
 ): boolean {
-  const outer = scanned(command, true)
+  const outer = scanned(command, scope)
   const mayFeedScript = /[<>|]/.test(command)
   let checkWholeCall = false
 
@@ -981,7 +1003,13 @@ function matchesCommand(
       if (!source && !SHELLS.has(name)) continue
       const shell = shellTexts(run)
       if (source || shell.readsMore) {
-        const file = source ? run.firstArg : shell.file
+        const at = source ? (run.firstArg === '--' ? 1 : 0) : shell.fileAt
+        const file = at === undefined ? undefined : run.words[at]
+        // Bash and source pass the words after scripts/dw as its arguments. Quoted examples stay arguments.
+        if (at !== undefined && file && namesDw(file)) {
+          if (matches(commandAt(run, at), inLoop, discardsOutput)) return true
+          continue
+        }
         // With no redirect or pipeline, a fixed file gets only the words on this invocation.
         if (file && !file.includes('$') && !file.startsWith('/dev/') && !mayFeedScript) {
           if (matchesText?.(run.words.join(' '))) return true
@@ -991,11 +1019,29 @@ function matchesCommand(
       }
       // Keep a bound on recursive shell parsing. Text beyond it still gets the conservative check.
       if (depth >= 3) checkWholeCall = true
-      else if (shell.texts.some((text) => visit(scanned(text, true), depth + 1, inLoop, discardsOutput))) return true
+      else if (shell.texts.some((text) => visit(scanned(text, scope), depth + 1, inLoop, discardsOutput))) return true
     }
     return false
   }
   return visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command, outer.comments)))
+}
+
+/**
+ * Identify a foreground Prompt card for the Status bar and the current Answer.
+ * classifyTool calls this only for foreground Bash calls. The shell can still start a background job.
+ */
+export function waitsForUser(command: string): boolean {
+  return matchesCommand(
+    command,
+    (cmd) => {
+      if (!isDwExecutable(cmd)) return false
+      if (cmd.firstArg === 'ask' || cmd.firstArg === 'wait-user') return true
+      // cmd_act takes exactly one nonempty description. --end only dismisses the demonstration.
+      return cmd.firstArg === 'act' && cmd.words.length === 2 && !!cmd.words[1] && cmd.words[1] !== '--end'
+    },
+    undefined,
+    'foreground',
+  )
 }
 
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */

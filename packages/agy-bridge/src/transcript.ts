@@ -5,8 +5,7 @@
  * Why it exists: Antigravity has no `on('ui.render')` terminal drawing hook; instead it appends
  * structured JSONL records per step to `transcriptPath`. Both full rebuilds and incremental byte-cursor
  * syncs run through the same single-pass reducer so incremental appends stay O(delta) under `bridge.lock`
- * while guaranteeing byte-identical Mirror output (rows a cache built before issue 113 keep the masks they
- * were cached with: the cache's version did not change).
+ * while guaranteeing byte-identical Mirror output.
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -271,8 +270,8 @@ function buildFallbackLive(isBusy: boolean): LiveDocument {
   }
 }
 
-/** Current on-disk schema version of `bridge/transcript-cache.json`. */
-const TRANSCRIPT_CACHE_VERSION = 1
+/** Rebuild version 1 caches once so existing Rows regain their creation times for Mirror Prompt ordering. */
+const TRANSCRIPT_CACHE_VERSION = 2
 
 /** Converted Mirror documents and plain feed derived from one Antigravity transcript snapshot. */
 export interface ConvertedTranscript {
@@ -506,10 +505,8 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
             const errored = isToolResultError(slot.toolName, step)
             const interrupted = isInterruptedStatus(step.status)
             const updated: ToolRow = {
-              kind: 'tool',
-              id: existing.id,
-              tool: existing.tool,
-              input: existing.input,
+              // A result completes the original Row. Keep its place relative to later Mirror Prompts.
+              ...existing,
               isRunning: false,
               isErrored: errored,
               isInterrupted: interrupted,
@@ -528,6 +525,8 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
 
     const stepIdx = typeof step.step_index === 'number' ? step.step_index : ordinal
     const parsedTs = parseOptionalTimestamp(step.created_at)
+    // withPrompts compares real timestamps to Mirror sends. Only the feed falls back to an index for time.
+    const timing = parsedTs === undefined ? {} : { firstSeen: parsedTs }
     // Use a deterministic step index when a transcript record has no created_at so repeated syncs
     // of untimed steps produce byte-identical feed.jsonl entries and stable fold keys.
     const ts = parsedTs ?? stepIdx
@@ -550,7 +549,7 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
         state.turnOutputTokens = 0
       }
       const text = rowText(extracted.text)
-      state.rows.push({ kind: 'prompt', id: `prompt-${stepIdx}`, text, origin: extracted.origin })
+      state.rows.push({ kind: 'prompt', id: `prompt-${stepIdx}`, text, origin: extracted.origin, ...timing })
       state.feed.push({ role: 'you', text, ts })
       rowsMutated = true
       feedMutated = true
@@ -567,7 +566,7 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
       const content = typeof step.content === 'string' ? step.content.trim() : ''
       if (content !== '') {
         const text = rowText(content)
-        state.rows.push({ kind: 'reply', id: `reply-${stepIdx}`, text, isFirstOfReply: true })
+        state.rows.push({ kind: 'reply', id: `reply-${stepIdx}`, text, isFirstOfReply: true, ...timing })
         state.feed.push({ role: 'agent', text, ts })
         rowsMutated = true
         feedMutated = true
@@ -593,6 +592,7 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
             isRunning: false,
             isErrored: false,
             isInterrupted: plannerInterrupted,
+            ...timing,
           }
           state.rows.push(toolRow)
           state.feed.push({
@@ -623,7 +623,7 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
         const trimmed = step.content.trim()
         if (trimmed !== '') {
           const text = rowText(trimmed)
-          state.rows.push({ kind: 'notice', id: `notice-${stepIdx}`, text, command: null })
+          state.rows.push({ kind: 'notice', id: `notice-${stepIdx}`, text, command: null, ...timing })
           state.feed.push({ role: 'hud', text: `⚠️ ${text}`, ts })
           rowsMutated = true
           feedMutated = true
@@ -702,6 +702,7 @@ function isValidClipped(value: unknown): boolean {
 
 function isValidCachedRow(value: unknown): value is Row {
   if (!isPlainObject(value) || typeof value.id !== 'string') return false
+  if (value.firstSeen !== undefined && !Number.isFinite(value.firstSeen)) return false
   if (value.kind === 'prompt') {
     return typeof value.text === 'string' && typeof value.origin === 'string'
   }
