@@ -510,7 +510,7 @@ async function abortRunningTurn($: EngineInterface) {
   if (S.abort?.turnId === turnId) return S.abort.done
   const done = $.turn.abort({ turnId }).then(
     () => {
-      if (S.runningTurn === turnId) endAnswer('stop')
+      if (S.runningTurn === turnId) endAnswer('stop', turnId)
       return true
     },
     async (err: unknown) => {
@@ -919,9 +919,29 @@ async function writeStopFlag(
   try {
     const ready = await $.process.read({ token })
     if (!('text' in ready) || ready.stream !== 'stdout' || ready.text !== '1') throw new Error('Could not acquire stop.lock')
-    // The HUD may have appended a Stop without its timestamp while we waited for the lock.
-    const pending = await readNewLines($, p.control, through)
-    if (pending.reset || pending.lines.some(item => !item.complete || item.parsed?.cmd === 'stop')) return
+    // The control poll can lag behind the inbox, and stop-at can fail independently of the line.
+    // While a poll is in flight its in-memory offset may already include an unprocessed press.
+    let start = through
+    if (through > 0 && boundary.promptAt !== undefined) {
+      const offset = S.controlAnchoredKey === ownerKey && !S.controlPolling
+        ? S.controlOffset
+        : (await anchorStream($, p, ownerKey, 'control')).offset
+      start = Math.min(through, offset)
+    }
+    const pending = await readNewLines($, p.control, start)
+    if (pending.reset || pending.offset < through) return
+    let activeStopAt: number | undefined
+    for (const item of pending.lines) {
+      if (!item.complete) return
+      if (item.parsed?.cmd === 'stop') {
+        // A Stop past the captured boundary always wins, including one from an older HUD.
+        if (item.endOffset > through) return
+        activeStopAt = typeof item.parsed.at === 'number' ? item.parsed.at : undefined
+      } else if (item.parsed?.cmd === 'resume') {
+        activeStopAt = undefined
+      }
+    }
+    if (activeStopAt !== undefined && boundary.promptAt !== undefined && activeStopAt >= boundary.promptAt) return
     if (String(await $.fs.read(p.stop)).trim() !== 'on') return
     // A blocked HUD still publishes the press time, even if it cannot append a control line.
     const newerPress = async () => {
@@ -1422,6 +1442,8 @@ async function pollInbox($: EngineInterface) {
     let awaitsReply = false
     try {
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
+        // A Stop arriving during append still applies to this Prompt.
+        const afterTurn = S.abort?.turnId === S.runningTurn ? S.runningTurn : undefined
         // Mid-turn: reaches the agent with its next request, like a message typed while it works
         const result = (await $.session.append({
           message: {
@@ -1439,7 +1461,7 @@ async function pollInbox($: EngineInterface) {
         }
         // For dw timing: the answer to a typed message comes with the model's next request
         if (!isCard && S.inboxAnchoredKey === ownerKey) {
-          stagePrompt(item.startOffset, text, item.parsed)
+          stagePrompt(item.startOffset, text, item.parsed, afterTurn)
           acceptPrompt()
           awaitTimingReply()
         }
@@ -1457,7 +1479,8 @@ async function pollInbox($: EngineInterface) {
         if (!isCard) {
           awaitTimingReply()
           awaitsReply = true
-          stagePrompt(item.startOffset, text, item.parsed)
+          const afterTurn = stopBoundary && !polledNewerStop(stopBoundary, ownerKey) ? stopBoundary.runningTurn : undefined
+          stagePrompt(item.startOffset, text, item.parsed, afterTurn)
         }
         // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
         // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
@@ -1743,7 +1766,7 @@ export const register: Register = on => {
       S.queuedPrompt = undefined
       S.runningTurn = undefined
       S.runningTools = []
-      endAnswer(S.abort?.turnId === e.turnId ? 'stop' : 'turn')
+      endAnswer(S.abort?.turnId === e.turnId ? 'stop' : 'turn', e.turnId)
       noteTurnComplete()
       noteTimingTurnEnd($)
       // The turn may finish between control polls. Save the cursor before the next turn or a reload.
