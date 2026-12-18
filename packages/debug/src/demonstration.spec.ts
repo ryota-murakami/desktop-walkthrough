@@ -75,6 +75,8 @@ function debug(...args: string[]): Promise<number | null> {
         PATH: process.env['PATH'],
         HOME: scratch.dir,
         DW_HOME: scratch.dir,
+        // The temporary HOME has no installed Node. Resolve the check's tools from PATH.
+        DW_TOOLS: path.join(plugin, 'scripts/test-tools'),
         CLAUDE_PID: String(process.pid),
         CLAUDE_CODE_SESSION_ID: 'owner',
         DW_DEBUG_MCP_URL: ide.url,

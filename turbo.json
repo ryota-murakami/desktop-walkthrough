@@ -75,7 +75,9 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/hooks/secrets.ts",
         "$TURBO_ROOT$/fixtures/debug/**",
-        "$TURBO_ROOT$/scripts/dw"
+        "$TURBO_ROOT$/scripts/dw",
+        "$TURBO_ROOT$/scripts/tools",
+        "$TURBO_ROOT$/scripts/test-tools"
       ]
     },
     "@dw/codepreview#typecheck": {
