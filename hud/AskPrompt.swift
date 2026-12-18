@@ -571,7 +571,7 @@ extension HUD {
 
         var size: NSSize
         var textFrame: NSRect
-        let buttonsY: CGFloat
+        var buttonsY: CGFloat
         let oneRow = textX + lineWidth + 12 + rowWidth(false) + pad
         let fitsOneRow = oneRow <= Self.askMaxWidth
         if fitsOneRow {
@@ -590,10 +590,13 @@ extension HUD {
             buttonsY = pad - 2
         }
         if !askAnswerLine.isHidden {
-            size.height += 23
-            textFrame.origin.y += 23
-            askAnswerLine.frame = NSRect(x: textX, y: 3, width: size.width - textX - pad, height: 20)
-            if !fitsOneRow { askAnswerLine.frame.origin.y = buttonsY + buttonHeight + 2 }
+            let answerSpace: CGFloat = 23
+            size.height += answerSpace
+            textFrame.origin.y += answerSpace
+            // Lift the entire single row. On a wrapped card the Answer sits above the buttons.
+            if fitsOneRow { buttonsY += answerSpace }
+            let answerY = fitsOneRow ? 3 : buttonsY + buttonHeight + 2
+            askAnswerLine.frame = NSRect(x: textX, y: answerY, width: size.width - textX - pad, height: 20)
         }
         askGrip.frame = NSRect(origin: .zero, size: size)
         askLabel.frame = textFrame

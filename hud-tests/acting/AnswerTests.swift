@@ -84,6 +84,18 @@ extension ActingCheck {
             expect.equal(mirrorActivations - before, 1, "one keyboard request")
             expect.equal(hud.inputBox.hasFirstResponder && took < 0.3, true, "Input box within 300 ms (\(took))")
             expect.equal(hud.askAnswerLine.title, "ミラーで質問を書いています", "question state")
+            let answer = hud.askAnswerLine.frame
+            expect.equal(answer.intersects(hud.askExtras.frame), false, "the Answer leaves 質問 clickable")
+            expect.equal(answer.intersects(hud.askOK.frame), false, "the Answer leaves 次へ clickable")
+            // A short label puts the buttons on the same row as the text.
+            let original = hud.askLabel.stringValue
+            hud.askLabel.stringValue = "読む"
+            let compact = hud.layoutAsk()
+            expect.equal(compact.height, 81, "one row plus the Answer")
+            expect.equal(hud.askAnswerLine.frame.intersects(hud.askExtras.frame), false, "compact 質問")
+            expect.equal(hud.askAnswerLine.frame.intersects(hud.askOK.frame), false, "compact 次へ")
+            hud.askLabel.stringValue = original
+            _ = hud.layoutAsk()
             expect.equal(
                 exists(askWaiterPath) && !exists(askAnswerPath(for: "questions")) && !exists(inboxPath), true, "wait stays")
             _ = hud.inputBox.press(.escape(isRepeat: false))
