@@ -620,17 +620,25 @@ extension HUD {
     /// slides back in while the pointer is on it. A card by the bar (never dragged) steps aside when
     /// it would cover the explainer; a card the user dropped stays where they put it, over the
     /// explainer too (a click in the page sends it behind: {@link HUD.tuckAsk}).
-    func askFrame() -> NSRect {
-        let bar = panel.frame
+    ///
+    /// @param restoring - The target geometry while 解除 moves all surfaces together. A nil origin
+    ///   means the card follows the destination bar even if the current layout saved a position.
+    func askFrame(restoring: (bar: NSRect, explainer: NSRect, origin: NSPoint?)? = nil) -> NSRect {
+        let bar = restoring?.bar ?? panel.frame
         let w = ceil(askSize.width), h = ceil(askSize.height)
         var origin = NSPoint(x: bar.midX - w / 2, y: bar.maxY + 8)
         guard let display = panel.screen ?? NSScreen.main else { return NSRect(x: origin.x.rounded(), y: origin.y.rounded(), width: w, height: h) }
         // The card keeps to the usable frame: in Default Layout it hangs under the Status bar, not over it
-        let screen = display.frame, visible = usableFrame(of: display)
+        let screen = display.frame, visible = usableFrame(of: display, ignoringBar: restoring != nil)
         if origin.y + h > visible.maxY { origin.y = bar.minY - h - 8 }
         // True when the place is the user's own: they dragged the card there
         var userPlaced = false
-        if let saved = try? String(contentsOfFile: askPositionPath, encoding: .utf8) {
+        if let restoring {
+            if let saved = restoring.origin {
+                origin = saved
+                userPlaced = true
+            }
+        } else if let saved = try? String(contentsOfFile: askPositionPath, encoding: .utf8) {
             let parts = saved.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             if parts.count == 2 {
                 origin = NSPoint(x: parts[0], y: parts[1])
@@ -693,7 +701,7 @@ extension HUD {
             askPinnedOpen = false
             // The user reads in the explainer: step aside to the nearest side that has room. Only a
             // card that follows the bar does: moving one the user just dropped would undo their drag
-            frame = LayoutRule.askStepAside(frame, reading: explainer.panel.isVisible ? explainer.panel.frame : nil,
+            frame = LayoutRule.askStepAside(frame, reading: explainer.panel.isVisible ? (restoring?.explainer ?? explainer.panel.frame) : nil,
                                             visible: visible, userPlaced: userPlaced)
         }
         // A strip must not answer by accident: the buttons work only when the whole card is shown

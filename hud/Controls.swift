@@ -713,8 +713,8 @@ final class SettingRow: NSView {
         choice.setTitle(title)
         for (index, item) in choice.itemArray.dropFirst().enumerated() { item.state = index == current ? .on : .off }
         choice.setAccessibilityValue(title)
-        // Something to turn off only while an option is in effect
-        offItem?.isEnabled = current != nil
+        // Keep the off action available after a failed write without checking a layout that already moved.
+        offItem?.isEnabled = current != nil || store.retryOff[setting.id]?() == true
     }
 
     @objc private func switchChanged(_ sender: HUDSwitch) { store.set(setting.id, sender.isOn ? 1 : 0) }

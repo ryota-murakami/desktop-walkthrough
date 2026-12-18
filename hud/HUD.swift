@@ -597,6 +597,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// off), on the HUD's clock, the time `status.txt` was last written then, and which of the two: a
     /// narration written after it takes the line back sooner ({@link HUD.layoutNoticeLine}).
     var layoutNotice: (since: TimeInterval, statusStamp: Date?, askStamp: Date?, kind: LayoutNotice)?
+    /// A failed restore leaves the bar outside Default Layout. Keep 解除 available independently
+    /// of the layout checkmark until the frame files have been restored.
+    private var layoutRestorePending = false
     /// Active surface-move animation count: > 0 while a chosen layout moves the surfaces so the prompt
     /// card's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
     private var movingSurfacesCount = 0
@@ -806,6 +809,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // while the bar is in it
         settings.actions["layout.name"] = { [weak self] in self?.chooseLayout() }
         settings.actions["layout.name.off"] = { [weak self] in self?.turnOffLayout() }
+        settings.retryOff["layout.name"] = { [weak self] in self?.layoutRestorePending == true }
         settings.current["layout.name"] = { [weak self] in self?.isInDefaultLayout == true ? 0 : nil }
         NotificationCenter.default.addObserver(forName: SettingsStore.changed, object: settings, queue: .main) { [weak self] note in
             if let id = note.userInfo?["id"] as? String { self?.applySetting(id) }
@@ -1306,9 +1310,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             pending = ("text.bubble.fill", line)
         } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
+        let noticeLine = layoutNoticeLine()
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
-            layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: cardLine,
+            layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: noteNoticeLine(), cardLine: cardLine,
             statusText: raw, statusWritten: mtime(statusPath), now: Date(),
             flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
         // The sentence the label shows, without the age mark, after the label's own flattening
@@ -1372,34 +1377,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // Out of sight while the user has hidden the HUD
         panel.setConcealed(false)
         confirmDemonstration()
-    }
-}
-
-/// What the status line says for 4 s after Default Layout changed, and what VoiceOver hears then.
-///
-/// Why it exists: the first launch applies the layout by itself, and turning it off closes the settings
-/// card before the surfaces move; both times the user is told what happened and where to change it. Shown
-/// by {@link HUD.showLayoutNotice}, read by {@link HUD.layoutNoticeLine}.
-enum LayoutNotice {
-    /// Applied by the first launch of a HUD with layouts.
-    case applied
-    /// Turned off in the `Layout` menu.
-    case turnedOff
-
-    /// The status line's text.
-    var line: String {
-        switch self {
-        case .applied: return "Default Layout を適用しました（設定 → Layout）"
-        case .turnedOff: return "Default Layout を解除しました（設定 → Layout）"
-        }
-    }
-
-    /// What VoiceOver hears.
-    var spoken: String {
-        switch self {
-        case .applied: return "Default Layout を適用しました"
-        case .turnedOff: return "Default Layout を解除しました"
-        }
     }
 }
 
@@ -1545,7 +1522,7 @@ extension HUD {
     /// has frames of its own to keep: choosing the checked item again applies the layout again and keeps
     /// nothing, or the set would hold the layout's own frames. Called by the setting's action (`layout.name`).
     func chooseLayout() {
-        if !isInDefaultLayout { keepFramesBeforeChoice() }
+        if !isInDefaultLayout && !layoutRestorePending { keepFramesBeforeChoice() }
         applyLayout()
     }
 
@@ -1607,7 +1584,7 @@ extension HUD {
     /// there the files are written: the bar's three as its set kept them (a place alone stays a place
     /// alone), `hud-layout` removed, each other surface's file written back or removed, then the HUD's
     /// own state, and `layout.json` last. Called by the `Layout` menu's last item (`layout.name.off`),
-    /// which is enabled only while the bar is in the layout.
+    /// which stays enabled if a frame file needs another attempt.
     func turnOffLayout() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         settingsCard.dismiss()
@@ -1615,75 +1592,89 @@ extension HUD {
         let screens = NSScreen.screens
         let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen),
                                       screens: screens.map(\.frame), layouts: screens.map { defaultBarFrame(on: $0) })
-        var moves: [(window: NSWindow, frame: NSRect)] = [(panel, plan.bar)]
-        if case let .kept(_, frame) = plan.explainer { moves.append((explainer.panel, frame)) }
-        if case let .kept(_, frame) = plan.mirror { moves.append((mirror, frame)) }
-        // A card the user placed goes back to its place; one that follows the bar follows it there by itself
-        if case let .kept(_, origin) = plan.promptCard {
-            // Its place is the HUD's, not a drag by the user
-            askPlacedOrigin = origin
-            askUnparkedOrigin = nil
-            if askPanel.isVisible { moves.append((askPanel, NSRect(origin: origin, size: NSSize(width: ceil(askSize.width), height: ceil(askSize.height))))) }
+        // A default surface takes the space under the menu bar again. Use the final bar position
+        // for every target so no completion handler has to move a window a second time.
+        let visible = usableFrame(of: screen, ignoringBar: true)
+        let page: NSRect
+        if case let .kept(_, frame) = plan.explainer { page = frame }
+        else { page = explainer.defaultFrame(in: visible, bar: plan.bar, inLayout: false) }
+        let proposed: NSRect
+        if case let .kept(_, frame) = plan.mirror { proposed = frame }
+        else { proposed = defaultMirrorFrame(on: screen, restoringBar: plan.bar) }
+        let conversation = mirrorFrameHoldingLeastHeight(proposed, in: visible)
+        var moves: [(window: NSWindow, frame: NSRect)] = [(panel, plan.bar), (explainer.panel, page), (mirror, conversation)]
+        askUnparkedOrigin = nil
+        if case let .kept(_, origin) = plan.promptCard { askPlacedOrigin = origin }
+        else { askPlacedOrigin = nil }
+        if askPanel.isVisible {
+            let card = askFrame(restoring: (plan.bar, page, askPlacedOrigin))
+            moves.append((askPanel, card))
+            // This move belongs to the HUD. The next placement check must not save it as a drag.
+            askPlacedOrigin = card.origin
         }
         moveSurfaces(moves, animated: true) { [weak self] in
             guard let self else { return }
-            self.writeFramesBack(plan, from: sets)
+            var failures = self.writeFramesBack(plan, from: sets)
+            // A Mirror kept at a smaller zoom needs its adjusted size at the next launch too.
+            if conversation != proposed, plan.mirror.set != nil, !failures.contains("mirror-frame"), !self.saveMirrorFrame() {
+                failures.append("mirror-frame")
+            }
+            self.layoutRestorePending = !failures.isEmpty
             self.barInDefaultLayout = false
             self.barShownForSavedFrameOffScreen = false
             self.layoutBarForHeight()
-            // A surface without a saved frame takes its default frame, which reaches the menu bar again now that
-            // the bar has left the layout: worked out before the move, it would end under the bar's old strip
-            if case .byDefault = plan.explainer { self.explainer.reapplyDefaultFrame() }
-            if case .byDefault = plan.mirror { self.reapplyDefaultMirrorFrame() }
-            // A frame kept at a smaller zoom may be too low for the zoom now
-            self.holdMirrorLeastHeight()
             self.notePopup.placeAgain()
-            self.showLayoutNotice(.turnedOff)
-            self.announce(LayoutNotice.turnedOff.spoken)
+            let notice = LayoutNotice.restored(failures: failures)
+            self.showLayoutNotice(notice)
+            self.announce(notice.spoken)
             self.writeLayoutFile()
         }
     }
 
-    /// Write the frame files back as {@link LayoutRule.offPlan} decided: each from the set it names, byte
-    /// for byte, or removed for a surface at its default frame; the bar's three files from its set, or
-    /// saved from the frame a HUD gave it before layouts. `hud-layout` goes. Called by
-    /// {@link HUD.turnOffLayout} once the surfaces are there.
-    private func writeFramesBack(_ plan: LayoutOffPlan, from sets: [String]) {
-        if let set = plan.barSet {
-            for path in [positionPath, widthPath, heightPath] { restoreFrameFile(path, from: sets[set]) }
-            try? FileManager.default.removeItem(atPath: barLayoutPath)
-        } else {
-            // All three files of a bar out of the layout: saveBarFrame removes hud-layout for it
-            saveBarFrame()
-        }
-        for (path, set) in [(explainFramePath, plan.explainer.set), (mirrorFramePath, plan.mirror.set), (askPositionPath, plan.promptCard.set)] {
-            if let set {
-                restoreFrameFile(path, from: sets[set])
-            } else {
-                try? FileManager.default.removeItem(atPath: path)
-            }
-        }
-        // A card with no place follows the bar again
-        if plan.promptCard.set == nil {
-            askPlacedOrigin = nil
-            askUnparkedOrigin = nil
-        }
+    /// Restore all frame files once the windows reach their targets. Keep the saved set intact for retries.
+    ///
+    /// @returns The names of every failed write or removal in a stable order for the Status bar.
+    private func writeFramesBack(_ plan: LayoutOffPlan, from sets: [String]) -> [String] {
+        let barSource = plan.barSet.map { sets[$0] }
+        let files: [(String, String?, String?)] = [
+            (positionPath, barSource, "\(plan.bar.minX),\(plan.bar.minY)"),
+            (widthPath, barSource, "\(plan.bar.width)"),
+            (heightPath, barSource, "\(plan.bar.height)"),
+            (barLayoutPath, nil, nil),
+            (explainFramePath, plan.explainer.set.map { sets[$0] }, nil),
+            (mirrorFramePath, plan.mirror.set.map { sets[$0] }, nil),
+            (askPositionPath, plan.promptCard.set.map { sets[$0] }, nil)
+        ]
+        return files.compactMap { restoreFrameFile($0.0, from: $0.1, fallback: $0.2) }
     }
 
-    /// Put a frame file back as a kept set holds it, byte for byte, or remove it when the set has none.
+    /// Restore a file byte for byte when a kept set owns it. A missing file in that set stays missing.
     ///
-    /// @param path - The frame file in the state folder.
-    /// @param folder - The kept set.
-    private func restoreFrameFile(_ path: String, from folder: String) {
-        let copy = "\(folder)/\((path as NSString).lastPathComponent)"
-        guard let data = FileManager.default.contents(atPath: copy) else {
-            try? FileManager.default.removeItem(atPath: path)
-            return
-        }
+    /// @param fallback - The default bar value when neither kept set supplied its frame.
+    /// @returns The failed file's name so the bar can tell the owner what to fix.
+    private func restoreFrameFile(_ path: String, from folder: String?, fallback: String?) -> String? {
+        let name = (path as NSString).lastPathComponent
+        let destination = URL(fileURLWithPath: path)
         do {
-            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            let data: Data?
+            if let folder {
+                // A kept position can omit its width or height. A read error must leave the live file alone.
+                do { data = try Data(contentsOf: URL(fileURLWithPath: "\(folder)/\(name)")) }
+                catch CocoaError.fileReadNoSuchFile { data = nil }
+            } else {
+                data = fallback?.data(using: .utf8)
+            }
+            if let data {
+                try data.write(to: destination, options: .atomic)
+            } else if unlink(path) != 0 && errno != ENOENT {
+                // A frame path must never remove a directory with unrelated contents.
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return nil
         } catch {
-            FileHandle.standardError.write("desktop-walkthrough HUD: \(path) could not be written back from \(copy) (\(error.localizedDescription))\n".data(using: .utf8)!)
+            let line = "desktop-walkthrough HUD: \(path) could not be restored (\(error.localizedDescription))\n"
+            FileHandle.standardError.write(Data(line.utf8))
+            return name
         }
     }
 
