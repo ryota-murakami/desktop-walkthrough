@@ -5997,6 +5997,60 @@ test('a retry that reads another owner’s live document leaves it untouched', a
   expect(h.readFile(live)).toBe(next)
 })
 
+// Value: protects=one accepted Prompt per inbox line, even when a request precedes submit's result (#96);
+// fails_when=a rejected attempt leaks a reply, a retry duplicates the id, or the accepted early reply disappears;
+// seam=turn.step before prompt.submit resolves; no_claim=real engine scheduling
+for (const [stopped, name] of [
+  [false, 'an idle submission dropped after an early request retries without a duplicate Answer'],
+  [true, 'a submission while stopped can throw after a request and retry with only the accepted reply'],
+] as const) {
+  test(name, async ($, on) => {
+    // Arrange
+    const h = await setupBridgeHarness($, on)
+    const answers = () => JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers
+    await h.clock.advance(600)
+    if (stopped) {
+      await h.setRunningTurn($, 'old')
+      h.writeFile(h.bridge + '/stop', 'on')
+      h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"stop","turnId":"old"}\n')
+      await h.clock.advance(200)
+    }
+    let attempts = 0
+    let pending: unknown
+    h.submitBehavior.set(async () => {
+      if (++attempts === 1) {
+        if (stopped) await h.completeRunningTurn($, 'old')
+        await h.setRunningTurn($, 'rejected')
+        await askModel($, 'rejected', 0, ['破棄する返事'])
+        await h.completeRunningTurn($, 'rejected')
+        await h.clock.advance(200)
+        pending = answers()
+        if (stopped) throw new Error('the submission failed')
+        return true
+      }
+      await h.setRunningTurn($, 'accepted')
+      await askModel($, 'accepted', 0, ['最初の返事'])
+      return false
+    })
+
+    // Act
+    h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"質問"}\n')
+    await h.clock.advance(1000)
+    await askModel($, 'accepted', 1, ['続き'])
+    await h.completeRunningTurn($, 'accepted')
+    await h.clock.advance(200)
+
+    // Assert
+    expect(attempts).toBe(2)
+    expect(h.submitted).toEqual(['質問'])
+    expect(answers()).toHaveLength(1)
+    expect(answers()[0].items.map((item: { text: string }) => item.text)).toEqual(['質問', '最初の返事', '続き'])
+    expect(answers()[0].items[0].readAt).toBeDefined()
+    expect(answers()[0].end.reason).toBe('turn')
+    expect(pending).toEqual([])
+  })
+}
+
 // Value: protects=the idle session replying before prompt.submit resolves, the last five Answers and the reply limit;
 // fails_when=an accepted Prompt or early reply is lost, a failed attempt creates a duplicate, or text grows without limit;
 // no_claim=real session scheduling
