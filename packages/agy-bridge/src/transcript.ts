@@ -923,8 +923,11 @@ function saveCheckpoint(p: BridgePaths, cursor: CheckpointCursor): void {
     // The cursor is a cache. The rules and failure records survive the rescan.
     try {
       fs.unlinkSync(p.rulesCheckpoint)
-    } catch {
-      // The cursor can be missing or unwritable. The pending record also covers this case.
+    } catch (removeError) {
+      // A missing cursor is expected on first use. Report any stale cache we could not remove.
+      if ((removeError as NodeJS.ErrnoException).code !== 'ENOENT') {
+        logBridgeError(p, 'rules checkpoint cleanup', removeError)
+      }
     }
   }
 }

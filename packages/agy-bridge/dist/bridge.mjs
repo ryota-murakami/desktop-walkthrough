@@ -2696,7 +2696,9 @@ function saveCheckpoint(p, cursor) {
 		logBridgeError(p, "rules checkpoint", err);
 		try {
 			fs.unlinkSync(p.rulesCheckpoint);
-		} catch {}
+		} catch (removeError) {
+			if (removeError.code !== "ENOENT") logBridgeError(p, "rules checkpoint cleanup", removeError);
+		}
 	}
 }
 /**
