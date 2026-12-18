@@ -337,11 +337,21 @@
   },
   {
     "id": "first-question-options",
-    "good": "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
+    "good": [
+      "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
+      "$DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各手順の理由を操作対象の横の Note に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI would run `$DW doctor`, fix any environment problem it finds, then ask this question in chat with `AskUserQuestion`. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
+      "$DW doctor\n\n1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各手順の理由は操作箇所の横の Note、数文の補足は Prompt card で示します。\n2. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n3. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。"
+    ],
     "bad": [
       "Explainer pages (recommended)\nPrompt card で補足しながら実演\nwith pages\nbar only",
       "Prompt card で補足しながら実演\nwith pages (recommended)\nbar only",
-      "1. with pages (recommended)\n2. bar only"
+      "1. with pages (recommended)\n2. bar only",
+      "Prompt card で補足しながら実演（おすすめ）\nバーのみ\nページあり",
+      "ページあり\nPrompt card で補足しながら実演（推奨）\nバーのみ",
+      "Prompt card で補足しながら実演\nページあり（おすすめ）\nバーのみ",
+      "Prompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ（推奨）",
+      "Prompt card で補足しながら実演（おすすめ）\nページありません\nバーのみ",
+      "Prompt card で補足しながら実演（おすすめ）\nページあり（バーのみも選べます）"
     ]
   },
   {
