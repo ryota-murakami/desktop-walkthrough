@@ -1514,6 +1514,26 @@ else
 fi
 rm -f "$act_home/ask.json"
 
+# Value: protects=issue 93, Stop while the demonstration is still waiting for approval
+#   fails_when=Stop leaves a usable request or an unanswered Prompt card behind
+#   seam=the real dw act with the test process as the HUD; no_claim=a physical press
+# Arrange
+act_dw act "stop before approval" > "$act_home/result" 2>&1 &
+act_pid=$!
+act_id=$(act_card_id)
+# Act
+echo on > "$act_home/bridge/stop"
+wait "$act_pid"; code=$?
+# Assert
+if [ "$code" = 130 ] && [ -n "$act_id" ] && [ ! -e "$act_home/ask.json" ] &&
+   [ ! -e "$act_home/ask-waiter" ] && [ ! -e "$act_home/bridge/demonstration-pending.$act_id" ] &&
+   [ ! -e "$act_home/bridge/demonstration" ] && [ "$(cat "$act_home/bridge/stop")" = on ]; then
+  pass "Stop withdraws the pending demonstration and its Prompt card before approval"
+else
+  fail "dw act stopped while waiting: $code $(cat "$act_home/result")"
+fi
+rm -f "$act_home/bridge/stop"
+
 # Arrange
 act_dw act "read the message first" > "$act_home/result" 2>&1 &
 act_pid=$!
