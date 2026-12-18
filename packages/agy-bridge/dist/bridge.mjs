@@ -696,7 +696,8 @@ function scanned(command, isBody = false, loopDepth = 0) {
 				groups.push({
 					end: cur === "{" ? "}" : "done",
 					first: result.length,
-					depth: substitutions.length
+					depth: substitutions.length,
+					...cur === "for" ? { forHeader: tokens } : {}
 				});
 			}
 		}
@@ -775,6 +776,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 	/** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
 	const openSubstitution = (kind, mark, resumeDouble, arithmetic = false) => {
 		substitutions.push({
+			loopDepth,
 			kind,
 			mark,
 			resumeDouble,
@@ -788,6 +790,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 			curQuoted,
 			curRedirect
 		});
+		if (groups.at(-1)?.forHeader === tokens) loopDepth -= 1;
 		tokens = [];
 		cur = "";
 		hasToken = false;
@@ -802,6 +805,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 	const closeSubstitution = () => {
 		flushCommand();
 		const frame = substitutions.pop();
+		loopDepth = frame.loopDepth;
 		heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length);
 		tokens = frame.tokens;
 		cur = frame.cur + frame.mark;

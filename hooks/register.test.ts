@@ -5174,6 +5174,10 @@ test('the Bridge refuses repeated GUI actions and discarded dw output before Bas
     'time while true; do dw ad snapshot; done',
     'for x in a b; do echo "$(env LANG=C "$DW" ad set-value @s1:e1 "$x")"; done',
     'for a in 1 2; do for b in 3 4; do echo "$b"; done; dw press return --in w-1; done',
+    'for a in 1 2; do for r in $(dw ad snapshot -i); do echo "$r"; done; done',
+    'for r in $(dw ad snapshot -i); do dw ad click "$r"; done',
+    'while true; do echo for x in $(dw ad snapshot -i); done',
+    'for r in $(dw ad snapshot -i >/dev/null); do echo "$r"; done',
     "bash -c 'while true; do dw ad mouse-click --xy 5,6; done'",
     'for x in a b; do bash -c "dw press return --in w-1"; done',
     // A direct discard on dw is enough without a loop. Keep front, trailing and joined operators.
@@ -5208,6 +5212,8 @@ test('a single action after a loop, command examples and unrelated redirects sti
   const h = await setupBridgeHarness($, on)
   const allowed = [
     'for x in a b; do echo "$x"; done; dw press return --in w-1',
+    // The shell expands the list once, before the first iteration.
+    'for r in $("$DW" ad snapshot -i | grep -o "@e[0-9]*"); do echo "$r"; done',
     'while read line; do dw say "$line"; done',
     'true >/dev/null && "$DW" ad snapshot --surface focused --window-id w-1',
     'dw windows; printf ready >/dev/null',
