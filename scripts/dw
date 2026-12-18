@@ -1632,7 +1632,10 @@ cmd_say() {
     [ "$#" -ge 3 ] && [[ "$2" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]] || die "$usage"
     anchor=$(jq -cen --arg rect "$2" '$rect | split(",") | map(tonumber) | select(.[2] > 0 and .[3] > 0)') || die "$usage"
     shift 2
-    [[ "$*" = *[![:space:]　]* && "$*" != *$'\n'* && "$*" != *$'\r'* ]] || die "$usage"
+    # Bash 3.2 can reject every Japanese character in a negated bracket pattern. Strip spaces as say_rejected does.
+    local bare="$*"
+    bare="${bare//[[:space:]]/}"
+    [[ -n "${bare//　/}" && "$*" != *$'\n'* && "$*" != *$'\r'* ]] || die "$usage"
   fi
   # The section prefix is added after this check, so a missing value is judged on the words themselves
   if detail=$(say_rejected "$*"); then

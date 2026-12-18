@@ -390,11 +390,19 @@ extension ActingCheck {
     }
 
     private func previewNavigation() {
-        // Value: protects=the Code preview's path and timeout; fails_when=the spinner, GitHub action or replacement vanishes; no_claim=GitHub availability
+        // Value: protects=the Code preview's path and timeout; fails_when=the spinner, GitHub action or replacement vanishes
+        //   seam=the panel schedules the real watchdog, the check fires it after observing the loading hint
+        //   no_claim=GitHub availability or main queue timing
         report.test("W230", "Code preview leaves its GitHub action available on timeout and cancels closure on replacement") { expect in
             // Arrange
             let preview = CodePreviewPanel()
-            preview.shownWait = 1
+            let schedule = preview.scheduleShownTimeout
+            var timeout: DispatchWorkItem?
+            var delay: TimeInterval = 0
+            preview.scheduleShownTimeout = { seconds, action in
+                delay = seconds
+                timeout = action
+            }
             let window = preview.panel
             let frame = NSRect(x: 400, y: 330, width: 600, height: 230)
             let link = CodeLink(owner: "acme", repo: "shop", ref: "abc1234567890", path: "src/Order.swift", lines: 1...2)
@@ -406,9 +414,13 @@ extension ActingCheck {
             // Act and Assert
             preview.present(code, at: frame, forward: true)
             expect.equal(labels(window).contains("読み込み中…"), false, "no loading flash")
-            spin(0.45)
-            expect.equal(labels(window).contains("読み込み中…"), true, "slow load")
-            spin(1.4)
+            // A single run loop iteration can service the spinner and the timeout before the check sees either.
+            expect.equal(reach(within: 0.45) { self.labels(window).contains("読み込み中…") }, true, "slow load")
+            expect.equal(delay, 5, "shown receipt deadline")
+            expect.isTrue(timeout != nil, found: "no watchdog", expected: "a scheduled timeout")
+            preview.scheduleShownTimeout = schedule
+            timeout?.perform()
+            expect.equal(labels(window).contains("読み込み中…"), false, "the timeout clears the loading hint")
             expect.equal(labels(window).contains("コードを読み込めませんでした。上のパスを押すと GitHub で開きます"), true, "GitHub recovery")
             expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "src/Order.swift、GitHub で開く" }, true, "actionable path")
             expect.equal(closed, 0, "still readable")
