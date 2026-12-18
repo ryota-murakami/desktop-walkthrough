@@ -8,7 +8,7 @@ argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 
 The user watches the screen, not the chat. Every action is visible, announced before it happens, and checked after. GUI primitives come from the `agent-desktop` skill; this skill adds the HUD, the safety checks and the rhythm.
 
-`DW` is `scripts/dw` in this plugin's folder (`~/.claude/skills/desktop-walkthrough` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
+`DW` is `scripts/dw` in this plugin's folder (`${CLAUDE_PLUGIN_ROOT}` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
 
 Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and the idle terminals it opened). If closing a window needs a demonstration, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying. Report the result and stop.
 

@@ -14,7 +14,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
-  RULES_AGE_LIMIT_MS,
   RULES_FAILURE_LIMIT,
   parseRulesList,
   parseRulesRecord,
@@ -33,6 +32,7 @@ import {
   type RulesWhy,
 } from '../../../hooks/rules'
 import { atomicWrite, logBridgeError, readJson, readTrimmed } from './fs'
+import type { RulesCheckpoint } from './transcript'
 import type { BridgePaths } from './types'
 
 /** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
@@ -47,7 +47,7 @@ export interface RulesRoots {
 }
 
 /** `bridge/rules-failed.json`: the tries of one session in one walkthrough that failed in a row. */
-interface RulesFailures {
+interface RulesFailures extends Partial<RulesCheckpoint> {
   /** The session the tries belong to. */
   session: string
   /**
@@ -94,14 +94,34 @@ function readRulesRecord(p: BridgePaths): RulesRecord | undefined {
   }
 }
 
-/** Read this session's failed tries in the walkthrough that runs; a file of another session or of an earlier walkthrough, or none, counts as no failure. */
-function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
+/**
+ * A rewritten transcript can repeat a checkpoint or reuse its step index.
+ * Compare created_at only when both observations have it. Elapsed time never counts.
+ */
+function isNewCheckpoint(previous: Partial<RulesCheckpoint>, latest: RulesCheckpoint | undefined): boolean {
+  if (!latest) return false
+  return (
+    latest.checkpoint !== previous.checkpoint ||
+    (latest.checkpointAt !== undefined &&
+      previous.checkpointAt !== undefined &&
+      latest.checkpointAt !== previous.checkpointAt)
+  )
+}
+
+/** Each new checkpoint needs its own tries and warning, even in the same walkthrough. */
+function readRulesFailures(p: BridgePaths, sessionId: string, checkpoint?: RulesCheckpoint): RulesFailures {
   const gen = readTrimmed(p.watchGen)
   const failures = readJson<Partial<RulesFailures>>(p.rulesFailed)
-  if (failures?.session !== sessionId || failures.gen !== gen || typeof failures.count !== 'number') {
-    return { session: sessionId, gen, count: 0, reason: '', told: false }
+  if (
+    failures?.session !== sessionId ||
+    failures.gen !== gen ||
+    typeof failures.count !== 'number' ||
+    isNewCheckpoint(failures, checkpoint)
+  ) {
+    return { session: sessionId, gen, ...checkpoint, count: 0, reason: '', told: false }
   }
   return {
+    ...failures,
     session: sessionId,
     gen,
     count: failures.count,
@@ -111,18 +131,29 @@ function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
 }
 
 /**
- * What the record says a session needs: the rules for the first time, again because the last time is long ago, or
- * nothing.
- *
- * Antigravity's hooks report no compaction, so a hand-over older than {@link RULES_AGE_LIMIT_MS} no longer counts:
- * neither for handing the rules over nor for letting a command act.
- *
- * @returns `start`, `age`, or undefined while the rules are in force.
+ * Find the checkpoint for dueRules and holdForRules even if the last cursor write failed.
+ * Only the current walkthrough's failed try or held action can supply a missing observation.
  */
-function rulesNeed(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy | undefined {
+export function failedRulesCheckpoint(p: BridgePaths, sessionId: string): RulesCheckpoint | undefined {
+  const { checkpoint, checkpointAt } = readRulesFailures(p, sessionId)
+  if (checkpoint === undefined || !Number.isSafeInteger(checkpoint) || checkpoint < 0) return undefined
+  return {
+    checkpoint,
+    ...(checkpointAt !== undefined && Number.isFinite(checkpointAt) ? { checkpointAt } : {}),
+  }
+}
+
+/**
+ * Both the model request and an action need a hand-over covering the latest compaction.
+ */
+export function rulesNeed(
+  p: BridgePaths,
+  sessionId: string,
+  checkpoint: RulesCheckpoint | undefined,
+): RulesWhy | undefined {
   const record = readRulesRecord(p)
   if (rulesState(record, sessionId) === 'none' || record === undefined) return 'start'
-  return nowMs - record.at > RULES_AGE_LIMIT_MS ? 'age' : undefined
+  return isNewCheckpoint(record, checkpoint) ? 'compaction' : undefined
 }
 
 /**
@@ -132,19 +163,23 @@ function rulesNeed(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy |
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation that owns the walkthrough.
- * @param nowMs - The time, in milliseconds.
+ * @param checkpoint - The latest completed compaction in the conversation.
  * @returns
  * - `start`: nothing was handed to this session
- * - `age`: the last hand-over is older than the limit
+ * - `compaction`: a completed checkpoint follows the hand-over
  * - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row (the
  *   agent is then told by {@link holdForRules})
  *
  * @example
- * rulesDue(p, 'conv-1', Date.now()) // => 'start' in a session that was handed nothing
+ * rulesDue(p, 'conv-1', undefined) // => 'start' in a session that was handed nothing
  */
-export function rulesDue(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy | undefined {
-  if (readRulesFailures(p, sessionId).count >= RULES_FAILURE_LIMIT) return undefined
-  return rulesNeed(p, sessionId, nowMs)
+export function rulesDue(
+  p: BridgePaths,
+  sessionId: string,
+  checkpoint: RulesCheckpoint | undefined,
+): RulesWhy | undefined {
+  if (readRulesFailures(p, sessionId, checkpoint).count >= RULES_FAILURE_LIMIT) return undefined
+  return rulesNeed(p, sessionId, checkpoint)
 }
 
 /**
@@ -205,9 +240,10 @@ export function composeRules(roots: RulesRoots): RulesMessage {
  * @param message - What was handed over.
  * @param why - What made it due.
  * @param nowMs - The time, in milliseconds.
+ * @param checkpoint - The last completed compaction at the start of this request.
  *
  * @example
- * commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now())
+ * commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now(), undefined)
  */
 export function commitRulesHandOver(
   p: BridgePaths,
@@ -215,12 +251,14 @@ export function commitRulesHandOver(
   message: RulesMessage,
   why: RulesWhy,
   nowMs: number,
+  checkpoint: RulesCheckpoint | undefined,
 ): void {
   const record: RulesRecord = {
     session: sessionId,
     state: 'in force',
     at: nowMs,
     why,
+    ...checkpoint,
     files: message.files,
     missing: message.missing,
   }
@@ -238,13 +276,19 @@ export function commitRulesHandOver(
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation the hand-over was for.
  * @param error - What went wrong.
+ * @param checkpoint - The compaction that needs this hand-over, if any.
  *
  * @example
  * noteRulesFailure(p, 'conv-1', new Error('ENOENT: no such file or directory'))
  */
-export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unknown): void {
+export function noteRulesFailure(
+  p: BridgePaths,
+  sessionId: string,
+  error: unknown,
+  checkpoint?: RulesCheckpoint,
+): void {
   const reason = error instanceof Error ? error.message : String(error)
-  const failures = readRulesFailures(p, sessionId)
+  const failures = readRulesFailures(p, sessionId, checkpoint)
   logBridgeError(p, 'rules', `the hand-over failed (${reason})`)
   try {
     atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, count: failures.count + 1, reason })}\n`)
@@ -262,13 +306,14 @@ export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unkno
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation the hand-over is for.
+ * @param checkpoint - The compaction that needs this hand-over, if any.
  * @returns False when the count could not be written: the message must not go out.
  *
  * @example
  * if (!countRulesTry(p, 'conv-1')) return undefined // nothing is injected
  */
-export function countRulesTry(p: BridgePaths, sessionId: string): boolean {
-  const failures = readRulesFailures(p, sessionId)
+export function countRulesTry(p: BridgePaths, sessionId: string, checkpoint?: RulesCheckpoint): boolean {
+  const failures = readRulesFailures(p, sessionId, checkpoint)
   try {
     atomicWrite(
       p.rulesFailed,
@@ -333,12 +378,12 @@ export function confirmRulesTold(p: BridgePaths, sessionId: string): void {
  *
  * Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
  * when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
- * or when a hand-over failed (also the one that renews them after two hours): the next `PreInvocation` injects
+ * or when the rules need to be handed over again after a compaction: the next `PreInvocation` injects
  * them, and the command runs when it is sent again.
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation that owns the walkthrough.
- * @param nowMs - The time, in milliseconds.
+ * @param checkpoint - The latest completed compaction in the conversation.
  * @returns
  * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
  *   model request went out since)
@@ -346,11 +391,15 @@ export function confirmRulesTold(p: BridgePaths, sessionId: string): void {
  *   bridge cannot keep count of its tries and the person must be asked
  *
  * @example
- * holdForRules(p, 'conv-1', Date.now()) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
+ * holdForRules(p, 'conv-1', undefined) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
  */
-export function holdForRules(p: BridgePaths, sessionId: string, nowMs: number): string | undefined {
-  if (rulesNeed(p, sessionId, nowMs) === undefined) return undefined
-  const failures = readRulesFailures(p, sessionId)
+export function holdForRules(
+  p: BridgePaths,
+  sessionId: string,
+  checkpoint: RulesCheckpoint | undefined,
+): string | undefined {
+  if (rulesNeed(p, sessionId, checkpoint) === undefined) return undefined
+  const failures = readRulesFailures(p, sessionId, checkpoint)
   if (failures.count < RULES_FAILURE_LIMIT) {
     // The count is the bridge's one memory of its tries. Where it cannot be written no message goes out
     // ({@link countRulesTry}), so none is on its way: the agent is told what is wrong, not to wait for it

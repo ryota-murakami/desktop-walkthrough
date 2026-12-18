@@ -3973,7 +3973,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
     atomicWrite(
       paths.rulesFailed,
-      `${JSON.stringify({ session: 'conv-before', gen: 'gen-1', count: 3, reason: 'EPIPE', told: true })}\n`,
+      `${JSON.stringify({ session: 'conv-before', gen: 'gen-1', checkpoint: 11, count: 3, reason: 'EPIPE', told: true })}\n`,
     )
 
     // Act
@@ -3990,6 +3990,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     // Assert
     expect(response.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
     expect(recordOf(paths)).toMatchObject({ session: 'conv-owner', state: 'in force', why: 'start' })
+    expect(recordOf(paths)?.checkpoint).toBeUndefined()
     expect(fs.existsSync(paths.rulesFailed)).toBe(false)
   })
 
@@ -4123,19 +4124,29 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     expect(request.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
   })
 
-  it('holds a command that acts when the rules are over two hours old and could not be handed over again', () => {
-    // Value: protects=issue 101 on Antigravity: a hand-over older than two hours no longer counts (the context may have been compacted since), also not for letting a command act: when it cannot be renewed the command is held, after three failures the agent is told to read the rules itself, and the commands run once a model request carried that line; fails_when=an old record keeps the commands running while every renewal fails and the agent is never told, or a second command of the response that was told runs before the model was sent the line (both from the outside review of the pull request); no_claim=that the context was compacted (the bridge cannot know), and that the agent then reads the files
-    // Arrange: the rules were handed over at the start; two hours later the list of rule files is gone
+  it('holds actions if the rules cannot be renewed after a checkpoint until a request carries the warning', () => {
+    // Value: protects=issue 122, the first action after a compaction; fails_when=the old hand-over lets an action through after a failed renewal; no_claim=the model reads the rules itself after three failures
+    // Arrange
     const start = 1_700_000_000_000
-    const later = start + 2 * 60 * 60 * 1000 + 1
+    const later = start + 1000
     const { paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', start)
     fs.utimesSync(paths.alive, new Date(later), new Date(later))
+    const transcriptPath = path.join(paths.bridge, 'transcript.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
     const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-agy-norules-'))
     tempDirs.push(emptyRoot)
     const deps = { now: () => later, rulesRoots: { pluginRoot: emptyRoot, home: emptyRoot } }
     const request = () =>
-      handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 3 }, paths, deps).stdout
+      handleHookEvent(
+        'PreInvocation',
+        { conversationId: 'conv-owner', transcriptPath, invocationNum: 3 },
+        paths,
+        deps,
+      ).stdout
     const front = () =>
       (
         handleHookEvent(
@@ -4441,7 +4452,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
     atomicWrite(
       paths.rulesFailed,
-      `${JSON.stringify({ session: 'conv-owner', gen: 'gen-1', count: 3, reason: 'EPIPE', told: true })}\n`,
+      `${JSON.stringify({ session: 'conv-owner', gen: 'gen-1', checkpoint: 11, count: 3, reason: 'EPIPE', told: true })}\n`,
     )
     atomicWrite(paths.watchGen, 'gen-2\n')
     const rulesRoots = makeRulesRoots()
@@ -4471,6 +4482,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     // Assert
     expect(beforeTheRequest).toBe(HANDED_LINE)
     expect(request).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)?.checkpoint).toBeUndefined()
     expect(afterTheRequest).toBeUndefined()
   })
 
@@ -4576,33 +4588,541 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     })
   })
 
-  it('hands the rules over again once the last time is more than two hours ago', () => {
-    // Value: protects=issue 101 on Antigravity: its hooks report no compaction, so a long walkthrough is handed the rules again every two hours and a compacted context does not stay without them; fails_when=the rules are never handed over a second time, or at every request; no_claim=that a compaction happened (the bridge cannot know)
-    // Arrange: the rules were handed over at the walkthrough's start
-    const start = 1_700_000_000_000
-    const twoHours = 2 * 60 * 60 * 1000
-    const { paths } = makeTempHome()
-    activateOwner(paths, 'conv-owner', 'gen-1', start)
-    const rulesRoots = makeRulesRoots()
-    const requestAt = (clock: number) => {
-      // The HUD's heartbeat is as young as the request
-      fs.utimesSync(paths.alive, new Date(clock), new Date(clock))
-      return handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 3 }, paths, {
-        now: () => clock,
-        rulesRoots,
-      }).stdout
+  it('renews the rules once for each complete system checkpoint, even in the same second', () => {
+    // Value: protects=issue 122, the first request after compaction; fails_when=a partial or failed checkpoint counts, an unchanged one repeats or two in the same second coalesce; no_claim=the app displays the message
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const request = () =>
+      handleHookEvent(
+        'PreInvocation',
+        { conversationId: 'conv-owner', transcriptPath, invocationNum: 0 },
+        paths,
+        deps,
+      ).stdout
+    const step = {
+      type: 'CHECKPOINT',
+      step_index: 11,
+      status: 'DONE',
+      source: 'SYSTEM',
+      created_at: '2023-11-14T22:13:20Z',
     }
 
     // Act
-    const justBefore = requestAt(start + twoHours)
-    const justAfter = requestAt(start + twoHours + 1)
-    const rightAfterThat = requestAt(start + twoHours + 2)
+    fs.writeFileSync(
+      transcriptPath,
+      JSON.stringify({ ...step, status: 'CANCELLED' }) + '\n' + JSON.stringify(step),
+    )
+    const partial = request()
+    fs.appendFileSync(transcriptPath, '\n')
+    const compacted = request()
+    const next = request()
+    fs.appendFileSync(transcriptPath, JSON.stringify({ ...step, step_index: 14 }) + '\n')
+    const again = request()
 
     // Assert
-    expect(justBefore).toEqual({})
-    expect(justAfter).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
-    expect(rightAfterThat).toEqual({})
-    expect(recordOf(paths)).toMatchObject({ state: 'in force', why: 'age', at: start + twoHours + 1 })
+    expect(partial).toEqual({})
+    expect(compacted).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(next).toEqual({})
+    expect(again).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ state: 'in force', why: 'compaction', checkpoint: 14 })
+  })
+
+  it('renews once when compaction finishes in place and the transcript grows before the next request', () => {
+    // Value: protects=issue 122, a pending checkpoint in an earlier read
+    //   fails_when=the byte cursor skips a completed step before the newest line
+    //   seam=two reads of the same transcript; no_claim=when a particular CLI rewrites a step
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const payload = { conversationId: 'conv-owner', transcriptPath }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const request = () => handleHookEvent('PreInvocation', payload, paths, deps).stdout
+    const previous = '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n'
+    const pending = '{"type":"CHECKPOINT","step_index":24,"status":"RUNNING","source":"SYSTEM"}\n'
+    fs.writeFileSync(transcriptPath, previous)
+    request()
+
+    // Act
+    fs.appendFileSync(transcriptPath, pending)
+    const during = request()
+    fs.writeFileSync(
+      transcriptPath,
+      previous + pending.replace('RUNNING', 'DONE') + '{"type":"USER_INPUT","step_index":25}\n',
+    )
+    const held = handleHookEvent(
+      'PreToolUse',
+      { ...payload, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } },
+      paths,
+      deps,
+    )
+    const renewed = request()
+    const next = request()
+
+    // Assert
+    expect(during).toEqual({})
+    expect(held.stdout).toMatchObject({ decision: 'deny' })
+    expect(renewed).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ why: 'compaction', checkpoint: 24 })
+    expect(next).toEqual({})
+  })
+
+  it('covers an existing checkpoint at start and renews only for a new one reusing its step index', () => {
+    // Value: protects=issue 122, resuming a conversation after a rewrite; fails_when=the first request repeats a prior checkpoint or a reused index hides the next one; no_claim=created_at is always present
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const payload = { conversationId: 'conv-owner', transcriptPath }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const request = () => handleHookEvent('PreInvocation', payload, paths, deps).stdout
+    const original =
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM","created_at":"2023-11-14T22:13:20Z"}\n'
+    fs.writeFileSync(transcriptPath, original)
+
+    // Act
+    const first = request()
+    const atStart = recordOf(paths)
+    fs.rmSync(paths.rulesCheckpoint)
+    atomicWrite(transcriptPath, original)
+    handleHookEvent('SessionStart', payload, paths, deps)
+    const resumed = request()
+    atomicWrite(transcriptPath, original.replace('22:13:20Z', '22:13:21Z'))
+    const renewed = request()
+    const next = request()
+
+    // Assert
+    expect(first).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(atStart).toMatchObject({ why: 'start', checkpoint: 11, checkpointAt: 1_700_000_000_000 })
+    expect(resumed).toEqual({})
+    expect(renewed).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({
+      why: 'compaction',
+      checkpoint: 11,
+      checkpointAt: 1_700_000_001_000,
+    })
+    expect(next).toEqual({})
+  })
+
+  it('holds an action without a transcript path after a failed checkpoint renewal while the HUD is down', () => {
+    // Value: protects=issue 122, the rules still apply without the HUD; fails_when=a missing Mirror cache loses a checkpoint or rereads the entire file on each hook; no_claim=why the HUD stopped
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    fs.rmSync(paths.alive)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const payload = { conversationId: 'conv-owner', transcriptPath }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+
+    // Act
+    handleHookEvent('PreInvocation', payload, paths, {
+      now: deps.now,
+      rulesRoots: { pluginRoot: home, home },
+    })
+    const opens = vi.spyOn(fs, 'openSync')
+    const held = handleHookEvent(
+      'PreToolUse',
+      {
+        conversationId: 'conv-owner',
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+      },
+      paths,
+      deps,
+    )
+    const retry = handleHookEvent('PreInvocation', { conversationId: 'conv-owner' }, paths, deps)
+    const next = handleHookEvent('PreInvocation', payload, paths, deps)
+
+    // Assert
+    expect(held.stdout).toMatchObject({
+      decision: 'deny',
+      reason: expect.stringContaining('could not be handed'),
+    })
+    expect(retry.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(next.stdout).toEqual({})
+    expect(opens.mock.calls.filter(([name]) => name === transcriptPath)).toHaveLength(0)
+  })
+
+  it('keeps a checkpoint first seen by an action when later hooks have no transcript path', () => {
+    // Value: protects=issue 122, a compaction between the request and its first action
+    //   fails_when=a second action runs or the next request skips renewal without transcriptPath
+    //   seam=owner hooks and their files; no_claim=why a hook omitted transcriptPath
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const action = { ...owner, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } }
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps)
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM"}\n',
+    )
+
+    // Act
+    const first = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+    const second = handleHookEvent('PreToolUse', action, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+    const allowed = handleHookEvent('PreToolUse', action, paths, deps)
+    const next = handleHookEvent('PreInvocation', owner, paths, deps)
+
+    // Assert
+    expect(first.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(second.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ why: 'compaction', checkpoint: 14 })
+    expect(allowed.stdout).toBeNull()
+    expect(next.stdout).toEqual({})
+  })
+
+  it('keeps a completed checkpoint even when the transcript vanishes before the locked read', () => {
+    // Value: protects=compaction between an action and the next request (#122)
+    //   fails_when=rotation allows the action through; no_claim=the timing of the real lock
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps)
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    const open = fs.openSync
+    const rotating = vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
+      const fd = open(...args)
+      if (args[0] === transcriptPath) fs.unlinkSync(transcriptPath)
+      return fd
+    })
+    // Act
+    try {
+      const action = {
+        ...owner,
+        transcriptPath,
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+      }
+      const first = handleHookEvent('PreToolUse', action, paths, deps)
+      const renewal = handleHookEvent('PreInvocation', owner, paths, deps)
+      const next = handleHookEvent('PreInvocation', owner, paths, deps)
+      // Assert
+      expect(first.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+      expect(renewal.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+      expect(recordOf(paths)).toMatchObject({ checkpoint: 14 })
+      expect(next.stdout).toEqual({})
+    } finally {
+      rotating.mockRestore()
+    }
+  })
+
+  it('a delayed hook with a higher step index cannot replace the newer transcript after rotation', () => {
+    // Value: protects=the next compaction after rotation (#122)
+    //   fails_when=an older path wins by index alone; no_claim=clock skew
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const current = path.join(home, 'current.jsonl')
+    const earlier = path.join(home, 'earlier.jsonl')
+    const request = (transcriptPath: string, step_index: number, at: number) => {
+      const step = {
+        type: 'CHECKPOINT',
+        step_index,
+        status: 'DONE',
+        source: 'SYSTEM',
+        created_at: new Date(at).toISOString(),
+      }
+      fs.appendFileSync(transcriptPath, JSON.stringify(step) + '\n')
+      return handleHookEvent('PreInvocation', { conversationId: 'conv-owner', transcriptPath }, paths, {
+        now: () => clock,
+        rulesRoots: makeRulesRoots(),
+      }).stdout
+    }
+    // Act
+    request(current, 2, 2000)
+    const delayed = request(earlier, 18, 1000)
+    const renewed = request(current, 4, 3000)
+    // Assert
+    expect(delayed).toEqual({})
+    expect(renewed).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ checkpoint: 4, checkpointAt: 3000 })
+  })
+
+  it('a failed cursor replacement keeps the new checkpoint pending until one pathless hand-over', () => {
+    // Value: protects=renewal with a readable older cursor (#122)
+    //   fails_when=checkpoint 11 hides 14 or the next action reinstates 11 after renewal
+    //   no_claim=both the cursor and the failure record are unwritable
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const action = { ...owner, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } }
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps)
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    const rename = fs.renameSync
+    const saving = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === paths.rulesCheckpoint) throw new Error('cursor unavailable')
+      rename(from, to)
+    })
+    // Act
+    try {
+      const first = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+      const second = handleHookEvent('PreToolUse', action, paths, deps)
+      const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+      const allowed = handleHookEvent('PreToolUse', action, paths, deps)
+      const next = handleHookEvent('PreInvocation', owner, paths, deps)
+      // Assert
+      expect(first.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+      expect(second.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+      expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+      expect(recordOf(paths)).toMatchObject({ checkpoint: 14 })
+      expect(allowed.stdout).toBeNull()
+      expect(next.stdout).toEqual({})
+    } finally {
+      saving.mockRestore()
+    }
+  })
+
+  it('an action waits for the rules after its owning conversation restarts during Stop confirmation', () => {
+    // Value: protects=a restart of the same owner while Stop is checked (#122)
+    //   fails_when=a change to watch.gen alone allows the action; no_claim=real process scheduling
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    atomicWrite(paths.stop, 'on')
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    // Act
+    const result = handleHookEvent(
+      'PreToolUse',
+      {
+        conversationId: 'conv-owner',
+        transcriptPath,
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+      },
+      paths,
+      {
+        now: () => clock,
+        commitPreToolHudState: (p) => {
+          atomicWrite(p.watchGen, 'gen-2')
+          atomicWrite(p.stop, 'off')
+          return 'stale_owner'
+        },
+      },
+    )
+    // Assert
+    expect(result.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+  })
+
+  it('retries a held checkpoint without transcriptPath when the cursor could not be saved', () => {
+    // Value: protects=issue 122, a failed cursor write while an action needs the rules
+    //   fails_when=losing the cursor lets an action run before renewal or repeats the hand-over on recovery
+    //   seam=the cursor path is a directory; no_claim=delivery when the count is also unwritable
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const action = { ...owner, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } }
+    fs.mkdirSync(paths.rulesCheckpoint)
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+
+    // Act
+    const held = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+    fs.rmdirSync(paths.rulesCheckpoint)
+    const restored = handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps)
+
+    // Assert
+    expect(held.stdout).toMatchObject({ decision: 'deny' })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ why: 'compaction', checkpoint: 11 })
+    expect(restored.stdout).toEqual({})
+  })
+
+  it('renews once after in-place rotation grows past the previous offset before the next hook', () => {
+    // Value: protects=issue 122, a completed checkpoint at the start of a rewritten transcript
+    //   fails_when=the old cursor skips a replacement that already grew beyond its former size
+    //   seam=the same transcript file across hooks; no_claim=how Antigravity schedules writes
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const payload = { conversationId: 'conv-owner', transcriptPath }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const request = () => handleHookEvent('PreInvocation', payload, paths, deps).stdout
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    request()
+
+    // Act
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":2,"status":"DONE","source":"SYSTEM"}\n{"type":"USER_INPUT","step_index":3}\n',
+    )
+    const held = handleHookEvent(
+      'PreToolUse',
+      { ...payload, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } },
+      paths,
+      deps,
+    )
+    const renewed = request()
+    const next = request()
+
+    // Assert
+    expect(held.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ why: 'compaction', checkpoint: 2 })
+    expect(next).toEqual({})
+  })
+
+  it('renews at a lower step index after rotation and skips an unchanged checkpoint across rewrites', () => {
+    // Value: protects=issue 122, step indices can restart after a transcript reset; fails_when=the old index hides the next compaction or a copied checkpoint repeats; no_claim=how Antigravity rotates files
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const request = () =>
+      handleHookEvent('PreInvocation', { conversationId: 'conv-owner', transcriptPath }, paths, deps).stdout
+    const original =
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM","created_at":"2023-11-14T22:13:20Z"}\n'
+    fs.writeFileSync(transcriptPath, original)
+
+    // Act
+    const initial = request()
+    atomicWrite(transcriptPath, original)
+    const copied = request()
+    fs.writeFileSync(transcriptPath, '{"type":"USER_INPUT","step_index":0}\n')
+    const truncated = request()
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":2,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    const compacted = request()
+    const next = request()
+
+    // Assert
+    expect(initial).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(copied).toEqual({})
+    expect(truncated).toEqual({})
+    expect(compacted).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(next).toEqual({})
+    expect(recordOf(paths)).toMatchObject({ checkpoint: 2, why: 'compaction' })
+  })
+
+  it('retries a new checkpoint even after the warning for three failed renewals reached the model', () => {
+    // Value: protects=issue 122, each compaction needs its own delivery; fails_when=an earlier warning permits actions or prevents renewal on the next checkpoint; no_claim=the model read the warning
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const payload = { conversationId: 'conv-owner', transcriptPath }
+    const deps = { now: () => clock, rulesRoots: { pluginRoot: home, home } }
+    const request = () => handleHookEvent('PreInvocation', payload, paths, deps).stdout
+    const front = () =>
+      handleHookEvent(
+        'PreToolUse',
+        { ...payload, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } },
+        paths,
+        deps,
+      ).stdout
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    request()
+    request()
+    request()
+    expect(front()).toMatchObject({ decision: 'deny', reason: expect.stringContaining('Run $DW rules') })
+    request()
+    expect(front()).toBeNull()
+
+    // Act
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    const held = front()
+    deps.rulesRoots = makeRulesRoots()
+    const renewed = request()
+    const next = request()
+
+    // Assert
+    expect(held).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(next).toEqual({})
+    expect(front()).toBeNull()
+  })
+
+  it('keeps the rules after two hours without a compaction', () => {
+    // Value: protects=issue 122, an uninterrupted conversation; fails_when=elapsed time alone injects a second copy; no_claim=compaction scheduling
+    // Arrange
+    const start = 1_700_000_000_000
+    const later = start + 2 * 60 * 60 * 1000 + 1
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', start)
+    fs.utimesSync(paths.alive, new Date(later), new Date(later))
+
+    // Act
+    const request = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 3 },
+      paths,
+      {
+        now: () => later,
+        rulesRoots: makeRulesRoots(),
+      },
+    )
+
+    // Assert
+    expect(request.stdout).toEqual({})
+    expect(recordOf(paths)).toMatchObject({ state: 'in force', at: start })
   })
 
   it('says so when the rules cannot be read, and lets the commands run after three failures', () => {

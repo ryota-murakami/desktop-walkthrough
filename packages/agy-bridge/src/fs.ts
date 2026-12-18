@@ -61,6 +61,7 @@ export function resolvePaths(customHome?: string): BridgePaths {
     transcriptCache: path.join(bridge, 'transcript-cache.json'),
     lock: path.join(bridge, 'bridge.lock'),
     rules: path.join(bridge, 'rules.json'),
+    rulesCheckpoint: path.join(bridge, 'rules-checkpoint.json'),
     rulesFailed: path.join(bridge, 'rules-failed.json'),
   }
 }
@@ -223,6 +224,31 @@ export function isAntigravityOwner(p: BridgePaths, conversationId: string | unde
 /** True when `conversationId` still owns the Antigravity walkthrough under the same `watch.gen` generation. */
 export function isSameOwnership(p: BridgePaths, expectedOwner: string, expectedGen: string): boolean {
   return isAntigravityOwner(p, expectedOwner) && readTrimmed(p.watchGen) === expectedGen
+}
+
+/**
+ * Let checkPreToolRules recheck a pending hand-over and save its checkpoint under bridge.lock.
+ *
+ * Like hold_lock in scripts/dw, Perl locks an inherited descriptor. The parent keeps it open
+ * only for this check, never while PreToolUse waits for typing or commits the HUD state.
+ * @throws When the bounded wait for another hook or dw fails.
+ */
+export function withPreToolRulesLock(
+  p: BridgePaths,
+  timeoutSec: number,
+  check: () => string | undefined,
+): string | undefined {
+  const fd = fs.openSync(p.lock, 'a+', 0o600)
+  try {
+    execFileSync(
+      'perl',
+      ['-MFcntl=:flock', '-e', 'open(my $held, "+<&=", 3) or die $!; flock($held, LOCK_EX) or die $!;'],
+      { stdio: ['ignore', 'ignore', 'pipe', fd], timeout: timeoutSec * 1000 },
+    )
+    return check()
+  } finally {
+    fs.closeSync(fd)
+  }
 }
 
 /** Payload for the short `bridge.lock`-protected `PreToolUse` check and HUD state commit. */

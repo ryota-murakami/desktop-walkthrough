@@ -6968,23 +6968,43 @@ cmd_rules() {
 # dw start's line about the rules: who gives them to the agent, and when.
 # $1 = "connected" when a bridge of this session answers, $2 = the session's id.
 rules_line() {
-  local bridge="$1" sid="$2" count names harness
+  local bridge="$1" sid="$2" count names harness cursor=/dev/null failed=/dev/null gen=""
   [ -f "$SKILL_DIR/scripts/rules" ] || { echo "rules:    the list of rule files is missing ($SKILL_DIR/scripts/rules): dw doctor"; return 0; }
   count=$(rules_list | awk 'END { print NR }')
   names=$(rules_list | cut -f1 | paste -sd, - | sed 's/,/, /g')
   harness=$(detect_harness)
+  # Only Antigravity keeps a transcript checkpoint. Claude Code tracks compaction in its own Bridge.
+  if [ "$harness" = antigravity ]; then
+    if [ -f "$BRIDGE/rules-checkpoint.json" ]; then cursor="$BRIDGE/rules-checkpoint.json"; fi
+    # A failed cursor save leaves the checkpoint in this walkthrough's failure record.
+    if [ -f "$BRIDGE/rules-failed.json" ]; then
+      failed="$BRIDGE/rules-failed.json"
+      gen=$(read_trimmed "$BRIDGE/watch.gen")
+    fi
+  fi
   if [ "$bridge" != connected ]; then
     echo "rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $names"
   # Claude Code's bridge runs inside the session and stays as it was loaded: one from before the hand-over
   # answers too, and hands over nothing (Antigravity's bridge is started anew for every hook)
   elif [ "$harness" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
-  # The record says the conversation holds them only when a request carried the message ("in force"), and on
-  # Antigravity only for two hours (RULES_AGE_LIMIT_MS of hooks/rules.ts): after that its bridge hands them over again
-  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg harness "$harness" \
-      '.session == $sid and .state == "in force" and ($harness != "antigravity" or (now * 1000 - (.at // 0)) <= 7200000)' \
-      "$BRIDGE/rules.json" >/dev/null 2>&1; then
-    echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
+  # Match isNewCheckpoint in the Bridge. A failed renewal leaves the previous hand-over on disk.
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg gen "$gen" --slurpfile cursor "$cursor" --slurpfile failed "$failed" '
+      $cursor[0] as $saved | $failed[0] as $failure |
+      (if $failure.session == $sid and $failure.gen == $gen and $failure.checkpoint != null then $failure
+       elif $saved.sessionId == $sid and $saved.latest != null then $saved.latest
+       else null end) as $latest |
+      .session == $sid and .state == "in force" and
+      ($latest == null or
+        (.checkpoint == $latest.checkpoint and
+          (.checkpointAt == null or $latest.checkpointAt == null or .checkpointAt == $latest.checkpointAt)))
+    ' "$BRIDGE/rules.json" >/dev/null 2>&1; then
+    if [ "$harness" = antigravity ]; then
+      # No hook observed compactions while the walkthrough was closed.
+      echo "rules:    last hand-over at $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the next request checks for compaction"
+    else
+      echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
+    fi
   else
     echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"
   fi
@@ -7048,11 +7068,19 @@ cmd_doctor() {
 # dw doctor: Claude Code and Antigravity each run a copy of this plugin, and both copies keep their state in one
 # folder. A copy of another version is named: an older one cannot read what a newer one wrote
 doctor_installs() {
-  local own other install harness dir older
+  local own other install harness dir older plugins claude_dir=""
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
-  for install in "Claude Code:$HOME/.claude/skills/desktop-walkthrough" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
+  # Skip a failed or stalled lookup so Antigravity still gets checked.
+  if command -v claude >/dev/null 2>&1 && plugins=$(code_limited 5 claude plugin list --json </dev/null 2>/dev/null); then
+    # Claude Code reads a local marketplace in place, even with an older version in its cache.
+    claude_dir=$(jq -r '
+      first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
+        | (.readFromFolder // .installPath) | strings) // empty' <<< "$plugins" 2>/dev/null) || claude_dir=""
+  fi
+  for install in "Claude Code:$claude_dir" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
     harness=${install%%:*}
     dir=${install#*:}
+    [ -n "$dir" ] || continue
     # No copy for that harness, or one without a version: nothing to compare
     other=$(jq -r '.version // empty' "$dir/.claude-plugin/plugin.json" 2>/dev/null) || other=""
     if [ -n "$other" ] && [ "$other" != "$own" ]; then

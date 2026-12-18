@@ -274,7 +274,7 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
   const commands = [
     '$DW start --name demo',
     '$DW doctor && $DW resume demo',
-    '~/.claude/skills/desktop-walkthrough/scripts/dw start --name demo; $DW front w-42',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw start --name demo; $DW front w-42',
     'command "$DW" start; "$DW" front w-42',
     'command "$DW" "start" --name demo',
     'bash -c "dw start --name demo && dw front w-42"',
