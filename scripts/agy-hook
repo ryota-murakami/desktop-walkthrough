@@ -35,6 +35,9 @@ read_trimmed() {
 # shellcheck source=/dev/null
 source "$SKILL_DIR/scripts/tools" || exit 1
 
+# Start the shared build before the first request, without holding this event's input.
+if [ "$EVENT" = SessionStart ]; then "$SKILL_DIR/scripts/dw" build --background </dev/null; fi
+
 # Read stdin once (hooks deliver one camelCase JSON object on stdin).
 PAYLOAD=$(cat)
 

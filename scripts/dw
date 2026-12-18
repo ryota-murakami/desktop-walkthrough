@@ -9,6 +9,7 @@
 #   doctor                         check agent-desktop install, permissions, tools
 #   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
 #                                  by itself: the list and the last hand-over, or with NAME the text of one file
+#   build [--background]           prepare the HUD and the Explainer libraries before the first request
 #   start [--name NAME]            build + launch the HUD, start an agent-desktop session, report the environment;
 #                                  the walkthrough is recorded under ~/.config/desktop-walkthrough/walkthroughs/NAME
 #   resume NAME                    take up a paused walkthrough: start, keep recording into NAME, and put its pages
@@ -2703,6 +2704,16 @@ highlight.js|https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/highli
 highlight-http.js|https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/languages/http.min.js|b09b4afc1ce71f37f4434baccae5800e0812c6eb1db2cb8978fe9e4d668f45a6
 highlight.css|https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/styles/github-dark.min.css|9f208d022102b1d0c7aebfecd8e42ca7997d5de636649d2b31ea63093d809019"
 
+# Fast hook check for an existing installation. explain_vendor still verifies every digest.
+vendor_present() {
+  local name
+  while IFS='|' read -r name _; do
+    [ -z "$name" ] || [ -s "$EXPLAIN/vendor/$name" ] || return 1
+  done <<LIST
+$EXPLAIN_VENDOR
+LIST
+}
+
 sha256_of() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 
 # Make sure every library is present and matches its digest; say which ones are not
@@ -2713,11 +2724,11 @@ explain_vendor() {
     [ -n "$name" ] || continue
     target="$EXPLAIN/vendor/$name"
     [ "$(sha256_of "$target")" = "$sum" ] && continue
-    curl -sfL --max-time 60 "$url" -o "$target.part" 2>/dev/null
-    if [ "$(sha256_of "$target.part")" = "$sum" ]; then
-      mv "$target.part" "$target"
+    curl -sfL --max-time 60 "$url" -o "$target.part.$$" 2>/dev/null
+    if [ "$(sha256_of "$target.part.$$")" = "$sum" ]; then
+      mv "$target.part.$$" "$target"
     else
-      rm -f "$target.part" "$target"
+      rm -f "$target.part.$$"
       echo "dw: note: could not fetch $name (or its digest changed): pages fall back to plain text or diagram sources" >&2
     fi
   done <<LIST
@@ -4540,14 +4551,44 @@ code_title_shows() {
   return 1
 }
 
-# The HUD's program, built first when it is missing or older than a source: dw code runs its windowless modes
-# (StatusHUD --editor-state, --selection-band). An older build would take the mode for no state folder and
-# start a HUD on the real one
-hud_binary() {
-  if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
-    need "$SWIFTC_BIN"
-    swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || return 1
+# Sessions on this Mac share the HUD binary. Skip the lock when no source changed.
+hud_current() {
+  local source
+  [ -x "$HUD_BIN" ] || return 1
+  for source in "$SKILL_DIR"/hud/*.swift; do [ ! "$source" -nt "$HUD_BIN" ] || return 1; done
+}
+
+# A launch and both SessionStart hooks can race. Recheck after the other compiler finishes,
+# then replace the binary in one rename. The previous HUD survives an interrupted build.
+hud_build() (
+  hud_current && return 0
+  hold_lock "$DW_HOME/build.lock" 5 120 || return 3
+  hud_current && return 0
+  local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$"
+  trap 'rm -f "$part"' EXIT
+  if ! swiftc -O -target arm64-apple-macos15.0 -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
+     ! mv -f "$part" "$HUD_BIN" 2>>"$log"; then
+    { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
+    printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2
+    return 3
   fi
+)
+
+# Start before the first request. Never leave a child's pipes connected to the hook.
+cmd_build() {
+  if [ "$#" = 1 ] && [ "$1" = --background ]; then
+    if hud_current && vendor_present; then return 0; fi
+    nohup "$SKILL_DIR/scripts/dw" build </dev/null >"$DW_HOME/build.log" 2>&1 &
+    return 0
+  fi
+  if [ "$#" != 0 ]; then echo "usage: dw build [--background]" >&2; return 2; fi
+  hud_build || return 3
+  explain_vendor
+}
+
+# The HUD's windowless modes share the binary used for a launch.
+hud_binary() {
+  hud_build || return 3
   printf '%s' "$HUD_BIN"
 }
 
@@ -5613,11 +5654,7 @@ hud_heartbeat_matches() {
 # Build the HUD when its source is newer, then start it detached (owner pid and chat window come from files)
 launch_hud() {
   prepare_assets
-  # Rebuild when the binary is missing or any source is newer than it
-  if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
-    need "$SWIFTC_BIN"
-    swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || die "HUD build failed: $DW_HOME/hud-build.log"
-  fi
+  hud_build || return 3
   # Drop any heartbeat or place request left behind by an earlier HUD
   rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
   # Close fd 6 (bridge.lock) in the detached HUD process so the lock ends with cmd_start.
@@ -6664,8 +6701,8 @@ doctor_installs() {
   local own other install harness dir older claude_dir=""
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
   # Claude Code reads a local marketplace in place, even with an older version in its cache.
-  if command -v claude >/dev/null 2>&1; then
-    claude_dir=$(claude plugin list --json 2>/dev/null | jq -r '
+  if [ -x "$CLAUDE_BIN" ]; then
+    claude_dir=$("$CLAUDE_BIN" plugin list --json 2>/dev/null | jq -r '
       first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
         | (.readFromFolder // .installPath) | strings) // empty' 2>/dev/null) || claude_dir=""
   fi
@@ -6794,6 +6831,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resu
   timing_command_begin
 fi
 case "${1:-}" in
+  build)    shift; cmd_build "$@" ;;
   doctor)   cmd_doctor ;;
   rules)    shift; cmd_rules "$@" ;;
   start)    shift; cmd_start "$@" ;;

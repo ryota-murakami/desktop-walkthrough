@@ -305,6 +305,39 @@ files_but_lock() {
 # The first bytes of every Handout (packages/handout/src/contract.ts HANDOUT_HEAD)
 handout_head() { printf '<!doctype html>\n<html lang="ja">\n<head>\n<meta charset="utf-8">\n<meta name="dw-handout" content="1">'; }
 
+echo "== dw build"
+
+# Value: protects=issue 80: a SessionStart and dw go share one complete HUD build;
+#   fails_when=both run swiftc, a failed build removes the old HUD, or an incomplete binary runs;
+#   seam=a slow swiftc writes a provisional binary, then ends; no_claim=real Swift compiler diagnostics
+build_race() {
+  local first second
+  swiftc() {
+    echo compile >> "$DW_HOME/builds"
+    printf 'unfinished' > "${!#}"
+    /bin/sleep 0.2
+    if [ -f "$DW_HOME/broken" ]; then echo 'error: bad source' >&2; return 1; fi
+    printf 'complete' > "${!#}"
+    chmod +x "${!#}"
+  }
+  # Arrange
+  cmd_build & first=$!
+  # Act
+  hud_binary >/dev/null & second=$!
+  wait "$first" && wait "$second" || return 1
+  # Assert
+  [ "$(cat "$DW_HOME/builds")" = compile ] && [ "$(cat "$HUD_BIN")" = complete ] || return 1
+  touch "$DW_HOME/broken"
+  touch -t 200101010101 "$HUD_BIN"
+  cmd_build; [ "$?" = 3 ] && [ "$(cat "$HUD_BIN")" = complete ]
+}
+DW_HOME="$scratch/build-race" in_dw build_race
+if [ "$code" = 0 ] && [[ "$out" == *"error: bad source"* ]] && [[ "$out" == *"Fix:"* ]]; then
+  pass "dw build shares a build with a launch and keeps the last complete HUD on a compiler error"
+else
+  fail "concurrent dw build or compiler error (exit $code): $out"
+fi
+
 echo "== narration"
 in_dw cmd_say "準備ができました"
 if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/status.txt" 2>/dev/null)" = "準備ができました" ]; then
