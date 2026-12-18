@@ -482,11 +482,6 @@
     "bad": "The Mirror opens and the wait ends immediately with 1."
   },
   {
-    "id": "answer-note-stays",
-    "good": "$DW note answer.md --keep",
-    "bad": "$DW say \"Done\""
-  },
-  {
     "id": "answer-is-text-first",
     "good": "TEXT: Membership connects a person and a group. The Answers area shows this reply.",
     "bad": [

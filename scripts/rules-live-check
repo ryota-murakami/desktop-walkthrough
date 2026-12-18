@@ -175,11 +175,10 @@ for run in $(seq 1 "$runs"); do
   word1=$(random_word); word2=$(random_word); word3=$(random_word)
   : > "$plugin/scripts/rules"
   names=()
-  # The list of this harness, as the Bridge reads it: a name and a path, without the files for Antigravity alone
+  # Read the same names and paths as the Bridge.
   while IFS= read -r line || [ -n "$line" ]; do
-    read -r name file only _ <<< "${line%%#*}"
+    read -r name file _ <<< "${line%%#*}"
     [ -n "$name" ] && [ -n "$file" ] || continue
-    [ -z "$only" ] || [ "$only" = claude ] || continue
     case "$file" in \~/*) source_file="$HOME/${file#\~/}" ;; /*) source_file="$file" ;; *) source_file="$repo/$file" ;; esac
     [ -f "$source_file" ] || { echo "  - $name is missing here ($source_file): left out of this run"; continue; }
     cp "$source_file" "$plugin/rules-files/$name.md"

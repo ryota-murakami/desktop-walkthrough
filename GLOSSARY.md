@@ -7,7 +7,7 @@ A skill that lets an agent show its work on the user's Mac: it acts in real apps
 ### Runs
 
 **Session**:
-The Claude Code or Antigravity run a walkthrough belongs to. It lives in a terminal or the Antigravity window; the HUD is its face on the desktop.
+The Claude Code session that owns a walkthrough. It runs in Terminal. The HUD shows its progress on the desktop.
 _Avoid_: the process, the engine, the real one
 
 **Walkthrough**:
@@ -84,7 +84,7 @@ The words on the Status bar, beside the stop button, that say the agent is opera
 _Avoid_: spinner, shimmer (that is how it is drawn)
 
 **Preparing label**:
-The Acting label's plate with the words `<Agent> preparing` (`Claude preparing` or `Antigravity preparing`), between two stretches of a walkthrough: the agent prepares its next step, and the Mac is the user's (no border, no stop button).
+The Acting label reads `Claude preparing` between demonstrations. The user has the Mac while Claude prepares the next step. The Screen border and Stop button are hidden.
 _Avoid_: spinner, loading
 
 ### Debugging
@@ -156,7 +156,7 @@ _Avoid_: unsent message, pending input (that is a press on its way to the Sessio
 ### Machinery
 
 **Bridge**:
-The part that connects a Session to the HUD: it tells the HUD what the Session shows (including `bridge/tool-running` and `state.json` `tools: true` so the Status bar tells thinking from running tools) and hands the user's input to the Session (`hooks/register.ts` in Claude Code, `scripts/agy-hook` + `packages/agy-bridge/dist/bridge.mjs` in Antigravity).
+The connection between a Session and the HUD. `hooks/register.ts` sends the user's input to the Session and updates `bridge/tool-running` and `state.json` (`tools: true`) so the Status bar distinguishes thinking from running a tool.
 _Avoid_: mod, hooks (those are how it is built)
 
 **Rule file**:

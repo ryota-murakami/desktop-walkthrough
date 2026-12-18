@@ -434,7 +434,6 @@ start_with_failed_build() {
   vendor_present() { :; }
   owner_pid() { :; }
   window_for_tty() { :; }
-  window_for_antigravity() { :; }
   focused_brief() { :; }
   defaults() { :; }
   agent-desktop() {
@@ -2298,8 +2297,8 @@ act_checks clear
 if [ "$code" = 0 ]; then pass "dw clear accepts the owning Claude Code session during a demonstration"
 else fail "dw clear refused its owner: $code $out"; fi
 touch "$act_home/bridge/demonstration-shown"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=demo DW_HOME="$act_home" in_dw check_demonstration debug end demo
-if [ "$code" = 0 ]; then pass "dw debug end accepts the owning Antigravity conversation during a demonstration"
+CLAUDE_CODE_SESSION_ID=demo DW_HOME="$act_home" in_dw check_demonstration debug end demo
+if [ "$code" = 0 ]; then pass "dw debug end accepts the owning Claude Code session during a demonstration"
 else fail "dw debug end refused its owner: $code $out"; fi
 rm -f "$act_home/debug/browser.json"
 # A fresh HUD acknowledgment can outlive the request while the next refresh is pending.
@@ -2361,6 +2360,23 @@ if [ "$code" = 0 ] && [ "$out" = "chat in front: Terminal window 802 (ttys023)" 
   pass "dw focus-chat selects the Terminal tab by the Claude Code process's tty and retires the Prompt card"
 else
   fail "dw focus-chat in Terminal (exit $code): $out"
+fi
+
+# Value: protects=an unanswered Prompt if Claude Code has no Terminal tty
+#   fails_when=dw dismisses the card or guesses a chat window from a stale window ID
+#   seam=the same isolated state as the successful Terminal check
+# Arrange
+printf '{"id":"keep"}' > "$terminal_chat/ask.json"
+printf '99999' > "$terminal_chat/chat_window"
+rm -f "$terminal_chat/owner.pid"
+# Act
+DW_HOME="$terminal_chat" CLAUDE_PID='' in_dw cmd_focus_chat
+# Assert
+if [ "$code" != 0 ] && [[ "$out" = *"cannot tell which terminal runs the chat"* ]] \
+  && [ "$(cat "$terminal_chat/ask.json")" = '{"id":"keep"}' ]; then
+  pass "dw focus-chat keeps the Prompt card when it cannot find a Terminal tty"
+else
+  fail "dw focus-chat without a Terminal tty (exit $code): $out"
 fi
 
 # focus-chat: honors gate on stop (exit 130)
@@ -4321,35 +4337,10 @@ else
   fail "doctor on cleared copies ($kept / $out)"
 fi
 
-# Value: protects=#59 row 18: dw doctor names a copy of the plugin that another harness runs in another version
-#   (Claude Code and Antigravity keep their state in one folder, and an older copy cannot read what a newer one
-#   wrote), with the folder to update; a copy of the same version and a harness without a copy get no line;
-#   fails_when=the two copies drift apart and nothing says so until a dw debug command of the older copy fails;
-#   seam=HOME is a scratch folder that holds a copy for each harness; no_claim=that the copies on this Mac agree
-#   (dw doctor itself says that)
-# Arrange and Act: a copy that is older than this one, then one that is newer, then no copy at all
-mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin"
-printf '{"version":"0.0.1"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
-# An absent Claude Code must still let the Antigravity checks run in isolation.
+# Stand in for the marketplace CLI without changing the active installation.
 mkdir -p "$scratch/doctor-bin"
 doctor_path="$scratch/doctor-bin:$PATH"
-printf '#!/bin/bash\nexit 127\n' > "$scratch/doctor-bin/claude"
-chmod +x "$scratch/doctor-bin/claude"
 own_version=$(jq -r .version .claude-plugin/plugin.json)
-PATH="$doctor_path" HOME="$scratch/doctor-home" in_dw doctor_installs
-differing="$out"
-# The other way round: the copy that runs is the older one, and is the one named
-printf '{"version":"99.0.0"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
-PATH="$doctor_path" HOME="$scratch/doctor-home" in_dw doctor_installs
-newer_elsewhere="$out"
-PATH="$doctor_path" HOME="$scratch/empty-home" in_dw doctor_installs
-if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough)" ] \
-  && [[ "$newer_elsewhere" == "• Antigravity runs desktop-walkthrough 99.0.0 and this copy is $own_version: both keep their state in one folder, so update the older copy ("*")" ]] \
-  && [[ "$newer_elsewhere" != *doctor-home* ]] && [ -z "$out" ]; then
-  pass "dw doctor names the harness whose copy of the plugin is another version, and says nothing when the copies agree"
-else
-  fail "dw doctor beside a copy of another version: older elsewhere '$differing' | newer elsewhere '$newer_elsewhere' | without copies: '$out'"
-fi
 
 # Value: protects=#120. A versioned marketplace install can drift from the checkout
 #   fails_when=doctor looks in a skills folder, includes a disabled entry or splits installPath
@@ -4372,6 +4363,7 @@ if [ -n "${DW_CHECK_CLAUDE_CALLS:-}" ]; then
   echo finished >> "$DW_CHECK_CLAUDE_CALLS"
 fi
 EOF
+chmod +x "$scratch/doctor-bin/claude"
 
 # Act
 PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
@@ -4383,39 +4375,43 @@ cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
 export marketplace_source
 PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
 live_version="$out"
+# A newer checkout must direct the update to the older local copy.
+printf '{"version":"99.0.0"}\n' > "$marketplace_source/.claude-plugin/plugin.json"
+PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+newer_elsewhere="$out"
 unset marketplace_source
 PATH="$doctor_path" marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
 
 # Assert
-if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] && [ -z "$live_version" ] && [ -z "$out" ]; then
+if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] \
+  && [[ "$newer_elsewhere" = "• Claude Code runs desktop-walkthrough 99.0.0 and this copy is $own_version: both keep their state in one folder, so update the older copy ($PWD)" ]] \
+  && [ -z "$live_version" ] && [ -z "$out" ]; then
   pass "dw doctor names the enabled Claude Code marketplace install, ignoring inline and disabled entries"
 else
   fail "dw doctor missed the enabled Claude Code install or flagged an inactive one: $installed / $live_version / $out"
 fi
 
-# Value: protects=#120. A stalled plugin list cannot hold up the Antigravity comparison
+# Value: protects=#120. A stalled plugin list cannot delay the remaining checks indefinitely
 #   fails_when=doctor waits for the CLI, retries it or trusts its output after a timeout
 #   seam=the stand-in writes a list then sleeps for ten seconds; no_claim=real CLI latency
 # Arrange and Act
-DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/doctor-home" in_dw doctor_installs
+DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
 unset marketplace
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "$newer_elsewhere" ] && [ "$(cat "$scratch/claude-calls")" = started ]; then
-  pass "dw doctor ends a stalled Claude Code lookup once and still checks Antigravity"
+if [ "$code" = 0 ] && [ -z "$out" ] && [ "$(cat "$scratch/claude-calls")" = started ]; then
+  pass "dw doctor ends a stalled Claude Code lookup once and ignores the partial result"
 else
   fail "dw doctor on a stalled Claude Code lookup (exit $code): $out"
 fi
 rm -rf "$DW_HOME/explain"
 
-# dw doctor with only its look at agent-desktop and the tools: dw debug, the copies of the plugin, the cleared pages and
-# agy say nothing here. agent-desktop is the stand-in program the case puts first on PATH. Then "$@"
+# Isolate the agent-desktop launcher check with a stand-in on PATH.
 doctor_of_agent_desktop() {
   # The other apps need not be installed to check the launcher on CI.
   doctor_tools() { need "$AGENT_DESKTOP_BIN"; }
   doctor_debug() { :; }
   doctor_installs() { :; }
   doctor_cleared() { :; }
-  agy() { :; }
   "$@"
 }
 
@@ -7739,21 +7735,20 @@ else
   fail "dw end and dw start and the kept Notes and the run: end $after_end | run before start: $had_run | start $code ($(ls "$DW_HOME/explain" 2>&1 | tr '\n' ' '))"
 fi
 rm -rf "$RECORDS/notes" "$RECORDS/notes-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
-  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
-  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/last_record"
 
-# Value: protects=issues 105 and 140: dw start tells the bridges where the inbox ended when the walkthrough began
+# Value: protects=issues 105 and 140: dw start tells the Bridge where the inbox ended when the walkthrough began
 #   (bridge/inbox.offset: the end of its last complete line, written no later than bridge/owner), and starts the
 #   walkthrough without the earlier one's list of failed deliveries and without any session's place in the inbox; for
-#   an inbox that is there and cannot be read it leaves no offset, so that both bridges take the inbox at its end;
+#   an inbox that is there and cannot be read it leaves no offset, so that the Bridge takes the inbox at its end;
 #   and when an old offset can be neither replaced nor removed, it ends before it names the owner or removes a place;
 #   fails_when=an old offset stays on file under a new owner (the Bridge starts there and replays), the offset is missing or names another place (a message sent in the HUD's first second is skipped, or
 #   an earlier walkthrough's messages are replayed: an unreadable inbox once gave 0), the owner is written before the
 #   offset (a Bridge that looks in between starts at an old place), or inbox-failed.json or a cursor file outlives
 #   the walkthrough (the next HUD reads an old failure, a Bridge goes on from an old place);
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins);
-#   no_claim=that the Claude Code Bridge starts at the offset (hooks/register.test.ts), and Antigravity's bridge
-#   (packages/agy-bridge)
+#   no_claim=that the Bridge starts at the offset (hooks/register.test.ts)
 # Arrange: an inbox with one complete line (30 bytes) and a part of the next, an earlier walkthrough's list, two places
 mkdir -p "$DW_HOME/bridge"
 printf '{"text":"前の説明の文"}\n{"text":"書きかけ' > "$DW_HOME/bridge/inbox.jsonl"
@@ -7793,8 +7788,8 @@ else
   fail "dw start and the inbox: start $delivery_start (expected 0:30) | left: ${delivery_left:-none} | order: $delivery_order | unreadable inbox: $delivery_unreadable (expected 0:no offset) | an offset that cannot be replaced: $delivery_stuck (expected 1:owner-before:place kept), said: $(printf '%s' "$delivery_stuck_said" | tail -n 2 | tr '\n' ' ' | cut -c1-200)"
 fi
 rm -rf "$RECORDS/delivery-start" "$RECORDS/delivery-start-unreadable" "$RECORDS/delivery-start-stuck" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
-  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
-  "$DW_HOME/bridge/inbox.jsonl" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/bridge/inbox.jsonl" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/last_record"
 
 # Value: protects=issue 98 with the Draft part of issue 91: the Draft of the Mirror's Input box is the user's own text:
 #   dw end (which dw clear runs) and dw start leave mirror-draft.txt and the box's height (mirror-input-height) as they
@@ -7831,8 +7826,8 @@ else
   fail "dw end and dw start and the Draft: after end '$draft_after_end' | after start '$draft_after_start'"
 fi
 rm -rf "$RECORDS/draft-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
-  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
-  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" \
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/last_record" \
   "$DW_HOME/mirror-draft.txt" "$DW_HOME/mirror-input-height"
 
 # Value: protects=issue 151, a locked flow must not reach the next walkthrough;
@@ -8344,7 +8339,7 @@ timing_fixture() {
 #   writing instead of their time, a tool call's time is counted outside its stretch, or the limits are not those of
 #   the issue;
 #   seam=a log written by hand in the three writers' files; no_claim=that the writers write these lines (U321, U322,
-#   hooks/register.test.ts, bridge.spec.ts, the cases below), and any real walkthrough's numbers
+#   hooks/register.test.ts, the cases below), and any real walkthrough's numbers
 # Arrange
 rm -rf "$DW_HOME/timing" "$RECORDS/timed"
 timing_fixture "$DW_HOME/timing"
@@ -8443,13 +8438,13 @@ rm -rf "$DW_HOME/timing" "$RECORDS/marked" "$DW_HOME/record_dir" "$scratch/mark-
 #   whose event or detail is not of the closed lists (a text of plain small letters too), or with a tab too many, is
 #   neither counted nor printed; a log with no "walkthrough" is measured without any Bridge's lines; the files of a
 #   turn that went on in further files are read in the order it wrote them (<turn>, -1, -2, … -10), so lines of one
-#   millisecond across a file's end keep their order; and the tag is the one both Bridges compute (FNV-1a of
+#   millisecond across a file's end keep their order; and the tag is the one the Bridge computes (FNV-1a of
 #   "<session>\n<generation>");
 #   fails_when=the prompt of the walkthrough before starts a measurement in this one, whatever got into a file is
 #   printed, a turn's second file is read before its first or its eleventh before its third (a call would end
-#   before it began, and idle time would count as commands), or dw's tag differs from the Bridges' (no turn of any
+#   before it began, and idle time would count as commands), or dw's tag differs from the Bridge's (no turn of any
 #   walkthrough would be read);
-#   seam=logs written by hand; no_claim=the Bridges' own tags (hooks/register.test.ts and bridge.spec.ts hold the
+#   seam=logs written by hand; no_claim=the Bridge's own tags (hooks/register.test.ts holds the
 #   same four values)
 # Arrange: this walkthrough's turn, one of the same session's walkthrough before (gen-0), one of another session
 owned="$scratch/timing-owned"; rm -rf "$owned"; mkdir -p "$owned"
@@ -8479,7 +8474,7 @@ tags=$(source "$scratch/dwlib"; timing_tag "" ""; printf ' '; timing_tag a b; pr
 if [ "$of_owner" = "hud	1000	1000	0	0	0	1000	0 " ] && [ "$lines_passed" = 4 ] && [ "$without_owner" = 2 ] \
   && [ "$tags" = "0f0c6cdd 28e4c710 4ae12bf2 24368e7d" ] \
   && [ "$in_order" = "tool.start other,tool.end other,tool.start waiting,tool.end waiting,tool.start other,tool.end other,tool.start skill,tool.end skill," ]; then
-  pass "dw timing reads this walkthrough's files alone, in the order a turn wrote them, lets no line through that is not of the closed lists, and tags a walkthrough as the Bridges do"
+  pass "dw timing reads this walkthrough's files alone, in the order a turn wrote them, lets no line through that is not of the closed lists, and tags a walkthrough as the Bridge does"
 else
   fail "whose lines dw timing reads: this walkthrough's '$of_owner' ($lines_passed lines passed) | with no walkthrough named $without_owner lines | tags '$tags' | a turn of four files read as '$in_order'"
 fi
@@ -8489,8 +8484,8 @@ fi
 #   it holds the walkthrough's lock);
 #   fails_when=dw timing, a mark of dw's or the move into the record waits on a pipe (each is ended here after 10 s,
 #   with every process it started, and the case fails), or a mark is written through a link into another file;
-#   seam=named pipes and a link made by hand in a log's folder; no_claim=the HUD's and the Bridges' own writes
-#   (SharedFile.append, U319; bridge.spec.ts)
+#   seam=named pipes and a link made by hand in a log's folder; no_claim=the HUD's and the Bridge's own writes
+#   (SharedFile.append, U319; hooks/register.test.ts)
 # Arrange
 piped="$scratch/timing-piped"; rm -rf "$piped"; mkdir -p "$piped"
 printf 'd1ad5422' > "$piped/walkthrough"
@@ -8516,8 +8511,7 @@ else
 fi
 rm -rf "$DW_HOME/timing" "$piped" "$scratch/elsewhere.tsv" "$RECORDS/piped"
 
-# Value: protects=dw start is itself a command: when the log holds no tool call around it (Antigravity's bridge does
-#   not see the call that starts a walkthrough, which has no owner yet), the time from dw start to the HUD counts as
+# Value: protects=without a tool call around dw start, the time from dw start to the HUD counts as
 #   commands, not as the model's, and when the HUD never came up that stretch ends at the next line that shows dw
 #   start is over, not never; without lines of the HUD (an older HUD) dw's own marks end the stretches; and a tool
 #   call whose end carries an earlier time (the clock was set back) counts as commands to the end of its turn and
@@ -8525,7 +8519,7 @@ rm -rf "$DW_HOME/timing" "$piped" "$scratch/elsewhere.tsv" "$RECORDS/piped"
 #   fails_when=a slow dw start (the HUD compiling) is reported as time outside commands, everything after a dw start
 #   without its HUD counts as commands, an older HUD leaves every row empty, or a clock set back makes a stretch
 #   negative or counts a turn's lost end into the turns after it;
-#   seam=logs written by hand; no_claim=Antigravity's own lines (bridge.spec.ts)
+#   seam=logs written by hand; no_claim=live HUD or Bridge timings
 # Arrange
 old_hud="$scratch/timing-old-hud"; rm -rf "$old_hud"; mkdir -p "$old_hud"
 printf '%s\t%s\t%s\n' "$T" dw.start "" "$((T + 2400))" dw.hud "" "$((T + 5000))" dw.page front > "$old_hud/dw.tsv"
@@ -8614,8 +8608,8 @@ else
   fail "the timing log across dw start and dw end: start $started | left by a late writer $left_behind | closed list $closed_list | kept in the record $kept | after dw end $after_end | dw timing <record> $of_record | no log $no_log | two logs of one second $folders | a record that cannot take it $unfiled | nor timing-unfiled $beside | a log still in place at the next start $kept_in_place | $out"
 fi
 rm -rf "$RECORDS/timed" "$DW_HOME/timing" "$DW_HOME/timing-unfiled" "$DW_HOME"/timing.unfiled-* "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" \
-  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
-  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
+  "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
+  "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/last_record"
 
 # Value: protects=issue 80: count startup from the moment dw start began, even though it makes its own log later;
 #   fails_when=the bar's first 700 ms go under other tools, or startup keeps counting once dw start ends;
@@ -9061,12 +9055,10 @@ bridge_answers() {
 
 # Value: protects=issue 80: dw start's report says how hard the agent thinks during the walkthrough, the setting in
 #   force, on Claude Code with its bridge answering, the one that lowers the effort; with no bridge loaded in the
-#   session, and on Antigravity, whose bridge cannot lower it, it says nothing of it;
+#   session, it says nothing of it;
 #   fails_when=the line is missing, names another level than dw effort's, or claims an effort that nothing applies
-#   (Antigravity, or a session whose bridge is not loaded);
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
-#   bridge/state.json written by a stand-in (bridge_answers), and Antigravity's bridge named in bridge/mod.log so
-#   that its start is a connected one;
+#   bridge/state.json written by a stand-in (bridge_answers);
 #   no_claim=that the bridge sends the level (hooks/register.test.ts), and a bridge loaded from before dw effort
 #   existed (it answers like a new one: /reload-plugins after an update is the manual's step)
 # Arrange
@@ -9079,24 +9071,17 @@ in_dw start_stand_ins cmd_end
 CLAUDE_CODE_SESSION_ID=sess-effort in_dw start_stand_ins cmd_start --name effort-start-unloaded
 not_loaded="$code:$(printf '%s\n' "$out" | grep -c '^effort:')"
 in_dw start_stand_ins cmd_end
-# Antigravity's bridge is loaded in the conversation (its line in bridge/mod.log), so dw start reports it connected:
-# the effort line is then left out for the harness alone, not for a bridge that does not answer
-printf '%s conv-effort\n' "2026-12-16T00:00:00Z" > "$DW_HOME/bridge/mod.log"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-effort in_dw start_stand_ins cmd_start --name effort-start-agy
-on_antigravity="$code:$(printf '%s\n' "$out" | grep -c '^bridge:   connected'):$(printf '%s\n' "$out" | grep -c '^effort:')"
-in_dw start_stand_ins cmd_end
-rm -f "$DW_HOME/bridge/mod.log"
 # Assert
 if [ "$on_claude" = "0:effort:   high during this walkthrough (dw effort low|medium|high|session)" ] \
-  && [ "$not_loaded" = "0:0" ] && [ "$on_antigravity" = "0:1:0" ]; then
-  pass "dw start says the effort of the walkthrough on Claude Code with its bridge answering, and nothing of it with no bridge loaded or on Antigravity"
+  && [ "$not_loaded" = "0:0" ]; then
+  pass "dw start reports effort only when the Claude Code Bridge answers"
 else
-  fail "dw start's effort line: on Claude Code $on_claude | lines with no bridge loaded $not_loaded | on Antigravity (exit:connected lines:effort lines) $on_antigravity | $out"
+  fail "dw start effort with Bridge $on_claude | without $not_loaded | $out"
 fi
-rm -rf "$RECORDS/effort-start" "$RECORDS/effort-start-agy" "$DW_HOME/agent-effort" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" \
-  "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
+rm -rf "$RECORDS/effort-start" "$RECORDS/effort-start-unloaded" "$DW_HOME/agent-effort" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" \
+  "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
   "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
-  "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" "$DW_HOME/timing"
+  "$DW_HOME/last_record" "$DW_HOME/timing"
 
 echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 
@@ -9106,11 +9091,11 @@ echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 #   fails_when=the line is missing, promises a hand-over no bridge can make (none is loaded, or the one that
 #   answers was loaded before the plugin handed rules over: the session then waits for a message that never comes),
 #   tells a session that holds the rules to expect them again, says "in your conversation" of a message that still
-#   waits for a request, treats elapsed time as an Antigravity compaction, or dw end or dw start
+#   waits for a request, or dw end or dw start
 #   removes the record of the hand-over;
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
 #   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
-#   no_claim=that a bridge hands the rules over (hooks/register.test.ts, packages/agy-bridge's bridge.spec.ts)
+#   no_claim=that a bridge hands the rules over (hooks/register.test.ts)
 # The stand-in of a bridge that hands the rules over: as bridge_answers, with the word its bridge/state.json carries
 bridge_hands_rules() {
   local sid="$1"
@@ -9131,18 +9116,11 @@ TZ=UTC CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_hands_rule
 rules_held="$code:$(printf '%s\n' "$out" | grep '^rules:')"
 in_dw start_stand_ins cmd_end
 rules_record_kept=$(cat "$DW_HOME/bridge/rules.json" 2>/dev/null)
-# The record of a message that still waits for a request, and on Antigravity one handed over more than two hours
-# ago and one handed over now: the line itself, asked of dw's rules_line with a bridge that answers
+# A Rules message that has yet to reach a request.
 printf '%s\n' '{"sessionId":"sess-rules","rules":true}' > "$DW_HOME/bridge/state.json"
 printf '%s\n' '{"session":"sess-rules","state":"handed","at":1797476642664,"why":"start","files":[],"missing":[]}' > "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw rules_line connected sess-rules
 rules_waiting="$code:$out"
-printf '{"session":"conv-rules","state":"in force","at":%s,"why":"start","files":[],"missing":[]}\n' "$(( ($(date +%s) - 7260) * 1000 ))" > "$DW_HOME/bridge/rules.json"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_old_on_antigravity="$code:${out%% at *}"
-printf '{"session":"conv-rules","state":"in force","at":%s000,"why":"start","files":[],"missing":[]}\n' "$(date +%s)" > "$DW_HOME/bridge/rules.json"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_fresh_on_antigravity="$code:${out%% at *}"
 rm -f "$DW_HOME/bridge/rules.json" "$DW_HOME/bridge/state.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_answers sess-rules cmd_start --name rules-start
 rules_old_bridge="$code:$(printf '%s\n' "$out" | grep '^rules:')"
@@ -9156,73 +9134,28 @@ if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next m
   && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
   && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
   && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
-  && [ "$rules_old_on_antigravity" = "0:rules:    last hand-over" ] \
-  && [ "$rules_fresh_on_antigravity" = "0:rules:    last hand-over" ] \
   && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $rules_names" ] \
   && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $rules_names" ]; then
   pass "dw start says who hands the rules to the agent: the plugin with its next message, the conversation that already holds them, or dw rules with an older bridge or none"
 else
-  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | Antigravity after two hours '$rules_old_on_antigravity' | Antigravity now '$rules_fresh_on_antigravity' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
+  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
 fi
-# Value: protects=the Antigravity rules line after a compaction during this conversation
-#   fails_when=dw start reports rules as delivered before the latest checkpoint reaches the model
-#   seam=rules_line, synthetic Bridge records; no_claim=actual delivery by Antigravity
-# Arrange
-mkdir -p "$DW_HOME/bridge"
-printf '%s\n' '{"session":"conv-rules","state":"in force","checkpoint":11,"checkpointAt":1000,"at":1797476642664}' > "$DW_HOME/bridge/rules.json"
-# Act: the hand-over failed, then the transcript reused a step index, then the records agree
-printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":14}}' > "$DW_HOME/bridge/rules-checkpoint.json"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_pending="$code:$out"
-printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11,"checkpointAt":2000}}' > "$DW_HOME/bridge/rules-checkpoint.json"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_reused="$code:$out"
-printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11,"checkpointAt":1000}}' > "$DW_HOME/bridge/rules-checkpoint.json"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_delivered="$code:${out%% at *}"
-printf '%s\n' '{"sessionId":"other","latest":{"checkpoint":14}}' > "$DW_HOME/bridge/rules-checkpoint.json"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_foreign="$code:${out%% at *}"
-# The Bridge still sees an older cursor when the replacement failed.
-printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11}}' > "$DW_HOME/bridge/rules-checkpoint.json"
-printf '%s\n' 'active' > "$DW_HOME/bridge/watch.gen"
-printf '%s\n' '{"session":"conv-rules","gen":"active","count":1,"checkpoint":14}' > "$DW_HOME/bridge/rules-failed.json"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_save_failed="$code:$out"
-printf '%s\n' 'restarted' > "$DW_HOME/bridge/watch.gen"
-CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_old_failure="$code:${out%% at *}"
-rm "$DW_HOME/bridge/rules-failed.json" "$DW_HOME/bridge/watch.gen"
-# Assert
-if [ "$rules_pending" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
-  && [ "$rules_save_failed" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
-  && [ "$rules_old_failure" = "0:rules:    last hand-over" ] \
-  && [ "$rules_reused" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
-  && [ "$rules_delivered" = "0:rules:    last hand-over" ] \
-  && [ "$rules_foreign" = "0:rules:    last hand-over" ]; then
-  pass "dw start reports a pending hand-over after compaction until this conversation has the latest checkpoint"
-else
-  fail "Antigravity rules after compaction: pending '$rules_pending' | reused '$rules_reused' | delivered '$rules_delivered' | other conversation '$rules_foreign' | failed save '$rules_save_failed' | restarted '$rules_old_failure'"
-fi
-rm "$DW_HOME/bridge/rules-checkpoint.json" "$DW_HOME/bridge/rules.json"
-# End of the Antigravity rules line
-
 rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/rules.json" \
-  "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
+  "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
   "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
-  "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record" "$DW_HOME/timing"
+  "$DW_HOME/last_record" "$DW_HOME/timing"
 
-# Value: protects=issue 101: dw rules shows which files the plugin hands to the agent on this harness, in the
+# Value: protects=issue 101: dw rules shows which files the plugin hands to the agent, in the
 #   list's order, which of them are missing, and the last hand-over as a bridge recorded it; with a name it prints
 #   that one file, which is what a bridge's line asks of the agent when it cannot hand the rules over;
-#   fails_when=the list shows Antigravity's file on Claude Code (or not on Antigravity), a missing file looks
+#   fails_when=the list omits a rule, a missing file looks
 #   present, an unknown name or a missing file prints nothing and exits 0, the hand-over of another session is
 #   said to be this one's, a file's text comes with "write error: Broken pipe" lines in a session that ignores
 #   SIGPIPE (CI's runner did, at the pull request's first run), or a file that cannot be read prints nothing and
 #   exits 0 (the agent that a bridge sent here would go on with no rule);
 #   seam=dw's own cmd_rules on this repository's scripts/rules, with a home folder that holds the notes and no
 #   agent-desktop skill;
-#   no_claim=that the bridges read the list the same way (the case after the next)
+#   no_claim=that the Bridge reads the list the same way (the case after the next)
 # Arrange
 mkdir -p "$scratch/rules-home/.config/desktop-walkthrough" "$DW_HOME/bridge"
 printf '# Notes\n' > "$scratch/rules-home/.config/desktop-walkthrough/notes.md"
@@ -9230,8 +9163,6 @@ rm -f "$DW_HOME/bridge/rules.json"
 # Act
 HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-rules in_dw cmd_rules
 rules_on_claude="$code:$(printf '%s\n' "$out" | awk '/^  / { printf "%s%s ", $1, ($2 == "MISSING" ? "!" : "") }'):$(printf '%s\n' "$out" | tail -n 1)"
-HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw cmd_rules
-rules_on_antigravity="$code:$(printf '%s\n' "$out" | awk '/^  / { printf "%s%s ", $1, ($2 == "MISSING" ? "!" : "") }')"
 HOME="$scratch/rules-home" in_dw cmd_rules notes
 rules_one="$code:$out"
 # The same in a session that ignores SIGPIPE (a tool run by a program that set it so, as CI's runner does): the
@@ -9253,7 +9184,6 @@ TZ=UTC HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-other in_dw cmd_ru
 rules_handed_elsewhere="$(printf '%s\n' "$out" | tail -n 1)"
 # Assert
 if [ "$rules_on_claude" = "0:skill this-mac notes pitfalls hud explainer-markup records handout debug agent-desktop! agent-desktop-macos! :last hand-over: none yet" ] \
-  && [ "$rules_on_antigravity" = "0:skill antigravity this-mac notes pitfalls hud explainer-markup records handout debug agent-desktop! agent-desktop-macos! " ] \
   && [ "$rules_one" = "0:# Notes" ] \
   && [ "$rules_one_no_sigpipe" = "0:0" ] \
   && [ "$rules_unknown" = "2:dw: rules: no rule file is named 'nope' (dw rules lists them)" ] \
@@ -9261,9 +9191,9 @@ if [ "$rules_on_claude" = "0:skill this-mac notes pitfalls hud explainer-markup 
   && [ "$rules_unreadable" = "3:dw: rules: the rule file 'notes' cannot be read: $scratch/rules-home/.config/desktop-walkthrough/notes.md" ] \
   && [ "$rules_handed" = "last hand-over: 2 file(s) to this session at 2026-12-17 03:04 (compaction), in force, missing: notes" ] \
   && [ "$rules_handed_elsewhere" = "last hand-over: 2 file(s) to another session at 2026-12-17 03:04 (compaction), in force, missing: notes" ]; then
-  pass "dw rules lists the harness's rule files in order with the missing ones and the last hand-over, prints one by name, and exits 2 for an unknown name and 3 for a file that is missing or cannot be read"
+  pass "dw rules lists Claude Code's rule files in order with the missing ones and the last hand-over, prints one by name, and exits 2 for an unknown name and 3 for a file that is missing or cannot be read"
 else
-  fail "dw rules: on Claude Code '$rules_on_claude' | on Antigravity '$rules_on_antigravity' | one file '$rules_one' | the first file with SIGPIPE ignored (exit:lines that say Broken pipe) '$rules_one_no_sigpipe' | unknown '$rules_unknown' | missing '$rules_gone' | not readable '$rules_unreadable' | handed over '$rules_handed' | to another session '$rules_handed_elsewhere'"
+  fail "dw rules: on Claude Code '$rules_on_claude' | one file '$rules_one' | the first file with SIGPIPE ignored (exit:lines that say Broken pipe) '$rules_one_no_sigpipe' | unknown '$rules_unknown' | missing '$rules_gone' | not readable '$rules_unreadable' | handed over '$rules_handed' | to another session '$rules_handed_elsewhere'"
 fi
 rm -f "$DW_HOME/bridge/rules.json"
 
@@ -9308,9 +9238,9 @@ if node --input-type=module -e 'await import("./hooks/rules.ts")' >/dev/null 2>&
   listed=$(awk '/^  / { print $1, ($2 == "MISSING" ? "missing" : "present") }' <<< "$out")
   handed=$(HOME="$scratch/rules-home" node --input-type=module <<'NODE'
 import { existsSync, readFileSync } from 'node:fs'
-import { parseRulesList, rulePath, rulesFor, rulesMessage } from './hooks/rules.ts'
+import { parseRulesList, rulePath, rulesMessage } from './hooks/rules.ts'
 const list = parseRulesList(readFileSync('scripts/rules', 'utf8'))
-const texts = rulesFor(list, 'claude').map(file => {
+const texts = list.map(file => {
   const path = rulePath(file, process.cwd(), process.env.HOME)
   return { file, text: existsSync(path) ? readFileSync(path, 'utf8') : undefined }
 })
@@ -9333,39 +9263,6 @@ NODE
   fi
 else
   unchecked "dw rules and the Claude Code Bridge agree on every rule file (this Node does not load hooks/rules.ts)"
-fi
-
-# Value: protects=issue 101: dw and the bridges read scripts/rules the same way, so what dw rules lists is what
-#   the agent is handed: the same names for the harness, and the same files found or missing;
-#   fails_when=the list's reader in scripts/dw (bash) and the one in hooks/rules.ts (bundled into the Antigravity
-#   bridge) disagree on a name, on the harness a file is for, or on where a path under ~ is;
-#   seam=the real scripts/agy-hook and the committed packages/agy-bridge/dist/bridge.mjs at PreInvocation in a
-#   scratch state folder, whose record names what it handed over, against dw's own cmd_rules, with one home folder;
-#   no_claim=the Claude Code Bridge, which reads the list with the same hooks/rules.ts (hooks/register.test.ts)
-if command -v node >/dev/null 2>&1; then
-  # Arrange: an Antigravity session that owns a walkthrough with a live HUD and was handed nothing
-  parity_home="$scratch/rules-parity"
-  mkdir -p "$parity_home/bridge"
-  printf 'conv-parity' > "$parity_home/bridge/owner"
-  printf 'antigravity\n' > "$parity_home/bridge/harness"
-  printf 'gen-parity\n' > "$parity_home/bridge/watch.gen"
-  printf 'off' > "$parity_home/bridge/stop"
-  printf '%s\n' "$(date +%s)" > "$parity_home/hud.alive"
-  # Act
-  HOME="$scratch/rules-home" DW_HOME="$parity_home" scripts/agy-hook PreInvocation <<< '{"conversationId":"conv-parity","rootConversationId":"conv-parity","invocationNum":1}' > "$parity_home/pre.out" 2>/dev/null
-  parity_bridge="$(jq -r '[.files[].name] | join(" ")' "$parity_home/bridge/rules.json" 2>/dev/null) | missing: $(jq -r '.missing | join(" ")' "$parity_home/bridge/rules.json" 2>/dev/null)"
-  HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-parity in_dw cmd_rules
-  parity_dw="$(printf '%s\n' "$out" | awk '/^  / && $2 != "MISSING" { printf "%s%s", sep, $1; sep = " " }') | missing: $(printf '%s\n' "$out" | awk '/^  / && $2 == "MISSING" { printf "%s%s", sep, $1; sep = " " }')"
-  parity_injected=$(jq -r '.injectSteps[0].userMessage' "$parity_home/pre.out" 2>/dev/null | grep -c '^===== ')
-  # Assert
-  if [ "$parity_bridge" = "skill antigravity this-mac notes pitfalls hud explainer-markup records handout debug | missing: agent-desktop agent-desktop-macos" ] \
-    && [ "$parity_dw" = "$parity_bridge" ] && [ "$parity_injected" = 12 ]; then
-    pass "the Antigravity bridge hands over the files dw rules lists for the harness, and both miss the same ones"
-  else
-    fail "the rule files of the bridge and of dw rules: the bridge '$parity_bridge' | dw rules '$parity_dw' | file lines in the injected message: $parity_injected (12)"
-  fi
-else
-  unchecked "the Antigravity bridge hands over the files dw rules lists (node is not installed)"
 fi
 
 echo "== dw code: the lines a Note is about, marked in a JetBrains IDE (issue 76)"
@@ -10478,7 +10375,6 @@ cmd_start_with_hanging_hud() {
   agent-desktop() { return 0; }
   owner_pid() { :; }
   window_for_tty() { :; }
-  window_for_antigravity() { :; }
   focused_brief() { :; }
   prepare_assets() { :; }
   sleep() { command sleep 0.01; }
@@ -10495,7 +10391,7 @@ if [ "$hang_code" = 1 ] && [ "$hang_ticks" = 200 ] \
 else
   fail "hanging HUD: launch_hud code '$hang_code' ticks '$hang_ticks' / cmd_start hud line '$(grep '^hud:' <<< "$start_out")'"
 fi
-rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$RECORDS/hanging-hud-check"
+rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$RECORDS/hanging-hud-check"
 
 # Value: protects=issue 80: a failed dw go leaves no HUD that can open after dw end;
 #   fails_when=the child survives the timeout or dw signals a different process named by hud.pid;
@@ -10510,7 +10406,6 @@ go_with_stalled_hud() {
   agent-desktop() { :; }
   owner_pid() { :; }
   window_for_tty() { :; }
-  window_for_antigravity() { :; }
   go_checks() { :; }
   cat > "$HUD_BIN" <<'EOF'
 #!/bin/bash
@@ -10572,7 +10467,6 @@ cmd_start_looking_at_the_lock() {
   }
   owner_pid() { :; }
   window_for_tty() { :; }
-  window_for_antigravity() { :; }
   focused_brief() { :; }
   prepare_assets() { :; }
   hud_build() { :; }
@@ -10594,7 +10488,7 @@ if grep -qx 'debug:    fe still attached from an earlier walkthrough: dw debug e
 else
   fail "dw start with a Debug session left attached: $out"
 fi
-rm -rf "$DW_HOME/debug" "$DW_HOME/session-start-lock" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$RECORDS/lock-check"
+rm -rf "$DW_HOME/debug" "$DW_HOME/session-start-lock" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$RECORDS/lock-check"
 
 # Value: protects=dw resume brings the Pauses' pictures back from the record into the Explainer, whose copies dw end
 #   removed, before the HUD starts: the Pause pages it puts back show their pictures (#55 row 21); a picture in the
@@ -10705,7 +10599,7 @@ if [ "$code" = 1 ] && [ "$(cat "$DW_HOME/explain/images/pause-20261210-101500-1.
 else
   fail "dw resume refused by the bridge lock (exit $code): picture now: $(cat "$DW_HOME/explain/images/pause-20261210-101500-1.png" 2>&1) | $out"
 fi
-rm -rf "$linked" "$DW_HOME/explain" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$dir"
+rm -rf "$linked" "$DW_HOME/explain" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$dir"
 
 # dw start's stand-ins (start_stand_ins), with a launch_hud that writes into $scratch/pages-at-launch how many pages the
 # Explainer's index lists at the moment the HUD starts ("no index" when there is none). Then "$@"
@@ -10850,19 +10744,18 @@ sed -n '/^rules_reach_the_agent() {$/,/^}$/p' scripts/check > "$scratch/rules-re
 #   pointer in SKILL.md would bring back the rule nobody followed ("read this file first");
 #   fails_when=a new guide is added under references/ and not listed and the step passes, a listed file of the
 #   plugin is gone and the step passes, SKILL.md tells the agent to read a file and the step passes, or the step
-#   fails on what is allowed: a file for one harness alone, a path under ~, developing.md, incidents.md, the line
-#   for Antigravity, and the sentence that says where a new fact is written;
+#   fails on a local file under ~, developing.md, incidents.md, or the sentence about writing a new fact;
 #   seam=rules_reach_the_agent cut out of scripts/check by sed and run over trees of the case's own, and over this
 #   repository;
-#   no_claim=that a bridge hands the list's files over (hooks/register.test.ts, packages/agy-bridge's bridge.spec.ts)
+#   no_claim=that a bridge hands the list's files over (hooks/register.test.ts)
 # Arrange: a tree as the rule wants it, one with a guide the list forgets, one with a listed file gone, one with a pointer in SKILL.md
 for tree in rules-clean rules-forgotten rules-gone rules-pointer; do
   mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/references"
-  printf '%s\n' '# The rule files' 'skill        SKILL.md' 'antigravity  references/antigravity.md   antigravity' 'hud          references/hud.md   # the HUD' \
+  printf '%s\n' '# The rule files' 'skill        SKILL.md' 'hud          references/hud.md   # the HUD' \
     'notes        ~/.config/desktop-walkthrough/notes.md' > "$scratch/$tree/scripts/rules"
-  printf '%s\n' '# Manual' 'On Antigravity, read `references/antigravity.md` before anything else.' \
+  printf '%s\n' '# Manual' \
     'Write a fact about this Mac into `references/this-mac.md`.' 'The thread is spread over the screen.' > "$scratch/$tree/SKILL.md"
-  for guide in antigravity hud developing incidents; do printf '# %s\n' "$guide" > "$scratch/$tree/references/$guide.md"; done
+  for guide in hud developing incidents; do printf '# %s\n' "$guide" > "$scratch/$tree/references/$guide.md"; done
 done
 printf '# Records\n' > "$scratch/rules-forgotten/references/records.md"
 rm "$scratch/rules-gone/references/hud.md"
@@ -11835,9 +11728,9 @@ else
 fi
 
 # Value: protects=issue 101: the manual's evaluation gives its model what a walkthrough's agent has: the rules
-#   message of the question's harness, built from the copy's own list by the copy's own hooks/rules.ts, and no tool;
+#   message built from the copy's own list by its own hooks/rules.ts, and no tool;
 #   for a question about what happens before dw start, SKILL.md alone;
-#   fails_when=a question for Antigravity is asked with Claude Code's files (or the other way round), a question
+#   fails_when=a question misses a rule file, a question
 #   marked before_start is given the rule files, the model is given tools to read files with, the result file
 #   does not say how the model was given the manual, or a claude that ends without reading its input ends the whole
 #   run with nothing saved (the write into its closed pipe is an error nobody took);
@@ -11846,17 +11739,15 @@ fi
 #   no_claim=what a model answers, and a manual without scripts/rules (the files and tools of before issue 101)
 # Node is asked whether it loads the TypeScript file, not which version it is: 22.18 does, and so does 23.6
 if node --input-type=module -e 'await import(process.argv[1])' "$PWD/hooks/rules.ts" >/dev/null 2>&1; then
-  # Arrange: a manual with one rule file for each harness, and three questions
+  # Arrange a question before startup and a second one after the Bridge supplies a guide.
   handed="$scratch/eval-handed"
   mkdir -p "$handed/skill/scripts" "$handed/skill/hooks" "$handed/skill/references" "$handed/bin" "$handed/calls" "$handed/home"
   cp hooks/rules.ts "$handed/skill/hooks/"
-  printf '%s\n' 'skill SKILL.md' 'for-claude references/claude.md claude' 'for-antigravity references/antigravity.md antigravity' > "$handed/skill/scripts/rules"
+  printf '%s\n' 'skill SKILL.md' 'for-claude references/claude.md' > "$handed/skill/scripts/rules"
   printf '# The manual\n' > "$handed/skill/SKILL.md"
   printf 'RULE-FOR-CLAUDE\n' > "$handed/skill/references/claude.md"
-  printf 'RULE-FOR-ANTIGRAVITY\n' > "$handed/skill/references/antigravity.md"
   cat > "$scratch/eval-root/fixtures/skill-evals/tasks.json" <<'EOF'
 [{"id": "a-claude", "prompt": "QUESTION-ONE", "must": ["."]},
- {"id": "b-antigravity", "harness": "antigravity", "prompt": "QUESTION-TWO", "must": ["."]},
  {"id": "c-before", "before_start": true, "prompt": "QUESTION-THREE", "must": ["."]}]
 EOF
   # The stand-in: one file a call, its arguments one a line, then what it was given on standard input
@@ -11873,7 +11764,6 @@ EOF
     file=$(grep -l "Question: $1" "$handed"/calls/call.* 2>/dev/null | head -n 1)
     [ -n "$file" ] || { printf 'no call'; return; }
     if grep -q 'RULE-FOR-CLAUDE' "$file"; then got="$got claude"; fi
-    if grep -q 'RULE-FOR-ANTIGRAVITY' "$file"; then got="$got antigravity"; fi
     if grep -q '^# The manual' "$file"; then got="$got manual"; fi
     if grep -q '^===== ' "$file"; then got="$got rule-files"; fi
     # --tools is followed by an empty argument when the model gets no tool
@@ -11882,7 +11772,7 @@ EOF
   }
   # Act
   handed_run=$(HOME="$handed/home" PATH="$handed/bin:$PATH" node "$scratch/eval-root/scripts/skill-eval.mjs" run after "$handed/skill" --out "$handed/out" --trials 1 --jobs 1 2>&1; echo "exit $?")
-  handed_given="$(handed_call QUESTION-ONE) | $(handed_call QUESTION-TWO) | $(handed_call QUESTION-THREE)"
+  handed_given="$(handed_call QUESTION-ONE) | $(handed_call QUESTION-THREE)"
   handed_mode=$(jq -r '.given' "$handed/out/after.json" 2>/dev/null)
   # Act: a claude that ends without reading what it is given, with a rules message larger than a pipe holds. The
   # run ends and saves that call's answer (the question's pattern takes any text, so the count says 1/1)
@@ -11894,17 +11784,35 @@ EOF
   handed_deaf_answer=$(jq -r '.results[0].answer' "$handed/out/deaf.json" 2>/dev/null | cut -c1-17)
   # Assert
   if [ "$handed_run" = "1/1	a-claude
-1/1	b-antigravity
 1/1	c-before
-exit 0" ] && [ "$handed_given" = "claude manual rule-files no-tools | antigravity manual rule-files no-tools | manual no-tools" ] \
+exit 0" ] && [ "$handed_given" = "claude manual rule-files no-tools | manual no-tools" ] \
     && [ "$handed_mode" = handed ] && [ "$handed_deaf" = "1/1	a-claude
 exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
-    pass "skill-eval.mjs run gives its model the rules message of each question's harness and no tool, SKILL.md alone for a question about what happens before dw start, and saves its results when a claude ends without reading"
+    pass "skill-eval.mjs run gives its model the Claude Code rules message and no tool, SKILL.md alone for a question about what happens before dw start, and saves its results when a claude ends without reading"
   else
     fail "skill-eval.mjs run on a manual whose rules are handed over: $handed_run | given '$handed_given' | the result file says '$handed_mode' | with a claude that reads nothing: '$handed_deaf', its answer on file begins '$handed_deaf_answer'"
   fi
 else
-  unchecked "skill-eval.mjs run gives its model the rules message of each question's harness (this Node does not load hooks/rules.ts: it takes one that runs TypeScript)"
+  unchecked "skill-eval.mjs run gives its model the Claude Code rules message (this Node does not load hooks/rules.ts: it takes one that runs TypeScript)"
+fi
+
+# Value: protects=an unknown command prints usage without touching the walkthrough (#165)
+#   fails_when=an obsolete invocation creates state, logs a command or changes a pending message
+#   seam=the real CLI with a private state folder containing pending input
+# Arrange
+unknown_home="$scratch/unknown-command"
+mkdir -p "$unknown_home/bridge" "$unknown_home/timing"
+printf '%s\n' '{"text":"still pending"}' > "$unknown_home/bridge/inbox.jsonl"
+cp -R "$unknown_home" "$scratch/unknown-before"
+# Act
+DW_HOME="$unknown_home" scripts/dw unknown-command > "$scratch/unknown-usage" 2>&1
+unknown_code=$?
+# Assert
+if [ "$unknown_code" = 2 ] && grep -q '^Usage: dw <command>' "$scratch/unknown-usage" \
+  && diff -r "$scratch/unknown-before" "$unknown_home" >/dev/null; then
+  pass "an unknown dw command prints usage, exits 2 and leaves the walkthrough unchanged"
+else
+  fail "unknown command exited $unknown_code, lost usage or changed the walkthrough"
 fi
 
 echo "== The checks' arguments"
@@ -12498,25 +12406,22 @@ else
   fail "scripts/check --screen exit 3: one=$check3_one both=$check3_both fail=$check3_fail ($(tail -n 1 "$check3/one.out"))"
 fi
 
-echo "== Antigravity dual-harness support"
+echo "== Claude Code session ownership"
 
-# Value: protects=detect_harness and session_id distinguish Claude Code, Antigravity, and fallback environments;
-#   fails_when=Antigravity env is misread as Claude or Claude Code env is overridden by Antigravity vars;
-#   no_claim=real Antigravity GUI runtime env injection (verified in live agy -p smoke)
-# Arrange & Act
-dh_claude=$(env -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_AGENT bash -c 'source "$1"; CLAUDE_CODE_SESSION_ID=cc-1; printf "%s/%s" "$(detect_harness)" "$(session_id)"' _ "$scratch/dwlib")
-dh_agy=$(env -u CLAUDE_CODE_SESSION_ID bash -c 'source "$1"; ANTIGRAVITY_CONVERSATION_ID=agy-42; ANTIGRAVITY_AGENT=1; printf "%s/%s" "$(detect_harness)" "$(session_id)"' _ "$scratch/dwlib")
-dh_agy_noid=$(env -u CLAUDE_CODE_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID bash -c 'source "$1"; ANTIGRAVITY_AGENT=1; printf "%s/%s" "$(detect_harness)" "$(session_id)"' _ "$scratch/dwlib")
-dh_none=$(env -u CLAUDE_CODE_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_AGENT bash -c 'source "$1"; printf "%s/%s" "$(detect_harness)" "$(session_id)"' _ "$scratch/dwlib")
-# Assert
-if [ "$dh_claude" = "claude/cc-1" ] && [ "$dh_agy" = "antigravity/agy-42" ] && [ "$dh_agy_noid" = "antigravity/" ] && [ "$dh_none" = "claude/" ]; then
-  pass "detect_harness and session_id classify Claude Code, Antigravity, partial Antigravity, and fallback env"
+# Value: protects=commands outside a Claude Code session never inherit an owner;
+#   fails_when=dw makes an owner up or loses the Claude Code session ID;
+#   no_claim=the CLI exporting its session ID
+CLAUDE_CODE_SESSION_ID=cc-1 in_dw session_id
+with_session="$code:$out"
+CLAUDE_CODE_SESSION_ID='' in_dw session_id
+if [ "$with_session" = "0:cc-1" ] && [ "$code:$out" = "0:" ]; then
+  pass "session_id reports only the session exported by Claude Code"
 else
-  fail "detect_harness/session_id: claude=$dh_claude agy=$dh_agy noid=$dh_agy_noid none=$dh_none"
+  fail "session_id with and without a session: $with_session | $code:$out"
 fi
 
-# Value: protects=owner_pid locates language_server / Antigravity ancestors in the process tree;
-#   fails_when=owner_pid ignores language_server and returns empty under Antigravity;
+# Value: protects=owner_pid locates Claude Code above the shell;
+#   fails_when=owner_pid misses the Claude Code ancestor;
 #   no_claim=kernel ps output formatting on non-macOS systems
 # Arrange & Act
 in_dw bash -c '
@@ -12526,7 +12431,7 @@ in_dw bash -c '
     case "$*" in
       "-o comm= -p $sub_ppid") echo "zsh" ;;
       "-o ppid= -p $sub_ppid") echo "300001" ;;
-      "-o comm= -p 300001") echo "/Applications/Antigravity.app/Contents/MacOS/language_server" ;;
+      "-o comm= -p 300001") echo "/usr/local/bin/claude" ;;
       "-o ppid= -p 300001") echo "1" ;;
       *) echo "" ;;
     esac
@@ -12535,100 +12440,22 @@ in_dw bash -c '
 ' _ "$scratch/dwlib"
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "300001" ]; then
-  pass "owner_pid recognizes Antigravity language_server process in ancestor chain"
+  pass "owner_pid recognizes Claude Code in the ancestor chain"
 else
-  fail "owner_pid language_server check: exit $code out=$out"
+  fail "owner_pid Claude Code check: exit $code out=$out"
 fi
 
-# Value: protects=cmd_start under Antigravity writes harness/owner/watch.gen/agent_label/agent_app, initializes raw-byte offsets, resolves chat window, and detects bridge via mod.log;
-#   fails_when=any Antigravity start file is missing, offsets replay prior inbox bytes, or bridge reports disconnected when mod.log contains sid;
-#   no_claim=real StatusHUD binary launch or real agent-desktop window list (replaced by start_stand_ins + fake agent-desktop JSON)
-# Arrange
-agy_home="$scratch/agy-start"
-mkdir -p "$agy_home/bridge"
-printf '{"text":"old-prior-session"}\n' > "$agy_home/bridge/inbox.jsonl"
-old_inbox_bytes=$(/usr/bin/stat -f %z "$agy_home/bridge/inbox.jsonl")
-printf '2026-12-08T10:00:00Z conv-agy-start-1\n' > "$agy_home/bridge/mod.log"
-# Act
-out=$(
-  DW_HOME="$agy_home" DW_CONFIG="$scratch/agy-config" \
-    env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
-    ANTIGRAVITY_CONVERSATION_ID="conv-agy-start-1" ANTIGRAVITY_AGENT=1 \
-    bash -c '
-      source "$1"
-      need() { :; }
-      hud_alive() { return 1; }
-      end_ad_session() { :; }
-      owner_pid() { echo 99999; }
-      window_for_tty() { :; }
-      hud_build() { :; }
-      launch_hud() { :; }
-      focused_brief() { echo "w-27916 Antigravity"; }
-      agent-desktop() {
-        if [ "${1:-}" = "list-windows" ]; then
-          printf "{\"data\":[{\"id\":\"w-27916\",\"app_name\":\"Antigravity\",\"is_focused\":true,\"visible\":true,\"bounds\":{\"height\":800}}]}"
-        fi
-      }
-      cmd_start --name agy-smoke
-    ' _ "$scratch/dwlib" 2>&1
-)
-code=$?
-# Assert
-if [ "$code" = 0 ] \
-  && [ "$(tr -d '\r\n' < "$agy_home/bridge/harness")" = "antigravity" ] \
-  && [ "$(tr -d '\r\n' < "$agy_home/bridge/owner")" = "conv-agy-start-1" ] \
-  && [ -s "$agy_home/bridge/watch.gen" ] \
-  && [ "$(tr -d '\r\n' < "$agy_home/bridge/inbox.offset")" = "$old_inbox_bytes" ] \
-  && [ "$(cat "$agy_home/agent_label")" = "Antigravity" ] \
-  && [ "$(cat "$agy_home/agent_app")" = "Antigravity" ] \
-  && [ "$(cat "$agy_home/chat_window")" = "27916" ] \
-  && grep -q '"busy":true' "$agy_home/bridge/state.json" \
-  && printf '%s' "$out" | grep -q 'bridge:   connected'; then
-  pass "cmd_start under Antigravity sets harness/owner/gen/offsets/labels/chat_window and detects loaded bridge"
-else
-  fail "cmd_start Antigravity: exit $code out=$out"
-fi
-
-# Value: protects=cmd_start under ANTIGRAVITY_AGENT=1 without ANTIGRAVITY_CONVERSATION_ID leaves owner blank instead of hijacking sessions;
-#   fails_when=owner is populated with a fallback value or reload message mentions Claude /reload-plugins;
-#   no_claim=real Antigravity env when ID is omitted
-# Arrange
-agy_noid_home="$scratch/agy-noid"
-mkdir -p "$agy_noid_home/bridge"
-# Act
-out=$(
-  DW_HOME="$agy_noid_home" DW_CONFIG="$scratch/agy-noid-config" \
-    env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID -u ANTIGRAVITY_CONVERSATION_ID \
-    ANTIGRAVITY_AGENT=1 \
-    bash -c '
-      source "$1"
-      need() { :; }; hud_alive() { return 1; }; end_ad_session() { :; }
-      agent-desktop() { return 0; }; owner_pid() { :; }; window_for_tty() { :; }
-      hud_build() { :; }; launch_hud() { :; }; focused_brief() { :; }
-      cmd_start --name agy-noid
-    ' _ "$scratch/dwlib" 2>&1
-)
-code=$?
-# Assert
-if [ "$code" = 0 ] \
-  && [ "$(tr -d '\r\n' < "$agy_noid_home/bridge/owner")" = "" ] \
-  && [ "$(tr -d '\r\n' < "$agy_noid_home/bridge/harness")" = "antigravity" ] \
-  && printf '%s' "$out" | grep -q 'ANTIGRAVITY_CONVERSATION_ID is unset'; then
-  pass "cmd_start with ANTIGRAVITY_AGENT=1 and no conversation ID leaves bridge/owner empty and reports disconnected"
-else
-  fail "cmd_start Antigravity no-ID: exit $code out=$out"
-fi
-
-# Value: protects=cmd_start under Claude Code env keeps Claude defaults (agent_label=Claude, agent_app=Claude Code, /reload-plugins hint);
-#   fails_when=Claude Code cmd_start regresses labels, harness, or reload guidance;
+# Value: protects=cmd_start publishes the owner, generation and byte offset before the first new message;
+#   fails_when=it loses session ownership, replays old messages or omits /reload-plugins;
 #   no_claim=real Claude Code hooks timer
 # Arrange
 cc_home="$scratch/cc-start"
 mkdir -p "$cc_home/bridge"
+printf '{"text":"前のメッセージ"}\n' > "$cc_home/bridge/inbox.jsonl"
+old_inbox_bytes=$(/usr/bin/stat -f %z "$cc_home/bridge/inbox.jsonl")
 # Act
 out=$(
   DW_HOME="$cc_home" DW_CONFIG="$scratch/cc-config" \
-    env -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_AGENT \
     CLAUDE_CODE_SESSION_ID="cc-sess-7" CLAUDE_PID=12345 \
     bash -c '
       source "$1"
@@ -12641,21 +12468,20 @@ out=$(
 code=$?
 # Assert
 if [ "$code" = 0 ] \
-  && [ "$(tr -d '\r\n' < "$cc_home/bridge/harness")" = "claude" ] \
   && [ "$(tr -d '\r\n' < "$cc_home/bridge/owner")" = "cc-sess-7" ] \
-  && [ "$(cat "$cc_home/agent_label")" = "Claude" ] \
-  && [ "$(cat "$cc_home/agent_app")" = "Claude Code" ] \
+  && [ -s "$cc_home/bridge/watch.gen" ] \
+  && [ "$(tr -d '\r\n' < "$cc_home/bridge/inbox.offset")" = "$old_inbox_bytes" ] \
   && printf '%s' "$out" | grep -q '/reload-plugins'; then
-  pass "cmd_start under Claude Code preserves Claude defaults and /reload-plugins guidance"
+  pass "cmd_start records the Claude Code session, generation and inbox offset and shows /reload-plugins"
 else
   fail "cmd_start Claude Code regression: exit $code out=$out"
 fi
 
-# Value: protects=cmd_end clears owner, watch.gen, harness, agent_label, and agent_app under bridge.lock;
+# Value: protects=cmd_end clears the owner and generation under bridge.lock;
 #   fails_when=any ownership/generation file lingers after dw end;
 #   no_claim=real HUD quit signal
 # Arrange & Act
-DW_HOME="$agy_home" DW_CONFIG="$scratch/agy-config" bash -c '
+DW_HOME="$cc_home" DW_CONFIG="$scratch/cc-config" bash -c '
   source "$1"
   hud_alive() { return 1; }
   end_ad_session() { :; }
@@ -12664,12 +12490,9 @@ DW_HOME="$agy_home" DW_CONFIG="$scratch/agy-config" bash -c '
 code=$?
 # Assert
 if [ "$code" = 0 ] \
-  && [ ! -e "$agy_home/bridge/owner" ] \
-  && [ ! -e "$agy_home/bridge/watch.gen" ] \
-  && [ ! -e "$agy_home/bridge/harness" ] \
-  && [ ! -e "$agy_home/agent_label" ] \
-  && [ ! -e "$agy_home/agent_app" ]; then
-  pass "cmd_end removes bridge/owner, bridge/watch.gen, bridge/harness, agent_label, and agent_app"
+  && [ ! -e "$cc_home/bridge/owner" ] \
+  && [ ! -e "$cc_home/bridge/watch.gen" ]; then
+  pass "cmd_end removes bridge/owner and bridge/watch.gen"
 else
   fail "cmd_end cleanup failed: exit $code"
 fi
@@ -12818,66 +12641,11 @@ else
   fail "dw end with a HUD that removes hud.pid and stays: $stays"
 fi
 
-# Value: protects=cmd_focus_chat focuses the Antigravity window via agent-desktop focus-window and falls back to open -a Antigravity;
-#   fails_when=Antigravity focus-chat dies with terminal tty error or skips open -a fallback;
-#   no_claim=real macOS window activation
-# Arrange
-fc_home="$scratch/agy-focus"
-mkdir -p "$fc_home/bridge"
-printf 'antigravity\n' > "$fc_home/bridge/harness"
-printf '27916' > "$fc_home/chat_window"
-# Act (case 1: ad focus-window succeeds)
-fc_ok=$(
-  DW_HOME="$fc_home" env -u CLAUDE_PID bash -c '
-    source "$1"
-    ad() { [ "$1" = "--headed" ] && [ "$2" = "focus-window" ] && [ "$4" = "w-27916" ]; }
-    # A focus call this stand-in refuses would reach the fallback: it never opens the real Antigravity
-    open() { echo "WRONG_OPEN_CALLED" >&2; return 0; }
-    cmd_focus_chat
-  ' _ "$scratch/dwlib" 2>&1
-)
-fc_ok_code=$?
-# Act (case 2: ad focus-window fails -> open -a Antigravity fallback)
-fc_fb=$(
-  DW_HOME="$fc_home" env -u CLAUDE_PID bash -c '
-    source "$1"
-    ad() { return 1; }
-    open() { [ "$1" = "-a" ] && [ "$2" = "Antigravity" ]; }
-    cmd_focus_chat
-  ' _ "$scratch/dwlib" 2>&1
-)
-fc_fb_code=$?
-# Act (case 3: Claude harness with chat_window but unavailable TTY keeps Terminal error path and ask.json)
-fc_claude_home="$scratch/claude-focus"
-mkdir -p "$fc_claude_home/bridge"
-printf 'claude\n' > "$fc_claude_home/bridge/harness"
-printf '99999' > "$fc_claude_home/chat_window"
-printf '{"id":"keep"}' > "$fc_claude_home/ask.json"
-fc_claude=$(
-  DW_HOME="$fc_claude_home" env -u CLAUDE_PID -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_AGENT bash -c '
-    source "$1"
-    open() { echo "WRONG_OPEN_CALLED" >&2; return 0; }
-    cmd_focus_chat
-  ' _ "$scratch/dwlib" 2>&1
-)
-fc_claude_code=$?
-# Assert
-if [ "$fc_ok_code" = 0 ] && printf '%s' "$fc_ok" | grep -q 'Antigravity window w-27916' \
-  && ! printf '%s' "$fc_ok" | grep -q 'WRONG_OPEN_CALLED' \
-  && [ "$fc_fb_code" = 0 ] && printf '%s' "$fc_fb" | grep -q 'chat in front: Antigravity' \
-  && grep -q 'Antigravity で答えてください' "$fc_home/status.txt" \
-  && [ "$fc_claude_code" != 0 ] && printf '%s' "$fc_claude" | grep -q 'cannot tell which terminal runs the chat' \
-  && [ -f "$fc_claude_home/ask.json" ]; then
-  pass "cmd_focus_chat focuses Antigravity window with fallback and keeps Claude Terminal error when TTY is missing"
-else
-  fail "cmd_focus_chat: ok=($fc_ok_code:$fc_ok) fb=($fc_fb_code:$fc_fb) claude=($fc_claude_code:$fc_claude)"
-fi
-
 # Value: protects=cmd_start refuses to dismantle the running walkthrough or activate a new owner when bridge.lock cannot be acquired;
 #   fails_when=contended start deletes explainer pages, kills HUD, or overwrites owner/watch.gen;
 #   no_claim=real StatusHUD binary launch
 # Arrange
-lock_home="$scratch/agy-lock-fail"
+lock_home="$scratch/start-lock-fail"
 mkdir -p "$lock_home/bridge" "$lock_home/explain/pages"
 printf 'existing page' > "$lock_home/explain/pages/01.md"
 printf 'conv-existing' > "$lock_home/bridge/owner"
@@ -12893,9 +12661,8 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 done
 # Act
 lock_out=$(
-  DW_HOME="$lock_home" DW_CONFIG="$scratch/agy-lock-config" DW_LOCK_WAIT=0 \
-    env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
-    ANTIGRAVITY_CONVERSATION_ID="conv-new-contender" ANTIGRAVITY_AGENT=1 \
+  DW_HOME="$lock_home" DW_CONFIG="$scratch/start-lock-config" DW_LOCK_WAIT=0 \
+    env -u CLAUDE_PID CLAUDE_CODE_SESSION_ID="conv-new-contender" \
     bash -c '
       source "$1"
       need() { :; }
@@ -12903,7 +12670,6 @@ lock_out=$(
       end_ad_session() { echo "WRONG_END_SESSION" >&2; }
       owner_pid() { echo 99999; }
       window_for_tty() { :; }
-      window_for_antigravity() { :; }
       launch_hud() { echo "WRONG_HUD_LAUNCH" >&2; }
       agent-desktop() { echo "WRONG_AD_START" >&2; }
       cmd_start
@@ -12945,162 +12711,6 @@ if [ "$lock_code" != 0 ] \
   pass "cmd_start, cmd_resume, and cmd_end fail without dismantling state or mutating journal/ownership when bridge.lock is contended"
 else
   fail "bridge.lock contention: start=$lock_code end=$end_lock_code resume=$resume_lock_code owner=$(cat "$lock_home/bridge/owner" 2>/dev/null) page=$(test -f "$lock_home/explain/pages/01.md" && echo ok) out=$lock_out end_out=$end_lock_out resume_out=$resume_lock_out"
-fi
-
-if (source "$scratch/dwlib" && find_node >/dev/null 2>&1); then
-  # Value: protects=dw watch-inbox delivers idle HUD prompts once, defers while busy (timeout 75), and exits 2 when ended or watch.gen rotates;
-  #   fails_when=watch-inbox misses an idle prompt, consumes while busy, or hangs after owner/gen removal;
-  #   no_claim=Antigravity Reactive Wakeup host scheduling (verified in live host smoke)
-  # Arrange
-  wi_home="$scratch/agy-watch"
-  mkdir -p "$wi_home/bridge"
-  printf 'conv-wi-1' > "$wi_home/bridge/owner"
-  printf 'antigravity\n' > "$wi_home/bridge/harness"
-  printf 'gen-wi-1\n' > "$wi_home/bridge/watch.gen"
-  printf 'on' > "$wi_home/bridge/stop"
-  printf '0\n' > "$wi_home/bridge/inbox.offset"
-  printf '{"busy":false,"stopped":true,"sessionId":"conv-wi-1","at":1700000000000}\n' > "$wi_home/bridge/state.json"
-  printf '%s\n' "$(date +%s)" > "$wi_home/hud.alive"
-  printf '{"text":"wake up antigravity"}\n' > "$wi_home/bridge/inbox.jsonl"
-  # Act (case 1: idle delivery -> exit 0, stdout prompt, ack written, stop off)
-  wi_out=$(DW_HOME="$wi_home" DW_WATCH_POLL_INTERVAL=0.05 scripts/dw watch-inbox --timeout 5 2>&1)
-  wi_code=$?
-  wi_stop=$(tr -d '\r\n' < "$wi_home/bridge/stop")
-  wi_ack=$(jq -r '.kind // empty' "$wi_home/bridge/ack" 2>/dev/null)
-  # Act (case 2: busy session defers and times out -> exit 75, leaves unread prompt intact)
-  printf '{"busy":true,"stopped":false,"sessionId":"conv-wi-1","at":1700000000000}\n' > "$wi_home/bridge/state.json"
-  printf '{"text":"wait-until-idle"}\n' >> "$wi_home/bridge/inbox.jsonl"
-  DW_HOME="$wi_home" DW_WATCH_POLL_INTERVAL=0.05 scripts/dw watch-inbox --timeout 1 >/dev/null 2>&1
-  wi_busy_code=$?
-  # Act (case 3: watch.gen rotated -> exit 2 immediately)
-  printf 'gen-wi-2\n' > "$wi_home/bridge/watch.gen"
-  printf '{"busy":false,"stopped":false,"sessionId":"conv-wi-1","at":1700000000000}\n' > "$wi_home/bridge/state.json"
-  DW_HOME="$wi_home" DW_WATCH_POLL_INTERVAL=0.05 bash -c '
-    source "$1"
-    # Simulate stale watcher holding old gen-wi-1
-    node_bin=$(find_node)
-    with_bridge_lock "$node_bin" "$2" watch-claim --owner "conv-wi-1" --gen "gen-wi-1"
-  ' _ "$scratch/dwlib" "$PWD/packages/agy-bridge/dist/bridge.mjs" >/dev/null 2>&1
-  wi_gen_code=$?
-  # Act (case 4: watch-inbox --timeout 1 bounds lock wait when another process holds bridge.lock)
-  perl -MFcntl=:flock -e '$|=1; open(my $l, "+>>", $ARGV[0]) or exit 1; flock($l, LOCK_EX) or exit 1; print "LOCKED\n"; sleep 5;' "$wi_home/bridge/bridge.lock" > "$wi_home/lock.ready" 2>/dev/null &
-  wi_lock_pid=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ -s "$wi_home/lock.ready" ] && break
-    sleep 0.05
-  done
-  wi_lock_t0=$(date +%s)
-  DW_HOME="$wi_home" DW_WATCH_POLL_INTERVAL=0.05 scripts/dw watch-inbox --timeout 1 >/dev/null 2>&1
-  wi_lock_code=$?
-  wi_lock_elapsed=$(($(date +%s) - wi_lock_t0))
-  kill "$wi_lock_pid" 2>/dev/null || true
-  wait "$wi_lock_pid" 2>/dev/null || true
-  # Act (case 5: owner removed -> cmd_watch_inbox exits 2)
-  rm -f "$wi_home/bridge/owner"
-  DW_HOME="$wi_home" scripts/dw watch-inbox --timeout 1 >/dev/null 2>&1
-  wi_end_code=$?
-  # Assert
-  if [ "$wi_code" = 0 ] && [ "$wi_out" = "wake up antigravity" ] && [ "$wi_stop" = "off" ] && [ "$wi_ack" = "inbox" ] \
-    && [ "$wi_busy_code" = 75 ] && [ "$wi_gen_code" = 2 ] && [ "$wi_lock_code" = 75 ] && [ "$wi_lock_elapsed" -le 3 ] && [ "$wi_end_code" = 2 ]; then
-    pass "dw watch-inbox delivers idle prompts with ack/stop-off, defers while busy (75), bounds lock waits (75), and exits 2 on gen change/end"
-  else
-    fail "dw watch-inbox: deliver=($wi_code:$wi_out stop=$wi_stop ack=$wi_ack) busy=$wi_busy_code gen=$wi_gen_code lock=($wi_lock_code:${wi_lock_elapsed}s) end=$wi_end_code"
-  fi
-
-  # Value: protects=dw watch-inbox and scripts/agy-hook Stop/PreInvocation share bridge.lock and never double-consume a queued inbox prompt;
-  #   fails_when=both watch-inbox and the Stop->PreInvocation continuation deliver the same inbox line;
-  #   no_claim=kernel scheduling order between the two winners
-  # Arrange
-  race_home="$scratch/agy-race"
-  mkdir -p "$race_home/bridge"
-  printf 'conv-race-1' > "$race_home/bridge/owner"
-  printf 'antigravity\n' > "$race_home/bridge/harness"
-  printf 'gen-race-1\n' > "$race_home/bridge/watch.gen"
-  printf 'off' > "$race_home/bridge/stop"
-  printf '0\n' > "$race_home/bridge/inbox.offset"
-  printf '0\n' > "$race_home/bridge/control.offset"
-  printf '{"busy":false,"stopped":false,"sessionId":"conv-race-1","at":1700000000000}\n' > "$race_home/bridge/state.json"
-  printf '%s\n' "$(date +%s)" > "$race_home/hud.alive"
-  printf '{"text":"single-delivery-race"}\n' > "$race_home/bridge/inbox.jsonl"
-  # Act: run watch-inbox and Stop concurrently against the same queued message
-  DW_HOME="$race_home" DW_WATCH_POLL_INTERVAL=0.05 scripts/dw watch-inbox --timeout 1 > "$race_home/wi.out" 2>/dev/null &
-  race_wi_pid=$!
-  DW_HOME="$race_home" scripts/agy-hook Stop <<< '{"conversationId":"conv-race-1","rootConversationId":"conv-race-1"}' > "$race_home/stop.out" 2>/dev/null &
-  race_stop_pid=$!
-  wait "$race_wi_pid"; race_wi_rc=$?
-  wait "$race_stop_pid"; race_stop_rc=$?
-  race_deliveries=0
-  [ "$race_wi_rc" = 0 ] && grep -q 'single-delivery-race' "$race_home/wi.out" && race_deliveries=$((race_deliveries + 1))
-  if grep -q '"decision":"continue"' "$race_home/stop.out"; then
-    # Stop won the lock and kept the prompt for the continuation PreInvocation (user role).
-    DW_HOME="$race_home" scripts/agy-hook PreInvocation <<< '{"conversationId":"conv-race-1","rootConversationId":"conv-race-1","invocationNum":1}' > "$race_home/pre.out" 2>/dev/null
-    grep -q 'single-delivery-race' "$race_home/pre.out" && race_deliveries=$((race_deliveries + 1))
-  fi
-  # Assert
-  if [ "$race_stop_rc" = 0 ] && [ "$race_deliveries" = 1 ]; then
-    pass "dw watch-inbox and scripts/agy-hook Stop/PreInvocation racing on one inbox message deliver it exactly once"
-  else
-    fail "concurrent race: deliveries=$race_deliveries wi=($race_wi_rc:$(cat "$race_home/wi.out")) stop=($race_stop_rc:$(cat "$race_home/stop.out")) pre=$(cat "$race_home/pre.out" 2>/dev/null)"
-  fi
-else
-  unchecked "dw watch-inbox idle delivery, busy deferral, and rotation exits (node is not installed)"
-  unchecked "dw watch-inbox and scripts/agy-hook Stop concurrent single-delivery race (node is not installed)"
-fi
-
-# Value: protects=scripts/agy-hook fast-path emits empty stdout for PreToolUse and {} for PreInvocation on non-owner/subagent without errors;
-#   fails_when=agy-hook prints {} on PreToolUse (which denies tools in Antigravity) or mutates state for non-owners;
-#   no_claim=real Antigravity hook invocation latency
-# Arrange
-hook_home="$scratch/agy-hook-test"
-mkdir -p "$hook_home/bridge"
-printf 'conv-real-owner' > "$hook_home/bridge/owner"
-printf 'antigravity\n' > "$hook_home/bridge/harness"
-printf 'on' > "$hook_home/bridge/stop"
-# Act
-hk_pretool=$(DW_HOME="$hook_home" scripts/agy-hook PreToolUse <<< '{"conversationId":"conv-sub","rootConversationId":"conv-real-owner","toolCall":{"name":"run_command"}}')
-hk_pretool_code=$?
-hk_preinv=$(DW_HOME="$hook_home" scripts/agy-hook PreInvocation <<< '{"conversationId":"conv-other","rootConversationId":"conv-other","lastUserInput":"conv-real-owner"}')
-hk_preinv_code=$?
-# Assert
-if [ "$hk_pretool_code" = 0 ] && [ -z "$hk_pretool" ] && [ "$hk_preinv_code" = 0 ] && [ "$hk_preinv" = "{}" ] && [ ! -e "$hook_home/bridge/errors.txt" ]; then
-  pass "scripts/agy-hook fast-path preserves empty PreToolUse stdout and {} PreInvocation stdout for non-owner/subagent"
-else
-  fail "scripts/agy-hook fast-path: pretool=($hk_pretool_code:'$hk_pretool') preinv=($hk_preinv_code:'$hk_preinv')"
-fi
-
-# Value: protects=issue 124: the built packages/agy-bridge/dist/bridge.mjs, which scripts/agy-hook runs, leaves a
-#   seeded status.txt byte for byte on PreToolUse of run_command, and still writes tool-at and tool-class;
-#   fails_when=the bundle still writes the command onto the bar, or the fast path skips the bundle (tool-at is absent);
-#   seam=scripts/agy-hook PreToolUse on the committed bundle, in a scratch state folder whose HUD is alive;
-#   no_claim=the Swift label, and the same fact against the sources (packages/agy-bridge/src/bridge.spec.ts)
-if command -v node >/dev/null 2>&1; then
-  bar_hook="$scratch/agy-bar"
-  mkdir -p "$bar_hook/bridge"
-  printf 'conv-bar\n' > "$bar_hook/bridge/owner"
-  printf 'antigravity\n' > "$bar_hook/bridge/harness"
-  printf 'gen-1\n' > "$bar_hook/bridge/watch.gen"
-  printf 'off\n' > "$bar_hook/bridge/stop"
-  printf '%s\n' "$(date +%s)" > "$bar_hook/hud.alive"
-  printf '%s\n' '{"session":"conv-bar","state":"in force","at":1700000000000,"why":"start","files":[],"missing":[]}' > "$bar_hook/bridge/rules.json"
-  printf 'A\n' > "$bar_hook/status.txt"
-  touch -t 202001010000.00 "$bar_hook/status.txt"
-  bar_hook_before=$(cksum "$bar_hook/status.txt"; stat -f '%m' "$bar_hook/status.txt")
-  bar_hook_out=$(DW_HOME="$bar_hook" scripts/agy-hook PreToolUse <<'JSON'
-{"conversationId":"conv-bar","rootConversationId":"conv-bar","toolCall":{"id":"call-bar","name":"run_command","args":{"CommandLine":"git status"}}}
-JSON
-)
-  bar_hook_code=$?
-  bar_hook_after=$(cksum "$bar_hook/status.txt"; stat -f '%m' "$bar_hook/status.txt")
-  bar_hook_class=$(tr -d '\r\n' < "$bar_hook/bridge/tool-class" 2>/dev/null || true)
-  if [ "$bar_hook_code" = 0 ] && [ -z "$bar_hook_out" ] && [ "$bar_hook_after" = "$bar_hook_before" ] \
-    && [ -s "$bar_hook/bridge/tool-at" ] && [ "$bar_hook_class" = "other" ]; then
-    pass "scripts/agy-hook on the built bundle leaves a seeded status.txt unchanged and writes tool-at"
-  else
-    fail "agy-hook status.txt: exit ${bar_hook_code} out <${bar_hook_out}> class <${bar_hook_class}> tool-at $([ -s "$bar_hook/bridge/tool-at" ] && echo present || echo absent) status changed $([ "$bar_hook_after" = "$bar_hook_before" ] && echo no || echo yes) $(cat "$bar_hook/bridge/errors.txt" 2>/dev/null)"
-  fi
-  rm -rf "$bar_hook"
-else
-  unchecked "scripts/agy-hook on the built bundle leaves a seeded status.txt unchanged (node is not installed)"
 fi
 
 echo "== fast ask, wait-user exit 76, and gate polling (issue 15)"
@@ -13739,7 +13349,7 @@ EOF
 chmod +x "$card_home/slow-jq/jq"
 
 # Value: protects=issue 71: while dw writes a card, ask.json is either the card before it (none here) or the whole new
-#   card, never an empty file: a press then keeps no empty ask.json that the bar and the Antigravity bridge would read as
+#   card, never an empty file: a press then keeps no empty ask.json that the bar would read as
 #   a question pending, with no card on screen;
 #   fails_when=cmd_ask writes ask.json with > (the shell empties the file before jq writes it) instead of writing a
 #   name of its own and renaming it over ask.json;
@@ -13883,7 +13493,7 @@ card_start_home="$scratch/ask-card-start"
 mkdir -p "$card_start_home/bridge"
 plant_card_files "$card_start_home"
 DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" \
-  env -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_AGENT CLAUDE_CODE_SESSION_ID="cc-card" CLAUDE_PID=12345 \
+  CLAUDE_CODE_SESSION_ID="cc-card" CLAUDE_PID=12345 \
   bash -c '
     source "$1"
     need() { :; }; hud_alive() { return 1; }; end_ad_session() { :; }

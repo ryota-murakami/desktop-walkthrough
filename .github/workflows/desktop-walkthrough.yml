@@ -32,10 +32,10 @@ jobs:
       - name: Types, tests and build
         run: pnpm exec turbo run typecheck test build
 
-      # The Mirror's page, the Handout's builder, the Antigravity bridge and dw debug's IDE side are committed
+      # The Mirror's page, the Handout's builder and dw debug's IDE side are committed
       # so the skill runs without node_modules: they must match the build of the sources beside them
       - name: The committed builds are the build of their sources
-        run: git diff --exit-code -- packages/mirror/dist packages/handout/dist packages/agy-bridge/dist packages/debug/dist && test -z "$(git status --porcelain -- packages/*/dist)"
+        run: git diff --exit-code -- packages/mirror/dist packages/handout/dist packages/debug/dist && test -z "$(git status --porcelain -- packages/*/dist)"
 
   shell:
     name: Shell scripts
@@ -57,7 +57,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -S warning scripts/dw-check
-          shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench
+          shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench
 
   hud:
     name: HUD (Swift) and bash 3.2
@@ -105,7 +105,7 @@ jobs:
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
-        run: for script in dw agy-hook dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        run: for script in dw dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check; do /bin/bash -n "scripts/$script" || exit 1; done
 
       # dw's plumbing, function by function (BSD stat and date: macOS). --strict exits 3 if any case
       # could not be set up, so a missing prerequisite fails CI instead of passing quietly

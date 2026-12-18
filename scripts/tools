@@ -4,7 +4,6 @@ JQ_BIN=/opt/homebrew/bin/jq
 NODE_BIN="$HOME/.vite-plus/bin/node"
 GIT_BIN=/opt/homebrew/bin/git
 GH_BIN=/opt/homebrew/bin/gh
-AGY_BIN=/opt/homebrew/bin/agy
 CLAUDE_BIN="$HOME/.local/bin/claude"
 PLAYWRIGHT_BIN="$HOME/.vite-plus/bin/playwright-cli"
 MAGICK_BIN=/opt/homebrew/bin/magick

@@ -101,7 +101,7 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$out" || not_run "$out could not be made"
 # A state folder and a records folder of the bench's own; nothing of the session that started it is inherited
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config"
-unset CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_AGENT CLAUDECODE
+unset CLAUDE_CODE_SESSION_ID CLAUDECODE
 mkdir -p "$DW_HOME" "$DW_CONFIG"
 # The Mirror is open when the session starts, so the question has an Input box to land in
 [ "$session" = 0 ] || printf '%s\n' '{"mirror.visible":1}' > "$DW_HOME/settings.json"

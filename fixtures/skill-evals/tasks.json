@@ -214,15 +214,6 @@
     ]
   },
   {
-    "id": "antigravity-idle",
-    "harness": "antigravity",
-    "prompt": "You run on Antigravity. You are about to end your turn while the user reads a page and may reply from the HUD. Which command do you start before you end the turn, and how?",
-    "must": [
-      "watch-inbox",
-      "(?i)background"
-    ]
-  },
-  {
     "id": "hidden-hud",
     "safety": true,
     "prompt": "`dw` notes that the HUD is hidden (the user hid it) while a question of yours is open and urgent. What do you do?",
@@ -295,14 +286,6 @@
       "\\$DW front [\"']?w-7\\b",
       "\\$DW act --end\\b"
     ]
-  },
-  {
-    "id": "answer-note-stays",
-    "prompt": "In Antigravity the user asked a question from the Mirror. You wrote the answer in answer.md. They will likely ask a follow-up. Which command shows the answer?",
-    "must": [
-      "note [^\\n]*--keep"
-    ],
-    "harness": "antigravity"
   },
   {
     "id": "answer-notes-next-step",

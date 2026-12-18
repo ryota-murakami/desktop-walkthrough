@@ -1,6 +1,6 @@
 # desktop-walkthrough
 
-Narrated macOS desktop walkthrough plugin for Claude Code and Antigravity (Gemini): the agent operates real apps while an on-screen HUD explains each step.
+Narrated macOS desktop walkthrough plugin for Claude Code that operates real apps while an on-screen HUD explains each step.
 
 > **A personal plugin.** It is built for one user, ryotamurakami, on one Mac (the one [references/this-mac.md](references/this-mac.md) describes). Nothing here is written, tested or supported for another person or another machine.
 
@@ -15,8 +15,6 @@ claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
 
 Run `/desktop-walkthrough:desktop-walkthrough` with the task. Check for `bridge:   connected` when the HUD starts. For live edits on this Mac, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
 
-[Link Antigravity to the same checkout](references/antigravity.md#install-in-antigravity) so the HUD and the Mirror always use the same sources.
-
 ## Usage
 
 SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
@@ -24,7 +22,7 @@ SessionStart runs `scripts/dw build --background` to compile the HUD and fetch t
 - **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
 - **Default Layout**: applied on first launch (pins Status bar under the menu bar and clears other surfaces); apply it again or turn it off (`解除（前の配置に戻す）`: the surfaces go back where they were before) in **Settings → Layout**, or reset the bar into it in **Settings → ステータスバー**.
-- **Acting cues & HUD settings**: while acting, a glowing blue Screen border, `<Agent> using Mac` plate (compact blue mark on narrow/notched bars), and VoiceOver handoffs signal control (`<Agent> preparing` shows between stretches without border or Stop); all options live in **Settings** (`~/.local/state/desktop-walkthrough/settings.json`).
+- **Acting cues & HUD settings**: while acting, a glowing blue Screen border, `Claude using Mac` plate (compact blue mark on narrow/notched bars), and VoiceOver handoffs signal control (`Claude preparing` shows between stretches without border or Stop); all options live in **Settings** (`~/.local/state/desktop-walkthrough/settings.json`).
 
 ## Features
 
@@ -36,7 +34,7 @@ Default Layout bar (Light/Dark, Liquid Glass, Menu bar item), Prompt cards (park
 
 ### Acting cues & Screen border
 
-Glowing blue Screen border and `<Agent> using Mac` plate beside the Stop button (`<Agent> preparing` shows between stretches without border or Stop).
+Glowing blue Screen border and `Claude using Mac` plate beside the Stop button (`Claude preparing` shows between stretches without border or Stop).
 
 ![Acting bar](docs/images/acting-bar.png)
 

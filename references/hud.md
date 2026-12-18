@@ -15,7 +15,7 @@ For when the user asks about the HUD, when something on it is missing or out of 
 | Prompt card | a question, or a few sentences to read (the text wraps, and its height is capped at four line-heights, `lineHeight * 4` in `hud/AskPrompt.swift`, cutting the rest), its actions and feedback buttons (a reading card offers 次へ, 質問, 読んでいます and Playground) | `$DW ask`, `$DW wait-user` | answer, give feedback (Playground: off to try things in their own editor; its button keeps the time of the press), park at screen edge (click strip or hand button to open), tuck behind explainer (click explainer), toggle or summon to current desktop with hand button |
 | Delivery line | that a press is on its way, then that it arrived | nothing: your first action after a press completes it | |
 | Key display | the keys you send, large at the bottom-left corner of the screen for a few seconds (⌘V, ⇧↓ ×3) | `$DW press`; `$DW keycast` for a key sent another way | switch it off in the settings |
-| Mirror | the conversation (Claude Code TUI redraw, or Antigravity step transcript) with the Input box under it | nothing: the bridge fills it | write to you (Return sends, Shift+Return breaks the line); Esc in the empty box returns the keyboard after 質問 or when idle. Otherwise it stops your turn. Esc on text marks it (`もう一度 Esc で消去`), a second Esc clears it and Command-Z brings it back |
+| Mirror | the conversation (Claude Code TUI redraw) with the Input box under it | nothing: the bridge fills it | write to you (Return sends, Shift+Return breaks the line); Esc in the empty box returns the keyboard after 質問 or when idle. Otherwise it stops your turn. Esc on text marks it (`もう一度 Esc で消去`), a second Esc clears it and Command-Z brings it back |
 | Answers area | the last five Answers in the Mirror, with links and delivery state | reply in text before the next foreground wait | open an Answer, read it, follow links, close it and undo for six seconds |
 
 ## Caption
@@ -26,7 +26,7 @@ After approval, read the element's current bounds in screen points from the top 
 
 On a reading card, 質問 focuses the Input box. The wait stays open until the user sends the Prompt. If the chat is already in front, the card points there instead. A sent Prompt appears in the Transcript at once. The Answer stays just above the Input box while the Transcript scrolls.
 
-In Claude Code the Answer groups Prompts and replies until you wait for the user in the foreground or end the turn. Background waits leave it open. The bar and card show progress. When the Answer is ready, 回答が届きました opens it on this Space without moving the keyboard. A new Prompt leaves unread Answers alone. A press inside an Answer reads it. If the Bridge could not deliver a Prompt, もう一度送る retries it. 入力欄に戻す puts a Prompt with no reply back into the Input box. On Antigravity, keep the Answer in a Note with `--keep`.
+In Claude Code the Answer groups Prompts and replies until you wait for the user in the foreground or end the turn. Background waits leave it open. The bar and card show progress. When the Answer is ready, 回答が届きました opens it on this Space without moving the keyboard. A new Prompt leaves unread Answers alone. A press inside an Answer reads it. If the Bridge could not deliver a Prompt, もう一度送る retries it. 入力欄に戻す puts a Prompt with no reply back into the Input box.
 
 A long Status bar line gives space to its sentence first. When the sentence ends in an ellipsis, hover over or press 全文を表示 to read the Whole line.
 
@@ -36,9 +36,9 @@ Only the status bar and screen border show on every Space; other surfaces stay o
 
 ## Whose turn the Mac is
 
-The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `<Agent> using Mac` (`Claude` or `Antigravity`) beside 停止 and a blue border surrounds the screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
+The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `Claude using Mac` beside 停止 and a blue border surrounds the screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
 
-The user has the Mac while the agent narrates or prepares. During a step started by 次へ (`dw wait-user --read … --then …`), 停止 stays available until the step ends. The step leaves focus alone. `<Agent> preparing` means other work or thinking after a step in this turn. The other badges read 待機中 (waiting), スキル更新中 (editing this skill), 考え中 (thinking) and その他作業中 (other tool).
+The user has the Mac while the agent narrates or prepares. During a step started by 次へ (`dw wait-user --read … --then …`), 停止 stays available until the step ends. The step leaves focus alone. `Claude preparing` means other work or thinking after a step in this turn. The other badges read 待機中 (waiting), スキル更新中 (editing this skill), 考え中 (thinking) and その他作業中 (other tool).
 
 ## A draft in the Mirror
 
@@ -82,14 +82,14 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | waitUserOpen | &lt;icon> あなたの番：&lt;step> | （終わったらHUDの「&lt;ok>」） |
 | answered | ✅ 「&lt;label>」と答えました。エージェントが次を準備しています… | None — The agent proceeds without a press |
 | paused | ⏸ 「&lt;label>」と答えました。エージェントは止まって待っています | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
-| chatQuestion | 💬 チャットで質問しています。 | &lt;app> で答えてください |
+| chatQuestion | 💬 チャットで質問しています。 | ターミナルで答えてください |
 | stopped | 停止しました。ミラーの入力欄からメッセージを送ると再開します | 解除 (停止を解除) |
 | stopPending | 停止を送信中です。もう一度押すと再送します | 停止中… (停止を再送) |
 | typing | 入力中：Enter で送信。画面操作は待機中です | Enter |
 | draftWaiting | ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（&lt;shortcut> で戻る） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
 | draftLeft | ・ミラーに書きかけがあります（&lt;shortcut>） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
 | sending | 「&lt;label>」を送信中… | None — The agent proceeds without a press |
-| delivered | 「&lt;label>」が &lt;app> に届きました。応答を待っています… | None — The agent proceeds without a press |
+| delivered | 「&lt;label>」が Claude Code に届きました。応答を待っています… | None — The agent proceeds without a press |
 | late | 「&lt;label>」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください） | チャットも確認してください |
 | notSent | 「&lt;label>」を送れませんでした。もう一度押してください | もう一度押してください |
 | retrying | 「&lt;label>」を送れませんでした。自動で再送します | None — The HUD retries the saved answer |
@@ -102,9 +102,9 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | noteClosedNotice | 古いメモ「&lt;title>」を閉じました | None — The oldest Note has closed |
 | waitingIdle | エージェントは待機中です。ミラーからメッセージを送れます（&lt;shortcut>） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
 | preparedStep | 次の手順を実行中です。停止で中断できます | 停止 (エージェントを停止) |
-| performing | &lt;agent> using Mac | 停止 (エージェントを停止) |
+| performing | Claude using Mac | 停止 (エージェントを停止) |
 | caption | &lt;sentence> | None — A Caption follows the Demonstration |
-| preparing | &lt;agent> preparing（&lt;shortcut> で停止） | エージェントを停止 |
+| preparing | Claude preparing（&lt;shortcut> で停止） | エージェントを停止 |
 | compactPreparing | その他作業中 | エージェントを停止 |
 | other | その他作業中 | None — The agent proceeds without a press |
 | thinking | 考え中 | None — The agent proceeds without a press |
@@ -159,7 +159,7 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | feedbackPressed | ✓ &lt;feedback> | 次へ |
 | playground | ✓ Playground &lt;time> | 次へ |
 | outOfSight | hand.raised | hand.raised (確認の枠を表示／隠す) |
-| notified | &lt;agent> からの確認 | &lt;ok> |
+| notified | Claude からの確認 | &lt;ok> |
 | timedOut | &lt;question> | &lt;ok> |
 | waiterGone | &lt;question> | &lt;ok> |
 | answered | None — No content is on screen | None — Delivery status moves to the Status bar |
@@ -169,7 +169,7 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 
 | State | Place | Next move |
 | --- | --- | --- |
-| empty | &lt;agent> | Enter |
+| empty | Claude Code | Enter |
 | draft | &lt;draft> | Enter |
 | scrolledUp | ↓ 新しい行 | ↓ 新しい行 (新しい行へ移動) |
 | working | ● 作業中 | Enter |
@@ -182,8 +182,8 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | there | 回答が届きました | 回答欄 |
 | emptyAnswer | 文章での返事はありません | 入力欄に戻す |
 | stopped | 停止しました（返事は途中までです） | 入力欄に戻す |
-| failed | ⚠ &lt;app> に渡せませんでした | もう一度送る |
-| lost | &lt;app> との接続が切れました。チャットを確認してください | チャットを確認してください |
+| failed | ⚠ Claude Code に渡せませんでした | もう一度送る |
+| lost | Claude Code との接続が切れました。チャットを確認してください | チャットを確認してください |
 | unread | ● 未読 &lt;count> | 次の回答 |
 | pager | &lt;index>/&lt;count> | 前の回答／次の回答 |
 | closed | 回答を閉じました | 元に戻す |
