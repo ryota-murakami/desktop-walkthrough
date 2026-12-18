@@ -802,8 +802,9 @@ ensure_hud() {
   launch_hud || launch=$?
   case "$launch" in
     0) echo "dw: the HUD was not running: relaunched it" >&2 ;;
-    # The build said why. Going on would end with 0 and no HUD, and compile again at every command.
-    3) exit 3 ;;
+    # The build said why. Going on would end with 0 and no HUD, and compile again at every command: the caller
+    # ends with 3 (dw say returns it, so that dw step puts the section it staged back first)
+    3) return 3 ;;
   esac
 }
 
@@ -1716,7 +1717,7 @@ cmd_say() {
     [ -z "$anchor" ] || die "dw say --near: shorten the Caption to at most 70 characters"
     echo "dw say: this line has ${#sentence} characters and the bar shows about 70. The user can open the whole line." >&2
   fi
-  note_owner; ensure_hud; mark_narration
+  note_owner; ensure_hud || return 3; mark_narration
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
@@ -1815,7 +1816,9 @@ write_section() {
   fi
   # Keep the previous run and heading intact until the new sentence has reached the Status bar.
   # A HUD relaunched by dw say must not inherit either lock.
-  if ! DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- 6>&-; then
+  local said=0
+  DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- 6>&- || said=$?
+  if [ "$said" != 0 ]; then
     if [ -f "$stage/previous" ]; then
       mv -f "$stage/previous" "$DW_HOME/step" || return 1
     else
@@ -1824,6 +1827,8 @@ write_section() {
     if [ -f "$stage/flow" ]; then mv "$stage/flow" "$DW_HOME/flow.txt" || return 1; fi
     rm -f "$stage/new-flow"
     rmdir "$stage"
+    # A HUD that could not be built keeps its own status
+    [ "$said" != 3 ] || return 3
     return 1
   fi
   rm -f "$stage/previous" "$stage/flow"
@@ -1938,7 +1943,7 @@ cmd_act() {
   stop_gate
   # Restore the owner's crashed HUD so cleanup can ask for approval. An explicit quit still wins.
   if ! hud_alive && [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" = "$(session_id)" ]; then
-    ensure_hud
+    ensure_hud || exit 3
     stop_gate
   fi
   DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Check dw start and the current turn"
@@ -2828,7 +2833,7 @@ keycast() {
 
 cmd_keycast() {
   local combo="${1:?usage: dw keycast \"<combo>\" (cmd+v, shift+down, escape)}"
-  gate; note_owner; ensure_hud; mark_action
+  gate; note_owner; ensure_hud || exit 3; mark_action
   keycast "$combo"
 }
 
@@ -2869,7 +2874,7 @@ cmd_press() {
 # status
 cmd_ad() {
   local status=0 word
-  gate; note_owner; ensure_hud; mark_action
+  gate; note_owner; ensure_hud || exit 3; mark_action
   yield_to_user
   if [ "${1:-}" = press ] && [ -n "${2:-}" ] && [[ "$2" != -* ]]; then keycast "$2"; fi
   ad "$@" || status=$?
@@ -4648,7 +4653,7 @@ cmd_explain() {
   given="$title"
   # A page takes no keyboard: it is shown also while the user types (stop_gate)
   stop_gate
-  note_owner; ensure_hud
+  note_owner; ensure_hud || exit 3
   explain_vendor
   mkdir -p "$EXPLAIN/pages"
   # From the page's number to its place in the record, one writer at a time: two calls at once would
@@ -4729,6 +4734,10 @@ cmd_explain() {
     echo "explainer: page $n is shown, but the record could not keep it (see above): record it with: $retry"
     explain_code_print
     return 1
+  fi
+  # A prepared step whose Stop came while the page was put into the record ends here by itself
+  if [ -n "${DW_WAIT_OWNER:-}" ]; then
+    prepared_step_status || { local left=$?; release_lock 7; return "$left"; }
   fi
   release_lock 7
   # Read the code of the page's links now that the page is on screen and its lock is let go: a slow
@@ -5102,7 +5111,7 @@ cmd_note() {
   # A Note takes no keyboard and is shown also while the user types; with --code the lines are marked in the IDE
   # with keys, which waits for the user as every action on another app does
   if [ -n "$code" ]; then gate; else stop_gate; fi
-  note_owner; ensure_hud; mark_narration
+  note_owner; ensure_hud || exit 3; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"
   # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so neither
@@ -5682,7 +5691,7 @@ cmd_code() {
   done
   code_prepare "$target" "$wid" "$match"
   # One gate for the whole command; each key gives way to the user again
-  gate; note_owner; ensure_hud; mark_action
+  gate; note_owner; ensure_hud || exit 3; mark_action
   # Opening a line can also switch files during another dw code or dw note --code.
   # Keep the lock in this shell so a launcher or an agent-desktop cursor cannot inherit it.
   mkdir -p "$EXPLAIN"
@@ -6182,7 +6191,7 @@ debug_show() {
   done
   [ -n "$name" ] && [ -n "$title" ] && [ -n "$meaning" ] || die 'usage: dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]'
   [ -f "$meaning" ] || die "no such file: $meaning"
-  gate; note_owner; ensure_hud
+  gate; note_owner; ensure_hud || exit 3
   scratch=$(mktemp -d) || die "no scratch folder could be made (mktemp failed: is the disk full?): nothing changed"
   # The folder holds the paused file's text (pause.json): it goes with the command however that ends, by a signal
   # too. Not a local variable: the EXIT trap runs after the function's own are gone
