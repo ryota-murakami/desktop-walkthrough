@@ -314,7 +314,7 @@ func inputBoxHintTests(_ report: TestReport) {
     //   never hides what the next Esc or Return does, and a failure is never covered by a notice or an everyday hint;
     //   fails_when=the order changes, a hint's words change, or a timed hint outlives its time;
     //   no_claim=the drawing of the row and its short form in a narrow box (W157)
-    report.test("U361", "one hint shows, the first of eleven that holds, and the rule says when it next changes by itself") { expect in
+    report.test("U361", "one hint shows, the first that holds, and the rule says when it next changes by itself") { expect in
         // Arrange
         var rule = InputBoxRule()
         // Act: the three everyday hints
@@ -388,19 +388,76 @@ func inputBoxHintTests(_ report: TestReport) {
                      "the next change: after a send at 10 s, during the wait from 20 s, after a clear at 22 s, with nothing due")
         expect.equal(InputHint.allCases.map { $0.text }, [
             "変換中 · ⏎ で確定", "もう一度 Esc で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン", "消去しました · ⌘Z で元に戻す",
-            "送信できませんでした · ⏎ でもう一度", "下書きを保存できませんでした", "下書きを復元しました", "送信しました",
+            "送信できませんでした · ⏎ でもう一度", "下書きを保存できませんでした",
+            "画像が大きすぎます（20 MB まで）", "画像を保存できませんでした", "下書きを復元しました", "送信しました",
             "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断", "⇧⏎ 改行 · Esc で戻る",
-        ], "the words of the eleven hints, in the order they win")
+        ], "the words of the hints, in the order they win")
         expect.equal(afterUndo, .holdsText, "the hint 1 s after a clear that Command-Z undid")
         expect.equal(sentThenTyped, .holdsText, "the hint over a text typed 0.5 s after a Prompt was sent")
         expect.equal(nothingDueAfterTyping, nil, "the next change by itself once that text is there")
         expect.equal(InputHint.allCases.map { $0.announcement },
-                     [nil, nil, nil, "消去しました", nil, "下書きを保存できませんでした", "下書きを復元しました", nil, nil, nil, nil],
-                     "what VoiceOver hears for each of the eleven hints (the bar says a Prompt that was not sent)")
+                     [nil, nil, nil, "消去しました", nil, "下書きを保存できませんでした", "画像が大きすぎます（20 MB まで）",
+                      "画像を保存できませんでした", "下書きを復元しました", nil, nil, nil, nil],
+                     "what VoiceOver hears for each hint (the bar says a Prompt that was not sent)")
         expect.equal([InputHint.holdsText.shortText, InputHint.emptyWhileBusy.shortText, InputHint.emptyWhileIdle.shortText,
                       InputHint.returnBreaksLine.shortText, InputHint.composing.shortText],
                      ["Esc 2 回で消去", "Esc で中断", "Esc で戻る", "\\ の直後 · ⏎ で改行", "変換中 · ⏎ で確定"],
                      "the short words of the three everyday hints, of the hint after a backslash, and of one that has none")
+    }
+}
+
+/// The paths, age and failure hints of pictures pasted into the box. Called by hud-unit.
+func inputAttachmentTests(_ report: TestReport) {
+    // Value: protects=paths an agent can read; fails_when=names collide or paths join the Draft
+    //   no_claim=Finder's drop or the PNG bytes on disk
+    report.test("U364", "two pictures in one second get distinct names and only paths with spaces need quotes") { expect in
+        // Arrange
+        let calendar = Calendar(identifier: .gregorian)
+        let date = calendar.date(from: DateComponents(year: 2026, month: 4, day: 2, hour: 15, minute: 7, second: 3))!
+        // Act
+        let first = AttachmentRule.fileName(at: date, index: 1)
+        let next = AttachmentRule.fileName(at: date, index: 2)
+        let paths = AttachmentRule.textFor(paths: ["/tmp/a b.png", "/tmp/画像.png"])
+        // Assert
+        expect.equal(first, "20260402-150703-1.png")
+        expect.equal(next, "20260402-150703-2.png")
+        expect.equal(paths, "\"/tmp/a b.png\" /tmp/画像.png")
+        // The selected range counts UTF-16 units. Keep whitespace already beside the selection.
+        expect.equal(AttachmentRule.insertion(paths, replacing: NSRange(location: 2, length: 1), in: "📂選右"),
+                     " \"/tmp/a b.png\" /tmp/画像.png ", "a selection after an emoji")
+        expect.equal(AttachmentRule.insertion("/tmp/a", replacing: NSRange(location: 2, length: 0), in: "左\t\n右"),
+                     "/tmp/a", "the existing tab and newline separate the path")
+        expect.equal(AttachmentRule.insertion("/tmp/a.png ", replacing: NSRange(location: 0, length: 0), in: "右"),
+                     "/tmp/a.png ", "a saved PNG already has a space")
+    }
+
+    // Value: protects=a week to read the file; fails_when=it expires early or not at all
+    //   no_claim=the startup exception for a Draft or the timestamp after a send
+    report.test("U365", "a pasted picture expires seven days after use") { expect in
+        // Arrange
+        let use = Date(timeIntervalSince1970: 0)
+        // Act and assert
+        expect.equal(AttachmentRule.isExpired(modified: use, now: Date(timeIntervalSince1970: 604799)), false)
+        expect.equal(AttachmentRule.isExpired(modified: use, now: Date(timeIntervalSince1970: 604800)), true)
+    }
+
+    // Value: protects=existing failures and a timely retry; fails_when=a paste hides a failed Draft or stays after retry
+    //   no_claim=timing on the system clock
+    report.test("U366", "picture errors last four seconds, yield to send and Draft errors and clear on retry") { expect in
+        // Arrange
+        var rule = InputBoxRule()
+        rule.didReadAttachment(.notSaved, now: 2)
+        // Act and assert
+        expect.equal(rule.nextChange(after: 2), 6)
+        expect.equal(rule.hint(text: "稿", isComposing: false, isBusy: false, now: 5.99), .imageNotSaved)
+        expect.equal(rule.hint(text: "稿", isComposing: false, isBusy: false, now: 6), .holdsText)
+        rule.didReadAttachment(.tooLarge, now: 7)
+        rule.draftNotSaved = true
+        expect.equal(rule.hint(text: "稿", isComposing: false, isBusy: false, now: 8), .draftNotSaved)
+        rule.didNotSend()
+        expect.equal(rule.hint(text: "稿", isComposing: false, isBusy: false, now: 8), .notSent)
+        rule.didReadAttachment(nil, now: 8)
+        expect.equal(rule.nextChange(after: 8), nil)
     }
 }
 

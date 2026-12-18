@@ -158,6 +158,13 @@ function PeerMessage({ row }: { row: PromptRowData }) {
  */
 export function PromptRow({ row }: { row: PromptRowData }) {
   switch (row.origin) {
+    case 'mirror':
+      return (
+        <div>
+          <UserPrompt row={row} addMargin />
+          <FromLine addMargin={false}>{row.delivery}</FromLine>
+        </div>
+      )
     case 'task-notification':
       return <TaskNotification row={row} />
     case 'peer':

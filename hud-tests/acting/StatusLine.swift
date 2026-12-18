@@ -75,7 +75,7 @@ extension ActingCheck {
         //   fails_when=the question is missing, the give-back follows it, or an old card silences the next handoff
         //   seam=the HUD's captured announcements, the check's clock and one refresh of the card and bar
         //   no_claim=VoiceOver audio playback
-        report.test("W186", "VoiceOver hears just the question on a handoff, then hears a later handoff with the same card still open") { expect in
+        report.test("W186", "VoiceOver hears just the question on a handoff, then hears a new handoff after the card closes") { expect in
             // Arrange
             Session.busy(true)
             Session.act()
@@ -97,10 +97,19 @@ extension ActingCheck {
             hud.flushPendingGiveBack()
             expect.equal(Array(spoken[start...]), ["確認：見えますか"], "after the handoff delay")
 
-            // The card stays open through another turn. Its old question must not silence the handoff.
+            // An open Prompt card blocks a demonstration. No handoff is due until one actually runs.
             Session.busy(true)
             Session.act()
             hud.refresh()
+            expect.equal(hud.lastActivity, .waiting, "card still waiting")
+            expect.equal(exists(demonstrationPath), false, "no approval while a card is open")
+
+            // Close the card before the next demonstration. Its question must not silence this handoff.
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+            Session.act()
+            hud.refresh()
+            expect.equal(hud.lastActivity, .performing, "demonstration after the card closes")
             let next = spoken.count
             Session.busy(false)
             hud.refresh()
@@ -108,8 +117,6 @@ extension ActingCheck {
             clock.now += 0.6
             hud.refresh()
             expect.equal(Array(spoken[next...]), ["Claude の操作が終わりました"], "standalone handoff")
-            try? FileManager.default.removeItem(atPath: askPath)
-            hud.refresh()
 
             // A mode change can also carry the card's line after updateAsk spoke the question.
             FileManager.default.createFile(atPath: typingPath, contents: Data())
@@ -188,6 +195,18 @@ extension ActingCheck {
         //   seam=the three card actions, the HUD's clock and captured announcements
         //   no_claim=pointer delivery or VoiceOver audio playback
         report.test("W190", "opening a replacement Prompt card updates the Status bar and announces only the new question") { expect in
+            // Park away from the pointer so hovering cannot hide a lost pin.
+            let screen = (hud.panel.screen ?? NSScreen.main ?? NSScreen.screens[0]).frame
+            let x = NSEvent.mouseLocation.x < screen.midX ? screen.maxX - 44 : screen.minX - 1000
+            let previous = FileManager.default.contents(atPath: askPositionPath)
+            defer {
+                if let previous {
+                    try? previous.write(to: URL(fileURLWithPath: askPositionPath), options: .atomic)
+                } else {
+                    try? FileManager.default.removeItem(atPath: askPositionPath)
+                }
+            }
+            try? "\(x),\(screen.midY)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
             // Each action can read the replacement before the next timer tick.
             let actions = [
                 ("hand button", hud.showAsk),
@@ -195,12 +214,17 @@ extension ActingCheck {
                 ("notification", hud.revealAskOnActiveSpace),
             ]
             for (name, open) in actions {
-                // Arrange
-                publishCard(id: "w190-first", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
+                // Start the demonstration before the first card. An open card blocks dw act.
                 Session.busy(true)
                 Session.act()
                 hud.refresh()
                 expect.equal(hud.lastActivity, .performing, "\(name) before the handoff")
+                let first = spoken.count
+                publishCard(id: "w190-first", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
+                hud.refresh()
+                expect.equal(hud.lastActivity, .waiting, "\(name) waits for the first answer")
+                expect.equal(Array(spoken[first...]), ["確認：見えますか"], "\(name) first question on the handoff")
+                expect.equal([hud.askParked, hud.askOK.isEnabled], [true, false], "\(name) starts as a strip")
                 let start = spoken.count
 
                 // Act
@@ -211,7 +235,10 @@ extension ActingCheck {
                 // Assert before the timer can correct the line, then after the handoff delay.
                 expect.equal([hud.askOK.label, hud.askNo.label], ["進む", "戻る"], "\(name) buttons")
                 expect.equal(hud.label.stringValue, "確認待ち：進みますか", "\(name) Status bar")
+                expect.equal([hud.askPinnedOpen, hud.askOK.isEnabled, hud.askNo.isEnabled], [true, true, true], "\(name) answers")
+                expect.equal(screen.contains(hud.askPanel.frame), true, "\(name) whole card on screen")
                 hud.refresh()
+                expect.equal(hud.askPinnedOpen && screen.contains(hud.askPanel.frame), true, "\(name) stays open")
                 clock.now += 0.6
                 hud.flushPendingGiveBack()
                 expect.equal(Array(spoken[start...]), ["確認：進みますか"], "\(name) announcements")
@@ -221,7 +248,7 @@ extension ActingCheck {
         }
     }
 
-    /// W180 to W183, W186 to W188 and W190: the sentence on the real bar and the Prompt card's announcement.
+    /// W180 to W183, W186 to W188, W190, W191, W285 and W286 cover the Status bar and Prompt card.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -298,7 +325,7 @@ extension ActingCheck {
             let seeded = statusFile()
             // The input's time is now, after status.txt was written: a file from before must not count as the agent's reaction
             let sent = Date()
-            var pending = PendingInput(label: "次へ", route: .message, at: sent)
+            var pending = PendingInput(id: .press(1), label: "次へ", route: .message, at: sent)
             pending.delivered = sent
             hud.pendingInput = pending
             let waiting = reach { self.hud.label.stringValue.contains("応答を待っています…") }
@@ -335,6 +362,102 @@ extension ActingCheck {
             expect.equal(afterNotice.mtime, seeded.mtime, "the time of status.txt after the card ended the notice")
             try? FileManager.default.removeItem(atPath: askPath)
             try? FileManager.default.removeItem(atPath: noteKeptDir)
+        }
+
+        // Value: protects=access to an abbreviated section heading even when the sentence fits
+        //   fails_when=the Whole line button disappears or takes the space that would remove it
+        //   no_claim=the size of a particular Status bar
+        report.test("W285", "the Whole line stays available for a shortened heading until the original fits without the button") { expect in
+            // Arrange
+            let line = StatusLabel(frame: NSRect(x: 0, y: 0, width: 360, height: 35))
+            let heading = "【" + String(repeating: "章", count: 40) + "】 "
+            // Act
+            line.stringValue = heading + "読みます"
+            // Assert
+            expect.equal(line.laidOutSentence, "【章章章章章章章章章章…】 読みます", "only the heading shortened")
+            expect.equal(line.needsWholeLine, true, "the original heading is available")
+            line.wholeButtonSpace = 32
+            expect.equal(line.needsWholeLine, true, "the button alone cannot make the whole heading fit")
+            line.wholeButtonSpace = 1000
+            expect.equal(line.needsWholeLine, false, "the original fits without the button")
+            line.wholeButtonSpace = 32
+            expect.equal(line.needsWholeLine, true, "the original needs the button again")
+        }
+
+        // Value: protects=the end of narration taller than the usable frame
+        //   fails_when=the panel runs off screen or the last line is unreachable
+        //   no_claim=a physical scroll gesture
+        report.test("W286", "the Whole line scrolls to the end of long narration and reopens at the beginning") { expect in
+            // Arrange
+            let prior = hud.label.stringValue
+            defer {
+                if hud.wholePinned { hud.toggleWholeLine() }
+                hud.label.stringValue = prior
+                hud.updateWholeLine()
+            }
+            let narration = String(repeating: "画面に収まらない説明です。\n", count: 200) + "最後の行"
+            hud.label.stringValue = narration
+            hud.updateWholeLine()
+            // Act
+            hud.toggleWholeLine()
+            guard let screen = hud.panel.screen, let document = hud.wholeLabel.enclosingScrollView?.documentView else {
+                return expect.isTrue(false, found: "no scrollable text", expected: "a scrollable Whole line")
+            }
+            // Assert
+            expect.equal(hud.wholeLine.isVisible, true, "open")
+            expect.equal(hud.usableFrame(of: screen).contains(hud.wholeLine.frame), true, "the panel stays on screen")
+            expect.equal(hud.wholeLabel.stringValue, narration, "all lines")
+            expect.equal(hud.wholeLabel.frame.height > document.visibleRect.height, true, "the label keeps its full height")
+            document.scroll(NSPoint(x: 0, y: document.bounds.maxY))
+            expect.equal(document.visibleRect.maxY >= hud.wholeLabel.frame.maxY, true, "the last line scrolls into view")
+            hud.toggleWholeLine()
+            hud.toggleWholeLine()
+            expect.equal(document.visibleRect.minY, 0, "the first line on reopening")
+        }
+
+        // Value: protects=issue 160 when the notch covers the entire sentence
+        //   fails_when=draw requests a redraw for an empty run or the sentence stays hidden after the hole goes away
+        //   seam=an offscreen StatusLabel with the whole label reserved; no_claim=the notch's location
+        report.test("W191", "a fully covered sentence stops redrawing and reappears when the space returns") { expect in
+            // Arrange
+            let label = StatusLabel(frame: NSRect(x: 0, y: 0, width: 320, height: 48))
+            // NSView only records a display request when attached to a window.
+            let window = NSWindow(contentRect: label.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = label
+            // AppKit drops invalidations until the view is in an ordered window.
+            window.ignoresMouseEvents = true
+            window.alphaValue = 0
+            window.orderFront(nil)
+            defer { window.orderOut(nil) }
+            label.stringValue = "続けます"
+            label.hole = label.bounds
+            guard let image = CGContext(data: nil, width: 320, height: 48, bitsPerComponent: 8,
+                                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                expect.isTrue(false, found: "no bitmap", expected: "an offscreen context")
+                return
+            }
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: image, flipped: true)
+
+            // Act
+            // Wait for AppKit to attach the backing layer before checking invalidations.
+            spin(0.06)
+            window.displayIfNeeded()
+            label.displayIfNeeded()
+            window.viewsNeedDisplay = false
+            label.needsDisplay = false
+            label.draw(label.bounds)
+            let covered = label.laidOutSentence
+            let redraw = window.viewsNeedDisplay
+            label.hole = nil
+
+            // Assert
+            expect.equal(covered, "", "the hole covered the sentence")
+            expect.equal(redraw, false, "another draw while covered")
+            expect.equal(window.viewsNeedDisplay, true, "a draw when space returns")
+            expect.equal(label.laidOutSentence, "続けます", "the restored sentence")
         }
 
         // Value: protects=issue 132 and issue 125: the age mark is drawn whole after a sentence too long for the row,

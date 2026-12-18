@@ -37,6 +37,7 @@ let toolAtPath = "\(bridgeDir)/tool-at"
 /// tell whether the press had registered. Created by {@link HUD.notePending}; advanced and removed
 /// by {@link HUD.updatePending}.
 struct PendingInput {
+    let id: AskNotificationRule.InputID
     /// How the input travels to the session.
     enum Route {
         /// An answer the waiting `dw ask` / `dw wait-user` process picks up (it polls the answer file).
@@ -61,6 +62,8 @@ struct PendingInput {
     /// For a line in the Bridge's inbox: where it ends there ({@link SentInput.inboxEnd}). The ack that counts
     /// as its delivery says that the Bridge has read that far; nil when the input is no such line.
     var inboxEnd: Int?
+    /// Only a typed Prompt gives its delivery line to an Answer. Card presses also use the inbox.
+    var isPrompt = false
 }
 
 /// An input whose line this HUD wrote into the Bridge's inbox.
@@ -94,10 +97,18 @@ extension HUD {
     /// @param at - Timestamp captured before publishing the input so an immediate ack is not rejected as stale.
     /// @param byUser - False when the HUD sends on its own (an answer taken back from a `dw` that ended): the line
     ///   of a delivery that was given up then stays, since the user did nothing that answers it.
-    func notePending(_ label: String, route: PendingInput.Route, at: Date = Date(), byUser: Bool = true) {
-        pendingInput = PendingInput(label: label, route: route, at: at)
+    /// @param answerID - Keep the card id when an answer changes from the waiter to the inbox.
+    func notePending(_ label: String, route: PendingInput.Route, at: Date = Date(), byUser: Bool = true,
+                     answerID: String? = nil) {
+        pendingPressID &+= 1
+        let id = answerID.map(AskNotificationRule.InputID.answer) ?? .press(pendingPressID)
+        if byUser { latestPress = id }
+        pendingInput = PendingInput(id: id, label: label, route: route, at: at)
         // A line of the inbox is known by where it ends: remembered for this very send a moment ago
-        if route == .message { pendingInput?.inboxEnd = sentInputs.last { $0.at == at }?.inboxEnd }
+        if route == .message, let sent = sentInputs.last(where: { $0.at == at }) {
+            pendingInput?.inboxEnd = sent.inboxEnd
+            pendingInput?.isPrompt = sent.userText != nil
+        }
         // The line of an earlier delivery that was given up makes way for the input the user has just sent; not
         // for a Stop, which sends nothing in its place
         if byUser, route != .stop { notDeliveredNotice = nil }
@@ -109,7 +120,8 @@ extension HUD {
         pendingBar.removeAllAnimations()
         pendingBar.opacity = 1
         updatePending()
-        refresh()
+        // A late delivery already runs at the beginning of refresh.
+        if byUser { refresh() }
     }
 
     /// Say on the bar, and to VoiceOver, that an input never left the HUD: its file could not be written.
@@ -120,12 +132,17 @@ extension HUD {
     /// as it was, so the user can press it again.
     ///
     /// @param label - The words on the pressed control.
-    func noteNotSent(_ label: String) {
-        pendingInput = PendingInput(label: label, route: .message, at: Date(), notSent: true)
+    /// @param answerID - A retry keeps the original card id until delivery succeeds.
+    func noteNotSent(_ label: String, answerID: String? = nil) {
+        pendingPressID &+= 1
+        let id = answerID.map(AskNotificationRule.InputID.answer) ?? .press(pendingPressID)
+        latestPress = id
+        pendingInput = PendingInput(id: id, label: label, route: .message, at: Date(), notSent: true)
         pendingBar.removeAllAnimations()
         pendingBar.removeFromSuperlayer()
         announce(notSentLine(label))
-        refresh()
+        // Let the next scheduled refresh retry the answer, without recursing here.
+        if answerID == nil { refresh() }
     }
 
     /// Remember an input whose line is in the inbox, for the case that the Bridge gives its delivery up.
@@ -188,7 +205,7 @@ extension HUD {
             try? mark.write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
         }
         // A card's press is no text of the user's
-        if let userText = input.userText { inputBox.restoreUnsent(userText) }
+        if let userText = input.userText { inputBox.restoreUnsent(userText, inboxEnd: input.inboxEnd) }
         announce(notSentLine(input.label))
         refresh()
     }
@@ -274,7 +291,7 @@ extension HUD {
             let taken: Bool
             switch pending.route {
             // The waiting process takes the answer file away when it has read it
-            case .answer: taken = askAnswerOut.map { !exists($0.path) } ?? true
+            case .answer: taken = !askAnswersOut.contains { pending.id.belongsToAnswer($0.cardID) }
             // Only the Bridge's ack of a message proves that it handed the line over, on both harnesses, and only
             // an ack that says the Bridge has read through this very line. The feed gets rows for other reasons
             // (the conversation's own, and the row of a delivery that was given up), and a new row was once taken

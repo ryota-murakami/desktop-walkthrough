@@ -2,7 +2,7 @@
 // once more on a scratch folder of its own (`hud-acting-check <folder> --first-launch`), which starts the
 // real HUD as hud/main.swift does, writes what that HUD shows into `first-launch.json` and ends. The
 // HUD of the check itself cannot start a second time: its state folder is fixed for its process.
-// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124 and the second half of W39 read those reports and the files the HUD
+// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124, W287 and the second half of W39 read those reports and the files the HUD
 // left in the folder.
 import AppKit
 
@@ -12,6 +12,8 @@ struct FirstLaunchReport {
     let bar: NSRect
     /// Default Layout's frame on the bar's screen, as that HUD works it out.
     let layoutBar: NSRect
+    /// Whether the Layout menu offered 解除 for a failed restore before any actions ran.
+    let retryOffAtLaunch: Bool
     /// The Explainer panel's frame.
     let explainer: NSRect
     /// The Mirror panel's frame.
@@ -38,6 +40,25 @@ struct FirstLaunchReport {
     let mirrorDot: Bool
 }
 
+/// Run the real dw command as soon as the new HUD starts. Keep its main loop free to show the Note.
+private func showFirstNote(in folder: String, hud: HUD) -> Bool {
+    // Scope the command to this scratch HUD. Keep the check offline using dw's plain-text fallback.
+    let command = Process()
+    command.executableURL = URL(fileURLWithPath: "scripts/dw")
+    command.arguments = ["note", "The first Note", "--title", "First"]
+    try? FileManager.default.createSymbolicLink(atPath: "\(folder)/curl", withDestinationPath: "/usr/bin/false")
+    command.environment = ["PATH": "\(folder):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")",
+                           "HOME": folder, "DW_HOME": folder, "DW_CONFIG": "\(folder)/config"]
+    let output = Pipe()
+    command.standardOutput = output
+    guard (try? command.run()) != nil else { return false }
+    guard reach(within: 10, { !command.isRunning }) else { command.terminate(); return false }
+    let message = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    let frame = hud.notePopup.panel.frame
+    let expected = "x=\(Int(floor(frame.minX))) y=\(Int(floor(frame.minY))) \(Int(frame.width))x\(Int(frame.height))"
+    return command.terminationStatus == 0 && hud.notePopup.panel.isVisible && message.contains("note: shown (First) at \(expected)")
+}
+
 /// Run as the second form of the program: one first launch of the real HUD on the folder the acting
 /// check prepared, reported to `first-launch.json` in it; then the process ends.
 ///
@@ -52,20 +73,29 @@ func runFirstLaunch(folder: String) -> Never {
     // runs, which is when the HUD says what its launch did
     var spoken: [String] = []
     hud.speak = { spoken.append($0) }
-    Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+    let reportLaunch = Timer(timeInterval: 0.05, repeats: false) { _ in
         // A bar that is never shown makes no report: the case then fails on the missing report, not on frames alone
         guard reach(within: 10, { hud.panel.isVisible && hud.box.frame.width > 0 }) else {
             FileHandle.standardError.write(Data("first launch: the bar was not shown within 10 s (frame \(hud.panel.frame), visible \(hud.panel.isVisible))\n".utf8))
             exit(1)
         }
-        // The first refreshes: the status line, and what the launch said
-        spin(0.6)
-        let explainerShownAtLaunch = hud.explainer.panel.isVisible
         // The settings' actions the check asked for after the launch (`first-launch-then`, one a line), in their order,
         // as the card's controls call them
         let actions = ((try? String(contentsOfFile: "\(folder)/first-launch-then", encoding: .utf8)) ?? "")
             .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        for action in actions {
+        // Start dw note without waiting for WebKit. Check hidden startup on a separate launch.
+        if actions == ["dw note"], !showFirstNote(in: folder, hud: hud) { exit(1) }
+        if actions == ["hidden-note"] {
+            let loaded = reach(within: 8) {
+                (try? String(contentsOfFile: "\(folder)/hud.log", encoding: .utf8))?.contains("note page loaded") == true
+            }
+            guard loaded, !hud.notePopup.panel.isVisible, !exists(noteShownPath) else { exit(1) }
+        }
+        // The first refreshes: the status line, and what the launch said
+        spin(0.6)
+        let explainerShownAtLaunch = hud.explainer.panel.isVisible
+        let retryOffAtLaunch = settings.retryOff["layout.name"]?() == true
+        for action in actions where action != "dw note" && action != "hidden-note" {
             if action == "drag-bar" {
                 let b = hud.panel.frame
                 hud.panel.setFrameOrigin(NSPoint(x: b.minX + 40, y: b.minY - 80))
@@ -84,6 +114,7 @@ func runFirstLaunch(folder: String) -> Never {
         let report: [String: Any] = [
             "bar": numbers(hud.panel.frame),
             "layoutBar": numbers(screen.map { hud.defaultBarFrame(on: $0) }),
+            "retryOffAtLaunch": retryOffAtLaunch,
             "explainer": numbers(hud.explainer.panel.frame),
             "mirror": numbers(hud.mirror.frame),
             "screen": numbers(screen?.frame),
@@ -103,6 +134,11 @@ func runFirstLaunch(folder: String) -> Never {
             try? data.write(to: URL(fileURLWithPath: "\(folder)/first-launch.json"), options: .atomic)
         }
         exit(0)
+    }
+    // Queue the timer behind the first-launch announcement. A timer installed before
+    // app.run can otherwise fire first and exit from its callback before the queue drains.
+    DispatchQueue.main.async {
+        RunLoop.main.add(reportLaunch, forMode: .default)
     }
     NSApplication.shared.run()
     exit(0)
@@ -177,7 +213,8 @@ extension ActingCheck {
             let v = (object[key] as? [Double]) ?? []
             return v.count == 4 ? NSRect(x: v[0], y: v[1], width: v[2], height: v[3]) : .zero
         }
-        return FirstLaunchReport(bar: rect("bar"), layoutBar: rect("layoutBar"), explainer: rect("explainer"), mirror: rect("mirror"),
+        return FirstLaunchReport(bar: rect("bar"), layoutBar: rect("layoutBar"), retryOffAtLaunch: object["retryOffAtLaunch"] as? Bool ?? false,
+                                 explainer: rect("explainer"), mirror: rect("mirror"),
                                  screen: rect("screen"), visible: rect("visible"),
                                  statusLine: object["statusLine"] as? String ?? "", spoken: object["spoken"] as? [String] ?? [],
                                  pid: object["pid"] as? Int ?? 0, explainerShownAtLaunch: object["explainerShownAtLaunch"] as? Bool ?? false,

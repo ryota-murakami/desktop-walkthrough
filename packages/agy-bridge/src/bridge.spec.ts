@@ -17,6 +17,7 @@ import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   atomicWrite,
   commitPreToolHudState,
+  liftStop,
   readBridgeState,
   readJson,
   readTrimmed,
@@ -440,6 +441,100 @@ describe('PreToolUse hook gate and tool classification', () => {
       holdsWhileTyping('run_command', { CommandLine: '$DW say "次は dw press Return を使います"' }),
     ).toBe(false)
     expect(holdsWhileTyping('read_file', { AbsolutePath: '/tmp/dw press' })).toBe(false)
+    // A title alone needs no IDE, even if it names the option.
+    expect(holdsWhileTyping('run_command', { CommandLine: '$DW note a.md --title "--code"' })).toBe(false)
+    // Issue 103: the shared reader's rule reaches Antigravity through the bundle: a Note's --code behind a
+    // substitution holds, and a file written through a here-document with a plain delimiter does not
+    expect(holdsWhileTyping('run_command', { CommandLine: '"$DW" note "$(cat x.md)" --code a.ts:3' })).toBe(
+      true,
+    )
+    expect(
+      holdsWhileTyping('run_command', {
+        CommandLine:
+          "cat > /tmp/p.md <<EOF\nagent-desktop click @e1 で押します\nIt's a note\nEOF\n$DW explain /tmp/p.md",
+      }),
+    ).toBe(false)
+  })
+
+  // Value: protects=issue 136: the owner sees why a GUI loop or discarded output cannot run;
+  //   fails_when=PreToolUse passes the GridCraft loop or stamps it as running, or blocks another session;
+  //   no_claim=the UI or which element a single action would reach
+  it('denies a GUI loop and discarded dw output before marking a tool as running', () => {
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const preflight = (command: string, conversationId = 'conv-owner') =>
+      handleHookEvent(
+        'PreToolUse',
+        { conversationId, toolCall: { name: 'run_command', args: { CommandLine: command } } },
+        paths,
+        { now: () => clock },
+      ).stdout
+    const loop = 'for x in a b; do "$DW" press cmd+v --in w-1 >/dev/null 2>&1; done'
+
+    // Act
+    const repeated = preflight(loop)
+    const discarded = preflight('$DW say ready >/dev/null')
+    const discardedWithEnv = preflight('env DW=/repo/scripts/dw dw windows >/dev/null')
+    const running = fs.existsSync(paths.toolRunning)
+    const unrelated = preflight('env DW=/repo/scripts/dw printf ok >/dev/null')
+    const other = preflight(loop, 'conv-other')
+    const single = preflight('"$DW" press cmd+v --in w-1')
+
+    // Assert
+    expect(repeated).toEqual({
+      decision: 'deny',
+      reason:
+        'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.',
+    })
+    expect(discarded).toEqual(repeated)
+    expect(discardedWithEnv).toEqual(repeated)
+    expect(running).toBe(false)
+    expect(unrelated).toBeNull()
+    expect(other).toBeNull()
+    expect(single).toBeNull()
+  })
+
+  it('still denies a GUI loop and discarded dw output when Stop confirmation times out', () => {
+    // Value: protects=one GUI action per call in the same walkthrough (#136)
+    //   fails_when=a lock timeout lets a loop through or a stale owner gets a refusal
+    //   no_claim=the lock wait duration
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    atomicWrite(paths.stop, 'on')
+    const loop = 'for x in a b; do "$DW" press cmd+v --in w-1; done'
+    const preflight = (CommandLine: string, restart = false) =>
+      handleHookEvent(
+        'PreToolUse',
+        { conversationId: 'conv-owner', toolCall: { name: 'run_command', args: { CommandLine } } },
+        paths,
+        {
+          now: () => clock,
+          commitPreToolHudState: () => {
+            // A new walkthrough can start in the same conversation during the lock wait.
+            if (restart) atomicWrite(paths.watchGen, 'gen-2')
+            return 'timeout'
+          },
+        },
+      ).stdout
+
+    // Act
+    const repeated = preflight(loop)
+    const discarded = preflight('$DW say ready >/dev/null')
+    const afterRestart = preflight(loop, true)
+
+    // Assert
+    expect(repeated).toEqual({
+      decision: 'deny',
+      reason:
+        'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.',
+    })
+    expect(discarded).toEqual(repeated)
+    expect(afterRestart).toBeNull()
+    expect(fs.existsSync(paths.toolRunning)).toBe(false)
   })
 
   it('holds GUI commands while user is typing in the HUD and denies if stop arrives during wait', () => {
@@ -781,6 +876,418 @@ describe('Deterministic 4-step batch precedence (PreInvocation / PostInvocation 
   })
 })
 
+describe('A Stop after a typed Prompt (issue 83)', () => {
+  it('keeps a Stop during the final switch rename until a newer Prompt arrives', () => {
+    // Value: protects=the HUD fallback when the Bridge holds stop.lock
+    //   fails_when=the final rename discards a newer Stop or the next Prompt cannot resume
+    //   no_claim=the actual duration of the lock
+    // Arrange
+    const { paths } = makeTempHome()
+    atomicWrite(paths.stopAt, '1')
+    atomicWrite(paths.stop, 'on')
+    const rename = fs.renameSync
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce((tmp, target) => {
+      atomicWrite(paths.stopAt, '201')
+      atomicWrite(paths.stop, 'on')
+      rename(tmp, target)
+    })
+    // Act
+    liftStop(paths, 200)
+    const first = readTrimmed(paths.stop)
+    liftStop(paths, 202)
+    // Assert
+    expect(first).toBe('on')
+    expect(readTrimmed(paths.stop)).toBe('off')
+  })
+
+  // Both hooks and the idle watcher must agree on the last typed Prompt even with a later card press.
+  for (const event of ['PreInvocation', 'PostInvocation', 'watch-claim'] as const) {
+    it(`${event} keeps a Stop pressed during output and delivers the Prompt once`, () => {
+      // Value: protects=issue 83, a Stop that reaches only the switch while stdout is written
+      //   fails_when=a later card lifts Stop or the Bridge replays a delivered Prompt; no_claim=real HUD timing
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', 300)
+      writeBridgeState(paths, { busy: false, stopped: false, sessionId: 'conv-owner', at: 300 })
+      commitOffset(paths.inboxOffset, 0)
+      fs.writeFileSync(paths.inbox, '{"at":200,"text":"continue"}\n{"at":202,"text":"ok","card":true}\n')
+      const outputs: string[] = []
+      const writeStdout = (text: string) => {
+        outputs.push(text)
+        atomicWrite(paths.stopAt, '201')
+        atomicWrite(paths.stop, 'on')
+      }
+
+      // Act
+      if (event === 'watch-claim') {
+        handleWatchClaim(paths, 'conv-owner', 'gen-1', writeStdout, () => 300)
+      } else {
+        handleHookEvent(event, { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+          now: () => 300,
+          writeStdout,
+        })
+      }
+
+      // Assert
+      expect(outputs).toHaveLength(1)
+      expect(outputs[0]).toContain('continue')
+      expect(readTrimmed(paths.stop)).toBe('on')
+      expect(Number(readTrimmed(paths.inboxOffset))).toBe(64)
+      expect(readJson(paths.ack)).toMatchObject({ kind: 'inbox', offset: 64 })
+      if (event !== 'watch-claim') expect(readBridgeState(paths)?.stopped).toBe(true)
+    })
+
+    it(`${event} retries a committed Prompt after stop.lock recovers without replaying it`, () => {
+      // Value: protects=the typed Prompt's Stop lift across hooks for the same walkthrough
+      //   fails_when=the ack or retry is lost, the Prompt repeats, or a newer Stop or walkthrough loses
+      //   seam=a directory at stop.lock rejects the initial open; no_claim=OS scheduling
+      for (const change of ['retry', 'tie', 'newer', 'restart', 'expired']) {
+        // Arrange
+        const { paths } = makeTempHome()
+        activateOwner(paths, 'conv-owner', 'gen-1', 300)
+        writeBridgeState(paths, { busy: false, stopped: true, sessionId: 'conv-owner', at: 300 })
+        commitOffset(paths.inboxOffset, 0)
+        commitOffset(paths.controlOffset, 0)
+        atomicWrite(paths.stopAt, '100')
+        atomicWrite(paths.stop, 'on')
+        fs.writeFileSync(paths.inbox, '{"at":200,"text":"continue"}\n')
+        fs.mkdirSync(paths.stopLock)
+        const outputs: string[] = []
+        const writeStdout = (text: string) => outputs.push(text)
+        const payload = { conversationId: 'conv-owner', invocationNum: 1 }
+        const deps = { now: () => 300, writeStdout }
+
+        // Act
+        if (event === 'watch-claim') handleWatchClaim(paths, 'conv-owner', 'gen-1', writeStdout, deps.now)
+        else handleHookEvent(event, payload, paths, deps)
+        const afterDelivery = readTrimmed(paths.stop)
+        const ack = readJson(paths.ack)
+        if (change === 'restart') atomicWrite(paths.watchGen, 'gen-2')
+        if (change === 'tie') atomicWrite(paths.stopAt, '200')
+        if (change === 'newer') fs.writeFileSync(paths.control, '{"cmd":"stop","at":201}\n')
+        if (change === 'expired') {
+          for (let i = 0; i < 3; i++) handleHookEvent('PreInvocation', payload, paths, deps)
+        }
+        fs.rmdirSync(paths.stopLock)
+        const next = handleHookEvent('PreInvocation', payload, paths, deps)
+
+        // Assert
+        expect(afterDelivery).toBe('on')
+        expect(ack).toMatchObject({ kind: 'inbox', offset: 29 })
+        expect(readTrimmed(paths.inboxOffset)).toBe('29')
+        expect(outputs.filter((text) => text.includes('continue'))).toHaveLength(1)
+        expect(readTrimmed(paths.stop)).toBe(change === 'retry' ? 'off' : 'on')
+        expect(next.stdout?.terminationBehavior === 'terminate').toBe(change !== 'retry')
+      }
+    })
+
+    it(`${event} lifts a Stop before the last typed Prompt but keeps a simultaneous Stop`, () => {
+      // Value: protects=issue 83, only a strictly newer typed Prompt can lift Stop
+      //   fails_when=the Bridge uses the first timestamp or the time of delivery; no_claim=clock skew
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', 300)
+      commitOffset(paths.inboxOffset, 0)
+      atomicWrite(paths.stopAt, '200')
+      atomicWrite(paths.stop, 'on')
+      const deliver = () => {
+        writeBridgeState(paths, { busy: false, stopped: true, sessionId: 'conv-owner', at: 300 })
+        if (event === 'watch-claim') {
+          handleWatchClaim(
+            paths,
+            'conv-owner',
+            'gen-1',
+            () => {},
+            () => 300,
+          )
+        } else {
+          handleHookEvent(event, { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+            now: () => 300,
+          })
+        }
+        return readTrimmed(paths.stop)
+      }
+
+      // Act
+      fs.writeFileSync(paths.inbox, '{"at":200,"text":"same"}\n')
+      const tied = deliver()
+      fs.appendFileSync(paths.inbox, '{"at":199,"text":"first"}\n{"at":201,"text":"last"}\n')
+      const newer = deliver()
+
+      // Assert
+      expect(tied).toBe('on')
+      expect(newer).toBe('off')
+    })
+  }
+
+  for (const event of ['PreInvocation', 'PostInvocation'] as const) {
+    it(`${event} respects a Stop recorded only in control.jsonl when a Mirror Prompt arrives`, () => {
+      // Value: protects=issue 83, a Stop whose stop-at write failed after the control record
+      //   fails_when=consuming the control cursor lets a delayed Prompt undo Stop; no_claim=clock skew
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', 300)
+      commitOffset(paths.controlOffset, 0)
+      commitOffset(paths.inboxOffset, 0)
+      const deliver = (at: number) => {
+        fs.appendFileSync(paths.control, '{"cmd":"stop","at":201}\n')
+        fs.appendFileSync(paths.inbox, JSON.stringify({ at, text: 'next' }) + '\n')
+        handleHookEvent(event, { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+          now: () => 300,
+        })
+        return readTrimmed(paths.stop)
+      }
+
+      // Act
+      const older = deliver(200)
+      const tied = deliver(201)
+      const newer = deliver(202)
+
+      // Assert
+      expect(older).toBe('on')
+      expect(tied).toBe('on')
+      expect(newer).toBe('off')
+      expect(readTrimmed(paths.inboxOffset)).toBe(String(fs.statSync(paths.inbox).size))
+    })
+  }
+
+  it('a first invocation with a queued Mirror Prompt keeps a later Stop', () => {
+    // Value: protects=issue 83, the time the person sent a Mirror Prompt even on invocation zero
+    //   fails_when=PreInvocation treats the queued Prompt as a chat Prompt sent later; no_claim=Reactive Wakeup
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 300)
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, '{"at":200,"text":"continue"}\n')
+    atomicWrite(paths.stopAt, '201')
+    atomicWrite(paths.stop, 'on')
+
+    // Act
+    const result = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 0 },
+      paths,
+      { now: () => 300 },
+    )
+
+    // Assert
+    expect(result.stdout).toHaveProperty('injectSteps')
+    expect(readTrimmed(paths.stop)).toBe('on')
+    expect(readBridgeState(paths)?.stopped).toBe(true)
+  })
+
+  it('a newer chat Prompt can resume past an older queued Mirror Prompt but an injected step cannot', () => {
+    // Value: protects=the latest action in either input surface wins (#83)
+    //   fails_when=the queued Prompt hides a real chat turn or a hook message clears Stop
+    //   no_claim=the order of two actions within the same transcript timestamp
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 3000)
+    commitOffset(paths.inboxOffset, 0)
+    const transcriptPath = path.join(paths.bridge, 'mixed.jsonl')
+    const deliver = (source: string, at: number) => {
+      fs.appendFileSync(paths.inbox, '{"at":1000,"text":"queued"}\n')
+      atomicWrite(paths.stopAt, '2000')
+      atomicWrite(paths.stop, 'on')
+      const step = { type: 'USER_INPUT', source, created_at: new Date(at).toISOString(), content: 'next' }
+      fs.writeFileSync(transcriptPath, JSON.stringify(step) + '\n')
+      handleHookEvent(
+        'PreInvocation',
+        { conversationId: 'conv-owner', invocationNum: 0, transcriptPath },
+        paths,
+        {
+          promptAt: 3000,
+          now: () => 3000,
+        },
+      )
+      return readTrimmed(paths.stop)
+    }
+    // Act
+    const injected = deliver('SYSTEM_SDK', 2500)
+    const tied = deliver('USER_EXPLICIT', 2000)
+    const chat = deliver('USER_EXPLICIT', 2500)
+    // Assert
+    expect(injected).toBe('on')
+    expect(tied).toBe('on')
+    expect(chat).toBe('off')
+    expect(readBridgeState(paths)?.stopped).toBe(false)
+  })
+
+  it('a Reactive Wakeup keeps the Stop decision made for the idle Mirror Prompt', () => {
+    // Value: protects=an idle Stop with no turn ID (#83)
+    //   fails_when=the next invocation replays a lifted Stop or loses a newer control-only Stop
+    //   no_claim=the delay between watch-claim and a real Antigravity invocation
+    const claimAt = 300
+    function wakeAfterStop(at: number, stamped: boolean, stoppedTurn = false) {
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', claimAt)
+      writeBridgeState(paths, { busy: false, stopped: true, sessionId: 'conv-owner', at: claimAt })
+      commitOffset(paths.inboxOffset, 0)
+      commitOffset(paths.controlOffset, 0)
+      atomicWrite(paths.stop, 'on')
+      if (stamped) atomicWrite(paths.stopAt, '200')
+      fs.writeFileSync(paths.control, '{"cmd":"stop","at":200}\n')
+      fs.writeFileSync(paths.inbox, JSON.stringify({ at, text: 'next' }) + '\n')
+
+      // Act
+      if (stoppedTurn) handleHookEvent('Stop', { conversationId: 'conv-owner' }, paths, { now: () => 250 })
+      const claimed = handleWatchClaim(
+        paths,
+        'conv-owner',
+        'gen-1',
+        () => {},
+        () => claimAt,
+      )
+      const afterClaim = readTrimmed(paths.stop)
+      handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 0 }, paths, {
+        now: () => 400,
+      })
+      return [claimed.exitCode, afterClaim, readTrimmed(paths.stop), readBridgeState(paths)?.stopped]
+    }
+
+    // Assert
+    expect(wakeAfterStop(201, true)).toEqual([0, 'off', 'off', false])
+    expect(wakeAfterStop(201, false)).toEqual([0, 'off', 'off', false])
+    expect(wakeAfterStop(199, false, true)).toEqual([0, 'on', 'on', true])
+    expect(wakeAfterStop(201, false, true)).toEqual([0, 'off', 'off', false])
+    expect(wakeAfterStop(200, false)).toEqual([0, 'on', 'on', true])
+    expect(wakeAfterStop(199, false)).toEqual([0, 'on', 'on', true])
+  })
+
+  it('keeps a later Stop on invocation zero after watch-claim delivers a Mirror Prompt', () => {
+    // Value: protects=Stop after dw watch-inbox advances inbox.offset (#83)
+    //   fails_when=an injected step or a retry without a transcript counts as a newer chat Prompt
+    //   no_claim=which invocation number Antigravity assigns a Reactive Wakeup
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 1000)
+    writeBridgeState(paths, { busy: false, stopped: false, sessionId: 'conv-owner', at: 1000 })
+    commitOffset(paths.inboxOffset, 0)
+    commitOffset(paths.controlOffset, 0)
+    fs.writeFileSync(paths.inbox, '{"at":1000,"text":"continue"}\n')
+    const output: string[] = []
+    const claimed = handleWatchClaim(
+      paths,
+      'conv-owner',
+      'gen-1',
+      (text) => output.push(text),
+      () => 1100,
+    )
+    atomicWrite(paths.stopAt, '1200')
+    atomicWrite(paths.stop, 'on')
+    fs.writeFileSync(paths.control, '{"cmd":"stop","at":1200}\n')
+    const transcriptPath = path.join(paths.bridge, 'wakeup.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"SYSTEM_SDK","created_at":"1970-01-01T00:00:01.300Z"}\n',
+    )
+    const turn = { conversationId: 'conv-owner', invocationNum: 0 }
+
+    // Act
+    const wake = handleHookEvent('PreInvocation', { ...turn, transcriptPath }, paths, { now: () => 1400 })
+    const state = readBridgeState(paths)
+    const retry = handleHookEvent('PreInvocation', turn, paths, { now: () => 1500 })
+    const repeated = handleHookEvent('PreInvocation', { ...turn, lastUserInput: 'continue' }, paths, {
+      now: () => 1600,
+    })
+
+    // Assert
+    expect(claimed.exitCode).toBe(0)
+    expect(output).toEqual(['continue\n'])
+    expect(wake.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(state).toMatchObject({ busy: false, stopped: true, sessionId: 'conv-owner' })
+    expect(retry.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(repeated.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readTrimmed(paths.stop)).toBe('on')
+  })
+
+  it('terminates invocation zero when Stop is on and stop-at cannot be read', () => {
+    // Value: protects=Stop when the Bridge cannot confirm that the chat Prompt came later (#83)
+    //   fails_when=the CLI emits {} or clears Stop as if the timestamp were absent
+    //   no_claim=Antigravity handling of the termination response
+    // Arrange
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', Date.now())
+    atomicWrite(paths.stop, 'on')
+    fs.mkdirSync(paths.stopAt)
+
+    // Act
+    const stdout = execFileSync(AGY_HOOK, ['PreInvocation'], {
+      input: JSON.stringify({ conversationId: 'conv-owner', invocationNum: 0 }),
+      env: { ...process.env, DW_HOME: home },
+      encoding: 'utf8',
+    })
+
+    // Assert
+    expect(JSON.parse(stdout)).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readTrimmed(paths.stop)).toBe('on')
+    expect(readBridgeState(paths)).toMatchObject({ busy: false, stopped: true })
+  })
+
+  it('a new Antigravity chat turn keeps Stop pressed since the hook began', () => {
+    // Value: protects=issue 83, a new turn with no Mirror Prompt compares the hook arrival time
+    //   fails_when=PreInvocation clears the switch unconditionally; no_claim=Antigravity startup time
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 200)
+    atomicWrite(paths.stopAt, '201')
+    atomicWrite(paths.stop, 'on')
+    const transcriptPath = path.join(paths.bridge, 'chat.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"1970-01-01T00:00:00.200Z"}\n',
+    )
+    const turn = { conversationId: 'conv-owner', invocationNum: 0, transcriptPath }
+
+    // Act
+    const earlier = handleHookEvent('PreInvocation', turn, paths, { now: () => 200 })
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"1970-01-01T00:00:00.202Z"}\n',
+    )
+    const after = handleHookEvent('PreInvocation', turn, paths, { now: () => 202 })
+
+    // Assert
+    expect(earlier.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(after.stdout).toEqual({})
+    expect(readTrimmed(paths.stop)).toBe('off')
+  })
+
+  it('a new Antigravity chat Prompt lifts an unread Stop only if the press came first', () => {
+    // Value: protects=issue 83, a timestamped Stop can precede a chat Prompt even if still unread
+    //   fails_when=an older control line stops the new turn or a concurrent Stop gets lost; no_claim=legacy lines
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 300)
+    commitOffset(paths.controlOffset, 0)
+    const transcriptPath = path.join(paths.bridge, 'chat.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"1970-01-01T00:00:00.200Z"}\n',
+    )
+    const submit = (at: number) => {
+      fs.appendFileSync(paths.control, JSON.stringify({ cmd: 'stop', at }) + '\n')
+      atomicWrite(paths.stopAt, String(at))
+      atomicWrite(paths.stop, 'on')
+      const turn = { conversationId: 'conv-owner', invocationNum: 0, transcriptPath }
+      return handleHookEvent('PreInvocation', turn, paths, {
+        promptAt: 200,
+        now: () => 300,
+      })
+    }
+
+    // Act
+    const before = submit(199)
+    const during = submit(201)
+
+    // Assert
+    expect(before.stdout).toEqual({})
+    expect(during.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readTrimmed(paths.stop)).toBe('on')
+  })
+})
+
 describe('A press on the Prompt card while Stop is set (issue 71)', () => {
   const CARD_LINE = '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n'
 
@@ -1119,18 +1626,21 @@ describe('Transcript conversion, schema validity, and stale-revision protection'
     expect(parsedTranscript.rows[0]).toEqual({
       kind: 'prompt',
       id: 'prompt-0',
+      firstSeen: 1_796_724_000_000,
       text: `hi with ${secret}`,
       origin: 'composer',
     })
     expect(parsedTranscript.rows[1]).toEqual({
       kind: 'reply',
       id: 'reply-1',
+      firstSeen: 1_796_724_001_000,
       text: 'Checking two things now.',
       isFirstOfReply: true,
     })
     expect(parsedTranscript.rows[2]).toEqual({
       kind: 'tool',
       id: 'tool-1-0',
+      firstSeen: 1_796_724_001_000,
       tool: 'read_file',
       input: { Path: 'a.ts' },
       isRunning: false,
@@ -1141,6 +1651,7 @@ describe('Transcript conversion, schema validity, and stale-revision protection'
     expect(parsedTranscript.rows[3]).toEqual({
       kind: 'tool',
       id: 'tool-1-1',
+      firstSeen: 1_796_724_001_000,
       tool: 'run_command',
       input: { CommandLine: 'echo 1', WaitMsBeforeAsync: 5000 },
       isRunning: false,
@@ -2766,6 +3277,83 @@ describe('CodeRabbit review hardening regressions', () => {
 })
 
 describe('Incremental transcript conversion under bridge.lock', () => {
+  it('skips a system echo of a HUD batch while retaining identical chat text and other system text', () => {
+    // Value: protects=one copy of a local Mirror Prompt and each explicit chat Prompt
+    //   fails_when=the injected batch becomes a composer Prompt or its prefix hides ordinary chat
+    //   seam=SYSTEM_SDK USER_INPUT records; no_claim=whether a harness writes every injection
+    // Arrange
+    const text = 'The user sent this message from the HUD while you were working:\nFirst\n\nSecond'
+    const content = `<USER_REQUEST>${text}</USER_REQUEST>`
+
+    // Act
+    const { transcript, feed } = convertTranscript(
+      [
+        { type: 'USER_INPUT', source: 'SYSTEM_SDK', content },
+        { type: 'USER_INPUT', source: 'USER_EXPLICIT', content },
+        { type: 'USER_INPUT', source: 'SYSTEM_SDK', content: 'Another event' },
+      ],
+      'conv-owner',
+      false,
+    )
+
+    // Assert
+    expect(transcript.rows).toMatchObject([
+      { kind: 'prompt', id: 'prompt-1', text, origin: 'composer' },
+      { kind: 'prompt', id: 'prompt-2', text: 'Another event' },
+    ])
+    expect(feed.map((entry) => entry.text)).toEqual([text, 'Another event'])
+  })
+
+  it('keeps Row creation times and order across a tool update and a cache upgrade', () => {
+    // Value: protects=Row creation times and order across a tool update and a cache upgrade
+    //   fails_when=a Row loses its creation time, moves to the result time or uses an untimed step index
+    //   no_claim=WebView rendering
+    // Arrange
+    const { home, paths } = makeTempHome()
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    activateOwner(paths, 'conv-order', 'gen-1', 100)
+    writeBridgeState(paths, { busy: true, stopped: false, sessionId: 'conv-order', at: 100 })
+    const steps = [
+      { type: 'USER_INPUT', created_at: '1970-01-01T00:00:00.100Z', content: 'Check this' },
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '1970-01-01T00:00:00.200Z',
+        content: 'Checking',
+        tool_calls: [{ name: 'read_file' }],
+      },
+    ]
+    fs.writeFileSync(transcriptPath, steps.map((step) => JSON.stringify(step)).join('\n') + '\n')
+    expect(syncTranscript(paths, 'conv-order', transcriptPath, true)).toBe(true)
+    // Version 1 recorded no Row times. An unchanged transcript still needs to recover them.
+    const old = JSON.parse(fs.readFileSync(paths.transcriptCache, 'utf8'))
+    for (const row of old.rows) delete row.firstSeen
+    fs.writeFileSync(paths.transcriptCache, JSON.stringify({ ...old, v: 1 }))
+
+    // Act
+    expect(syncTranscript(paths, 'conv-order', transcriptPath, true)).toBe(true)
+    const running = readJson<TranscriptCache>(paths.transcriptCache)
+    // The result arrives at 300. The tool keeps its creation time ahead of the notice.
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"GENERIC","created_at":"1970-01-01T00:00:00.300Z","content":"result"}\n' +
+        '{"type":"ERROR_MESSAGE","created_at":"1970-01-01T00:00:00.400Z","content":"Stopped"}\n' +
+        '{"type":"PLANNER_RESPONSE","created_at":"unknown","content":"Untimed"}\n',
+    )
+    expect(syncTranscript(paths, 'conv-order', transcriptPath, false)).toBe(true)
+    const { rows } = transcriptDocumentSchema.parse(readJson(paths.mirrorTranscript))
+
+    // Assert
+    expect(running?.rows[2]).toMatchObject({ kind: 'tool', firstSeen: 200, isRunning: true })
+    expect(rows[2]).toMatchObject({ kind: 'tool', firstSeen: 200, isRunning: false, output: 'result' })
+    expect(rows.map((row) => [row.kind, row.firstSeen])).toEqual([
+      ['prompt', 100],
+      ['reply', 200],
+      ['tool', 200],
+      ['notice', 400],
+      ['reply', undefined],
+    ])
+  })
+
   it('produces byte-identical mirror-transcript.json, mirror-live.json, and feed.jsonl across incremental appends including split PLANNER_RESPONSE -> GENERIC pairing', () => {
     // Value: protects=incremental syncTranscript matches fresh convertTranscript byte-for-byte across multi-step tool pairing, errors, task notifications, and turn boundaries; fails_when=split PLANNER_RESPONSE/GENERIC pairing, isRunning, isInterrupted, startedAt, or feed diverges from full rebuild; no_claim=StatusHUD WebView rendering
     // Arrange
@@ -3082,12 +3670,12 @@ describe('Incremental transcript conversion under bridge.lock', () => {
     // Act 3 — Corrupt JSON, wrong schema version, and invariant-violating cache all trigger clean rebuild
     fs.writeFileSync(paths.transcriptCache, '{not-valid-json', 'utf8')
     expect(syncTranscript(paths, 'conv-reset', transcriptPath, false, now + 300)).toBe(true)
-    expect(parseTranscriptCache(readJson<unknown>(paths.transcriptCache))?.v).toBe(1)
+    expect(parseTranscriptCache(readJson<unknown>(paths.transcriptCache))?.v).toBe(2)
 
     const badVersion = { ...readJson<TranscriptCache>(paths.transcriptCache), v: 99 }
     fs.writeFileSync(paths.transcriptCache, JSON.stringify(badVersion), 'utf8')
     expect(syncTranscript(paths, 'conv-reset', transcriptPath, false, now + 350)).toBe(true)
-    expect(readJson<TranscriptCache>(paths.transcriptCache)?.v).toBe(1)
+    expect(readJson<TranscriptCache>(paths.transcriptCache)?.v).toBe(2)
 
     // Invariant violation: activePlanner pointing at prompt row index 0
     const badInvariant = {
@@ -3386,8 +3974,20 @@ describe('Incremental transcript conversion under bridge.lock', () => {
       sessionId: 'conv-A',
       dropped: 0,
       rows: [
-        { kind: 'prompt', id: 'prompt-0', text: 'hello from conv-A', origin: 'composer' },
-        { kind: 'reply', id: 'reply-1', text: 'reply from conv-A', isFirstOfReply: true },
+        {
+          kind: 'prompt',
+          id: 'prompt-0',
+          text: 'hello from conv-A',
+          origin: 'composer',
+          firstSeen: 1_796_724_000_000,
+        },
+        {
+          kind: 'reply',
+          id: 'reply-1',
+          text: 'reply from conv-A',
+          isFirstOfReply: true,
+          firstSeen: 1_796_724_005_000,
+        },
       ],
     })
     const expectedFeed =
@@ -3482,10 +4082,17 @@ describe('Incremental transcript conversion under bridge.lock', () => {
       sessionId: 'conv-A',
       dropped: 0,
       rows: [
-        { kind: 'prompt', id: 'prompt-0', text: 'inspect a.ts', origin: 'composer' },
+        {
+          kind: 'prompt',
+          id: 'prompt-0',
+          text: 'inspect a.ts',
+          origin: 'composer',
+          firstSeen: 1_796_724_000_000,
+        },
         {
           kind: 'tool',
           id: 'tool-1-0',
+          firstSeen: 1_796_724_002_000,
           tool: 'read_file',
           input: { Path: '/tmp/a.ts' },
           isRunning: false,

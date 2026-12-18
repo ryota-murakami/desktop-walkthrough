@@ -1,4 +1,6 @@
+import type { StreamHook, TurnStepChunk } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
+import { acceptPrompt, anchorAnswers, answerState, endAnswer, readPrompts, stagePrompt, writeReply } from './answers'
 import {
   buildRow,
   captureGroup,
@@ -8,9 +10,13 @@ import {
   clipText,
   clipValue,
   currentRows,
+  flushMirror,
   newPlacement,
   noteThought,
+  noteTurnComplete,
+  noteTurnStart,
   place,
+  registerMirror,
   resetMirror,
   walkthroughEffort,
 } from './mirror'
@@ -213,6 +219,108 @@ test("the spinner line counts streamed text, thinking and tool arguments, and no
   expect(chars).toEqual([4, 3, 7, 0, 0])
 })
 
+// Value: protects=an open Answer and late reply blocks during a retry of the same inbox line (#96);
+// fails_when=a rejected request can still write, or acceptance disconnects a running request;
+// no_claim=engine scheduling of prompt.submit
+test('a late block belongs only to the accepted request when retrying the same inbox line', () => {
+  // Arrange
+  anchorAnswers('session:1')
+  stagePrompt(0, 'First', {})
+  acceptPrompt()
+  writeReply(readPrompts('first'), 'Earlier reply')
+  stagePrompt(17, 'Next', {})
+  const rejected = readPrompts('rejected')
+  acceptPrompt(true)
+
+  // Act
+  stagePrompt(17, 'Next', {})
+  const accepted = readPrompts('accepted')
+  writeReply(accepted, 'Early block')
+  acceptPrompt()
+  writeReply(rejected, 'Rejected block')
+  writeReply(accepted, 'Later block')
+  endAnswer('turn', 'accepted')
+
+  // Assert
+  const answers = answerState()?.answers
+  expect(answers).toHaveLength(1)
+  expect(answers?.[0]?.items.map((item) => item.text)).toEqual([
+    'First', 'Earlier reply', 'Next', 'Early block', 'Later block',
+  ])
+  expect(answers?.[0]?.end?.reason).toBe('turn')
+})
+
+/** Feed one watched request through the Mirror hook so a test can cancel it between chunks. */
+function answeringStep(chunks: TurnStepChunk[], failure?: Error) {
+  let step!: StreamHook<'turn.step'>
+  registerMirror(((event: string, handler: typeof step) => {
+    if (event === 'turn.step') step = handler
+  }) as never, () => true)
+  anchorAnswers('session:1')
+  stagePrompt(0, 'Which file?', {})
+  acceptPrompt()
+  noteTurnStart('turn')
+  const engine = { env: { get: async () => '/virtual' }, fs: { read: async () => '' } }
+  const input = { turnId: 'turn', index: 0, model: 'test', messageCount: 1 }
+  const next = () => ({
+    async *[Symbol.asyncIterator]() {
+      yield* chunks
+    },
+    get result() {
+      return failure ? Promise.reject(failure) : Promise.resolve({})
+    },
+  })
+  return step(engine as never, input, next as never)
+}
+
+// Value: protects=only complete reply blocks in the Answer on Stop (#96)
+//   fails_when=a tool hides the previous block or the unfinished next block joins it
+//   no_claim=the model's response to cancellation
+test('Stop keeps a complete reply before a tool call and leaves out an unfinished block', async () => {
+  // Arrange
+  const stream = answeringStep([
+    { kind: 'text', index: 0, text: 'hooks/' },
+    { kind: 'engine', ref: 1 },
+    { kind: 'text', index: 0, text: 'mirror.ts' },
+    { kind: 'tool', index: 1, id: 'read', name: 'Read' },
+    { kind: 'text', index: 2, text: 'unfinished' },
+  ])
+
+  // Act
+  let atTool: string[] | undefined
+  for await (const chunk of stream) {
+    if (chunk.kind === 'tool') atTool = answerState()?.answers[0]?.items.map((item) => item.text)
+    if (chunk.kind === 'text' && chunk.index === 2) break
+  }
+  endAnswer('stop')
+  noteTurnComplete()
+
+  // Assert
+  const answer = answerState()?.answers[0]
+  expect(atTool).toEqual(['Which file?', 'hooks/mirror.ts'])
+  expect(answer?.end?.reason).toBe('stop')
+  expect(answer?.items.map((item) => item.text)).toEqual(['Which file?', 'hooks/mirror.ts'])
+})
+
+// Value: protects=the final complete reply when the stream's result fails (#96)
+//   fails_when=the Bridge drops the reply or swallows the failure
+//   no_claim=an interrupted block with no end
+test('the Answer retains the last complete text when the step result fails', async () => {
+  // Arrange
+  const failure = new Error('missing result')
+  const stream = answeringStep([{ kind: 'text', index: 0, text: 'hooks/mirror.ts' }], failure)
+
+  // Act
+  const received = await stream.next()
+  const error = await stream.next().catch((reason: unknown) => reason)
+  noteTurnComplete()
+
+  // Assert
+  expect(received.value).toMatchObject({ kind: 'text', text: 'hooks/mirror.ts' })
+  expect(error).toBe(failure)
+  expect(answerState()?.answers[0]?.items.map((item) => item.text)).toEqual(['Which file?', 'hooks/mirror.ts'])
+})
+
 /** A tool call as the terminal hands it to its own row. */
 const call = (id: string, tool: string, input: unknown) => ({
   tool_use_id: id,
@@ -229,6 +337,39 @@ const run = (calls: ReturnType<typeof call>[], isActive: boolean) => ({
   isActive,
   isExpanded: false,
   isCallsOnly: true,
+})
+
+// Value: protects=the order of a folded tool and a later Mirror Prompt across reloads (#99)
+//   fails_when=a separate redraw uses the group's time or the redraw time
+//   seam=the Transcript survives resetMirror; no_claim=the terminal's choice of when to fold
+test('a call redrawn after a reload retains its own time inside a folded group', async () => {
+  // Arrange
+  const files = new Map<string, string>()
+  const $ = { fs: {
+    exists: async (path: string) => files.has(path),
+    read: async (path: string) => files.get(path),
+    write: async (path: string, text: string) => files.set(path, text),
+  } } as unknown as Parameters<typeof flushMirror>[0]
+  const path = '/bridge/mirror-transcript.json'
+  const earlier = call('earlier', 'Read', {})
+  const later = call('later', 'Read', {})
+  resetMirror()
+  captureTool('earlier', { ...earlier, isExpanded: false }, 10)
+  captureTool('later', { ...later, isExpanded: false }, 20)
+  captureGroup('group', run([earlier, later], false))
+  await flushMirror($, '/bridge', 'walkthrough')
+  const folded = JSON.parse(files.get(path)!)
+
+  // Act. The first flush after reload can precede the terminal's redraw.
+  resetMirror()
+  await flushMirror($, '/bridge', 'walkthrough')
+  captureTool('later', { ...later, isExpanded: false }, 40)
+  await flushMirror($, '/bridge', 'walkthrough')
+
+  // Assert
+  expect(folded.rows[0].firstSeen).toBe(10)
+  expect(folded.foldedFirstSeen).toContainEqual(['later', 20])
+  expect(JSON.parse(files.get(path)!).rows[0].firstSeen).toBe(20)
 })
 
 test('a call drawn on its own while its input arrives is shown once after it joins a folded run', () => {
@@ -498,4 +639,23 @@ test('an unknown word in the effort file sends a walkthrough step at medium', ()
 
   // Assert
   expect(sent).toEqual(['medium', 'medium', 'medium'])
+})
+
+// Value: protects=a task summary with human origin never impersonates a typed Prompt (#99);
+// fails_when=the row carries human despite task metadata; no_claim=the engine's live label
+test('a background task keeps the notification marker even when the engine reports human origin', () => {
+  // Arrange
+  const text = 'Background command "lint" completed (exit code 0)'
+  const props = { text, origin: { kind: 'human' } }
+
+  // Act
+  const task = buildRow('task', {
+    component: 'UserMessage',
+    props: { ...props, task: { status: 'completed' } },
+  } as never)
+  const typed = buildRow('typed', { component: 'UserMessage', props } as never)
+
+  // Assert
+  expect(task).toEqual({ kind: 'prompt', id: 'task', text, origin: 'task-notification', status: 'completed' })
+  expect(typed).toEqual({ kind: 'prompt', id: 'typed', text, origin: 'human' })
 })

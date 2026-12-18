@@ -101,19 +101,89 @@ final class AskGrip: HoverCursorView {
 /// Why it exists: a `dw` that ends between the HUD's look at the waiter and its write never takes the
 /// answer (issue 71, point 1); the HUD follows the file until it is gone ({@link HUD.followAskAnswer}).
 /// Made by {@link HUD.answerAsk}.
-struct AskAnswerOut {
+struct AskAnswerOut: Codable {
+    /// Only the winner of the rename can retry. A failed append keeps the claimed file on disk.
+    var claimed = false
     /// The id of the card answered.
     let cardID: String
     /// `ask-answer.<id>`.
-    let path: String
+    var path: String { askAnswerPath(for: cardID) }
     /// The words on the pressed answer, for the bar.
     let label: String
     /// The late answer's message, sent to the inbox if the answer is taken back.
     let lateMessage: String
     /// The journal line of that late answer.
     let journalLine: String
-    /// True when the late answer carries the Playground reminder: `ask-playground` goes once it is sent.
-    let carriesPlayground: Bool
+    /// Only this Playground press can go with the answer, and only if a Prompt has not used it.
+    let playground: Date?
+    /// A restart between the inbox write and unlink must not send the same press twice.
+    var claimID = UUID().uuidString
+    var checkInbox = false
+    var walkthrough = AskAnswerOut.currentWalkthrough()
+    var inboxStart: UInt64 = 0
+    private static let attribute = "io.laststance.desktop-walkthrough.ask-answer"
+
+    /// Bind a press to the walkthrough that owns its inbox, even when the same Session starts another.
+    static func currentWalkthrough() -> String? {
+        guard let gen = try? String(contentsOfFile: "\(bridgeDir)/watch.gen", encoding: .utf8),
+              !gen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let owner = try? String(contentsOfFile: mirrorOwnerPath, encoding: .utf8) else { return nil }
+        return gen + "\n" + owner
+    }
+
+    /// Stage both the waiter's plain line and the recovery data before publishing either.
+    /// Only the live waiter may approve a demonstration. A press without a walkthrough cannot be replayed.
+    mutating func stage(_ answer: String, at file: String) -> Bool {
+        guard (try? "\(cardID) \(answer)".write(toFile: file, atomically: true, encoding: .utf8)) != nil else { return false }
+        guard walkthrough != nil, !cardID.hasPrefix("act-") else { return true }
+        // The inbox spans walkthroughs. A restart need only read lines written since this claim.
+        var info = stat()
+        if lstat(inboxPath, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG { inboxStart = UInt64(info.st_size) }
+        guard let data = try? JSONEncoder().encode(self) else { return false }
+        return data.withUnsafeBytes { setxattr(file, Self.attribute, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) } == 0
+    }
+
+    /// Recover this walkthrough's unanswered files and claims. Only a .pending file has won the rename.
+    static func recovered() -> [AskAnswerOut] {
+        guard let current = currentWalkthrough(), let names = try? FileManager.default.contentsOfDirectory(atPath: stateDir) else { return [] }
+        return names.sorted().compactMap { name in
+            guard name.hasPrefix("ask-answer.") else { return nil }
+            let path = "\(stateDir)/\(name)"
+            let size = getxattr(path, attribute, nil, 0, 0, XATTR_NOFOLLOW)
+            guard size > 0 else { return nil }
+            var data = Data(count: size)
+            guard data.withUnsafeMutableBytes({ getxattr(path, attribute, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }) == size,
+                  var out = try? JSONDecoder().decode(Self.self, from: data), out.walkthrough == current,
+                  !out.cardID.hasPrefix("act-"), out.path == path || out.path + ".pending" == path else { return nil }
+            out.claimed = out.path != path
+            out.checkInbox = out.claimed
+            return out
+        }
+    }
+
+    /// Check a recovered claim once. If the inbox is unreadable wait until we can tell.
+    func alreadySent() -> Bool? {
+        let fd = open(inboxPath, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return errno == ENOENT ? false : nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        do {
+            if inboxStart <= UInt64(info.st_size) { try file.seek(toOffset: inboxStart) }
+            let data = try file.readToEnd() ?? Data()
+            // The Bridge reads only complete lines. A short write can leave all but the final LF.
+            func matches(_ line: Data) -> Bool {
+                guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
+                return entry["claimID"] as? String == claimID
+            }
+            let end = data.lastIndex(of: 10).map { $0 + 1 } ?? data.startIndex
+            if data[..<end].split(separator: 10).contains(where: matches) { return true }
+            guard end < data.endIndex, matches(data[end...]) else { return false }
+            // SharedFile prefixes a missing LF. Appending another copy here would deliver twice.
+            return SharedFile.append("", to: inboxPath, create: false) ? true : nil
+        } catch { return nil }
+    }
 }
 
 extension HUD {
@@ -166,7 +236,15 @@ extension HUD {
         askGripMark.textColor = .secondaryLabelColor
         askExtras.orientation = .horizontal
         askExtras.spacing = 6
-        for v in [askGrip, askExtras, askNo, askOK] as [NSView] { root.addSubview(v) }
+        askAnswerLine.isBordered = false
+        askAnswerLine.isHidden = true
+        askAnswerLine.title = ""
+        askAnswerLine.target = self
+        askAnswerLine.action = #selector(showAnswer(_:))
+        askAnswerLine.font = NSFont.systemFont(ofSize: 12)
+        askAnswerLine.alignment = .left
+        askAnswerLine.lineBreakMode = .byTruncatingTail
+        for v in [askGrip, askExtras, askNo, askOK, askAnswerLine] as [NSView] { root.addSubview(v) }
         for v in [askGripMark, askIcon, askLabel] as [NSView] { askGrip.addSubview(v) }
     }
 
@@ -263,6 +341,8 @@ extension HUD {
             // no longer on the desktop the last one was called to
             if id != askID {
                 if !askID.isEmpty { askNotifier.cancel(askID: askID) }
+                // The chat hint belongs to the card whose 質問 button was pressed.
+                answers.chatInFront = false
                 // A Playground press the HUD noted for this card before (a HUD started again) keeps its time
                 askPlaygroundSince = playgroundMark(for: id)
                 raiseAsk()
@@ -286,6 +366,7 @@ extension HUD {
             askNo.label = AskNotificationRule.resolvedLabel(obj["no"] as? String, fallback: AskNotificationRule.defaultNoLabel)
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
             askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
+            askNo.isHidden = askIsReadingCard && obj["no"] as? String == ""
             let icon = (obj["icon"] as? String) ?? "❓"
             askIconText = icon
             // What the session is told about this question keeps the icon as text
@@ -309,6 +390,7 @@ extension HUD {
                 announced = true
             }
         }
+        updateCardAnswer()
         updateAskPlacement()
         return announced
     }
@@ -406,7 +488,7 @@ extension HUD {
             title: "\(agentIdentity.label) からの確認",
             question: askLabel.stringValue,
             okLabel: askOK.label,
-            noLabel: askNo.label,
+            noLabel: askNo.isHidden ? "" : askNo.label,
             urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive(for: askID)),
             sound: settings.isOn("ask.sound")
         )
@@ -451,6 +533,8 @@ extension HUD {
 
     /// Open a parked Prompt card in full and keep it open until collapsed, dismissed, dragged, or answered.
     func revealParkedAsk() {
+        // A replacement resets the pin. Read it before applying this press.
+        if askStamp != mtime(askPath) { refresh() }
         guard !askID.isEmpty else { return }
         askPutAway = false
         askPinnedOpen = true
@@ -462,6 +546,8 @@ extension HUD {
 
     /// Bring the open Prompt card onto the user's current desktop (e.g. when clicking a system notification).
     func revealAskOnActiveSpace() {
+        // A replacement resets the pin. Read it before applying this press.
+        if askStamp != mtime(askPath) { refresh() }
         guard !askID.isEmpty else { return }
         if hudHidden { toggleHidden() }
         askPutAway = false
@@ -482,7 +568,14 @@ extension HUD {
     /// page on another desktop), a press opens the card in full on the active desktop. Lit, a press
     /// collapses a parked card back to its strip, returns a summoned card to its page, or puts it away.
     @objc func showAsk() {
+        let previous = askID
+        if askStamp != mtime(askPath) { refresh() }
         guard !askID.isEmpty else { return }
+        // The button referred to the previous question. Always show its replacement.
+        if askID != previous {
+            revealAskOnActiveSpace()
+            return
+        }
         let stageElsewhere = askStage?.isOnAnotherSpace ?? false
         let shownInFull = ParkedPromptRule.isShownInFull(parked: askParked, hoverRevealed: askRevealed, pinnedOpen: askPinnedOpen)
         let action = ParkedPromptRule.handButtonAction(
@@ -538,7 +631,7 @@ extension HUD {
         let lineWidth = ceil(text.size(withAttributes: [.font: font]).width) + 8
         // The answers differ by style, not by size: one height for every button of the card
         let buttonHeight = CapsuleButton.height
-        let noWidth = max(askNo.intrinsicContentSize.width, 96)
+        let noWidth: CGFloat = askNo.isHidden ? 0 : max(askNo.intrinsicContentSize.width, 96)
         let okWidth = max(askOK.intrinsicContentSize.width, 84)
         let extras = askExtras.arrangedSubviews.isEmpty ? NSSize.zero : askExtras.fittingSize
         let rowWidth = { (twoRows: Bool) in
@@ -546,9 +639,9 @@ extension HUD {
                                                         okWidth: Double(okWidth), gap: Double(gap), twoRows: twoRows))
         }
 
-        let size: NSSize
-        let textFrame: NSRect
-        let buttonsY: CGFloat
+        var size: NSSize
+        var textFrame: NSRect
+        var buttonsY: CGFloat
         let oneRow = textX + lineWidth + 12 + rowWidth(false) + pad
         let fitsOneRow = oneRow <= Self.askMaxWidth
         if fitsOneRow {
@@ -565,6 +658,15 @@ extension HUD {
             size = NSSize(width: width, height: pad + textHeight + 10 + buttonHeight + pad - 2)
             textFrame = NSRect(x: textX, y: size.height - pad - textHeight, width: textWidth, height: textHeight)
             buttonsY = pad - 2
+        }
+        if !askAnswerLine.isHidden {
+            let answerSpace: CGFloat = 23
+            size.height += answerSpace
+            textFrame.origin.y += answerSpace
+            // Lift the entire single row. On a wrapped card the Answer sits above the buttons.
+            if fitsOneRow { buttonsY += answerSpace }
+            let answerY = fitsOneRow ? 3 : buttonsY + buttonHeight + 2
+            askAnswerLine.frame = NSRect(x: textX, y: answerY, width: size.width - textX - pad, height: 20)
         }
         askGrip.frame = NSRect(origin: .zero, size: size)
         askLabel.frame = textFrame
@@ -592,17 +694,25 @@ extension HUD {
     /// slides back in while the pointer is on it. A card by the bar (never dragged) steps aside when
     /// it would cover the explainer; a card the user dropped stays where they put it, over the
     /// explainer too (a click in the page sends it behind: {@link HUD.tuckAsk}).
-    func askFrame() -> NSRect {
-        let bar = panel.frame
+    ///
+    /// @param restoring - The target geometry while 解除 moves all surfaces together. A nil origin
+    ///   means the card follows the destination bar even if the current layout saved a position.
+    func askFrame(restoring: (bar: NSRect, explainer: NSRect, origin: NSPoint?)? = nil) -> NSRect {
+        let bar = restoring?.bar ?? panel.frame
         let w = ceil(askSize.width), h = ceil(askSize.height)
         var origin = NSPoint(x: bar.midX - w / 2, y: bar.maxY + 8)
         guard let display = panel.screen ?? NSScreen.main else { return NSRect(x: origin.x.rounded(), y: origin.y.rounded(), width: w, height: h) }
         // The card keeps to the usable frame: in Default Layout it hangs under the Status bar, not over it
-        let screen = display.frame, visible = usableFrame(of: display)
+        let screen = display.frame, visible = usableFrame(of: display, ignoringBar: restoring != nil)
         if origin.y + h > visible.maxY { origin.y = bar.minY - h - 8 }
         // True when the place is the user's own: they dragged the card there
         var userPlaced = false
-        if let saved = try? String(contentsOfFile: askPositionPath, encoding: .utf8) {
+        if let restoring {
+            if let saved = restoring.origin {
+                origin = saved
+                userPlaced = true
+            }
+        } else if let saved = try? String(contentsOfFile: askPositionPath, encoding: .utf8) {
             let parts = saved.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             if parts.count == 2 {
                 origin = NSPoint(x: parts[0], y: parts[1])
@@ -665,7 +775,7 @@ extension HUD {
             askPinnedOpen = false
             // The user reads in the explainer: step aside to the nearest side that has room. Only a
             // card that follows the bar does: moving one the user just dropped would undo their drag
-            frame = LayoutRule.askStepAside(frame, reading: explainer.panel.isVisible ? explainer.panel.frame : nil,
+            frame = LayoutRule.askStepAside(frame, reading: explainer.panel.isVisible ? (restoring?.explainer ?? explainer.panel.frame) : nil,
                                             visible: visible, userPlaced: userPlaced)
         }
         // A strip must not answer by accident: the buttons work only when the whole card is shown
@@ -696,6 +806,15 @@ extension HUD {
         }
         askExtraLabels = labels
         askFeedbackCooling = []
+        if askNo.isHidden {
+            let question = CapsuleButton(style: .secondary)
+            question.label = "質問"
+            question.target = self
+            question.action = #selector(askQuestionTapped)
+            question.heightAnchor.constraint(equalToConstant: CapsuleButton.height).isActive = true
+            question.toolTip = "ミラーで質問を書く（次へを押すまでこのカードは残ります）"
+            askExtras.addArrangedSubview(question)
+        }
         for (index, label) in labels.enumerated() {
             let button = CapsuleButton(style: .secondary)
             button.target = self
@@ -828,6 +947,7 @@ extension HUD {
         // The card that took a pressed card's place: the rest of a double click is not its answer
         guard !AskNotificationRule.ignoresPress(at: pressedAt, afterPressOnReplacedCardAt: askReplacedCardPressedAt,
                                                 doubleClickInterval: NSEvent.doubleClickInterval) else { return }
+        guard answer != "no" || !askNo.isHidden else { return }
         let cardID = askID
         let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
         // dw may have rewritten or removed ask.json since the last refresh: the card it holds now decides.
@@ -841,21 +961,18 @@ extension HUD {
         // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
         // A reading card's second answer is a pause: the message says so, as the CLI tells a live waiter. After a
         // Playground press on this card, its last line reminds the agent to check the state first
-        let playgroundSince = playgroundMark(for: cardID).map { AskNotificationRule.clock($0) }
+        let playground = playgroundMark(for: cardID)
+        let playgroundSince = playground.map { AskNotificationRule.clock($0) }
         let lateMessage = AskNotificationRule.lateAnswerMessage(question: askQuestion, label: label, secondAnswer: answer != "ok",
-                                                                readingCard: askIsReadingCard, playgroundSince: playgroundSince)
+                                                                readingCard: askIsReadingCard, playgroundSince: route == .answer ? nil : playgroundSince)
         let sent: Bool
         switch route {
         case .answer:
-            // Named by the card, and written whole (atomically), so dw's rename takes all of it or none
-            let path = askAnswerPath(for: cardID)
-            sent = (try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)) != nil
-            if sent {
-                askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
-                                            journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
-                                                                                                   route: .lateAnswer, replacedByAnotherCard: false),
-                                            carriesPlayground: playgroundSince != nil)
-            }
+            let line = AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
+                                                                route: .lateAnswer, replacedByAnotherCard: false)
+            var out = AskAnswerOut(cardID: cardID, label: label, lateMessage: lateMessage, journalLine: line, playground: playground)
+            sent = publishAnswer(answer, out: &out)
+            if sent { askAnswersOut.append(out) }
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
@@ -902,7 +1019,27 @@ extension HUD {
         // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
         // because its refresh reads ask.json: a card dw put in place of this one shows at once. That refresh
         // also looks at the waiter once more, now that the answer is written ({@link HUD.followAskAnswer})
-        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
+        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt,
+                    answerID: route == .answer ? cardID : nil)
+    }
+
+    /// Publish a complete answer for the waiter. Only an approval releases typing, just before
+    /// the waiter can see it. Restore the Input box if the final rename fails.
+    private func publishAnswer(_ answer: String, out: inout AskAnswerOut) -> Bool {
+        let staged = "\(stateDir)/.ask-answer-\(out.claimID)"
+        defer { unlink(staged) }
+        guard out.stage(answer, at: staged) else { return false }
+        guard answer == "ok", out.cardID.hasPrefix("act-") else { return rename(staged, out.path) == 0 }
+        let responder = mirror.firstResponder
+        let previous = draftClock
+        guard mirror.makeFirstResponder(nil) else { return false }
+        draftClock = DraftClock(leftAt: actingClock())
+        updateTypingFlag()
+        if !exists(typingPath), rename(staged, out.path) == 0 { return true }
+        mirror.makeFirstResponder(responder)
+        draftClock = previous
+        updateTypingFlag()
+        return false
     }
 
     /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`
@@ -911,33 +1048,64 @@ extension HUD {
     /// Why it exists: `answerAsk` looks at the waiter before it writes. A `dw` that ends in between (killed,
     /// or out of its wait because a message arrived) never takes the answer, and the press was lost (issue
     /// 71, point 1). `dw` removes `ask-waiter` first and looks for the answer last, so a file still there
-    /// with no waiter is left for good. Only the side that removes the file has the answer: `dw` takes it
-    /// by rename, the HUD by `unlink`, so it goes out once. Called first by every {@link HUD.refresh}.
+    /// with no waiter is left for good. Both sides claim the file by rename. Only the winner sends it.
+    /// Called first by every {@link HUD.refresh}.
     func followAskAnswer() {
-        guard let out = askAnswerOut else { return }
-        switch AskNotificationRule.answerFollowUp(answerFileExists: exists(out.path), waiterAliveForCard: askWaiterAlive(for: out.cardID)) {
-        case .waiting:
-            return
-        case .taken:
-            askAnswerOut = nil
-        case .takeBack:
-            askAnswerOut = nil
-            // dw renamed it first: it has the answer
-            guard unlink(out.path) == 0 else { return }
-            let sentAt = Date()
-            // The card went at the press: all that is left to say is that the answer did not reach the agent
-            // The mark the line uses up: put back when the Bridge gives the line up
-            let usedMark = out.carriesPlayground ? (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) : nil
-            guard let lineEnd = appendedLineEnd(inboxPath, ["text": out.lateMessage, "card": true]) else {
-                noteNotSent(out.label)
-                return
+        guard !askAnswersOut.isEmpty else { return }
+        let answers = askAnswersOut
+        askAnswersOut.removeAll(keepingCapacity: true)
+        for var out in answers {
+            let claimedPath = out.path + ".pending"
+            if !out.claimed {
+                switch AskNotificationRule.answerFollowUp(answerFileExists: exists(out.path), waiterAliveForCard: askWaiterAlive(for: out.cardID)) {
+                case .waiting:
+                    askAnswersOut.append(out)
+                    continue
+                case .taken:
+                    continue
+                case .takeBack:
+                    // dw can still win its final poll between the waiter check and this rename.
+                    guard rename(out.path, claimedPath) == 0 else {
+                        if errno != ENOENT { askAnswersOut.append(out) }
+                        continue
+                    }
+                    out.claimed = true
+                }
             }
-            rememberSent(out.label, inboxText: out.lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
+            // A new walkthrough clears the previous walkthrough's answer files.
+            guard exists(claimedPath), out.walkthrough == AskAnswerOut.currentWalkthrough() else { continue }
+            let ownsLine = latestPress?.belongsToAnswer(out.cardID) == true
+            let sentAt = Date()
+            // A later card may already have its own Playground mark.
+            let mark = out.playground == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
+            let usedMark = mark.flatMap { AskNotificationRule.playgroundMark(contents: $0, cardID: out.cardID) == out.playground ? $0 : nil }
+            if out.checkInbox {
+                guard let sent = out.alreadySent() else {
+                    askAnswersOut.append(out)
+                    continue
+                }
+                if sent {
+                    if usedMark != nil { unlink(askPlaygroundPath) }
+                    unlink(claimedPath)
+                    continue
+                }
+                out.checkInbox = false
+            }
+            let since = usedMark == nil ? nil : out.playground.map { AskNotificationRule.clock($0) }
+            let text = AskNotificationRule.promptCarryingPlayground(out.lateMessage, since: since)
+            guard let lineEnd = appendedLineEnd(inboxPath, ["text": text, "card": true, "claimID": out.claimID]) else {
+                // A short write may already have published all but the newline.
+                out.checkInbox = true
+                askAnswersOut.append(out)
+                // Announce the first failure only. Repeated refreshes leave the current status alone.
+                if ownsLine && pendingInput?.notSent == false { noteNotSent(out.label, answerID: out.cardID) }
+                continue
+            }
+            rememberSent(out.label, inboxText: text, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
             appendJournal(out.journalLine)
-            if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
-            // Not a press of the user's: the line of a failure that stands on the bar stays ({@link HUD.refresh}
-            // comes here first, also when it is called to show that line)
-            notePending(out.label, route: .message, at: sentAt, byUser: false)
+            if usedMark != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
+            unlink(claimedPath)
+            if ownsLine { notePending(out.label, route: .message, at: sentAt, byUser: false, answerID: out.cardID) }
         }
     }
 

@@ -31,7 +31,7 @@ function readStdin(): string {
   }
 }
 
-/** Parse `--flag value` pairs for `watch-claim`. */
+/** Parse `--flag value` pairs for PreInvocation and watch-claim. */
 function parseFlag(args: readonly string[], name: string): string {
   const idx = args.indexOf(name)
   return idx !== -1 && typeof args[idx + 1] === 'string' ? args[idx + 1]! : ''
@@ -71,6 +71,7 @@ function main(): void {
     process.exit(0)
   }
   const event = mode as HookEventName
+  const promptAt = Number.parseInt(parseFlag(args, '--prompt-at'), 10)
   const raw = readStdin().trim()
   let payload: AntigravityHookPayload = {}
   if (raw !== '') {
@@ -92,6 +93,7 @@ function main(): void {
   let stdoutStarted = false
   try {
     const response = handleHookEvent(event, payload, p, {
+      ...(Number.isSafeInteger(promptAt) ? { promptAt } : {}),
       writeStdout: (text) => {
         stdoutStarted = true
         writeAllSync(1, text)

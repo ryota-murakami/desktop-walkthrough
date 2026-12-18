@@ -37,8 +37,8 @@ struct Setting {
     /// Unit written after a slider's value, e.g. "pt" (nil: the value is shown as a percentage).
     var unit: String? = nil
     /// Title of a `.choice` setting's last item, under a separator: it turns the option in effect off.
-    /// Enabled while an option is in effect ({@link SettingsStore.current}); choosing it stores nothing
-    /// and runs the action `<id>.off` (nil: no such item).
+    /// Enabled while an option is in effect or a previous attempt failed ({@link SettingsStore.retryOff}).
+    /// Choosing it runs `<id>.off` without storing a new choice.
     var offTitle: String? = nil
 }
 
@@ -155,6 +155,8 @@ final class SettingsStore {
     /// Registered by the HUD at launch; read by the row ({@link SettingRow.sync}). A `.choice` setting
     /// without one shows its stored value.
     var current: [String: () -> Int?] = [:]
+    /// A failed off action can need a retry even when no option remains selected.
+    var retryOff: [String: () -> Bool] = [:]
 
     /// - Parameter stateDir: Folder shared with `dw`; `settings.json` lives directly in it.
     init(stateDir: String) {

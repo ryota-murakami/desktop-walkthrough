@@ -74,7 +74,7 @@ final class AskNotifier: NSObject, UNUserNotificationCenterDelegate {
             let categoryID = Self.identifier(for: payload.askID)
             let okAction = UNNotificationAction(identifier: Self.okActionID, title: payload.okLabel, options: [])
             let noAction = UNNotificationAction(identifier: Self.noActionID, title: payload.noLabel, options: [.destructive])
-            let category = UNNotificationCategory(identifier: categoryID, actions: [okAction, noAction], intentIdentifiers: [], options: [])
+            let category = UNNotificationCategory(identifier: categoryID, actions: payload.noLabel.isEmpty ? [okAction] : [okAction, noAction], intentIdentifiers: [], options: [])
             center.setNotificationCategories([category])
 
             let content = UNMutableNotificationContent()
@@ -107,7 +107,7 @@ final class AskNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Post a macOS notification via `/usr/bin/osascript` using argv parameters (never string interpolation).
     private func deliverViaOsascript(_ payload: AskNotificationPayload) {
-        let subtitle = "「\(payload.okLabel)」／「\(payload.noLabel)」"
+        let subtitle = payload.noLabel.isEmpty ? payload.okLabel : "「\(payload.okLabel)」／「\(payload.noLabel)」"
         let script = """
         on run argv
             display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)

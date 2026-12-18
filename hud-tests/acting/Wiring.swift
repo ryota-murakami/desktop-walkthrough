@@ -73,6 +73,7 @@ final class ActingCheck {
         phaseStatusLine()
         // Last: it moves the bar to the top of the screen
         phaseLayout()
+        phaseAnswers()
         return notChecked
     }
 
@@ -320,7 +321,7 @@ final class ActingCheck {
         let spokenBeforeThePause = spoken.count
         Session.toolClass("other")
         spin(0.7)
-        // Assert: acting is held (six seconds past its last sign), so nothing blinks and nothing is said
+        // Assert: the demonstration is still open, so nothing blinks and nothing is said
         w22.equal(hud.lastActivity, .performing, "state during other work right after an action")
         w22.equal(hud.actingLabel.isHidden, false, "plate hidden during the pause")
         w22.equal(hud.borderTarget, 1, "border wanted during the pause")
@@ -357,10 +358,9 @@ final class ActingCheck {
         report.record("W6", "the live label draws the band across in 1.2 seconds, rests, and starts again at 2.2 seconds (no band with Reduce motion)", w6)
 
         // Written by the coverage audit of /gstack-ship.
-        // Value: protects=hiding the HUD while the agent acts takes the screen border away at once and showing it
-        //   again brings the border back in full at once, and the label is not drawn while hidden;
-        //   fails_when=the border fades when the HUD is hidden or shown (the change of hudHidden no longer reaches the
-        //   fade's length), or the fast timer keeps asking a hidden label for frames;
+        // Value: protects=hiding the HUD removes the border at once and stops drawing the label.
+        //   Showing the HUD leaves the border off and approval absent until a new demonstration.
+        //   fails_when=the border fades out, the hidden label draws, or unhiding restores the border or approval;
         //   why_new=U17 and U18 hold the two rules as plain functions; nothing hid the running HUD;
         //   seam=none;
         //   no_claim=the shortcut's keys (the scratch HUD registers none) and what the window server shows
@@ -379,18 +379,20 @@ final class ActingCheck {
         w24.equal(hud.actingLabel.drawn?.at, drawnBeforeHiding, "clock value of the label's last drawing while the HUD is hidden (drawn again?)")
         // Act: the same shortcut brings the HUD back
         hud.toggleHidden()
-        // Assert: the border is back in full at once, again with no step of the clock
-        w24.equal(hud.borderTarget, 1, "border wanted after the HUD came back")
-        w24.equal(hud.borderOpacity, 1, "opacity the moment the HUD came back (the clock stands)")
-        w24.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen after the HUD came back")
-        w24.equal(borders.map { Double($0.alphaValue) }, borders.map { _ in 1 }, "the windows' opacity after the HUD came back")
-        // Unhiding the HUD unhides actingLabel (restarting shownAt and scheduling one redraw): wait for
+        // Assert: unhiding must never resume a demonstration.
+        w24.equal(hud.borderTarget, 0, "border wanted after the HUD came back")
+        w24.equal(exists(demonstrationPath), false, "approval after hiding")
+        let restarted = clock.now
+        Session.act()
+        reach { self.hud.borderTarget == 1 }
+        finishFade()
+        // A new demonstration unhides actingLabel (restarting shownAt and scheduling one redraw): wait for
         // that redraw to finish here so W8 never observes W24's pending draw after advancing the clock
         let redrewAfterUnhide = reach(within: 1) { self.hud.actingLabel.drawn?.at == self.clock.now }
-        w24.equal(hud.actingLabel.shownAt, clock.now, "label clock restarted when the HUD came back")
+        w24.equal(hud.actingLabel.shownAt, restarted, "label clock restarted with the new demonstration")
         w24.isTrue(redrewAfterUnhide, found: "last drawing at \(String(describing: hud.actingLabel.drawn?.at))",
                    expected: "a fresh drawing at \(clock.now) after the HUD came back")
-        report.record("W24", "hidden with its shortcut while the agent acts, the HUD takes the border away at once and brings it back at once, and draws no label meanwhile", w24)
+        report.record("W24", "hidden with its shortcut while the agent acts, the HUD takes the border away at once and keeps it off until a new demonstration", w24)
     }
 
     // MARK: C, settings
@@ -447,6 +449,7 @@ final class ActingCheck {
         w18.equal(hud.borderTarget, 0, "border wanted with border.performing off")
         w18.equal(bordersOnScreen, 0, "border windows on screen with border.performing off")
         settings.set("border.performing", 1)
+        Session.act()
         reach(within: 1) { self.hud.borderTarget == 1 }
         finishFade()
         w18.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen with border.performing on again")
@@ -524,16 +527,22 @@ final class ActingCheck {
         w7.isTrue(typing, found: "typing file: \(exists(typingPath)), mode \(hud.lastMode), plate hidden: \(hud.actingLabel.isHidden)", expected: "the HUD's own typing file, the mode typing, the plate hidden")
         w7.equal(hud.borderTarget, 0, "border wanted while typing")
         w7.equal(bordersOnScreen, 0, "border windows on screen while typing")
-        w7.equal(hud.stopButton.isHidden, false, "stop button hidden while typing")
+        w7.equal(hud.stopButton.isHidden, true, "stop button hidden while typing")
+        w7.equal(exists(demonstrationPath), false, "approval after typing")
         // Act: the draft is gone
         boxText("")
+        Session.act()
         let back = reach { !exists(typingPath) && self.hud.lastMode == "running" && !self.hud.actingLabel.isHidden && self.hud.borderTarget == 1 }
+        // Read the box before another fade tick can hide why an unfocused Draft held typing (issue 98).
+        let release = "typing file: \(exists(typingPath)), mode \(hud.lastMode), plate hidden: \(hud.actingLabel.isHidden), border wanted: \(hud.borderTarget)"
+            + ", characters \(hud.inputBox.text.count), key window \(hud.mirror.isKeyWindow), first responder \(hud.inputBox.hasFirstResponder)"
+            + ", marked \(hud.inputBox.textView.hasMarkedText()), draftHold \(hud.draftHold), announcements \(spoken.count - spokenBeforeTheEnd)"
         finishFade()
         // Assert
-        w7.isTrue(back, found: "typing file: \(exists(typingPath)), mode \(hud.lastMode), plate hidden: \(hud.actingLabel.isHidden), border wanted: \(hud.borderTarget)",
+        w7.isTrue(back, found: release,
                   expected: "no typing file, the mode running, the plate and the border back")
         w7.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen after typing")
-        report.record("W7", "while the user types in the Mirror neither the border nor the plate shows, and the stop button stays", w7)
+        report.record("W7", "while the user types in the Mirror neither the border nor the plate shows, and a new demonstration needs a new approval", w7)
 
         // W11, in between. Assert: typing takes the Mac away in the mode's own line; when it ends
         // while the agent acts, the takeover is said first, in one line with the status
@@ -541,6 +550,32 @@ final class ActingCheck {
         handoffSpoken.equal(saidWhenTypingBegan, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"], "lines spoken when the user left a draft")
         handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
                             "lines spoken when the user stopped typing while the agent acts")
+
+        // W207. Value: protects=issue 93, taking the keyboard ends permission at once;
+        //   fails_when=the refresh misses an empty Input box gaining and losing focus between ticks
+        var w207 = Expectation()
+        // Arrange: the demonstration just approved after W7 is visible.
+        let approved = reach { exists(demonstrationPath) && exists(demonstrationShownPath) }
+        let window = KeyWindowStandIn()
+        let savedIsKey = hud.mirrorIsKey
+        hud.mirrorIsKey = { window.isKey }
+        // Act: do not spin the run loop between these two focus changes.
+        boxKeyboard(true, window: window)
+        let typingBegan = exists(typingPath)
+        let revoked = !exists(demonstrationPath) && !exists(demonstrationShownPath)
+        boxKeyboard(false, window: window)
+        hud.mirrorIsKey = savedIsKey
+        // Assert
+        w207.equal(approved, true, "a visible demonstration before focus")
+        w207.equal(typingBegan, true, "typing as the empty Input box took the keyboard")
+        w207.equal(revoked, true, "approval and acknowledgment gone on focus")
+        w207.equal(exists(typingPath), false, "typing after the empty Input box gave the keyboard back")
+        w207.equal(exists(demonstrationPath), false, "approval after focus left")
+        w207.equal(exists(demonstrationShownPath), false, "acknowledgment after focus left")
+        report.record("W207", "an empty Input box taking and releasing the keyboard between refreshes ends the demonstration", w207)
+        // The next check presses Stop during a new demonstration.
+        Session.act()
+        reach { exists(demonstrationShownPath) }
     }
 
     // MARK: E, stopped
@@ -567,6 +602,8 @@ final class ActingCheck {
         w15.equal(slotWidth, slotBefore, "slot while stopped")
         // Act: the stop is cleared
         Session.stop(false)
+        w15.equal(exists(demonstrationPath), false, "approval after Stop")
+        Session.act()
         let back = reach { self.hud.lastActivity == .performing && !self.hud.actingLabel.isHidden && self.hud.borderTarget == 1 }
         finishFade()
         // Assert
@@ -598,7 +635,7 @@ final class ActingCheck {
         finishFade()
         Session.toolClass("other")
         let spokenBeforeTheStopCleared = spoken.count
-        // Act: the stop is cleared a moment later, well inside the six seconds for which acting is held
+        // Act: the stop is cleared a moment later
         Session.stop(false)
         let named = reach(within: 2) { self.badgeName == "状態：その他作業中" && !self.hud.stateBadge.isHidden }
         // Assert: a stop ends the hold, so the other work that follows it is not acting
@@ -613,17 +650,23 @@ final class ActingCheck {
 
         // W70. Value: protects=issue #7: pressing Stop writes turnId from state.json into control.jsonl, and
         //   pressing Stop shortcut or button again while bridge/stop is on, the turn still runs, and nothing
-        //   acknowledged the first stop re-sends {"cmd":"stop","turnId":...} instead of resuming or ignoring;
-        //   fails_when=turnId is missing, shortcut ignores the second press, or button clears stop before ack;
+        //   acknowledged the first stop re-sends it with the same time in control.jsonl and stop-at (issue 83);
+        //   fails_when=turnId or at is missing, shortcut ignores the second press, or button clears stop before ack;
         //   no_claim=real Carbon hot key event dispatch (HUD.requestStop and HUD.toggleStop are invoked directly)
         var w70 = Expectation()
-        func readControlRecords() -> [[String: String]] {
+        func readControlRecords() -> [NSDictionary] {
             guard let text = try? String(contentsOfFile: controlPath, encoding: .utf8) else { return [] }
             return text.split(separator: "\n").compactMap { line in
                 guard let data = line.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? NSDictionary else { return nil }
                 return obj
             }
+        }
+        // Check each press before the next one replaces stop-at.
+        func expectedStop() -> NSDictionary {
+            let stamp = Int((try? String(contentsOfFile: "\(bridgeDir)/stop-at", encoding: .utf8)) ?? "") ?? -1
+            w70.equal(stamp, hud.pendingInput.map { Int($0.at.timeIntervalSince1970 * 1000) }, "stop-at matches the press")
+            return ["cmd": "stop", "turnId": "turn-w70", "at": stamp]
         }
         try? FileManager.default.removeItem(atPath: controlPath)
         try? FileManager.default.removeItem(atPath: bridgeAckPath)
@@ -634,18 +677,20 @@ final class ActingCheck {
         let activationsBeforeW70 = mirrorActivations
         hud.requestStop()
         let afterFirst = readControlRecords()
+        let first = expectedStop()
         let pendingAfterFirst = hud.pendingInput
         hud.requestStop()
         let afterShortcutResend = readControlRecords()
+        let shortcut = expectedStop()
         hud.toggleStop()
         let afterButtonResend = readControlRecords()
+        let button = expectedStop()
         let activationsAfterW70 = mirrorActivations
         // Assert
-        let expectedStop = ["cmd": "stop", "turnId": "turn-w70"]
-        w70.equal(afterFirst, [expectedStop], "first stop record in control.jsonl carries turnId")
+        w70.equal(afterFirst, [first], "first stop record in control.jsonl carries turnId and at")
         w70.equal(pendingAfterFirst?.route == .stop && pendingAfterFirst?.delivered == nil, true, "first stop is pending and unacknowledged")
-        w70.equal(afterShortcutResend, [expectedStop, expectedStop], "Stop shortcut re-sends stop with turnId while unacknowledged")
-        w70.equal(afterButtonResend, [expectedStop, expectedStop, expectedStop], "Stop button re-sends stop with turnId instead of resuming while unacknowledged")
+        w70.equal(afterShortcutResend, [first, shortcut], "Stop shortcut re-sends stop with turnId and at while unacknowledged")
+        w70.equal(afterButtonResend, [first, shortcut, button], "Stop button re-sends stop with turnId and at instead of resuming while unacknowledged")
         w70.equal(isStopOn(), true, "bridge/stop stays on across unacknowledged stop re-sends")
         w70.equal(activationsAfterW70, activationsBeforeW70 + 3, "Stop and unacknowledged re-sends each focus the Mirror")
         report.record("W70", "unacknowledged Stop shortcut and button re-send stop with turnId from state.json while the turn still runs", w70)
@@ -891,8 +936,7 @@ final class ActingCheck {
         handoffSpoken.equal(Array(spoken[spokenBefore...]), [ActingRule.givesBackLine], "lines spoken when the agent gave the Mac back")
         report.record("W11", "VoiceOver hears who has the Mac: each takeover (at the start, after typing, after a cleared stop), the give-back, and a mode's own line when it takes the Mac away", handoffSpoken)
 
-        // W20. Arrange: the agent gave the Mac back a moment ago, well inside the six seconds for
-        // which acting is held between two performed steps
+        // W20. Arrange: the agent gave the Mac back a moment ago
         var w20 = Expectation()
         let spokenBeforeOtherWork = spoken.count
         // Act: a new turn does other work (its tool call is newer than the last action on screen)

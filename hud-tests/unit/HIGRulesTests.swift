@@ -840,6 +840,44 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(fromBad, String?.none, "a build that is a path")
         expect.equal(TimingRule.stageEvents, ["dw.in", "dw.out", "hud.page"], "the stage words")
     }
+
+    // Value: protects=issue 159, only the Pause that is still selected may close the Explainer;
+    //   fails_when=the HUD trusts index.json.current, reuses a number after a correction or hides on a read failure;
+    //   seam=visibility requests and the selected page's dw-data; no_claim=WebKit display timing
+    report.test("U435", "a delayed hide leaves the reader's selection and a corrected Pause visible") { expect in
+        // Arrange
+        let request = "hide-pause 3 abc-123\n"
+        let pause = #"<script id="dw-data">{"n":3,"buildId":"abc-123"}</script>"#
+        let corrected = #"<script id="dw-data">{"n":3,"buildId":"abc-456"}</script>"#
+        // Act
+        let same = ExplainerVisibilityRule.action(for: request, shown: 3) { pause }
+        let replacement = ExplainerVisibilityRule.action(for: request, shown: 3) { corrected }
+        let unreadable = ExplainerVisibilityRule.action(for: request, shown: 3) { nil }
+        var reads = 0
+        let previous = ExplainerVisibilityRule.action(for: request, shown: 2) { reads += 1; return pause }
+        // Assert
+        expect.equal(same, .hide, "the acknowledged Pause")
+        expect.equal(replacement, nil, "a correction with the same page number")
+        expect.equal(unreadable, nil, "no page file")
+        expect.equal(previous, nil, "the previous page selected by the reader")
+        expect.equal(reads, 0, "a different selection requires no page read")
+    }
+
+    // Value: protects=manual visibility commands stay independent of Pause receipts;
+    //   fails_when=manual requests read the page or a broken request changes visibility;
+    //   seam=the HUD's visibility decision; no_claim=the panel's ordering on screen
+    report.test("U436", "manual hide, show and back work without a page and malformed requests do nothing") { expect in
+        // Arrange
+        var reads = 0
+        let requests = ["hide", "show", "back", "hide-pause", "hide-pause 3 /", "hide-pause 3 abc extra", ""]
+        // Act
+        let actions = requests.map { request in
+            ExplainerVisibilityRule.action(for: request, shown: 3) { reads += 1; return nil }
+        }
+        // Assert
+        expect.equal(actions, [.hide, .show, .back, nil, nil, nil, nil], "only explicit commands apply")
+        expect.equal(reads, 0, "no page needed")
+    }
 }
 
 /// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).
@@ -933,6 +971,24 @@ func askWaiterTests(_ report: TestReport) {
         expect.equal(takenWhileWaiting, .taken, "an answer file gone, its dw still alive")
         expect.equal(waiting, .waiting, "an answer file there, its dw waiting")
         expect.equal(left, .takeBack, "an answer file there, no dw waiting for its card")
+    }
+
+    // Value: protects=issue 83, only the current answer may replace its status on the bar
+    //   fails_when=an older answer overwrites a typed Prompt or another card with the same label
+    //   seam=the input id the HUD checks before updating the bar
+    //   no_claim=the file handoff to dw
+    report.test("U443", "an older answer that settles leaves a newer Prompt's not-sent line") { expect in
+        // Arrange
+        let answer = AskNotificationRule.InputID.answer("card")
+        let prompt = AskNotificationRule.InputID.press(1)
+        // Act
+        let same = answer.belongsToAnswer("card")
+        let other = answer.belongsToAnswer("other")
+        let typed = prompt.belongsToAnswer("card")
+        // Assert
+        expect.equal(same, true, "the same card updates its line")
+        expect.equal(other, false, "a different card keeps its line")
+        expect.equal(typed, false, "a typed Prompt keeps its line")
     }
 }
 
@@ -1174,6 +1230,40 @@ func barChangeEffectTests(_ report: TestReport) {
 
 /// U373: which sentence the bar shows, and the age mark (`StatusLineRule`).
 func statusLineRuleTests(_ report: TestReport) {
+    // Value: protects=issue 83, a delivery failure in running mode with an older Answer;
+    //   fails_when=Answer progress replaces the warning or the warning symbol goes missing;
+    //   seam=the lines available to HUD.refresh; no_claim=the VoiceOver announcement
+    report.test("U462", "an unread or preparing Answer cannot hide a failed delivery on the Status bar") { expect in
+        // Arrange
+        let failure = (symbol: "exclamationmark.triangle.fill", sentence: "送れませんでした")
+        for progress in ["回答が届きました", "質問の回答を準備中"] {
+            // Act
+            let line = StatusLineRule.line(mode: "running", notDelivered: failure,
+                pending: ("text.bubble.fill", progress), layoutNotice: nil, noteNotice: nil,
+                cardLine: nil, statusText: "前の手順", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
+            // Assert
+            expect.equal(line, StatusLineChoice(symbol: "exclamationmark.triangle.fill", sentence: "送れませんでした", mark: nil), progress)
+        }
+    }
+
+    // Value: protects=issue 83, a blocked frame write while an unread Answer is on the bar;
+    //   fails_when=the restore warning expires behind the Answer or routine notices replace progress;
+    //   seam=the two kinds of Layout notice; no_claim=the file write
+    report.test("U463", "a failed Layout restore takes priority over Answer progress while an ordinary notice waits") { expect in
+        // Arrange
+        let progress = (symbol: "text.bubble.fill", sentence: "回答が届きました")
+        // Act
+        let warning = StatusLineRule.line(mode: "running", notDelivered: nil, pending: progress,
+            layoutNotice: "前の配置に戻せませんでした", layoutSymbol: "exclamationmark.triangle.fill",
+            noteNotice: nil, cardLine: nil, statusText: "", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
+        let ordinary = StatusLineRule.line(mode: "running", notDelivered: nil, pending: progress,
+            layoutNotice: "解除しました", noteNotice: nil, cardLine: nil, statusText: "", statusWritten: nil,
+            now: Date(), flowText: nil, typingSentence: "")
+        // Assert
+        expect.equal(warning, StatusLineChoice(symbol: "exclamationmark.triangle.fill", sentence: "前の配置に戻せませんでした", mark: nil), "failure")
+        expect.equal(ordinary.sentence, "回答が届きました", "ordinary notice")
+    }
+
     // Value: protects=issue 132, a sentence staying as if it were current, and issue 124's card: the bar shows the
     //   open card's line and returns to status.txt when no card is open; a sentence from status.txt carries
     //   （N 分前） from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none;

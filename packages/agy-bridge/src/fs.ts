@@ -41,6 +41,9 @@ export function resolvePaths(customHome?: string): BridgePaths {
     control: path.join(bridge, 'control.jsonl'),
     controlOffset: path.join(bridge, 'control.offset'),
     stop: path.join(bridge, 'stop'),
+    stopAt: path.join(bridge, 'stop-at'),
+    stopLock: path.join(bridge, 'stop.lock'),
+    stopLift: path.join(bridge, 'stop-lift.json'),
     owner: path.join(bridge, 'owner'),
     harness: path.join(bridge, 'harness'),
     watchGen: path.join(bridge, 'watch.gen'),
@@ -162,6 +165,125 @@ export function isHudAlive(p: BridgePaths, now = Date.now()): boolean {
 /** True when `bridge/stop` is explicitly `"on"`. */
 export function isStopOn(p: BridgePaths): boolean {
   return readTrimmed(p.stop) === 'on'
+}
+
+/**
+ * Recover a Stop even after a previous hook advanced control.offset.
+ * Only an active Stop needs this check. The HUD can publish either timestamp alone.
+ */
+export function activeStopAt(p: BridgePaths): number | undefined {
+  const at = fs.existsSync(p.stopAt) ? Number(fs.readFileSync(p.stopAt, 'utf8')) : undefined
+  if (!fs.existsSync(p.control)) return at
+  // Ignore an incomplete append. A resume ends the search for an earlier Stop.
+  const lines = fs.readFileSync(p.control, 'utf8').split('\n')
+  for (let i = lines.length - 2; i >= 0; i--) {
+    try {
+      const entry = JSON.parse(lines[i]!) as { cmd?: string; at?: number }
+      if (entry.cmd === 'resume') break
+      if (entry.cmd === 'stop') return typeof entry.at === 'number' ? Math.max(at ?? 0, entry.at) : at
+    } catch {
+      // Skip malformed lines just as the control cursor does.
+    }
+  }
+  return at
+}
+
+/**
+ * Lift an earlier Stop after a typed Prompt reaches Antigravity or the idle watcher.
+ *
+ * The HUD takes stop.lock to write both files. Like hold_lock in scripts/dw, Perl locks an
+ * inherited descriptor and this process keeps it open through the last write.
+ * @param promptAt - Milliseconds since 1970. Missing times keep the older HUD's behavior.
+ * @param controlAt - Time of the active Stop in control.jsonl even if the HUD could not write stop-at.
+ * @throws If the lock or the switch is unavailable. The caller keeps the delivered Prompt's ack.
+ */
+export function liftStop(p: BridgePaths, promptAt: number | undefined, controlAt?: number): void {
+  // A tie or an undated Prompt cannot supersede a known Stop.
+  if (controlAt !== undefined && (promptAt === undefined || promptAt <= controlAt)) return
+  // Nothing to lift: do not take a lock or rewrite the switch for a normal delivery.
+  if (!isStopOn(p)) return
+  const fd = fs.openSync(p.stopLock, 'a+', 0o600)
+  try {
+    execFileSync(
+      'perl',
+      ['-MFcntl=:flock', '-e', 'open(my $held, "+<&=", 3) or die $!; flock($held, LOCK_EX) or die $!;'],
+      { stdio: ['ignore', 'ignore', 'pipe', fd], timeout: 2000 },
+    )
+    if (!isStopOn(p)) return
+    // A blocked HUD can publish a press during the rename. A tie still belongs to Stop.
+    const newerPress = () => {
+      const at = activeStopAt(p)
+      return at !== undefined && (promptAt === undefined || !Number.isFinite(at) || at >= promptAt)
+    }
+    if (newerPress()) return
+    atomicWrite(p.stop, 'off')
+    // Keep Stop on when a racing press won or its timestamp cannot be verified.
+    let restore = true
+    try {
+      restore = newerPress()
+    } finally {
+      if (restore) atomicWrite(p.stop, 'on')
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** The Prompt left the inbox. Only the lift can be retried on a later invocation. */
+type PendingLift = { owner: string; gen: string; promptAt: number; remaining: number }
+const MAX_LIFT_RETRIES = 3
+
+/**
+ * Keep a failed lift across hook processes without rewinding the delivered inbox cursor.
+ * The delivery paths and retries run under bridge.lock, so watch.gen cannot change mid-write.
+ * @param remaining - Additional invocations that may attempt the lift.
+ * @throws If the lock or the switch is unavailable, for the delivery path to log.
+ */
+export function liftDeliveredPrompt(
+  p: BridgePaths,
+  owner: string,
+  promptAt: number | undefined,
+  controlAt?: number,
+  remaining = MAX_LIFT_RETRIES,
+): void {
+  try {
+    liftStop(p, promptAt, controlAt)
+  } catch (err) {
+    const gen = readTrimmed(p.watchGen)
+    // An undated delivery cannot prove it came after the latest press.
+    if (remaining > 0 && gen && promptAt !== undefined && Number.isFinite(promptAt)) {
+      atomicWrite(p.stopLift, JSON.stringify({ owner, gen, promptAt, remaining } satisfies PendingLift))
+    }
+    throw err
+  }
+}
+
+/**
+ * Consume one attempt under bridge.lock after draining the control stream.
+ * A fresh Stop with no timestamp cannot be compared. A dated one also gets checked under stop.lock.
+ */
+export function retryDeliveredPrompt(
+  p: BridgePaths,
+  owner: string,
+  freshStop?: { at: number | undefined },
+): void {
+  if (!fs.existsSync(p.stopLift)) return
+  const pending = readJson<PendingLift>(p.stopLift)
+  // Consume the attempt before taking the lock so a failing lock cannot leave a permanent retry.
+  fs.unlinkSync(p.stopLift)
+  if (
+    !pending ||
+    pending.owner !== owner ||
+    !pending.gen ||
+    !isSameOwnership(p, owner, pending.gen) ||
+    !Number.isFinite(pending.promptAt) ||
+    !Number.isInteger(pending.remaining) ||
+    pending.remaining < 1 ||
+    pending.remaining > MAX_LIFT_RETRIES ||
+    (freshStop && freshStop.at === undefined)
+  )
+    return
+  liftDeliveredPrompt(p, owner, pending.promptAt, freshStop?.at, pending.remaining - 1)
 }
 
 /** True while a live HUD holds the `typing` flag (user typing in the Mirror input box). */

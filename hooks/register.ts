@@ -1,7 +1,8 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+import { acceptPrompt, anchorAnswers, answerState, endAnswer, restoreAnswers, screenContext, stagePrompt, waitForAnswer } from './answers'
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
-import { actsOnAnApp, startsAWalkthrough, waitsWhileTyping } from './commands'
+import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsForUser, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
   parseRulesList,
@@ -46,13 +47,16 @@ import {
  * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row }`
  *                                    (rulesRecord.ts keeps it; `dw rules` and `dw start` read it; on Antigravity its
  *                                    bridge writes the same file, and `bridge/rules-failed.json` beside it)
- * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box, and `{"text": "...", "card": true}`
+ * - `bridge/inbox.jsonl`   HUD → mod  `{"at": ms, "text": "..."}` lines typed in the HUD's message box, and `{"at": ms, "text": "...", "card": true}`
  *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
- * - `bridge/control.jsonl` HUD → mod  `{"cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
+ * - `bridge/control.jsonl` HUD → mod  `{"at": ms, "cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
  * - `bridge/stop`          both       "on" / "off": the one source of truth for stop
+ * - `bridge/stop-at`       HUD → mod  ms since 1970 of the last Stop, including one whose control line failed
+ * - `bridge/stop.lock`     both       flock while the HUD sets Stop or a Bridge decides to lift it
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
+ * - `bridge/ask-started`   dw → mod   session id, pid, card id and --until-answered flag at wait entry
  * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session.
  *                                    Never written past a message whose failure is not yet in
  *                                    `bridge/inbox-failed.json`
@@ -86,6 +90,8 @@ type Paths = {
   inbox: string
   control: string
   stop: string
+  stopAt: string
+  stopLock: string
   owner: string
   log: string
   errors: string
@@ -117,7 +123,7 @@ type RulesTries = {
    */
   toldAtRequest: number | undefined
 }
-type RunningTool = { id: number; toolClass: ToolClass; startedAt: number }
+type RunningTool = { id: number; toolClass: ToolClass; startedAt: number; checkWait?: () => Promise<void> }
 /** A HUD message the Bridge gave up, as `bridge/inbox-failed.json` names it: its text, and where its line stands in the inbox. */
 type GivenUp = { at: number; startOffset: number; offset: number; text: string; card: boolean }
 /** How many given-up messages `bridge/inbox-failed.json` names: the HUD remembers as many inputs. */
@@ -132,10 +138,14 @@ const S = {
   controlOffset: -1,
   // A new turn can start before its Prompt returns. Track each submission until its cursor is saved.
   pendingPrompts: new Map<StopBoundary, string>(),
+  // A re-entrant prompt.submit for this plugin's own delivery already has its original Stop boundary.
+  submitting: undefined as string | undefined,
   // A queued Prompt cannot retire its predecessor's Stop until that turn ends.
   queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number; lift: boolean } | undefined,
   // Completion can be the first and only writer. A failed lift still belongs to this Prompt.
   retryLift: undefined as { boundary: StopBoundary; ownerKey: string } | undefined,
+  // The off write can succeed and then lose the race to a new Stop. Until repaired, keep tools stopped.
+  retryCorrection: undefined as { boundary: StopBoundary; ownerKey: string; through: number } | undefined,
   // A tool and the control poll can both see the same Stop before the turn ends.
   abort: undefined as { turnId: string; done: Promise<boolean> } | undefined,
   anchoredOwnerKey: undefined as string | undefined,
@@ -186,6 +196,8 @@ function resetSessionState() {
   S.pendingPrompts.clear()
   S.queuedPrompt = undefined
   S.retryLift = undefined
+  S.submitting = undefined
+  S.retryCorrection = undefined
   S.abort = undefined
   S.anchoredOwnerKey = undefined
   S.controlAnchoredKey = undefined
@@ -229,6 +241,8 @@ async function paths($: EngineInterface): Promise<Paths> {
     inbox: `${bridge}/inbox.jsonl`,
     control: `${bridge}/control.jsonl`,
     stop: `${bridge}/stop`,
+    stopAt: `${bridge}/stop-at`,
+    stopLock: `${bridge}/stop.lock`,
     owner: `${bridge}/owner`,
     log: `${bridge}/mod.log`,
     errors: `${bridge}/errors.txt`,
@@ -292,8 +306,9 @@ async function logLoaded($: EngineInterface) {
   await $.fs.write(log, lines.slice(-50).join('\n') + '\n')
 }
 
-/** Read the shared stop switch; hooks and timers may not share memory, so the file decides. */
+/** Honor a racing Stop until its switch write succeeds. Otherwise the shared file decides. */
 async function isStopOn($: EngineInterface): Promise<boolean> {
+  if (S.retryCorrection) return true
   try {
     const { stop } = await paths($)
     return (await $.fs.exists(stop)) && String(await $.fs.read(stop)).trim() === 'on'
@@ -502,7 +517,10 @@ async function abortRunningTurn($: EngineInterface) {
   // Share an in-flight abort. Allow retries if the engine could not end the turn.
   if (S.abort?.turnId === turnId) return S.abort.done
   const done = $.turn.abort({ turnId }).then(
-    () => true,
+    () => {
+      if (S.runningTurn === turnId) endAnswer('stop', turnId)
+      return true
+    },
     async (err: unknown) => {
       if (S.abort?.turnId === turnId) S.abort = undefined
       await appendError($, p.errors, `turn.abort(${turnId}) failed: ${String(err)}`)
@@ -586,8 +604,6 @@ const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|\.config\/deskt
  */
 const SKILL_COMMAND =
   /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*(?:skills|repository)\/desktop-walkthrough(?=\/*(?:[\s'";&|)]|$))|\bStatusHUD\b|\bDW_HOME=/
-/** A Bash command that blocks until the user answers on the HUD. */
-const WAIT_COMMAND = /(^|[\s;&|(/])dw["']?\s+(wait-user|ask)\b|\$\{?DW\}?["']?\s+(wait-user|ask)\b/
 /** Tools that exist to wait: for the user, for a timer, for a background task. */
 const WAITING_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'Monitor', 'ScheduleWakeup'])
 
@@ -614,7 +630,7 @@ export function classifyTool(tool: string, input: Record<string, unknown>): Tool
   if (tool === 'Bash') {
     const command = text('command')
     // A wait in the background returns at once: the agent goes on working
-    if (input.run_in_background !== true && WAIT_COMMAND.test(command)) return 'waiting'
+    if (input.run_in_background !== true && waitsForUser(command)) return 'waiting'
     return SKILL_COMMAND.test(command.replace(MARKETPLACE_INSTALL, 'repository/desktop-walkthrough')) ? 'skill' : 'other'
   }
   const target = text('file_path') || text('path') || text('notebook_path')
@@ -790,8 +806,8 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
   }
 }
 
-type PolledStop = { ownerKey: string; endOffset: number }
-type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifted?: boolean }
+type PolledStop = { ownerKey: string; endOffset: number; at?: number }
+type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifted?: boolean; promptAt?: number }
 
 /**
  * Check whether the control poll handled a newer press while a Prompt was pending.
@@ -799,16 +815,19 @@ type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: 
  */
 function polledNewerStop(boundary: StopBoundary, ownerKey: string) {
   const last = S.lastStop
-  return last !== undefined && last !== boundary.lastStop && (last.ownerKey !== ownerKey || last.endOffset > boundary.controlSize)
+  if (!last) return false
+  // A Stop may have reached the control poll between sending and reading a Mirror Prompt.
+  if (last.ownerKey === ownerKey && last.at !== undefined && boundary.promptAt !== undefined && last.at >= boundary.promptAt) return true
+  return last !== boundary.lastStop && (last.ownerKey !== ownerKey || last.endOffset > boundary.controlSize)
 }
 
 /** Current byte length of `control.jsonl` (0 if absent, -1 on non-ENOENT error), paired with the last Stop that the poller saw. */
-async function captureStopBoundary($: EngineInterface, controlPath: string): Promise<StopBoundary> {
+async function captureStopBoundary($: EngineInterface, controlPath: string, promptAt?: number): Promise<StopBoundary> {
   const { lastStop, runningTurn } = S
   try {
-    return { controlSize: (await $.fs.stat(controlPath)).size, lastStop, runningTurn }
+    return { controlSize: (await $.fs.stat(controlPath)).size, lastStop, runningTurn, promptAt }
   } catch (err: unknown) {
-    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, lastStop, runningTurn }
+    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, lastStop, runningTurn, promptAt }
   }
 }
 
@@ -877,9 +896,114 @@ function liftStopIfSuperseded(
   aborted = false,
 ) {
   S.stopWriteChain = S.stopWriteChain
-    .then(() => applyAcceptedPrompt($, p, boundary, ownerKey, requireLiveHud, aborted))
+    .then(async () => {
+      // A newer Prompt can lift the Stop only after the previous write has been repaired.
+      await retryCorrection($, p)
+      if (S.retryCorrection) S.retryLift = { boundary, ownerKey }
+      else await applyAcceptedPrompt($, p, boundary, ownerKey, requireLiveHud, aborted)
+    })
     .catch(() => undefined)
   return S.stopWriteChain
+}
+
+/**
+ * Change the switch for an accepted Prompt while the HUD cannot publish a competing Stop.
+ *
+ * Perl holds stop.lock until this hook closes its input. A missing timestamp keeps the
+ * old HUD's control-cursor check. A Stop in the Prompt's millisecond stays on.
+ * @param through - Last complete byte the Prompt can retire, captured before waiting for the lock.
+ * @param correct - Recheck a racing Stop after the initial off write already succeeded.
+ * @returns The last switch value written, or undefined if a newer press or owner won.
+ * @throws When the lock or switch is unavailable so the next poll or tool call retries.
+ */
+async function writeStopFlag(
+  $: EngineInterface,
+  p: Paths,
+  boundary: StopBoundary,
+  ownerKey: string,
+  through: number,
+  correct = false,
+): Promise<'on' | 'off' | undefined> {
+  const { token } = await $.process.open({
+    argv: [
+      '/usr/bin/perl', '-MFcntl=:flock', '-e',
+      'open(my $lock, "+>>", $ARGV[0]) or die $!; alarm(2); flock($lock, LOCK_EX) or die $!; alarm(0); $|=1; print "1"; scalar <STDIN>;',
+      p.stopLock,
+    ],
+  })
+  try {
+    const ready = await $.process.read({ token })
+    if (!('text' in ready) || ready.stream !== 'stdout' || ready.text !== '1') throw new Error('Could not acquire stop.lock')
+    // A blocked HUD still publishes the press time, even if it cannot append a control line.
+    const newerPress = async () => {
+      if (boundary.promptAt === undefined || !(await $.fs.exists(p.stopAt))) return false
+      const at = Number(await $.fs.read(p.stopAt))
+      return !Number.isFinite(at) || at >= boundary.promptAt
+    }
+    // A HUD that cannot lock still appends before it writes. Recheck even if the switch is now off.
+    const verify = async (flag: 'off' | 'on') => {
+      for (;;) {
+        const after = await readNewLines($, p.control, through)
+          .catch(() => readNewLines($, p.control, through))
+          .catch(() => undefined)
+        const last = after?.lines.filter(item => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume').at(-1)
+        const uncertain = !after || after.reset || after.lines.some(item => !item.complete)
+        // If Stop raced the final write, restore its switch. A later explicit resume still wins.
+        const pressed = last ? last.parsed?.cmd === 'stop' : await newerPress().catch(() => true)
+        const expected = uncertain || pressed ? 'on' : 'off'
+        if (expected === flag) {
+          S.retryCorrection = undefined
+          return flag
+        }
+        S.retryCorrection = { boundary, ownerKey, through }
+        if (!(await isSameOwner($, p, ownerKey))) return
+        await $.fs.write(p.stop, expected)
+        flag = expected
+      }
+    }
+    // A failed correction needs the current flag and control records, not another lift.
+    if (correct) return await verify(String(await $.fs.read(p.stop)).trim() === 'on' ? 'on' : 'off')
+    // The control poll can lag behind the inbox, and stop-at can fail independently of the line.
+    // While a poll is in flight its in-memory offset may already include an unprocessed press.
+    let start = through
+    if (through > 0 && boundary.promptAt !== undefined) {
+      const offset = S.controlAnchoredKey === ownerKey && !S.controlPolling
+        ? S.controlOffset
+        : (await anchorStream($, p, ownerKey, 'control')).offset
+      start = Math.min(through, offset)
+      // A reloaded Bridge can have a committed cursor but no lastStop. Read this walkthrough's
+      // earlier presses for their timestamps only. The poll cursor must never move backwards.
+      if (start > 0 && S.lastStop?.ownerKey !== ownerKey) {
+        start = await walkthroughOffset($, p, 'control', start)
+      }
+    }
+    const pending = await readNewLines($, p.control, start)
+    if (pending.reset || pending.offset < through) return
+    let activeStopAt: number | undefined
+    for (const item of pending.lines) {
+      if (!item.complete) return
+      if (item.parsed?.cmd === 'stop') {
+        // A Stop past the captured boundary always wins, including one from an older HUD.
+        if (item.endOffset > through) return
+        activeStopAt = typeof item.parsed.at === 'number' ? item.parsed.at : undefined
+      } else if (item.parsed?.cmd === 'resume') {
+        activeStopAt = undefined
+      }
+    }
+    if (activeStopAt !== undefined && boundary.promptAt !== undefined && activeStopAt >= boundary.promptAt) return
+    if (String(await $.fs.read(p.stop)).trim() !== 'on') return
+    if (await newerPress()) return
+    // A reload before the next poll must not replay the prefix this Prompt supersedes.
+    if (!(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
+    if (through > 0) {
+      await $.fs.write(cursorPath(p, ownerKey, 'lift'), JSON.stringify({ owner: ownerKey, offset: through }))
+      if (!(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
+    }
+    await $.fs.write(p.stop, 'off')
+    return await verify('off')
+  } finally {
+    await $.process.close({ token }).catch(() => undefined)
+  }
 }
 
 /**
@@ -926,34 +1050,16 @@ async function applyAcceptedPrompt(
     }
     return
   }
-  // A reload can precede the next poll, even if the regular control cursor cannot be saved.
-  // Persist just the superseded prefix before publishing off. Never include a later press.
+  let flag: 'on' | 'off' | undefined
   try {
-    if (through > 0) {
-      await $.fs.write(cursorPath(p, ownerKey, 'lift'), JSON.stringify({ owner: ownerKey, offset: through }))
-      if (!(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
-    }
-    await $.fs.write(p.stop, 'off')
+    flag = await writeStopFlag($, p, boundary, ownerKey, through)
   } catch {
-    S.retryLift = { boundary, ownerKey }
+    // Completion can be the only writer. Retry a failed lock or write with the original Prompt boundary.
+    if (!S.retryCorrection) S.retryLift = { boundary, ownerKey }
     return
   }
+  if (flag === undefined) return
   if (S.retryLift?.ownerKey === ownerKey && S.retryLift.boundary.controlSize <= through) S.retryLift = undefined
-  // The HUD appends before writing its flag. Check even a corrective write for
-  // a later press, and never claim a Stop beyond the Prompt's captured offset.
-  let flag: 'off' | 'on' = 'off'
-  for (;;) {
-    const after = await readNewLines($, p.control, through)
-      .catch(() => readNewLines($, p.control, through))
-      .catch(() => undefined)
-    const last = after?.lines.filter(item => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume').at(-1)
-    const uncertain = !after || after.reset || after.lines.some(item => !item.complete)
-    const expected = uncertain || last?.parsed?.cmd === 'stop' ? 'on' : 'off'
-    if (expected === flag) break
-    if (!(await isSameOwner($, p, ownerKey))) return
-    flag = expected
-    await $.fs.write(p.stop, flag)
-  }
   boundary.lifted = true
   if (flag === 'on') return
   await commitSupersededControls($, p, ownerKey, boundary, through)
@@ -983,11 +1089,30 @@ export function isStaleStopCommand(
   return cmdTurnId !== runningTurn
 }
 
+/** Retry the interrupted correction inside the switch write chain, without replaying the lift. */
+async function retryCorrection($: EngineInterface, p: Paths) {
+  const pending = S.retryCorrection
+  if (!pending) return
+  const owner = await ownerGenerationKey($, p.owner)
+  // A transient stat error is not evidence that the owner changed.
+  if (owner === undefined) return
+  if (owner !== pending.ownerKey) {
+    S.retryCorrection = undefined
+    return
+  }
+  await writeStopFlag($, p, pending.boundary, owner, pending.through, true).catch(() => undefined)
+}
+
 /**
  * Retry a failed lift before polling or gating the next tool. Reuse the original boundary so
  * both a change of owner and a later Stop still win, even when the old turn has ended.
  */
 async function retryFailedLift($: EngineInterface, p: Paths) {
+  if (S.retryCorrection) {
+    S.stopWriteChain = S.stopWriteChain.then(() => retryCorrection($, p)).catch(() => undefined)
+    await S.stopWriteChain
+    if (S.retryCorrection) return
+  }
   const retry = S.retryLift
   if (!retry) return
   // Concurrent callers join the serialized writes. A second failed write installs a new retry.
@@ -1000,7 +1125,7 @@ async function pollControl($: EngineInterface) {
   const ownerKey = S.controlAnchoredKey
   if (ownerKey === undefined || ownerKey !== S.anchoredOwnerKey) return
   const p = await paths($)
-  if (S.retryLift) {
+  if (S.retryCorrection || S.retryLift) {
     await retryFailedLift($, p)
     // A persistent write failure cannot turn the old press into an abort of the new turn.
     if (S.retryLift || S.controlAnchoredKey !== ownerKey) return
@@ -1055,7 +1180,8 @@ async function pollControl($: EngineInterface) {
       if (
         [...S.pendingPrompts].some(
           ([boundary, owner]) =>
-            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize,
+            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize &&
+            !(typeof c.at === 'number' && boundary.promptAt !== undefined && c.at >= boundary.promptAt),
         )
       ) {
         await commitCursor($, p, ownerKey, 'control')
@@ -1075,7 +1201,7 @@ async function pollControl($: EngineInterface) {
       // A Prompt can start its own turn while the owner and flag are read.
       if (S.controlAnchoredKey !== ownerKey) return
       if (target !== S.runningTurn || S.controlOffset > item.endOffset) continue
-      S.lastStop = { ownerKey, endOffset: item.endOffset }
+      S.lastStop = { ownerKey, endOffset: item.endOffset, at: typeof c.at === 'number' ? c.at : undefined }
       S.runningTools = []
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
       const aborted = await abortRunningTurn($)
@@ -1192,9 +1318,16 @@ async function anchorStream($: EngineInterface, p: Paths, ownerKey: string, kind
     }
   }
   if (resumed >= 0) return { offset: resumed, resumed: true }
+  return { offset: await walkthroughOffset($, p, kind, size), resumed: false }
+}
+
+/** Read dw start's boundary for the first poll and for Stop recovery after a reload.
+ * @param limit - Furthest byte this read can use, also the fallback for an absent or invalid offset.
+ */
+async function walkthroughOffset($: EngineInterface, p: Paths, kind: 'inbox' | 'control', limit: number) {
   const start = (await readTextIfThere($, `${p.bridge}/${kind}.offset`))?.trim() ?? ''
-  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), resumed: false }
-  return { offset: size, resumed: false }
+  const offset = Number(start)
+  return /^\d+$/.test(start) && Number.isSafeInteger(offset) && offset <= limit ? offset : limit
 }
 
 /** A reload keeps the failure list that goes with the inbox cursor. */
@@ -1316,6 +1449,7 @@ async function pollInbox($: EngineInterface) {
     if (inbox.reset) {
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
+      anchorAnswers(ownerKey)
       // The inbox starts over: the places of the lines that were given up mean nothing in it
       S.inboxGivenUp = []
     }
@@ -1356,32 +1490,53 @@ async function pollInbox($: EngineInterface) {
       await commitInboxCursor($, p, ownerKey)
       continue
     }
+    const context = screenContext(item.parsed)
     let droppedCard = false
     let stopBoundary: StopBoundary | undefined
     // True while this delivery's typed message waits for its answer in the timing log (timing.ts)
     let awaitsReply = false
     try {
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
+        // A Stop arriving during append still applies to this Prompt.
+        const afterTurn = S.abort?.turnId === S.runningTurn ? S.runningTurn : undefined
+        // turn.step can start before append resolves. Keep the attempt private until accepted.
+        if (!isCard) {
+          stagePrompt(item.startOffset, text, item.parsed, afterTurn)
+          awaitTimingReply()
+          awaitsReply = true
+        }
         // Mid-turn: reaches the agent with its next request, like a message typed while it works
         const result = (await $.session.append({
-          message: { type: 'user', content: [{ type: 'text', text: `The user sent this message from the HUD while you were working:\n${text}` }] },
+          message: {
+            type: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `The user sent this message from the HUD while you were working:\n${text}${context}`,
+              },
+            ],
+          },
         })) as { deny?: string } | undefined
         if (result?.deny !== undefined) {
           throw new Error(`session.append denied: ${result.deny}`)
         }
-        // For dw timing: the answer to a typed message comes with the model's next request
-        if (!isCard) awaitTimingReply()
+        if (!isCard && S.inboxAnchoredKey === ownerKey) acceptPrompt()
       } else if (isCard && (await isStopOn($))) {
         // Stop came since the look above: the card's press is dropped here too, never submitted as a Prompt
         droppedCard = true
       } else {
         // Idle (or stopped): snapshot Stop boundary before submit so a Stop pressed while pending is preserved
-        if (!isCard) stopBoundary = await captureStopBoundary($, p.control)
+        if (!isCard) {
+          const at = typeof item.parsed.at === 'number' ? item.parsed.at : undefined
+          stopBoundary = await captureStopBoundary($, p.control, at)
+        }
         // For dw timing: armed right before the prompt goes, as the turn it starts can ask the model before
         // the submission returns; taken back below when the prompt is dropped or fails
         if (!isCard) {
           awaitTimingReply()
           awaitsReply = true
+          const afterTurn = stopBoundary && !polledNewerStop(stopBoundary, ownerKey) ? stopBoundary.runningTurn : undefined
+          stagePrompt(item.startOffset, text, item.parsed, afterTurn)
         }
         // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
         // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
@@ -1389,12 +1544,21 @@ async function pollInbox($: EngineInterface) {
         const prompt = text.startsWith('/') ? `[HUD] ${text}` : text
         // The engine may start the typed Prompt before it returns from submit.
         if (stopBoundary) S.pendingPrompts.set(stopBoundary, ownerKey)
-        const result = (await $.prompt.submit({ text: prompt, asUser: true })) as { drop?: unknown } | undefined
-        if (result?.drop !== undefined) throw new Error('prompt.submit dropped')
+        S.submitting = prompt + context
+        try {
+          const result = (await $.prompt.submit({ text: S.submitting, asUser: true })) as { drop?: unknown } | undefined
+          if (result?.drop !== undefined) throw new Error('prompt.submit dropped')
+        } finally {
+          S.submitting = undefined
+        }
+        if (!isCard && S.inboxAnchoredKey === ownerKey) acceptPrompt()
       }
     } catch (err: unknown) {
       if (stopBoundary) S.pendingPrompts.delete(stopBoundary)
-      if (awaitsReply) forgetTimingReply()
+      if (awaitsReply) {
+        if (S.inboxAnchoredKey === ownerKey) acceptPrompt(true)
+        forgetTimingReply()
+      }
       // Do not touch retry/cursor state if ownership moved to a newer generation while delivery was pending
       if (S.inboxAnchoredKey !== ownerKey) return
       if (S.inboxFailedOffset === item.startOffset) {
@@ -1481,6 +1645,8 @@ export const register: Register = on => {
     // control polling runs independently of inbox IO/prompt submissions so Stop always aborts immediately.
     $.clock.every(100, () => {
       if (!S.wasActive) return
+      // A foreground wait can last minutes. End its Answer while the card is still open.
+      for (const tool of S.runningTools) void tool.checkWait?.().catch(() => undefined)
       if (!S.controlPolling && S.controlAnchoredKey !== undefined && S.controlAnchoredKey === S.anchoredOwnerKey) {
         S.controlPolling = true
         void pollControl($)
@@ -1539,6 +1705,9 @@ export const register: Register = on => {
         const taking = !S.wasActive || S.anchoredOwnerKey !== ownerKey
         if (S.anchoredOwnerKey !== ownerKey) {
           S.anchoredOwnerKey = ownerKey
+          if (S.retryCorrection?.ownerKey !== ownerKey) S.retryCorrection = undefined
+          // Keep the previous live file through a failed cursor or Answer read and the next retry.
+          anchorAnswers(undefined)
           // A Prompt may already have set this generation's control cursor.
           if (S.controlAnchoredKey !== ownerKey) S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
@@ -1571,6 +1740,7 @@ export const register: Register = on => {
             S.ackUnwritten = {}
             S.inboxCursorOnFile = undefined
             if (anchor.givenUp === undefined) {
+              anchorAnswers(ownerKey)
               // A new walkthrough: what the last one could not deliver is not its business, and the messages'
               // texts do not stay on file behind it
               S.inboxGivenUp = []
@@ -1585,8 +1755,20 @@ export const register: Register = on => {
             // Keep inbox polling disabled until inbox.jsonl anchors on a later 600 ms tick
           }
         }
+        // Only the cursor gates delivery. Keep retrying saved Answers independently so a failed
+        // live read neither stops the inbox nor lets the 200 ms writer replace unread history.
+        let history: { live: string | undefined } | undefined
+        if (S.inboxAnchoredKey === ownerKey && !answerState()) {
+          try {
+            // A confirmed missing file finishes restoration. An I/O error leaves it pending.
+            history = { live: await readTextIfThere($, p.bridge + '/mirror-live.json') }
+          } catch {
+            // New Prompts and replies stay in memory until this owner's live file is readable.
+          }
+        }
         // Re-verify generation and active ownership after anchoring awaits before writing shared files
         if (S.anchoredOwnerKey !== ownerKey || !(await isSameActiveOwner($, p, ownerKey))) return
+        if (history && S.inboxAnchoredKey === ownerKey) restoreAnswers(ownerKey, S.inboxOffset, history.live)
         if (taking) {
           // Publish currently executing root tools (or remove any leftover marker from a prior session)
           await syncToolRunning($, p, ownerKey)
@@ -1648,6 +1830,7 @@ export const register: Register = on => {
       S.queuedPrompt = undefined
       S.runningTurn = undefined
       S.runningTools = []
+      endAnswer(S.abort?.turnId === e.turnId ? 'stop' : 'turn', e.turnId)
       noteTurnComplete()
       noteTimingTurnEnd($)
       // The turn may finish between control polls. Save the cursor before the next turn or a reload.
@@ -1679,10 +1862,13 @@ export const register: Register = on => {
 
   // A prompt from the person (typed or sent from the HUD) lifts a prior stop once accepted, in the owning session only
   on('prompt.submit', async ($, e, next) => {
+    // pollInbox handles this submission once, at its original send time. A matching chat stays independent.
+    if (e.origin?.kind === 'plugin' && e.origin.name === $.plugin.name && e.text === S.submitting) return next(e)
+    const promptAt = Date.now()
     const p = await paths($)
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
-    const boundary = ownedBefore ? await captureStopBoundary($, p.control) : undefined
+    const boundary = ownedBefore ? await captureStopBoundary($, p.control, promptAt) : undefined
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
@@ -1722,11 +1908,14 @@ export const register: Register = on => {
     }
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
     if (e.agentId === undefined && (await isOwner($))) {
-      if (S.retryLift) await retryFailedLift($, await paths($))
+      if (S.retryCorrection || S.retryLift) await retryFailedLift($, await paths($))
       if (await isStopOn($)) {
         await abortRunningTurn($)
         return { deny: `${$.plugin.name}: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.` }
       }
+      // Require a visible result before Bash can repeat a failed action.
+      const refusal = actionRefusal(command)
+      if (refusal !== undefined) return { deny: refusal }
       // A command that acts on another app runs only while the rules of the walkthrough are in force (whether a
       // HUD runs or not: a walkthrough whose HUD did not start needs its rules all the more)
       if (actsOnAnApp(command)) {
@@ -1775,14 +1964,38 @@ export const register: Register = on => {
       toolClass: classifyTool(e.tool, input) ?? 'other',
       startedAt: Date.now(),
     }
+    if (entry.toolClass === 'waiting' && e.tool === 'AskUserQuestion') endAnswer('wait')
     S.runningTools.push(entry)
     if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)
+    // A foreground command can reject before waiting. Only dw knows when it entered the wait.
+    if (entry.toolClass === 'waiting' && e.tool === 'Bash') {
+      const finish = waitForAnswer()
+      const owner = S.anchoredOwnerKey
+      if (finish && owner) {
+        const path = p.bridge + '/ask-started'
+        const session = await $.session.id()
+        const before = await readTextIfThere($, path).catch(() => null)
+        const endless = String(input.command).includes('--until-answered')
+        if (before !== null) entry.checkWait = async () => {
+          const stamp = await readTextIfThere($, path)
+          if (!stamp || stamp === before) return
+          const [sid, pid, card, until] = stamp.split(' ')
+          // An unrelated session or a background --until-answered monitor cannot end this Answer.
+          if (sid !== session || !pid || !card || until !== (endless ? '1' : '0')) return
+          if (!(await isSameOwner($, p, owner)) || !S.runningTools.includes(entry)) return
+          entry.checkWait = undefined
+          finish()
+        }
+      }
+    }
     // For dw timing: when the call began and ended, with its class and nothing else (timing.ts)
     noteTimingTool($, 'tool.start', entry.toolClass)
     try {
       return await next(e)
     } finally {
       noteTimingTool($, 'tool.end', entry.toolClass)
+      // A quick press can finish the wait between ticks.
+      await entry.checkWait?.().catch(() => undefined)
       const idx = S.runningTools.findIndex(item => item.id === entry.id)
       if (idx >= 0) S.runningTools.splice(idx, 1)
       if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)

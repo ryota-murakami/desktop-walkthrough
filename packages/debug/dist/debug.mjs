@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import crypto, { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // src/backend.ts
 /**
@@ -120,6 +120,39 @@ var PROCESS_LOOK_TIMEOUT_MS = 2e3;
 */
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+// src/demonstration.ts
+/** Carries dw's interruption through attach rollback and each parallel session cleanup to main. */
+var DemonstrationInterrupted = class extends Error {
+	status;
+	constructor(status) {
+		super("the demonstration ended");
+		this.status = status;
+	}
+};
+/**
+* Check the original dw act request before moving IDE focus, launching or closing a Debug browser.
+* The IDE may have waited for a reply since the dispatcher's last check. Ask dw to run its own
+* yield_to_user again so a new approval in the same turn cannot replace the original one.
+*
+* @throws DemonstrationInterrupted on Stop (130), withdrawn approval or an unavailable check (75).
+*/
+function requireDemonstration() {
+	if (process.env["DW_DEBUG_DEMONSTRATION"] === void 0) return;
+	try {
+		execFileSync(path.resolve(import.meta.dirname, "../../../scripts/dw"), ["--check-demonstration"], {
+			stdio: [
+				"ignore",
+				"ignore",
+				"inherit"
+			],
+			timeout: PROCESS_LOOK_TIMEOUT_MS
+		});
+	} catch (error) {
+		const status = isRecord(error) ? error["status"] : void 0;
+		if (status !== 75 && status !== 130) process.stderr.write("dw: could not confirm the demonstration. Check the HUD and run dw act again.\n");
+		throw new DemonstrationInterrupted(status === 130 ? 130 : 75);
+	}
 }
 // src/utils/readNumber.ts
 /**
@@ -358,7 +391,7 @@ function resultOf(answer, what) {
 async function closeBrowser(port) {
 	const socketAddress = await browserSocket(port);
 	if (socketAddress === null) return false;
-	return new Promise((resolve) => {
+	return new Promise((resolve, reject) => {
 		const socket = new WebSocket(socketAddress);
 		const finish = (wasTaken) => {
 			clearTimeout(timer);
@@ -366,10 +399,19 @@ async function closeBrowser(port) {
 			resolve(wasTaken);
 		};
 		const timer = setTimeout(() => finish(false), BROWSER_CLOSE_TIMEOUT_MS);
-		socket.addEventListener("open", () => socket.send(JSON.stringify({
-			id: 1,
-			method: "Browser.close"
-		})));
+		socket.addEventListener("open", () => {
+			try {
+				requireDemonstration();
+				socket.send(JSON.stringify({
+					id: 1,
+					method: "Browser.close"
+				}));
+			} catch (error) {
+				clearTimeout(timer);
+				socket.close();
+				reject(error);
+			}
+		});
 		socket.addEventListener("message", () => finish(true));
 		socket.addEventListener("close", () => finish(true));
 		socket.addEventListener("error", () => finish(false));
@@ -756,6 +798,7 @@ async function closeLeftoverIdeBrowser(profile, options = {}) {
 			const port = debuggingPort(profileDir);
 			if (port !== null) await host.closeThroughPort(port);
 			if (!await isGoneWithin(runs, 5e3, host)) {
+				requireDemonstration();
 				host.terminate(pid);
 				if (!await isGoneWithin(runs, 2e3, host)) throw new DebugError("DEBUG_BROWSER", `the Chrome the IDE opened for an earlier debug session (pid ${pid}) does not quit: quit it by hand, then run this command again`);
 			}
@@ -1367,6 +1410,7 @@ var JetBrainsBackend = class {
 	}
 	async start(config) {
 		const before = (await this.liveSessions(config)).map((session) => session.sessionId);
+		requireDemonstration();
 		let answer = {};
 		let brokenConnection = null;
 		try {
@@ -3678,9 +3722,13 @@ async function attach(context, args) {
 				return attached;
 			});
 		} catch (error) {
-			const isStopped = await backend.stop(started.sessionId).then(() => true, () => false);
+			const stopFailure = await stopSession(backend, claimed, started.sessionId).catch((failure) => failure);
 			await takeBack(context, backend, placed.set, project);
-			if (!isStopped) context.warn(`debug attach: "${started.config}" still runs in the IDE and dw has no record of it: stop it there`);
+			if (stopFailure instanceof DemonstrationInterrupted) {
+				context.warn(`debug attach: "${started.config}" still runs in the IDE and dw could not save its debugger session id: stop it there, then run dw debug end ${name}`);
+				return stopFailure.status;
+			}
+			if (stopFailure !== void 0) context.warn(`debug attach: "${started.config}" still runs in the IDE and dw has no record of it: stop it there`);
 			throw error;
 		}
 		context.print(`debug attach: ${name} ${started.state} (${ide}, ${started.config})`);
@@ -4306,6 +4354,8 @@ async function end(context, args) {
 	}
 	const failures = ended.flatMap((one) => one.failures);
 	for (const failure of failures) context.warn(`dw: ${failure}`);
+	if (ended.some((one) => one.interrupted === 130)) return 130;
+	if (ended.some((one) => one.interrupted === 75)) return EXIT_NOT_YET;
 	return failures.length === 0 ? EXIT_DONE : EXIT_FAILED;
 }
 /**
@@ -4348,6 +4398,11 @@ function withinBudget(step, budget, what) {
 		});
 	});
 }
+/** Recheck before STOP can close Chrome, during normal cleanup and rollback of an unrecorded attach. */
+async function stopSession(backend, session, sessionId) {
+	if (session.ideBrowser !== null || session.ideBrowserProfile !== null) requireDemonstration();
+	await backend.stop(sessionId);
+}
 /**
 * Ends one session for `dw debug end`: its breakpoints removed and its debugger session stopped, then
 * the IDE's Chrome and the page run configuration file cleaned up. Each step is tried whatever the one
@@ -4378,8 +4433,11 @@ function passDebugBrowserOn(context, name, session) {
 	});
 }
 async function endSession(context, name, session, forgets, budget) {
-	const lines = [];
-	const failures = [];
+	const result = {
+		lines: [],
+		failures: []
+	};
+	const { lines, failures } = result;
 	const print = (text) => {
 		lines.push({
 			isWarning: false,
@@ -4393,6 +4451,10 @@ async function endSession(context, name, session, forgets, budget) {
 		});
 	};
 	const noteFailure = (error) => {
+		if (error instanceof DemonstrationInterrupted) {
+			result.interrupted = error.status;
+			return null;
+		}
 		const failure = error instanceof DebugError ? `${error.code} ${name}: ${error.message}` : `DEBUG_IDE ${name}: ${String(error)}`;
 		if (!failures.includes(failure)) failures.push(failure);
 		return null;
@@ -4400,10 +4462,7 @@ async function endSession(context, name, session, forgets, budget) {
 	const { sessionId, attachPid } = session;
 	if (sessionId === null && attachPid !== void 0 && isSameProcessAlive(attachPid, session.attachStartedAt)) {
 		failures.push(`DEBUG_STATE ${name}: its dw debug attach still runs (pid ${attachPid}), at the IDE's dialog or on its way there: wait for it, or stop that command, then run dw debug end ${name} again`);
-		return {
-			lines,
-			failures
-		};
+		return result;
 	}
 	const isLeftoverOnly = sessionId === null && attachPid === void 0;
 	let runsInIde = false;
@@ -4414,25 +4473,20 @@ async function endSession(context, name, session, forgets, budget) {
 			areBreakpointsLeft = true;
 			return noteFailure(error);
 		});
-		if (sessionId !== null) await withinBudget(() => backend.stop(sessionId), budget, "the IDE answered").catch(noteFailure);
+		if (sessionId !== null) await withinBudget(() => stopSession(backend, session, sessionId), budget, "the IDE answered").catch(noteFailure);
 		else {
 			runsInIde = await withinBudget(() => backend.isRunning(session.config), budget, "the IDE answered").catch(noteFailure) === true;
 			if (runsInIde) {
 				failures.push(forgets ? `DEBUG_STATE ${name}: "${session.config}" runs in the IDE, and dw knows no debugger session of it: stop it there (its record is dropped, and nothing it uses is removed)` : `DEBUG_STATE ${name}: "${session.config}" runs in the IDE, and dw knows no debugger session of it: stop it there, then run dw debug end ${name} again`);
-				if (!forgets) return {
-					lines,
-					failures
-				};
+				if (!forgets) return result;
 			}
 		}
 	}
+	if (result.interrupted !== void 0) return result;
 	const isEnded = failures.length === 0;
 	if (!isEnded && !forgets) {
 		failures.push(`DEBUG_STATE ${name}: not ended, and its record is kept: run dw debug end ${name} again once the IDE answers (it may still sit paused there), or dw debug end ${name} --forget to drop the record as it is`);
-		return {
-			lines,
-			failures
-		};
+		return result;
 	}
 	if (!isEnded && areBreakpointsLeft && session.breakpoints.length > 0) failures.push(`DEBUG_BREAKPOINT ${name}: the breakpoints dw set may still be in the IDE, remove them there: ${session.breakpoints.map((own) => `${shownFile(session.project, own.file)}:${own.line}`).join(", ")}`);
 	let isChromeLeft = false;
@@ -4453,6 +4507,7 @@ async function endSession(context, name, session, forgets, budget) {
 		isChromeLeft = leftover === "left";
 		if (leftover === "closed") print(`debug end: ${name}: the Chrome the IDE had opened was still running: closed`);
 	}
+	if (result.interrupted !== void 0 && !isEnded) return result;
 	let isConfigLeft = false;
 	if (session.wroteConfig !== null && !runsInIde) {
 		const { wroteConfig } = session;
@@ -4467,7 +4522,7 @@ async function endSession(context, name, session, forgets, budget) {
 		isConfigLeft = kept === "left";
 		if (kept === "kept") print(`debug end: ${name}: ${shownFile(session.project, wroteConfig)} stays (it was changed in the IDE since dw wrote it)`);
 	}
-	if ((isChromeLeft || isConfigLeft) && !forgets) {
+	if ((isChromeLeft || isConfigLeft) && (!forgets || result.interrupted !== void 0)) {
 		context.state.updateSession(name, (stored) => {
 			if (stored === void 0) return null;
 			const leftover = {
@@ -4486,10 +4541,7 @@ async function endSession(context, name, session, forgets, budget) {
 		if (!isChromeLeft) passDebugBrowserOn(context, name, session);
 		const left = [...isChromeLeft ? ["the Chrome the IDE opened"] : [], ...isConfigLeft && session.wroteConfig !== null ? [shownFile(session.project, session.wroteConfig)] : []];
 		failures.push(`DEBUG_STATE ${name}: its debugger session is over, but ${left.join(" and ")} could not be removed, and its record keeps them: run dw debug end ${name} again`);
-		return {
-			lines,
-			failures
-		};
+		return result;
 	}
 	if (isConfigLeft) failures.push(`DEBUG_CONFIG ${name}: ${session.wroteConfig} could not be deleted: delete it by hand`);
 	context.state.locked(() => {
@@ -4497,10 +4549,7 @@ async function endSession(context, name, session, forgets, budget) {
 		context.state.updateSession(name, () => null);
 	});
 	print(!isEnded ? `debug end: ${name} forgotten (it was not ended)` : sessionId === null ? `debug end: ${name} cleaned up (it had no debugger session to stop)` : `debug end: ${name} ended`);
-	return {
-		lines,
-		failures
-	};
+	return result;
 }
 /**
 * Removes the run configuration file dw had an IDE write, unless the user changed it since: through
@@ -4592,6 +4641,7 @@ async function ideAction(context, args) {
 	});
 	openedAtIde.push(client);
 	await client.initialize();
+	requireDemonstration();
 	await client.callTool("invoke_ide_action", {
 		actionId,
 		projectPath: project
@@ -4636,6 +4686,7 @@ async function main() {
 		if (context.state.dir === "" && !STATELESS_COMMANDS.has(commandName)) throw new UsageError("debug: DW_DEBUG_STATE_DIR is not set (run this through scripts/dw)");
 		return await command(context, args);
 	} catch (error) {
+		if (error instanceof DemonstrationInterrupted) return error.status;
 		if (error instanceof DebugError) context.warn(`dw: ${error.code} ${error.message}`);
 		else context.warn(`dw: ${error instanceof Error ? error.message : String(error)}`);
 		return EXIT_FAILED;

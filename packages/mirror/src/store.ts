@@ -7,6 +7,8 @@
  */
 import {
   liveDocumentSchema,
+  answersDocumentSchema,
+  type AnswersDocument,
   rowSchema,
   transcriptEnvelopeSchema,
   type LiveDocument,
@@ -21,6 +23,7 @@ const state: { transcript: TranscriptDocument | undefined; live: LiveDocument | 
 }
 const listeners = new Set<() => void>()
 /** The Rows of the Transcript on show, each with the JSON it was read from. */
+let answers: AnswersDocument | undefined
 let kept = new Map<string, { json: string; row: Row }>()
 
 function notify() {
@@ -92,6 +95,7 @@ export function resetStore() {
   kept = new Map()
   state.transcript = undefined
   state.live = undefined
+  answers = undefined
   notify()
 }
 
@@ -108,4 +112,18 @@ export function useTranscript(): TranscriptDocument | undefined {
 /** The live state to draw, undefined until the HUD handed one over. */
 export function useLive(): LiveDocument | undefined {
   return useSyncExternalStore(subscribe, () => state.live)
+}
+
+/** Keep delivery and read receipts across transcript redraws, rejecting partial writes. */
+export function receiveAnswers(input: unknown): boolean {
+  const result = answersDocumentSchema.safeParse(input)
+  if (!result.success) return false
+  answers = result.data
+  notify()
+  return true
+}
+
+/** App subscribes separately so the native send can appear before the Bridge polls. */
+export function useAnswers() {
+  return useSyncExternalStore(subscribe, () => answers)
 }

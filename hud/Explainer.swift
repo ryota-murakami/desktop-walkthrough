@@ -554,6 +554,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
     ]
     private var pages: [ExplainPage] = []
+    private var answerPageKeys = [Int: String]()
     /// Number of the page on screen (0 = none).
     private(set) var shown = 0
     /// `current` of the last index read: a change means `dw explain` added a page.
@@ -733,12 +734,17 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         var raise = false, lower = false
         if let request = try? String(contentsOfFile: explainVisibilityRequestPath, encoding: .utf8) {
             try? FileManager.default.removeItem(atPath: explainVisibilityRequestPath)
-            switch request.trimmingCharacters(in: .whitespacesAndNewlines) {
-            case "hide": settings.set("explain.visible", 0)
-            case "back": lower = true
-            default:
+            let action = ExplainerVisibilityRule.action(for: request, shown: shown) {
+                guard let page = pages.first(where: { $0.n == shown }) else { return nil }
+                return try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8)
+            }
+            switch action {
+            case .hide: settings.set("explain.visible", 0)
+            case .back: lower = true
+            case .show:
                 settings.set("explain.visible", 1)
                 raise = true
+            case nil: break
             }
         }
         let latestCleared = (try? String(contentsOfFile: explainClearedPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -772,6 +778,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     ///
     /// @returns Its `current` page number (0 when there is no page).
     private func readIndex() -> Int {
+        // A new index can reuse any page number.
+        answerPageKeys.removeAll()
         guard let data = FileManager.default.contents(atPath: explainIndexPath),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             pages = []
@@ -784,8 +792,26 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         return (object["current"] as? NSNumber)?.intValue ?? 0
     }
 
+    /// An Answer follows the saved Markdown through template rebuilds. A correction or a new
+    /// page after --clear publishes a different file, even when the page number stays the same.
+    func answerPageKey(_ n: Int, onPress: Bool = false) -> String? {
+        // Each new index clears the cache. A press also checks for a replacement between refreshes.
+        if !onPress, let key = answerPageKeys[n] { return key }
+        guard let page = pages.first(where: { $0.n == n }) else { return nil }
+        let html = URL(fileURLWithPath: "\(explainDir)/\(page.file)")
+        let markdown = html.deletingPathExtension().appendingPathExtension("md")
+        guard FileManager.default.fileExists(atPath: html.path),
+            let attributes = try? FileManager.default.attributesOfItem(atPath: markdown.path),
+            let inode = attributes[.systemFileNumber] as? NSNumber,
+            let modified = attributes[.modificationDate] as? Date
+        else { return nil }
+        let key = "page:\(n):\(inode)-\(modified.timeIntervalSinceReferenceDate.bitPattern)"
+        answerPageKeys[n] = key
+        return key
+    }
+
     /// Put page `n` on screen; an unknown number (the pages were cleared) empties the panel.
-    private func show(_ n: Int) {
+    func show(_ n: Int) {
         selection.reset()
         // Until the new page says what is read on it
         setProgress(read: 0, total: 0, animated: false)
@@ -933,10 +959,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// bar where the bar lies over its top: in Default Layout ({@link HUD.usableFrame}), or left
     /// over its header by a drag ({@link LayoutRule.cleared}).
     private func defaultFrame(on screen: NSScreen) -> NSRect {
-        let v = usableFrame(screen)
-        let w = min(max(560, v.width * 0.42), v.width)
-        return LayoutRule.cleared(NSRect(x: v.maxX - w, y: v.minY, width: w, height: v.height),
-                                  of: barFrame(), minHeight: 240, inLayout: barInLayout())
+        defaultFrame(in: usableFrame(screen), bar: barFrame(), inLayout: barInLayout())
+    }
+
+    /// Use the destination strip while the HUD plans a layout change, before the bar moves.
+    func defaultFrame(in visible: NSRect, bar: NSRect, inLayout: Bool) -> NSRect {
+        let w = min(max(560, visible.width * 0.42), visible.width)
+        return LayoutRule.cleared(NSRect(x: visible.maxX - w, y: visible.minY, width: w, height: visible.height),
+                                  of: bar, minHeight: 240, inLayout: inLayout)
     }
 
     /// The frame saved by the last drag, if it still fits on a connected screen, cleared of a Default

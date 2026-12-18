@@ -116,7 +116,7 @@ extension ActingCheck {
             // Leave no card, waiter, answer or pending press for the layouts
             for path in [askPath, askHeldPath, askWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
             removeAnswerFiles()
-            hud.askAnswerOut = nil
+            hud.askAnswersOut.removeAll()
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
             for path in [askPlaygroundPath, recordDirPath] { try? FileManager.default.removeItem(atPath: path) }
             hud.pendingInput = nil
@@ -301,6 +301,51 @@ extension ActingCheck {
             expect.equal(secondAppended, [], "inbox lines after dw took the answer and ended")
             expect.equal(thirdAppended, ["[HUD] ❓ このまま進めますか → 「続ける」を押しました"], "inbox lines after a press with the waiter of another card")
             expect.equal(thirdFiles, [], "answer files after a press with the waiter of another card")
+        }
+
+        // Value: protects=issue 83, a pressed answer whose waiter ends while the inbox is read-only
+        //   fails_when=the press vanishes, repeats or replaces a newer Prompt's failure on the bar
+        //   seam=the Prompt card button, an actual 0444 inbox, the pending input and the files after refresh
+        //   no_claim=the Bridge accepting the line after it reaches the inbox
+        report.test("W217", "an answer waits for a writable inbox, goes out once and leaves a newer Prompt's not-sent line") { expect in
+            // Arrange
+            spin(NSEvent.doubleClickInterval + 0.1)
+            waitAsThisProcess(for: "w217")
+            let opened = openCard(#"{"buttons":[],"icon":"❓","id":"w217","no":"中断","ok":"続ける","text":"先に進みますか"}"#, id: "w217")
+            let before = inboxLines().count
+            hud.askOK.performClick(nil)
+            let answer = answerFile("w217")
+            let files = FileManager.default
+            try? files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
+            defer { try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath) }
+
+            // Act: dw leaves its answer. Two refreshes fail, then the user tries a different Prompt.
+            try? files.removeItem(atPath: askWaiterPath)
+            hud.refresh()
+            hud.refresh()
+            let retained = answerFiles().map { (try? String(contentsOfFile: "\(stateDir)/\($0)", encoding: .utf8)) ?? "" }
+            let failed = hud.pendingInput?.notSent == true && hud.pendingInput?.label == "続ける"
+            let early = inboxLines().count - before
+            hud.noteNotSent("新しい入力")
+            let newer = hud.pendingInput?.at
+            hud.refresh()
+            let stillNewer = hud.pendingInput?.at == newer && hud.pendingInput?.label == "新しい入力"
+            try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath)
+            hud.refresh()
+            hud.refresh()
+
+            // Assert
+            expect.equal(opened, true, "the Prompt card opened")
+            expect.equal(answer, "w217 ok", "the waiting dw had an answer")
+            expect.equal(retained, ["w217 ok"], "the answer file survives failed appends")
+            expect.equal(early, 0, "no early delivery")
+            expect.equal(failed, true, "the bar reports the failed answer")
+            expect.equal(stillNewer, true, "the failed retry keeps the newer status")
+            expect.equal(hud.label.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "the visible failure after retry")
+            expect.equal(hud.lastSymbol, "exclamationmark.triangle.fill", "warning symbol")
+            expect.equal(hud.pendingInput?.at == newer && hud.pendingInput?.notSent == true, true, "the successful retry keeps the newer status")
+            expect.equal(Array(inboxLines().dropFirst(before)), ["[HUD] ❓ 先に進みますか → 「続ける」を押しました"], "one late answer")
+            expect.equal(answerFiles(), [], "the answer file is gone after delivery")
         }
 
         // Value: protects=issue 126: every control of the card whose press goes into the Bridge's inbox is remembered

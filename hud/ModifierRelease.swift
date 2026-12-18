@@ -80,6 +80,12 @@ struct ModifierReleasePlan: Equatable {
 /// flags they release (an event takes its source's flags, the very ones that are stuck) nor drop the others'.
 /// Plain functions, so that scripts/hud-unit holds every case without posting an event.
 enum ModifierReleaseRule {
+    /// HUD.healStuckModifiers records the attempted release so a later missed click can be diagnosed.
+    static func logLine(names: String, flags: UInt64, took: Bool) -> String {
+        "desktop-walkthrough HUD: \(names) was set with no key down for \(stuckSeconds) s (flags 0x\(String(flags, radix: 16))): "
+            + (took ? "released" : "its release did not take; the next try is in a minute") + "\n"
+    }
+
     /// The releases for the system's flags.
     ///
     /// A key that is down sets the bit that names it beside its modifier's flag (a keyboard's events carry it); a

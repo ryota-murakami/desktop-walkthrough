@@ -113,6 +113,14 @@ enum DraftHold: Equatable {
     var raisesTyping: Bool { self == .typing || self == .waiting }
 }
 
+/// HUD.refresh uses this while a Draft keeps the Status bar in typing mode.
+enum BarAnnounceRule {
+    /// Speak each newly visible typing or Draft line once, even when another notice covered it.
+    static func typingChanged(from before: DraftHold?, to after: DraftHold?) -> Bool {
+        before != after && after?.raisesTyping == true
+    }
+}
+
 /// When the draft in the Mirror's Input box lost the keyboard, on the HUD's clock (issue 77).
 ///
 /// Why it exists: the 30 s a draft holds the agent back count from that moment, and only the box

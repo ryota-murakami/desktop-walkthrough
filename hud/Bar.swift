@@ -48,6 +48,14 @@ final class StatusLabel: NSView {
     var hole: NSRect? { didSet { if oldValue != hole { relayout() } } }
     /// The sentence as last laid out, including a truncation `…` and a continuation ` ⋯`. Not the age mark.
     private(set) var laidOutSentence = ""
+    private(set) var sentenceWasCut = false
+    /// Includes a shortened section heading even if the sentence itself fits.
+    private var originalWasCut = false
+    /// The button must not keep itself visible by taking the last few points of a sentence.
+    var wholeButtonSpace: CGFloat = 0 {
+        didSet { if oldValue != wholeButtonSpace && originalWasCut { relayout() } }
+    }
+    private(set) var needsWholeLine = false
     /// The age mark the last layout kept. Empty when the mark was left out or there was none.
     private(set) var laidOutMark = ""
 
@@ -75,6 +83,9 @@ final class StatusLabel: NSView {
         if requestDisplay { needsDisplay = true }
         let flat = stringValue.replacingOccurrences(of: "\n", with: "  ")
         laidOutSentence = ""
+        sentenceWasCut = false
+        originalWasCut = false
+        needsWholeLine = false
         laidOutMark = ""
         runs = []
         markRect = nil
@@ -86,9 +97,9 @@ final class StatusLabel: NSView {
         let continuationWidth = textWidth(continuation)
         let ellipsis = "…"
         let ellipsisWidth = textWidth(ellipsis)
-        let source = flat as NSString
+        var source = flat as NSString
         // Each fit check uses a UTF-16 offset into the same sentence, including retries with more rows.
-        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: flat, attributes: [.font: font]))
+        var typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: flat, attributes: [.font: font]))
 
         struct Piece {
             var text: String
@@ -110,17 +121,17 @@ final class StatusLabel: NSView {
             StatusLineLayoutRule.fitsAgeMark(width: markWidth, remaining: last.spanEnd - (last.originX + last.width))
         }
         // Lay the text out in `rows` rows; nil when it needs more rows than that
-        func layout(rows: Int, mustFit: Bool) -> [Piece]? {
+        func layout(rows: Int, mustFit: Bool, labelWidth: CGFloat) -> [Piece]? {
             let top = (bounds.height - CGFloat(rows) * lineHeight) / 2
             var pieces: [Piece] = []
             var start = 0
             for row in 0..<rows {
                 let y = top + CGFloat(row) * lineHeight
-                var spans: [(from: CGFloat, to: CGFloat)] = [(0, bounds.width)]
+                var spans: [(from: CGFloat, to: CGFloat)] = [(0, labelWidth)]
                 var holeWidth: CGFloat = 0
-                if let hole, hole.minY < y + lineHeight, hole.maxY > y, hole.minX < bounds.width, hole.maxX > 0 {
+                if let hole, hole.minY < y + lineHeight, hole.maxY > y, hole.minX < labelWidth, hole.maxX > 0 {
                     holeWidth = hole.width
-                    let candidates: [(from: CGFloat, to: CGFloat)] = [(0, max(0, hole.minX)), (min(bounds.width, hole.maxX), bounds.width)]
+                    let candidates: [(from: CGFloat, to: CGFloat)] = [(0, max(0, hole.minX)), (min(labelWidth, hole.maxX), labelWidth)]
                     spans = candidates.filter { $0.to - $0.from > 24 }
                     if spans.isEmpty, let best = candidates.max(by: { ($0.to - $0.from) < ($1.to - $1.from) }), best.to - best.from > 8 {
                         spans = [best]
@@ -184,10 +195,30 @@ final class StatusLabel: NSView {
             if mustFit, markWidth > 0, let last = pieces.last, !hasRoomForMark(last) { return nil }
             return pieces
         }
-        var pieces: [Piece] = []
-        for rows in 1...maxRows {
-            if let fitted = layout(rows: rows, mustFit: rows < maxRows) { pieces = fitted; break }
+        // Test the original heading at both widths before shortening it for display.
+        func fittedPieces(width: CGFloat) -> [Piece] {
+            for rows in 1...maxRows {
+                if let fitted = layout(rows: rows, mustFit: rows < maxRows, labelWidth: width) { return fitted }
+            }
+            return []
         }
+        var pieces = fittedPieces(width: bounds.width)
+        originalWasCut = pieces.last?.truncated ?? true
+        needsWholeLine = originalWasCut
+        if originalWasCut && wholeButtonSpace > 0 {
+            needsWholeLine = fittedPieces(width: bounds.width + wholeButtonSpace).last?.truncated ?? true
+        }
+        // A long section heading yields its space to the sentence before we cut the latter.
+        if pieces.last?.truncated == true, flat.first == "【", let end = flat.range(of: "】 ") {
+            let section = flat.dropFirst()[..<end.lowerBound]
+            if section.count > 10 {
+                let short = "【" + String(section.prefix(10)) + "…】 " + flat[end.upperBound...]
+                source = short as NSString
+                typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: short, attributes: [.font: font]))
+                pieces = layout(rows: maxRows, mustFit: false, labelWidth: bounds.width) ?? pieces
+            }
+        }
+        sentenceWasCut = pieces.last?.truncated == true || pieces.isEmpty
         let lineHeightUsed = lineHeight
         for piece in pieces {
             // The continuation mark is the secondary colour; the sentence stays the label colour
@@ -348,7 +379,41 @@ extension HUD {
         }
         compactActingMark.isHidden = true
         applyActingLabelLook()
-        for v in [grip, statusIcon, label, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, resizeHandle] as [NSView] {
+        answerButtons.orientation = .horizontal
+        answerButtons.spacing = 6
+        wholeButton.title = "⌄"
+        wholeButton.toolTip = "全文を表示"
+        wholeButton.setAccessibilityLabel("全文を表示")
+        wholeButton.isBordered = false
+        wholeButton.target = self
+        wholeButton.action = #selector(toggleWholeLine)
+        wholeButton.isHidden = true
+        wholeButton.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        wholeButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        answerButtons.addArrangedSubview(wholeButton)
+        wholeLine.level = .statusBar
+        wholeLine.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        wholeLine.hasShadow = true
+        wholeLabel.font = NSFont.systemFont(ofSize: 15)
+        wholeLabel.translatesAutoresizingMaskIntoConstraints = false
+        wholeLabel.maximumNumberOfLines = 0
+        // Keep the text at its wrapped height when the panel reaches the edge of the screen.
+        let wholeScroll = makeScrollable(wholeLabel, inset: 12)
+        wholeScroll.translatesAutoresizingMaskIntoConstraints = true
+        wholeLine.contentView = wholeScroll
+        for button in [preparingButton, arrivalButton] {
+            button.target = self
+            button.action = #selector(showAnswer(_:))
+            button.isHidden = true
+            button.isBordered = false
+            button.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 10
+            button.layer?.backgroundColor = (button === arrivalButton ? NSColor.systemGreen.withAlphaComponent(0.35) : NSColor.white.withAlphaComponent(0.12)).cgColor
+            button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            answerButtons.addArrangedSubview(button)
+        }
+        for v in [grip, statusIcon, label, answerButtons, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, resizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
@@ -389,7 +454,9 @@ extension HUD {
             statusIcon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             iconSlot,
             iconGap,
-            label.trailingAnchor.constraint(equalTo: askButton.leadingAnchor, constant: -12),
+            label.trailingAnchor.constraint(equalTo: answerButtons.leadingAnchor, constant: -12),
+            answerButtons.trailingAnchor.constraint(equalTo: askButton.leadingAnchor),
+            answerButtons.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             askSlot,
             askGap,
             askButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
@@ -851,9 +918,66 @@ extension HUD {
         return BarPointerRule.takesPointer(at: point, controls: controls, shownButtons: shownButtons, heightHandles: heightHandles)
     }
 
+    /// The first press pins the Whole line even during hover. A second press closes it.
+    @objc func toggleWholeLine() {
+        if wholePinned {
+            wholePinned = false
+            wholeHover = .distantFuture
+            wholeLine.orderOut(nil)
+        } else {
+            wholePinned = true
+            updateWholeLine()
+        }
+    }
+
+    /// Keep clicks on the text going through to the app. Only the button can open this panel.
+    func updateWholeLine(mouse: NSPoint? = nil, now: Date = Date()) {
+        // A lone button has no stack spacing. Check the sentence with all of that room available.
+        let gap = preparingButton.isHidden && arrivalButton.isHidden ? 0 : answerButtons.spacing
+        label.wholeButtonSpace = wholeButton.isHidden ? 0 : wholeButton.frame.width + gap
+        if label.needsWholeLine == wholeButton.isHidden {
+            wholeButton.isHidden = !label.needsWholeLine
+            box.layoutSubtreeIfNeeded()
+        }
+        if wholeLine.isVisible && label.stringValue != wholeLabel.stringValue { wholePinned = false; wholeHover = nil }
+        guard !hudHidden, !wholeButton.isHidden, let screen = panel.screen else {
+            if wholeLine.isVisible { wholeLine.orderOut(nil) }
+            wholePinned = false
+            wholeHover = nil
+            return
+        }
+        let anchor = screenRect(of: wholeButton)
+        let mouse = mouse ?? NSEvent.mouseLocation
+        if !anchor.contains(mouse) && !(wholeLine.isVisible && wholeLine.frame.insetBy(dx:-4,dy:-6).contains(mouse)) {
+            wholeHover = nil
+        } else if wholeHover == nil { wholeHover = now }
+        guard wholePinned || (wholeHover.map { now.timeIntervalSince($0) >= 0.3 } == true) else {
+            if wholeLine.isVisible { wholeLine.orderOut(nil) }
+            return
+        }
+        // A pinned Whole line follows the bar and its buttons. Skip measurement on unchanged ticks.
+        let bar = panel.frame, bounds = usableFrame(of: screen)
+        if wholeLine.isVisible, let previous = wholePlacement, previous == (bar, anchor, bounds) { return }
+        wholePlacement = (bar, anchor, bounds)
+        let width = min(bounds.width, min(730, max(380, bar.width * 0.7)))
+        if !wholeLine.isVisible { wholeLabel.stringValue = label.stringValue }
+        let textBounds = NSRect(x: 0, y: 0, width: width - 32, height: .greatestFiniteMagnitude)
+        let height = min(bounds.height, ceil(wholeLabel.cell?.cellSize(forBounds: textBounds).height ?? 60) + 24)
+        let left = max(bounds.minX,min(anchor.maxX-width,bounds.maxX-width))
+        let bottom = bar.minY - height - 3
+        let y = bottom >= bounds.minY ? bottom : min(bar.maxY + 3,bounds.maxY-height)
+        let frame = NSRect(x: left, y: y, width: width, height: height)
+        if frame != wholeLine.frame { wholeLine.setFrame(frame, display: false) }
+        if !wholeLine.isVisible {
+            wholeLine.orderFrontRegardless()
+            wholeLine.contentView?.layoutSubtreeIfNeeded()
+            wholeLabel.enclosingScrollView?.documentView?.scroll(.zero)
+        }
+    }
+
     /// The bar's buttons that show: a height handle leaves the pointer to them.
     var shownBarButtons: [NSView] {
-        [askButton, explainButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
+        [wholeButton, preparingButton, arrivalButton, askButton, explainButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
     }
 
     /// The height handle that takes the pointer at a point on screen.
@@ -934,7 +1058,8 @@ extension HUD {
         mirrorButton.isHovered = mirrorRect.contains(mouse)
         settingsButton.isHovered = settingsRect.contains(mouse)
         stopButton.isHovered = stopRect?.contains(mouse) ?? false
-        let shownButtons = [askRect, explainRect, mirrorRect, settingsRect, stopRect].compactMap { $0 }
+        let extra = [wholeButton, preparingButton, arrivalButton].filter { !$0.isHidden }.map { screenRect(of: $0) }
+        let shownButtons = [askRect, explainRect, mirrorRect, settingsRect, stopRect].compactMap { $0 } + extra
         let controls = shownButtons + [resizeRect, gripRect]
         let heightHandles = [screenRect(of: barTopHandle), screenRect(of: barBottomHandle)]
         let heightHandle = BarPointerRule.heightHandleIndex(at: mouse, shownButtons: shownButtons, heightHandles: heightHandles)
@@ -963,41 +1088,65 @@ extension HUD {
         }
     }
 
-    /// What the session is doing right now, held steady: between two performed steps the agent often
-    /// reads or checks something for a second or two, and a stop button and a screen border that
-    /// blink off and on would say "you may use the Mac" when the next key press is a moment away.
-    /// So "acting" lasts a few seconds past its last sign, unless the agent has started to wait. Other
-    /// work after that, until a wait or a stop, is the agent preparing its next stretch.
-    ///
-    /// @returns The state for the bar's trailing end and the screen border (see {@link Activity}).
-    /// Parsed contents of `bridge/tool-running` while a new Bridge is running one or more tools.
-    private func readToolRunning() -> (className: String, startedAt: Date?)? {
-        guard exists(toolRunningPath) else { return nil }
-        let fallbackDate = mtime(toolRunningPath)
-        guard let data = FileManager.default.contents(atPath: toolRunningPath),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return ("", fallbackDate)
+    /// Revoke permission on Stop, a new Prompt or a display change. Used before the next action
+    /// can run, including when Stop and 解除 both occur between refreshes.
+    func endDemonstration() {
+        demonstration = nil
+        for path in [demonstrationPath, demonstrationShownPath] where exists(path) {
+            try? FileManager.default.removeItem(atPath: path)
         }
-        let className = (obj["class"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let startedAt: Date? = {
-            if let ms = obj["startedAt"] as? Double, ms > 0 {
-                return Date(timeIntervalSince1970: ms / 1000.0)
-            }
-            if let ms = obj["startedAt"] as? Int, ms > 0 {
-                return Date(timeIntervalSince1970: Double(ms) / 1000.0)
-            }
-            return fallbackDate
-        }()
-        return (className, startedAt ?? fallbackDate)
     }
 
+    /// Read the same walkthrough, turn and inbox position that dw act got approval for. Called by
+    /// currentActivity before laying out the bar. An abandoned demonstration expires after 30 s.
+    private func requestedDemonstration() -> String? {
+        guard let request = try? String(contentsOfFile: demonstrationPath, encoding: .utf8) else { return nil }
+        let turn = modTurnId ?? (modBusy == nil ? "none" : "busy")
+        let size = (try? FileManager.default.attributesOfItem(atPath: inboxPath)[.size] as? NSNumber)?.int64Value ?? 0
+        guard !hudHidden, settings.isOn("border.performing"), mode == "running", modBusy != false, !exists(askPath),
+              let written = mtime(demonstrationPath), -written.timeIntervalSinceNow < 30,
+              let gen = try? String(contentsOfFile: "\(bridgeDir)/watch.gen", encoding: .utf8),
+              request.hasPrefix("\(getpid())/\(gen.trimmingCharacters(in: .newlines))/\(turn)/\(size)/act-") else {
+            endDemonstration()
+            return nil
+        }
+        return request
+    }
+
+    /// Called after the bar has been laid out and ordered front. Wait through the border fade,
+    /// then renew the acknowledgment while the actual controls remain visible.
+    func confirmDemonstration() {
+        guard let demonstration, !hudHidden, panel.isVisible, !stopButton.isHidden,
+              !actingLabel.isHidden || !compactActingMark.isHidden,
+              borderTarget == 1, borderOpacity == 1, performingBorders.first?.isVisible == true else {
+            if exists(demonstrationShownPath) { try? FileManager.default.removeItem(atPath: demonstrationShownPath) }
+            return
+        }
+        try? demonstration.write(toFile: demonstrationShownPath, atomically: true, encoding: .utf8)
+    }
+
+    /// Read the newest running tool's class for the badge. A tool class never grants control.
+    private func readToolRunning() -> String? {
+        guard exists(toolRunningPath) else { return nil }
+        guard let data = FileManager.default.contents(atPath: toolRunningPath),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
+        return obj["class"] as? String ?? ""
+    }
+
+    /// Choose the bar's state on each HUD refresh. Only an approved demonstration takes the Mac.
     func currentActivity() -> Activity {
         let now = Date()
         let runningInfo = modReportsTools ? readToolRunning() : nil
         let toolRunning: Bool? = modReportsTools ? (runningInfo != nil) : nil
         lastToolRunning = toolRunning
         let actedAt = [mtime(actionStampPath), mtime(narrationStampPath)].compactMap { $0 }.max()
-        let raw = rawActivity(toolRunning: toolRunning, runningInfo: runningInfo, now: now)
+        demonstration = requestedDemonstration()
+        let fallbackClass = (try? String(contentsOfFile: toolClassPath, encoding: .utf8)) ?? ""
+        let toolClass = runningInfo?.isEmpty == false ? runningInfo ?? "" : fallbackClass
+        let raw = ActivityRule.raw(stopped: isStopOn(), busy: modBusy, toolRunning: toolRunning,
+                                   toolClass: toolClass.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   demonstrating: demonstration != nil, askOpen: exists(askPath),
+                                   answering: askIsReadingCard && !answers.preparing.isEmpty)
         // A queued turn starting within one refresh of the previous turn's end carries a new turnId
         // even though no refresh tick saw busy == false: end the previous turn's acting hold cleanly
         let turnChanged = lastActivityTurnId != nil && modTurnId != nil && lastActivityTurnId != modTurnId
@@ -1010,34 +1159,6 @@ extension HUD {
         let settled = ActivityRule.settle(raw: step.shown, shown: lastActivity, differsSince: activityDiffersSince, now: now)
         activityDiffersSince = settled.differsSince
         return settled.shown
-    }
-
-    /// The state as the files say it this instant, from the bridge's turn state, whether a tool call
-    /// is running, the class of its newest tool call and the times `dw` last acted or narrated.
-    private func rawActivity(toolRunning: Bool?, runningInfo: (className: String, startedAt: Date?)?, now: Date) -> Activity {
-        // When a new Bridge reports a running tool, its own class and startedAt outrank stale
-        // `tool-class` values (quiet tools do not rewrite `tool-class`, and overlapping calls revert).
-        let tool = runningInfo?.startedAt ?? mtime(toolClassPath)
-        let action = mtime(actionStampPath), narration = mtime(narrationStampPath)
-        /// True when `dw` did that since the newest tool call began (without a tool class from the
-        /// bridge: within the last seconds).
-        func since(_ stamp: Date?) -> Bool {
-            guard let stamp else { return false }
-            return tool.map { stamp >= $0 } ?? (now.timeIntervalSince(stamp) < 15)
-        }
-        let recentWithoutBridge = [action, narration].compactMap { $0 }.max().map { now.timeIntervalSince($0) < 15 } ?? false
-        let fallbackClass = ((try? String(contentsOfFile: toolClassPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let toolClass = (runningInfo?.className.isEmpty == false ? runningInfo?.className : nil) ?? fallbackClass
-        return ActivityRule.raw(
-            stopped: isStopOn(),
-            busy: modBusy,
-            toolRunning: toolRunning,
-            toolClass: toolClass,
-            actedSinceTool: since(action),
-            narratedSinceTool: since(narration),
-            recentWithoutBridge: recentWithoutBridge,
-            askOpen: exists(askPath)
-        )
     }
 
     /// Show who has the Mac: the border and the acting label while the agent has it, the stop button

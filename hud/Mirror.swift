@@ -235,18 +235,19 @@ extension HUD {
         // The Input box (InputBox.swift): the one place to type, under the page and under the feed alike
         inputBox.zoom = { [unowned self] in self.zoom }
         inputBox.clock = { [unowned self] in self.actingClock() }
-        inputBox.isBusy = { [unowned self] in self.modBusy == true }
+        inputBox.isBusy = { [unowned self] in self.modBusy == true && self.answers.question == nil }
         inputBox.windowIsKey = { [unowned self] in self.mirrorIsKey() }
         inputBox.mirrorHeight = { [unowned self] in self.mirror.frame.height }
         inputBox.announce = { [unowned self] line in self.announce(line) }
         inputBox.onSend = { [unowned self] text in self.submitPrompt(text) }
         // Esc in an empty box stops the running turn (or re-sends an unacknowledged stop): never clears a stop
         inputBox.onInterrupt = { [unowned self] in self.requestStop() }
+        inputBox.focusAnswers = { [unowned self] in self.focusAnswers() }
         inputBox.onRelease = { [unowned self] in self.returnMirrorFocus() }
         inputBox.onKeyboardChange = { [unowned self] hasKeyboard in
             // Read again each time the box takes the keyboard, also at a click: switching apps in between never
             // leaves a stale app to give the keyboard back to
-            if hasKeyboard { self.mirrorPreviousApp = currentOtherApp() }
+            if hasKeyboard { self.mirrorPreviousApp = currentOtherApp() } else { self.finishQuestion() }
             // Raise or clear `typing` at once, without waiting up to 0.2 s for the polling timer
             self.updateTypingFlag(forceEditing: hasKeyboard)
         }
@@ -337,12 +338,13 @@ extension HUD {
     /// Status bar lies under it in Default Layout ({@link HUD.usableFrame}); and it keeps clear of a
     /// bar left over its top ({@link LayoutRule.cleared}). Called at launch without a saved frame and
     /// by ミラー → 位置とサイズ → リセット.
-    func defaultMirrorFrame(on screen: NSScreen) -> NSRect {
+    /// @param restoringBar - The bar after leaving Default Layout, before the animation begins.
+    func defaultMirrorFrame(on screen: NSScreen, restoringBar: NSRect? = nil) -> NSRect {
         let f = screen.frame
-        let top = min(f.maxY - 33, usableFrame(of: screen).maxY)
+        let top = min(f.maxY - 33, usableFrame(of: screen, ignoringBar: restoringBar != nil).maxY)
         let w = f.width / 2, h = (top - f.minY) / 2
         return LayoutRule.cleared(NSRect(x: f.maxX - w, y: top - h, width: w, height: h),
-                                  of: panel.frame, minHeight: 220, inLayout: isInDefaultLayout)
+                                  of: restoringBar ?? panel.frame, minHeight: 220, inLayout: restoringBar == nil && isInDefaultLayout)
     }
 
     /// The frame saved by the last drag, if it still fits on a connected screen, cleared of a Default
@@ -401,23 +403,31 @@ extension HUD {
     /// Mirror took its default frame. The frame goes to `mirror-frame` only when the user's own frame is there
     /// already: a frame the HUD derives is derived again at the next launch.
     func holdMirrorLeastHeight() {
-        let least = mirrorLeastHeight
-        var r = mirror.frame
-        guard r.height < least else { return }
-        r.origin.y = r.maxY - least
-        r.size.height = least
-        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) {
-            // Not under the usable frame's lower edge: the Mirror moves up as far as it must
-            if r.minY < f.minY { r.origin.y = f.minY }
-            // A usable frame lower than the least height: the Mirror is as high as it
-            if r.height > f.height { r.size.height = f.height }
-        }
+        let visible = (mirror.screen ?? NSScreen.main).map { usableFrame(of: $0) }
+        let r = mirrorFrameHoldingLeastHeight(mirror.frame, in: visible)
+        guard r != mirror.frame else { return }
         suppressMirrorMoveSave = true
         mirror.setFrame(r, display: true)
         suppressMirrorMoveSave = false
         // Not while the first launch still owes the earlier frames their copy ({@link HUD.framesOwed}): the
         // next launch keeps the file as the user left it
         if exists(mirrorFramePath), !framesOwed { saveMirrorFrame() }
+    }
+
+    /// Compute the zoom-dependent minimum before a layout move and after a zoom change.
+    func mirrorFrameHoldingLeastHeight(_ proposed: NSRect, in visible: NSRect?) -> NSRect {
+        let least = mirrorLeastHeight
+        var r = proposed
+        guard r.height < least else { return r }
+        r.origin.y = r.maxY - least
+        r.size.height = least
+        if let f = visible {
+            // Not under the usable frame's lower edge: the Mirror moves up as far as it must
+            if r.minY < f.minY { r.origin.y = f.minY }
+            // A usable frame lower than the least height: the Mirror is as high as it
+            if r.height > f.height { r.size.height = f.height }
+        }
+        return r
     }
 
     /// Edge or corner drag: apply the dragged frame, keeping the side opposite the drag in place,
@@ -488,7 +498,7 @@ extension HUD {
     /// True when the terminal window hosting the agent's chat is the frontmost normal window.
     ///
     /// Called by {@link HUD.updateMirrorVisibility}, {@link HUD.isMirrorConcealed}, and {@link HUD.toggleStop}.
-    func isClaudeInFront() -> Bool {
+    func chatWindowIsFrontmost() -> Bool {
         guard claudeWindowID != 0,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
@@ -501,10 +511,14 @@ extension HUD {
     /// that requests suspension meanwhile sees typing at its last check and yields (issue 107).
     /// Hiding the whole HUD gives the keyboard back first.
     func isMirrorConcealed() -> Bool {
+        // End the explicit reveal when the owner hides the Mirror or switches away from the chat.
+        if answers.revealedOverChat && (hudHidden || !settings.isOn("mirror.visible") || !isClaudeInFront()) {
+            answers.revealedOverChat = false
+        }
         return MirrorFocusRule.isConcealed(
             hudHidden: hudHidden,
             mirrorSuspended: exists(mirrorSuspendPath),
-            claudeInFront: isClaudeInFront(),
+            claudeInFront: !answers.revealedOverChat && isClaudeInFront(),
             inputFocused: !hudHidden && mirrorIsKey() && inputBox.hasFirstResponder
         )
     }
@@ -525,6 +539,7 @@ extension HUD {
     /// or dictation without clicking into the Mirror first. Called by {@link HUD.toggleStop}.
     func focusMirrorInput() {
         guard canFocusMirror() else { return }
+        inputBox.pendingAnswerFocus = nil
         // The page or the feed, whichever is there: the box is under both
         _ = updateMirrorPage()
         // Read before activating the HUD so Esc/Enter returns to the app the user was just in, never a
@@ -534,10 +549,45 @@ extension HUD {
         mirror.makeFirstResponder(inputBox.textView)
     }
 
+    /// Shift+Tab in the Input box leaves 質問 and typing intact until the page has an Answers area.
+    /// A later key, click or focus change cancels the transfer while WebKit checks the page.
+    ///
+    /// @returns True to consume Shift+Tab even if no Answer is available.
+    private func focusAnswers() -> Bool {
+        let web = mirrorPage.webView
+        // Passing this key to NSTextView while the feed is showing inserts a tab in the Draft.
+        guard mirrorPage.isReady, !web.isHidden else { return true }
+        let request = UUID()
+        inputBox.pendingAnswerFocus = request
+        web.evaluateJavaScript("!!document.querySelector('.answers')") { [weak self] result, _ in
+            guard let self, self.inputBox.pendingAnswerFocus == request else { return }
+            self.inputBox.pendingAnswerFocus = nil
+            guard result as? Bool == true, self.mirrorPage.isReady, !web.isHidden,
+                  self.mirrorIsKey(), self.inputBox.hasFirstResponder, !self.inputBox.textView.hasMarkedText(),
+                  self.mirror.isVisible, settings.isOn("mirror.visible"), !hudHidden, !exists(mirrorSuspendPath) else { return }
+            // Resigning the Input box updates visibility immediately, before makeFirstResponder returns.
+            let previous = self.answers.revealedOverChat
+            self.answers.revealedOverChat = self.isClaudeInFront()
+            guard self.mirror.makeFirstResponder(web) else {
+                self.answers.revealedOverChat = previous
+                return
+            }
+            web.evaluateJavaScript("document.querySelector('.answers')?.focus()")
+        }
+        return true
+    }
+
     /// Bring the Mirror onto the user's active desktop and focus its Input box (global shortcut
     /// `mirror.summonKey`, default `⌃⌥⌘M`, or menu bar item). Pressing Esc in the box hands focus
     /// back to whichever app was active before summoning.
     @objc func summonMirror() {
+        if let id = answers.unread.first { answers.select(id); answers.refresh(self) }
+        showMirrorInput()
+    }
+
+    /// Open the box for typing. A question or retry leaves every unread Answer unread.
+    func showMirrorInput() {
+        inputBox.pendingAnswerFocus = nil
         // Capture whichever non-HUD app is frontmost right now so repeated summons from different
         // apps always return focus to the caller (never a stale earlier app)
         let front = NSWorkspace.shared.frontmostApplication
@@ -594,13 +644,12 @@ extension HUD {
     ///
     /// @returns True while the page is what the Mirror shows.
     func updateMirrorPage() -> Bool {
-        let paged = mirrorPage.isAvailable
+        let paged = mirrorPage.refresh(zoom: zoom)
         if mirrorPage.webView.isHidden == paged {
             mirrorPage.webView.isHidden = !paged
             scroll.isHidden = paged
             applyMirrorOpacity()
         }
-        if paged { mirrorPage.refresh(zoom: zoom) }
         return paged
     }
 
@@ -713,6 +762,8 @@ extension HUD {
         let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
+            // An empty Input box can give the keyboard back before the next refresh sees typing.
+            endDemonstration()
         } else if !typing && exists(typingPath) {
             // Focus can leave between refreshes. Step aside before dw can send the waiting click.
             if concealed { mirror.setConcealed(true) }
@@ -739,10 +790,20 @@ extension HUD {
         let prompt = AskNotificationRule.promptCarryingPlayground(userText, since: playgroundSince)
         // The mark the line uses up: put back when the Bridge gives the line up, so that the next try carries it
         let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
-        guard let lineEnd = appendedLineEnd(inboxPath, ["text": prompt]) else {
+        var line: [String: Any] = promptContext()
+        line["text"] = prompt
+        line["at"] = Int(sentAt.timeIntervalSince1970 * 1000)
+        if prompt != userText { line["typed"] = userText }
+        // A missing inbox.offset makes the current end the start of this Walkthrough.
+        answers.prepareInbox()
+        guard let lineEnd = appendedLineEnd(inboxPath, line) else {
             noteNotSent("メッセージ")
             return false
         }
+        finishQuestion()
+        answers.refresh(self)
+        // A local echo can be the first thing the page has to show.
+        _ = updateMirrorPage()
         // Used up once the line that carries it is written
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)

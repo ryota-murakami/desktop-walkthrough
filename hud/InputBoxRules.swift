@@ -120,6 +120,8 @@ enum InputHint: Equatable, CaseIterable {
     case notSent
     /// The Draft could not be written to its file.
     case draftNotSaved
+    /// A picture on the pasteboard needs more than 20 MB as PNG, or the HUD could not save it.
+    case imageTooLarge, imageNotSaved
     /// The text is a Draft from before this start of the HUD.
     case draftRestored
     /// A Prompt was sent a moment ago.
@@ -136,6 +138,8 @@ enum InputHint: Equatable, CaseIterable {
         switch self {
         case .notSent: return "送信できませんでした · ⏎ でもう一度"
         case .draftNotSaved: return "下書きを保存できませんでした"
+        case .imageTooLarge: return "画像が大きすぎます（20 MB まで）"
+        case .imageNotSaved: return "画像を保存できませんでした"
         case .composing: return "変換中 · ⏎ で確定"
         case .escAgain: return "もう一度 Esc で消去"
         case .returnBreaksLine: return "\\ の直後 · ⏎ で改行 · 送信はボタン"
@@ -164,6 +168,7 @@ enum InputHint: Equatable, CaseIterable {
     /// sent is said by the bar (`HUD.noteNotSent`), so the row does not say it a second time.
     var announcement: String? {
         switch self {
+        case .imageTooLarge, .imageNotSaved: return text
         case .draftNotSaved: return "下書きを保存できませんでした"
         case .cleared: return "消去しました"
         case .draftRestored: return "下書きを復元しました"
@@ -201,6 +206,9 @@ struct InputBoxRule: Equatable {
     private(set) var wasNotSent = false
     /// True while the last write of the Draft failed. Set by the box after each write.
     var draftNotSaved = false
+    /// A picture that could not be inserted. The existing hint timer ends the notice.
+    private var imageFailure: AttachmentRule.Failure?
+    private var imageNoticeEnds: TimeInterval?
     /// True from a Draft restored at start until the first change of the text or a sent Prompt.
     private(set) var draftRestored = false
 
@@ -319,6 +327,14 @@ struct InputBoxRule: Equatable {
         sentAt = now
         wasNotSent = false
         draftRestored = false
+        imageNoticeEnds = nil
+    }
+
+    /// A failed paste needs an explanation. A successful retry clears it immediately.
+    /// Called by the Input box when it reads a picture or file URLs.
+    mutating func didReadAttachment(_ failure: AttachmentRule.Failure?, now: TimeInterval) {
+        imageFailure = failure
+        imageNoticeEnds = failure == nil ? nil : now + 4
     }
 
     /// A Prompt could not be written into the inbox, or the Bridge gave its delivery up and the text is back in
@@ -356,6 +372,9 @@ struct InputBoxRule: Equatable {
         // The failures: they stay until they are over
         if wasNotSent { return .notSent }
         if draftNotSaved { return .draftNotSaved }
+        if let imageFailure, let imageNoticeEnds, now < imageNoticeEnds {
+            return imageFailure == .tooLarge ? .imageTooLarge : .imageNotSaved
+        }
         if draftRestored { return .draftRestored }
         if let sentAt, now - sentAt < Self.sentNotice { return .sent }
         if !text.isEmpty { return .holdsText }
@@ -370,7 +389,7 @@ struct InputBoxRule: Equatable {
     /// @param now - The HUD's clock, in seconds.
     /// @returns The earliest such moment after `now`, or nil when nothing is due.
     func nextChange(after now: TimeInterval) -> TimeInterval? {
-        let moments = [escWaitEnds, clearedAt.map { $0 + Self.afterClear }, sentAt.map { $0 + Self.sentNotice }]
+        let moments = [escWaitEnds, imageNoticeEnds, clearedAt.map { $0 + Self.afterClear }, sentAt.map { $0 + Self.sentNotice }]
         return moments.compactMap { $0 }.filter { $0 > now }.min()
     }
 
@@ -379,6 +398,44 @@ struct InputBoxRule: Equatable {
         let units = text as NSString
         guard offset > 0, offset <= units.length else { return false }
         return units.character(at: offset - 1) == 0x5C
+    }
+}
+
+/// The Input box inserts paths as ordinary text. InputAttachments uses these rules for the PNG
+/// it saves on paste and the files it can remove when a HUD starts (issue 98).
+enum AttachmentRule {
+    static let maxBytes = 20 * 1024 * 1024
+    enum Failure: Error { case tooLarge, notSaved }
+
+    /// A local timestamp and a counter distinguish pictures pasted in the same second.
+    /// @param index - The first unused index, starting at one.
+    static func fileName(at date: Date, index: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return "\(formatter.string(from: date))-\(index).png"
+    }
+
+    /// Keep a paste or drop in order, with a space inside quotes belonging to one file.
+    static func textFor(paths: [String]) -> String {
+        paths.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
+    }
+
+    /// Keep paths separate from the Draft in the single edit made by InputTextView.readSelection.
+    /// @param text - The attachment paths. A saved PNG already ends with a space.
+    /// @param selection - The UTF-16 range the paste or drop replaces.
+    static func insertion(_ text: String, replacing selection: NSRange, in draft: String) -> String {
+        guard let range = Range(selection, in: draft) else { return text }
+        let before = draft[..<range.lowerBound].last
+        let after = draft[range.upperBound...].first
+        let prefix = before?.isWhitespace == false ? " " : ""
+        let suffix = after?.isWhitespace == false && text.last?.isWhitespace == false ? " " : ""
+        return prefix + text + suffix
+    }
+
+    /// A picture stays for seven days after its last use. The Draft can keep it longer.
+    static func isExpired(modified: Date, now: Date) -> Bool {
+        now.timeIntervalSince(modified) >= 7 * 24 * 60 * 60
     }
 }
 

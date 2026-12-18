@@ -1,9 +1,10 @@
 import type { TranscriptDocument } from '@dw/protocol'
 import { useLayoutEffect, useRef } from 'react'
 
+import { AnswersArea, withPrompts } from './answers/AnswersArea'
 import { LiveArea } from './live/LiveArea'
 import { Transcript } from './rows/Transcript'
-import { useLive, useTranscript } from './store'
+import { useAnswers, useLive, useTranscript } from './store'
 import { useStickToBottom } from './terminal'
 
 /**
@@ -49,6 +50,7 @@ function isFreshTranscript(
 export function App() {
   const transcript = useTranscript()
   const live = useLive()
+  const answers = useAnswers()
   const { ref: scrollRef, follow, pin } = useStickToBottom()
   const previousTranscriptRef = useRef<TranscriptDocument | undefined>(undefined)
 
@@ -67,13 +69,15 @@ export function App() {
     <div className="mirror">
       <div ref={scrollRef} className="mirror-scroll">
         {/* The first child is what grows; the scroll hook watches it */}
-        {transcript ? (
-          <Transcript key={transcript.sessionId} rows={transcript.rows} />
+        {transcript || answers?.prompts.length ? (
+          <Transcript key={transcript?.sessionId} rows={withPrompts(transcript?.rows ?? [], answers)} />
         ) : (
           <p className="mirror-empty dim dim-inactive">Waiting for the session…</p>
         )}
       </div>
+      {answers && <AnswersArea key={answers.generation} document={answers} />}
       <LiveArea live={live} />
+      {answers?.question && <div className="question">{answers.question}</div>}
     </div>
   )
 }

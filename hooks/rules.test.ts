@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { actsOnAnApp, startsAWalkthrough } from './commands'
+import { actionRefusal, actsOnAnApp, simpleCommands, startsAWalkthrough } from './commands'
 import { isRulesMessage, parseRulesList, parseRulesRecord, rulePath, rulesFor, rulesMessage, rulesState } from './rules'
 
 // Value: protects=issue 101: the message the bridges hand to the agent holds every rule file whole, each under the
@@ -205,9 +205,15 @@ test('a command that acts on another app is held for the rules, and one that beg
     // A here-document's operator written alone takes its delimiter with it
     '$DW << EOF front w-42',
     '$DW <<- EOF front w-42',
-    // The commands behind a here-document's body are read, and so is the body behind a plain delimiter
+    // The commands behind a here-document's body are read, and so is the body a shell is given to run
     "cat > notes.md <<'EOF'\nIt's a note\nEOF\n$DW front w-42",
     'bash <<EOF\n$DW front w-42\nEOF',
+    // Issue 103: an apostrophe in a body behind a plain delimiter opens no quote, and its substitutions run
+    "cat > notes.md <<EOF\nIt's a note\nEOF\n$DW front w-42",
+    'cat <<EOF\n$($DW front w-42)\nEOF',
+    // Issue 103: a wrapper's program is found behind the wrapper's own words
+    'sudo -E bash -c "dw front w-42"',
+    'sudo -u me env LANG=C "$DW" press Return --in w-42',
   ]
   const notActing = [
     '$DW start --name demo',
@@ -233,6 +239,16 @@ test('a command that acts on another app is held for the rules, and one that beg
     "cat > notes.md <<'EOF'\n$DW front w-42\nagent-desktop click @e1\nEOF",
     'git commit -F - <<\'EOF\'\nfix: "dw front" and $($DW front w-42) are refused\nEOF',
     'cat <<-"EOF" > notes.md\n\t$DW press cmd+s --in w-42\n\tEOF',
+    // Issue 103: the same for a plain delimiter; a Note whose title says --code behind a substitution; a
+    // sentence elsewhere on a line whose shell text is read; a word of another program
+    'cat > notes.md <<EOF\n$DW front w-42\nagent-desktop click @e1\nEOF',
+    '$DW note "$(cat a.md)" --keep --title "about --code"',
+    // A title value can be the exact flag name. A sourced file cannot turn a separate sentence into a click.
+    '$DW note "$(cat a.md)" --title "--code"',
+    'source .envrc; $DW say "agent-desktop で確認します"',
+    "env -i printf '%s\\n' dw front",
+    "bash -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
+    "env printf '%s\\n' dw front",
   ]
 
   // Act
@@ -276,10 +292,92 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     // A commit message that names the commands, in a here-document with a quoted delimiter
     'git commit -F - <<\'EOF\'\ndw start --name demo && dw front w-42 is refused\n$(dw start) $(dw front w-42)\nEOF',
   ]
+  // Issue 103: behind a plain delimiter the body's lines are text, and its substitutions run
+  const plainBody = [
+    'git commit -F - <<EOF\ndw start --name demo && dw front w-42 is refused\nEOF',
+    'cat <<EOF\n$(dw start --name demo)\nEOF',
+    "env printf '%s\\n' dw start",
+  ]
 
   // Act
   const results = commands.map((command) => startsAWalkthrough(command))
+  const plainBodyResults = plainBody.map((command) => startsAWalkthrough(command))
 
   // Assert
   expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false])
+  expect(plainBodyResults).toEqual([false, true, false])
+})
+
+// Value: protects=issue 103: a substitution is read by itself and does not end the command it stands in: the words
+//   behind it stay with that command, the word that held it has a mark in its place, and a here-document's body
+//   adds no command but those of its substitutions;
+//   fails_when=the words behind a substitution become a command of their own (a Note lost its --code, and
+//   `echo "$(date) agent-desktop click"` was a click), the substitution's own command is lost, or a body's lines
+//   come back as commands;
+//   no_claim=what the three questions asked of these commands answer (the list tests above and in
+//   hooks/register.test.ts)
+test('a substitution is read by itself, and the words behind it stay with the command it stands in', () => {
+  // Arrange
+  const lines = [
+    '"$DW" note "$(cat x.md)" --code a.ts:3',
+    'echo `date` に dw press',
+    '"$(git rev-parse --show-toplevel)/scripts/dw" front w-42',
+    'diff <(sort a.txt) b.txt',
+    'cat > p.md <<EOF\ndw front w-42\n$(date +%F)\nEOF\n$DW explain p.md',
+    'echo "open $(echo "inner $(date)" never closed',
+    'echo "$( (date) ) x" y',
+  ]
+
+  // Act
+  const read = lines.map((line) => simpleCommands(line).map((cmd) => [cmd.exe, ...cmd.words]))
+
+  // Assert
+  expect(read).toEqual([
+    [
+      ['cat', 'x.md'],
+      ['$DW', 'note', '$(…)', '--code', 'a.ts:3'],
+    ],
+    [['date'], ['echo', '$(…)', 'に', 'dw', 'press']],
+    [
+      ['git', 'rev-parse', '--show-toplevel'],
+      ['$(…)/scripts/dw', 'front', 'w-42'],
+    ],
+    [
+      ['sort', 'a.txt'],
+      ['diff', '<(…)', 'b.txt'],
+    ],
+    [['cat'], ['date', '+%F'], ['$DW', 'explain', 'p.md']],
+    // A substitution that is never closed still stands in a command
+    [['date'], ['echo', 'inner $(…)', 'never', 'closed'], ['echo', 'open $(…)']],
+    // A parenthesis inside a substitution does not end it
+    [['date'], ['echo', '$(…) x', 'y']],
+  ])
+})
+
+// Value: protects=the arguments actually passed to dw, including a process substitution.
+//   fails_when=the scanner drops a generated path or keeps a redirect target. no_claim=executing the shell
+test('process substitutions occupy their argument position unless they feed a redirect', () => {
+  // Arrange
+  const line = 'diff <(sort a) >(tee b) < <(cat c)'
+  // Act
+  const commands = simpleCommands(line)
+  // Assert
+  expect(commands.map(command => [command.exe, ...command.words])).toEqual([
+    ['sort', 'a'], ['tee', 'b'], ['cat', 'c'], ['diff', '<(…)', '>(…)'],
+  ])
+})
+
+// Value: protects=issue 136, every dw command keeps both outputs visible.
+//   fails_when=the first redirect wins or an append gets through. no_claim=dynamic file names
+test('dw output checks follow the final destinations of stdout and stderr in shell order', () => {
+  // Arrange
+  const redirects = [
+    '>/dev/null 1>&2', '2>/dev/null 2>&1', '&>/dev/null >out 2>err', '2>&1 >out',
+    '>/dev/null 2>&1 >out', '1>>/dev/null', '2>> /dev/null', '>> /dev/null', '&>>/dev/null',
+    '3>/dev/null 1>&3', '3>/dev/null', '2>&1 >/dev/null 1>out', '2>err >/dev/null 1>&2',
+  ]
+  // Act
+  const refused = redirects.map(redirect => actionRefusal('dw windows ' + redirect) !== undefined)
+  // Assert
+  expect(refused).toEqual([false, false, false, false, true, true, true, true, true, true, false, false, false])
 })

@@ -64,6 +64,48 @@ extension ActingCheck {
         settings.set("mirror.visible", 1)
         reach { self.hud.mirror.isVisible }
 
+        // Value: protects=issue 93, approval while a Draft holds the keyboard
+        //   fails_when=the press sends the Draft, keeps typing raised or suppresses the next edit
+        //   seam=the Prompt card's button and this process standing in for a waiting dw act
+        //   no_claim=the shell's expiry check or a physical click
+        report.test("W257", "approving a demonstration keeps the Draft and releases typing until the Input box takes focus again") { expect in
+            // Arrange
+            defer {
+                for path in [askPath, askWaiterPath, askAnswerPath(for: "act-draft")] {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                hud.askAnswersOut.removeAll { $0.cardID == "act-draft" }
+                hud.pendingInput = nil
+                hud.pendingBar.removeFromSuperlayer()
+                boxText("")
+                boxKeyboard(false, window: window)
+                settle()
+                hud.refresh()
+            }
+            boxKeyboard(true, window: window)
+            boxText("書きかけの質問")
+            settle()
+            pass(0.6)
+            let lines = inboxLineCount
+            waitAsThisProcess(for: "act-draft")
+            let card = #"{"id":"act-draft","text":"実演中は Mac を操作します。","ok":"実演を始める","no":"今はしない"}"#
+            try? card.write(toFile: askPath, atomically: true, encoding: .utf8)
+            expect.equal(reach { self.hud.askID == "act-draft" && self.hud.askPanel.isVisible }, true, "approval visible")
+            expect.equal(exists(typingPath), true, "editing the Draft")
+
+            // Act
+            hud.askOK.performClick(nil)
+
+            // Assert
+            expect.equal(answerFile("act-draft"), "act-draft ok", "only the approval reaches dw act")
+            expect.equal(exists(typingPath), false, "approval releases typing immediately")
+            expect.equal(hud.inputBox.text, "書きかけの質問", "text in the Input box")
+            expect.equal(draftOnFile, "書きかけの質問", "Draft on disk")
+            expect.equal(inboxLineCount, lines, "no Prompt sent")
+            boxKeyboard(true, window: window)
+            expect.equal(exists(typingPath), true, "taking focus restores typing immediately")
+        }
+
         // W150. Value: protects=issue 98: what the user typed is on disk 0.5 s after a pause and, while they type on
         //   without one, 2 s after the first change at the latest, in a file only they can read; a sent Prompt and an
         //   emptied box take the file away;
@@ -1504,5 +1546,6 @@ extension ActingCheck {
         w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "3"],
                    "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (3 lines with no choice of the user's)")
         report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom and 12 pt at least, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
+        checkInputAttachments(window: window)
     }
 }

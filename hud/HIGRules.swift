@@ -248,6 +248,27 @@ enum TimingRule {
     }
 }
 
+/// Changes the Explainer can make when its refresh tick picks up a visibility request.
+enum ExplainerVisibilityRule: String {
+    case hide, show, back
+
+    /// Apply a manual command immediately. A delayed hide from debug_show belongs to one Pause only.
+    ///
+    /// @param shown - The reader's selection, which can differ from index.json.current.
+    /// @param page - Reads that page only if a conditional request names its number.
+    /// @returns The action to take, or nil for an invalid request or a Pause no longer selected.
+    static func action(for request: String, shown: Int, page: () -> String?) -> Self? {
+        let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let manual = Self(rawValue: text) { return manual }
+        // A correction can replace the file without changing the number.
+        let parts = text.split(separator: " ")
+        guard parts.count == 3, parts[0] == "hide-pause", shown > 0, parts[1] == String(shown),
+              let build = TimingRule.pageMarkName(String(parts[2])),
+              let html = page(), TimingRule.buildId(inPage: html) == build else { return nil }
+        return .hide
+    }
+}
+
 // MARK: - Menu Bar Status Item
 
 /// Compact presentation for the menu bar `NSStatusItem` and its pull-down menu.
@@ -931,14 +952,22 @@ enum AskNotificationRule {
         return (pid, String(parts[1]))
     }
 
+    /// Identifies the press shown on the bar while an older answer may still be waiting for delivery.
+    enum InputID: Equatable {
+        case answer(String)
+        case press(UInt64)
+
+        /// Called by the HUD before a late answer replaces a pending or failed input on the bar.
+        func belongsToAnswer(_ cardID: String) -> Bool { self == .answer(cardID) }
+    }
+
     /// What the HUD does, at a refresh, about an answer it wrote to `ask-answer.<id>` for a waiting `dw`.
     enum AnswerFollowUp: Equatable {
         /// The file is gone: `dw` took it. Nothing more to do.
         case taken
         /// The file is there and its `dw` still waits: look again at the next refresh.
         case waiting
-        /// The file is there and no `dw` waits for that card any more: remove the file, and, if that
-        /// worked, send the answer as a late one.
+        /// No waiter remains. Claim the answer by rename and keep it until the inbox accepts its line.
         case takeBack
     }
 
@@ -1376,6 +1405,7 @@ enum StatusLineRule {
     /// @param notDelivered - The line for an input that was not delivered, when there is one.
     /// @param pending - The line for an input on its way, when `pendingStatus` has one. Used only while running.
     /// @param layoutNotice - The layout's short notice, when it is showing.
+    /// @param layoutSymbol - The warning symbol when frame restoration failed.
     /// @param noteNotice - A note's notice, when it is showing.
     /// @param cardLine - The open card's `line`, when the card has one.
     /// @param statusText - The text of `status.txt`, already trimmed. Empty stays empty.
@@ -1384,7 +1414,8 @@ enum StatusLineRule {
     /// @param flowText - The section's flow (`flow.txt`), when the file holds one. It takes the place of a
     ///   sentence that is 120 s old or older, and it carries no mark: the flow is current for the whole section.
     /// @param typingSentence - The typing line.
-    /// @returns The first match: Stop, then typing, then pending, notices, the card, then `status.txt` while it
+    /// @returns Delivery failures first, then Stop. A restore failure precedes typing and pending Answer progress.
+    ///   Then come routine notices, the card, then `status.txt` while it
     ///   is younger than 120 s, then the flow, then `status.txt` with its age mark.
     ///   The mark is set only for a non-empty sentence from `status.txt`.
     static func line(
@@ -1392,6 +1423,7 @@ enum StatusLineRule {
         notDelivered: (symbol: String, sentence: String)?,
         pending: (symbol: String?, sentence: String)?,
         layoutNotice: String?,
+        layoutSymbol: String? = nil,
         noteNotice: String?,
         cardLine: String?,
         statusText: String,
@@ -1400,23 +1432,25 @@ enum StatusLineRule {
         flowText: String?,
         typingSentence: String
     ) -> StatusLineChoice {
+        // The bar can hold an unread Answer long after a later delivery fails.
+        if let notDelivered {
+            return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
+        }
         switch mode {
         case "stopped":
-            if let notDelivered {
-                return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
-            }
             return StatusLineChoice(symbol: "stop.circle.fill",
                                     sentence: "停止しました。ミラーの入力欄からメッセージを送ると再開します", mark: nil)
         case "typing":
-            if let notDelivered {
-                return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
-            }
-            if let layoutNotice { return StatusLineChoice(symbol: nil, sentence: layoutNotice, mark: nil) }
+            if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
             return StatusLineChoice(symbol: "keyboard", sentence: typingSentence, mark: nil)
         default:
+            // A restore warning has only four seconds. The Answer buttons remain available throughout.
+            if let layoutNotice, let layoutSymbol {
+                return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil)
+            }
             if let pending { return StatusLineChoice(symbol: pending.symbol, sentence: pending.sentence, mark: nil) }
-            if let layoutNotice { return StatusLineChoice(symbol: nil, sentence: layoutNotice, mark: nil) }
+            if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
             if let cardLine { return StatusLineChoice(symbol: nil, sentence: cardLine, mark: nil) }
             // A sentence under two minutes is what was just said. After that the section's flow, when there is

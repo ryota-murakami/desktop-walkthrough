@@ -90,6 +90,9 @@ export interface BridgePaths {
   control: string
   controlOffset: string
   stop: string
+  stopAt: string
+  stopLock: string
+  stopLift: string
   owner: string
   harness: string
   watchGen: string

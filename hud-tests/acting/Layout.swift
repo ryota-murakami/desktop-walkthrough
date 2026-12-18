@@ -3,6 +3,15 @@
 // W51, W52, W56, W76, W77 and the second half of W39 start this program once more as a first launch of the HUD on
 // scratch folders of their own (FirstLaunch.swift). The phase moves the bar to the top of the screen, so it runs last.
 import AppKit
+import QuartzCore
+
+/// The Layout menu needs a display update after the card opens and before the check clicks it.
+private final class LayoutMenuFrame: NSObject {
+    private(set) var ready = false
+
+    /// Called by the menu's display link on the next update.
+    @objc func displayed() { ready = true }
+}
 
 extension ActingCheck {
     // MARK: layouts
@@ -57,12 +66,55 @@ extension ActingCheck {
 
     /// Choose an option in the `Layout` row's menu, as a click on it does.
     ///
-    /// @returns False when the row or its option is missing.
+    /// @returns False when the row or its option is missing or the menu never gets a display update.
     @discardableResult
     func chooseLayout(_ name: String) -> Bool {
-        guard let choice = layoutRow?.choice, let index = choice.itemArray.firstIndex(where: { $0.title == name && $0 !== choice.itemArray.first }) else { return false }
-        choice.menu?.performActionForItem(at: index)
+        guard let choice = layoutRow?.choice else { return false }
+        // If opening the card takes a whole animation, choosing in the same display update
+        // can make AppKit jump straight to the end. Wait for the menu before the click.
+        if !reduceMotion {
+            let frame = LayoutMenuFrame()
+            let link = choice.displayLink(target: frame, selector: #selector(LayoutMenuFrame.displayed))
+            link.add(to: .main, forMode: .common)
+            defer { link.invalidate() }
+            guard reach({ frame.ready }), hud.settingsCard.isOpen else { return false }
+        }
+        guard let menu = choice.menu, let index = choice.itemArray.firstIndex(where: { $0.title == name && $0 !== choice.itemArray.first }) else { return false }
+        menu.performActionForItem(at: index)
         return true
+    }
+
+    /// Record intermediate frames even when AppKit completes the move during one spin.
+    /// The layout checks listen for both position-only moves and resizes, then stop before checking the final frames.
+    private func observeLayoutFrames(of windows: [NSWindow], record: @escaping () -> Void) -> () -> Void {
+        let center = NotificationCenter.default
+        let observations = windows.flatMap { window in
+            [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
+                center.addObserver(forName: name, object: window, queue: nil) { _ in record() }
+            }
+        }
+        return { observations.forEach { center.removeObserver($0) } }
+    }
+
+    /// Observe the bar while choosing Default Layout or restoring the previous frames.
+    private func observeLayoutChoice(_ name: String) -> (chose: Bool, closedAtOnce: Bool, atOnce: NSRect, seen: [NSRect]) {
+        let panel = hud.panel
+        let chose = chooseLayout(name)
+        let closedAtOnce = !hud.settingsCard.isOpen
+        let atOnce = panel.frame
+        var seen: [NSRect] = []
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.3
+        let stopObserving = observeLayoutFrames(of: [panel]) {
+            // Ignore a late frame even if the run loop has not returned to the check yet.
+            if ProcessInfo.processInfo.systemUptime < deadline { seen.append(panel.frame) }
+        }
+        defer { stopObserving() }
+
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            seen.append(panel.frame)
+            spin(0.01)
+        }
+        return (chose, closedAtOnce, atOnce, seen)
     }
 
     /// Wait until the bar is in Default Layout and no layout moves the surfaces any more.
@@ -223,21 +275,13 @@ extension ActingCheck {
         //   fails_when=the card stays open on a bar that moved away, the bar jumps with Reduce motion off, or moves in
         //   steps with it on;
         //   why_new=nothing moved the surfaces on its own before;
-        //   seam=the bar's frame read every 10 ms on the real clock while AppKit animates the window; the form that this
-        //   Mac's Reduce motion selects is asserted (U127 holds both durations);
+        //   seam=the bar's frame read on each resize and every 10 ms while AppKit animates the window; the form that
+        //   this Mac's Reduce motion selects is asserted (U127 holds both durations);
         //   no_claim=the other form of Reduce motion than the VM's (off), the ease-out's curve, and the frames the window
         //   server draws (the window's own frame is read)
-        // W35 and W36. Act: Default Layout is chosen; where the bar is is read every 10 ms for 0.3 s
+        // W35 and W36. Act: choose Default Layout and watch the bar for 0.3 s
         let target = layoutFrame
-        let chose = chooseLayout("Default Layout")
-        let closedAtOnce = !hud.settingsCard.isOpen
-        let atOnce = hud.panel.frame
-        var seen: [NSRect] = []
-        let started = Date()
-        while Date().timeIntervalSince(started) < 0.3 {
-            seen.append(hud.panel.frame)
-            spin(0.01)
-        }
+        let (chose, closedAtOnce, atOnce, seen) = observeLayoutChoice("Default Layout")
         let arrived = reachLayout()
         hud.box.layoutSubtreeIfNeeded()
         let bar = hud.panel.frame
@@ -283,6 +327,7 @@ extension ActingCheck {
         w37.equal((file["screen"] as? [Double]) ?? [], [screenFrame.minX, screenFrame.minY, screenFrame.width, screenFrame.height].map { Double($0) }, "screen")
         w37.equal((file["bar"] as? [Double]) ?? [], [bar.minX, bar.minY, bar.width, bar.height].map { Double($0) }, "bar")
         w37.equal(file["top"] as? Int, Int((screenFrame.maxY - bar.minY).rounded(.up)), "top (the bar's lower edge under the screen's top)")
+        w37.equal(file["bottom"] as? Int, Int((screenFrame.maxY - (screen?.visibleFrame.minY ?? 0)).rounded(.down)), "bottom above the Dock")
         w37.equal(file["primary"] as? Bool, screen == NSScreen.screens.first, "primary")
 
         // W34, second half. Act: the card again, with the bar in the layout
@@ -298,6 +343,7 @@ extension ActingCheck {
         let reads = reach { self.layoutChoice.title == "選択…" }
         // Assert
         w37.isTrue(untopped, found: "layout.json \(layoutFile ?? [:])", expected: "no top once the bar was dragged 100 pt down")
+        w37.isTrue(layoutFile?["bottom"] == nil, found: "layout.json \(layoutFile ?? [:])", expected: "no bottom after the drag")
         w37.equal((layoutFile?["bar"] as? [Double]) ?? [], [bar.minX, bar.minY - 100, bar.width, bar.height].map { Double($0) }, "bar after the drag")
         report.record("W37", "layout.json names the layout, this HUD's pid, the screen, the bar and top while the bar is in Default Layout; dragged 100 pt down, it has no top", w37)
         w34.isTrue(reads && layoutChoice == ("選択…", ["Default Layout", "---", Self.offItem], [false, false, false]), found: "\(layoutChoice)",
@@ -931,7 +977,7 @@ extension ActingCheck {
     /// The frames of the four surfaces a layout moves: the bar, the Explainer, the Mirror and the Prompt card.
     var surfaceFrames: [NSRect] { [hud.panel.frame, hud.explainer.panel.frame, hud.mirror.frame, hud.askPanel.frame] }
 
-    /// W72 to W79: the item 解除（前の配置に戻す） turns Default Layout off and puts the surfaces back.
+    /// W72 to W79, W215, W216 and W287 cover the menu action 解除（前の配置に戻す） and its retry.
     func turningTheLayoutOff() {
         turnedOffPutsTheSurfacesBack()
         checkedItemAppliesAgain()
@@ -940,6 +986,118 @@ extension ActingCheck {
         turnedOffAfterFirstLaunch()
         draggedInWithNoSet()
         dragRestingBeforeRelease()
+        restoreDefaultSurfaces()
+    }
+
+    /// Exercise the settings menu with no saved surface geometry and then with a blocked frame file.
+    /// The acting check runs this after its earlier restore cases so their kept sets stay intact.
+    func restoreDefaultSurfaces() {
+        // Value: protects=issue 83: the default surfaces travel with the bar in a single move;
+        //   fails_when=the default frames first appear in the completion handler; no_claim=motion with Reduce motion
+        report.test("W215", "解除 moves the default Explainer, Mirror and Prompt card with the bar, with no jump at the end") { expect in
+            // Arrange
+            guard let screen = NSScreen.main else {
+                expect.isTrue(false, found: "no display", expected: "the main display")
+                return
+            }
+            for path in [layoutLastDir, layoutBeforeDir, explainFramePath, mirrorFramePath, askPositionPath] {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+            _ = hud.applyLayout(animated: false)
+            hud.explainer.reapplyDefaultFrame()
+            hud.reapplyDefaultMirrorFrame()
+            try? #"{"id":"layout-default-card","text":"確認カード"}"#.write(toFile: askPath, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(atPath: askPath) }
+            expect.equal(reach { self.hud.askPanel.isVisible }, true, "the Prompt card is visible")
+            spin(0.2)
+            let before = surfaceFrames
+            // Act
+            var observations: [[NSRect]] = []
+            var deadline = Date.distantFuture
+            // Listen before the menu action. Ignore changes outside the animation, including the final refresh.
+            let stopObserving = observeLayoutFrames(of: [hud.panel, hud.explainer.panel, hud.mirror, hud.askPanel]) {
+                if self.hud.isMovingSurfaces && Date() < deadline { observations.append(self.surfaceFrames) }
+            }
+            expect.equal(chooseInCard(Self.offItem), true, "the Layout menu has 解除")
+            deadline = Date().addingTimeInterval(3)
+            while hud.isMovingSurfaces && Date() < deadline {
+                observations.append(surfaceFrames)
+                spin(0.01)
+            }
+            stopObserving()
+            let atEnd = surfaceFrames
+            spin(0.35)
+            let after = surfaceFrames
+            // Assert
+            expect.equal(hud.isInDefaultLayout, false, "the bar left Default Layout")
+            expect.near(Double(after[1].maxY), Double(screen.visibleFrame.maxY), within: 1, "the Explainer reaches its default upper edge")
+            expect.near(Double(after[2].maxY), Double(min(screen.frame.maxY - 33, screen.visibleFrame.maxY)), within: 1, "the Mirror reaches its default upper edge")
+            for (i, name) in ["Status bar", "Explainer", "Mirror", "Prompt card"].enumerated() {
+                let final = after[i]
+                for (edge, value) in [(atEnd[i].minX, final.minX), (atEnd[i].minY, final.minY), (atEnd[i].maxX, final.maxX), (atEnd[i].maxY, final.maxY)] {
+                    expect.near(Double(edge), Double(value), within: 2, "\(name) stayed put after 解除")
+                }
+                if !reduceMotion && !same(before[i], final) {
+                    let moved = observations.contains { !same($0[i], before[i]) && !same($0[i], final) }
+                    expect.isTrue(moved, found: "\(name) from \(before[i]) directly to \(final)", expected: "an intermediate frame while the bar moves")
+                }
+            }
+        }
+
+        // Value: protects=issue 83: a failed frame write is visible and can be retried after the bar moved;
+        //   fails_when=the HUD claims success or disables 解除; no_claim=how a disk becomes full
+        report.test("W216", "a failed 解除 names the file on the bar, announces the failure and leaves the menu ready to retry") { expect in
+            // Arrange: a directory blocks the atomic write even on a runner that can write read-only files.
+            let fm = FileManager.default
+            hud.saveBarFrame()
+            expect.equal(applyFromMenu(), true, "Default Layout applied")
+            let original = frameFiles(in: layoutLastDir)
+            try? fm.removeItem(atPath: widthPath)
+            try? fm.createDirectory(atPath: widthPath, withIntermediateDirectories: false)
+            let spokenBefore = spoken.count
+            // Act
+            expect.equal(turnOffFromMenu(), true, "the bar moved out of the layout")
+            let failure = "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます"
+            let shown = reach { self.hud.label.stringValue == failure }
+            // Assert
+            expect.isTrue(shown, found: hud.label.stringValue, expected: failure)
+            expect.equal(hud.lastSymbol, "exclamationmark.triangle.fill", "the failure symbol")
+            let heard = spoken.dropFirst(spokenBefore)
+            expect.equal(heard.filter { $0 == "前の配置に戻せませんでした" }.count, 1, "one failure announcement")
+            expect.equal(heard.contains(Self.offSpoken), false, "no success announcement")
+            hud.toggleSettings()
+            reach { self.hud.settingsCard.isOpen }
+            expect.equal(layoutOffItem?.isEnabled, true, "解除 stays enabled")
+            try? fm.removeItem(atPath: widthPath)
+            expect.equal(turnOffFromMenu(), true, "retry after the destination becomes writable")
+            expect.equal(reach { self.hud.label.stringValue == Self.offLine }, true, "successful retry")
+            expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "the retry cleared its marker")
+            expect.equal(frameFiles(in: stateDir), original, "all frame files restored")
+            hud.toggleSettings()
+            reach { self.hud.settingsCard.isOpen }
+            expect.equal(layoutOffItem?.isEnabled, false, "解除 disabled after success")
+            hud.toggleSettings()
+
+            // After another failed restore, choose Default Layout instead of retrying 解除.
+            expect.equal(applyFromMenu(), true, "apply before a second blocked restore")
+            let kept = frameFiles(in: layoutLastDir)
+            try? fm.removeItem(atPath: widthPath)
+            try? fm.createDirectory(atPath: widthPath, withIntermediateDirectories: false)
+            expect.equal(turnOffFromMenu(), true, "leave the layout with a blocked width")
+            expect.equal(reach { self.hud.label.stringValue == failure }, true, "the second write failed")
+            try? fm.removeItem(atPath: widthPath)
+            expect.equal(applyFromMenu(), true, "reapply after fixing the blocked file")
+            expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "applying the layout cleared the retry")
+            expect.equal(frameFiles(in: layoutLastDir), kept, "reapplying keeps the original frames")
+
+            // Dragging the bar out again makes a new set of frames for the next 解除.
+            let dragged = hud.panel.frame.offsetBy(dx: 0, dy: -100)
+            hud.panel.setFrameOrigin(dragged.origin)
+            expect.equal(reach { self.layoutFile != nil && self.layoutFile?["top"] == nil }, true, "the drag left the layout")
+            expect.equal(applyFromMenu(), true, "apply after dragging")
+            expect.equal(turnOffFromMenu(), true, "restore the dragged frame")
+            expect.isTrue(same(hud.panel.frame, dragged), found: "\(hud.panel.frame)", expected: "\(dragged)")
+        }
     }
 
     private func turnedOffPutsTheSurfacesBack() {
@@ -957,7 +1115,7 @@ extension ActingCheck {
         //   seam=the HUD's own toggleSettings opens the card; the items are chosen with the menu's performActionForItem, as a
         //   click calls it; the frames saved as a drag, a resize and dw ask leave them; the check holds the voice;
         //   no_claim=the menu drawn and clicked with the real pointer, the ease-out's curve, and the other form of Reduce motion
-        // W73. Value: protects=issue 75: 解除（前の配置に戻す） can be chosen only while the bar is in Default Layout: disabled
+        // W73. Value: protects=issue 75: with no failed write pending, 解除（前の配置に戻す） follows the bar: disabled
         //   with the bar out of it, enabled once the layout is applied, disabled again once it is turned off;
         //   fails_when=the item is enabled with nothing to turn off, or stays disabled with the bar in the layout;
         //   why_new=the item is new;
@@ -989,20 +1147,12 @@ extension ActingCheck {
         let inLayout = surfaceFrames
         let keptInLast = frameFiles(in: "\(stateDir)/layout-last")
         let lastMarked = exists("\(stateDir)/layout-last/.kept")
-        // Act: the card again, and 解除 chosen; where the bar is is read every 10 ms for 0.3 s
+        // Act: open the card again, choose 解除 and watch the bar for 0.3 s
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
         let enabledIn = layoutOffItem?.isEnabled
         let spokenBefore = spoken.count
-        let chose = chooseLayout(Self.offItem)
-        let closedAtOnce = !hud.settingsCard.isOpen
-        let atOnce = hud.panel.frame
-        var seen: [NSRect] = []
-        let started = Date()
-        while Date().timeIntervalSince(started) < 0.3 {
-            seen.append(hud.panel.frame)
-            spin(0.01)
-        }
+        let (chose, closedAtOnce, atOnce, seen) = observeLayoutChoice(Self.offItem)
         let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
         let cardBack = reach { self.hud.askPanel.frame.origin == cardStart }
         let said = reach { self.hud.label.stringValue == Self.offLine }
@@ -1023,7 +1173,7 @@ extension ActingCheck {
         w72.isTrue(cardBack, found: "the Prompt card at \(after[3].origin)", expected: "back at \(cardStart)")
         w72.equal(written, kept, "the frame files after 解除, byte for byte as they were kept")
         w72.equal(exists(barLayoutPath), false, "hud-layout after 解除")
-        w72.isTrue(layoutFile != nil && file["top"] == nil, found: "layout.json \(file)", expected: "no top after 解除")
+        w72.isTrue(layoutFile != nil && file["top"] == nil && file["bottom"] == nil, found: "layout.json \(file)", expected: "no top or bottom after 解除")
         w72.equal(hud.barInDefaultLayout, false, "the HUD's barInDefaultLayout after 解除")
         w72.isTrue(said, found: "the status line: \(hud.label.stringValue)", expected: Self.offLine)
         w72.equal(Array(spoken.dropFirst(spokenBefore)).filter { $0 == Self.offSpoken }.count, 1, "times VoiceOver heard \(Self.offSpoken)")
@@ -1043,7 +1193,7 @@ extension ActingCheck {
         w73.equal(layoutChoice.title, "選択…", "the pull-down's title once the layout was turned off")
         hud.toggleSettings()
         reach { !self.hud.settingsCard.isOpen }
-        report.record("W73", "解除（前の配置に戻す） is enabled only while the bar is in Default Layout", w73)
+        report.record("W73", "解除（前の配置に戻す） is disabled again after a successful restore", w73)
     }
 
     private func checkedItemAppliesAgain() {
@@ -1107,9 +1257,11 @@ extension ActingCheck {
             let chose = chooseInCard(Self.offItem)
             var during: (moving: Bool, layoutKept: Bool, placeWaits: Bool, notPulledBack: Bool, deferred: Bool)?
             if !reduceMotion {
-                // Into the move: the bar is between its two places
-                spin(0.08)
-                let moving = hud.isMovingSurfaces
+                // AppKit can take more than 80 ms to draw the first frame on a busy runner.
+                // Send the change while the bar is moving, after it has left Default Layout.
+                let moving = reach {
+                    !self.hud.isMovingSurfaces || !self.same(self.hud.panel.frame, self.layoutFrame)
+                } && hud.isMovingSurfaces
                 Session.placeBar(x: before[0].minX, y: before[0].minY, width: before[0].width)
                 hud.refresh()
                 let layoutKept = FileManager.default.contents(atPath: layoutPath) == layoutBytes
@@ -1128,7 +1280,7 @@ extension ActingCheck {
             expect.isTrue(zip(once, before).allSatisfy { same($0, $1) }, found: "after the first round \(once)", expected: "the frames before it, \(before)")
             expect.isTrue(zip(twice, once).allSatisfy { same($0, $1) }, found: "after the second round \(twice)", expected: "the frames after the first, \(once)")
             if let during {
-                expect.equal(during.moving, true, "the surfaces moving 0.08 s into the move")
+                expect.equal(during.moving, true, "the bar leaving Default Layout before the move ends")
                 expect.equal(during.layoutKept, true, "layout.json as it was before the move, after a refresh during it")
                 expect.equal(during.placeWaits, true, "place.json still there after a refresh during the move")
                 expect.equal(during.notPulledBack, true, "the bar off the layout's frame right after a change of screens during the move")
@@ -1171,6 +1323,34 @@ extension ActingCheck {
             expect.isTrue(file != nil && file?["top"] == nil, found: "layout.json \(file ?? [:])", expected: "no top after 解除")
             expect.equal(again.bar, own, "the bar at the next launch")
             expect.equal(savedBarFrame(in: folder), own, "the bar's three files at the next launch")
+        }
+
+        // Value: protects=the retry and kept Mirror frame across a restart after a partial 解除
+        //   fails_when=the Layout menu loses the retry or a fresh application overwrites the kept set
+        //   seam=a directory blocks mirror-frame in a scratch HUD; no_claim=what caused a write failure
+        report.test("W287", "after a failed 解除 a fresh HUD offers the retry and keeps the original frames through reapplication") { expect in
+            // Arrange
+            let frames = earlierFrames()
+            let folder = firstLaunchFolder("layout-restore-retry", appliedBefore: true, frames: frames)
+            let target = "\(folder)/mirror-frame"
+            let manager = FileManager.default
+            guard let applied = firstLaunch(in: folder, then: "layout.name") else {
+                return expect.isTrue(false, found: "no report", expected: "Default Layout applied")
+            }
+            expect.equal(applied.bar, applied.layoutBar, "Default Layout applied")
+            let kept = frameFiles(in: "\(folder)/layout-last")
+            try? manager.removeItem(atPath: target)
+            try? manager.createDirectory(atPath: target, withIntermediateDirectories: false)
+            // Act
+            let failed = firstLaunch(in: folder, then: "layout.name.off")
+            try? manager.removeItem(atPath: target)
+            let restarted = firstLaunch(in: folder, then: "layout.name", "layout.name.off")
+            // Assert
+            expect.equal(failed?.statusLine.contains("mirror-frame"), true, "解除 reported the blocked file")
+            expect.equal(restarted?.retryOffAtLaunch, true, "解除 available after restart")
+            expect.equal(frameFiles(in: "\(folder)/layout-last"), kept, "the original kept set")
+            expect.equal(try? String(contentsOfFile: target, encoding: .utf8), frames["mirror-frame"], "the original Mirror restored")
+            expect.equal(exists("\(folder)/layout-restore-pending"), false, "the retry cleared")
         }
     }
 

@@ -156,6 +156,11 @@ if [ "$EVENT" = "PreToolUse" ]; then
 fi
 
 if ! printf '%s' "$PAYLOAD" | perl -MFcntl=:flock,F_SETFD -e '
+  # A Stop pressed while the new chat turn waits for bridge.lock belongs to this turn.
+  if ($ARGV[-1] eq "PreInvocation") {
+    require Time::HiRes;
+    push @ARGV, "--prompt-at", int(Time::HiRes::time() * 1000);
+  }
   open(my $lock, "+>>", $ARGV[0]) or exit 1;
   flock($lock, LOCK_EX) or exit 1;
   fcntl($lock, F_SETFD, 0) or exit 1;

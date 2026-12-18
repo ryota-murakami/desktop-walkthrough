@@ -27,6 +27,19 @@ test('the Mirror refuses a transcript written for another protocol version', () 
   expect(parsed.success).toBe(false)
 })
 
+test('a live state can mark the restored inbox boundary without affecting older Bridges', () => {
+  // Arrange
+  const document = { ...liveWhileToolRuns, answers: [], restoredInboxOffset: 18 }
+
+  // Act
+  const live = liveDocumentSchema.parse(document)
+
+  // Assert
+  expect(live.restoredInboxOffset).toBe(18)
+  expect(liveDocumentSchema.parse(liveWhileToolRuns).restoredInboxOffset).toBeUndefined()
+  expect(liveDocumentSchema.safeParse({ ...document, restoredInboxOffset: -1 }).success).toBe(false)
+})
+
 test('the Mirror refuses a live state whose spinner names a mode Claude Code does not have', () => {
   // Arrange
   const document = { ...liveWhileToolRuns, spinner: { word: 'Puzzling', suffix: '…', mode: 'daydreaming' } }
@@ -72,8 +85,9 @@ test('the Mirror accepts every tool Row of its gallery', () => {
   expect(failures).toEqual([])
 })
 
-// Value: protects=issue 98: the page's one message to the HUD is `ready`; fails_when=the schema takes a Prompt, an interrupt,
-//   a focus or a draft from the page again; no_claim=what the HUD's side accepts (hud/MirrorPage.swift)
+// Value: protects=issue 98: the HUD owns the Input box even when the page sends Answer actions.
+//   fails_when=the schema takes a Prompt, an interrupt, focus or a Draft directly from the page.
+//   no_claim=what the HUD's side accepts (hud/MirrorPage.swift)
 test('the page tells the HUD that it is ready and nothing about an Input box', () => {
   // Arrange
   const messages = [

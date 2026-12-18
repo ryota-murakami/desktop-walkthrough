@@ -1,12 +1,11 @@
 // Phase I of the acting check: the preparing label between two stretches of a walkthrough (W29 to
-// W33, W57 to W59, W64 to W66, and R7 in Captures.swift), read from the HUD's own objects. The hold after a dw
-// action runs on the real clock ({@link ActivityRule.holdSeconds}), about 6 s per stretch.
+// W33, W57 to W59, W64 to W66, and R7 in Captures.swift), read from the HUD's own objects. The display follows dw act and dw act --end.
 import AppKit
 
 extension ActingCheck {
     // MARK: I, preparing
 
-    /// W29 to W33, W57 to W59, W64 to W66 and R7: the agent acts, then does other work past the hold, checks
+    /// W29 to W33, W57 to W59, W64 to W66 and R7: the agent acts, then does other work after dw act --end, checks
     /// narrow/notch fallbacks, edits its skill, prepares again, handles thinking/narration, keeps
     /// the plate while typing, resumes acting on the next dw action, and stays off preparing without
     /// a bridge.
@@ -19,9 +18,10 @@ extension ActingCheck {
         hud.box.layoutSubtreeIfNeeded()
         let actingFrame = hud.actingLabel.frame, divider = hud.divider.frame
         let spokenBefore = spoken.count
-        // Act: the newest tool call is other work, newer than that action, and the hold runs out on the real clock
+        // Act: the newest tool call is other work, newer than that action, and the demonstration ends
+        Session.endAct()
         Session.toolClass("other")
-        let preparing = reach(within: ActivityRule.holdSeconds + 3) { self.hud.lastActivity == .preparing && !self.hud.preparingLabel.isHidden }
+        let preparing = reach(within: 3) { self.hud.lastActivity == .preparing && !self.hud.preparingLabel.isHidden }
 
         // W33. Value: protects=the live preparing label's dots and light run on the HUD's clock while it shows;
         //   fails_when=the preparing label stands still while the setting is on, or the timer does not advance it;
@@ -42,21 +42,21 @@ extension ActingCheck {
         finishFade()
         hud.box.layoutSubtreeIfNeeded()
 
-        // W29. Value: protects=a dw action then other work past the hold shows Claude preparing with no border, no
+        // W29. Value: protects=a dw action then other work after dw act --end shows Claude preparing with no border, no
         //   stop button and no badge;
         //   fails_when=the bar keeps acting, falls back to the badge, or leaves the border or 停止 up;
         //   no_claim=real dw commands (the session files stand in for them)
         // Assert
         var w29 = Expectation()
         w29.isTrue(preparing, found: "state \(String(describing: hud.lastActivity)), preparing plate hidden: \(hud.preparingLabel.isHidden)",
-                   expected: "preparing, with its plate, within \(ActivityRule.holdSeconds + 3) s")
+                   expected: "preparing, with its plate, within \(3) s")
         w29.equal(hud.preparingLabel.isHidden, false, "preparing plate hidden")
         w29.equal(hud.actingLabel.isHidden, true, "acting plate hidden")
         w29.equal(hud.stopButton.isHidden, true, "stop button hidden")
         w29.equal(hud.stateBadge.isHidden, true, "badge hidden")
         w29.equal(hud.borderTarget, 0, "border wanted")
         w29.equal(bordersOnScreen, 0, "border windows on screen")
-        report.record("W29", "a dw action then other work past the six-second hold shows Claude preparing and gives the Mac back: no border, no stop button, no badge", w29)
+        report.record("W29", "a dw action then other work after dw act --end shows Claude preparing and gives the Mac back: no border, no stop button, no badge", w29)
 
         // W30. Value: protects="Claude" stays in place from acting to preparing and the divider does not move;
         //   fails_when=the preparing plate or the divider jumps when the state changes;
@@ -182,30 +182,29 @@ extension ActingCheck {
         w57.equal(hud.preparingLabel.isHidden, true, "preparing plate hidden while thinking")
         report.record("W57", "with tools: true and no tool call running, the bar draws the badge 考え中", w57)
 
-        // W58. Value: protects=a narration (dw say) with no tool call running holds acting for 6 s then shows Claude preparing,
+        // W58. Value: protects=a narration (dw say) with no tool call running immediately shows Claude preparing,
         //   and on a narrow bar shows 考え中 while no tool runs and settles to その他作業中 after 2 s once a tool runs;
-        //   fails_when=narration without tool-running stays stuck on acting, skips the 6 s hold, flips the narrow-bar badge before 2 s, or fails to settle;
-        //   no_claim=how long the model itself takes to respond
+        //   fails_when=narration stays stuck on acting, the first tool refresh flips the badge, or it never settles;
+        //   no_claim=the exact settle boundary (U148 uses a fixed clock) or model latency
         Session.narrate()
-        let narratedActing = reach { self.hud.lastActivity == .performing && !self.hud.actingLabel.isHidden }
-        let narratedPreparing = reach(within: ActivityRule.holdSeconds + 3) { self.hud.lastActivity == .preparing && !self.hud.preparingLabel.isHidden }
-        // Narrow bar while preparing with no tool running -> 考え中; brief tool call (< 2 s) stays 考え中; after 2 s settles to その他作業中
+        let narratedPreparing = reach(within: 3) { self.hud.lastActivity == .preparing && !self.hud.preparingLabel.isHidden }
+        // The first refresh with a tool running starts the settle interval. U148 checks its duration.
         let narrowedForThink = placeBar(x: home.minX, y: home.minY, width: 700)
         let narrowThinkBadge = reach(within: 1) { self.hud.preparingLabel.isHidden && !self.hud.stateBadge.isHidden && self.badgeName == "状態：考え中" }
         Session.toolRunning(true)
-        spin(0.8)
+        hud.refresh()
         let badgeBeforeSettle = badgeName
         let narrowOtherBadge = reach(within: ActivityRule.settleSeconds + 2) { self.badgeName == "状態：その他作業中" }
         Session.toolRunning(false)
         placeBar(x: home.minX, y: home.minY, width: home.width)
         reach(within: 1) { !self.hud.preparingLabel.isHidden && self.hud.stateBadge.isHidden }
         var w58 = Expectation()
-        w58.isTrue(narratedActing, found: "acting reached after narrate: \(narratedActing)", expected: "acting after dw say")
-        w58.isTrue(narratedPreparing, found: "preparing reached 6 s after narrate: \(narratedPreparing)", expected: "Claude preparing 6 s after dw say with no tool running")
+        w58.equal(exists(demonstrationShownPath), false, "a narration grants control")
+        w58.isTrue(narratedPreparing, found: "preparing reached after narrate: \(narratedPreparing)", expected: "Claude preparing after dw say with no tool running")
         w58.isTrue(narrowedForThink && narrowThinkBadge, found: "narrowed=\(narrowedForThink), badge=\(badgeName)", expected: "badge 状態：考え中 on narrow bar while preparing with no tool running")
-        w58.equal(badgeBeforeSettle, "状態：考え中", "narrow badge 1 s after tool starts (must wait out 2 s settle)")
+        w58.equal(badgeBeforeSettle, "状態：考え中", "narrow badge on the first refresh with the tool running")
         w58.isTrue(narrowOtherBadge, found: "narrow badge with tool running settled after 2 s: \(narrowOtherBadge)", expected: "badge 状態：その他作業中 on narrow bar after 2 s settle")
-        report.record("W58", "a narration with no tool running shows Claude preparing after 6 s, and a narrow bar settles 考え中 -> その他作業中 after 2 s", w58)
+        report.record("W58", "a narration with no tool running shows Claude preparing at once, and a narrow bar settles 考え中 -> その他作業中 after 2 s", w58)
 
         // W66. Value: protects=typing in the Mirror while preparing keeps the Claude preparing plate
         //   (preparing does not claim the Mac, so typing neither hides the plate nor triggers a handoff);
@@ -283,43 +282,61 @@ extension ActingCheck {
         finishFade()
 
         // W65. Value: protects=a HUD without the bridge (bridge/state.json absent, modBusy == nil) never shows
-        //   Claude preparing after a dw action, falling back to the その他作業中 badge once the hold ends;
+        //   Claude preparing after a dw action, falling back to the その他作業中 badge once the demonstration ends;
         //   fails_when=HUD.currentActivity stops passing bridge: modBusy != nil to ActivityRule.step or syncModState
         //   leaves a stale modBusy when bridge/state.json is missing;
-        //   no_claim=waiting out the full 15 s no-bridge recency window on the real clock (stamps are aged past 15 s
-        //   once performing is reached, then the real 6 s hold runs out)
-        // Arrange: age prior stamps past the 15 s no-bridge window and remove bridge/state.json
+        //   no_claim=a live Bridge
+        // Arrange: remove bridge/state.json
         var w65 = Expectation()
-        Session.ageActivityStamps(by: 20)
+        Session.endAct()
         Session.noBridge()
         let disconnected = reach { self.hud.modBusy == nil && self.hud.lastActivity == .other }
         // Act: dw acts while no bridge is connected
         Session.act()
         let actedWithoutBridge = reach { self.hud.lastActivity == .performing && !self.hud.actingLabel.isHidden && self.hud.modBusy == nil }
         finishFade()
-        // Age the action stamp past 15 s so rawActivity returns .other and the real 6 s hold runs out
-        Session.ageActivityStamps(by: 20)
-        let holdEnded = reach(within: ActivityRule.holdSeconds + 3) { self.hud.lastActivity != .performing }
+        // End explicitly as dw act --end does.
+        Session.endAct()
+        let ended = reach(within: 3) { self.hud.lastActivity != .performing }
         finishFade()
         // Wait two more refresh ticks to confirm preparing never appears
         spin(0.6)
-        // Assert: past the hold without a bridge, the bar shows その他作業中, never Claude preparing
+        // Assert: after dw act --end without a bridge, the bar shows その他作業中, never Claude preparing
         w65.isTrue(disconnected, found: "modBusy=\(String(describing: hud.modBusy)), state=\(String(describing: hud.lastActivity))",
                    expected: "modBusy nil and state other with bridge/state.json absent")
         w65.isTrue(actedWithoutBridge, found: "state \(String(describing: hud.lastActivity)), acting plate hidden: \(hud.actingLabel.isHidden), modBusy: \(String(describing: hud.modBusy))",
                    expected: "performing with the acting plate shown and no bridge")
-        w65.isTrue(holdEnded, found: "state \(String(describing: hud.lastActivity))",
-                   expected: "left performing within \(ActivityRule.holdSeconds + 3) s after the action aged out")
+        w65.isTrue(ended, found: "state \(String(describing: hud.lastActivity))",
+                   expected: "left performing within \(3) s after dw act --end")
         w65.equal(hud.modBusy, nil, "bridge state without bridge/state.json")
-        w65.equal(hud.lastActivity, .other, "state past the hold without the bridge")
+        w65.equal(hud.lastActivity, .other, "state after dw act --end without the bridge")
         w65.equal(hud.preparingLabel.isHidden, true, "preparing plate hidden without the bridge")
-        w65.equal(hud.actingLabel.isHidden, true, "acting plate hidden past the hold without the bridge")
-        w65.equal(hud.stopButton.isHidden, true, "stop button hidden past the hold without the bridge")
-        w65.equal(hud.stateBadge.isHidden, false, "badge hidden past the hold without the bridge")
-        w65.equal(badgeName, "状態：その他作業中", "badge past the hold without the bridge")
-        w65.equal(hud.borderTarget, 0, "border wanted past the hold without the bridge")
-        w65.equal(bordersOnScreen, 0, "border windows on screen past the hold without the bridge")
-        report.record("W65", "a HUD without the bridge never shows Claude preparing after a dw action: past the hold it shows the badge その他作業中", w65)
+        w65.equal(hud.actingLabel.isHidden, true, "acting plate hidden after dw act --end without the bridge")
+        w65.equal(hud.stopButton.isHidden, true, "stop button hidden after dw act --end without the bridge")
+        w65.equal(hud.stateBadge.isHidden, false, "badge hidden after dw act --end without the bridge")
+        w65.equal(badgeName, "状態：その他作業中", "badge after dw act --end without the bridge")
+        w65.equal(hud.borderTarget, 0, "border wanted after dw act --end without the bridge")
+        w65.equal(bordersOnScreen, 0, "border windows on screen after dw act --end without the bridge")
+        report.record("W65", "a HUD without the bridge never shows Claude preparing after a dw action: after dw act --end it shows the badge その他作業中", w65)
+
+        // An immediately queued turn must revoke the display even without an idle refresh.
+        var w189 = Expectation()
+        // Arrange
+        Session.busy(true, turnId: "first")
+        Session.act(turnId: "first")
+        reach { self.hud.borderTarget == 1 }
+        finishFade()
+        let visible = reach { exists(demonstrationShownPath) }
+        // Act
+        Session.busy(true, turnId: "second")
+        let revoked = reach { !exists(demonstrationPath) && !exists(demonstrationShownPath) }
+        // Assert
+        w189.equal(visible, true, "a visible demonstration acknowledged")
+        w189.equal(revoked, true, "permission after a queued turn")
+        w189.equal(hud.stopButton.isHidden, true, "stop button after a queued turn")
+        w189.equal(hud.borderTarget, 0, "border after a queued turn")
+        report.record("W189", "a queued turn ends a demonstration without an idle refresh", w189)
+        finishFade()
 
         // Restore bridge state at rest so phaseLayout() starts in waiting
         Session.busy(false)

@@ -513,13 +513,31 @@ func layoutRecordTests(_ report: TestReport) {
     report.test("U136", "a bar that stays while Default Layout's frame moves away from it gets a layout.json without top, written again") { expect in
         // Arrange: the bar in the layout under a 24 pt menu bar; then the menu bar hides itself and the layout's frame moves up
         let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-        let written = LayoutRule.record(name: "Default Layout", pid: 42, screen: screen, bar: layoutBar, primary: true, layout: layoutBar)
+        let written = LayoutRule.record(name: "Default Layout", pid: 42, screen: screen, visible: screen, bar: layoutBar, primary: true, layout: layoutBar)
         // Act
-        let now = LayoutRule.record(name: "Default Layout", pid: 42, screen: screen, bar: layoutBar, primary: true,
+        let now = LayoutRule.record(name: "Default Layout", pid: 42, screen: screen, visible: screen, bar: layoutBar, primary: true,
                                     layout: CGRect(x: 0, y: 1093, width: 1728, height: 24))
         // Assert
         expect.equal([written.top, now.top], [48, nil], "top before and after the layout's frame moved")
+        expect.equal([written.bottom, now.bottom], [1117, nil], "bottom only while the bar is in Default Layout")
         expect.equal(now != written, true, "the file is written again (the new record differs from the last one)")
+    }
+
+    // Value: protects=issue 104: the lower edge of an app window stops above a Dock that stays on screen;
+    //   fails_when=only a change to the bar updates layout.json or a fraction rounds into the Dock;
+    //   why_new=U136 holds the Dock still;
+    //   seam=none, the record HUD.writeLayoutFile compares
+    report.test("U410", "a Dock that appears under a stationary Status bar lowers the height available to app windows") { expect in
+        // Arrange
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let written = LayoutRule.record(name: "Default Layout", pid: 42, screen: screen, visible: screen, bar: layoutBar, primary: true, layout: layoutBar)
+        // Act
+        let visible = CGRect(x: 0, y: 90.25, width: 1728, height: 1002.75)
+        let now = LayoutRule.record(name: "Default Layout", pid: 42, screen: screen, visible: visible, bar: layoutBar, primary: true, layout: layoutBar)
+        // Assert
+        expect.equal(now.top, 48, "the bar stayed put")
+        expect.equal(now.bottom, 1026, "the last whole point above the Dock")
+        expect.equal(now != written, true, "the HUD writes the new bottom to layout.json")
     }
 }
 
@@ -729,8 +747,30 @@ private func offPlan(_ sets: [KeptFrames]) -> LayoutOffPlan {
     LayoutRule.offPlan(sets: sets, screen: oneScreen, layout: layoutBar, screens: [oneScreen], layouts: [layoutBar])
 }
 
-/// U290 to U296: where turning Default Layout off puts the surfaces (issue 75).
+/// U290 to U296 cover the frames restored by 解除. U438 to U440 cover the result on the Status bar.
 func layoutOffTests(_ report: TestReport) {
+    // Value: protects=issue 83: only a complete restore reports success;
+    //   fails_when=a warning remains after a retry; no_claim=which frame files exist
+    report.test("U438", "a successful retry shows the usual confirmation without the warning icon") { expect in
+        let notice = LayoutNotice.restored(failures: [])
+        expect.equal(notice.line, "Default Layout を解除しました（設定 → Layout）", "the bar after retry")
+        expect.equal(notice.symbol, nil, "no failure icon")
+    }
+    // Value: protects=issue 83: a failed 解除 names its file and tells the user how to retry;
+    //   fails_when=the failure looks or sounds like success; no_claim=VoiceOver playback
+    report.test("U439", "a single failure gives the file and a retry instruction with a warning symbol") { expect in
+        let notice = LayoutNotice.restored(failures: ["hud-width"])
+        expect.equal(notice.line, "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます", "one failure")
+        expect.equal(notice.symbol, "exclamationmark.triangle.fill", "the warning icon")
+        expect.equal(notice.spoken, "前の配置に戻せませんでした", "the announcement")
+    }
+    // Value: protects=issue 83: a failure line stays short when several writes failed;
+    //   fails_when=the bar hides the remaining failures; no_claim=the volume's free space
+    report.test("U440", "the first failure names its file and counts the other failed writes") { expect in
+        let notice = LayoutNotice.restored(failures: ["hud-position", "hud-width", "ask-position"])
+        expect.equal(notice.line, "前の配置に戻せませんでした（hud-position ほか 2 件）。設定 → Layout からもう一度 解除 できます", "three failures")
+    }
+
     // Value: protects=issue 75: turning Default Layout off puts every surface back at the frames kept at the last choice
     //   of the layout in the menu (layout-last/), not at those kept before the first launch's layout (layout-before/);
     //   fails_when=the rule reads layout-before/ first, or mixes the two sets for one surface;

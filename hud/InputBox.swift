@@ -45,10 +45,11 @@ final class InputTextView: NSTextView {
     /// Note what the box must know about the key before the input method gets it: an input method that
     /// confirms a conversion and then hands the same Return on leaves no composition behind to ask about.
     override func keyDown(with event: NSEvent) {
+        box?.beginInput(isEscape: event.keyCode == UInt16(kVK_Escape))
+        if event.keyCode == UInt16(kVK_Tab), event.modifierFlags.contains(.shift),
+           !hasMarkedText(), box?.focusAnswers() == true { return }
         composingAtKeyDown = hasMarkedText()
         keyEvent = event
-        // Any key but Esc ends the wait for the second Esc
-        if event.keyCode != UInt16(kVK_Escape) { box?.endEscWait() }
         super.keyDown(with: event)
         keyEvent = nil
         composingAtKeyDown = false
@@ -56,15 +57,46 @@ final class InputTextView: NSTextView {
 
     /// A click in the box ends the wait for the second Esc.
     override func mouseDown(with event: NSEvent) {
-        box?.endEscWait()
+        box?.beginInput()
         super.mouseDown(with: event)
     }
 
     /// A key equivalent (Command-A, Command-C) is a key too: it ends the wait for the second Esc. Such a key
     /// goes to the menu and never comes through {@link keyDown}, so Esc, Command-A, Esc cleared the Draft.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, event.keyCode != UInt16(kVK_Escape) { box?.endEscWait() }
+        if window?.firstResponder === self { box?.beginInput(isEscape: event.keyCode == UInt16(kVK_Escape)) }
         return super.performKeyEquivalent(with: event)
+    }
+
+    /// Let AppKit enable Paste for screenshots and Finder files in this plain text view.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        // A file can include its display name and a text selection can include a picture preview.
+        [.fileURL, .string] + InputAttachments.pictureTypes + super.readablePasteboardTypes.filter { $0 != .string }
+    }
+
+    /// AppKit supplies the insertion point and reads a dropped file through readSelection.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.fileURL] + super.acceptableDragTypes }
+
+    /// Keep the usual text editing path for a paste or drop. All paths form one step of undo.
+    override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let box, type == .fileURL || InputAttachments.pictureTypes.contains(type) else {
+            return super.readSelection(from: board, type: type)
+        }
+        do {
+            let text = try InputAttachments.text(from: board, type: type)
+            let selection = selectedRange()
+            let edit = AttachmentRule.insertion(text, replacing: selection, in: string)
+            breakUndoCoalescing()
+            insertText(edit, replacementRange: selection)
+            breakUndoCoalescing()
+            box.didReadAttachment(nil)
+            return true
+        } catch {
+            // Consume the paste even on failure. Returning false asks AppKit to try the same
+            // picture again as TIFF, bypassing the PNG limit and clearing the failure hint.
+            box.didReadAttachment(error as? AttachmentRule.Failure ?? .notSaved)
+            return true
+        }
     }
 
     /// Tell the box when text went in and no composition is left open: that text is settled.
@@ -212,7 +244,7 @@ final class InputSurface: HoverCursorView {
     /// into a line that left the box.
     override func mouseDown(with event: NSEvent) {
         guard let textView, isOverText(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
-        textView.box?.endEscWait()
+        textView.box?.beginInput()
         window?.makeFirstResponder(textView)
         let visible = textView.visibleRect
         let point = textView.convert(event.locationInWindow, from: nil)
@@ -393,6 +425,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     var onSend: (String) -> Bool = { _ in false }
     /// Stop the running turn (`HUD.requestStop`).
     var onInterrupt: () -> Void = {}
+    var focusAnswers: () -> Bool = { false }
+    /// Only the latest Shift+Tab may transfer focus when WebKit answers.
+    var pendingAnswerFocus: UUID?
     /// Give the keyboard back to the app the user came from (`HUD.returnMirrorFocus`).
     var onRelease: () -> Void = {}
     /// The text view took or lost the place of first responder.
@@ -432,6 +467,8 @@ final class InputBox: NSView, NSTextViewDelegate {
     private(set) var hasFirstResponder = false
     /// The text the rule was last told of.
     private var syncedText = ""
+    /// A retry can clear only the text restored for the failed line at this inbox offset.
+    private var restoredFailureEnd: Int?
     /// The text as it was the last time it was settled ({@link DraftSaveRule.committed}): what the Draft file is
     /// to hold.
     private var committedText = ""
@@ -490,7 +527,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.box = self
         textView.delegate = self
         textView.placeholder = "エージェントへのメッセージ"
-        // A paste is plain text, and nothing rewrites what the user typed
+        // Pictures and files go in as paths. All edits stay plain text.
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -595,6 +632,10 @@ final class InputBox: NSView, NSTextViewDelegate {
         editingObserver = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification,
                                                                  object: storage, queue: nil) { [weak self] _ in
             guard let self else { return }
+            // A character edit, even one undone before syncAfterEdit, makes this the user's own Draft.
+            if self.restoredFailureEnd != nil, self.storage.editedMask.contains(.editedCharacters) {
+                self.restoredFailureEnd = nil
+            }
             if self.undo.isUndoing { self.editWasUndo = true }
             guard !self.syncPending else { return }
             self.syncPending = true
@@ -659,9 +700,10 @@ final class InputBox: NSView, NSTextViewDelegate {
         return true
     }
 
-    /// The wait for the second Esc ends without a clear (a key, a click). Called by {@link InputTextView}.
-    func endEscWait() {
-        guard rule.awaitsSecondEsc(now: clock()) else { return }
+    /// The Input box's next key or click supersedes Shift+Tab. Only Esc can finish a double Esc.
+    func beginInput(isEscape: Bool = false) {
+        pendingAnswerFocus = nil
+        guard !isEscape, rule.awaitsSecondEsc(now: clock()) else { return }
         rule.endEscWait()
         refresh()
     }
@@ -685,12 +727,28 @@ final class InputBox: NSView, NSTextViewDelegate {
             rule.didNotSend()
             return
         }
+        InputAttachments.sent(text)
+        finishSend(text, now: now)
+        onRelease()
+    }
+
+    /// After Answers successfully retries a failed Prompt, retire its automatic restoration.
+    /// Keep the keyboard where it is and preserve any other Draft or composition.
+    func didRetry(_ text: String, inboxEnd: Int) {
+        InputAttachments.sent(text)
+        guard restoredFailureEnd == inboxEnd, rule.wasNotSent, !textView.hasMarkedText(),
+            DraftSaveRule.sameBytes(textView.string, text) else { return }
+        finishSend(text, now: clock())
+        syncAfterEdit()
+    }
+
+    /// Clear the box, hint and saved Draft together after a send or matching retry succeeds.
+    private func finishSend(_ text: String, now: TimeInterval) {
         rule.didSend(text, now: now)
         setText("")
         // The text is a Prompt now: nothing of it stays on file
         committedText = ""
         writeDraft()
-        onRelease()
     }
 
     /// Put a Prompt the Bridge could not hand to the session back into the box, and say under it that it was not
@@ -703,13 +761,15 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// is shown then, since it would stand under another text. Called by {@link HUD.noteNotDelivered}.
     ///
     /// @param text - The Prompt as the user sent it.
+    /// @param inboxEnd - Distinguishes two failures with the same Prompt.
     /// @returns True when the text is in the box now.
     @discardableResult
-    func restoreUnsent(_ text: String) -> Bool {
+    func restoreUnsent(_ text: String, inboxEnd: Int) -> Bool {
         guard !text.isEmpty, textView.string.isEmpty, !textView.hasMarkedText() else { return false }
         showRecalled(text)
         syncAfterEdit()
         // After the look at the edit, which ends every notice about the text from before
+        restoredFailureEnd = inboxEnd
         rule.didNotSend()
         refresh()
         return true
@@ -766,6 +826,13 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.setSelectedRange(NSRange(location: storage.length, length: 0))
     }
 
+    /// Put an unanswered Prompt back only in an empty Input box. Never replace a Draft or composition.
+    func recallPrompt(_ text: String) {
+        guard textView.string.isEmpty, !textView.hasMarkedText() else { return }
+        showRecalled(text)
+        syncAfterEdit()
+    }
+
     // MARK: every change of the text
 
     /// Look at the text after an edit: tell the rule, note the Draft, size the box, show the hint.
@@ -803,7 +870,15 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// {@link InputTextView.insertText} at once, ahead of the box's own look at the text, which by then may find
     /// the next composition open.
     func textSettled() {
+        pendingAnswerFocus = nil
         noteDraft(text: textView.string, isComposing: false, now: clock())
+    }
+
+    /// Update the hint and its timer after InputTextView reads a picture or file URLs.
+    func didReadAttachment(_ failure: AttachmentRule.Failure?) {
+        rule.didReadAttachment(failure, now: clock())
+        // A successful paste ends the previous sent/cleared notice before drawing the new hint.
+        if failure == nil { syncAfterEdit() } else { refresh() }
     }
 
     /// Show what the rule says now: the hint, the send button, the mark of the first Esc; and set the timer to
@@ -835,7 +910,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         if hintLabel.stringValue != words { hintLabel.stringValue = words }
         let colour: NSColor
         switch hint {
-        case .notSent: colour = Self.notSentColour
+        case .notSent, .imageTooLarge, .imageNotSaved: colour = Self.notSentColour
         case .draftNotSaved: colour = Self.draftNotSavedColour
         default: colour = DisplayOptions.increaseContrast ? .labelColor : .secondaryLabelColor
         }
@@ -917,6 +992,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     ///
     /// @param isFirstResponder - The text view's new state, nil when only the Mirror's key state changed.
     func keyboardChanged(isFirstResponder: Bool? = nil) {
+        pendingAnswerFocus = nil
         if let isFirstResponder {
             hasFirstResponder = isFirstResponder
             onKeyboardChange(isFirstResponder)
@@ -1102,12 +1178,17 @@ final class InputBox: NSView, NSTextViewDelegate {
         unlink(Self.partPath(of: mirrorDraftPath))
         var status = stat()
         // No file: nothing to restore
-        guard lstat(mirrorDraftPath, &status) == 0 else { return false }
+        guard lstat(mirrorDraftPath, &status) == 0 else {
+            // An unreadable Draft could still name a picture. Only a missing file rules that out.
+            if errno == ENOENT { InputAttachments.removeExpired(keeping: "") }
+            return false
+        }
         guard let data = readPlainFile(atPath: mirrorDraftPath, maxBytes: DraftSaveRule.largestFile),
               let text = String(data: data, encoding: .utf8) else {
             FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(mirrorDraftPath) is not read as a Draft (not a plain file, over 1 MB, or not UTF-8): it stays as it is\n".utf8))
             return false
         }
+        InputAttachments.removeExpired(keeping: text)
         guard !text.isEmpty else { return false }
         setText(text)
         // The file holds this text, and the rule hears of it as a restored Draft, not as typing
