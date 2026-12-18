@@ -2868,12 +2868,18 @@ term_require() {
 # Close the walkthrough terminal and forget it. A window the user already closed is only forgotten:
 # its record would otherwise answer every later `dw clear` with "no longer exists".
 cmd_term_close() {
-  gate
+  # Without a demonstration, clear may only forget a stale record. It never closes a window.
+  if [ "${1:-}" != clear ] || [ -n "$DW_DEMONSTRATION" ]; then gate; fi
   [ -n "$(term_id)" ] || die "no walkthrough terminal '$term_name': run dw term open first"
   if ! term_exists; then
     rm -rf "$(term_dir)"; echo "terminal '$term_name' was already closed: its record is removed"; return 0
   fi
   term_busy && die "terminal '$term_name' is still running a command"
+  if [ "${1:-}" = clear ] && [ -z "$DW_DEMONSTRATION" ]; then
+    # A busy command may have finished since check_demonstration.
+    echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
+    return 0
+  fi
   yield_to_user
   osascript -e "tell application \"Terminal\" to close window id $(term_id)" >/dev/null 2>&1
   rm -rf "$(term_dir)"; echo "closed terminal '$term_name'"
@@ -6318,7 +6324,7 @@ cmd_resume() {
 }
 
 cmd_end() {
-  local i cleanup_failed=0 debug_ended="" old_hud
+  local i cleanup_failed=0 debug_ended="" old_hud interrupted
   mkdir -p "$BRIDGE"
   # A program left paused would hang its page or its request after the walkthrough: the Debug sessions
   # and the Debug browser end first. What could not be ended is said, the walkthrough ends all the same,
@@ -6339,6 +6345,10 @@ cmd_end() {
     # Another dw took the lock while the sessions ended: dw debug end did run, the rest did not
     [ -z "$debug_ended" ] || echo "dw: dw debug end ran (see above), but the walkthrough was not ended: run dw end again" >&2
     return 1
+  fi
+  # Only after shutdown owns the Bridge can clear close windows. The demonstration is still visible.
+  if [ "${1:-}" = clear ]; then
+    clear_terminals || { interrupted=$?; release_lock 6; return "$interrupted"; }
   fi
   journal "■ ウォークスルーを終了"
   end_demonstration
@@ -6373,38 +6383,30 @@ cmd_end() {
   # a new ad_session that this shutdown would immediately terminate.
   end_ad_session
   release_lock 6
-  echo "ended: HUD closed, agent-desktop session ended (terminals from 'dw term open' stay open: dw term close -n NAME)"
-  # Tell cmd_clear that shutdown completed even if a Debug session or the flow remains.
-  DW_END_CLEANUP_FAILED=$cleanup_failed
+  if [ "${1:-}" = clear ]; then
+    echo "ended: HUD closed, agent-desktop session ended"
+    echo "cleared: nothing of the walkthrough is left on screen (files you edited and app windows stay as they are)"
+  else
+    echo "ended: HUD closed, agent-desktop session ended (terminals from 'dw term open' stay open: dw term close -n NAME)"
+  fi
   return "$cleanup_failed"
 }
 
-# End the walkthrough and close the terminals it opened; a terminal still running a command is left open
-cmd_clear() {
+# dw clear ends the walkthrough, closing only its idle terminals before the HUD exits.
+cmd_clear() { cmd_end clear; }
+
+# Called under bridge.lock by cmd_end. Stop or typing must leave the HUD in place.
+clear_terminals() {
   local d term_name close_status
-  # The HUD must still show the demonstration while the final window closes.
   for d in "$DW_HOME"/term/*/; do
     [ -d "$d" ] || continue
     term_name=$(basename "$d")
-    if [ -z "$DW_DEMONSTRATION" ] && term_exists; then
-      if term_busy; then
-        echo "terminal '$term_name' is still running a command"
-      else
-        # A command can finish between the demonstration check and this lookup.
-        echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
-      fi
-      continue
-    fi
-    ( cmd_term_close ) 2>&1 | sed 's/^/  /'
+    ( cmd_term_close clear ) 2>&1 | sed 's/^/  /'
     # Stop or renewed input ends the whole command. A busy terminal alone can stay open.
     close_status=${PIPESTATUS[0]}
     case "$close_status" in 75|130) return "$close_status" ;; esac
   done
-  DW_END_CLEANUP_FAILED=0
-  cmd_end >/dev/null || [ "$DW_END_CLEANUP_FAILED" = 1 ] || return 1
-  echo "ended: HUD closed, agent-desktop session ended"
-  echo "cleared: nothing of the walkthrough is left on screen (files you edited and app windows stay as they are)"
-  return "$DW_END_CLEANUP_FAILED"
+  return 0
 }
 
 # ---- handout: a record's pages as one file to share ----------------------------------------------

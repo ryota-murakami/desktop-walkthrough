@@ -2373,15 +2373,63 @@ else
   fail "dw term close of a window that is gone: Terminal not running '$not_running' | running '$running'"
 fi
 
+# Value: protects=dw clear on a stopped walkthrough whose last Terminal window is already gone
+#   fails_when=removing its record waits for approval to act or a blocked end closes a live window
+#   seam=the real gate and shutdown with stand-ins for the Terminal, HUD and agent-desktop
+clear_terminal_record() {
+  eval "$(sed -n '/^gate() {$/,/^}$/p' "$scratch/dwlib")"
+  term_exists() { [ "$scenario" != stale ]; }
+  # A busy command can finish between check_demonstration and the actual close.
+  term_busy() {
+    [ "$scenario" = finished ] && [ ! -e "$DW_HOME/looked" ] || return 1
+    : > "$DW_HOME/looked"
+  }
+  osascript() { : > "$DW_HOME/closed"; }
+  if [ "$scenario" = blocked ] || [ "$scenario" = idle ]; then
+    DW_DEMONSTRATION=shown
+    demonstration_shown() { return 0; }
+    if [ "$scenario" = blocked ]; then hold_lock() { return 1; }; fi
+  else
+    check_demonstration clear || return $?
+  fi
+  start_stand_ins cmd_clear
+}
+for scenario in stale blocked finished idle; do
+  # Arrange
+  clear_home="$scratch/clear-$scenario"
+  mkdir -p "$clear_home/term/main" "$clear_home/bridge"
+  echo 42 > "$clear_home/term/main/window"
+  echo owner > "$clear_home/bridge/owner"
+  if [ "$scenario" = stale ]; then echo on > "$clear_home/bridge/stop"; fi
+  # Act
+  DW_HOME="$clear_home" in_dw clear_terminal_record
+  # Assert
+  if [ "$scenario" = stale ] && [ "$code" = 0 ] && [ ! -e "$clear_home/term/main" ] &&
+    [ ! -e "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ]; then
+    pass "dw clear forgets an already closed terminal and ends even on Stop"
+  elif [ "$scenario" = blocked ] && [ "$code" = 1 ] && [ -f "$clear_home/term/main/window" ] &&
+    [ -f "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ]; then
+    pass "dw clear keeps the terminal and its record when it cannot lock the Bridge"
+  elif [ "$scenario" = finished ] && [ "$code" = 0 ] && [ -f "$clear_home/term/main/window" ] &&
+    [ ! -e "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ] && [[ "$out" == *"stays open"* ]]; then
+    pass "dw clear leaves a newly idle terminal open without a demonstration"
+  elif [ "$scenario" = idle ] && [ "$code" = 0 ] && [ ! -e "$clear_home/term/main" ] &&
+    [ ! -e "$clear_home/bridge/owner" ] && [ -f "$clear_home/closed" ]; then
+    pass "dw clear closes an idle terminal during a demonstration and ends the walkthrough"
+  else
+    fail "dw clear ($scenario terminal, exit $code): $out"
+  fi
+done
+
 # The busy terminal is the only one, so the demonstration check leaves the display off.
 clear_running_terminal() {
   term_exists() { return 0; }
   term_busy() { return 0; }
-  cmd_end() { :; }
   check_demonstration clear
-  cmd_clear
+  start_stand_ins cmd_clear
 }
 mkdir -p "$scratch/clear-running/term/main"
+echo 42 > "$scratch/clear-running/term/main/window"
 DW_HOME="$scratch/clear-running" in_dw clear_running_terminal
 if [ "$code" = 0 ] && [[ "$out" == *"terminal 'main' is still running a command"* ]] && [[ "$out" != *"dw term close"* ]]; then
   pass "dw clear reports a running command without asking for a demonstration"
@@ -2404,7 +2452,7 @@ clear_interrupted() {
     esac
   }
   osascript() { : > "$DW_HOME/closed"; }
-  cmd_end() { : > "$DW_HOME/ended"; }
+  end_ad_session() { : > "$DW_HOME/ended"; }
   cmd_clear
 }
 for interruption in stop typing; do
