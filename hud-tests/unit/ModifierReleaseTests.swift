@@ -10,6 +10,18 @@ import Foundation
 
 /// U302 to U305: the modifiers a chord left set, their releases, and the exit status.
 func modifierReleaseTests(_ report: TestReport) {
+    // Value: protects=diagnosis of stuck modifiers after a click on the Input box
+    //   fails_when=the log omits a key name, the flags or the outcome
+    //   no_claim=the keyboard actually released a modifier
+    report.test("U442", "a modifier released with no key down is logged with its name and result") { expect in
+        // Arrange and Act
+        let released = ModifierReleaseRule.logLine(names: "Shift", flags: 0x2002_0000, took: true)
+        let failed = ModifierReleaseRule.logLine(names: "Command", flags: 0x2010_0000, took: false)
+        // Assert
+        expect.equal(released, "desktop-walkthrough HUD: Shift was set with no key down for 1.0 s (flags 0x20020000): released\n", "Shift")
+        expect.equal(failed, "desktop-walkthrough HUD: Command was set with no key down for 1.0 s (flags 0x20100000): its release did not take; the next try is in a minute\n", "Command")
+    }
+
     // Value: protects=issue 77: Shift or Command left set by `agent-desktop press shift+down` / `cmd+c` (its flag on,
     //   the bit of neither of its keys: an event's flags set it, no key) gets the release of both its keys, with flags
     //   that no longer hold it, so the next click puts the caret where it lands (flags as measured in CI);

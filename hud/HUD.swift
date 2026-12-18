@@ -566,6 +566,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var statusIconGap: NSLayoutConstraint?
     /// The sentence last shown, after a newline became two spaces, without the age mark.
     var lastSentence = ""
+    private var lastTypingHold: DraftHold?
     var lastMark = ""
     var lastSymbol: String?
     /// False until the first sentence has been shown. That line fades and does not flash.
@@ -1273,8 +1274,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let names = result.released.map(\.name).joined(separator: ", ")
         let took = result.status == 0
         stuckReleaseFailedAt = took ? nil : now
-        let line = "desktop-walkthrough HUD: \(names) was set with no key down for \(ModifierReleaseRule.stuckSeconds) s (flags 0x\(String(flags, radix: 16))): "
-            + (took ? "released" : "its release did not take; the next try is in a minute") + "\n"
+        let line = ModifierReleaseRule.logLine(names: names, flags: flags, took: took)
         FileHandle.standardError.write(Data(line.utf8))
         // The journal says what was done: a release that did not take is in the log alone
         if took { appendJournal("⌨️ 押されたままになっていた \(names) を解除しました") }
@@ -1346,7 +1346,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // Ending typing can show the new card in the same refresh. VoiceOver already heard
         // that question, but a separate takeover or a higher-priority notice still needs speech.
         let repeatedQuestion = announcedQuestion && m == "running" && choice.sentence == cardLine
-        let modeLine = modeChanged && !repeatedQuestion ? choice.sentence : nil
+        // A Draft can lose the keyboard without leaving typing mode. Only speak a visible typing line.
+        let visibleHold = m == "typing" && choice.symbol == "keyboard" ? draftHold : nil
+        let typingChanged = BarAnnounceRule.typingChanged(from: lastTypingHold, to: visibleHold)
+        lastTypingHold = visibleHold
+        let modeLine = (modeChanged || typingChanged) && !repeatedQuestion ? choice.sentence : nil
         applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies

@@ -77,6 +77,19 @@ func mirrorFocusRuleTests(_ report: TestReport) {
 
 /// U167 to U169, U300, U301: what a draft in the Mirror's Input box holds back, for how long, and what the bar says (issue 77).
 func mirrorDraftHoldTests(_ report: TestReport) {
+    // Value: protects=the Draft notice when the mode stays typing
+    //   fails_when=the notice is silent or repeated every refresh
+    //   no_claim=VoiceOver audio playback
+    report.test("U441", "the Draft notice replaces the typing line once and typing again announces the return") { expect in
+        // Arrange and Act
+        let left = BarAnnounceRule.typingChanged(from: .typing, to: .waiting)
+        let stillAway = BarAnnounceRule.typingChanged(from: .waiting, to: .waiting)
+        let back = BarAnnounceRule.typingChanged(from: .waiting, to: .typing)
+        let initial = BarAnnounceRule.typingChanged(from: nil, to: .typing)
+        // Assert
+        expect.equal([left, stillAway, back, initial], [true, false, true, false], "within the same mode")
+    }
+
     // Value: protects=issue 77: the box the user writes in keeps the agent's screen steps waiting for as long as it has
     //   the keyboard, empty or not, also past the 30 s a draft left behind gets;
     //   fails_when=the keyboard no longer counts, or the 30 s cut a box that still has the keyboard;
