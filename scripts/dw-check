@@ -1539,7 +1539,14 @@ shot_stand_ins() {
     if [ -e "$DW_HOME/type-on-focus" ] && [ -e "$DW_HOME/mirror-suspend" ]; then touch "$DW_HOME/typing"; fi
     if [ -f "$DW_HOME/typing" ]; then focused=false; fi
     # Simulate a drag while the system is looking up the element.
-    if [ -f "$DW_HOME/moved" ]; then left=300; fi
+    if [ -f "$DW_HOME/moved" ]; then
+      left=300
+      # Interrupt the last inventory read while the same window keeps focus.
+      case "${interrupt_on_move:-}" in
+        stop) echo on > "$BRIDGE/stop" ;;
+        prompt) echo '{"text":"wait"}' >> "$BRIDGE/inbox.jsonl" ;;
+      esac
+    fi
     # An inventory can reorder JSON keys without changing the window.
     if [ -f "$DW_HOME/captured" ]; then
       printf '[{"id":"%s","app_name":"Sheet","pid":71,"visible":true,"is_focused":%s,"bounds":{"width":%s,"height":801,"x":%s,"y":60}}]\n' \
@@ -1574,7 +1581,8 @@ shot_stand_ins() {
     if [ -f "$DW_HOME/fail-click" ]; then echo '{"ok":false,"error":{"code":"CLICK_FAILED"}}'; else echo '{"ok":true}'; fi
   }
   timing_command_begin
-  "$@"
+  # The gate stand-in skips the inbox snapshot. These cases start with an empty inbox.
+  DW_GATE_INBOX_SIZE=0 "$@"
 }
 # Arrange
 shot_home="$scratch/shot home"
@@ -1668,6 +1676,26 @@ else
   fail "dw click-xy with typing during AX $shot_typing:$screen_typing or focus $shot_focus:$code, output <$out>"
 fi
 rm -f "$shot_home/type-on-focus" "$shot_home/typing" "$shot_home/hud.pid"
+# Value: protects=issue 161, Stop and a Prompt take priority over a moved shot point;
+#   fails_when=the window movement hides the interruption, clicks or leaves the Mirror hidden;
+#   seam=the inventory after a matching AX hit reports a move and writes the interruption;
+#   no_claim=the window manager's timing
+# Arrange
+mkdir -p "$shot_home/bridge"
+touch "$shot_home/move-on-hit"
+for interruption in stop prompt; do
+  if [ "$interruption" = stop ]; then expected_exit=130; else expected_exit=75; fi
+  # Act
+  interrupt_on_move="$interruption" shot_click 130,325 --expect B4
+  # Assert
+  if [ -f "$shot_home/moved" ] && [ "$code" = "$expected_exit" ] && [ ! -e "$shot_home/clicks" ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+    pass "dw click-xy --shot --expect yields to $interruption when the focused window moves during AX"
+  else
+    fail "dw click-xy --shot --expect with $interruption and a move ($code): $out"
+  fi
+  rm -f "$shot_home/moved" "$shot_home/bridge/stop" "$shot_home/bridge/inbox.jsonl"
+done
+rm -f "$shot_home/move-on-hit"
 # A fresh inventory can omit the origin. A missing x or y must never count as zero.
 # Arrange
 DW_HOME="$shot_home" shot_left=200 in_dw_with_trap shot_stand_ins windows_json

@@ -2417,7 +2417,10 @@ cmd_click_xy() (
     # The AX lookup can take seconds. Its answer only applies to this window at this position.
     if [ -n "$shot" ]; then
       checked=$(shot_point "$shot" "$target" "$pixel") || exit $?
-      [ "$checked" = "$xy" ] || die "the window changed during the Accessibility check: take another shot"
+      if [ "$checked" != "$xy" ]; then
+        yield_to_user
+        die "the window changed during the Accessibility check: take another shot"
+      fi
     else
       # With no shot, keep the same focused window and screen bounds across the AX lookup.
       checked=$(shot_window "$target" focused) || { yield_to_user; die "refused: $target is not focused"; }
