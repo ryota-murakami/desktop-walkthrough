@@ -401,7 +401,7 @@ ROWS
 # its dw.in and its dw.out; several at once count once), tools (a tool call is open), model (none of those).
 # A log without dw.in and hud.page (an older dw or HUD) gives dw and webkit as 0, tools as commands and model
 # as outside. A Note's load is not split out of dw.
-# - hud, first-page: from the prompt that ran /desktop-walkthrough (without one: from dw start) to the bar's
+# - hud, first-page: from the prompt that ran /desktop-walkthrough (without one: from dw go or dw start) to the bar's
 #   first drawing, and to the first page or Note that came on screen after it
 # - next-prepared, next: from 次へ on a reading card to the next Note or page; prepared when no tool call began
 #   in between: the command that showed it was waiting for the press already
@@ -6533,10 +6533,12 @@ time_restored_page() {
 
 # The only start choice the agent needs. Validate paths and build before touching a live HUD.
 cmd_go() {
-  local name="${1:-}" go=1
+  local name="${1:-}" go=1 go_began_ms
   if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
     echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
   fi
+  # Include these checks in both start and resume. Only cmd_start can open the new timing log.
+  go_began_ms=$(now_ms)
   doctor_tools || return 3
   hud_build || return 3
   vendor_present || explain_vendor
@@ -6547,7 +6549,7 @@ cmd_start() {
   need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
   local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
   local harness agent_label agent_app watch_gen now_ms began_ms old_hud
-  began_ms=$(now_ms)
+  began_ms=${go_began_ms:-$(now_ms)}
   while [ $# -gt 0 ]; do
     case "$1" in
       --name) name="${2:?--name needs a value}"; shift 2 ;;

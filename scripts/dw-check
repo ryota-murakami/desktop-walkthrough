@@ -424,6 +424,37 @@ fi
 
 echo "== dw go"
 
+# Value: protects=issue 80: both new and resumed Records count all of dw go under dw + HUD;
+#   fails_when=timing starts in dw start and drops the 600 ms spent checking tools, build and libraries;
+#   seam=cmd_go with a fixed clock and start_stand_ins; no_claim=actual startup speed
+go_startup_timing() {
+  # Arrange
+  local clock_ms=1797340000000
+  now_ms() { echo "$clock_ms"; }
+  doctor_tools() { clock_ms=$((clock_ms + 100)); }
+  hud_build() { clock_ms=$((clock_ms + 400)); }
+  vendor_present() { clock_ms=$((clock_ms + 100)); }
+  go_checks() { :; }
+  launch_hud() {
+    echo "$$" > "$DW_HOME/hud.pid"
+    timing_mark dw.hud "" "$((clock_ms + 100))"
+  }
+  # Act
+  cmd_go timed > "$DW_HOME/summary" || return 1
+  grep -q "^$1:" "$DW_HOME/summary" || return 1
+  timing_lines "$TIMING" | timing_measure
+}
+# Reuse the Record so the second call takes the resume path.
+for mode in new resumed; do
+  DW_HOME="$scratch/go-timing" DW_CONFIG="$scratch/go-timing-config" in_dw start_stand_ins go_startup_timing "$mode"
+  # Assert
+  if [ "$code" = 0 ] && [ "$out" = $'hud\t700\t700\t0\t700\t0\t0\t0' ]; then
+    pass "dw timing includes the checks before dw go opens a $mode Record"
+  else
+    fail "dw go on a $mode Record: expected 700 ms under dw + HUD, got '$out' (exit $code)"
+  fi
+done
+
 # Value: protects=issue 80: the first page can render before the 5 s IDE check ends;
 #   fails_when=a new record resumes another one, the IDE blocks launch or an old warning repeats;
 #   seam=the HUD renders when launched with a page, a slow IDE; no_claim=WebKit speed
