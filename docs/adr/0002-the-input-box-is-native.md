@@ -20,7 +20,7 @@ Under that load the page's process got 2 to 5 % of a processor. A text view in t
 
 ## Consequences
 
-- The page no longer tells the HUD anything but `ready` (`pageMessageSchema`), and the HUD's hint row is the one place that names the box's keys: the page's footer leaves out the terminal's hints about its own input.
+- The page originally sent only `ready`. Since issue 96, `pageMessageSchema` accepts both `ready` when the page loads and `answer` for actions in the Answers area. The HUD still owns the Input box and its key hints.
 - The box's rules (what Return, Esc, Up and Down do, which hint shows, how many lines, when the Draft is written) are plain functions in `hud/InputBoxRules.swift`, held by unit tests; real keys and the system's Japanese input method are held by the Mirror's pointer check.
 - The Draft is kept on disk (`mirror-draft.txt`) and is there again after a restart of the HUD. One HUD runs on one state folder (`hud.lock`), so two HUDs never write the same Draft. A HUD that cannot take the lock (the file cannot be opened or locked) still starts, and keeps no Draft on disk: it neither reads, writes nor removes the file, and its box says the Draft is not saved.
 - A page and a HUD are made for each other. A HUD that runs keeps the page it was built for until the next `dw start` (`sync_mirror_page` in `scripts/dw`).

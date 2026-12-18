@@ -26,7 +26,8 @@
 #                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
 #                                  each model step of the walkthrough's session at that level, never harder than the
 #                                  session's own; session leaves every step as the session sends it. No word: print it
-#   clear                          end + close every idle walkthrough terminal (what /desktop-walkthrough clear runs)
+#   clear                          end and close idle walkthrough terminals with approval. After end or a HUD quit,
+#                                  remaining windows stay open for the user to close in Terminal
 #   step "<name>" [--flow "<flow>"]  set the section name and optional flow on the Status bar
 #   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
 #   say --near X,Y,W,H "<line>"    in a demonstration, also show a Caption beside the target (screen points from
@@ -88,7 +89,7 @@
 #                                  check the state first); a question comes from the mirror (76)
 #   wait-user --read --step ["<text>"]            the reading card of the current step: it says
 #                                  ステップ 3/5「<name>」のメモを読んでください from the run (dw note --step)
-#     both take: --ok "<label>" --no "<label>"   other words on the two answers
+#     both take: --ok "<label>" --no "<label>"   rename the answers. Omit --no with --read
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
 #   focus-chat                     bring the agent's chat (Terminal tab or Antigravity window) to the front for a longer question
@@ -105,7 +106,8 @@
 #   click-xy --shot <png> X,Y --in <w-ID> [--expect <name>]
 #                                  use the pixel in the PNG from shot, keeping its .json alongside it
 #   layout <left w-ID> <right w-ID>  tile two windows side by side
-#   stage <w-ID> [PERCENT]         app window left, explainer right (PERCENT of the screen, default 42), bar under the app
+#   stage <w-ID> [PERCENT]         app window left, explainer right (PERCENT of the screen, default 42)
+#                                  Default Layout keeps the Status bar in place. Otherwise it goes under the app.
 #   debug cookie <name>[=<value>] --url <url> [--session <name>]
 #                                  set one cookie in the Debug browser of the page it is for (Xdebug's trigger cookie):
 #                                  the Chrome of the session whose page has the origin of --url, or of --session.
@@ -1835,13 +1837,17 @@ demonstration_context() {
 # A living process can still be stuck. Check the HUD's fresh acknowledgment and the same request
 # again before a key or click, including after slow focus and Accessibility calls.
 demonstration_shown() {
-  local context stamp now
+  local context stamp request now
   [ -n "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on || return 1
   context=$(demonstration_context) || return 1
   [ "${DW_DEMONSTRATION%/*}" = "$context" ] || return 1
-  stamp=$(stat -f %m "$BRIDGE/demonstration-shown" 2>/dev/null) || return 1
-  now=$(date +%s)
-  [ "$stamp" -le "$now" ] && [ "$((now - stamp))" -le 2 ] && [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$DW_DEMONSTRATION" ] &&
+  # Check the request itself before a caller can renew it between two HUD refreshes.
+  request=$(file_written_ms "$BRIDGE/demonstration") || return 1
+  stamp=$(file_written_ms "$BRIDGE/demonstration-shown") || return 1
+  [ -n "$request" ] && [ -n "$stamp" ] || return 1
+  now=$(now_ms) || return 1
+  [ "$request" -le "$now" ] && [ "$((now - request))" -lt 30000 ] &&
+    [ "$stamp" -le "$now" ] && [ "$((now - stamp))" -le 2000 ] && [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$DW_DEMONSTRATION" ] &&
     [ "$(read_trimmed "$BRIDGE/demonstration")" = "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on
 }
 
@@ -2658,8 +2664,9 @@ cmd_watch_inbox() {
 windows_json() {
   local inventory
   inventory=$(ad list-windows 2>/dev/null) || return 1
-  jq -cs 'select(length == 1) | .[0] | select(.ok != false and (.data | type == "array"))
-    | [.data[] | select(.bounds.height > 100)]' <<< "$inventory"
+  # An exact placement check also needs short windows and duplicate IDs.
+  jq -cs --arg mode "${1:-}" 'select(length == 1) | .[0] | select(.ok != false and (.data | type == "array"))
+    | [.data[] | select($mode == "all" or .bounds.height > 100)]' <<< "$inventory"
 }
 
 # True when the given window id (w-N) or app name owns the focused window right now
@@ -5839,9 +5846,9 @@ place_window() {
       # Only fit_window can move up. Keep the requested top if the app shrank enough,
       # otherwise align its actual lower edge with the Dock.
       if [ -n "$fit_bottom" ] && [ "$requested_y" -gt "${edges%% *}" ]; then
-        y=$(ad list-windows 2>/dev/null | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
-          [.data[]? | select(.id == $id and .visible) | .bounds.height]
-          | select(length == 1) | .[0] | select(type == "number" and . > 0)
+        y=$(windows_json all | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
+          [.[] | select(.id == $id)] | select(length == 1) | .[0] | select(.visible == true)
+          | .bounds.height | select(type == "number" and isfinite and . > 0)
           | [$y, ($bottom - . | floor)] | min') || y=""
       fi
       [ "$(layout_top "" edges)" = "$edges" ] || die "Default Layout changed while placing $id"
@@ -5856,19 +5863,24 @@ place_window() {
       ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
       [ "$mode" = layout ] && return 0
     fi
-    frame=$(ad list-windows 2>/dev/null | jq -r --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
+    frame=$(windows_json all | jq -er --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
       --arg measured "$measured" --arg mode "$mode" --argjson limit "$limit" \
-      '[.data[]? | select(.id == $id)][0].bounds
-       | if . == null then "gone"
-         elif ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2
+      '[.[] | select(.id == $id)] | select(length == 1) | .[0] | select($measured == "" or .visible == true)
+       | .bounds | select(all(.x, .y, .width, .height; type == "number" and isfinite) and .width > 0 and .height > 0)
+       | if ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2
            and ($measured == "" or (.y >= $y and .y + .height <= $limit))
            and (if $mode == "layout" then ((.width - $w) | fabs) <= 12 and .height >= ($h - 24)
                 else ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 end) then "ok"
-         else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end')
+         else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end') || frame=""
     yield_to_user
+    # A busy app may be missing right after the move. Retry within the same placement budget.
     [ "$frame" = ok ] && return 0
     [ "$attempt" = 3 ] || sleep 0.3
   done
+  if [ -z "$frame" ]; then
+    echo "dw: cannot read the frame of $id" >&2
+    return 1
+  fi
   echo "$mode: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size$fit_hint" >&2
   return 1
 }

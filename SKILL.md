@@ -10,7 +10,7 @@ The user watches the screen, not the chat. Every action is visible, announced be
 
 `DW` is `scripts/dw` in this plugin's folder (`${CLAUDE_PLUGIN_ROOT}` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
 
-Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and the idle terminals it opened). If closing a window needs a demonstration, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying. Report the result and stop.
+Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. With approval it closes idle walkthrough windows in Terminal. After `$DW end` or a HUD quit, tell the user they can close any remaining windows in Terminal. If closing a window needs a demonstration, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying. Report the result and stop.
 
 ## The HUD
 
@@ -24,7 +24,7 @@ Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
 | Mirror | the conversation, Answers area and Input box | nothing: the bridge fills it |
 
-- **Whose turn.** During a demonstration the bar shows `Claude using Mac` (or the compact mark), a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
+- **Whose turn.** During a demonstration the bar shows `Claude using Mac`, `Antigravity using Mac` or the compact mark, a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
 - **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
 - **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD stays hidden and keeps running, and `dw` notes when output is out of sight: leave it hidden and mention urgent prompts in chat.
@@ -39,7 +39,7 @@ Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and
 6. If a page is due on 次へ (exit 0 without `--then`), **do not wait for drafts or end the turn**. Check the source yourself now. For a pending code draft use the same one lookup and one read. Show a short page of verified facts with `$DW explain -`, flag gaps and open the next requested card. Ignore late duplicates.
 7. Leave GUI setup for a demonstration. Long installs and seeds need `$DW act`, `$DW term run` and `$DW act --end` too (Long commands). Fix `go` warnings before the affected step. Use `$DW doctor` for details. Check the tool's docs and issues before a workaround.
 8. After the introduction, discover, never assume: `$DW windows` for window ids (they change on every relaunch), the app's own keymap or menu bar for shortcuts, the tutorial's real text for what to type. Read the screen before asking the user for a fact it already shows (a verified domain, an account name), and move through an app's own navigation instead of guessed URLs.
-9. Keep watched windows on one desktop (open new ones there). Show code beside UI with `$DW layout <editor> <app>`. When the user chose pages and the walkthrough teaches why (codebase, design, framework), `$DW stage <app window>` puts app left, explainer right, and bar below the app. When they chose no pages, do not `$DW stage`. Respect any later user rearrangement.
+9. Keep watched windows on one desktop (open new ones there). Show code beside UI with `$DW layout <editor> <app>`. When the user chose pages and the walkthrough teaches why (codebase, design, framework), `$DW stage <app window>` puts the app left and the Explainer right. Default Layout keeps the Status bar in place. Otherwise it goes below the app. When they chose no pages, do not `$DW stage`. Respect any later user rearrangement.
 
 ## Each step
 
@@ -94,7 +94,7 @@ Reading takes longer than acting, and the user answers where they are looking: o
 | A yes or no | `$DW ask "<one-line question with the key facts, e.g. the price>"` | 続ける / キャンセル |
 | The user explicitly asks to bring up chat | `$DW act "チャットを手前に出します"`, `$DW focus-chat`, `$DW act --end`, then AskUserQuestion | |
 
-Use the HUD for choices or explanations. `--ok "<label>"` and `--no "<label>"` rename answers (no `--no` with `--read`) (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button. A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open. The Prompt card covers the Status bar. Acknowledge feedback with a short `$DW note "<message>"` without `--code`. If the user is reading a Note, keep it and acknowledge in chat. 質問 focuses the Mirror's Input box and keeps waiting. Only sending a question ends that wait with 76. The card stays open while you answer.
+Use the HUD for choices or explanations. `--ok "<label>"` and `--no "<label>"` rename answers (no `--no` with `--read`) (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button. A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open. The Prompt card covers the Status bar. Acknowledge feedback with a short `$DW note "<message>"` without `--code`. If the user is reading a Note, keep it and acknowledge in chat. 質問 focuses the Mirror's Input box and keeps waiting. A message from the HUD, including a question or feedback, ends the wait with 76. The card stays open while you answer.
 
 Playground (`[HUD] フィードバック「Playground」`): the user went to try things in their own editor, and what the walkthrough set up may change or go. For a page, use `$DW note "Playground を受け取りました。戻るまで待ちます"`. If they are reading a Note, keep that Note and acknowledge Playground in chat. Ask nothing. Send no key or click. Bring no app forward. Leave a paused Debug session paused. Write the resume point in the record's `README.md`, as for a paused walkthrough. End the turn with the card open. When they come back (`↩ Playground since HH:MM`, also on a late answer or their next message, in Japanese), compare branch, `git status`, services, Debug sessions, data and window ids with what the next step needs, rebuild what is missing, and `$DW say` what changed once the card closes. While it stays open, use the same rule as for feedback.
 

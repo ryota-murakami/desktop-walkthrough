@@ -497,6 +497,47 @@ describe('PreToolUse hook gate and tool classification', () => {
     expect(single).toBeNull()
   })
 
+  it('still denies a GUI loop and discarded dw output when Stop confirmation times out', () => {
+    // Value: protects=one GUI action per call in the same walkthrough (#136)
+    //   fails_when=a lock timeout lets a loop through or a stale owner gets a refusal
+    //   no_claim=the lock wait duration
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    atomicWrite(paths.stop, 'on')
+    const loop = 'for x in a b; do "$DW" press cmd+v --in w-1; done'
+    const preflight = (CommandLine: string, restart = false) =>
+      handleHookEvent(
+        'PreToolUse',
+        { conversationId: 'conv-owner', toolCall: { name: 'run_command', args: { CommandLine } } },
+        paths,
+        {
+          now: () => clock,
+          commitPreToolHudState: () => {
+            // A new walkthrough can start in the same conversation during the lock wait.
+            if (restart) atomicWrite(paths.watchGen, 'gen-2')
+            return 'timeout'
+          },
+        },
+      ).stdout
+
+    // Act
+    const repeated = preflight(loop)
+    const discarded = preflight('$DW say ready >/dev/null')
+    const afterRestart = preflight(loop, true)
+
+    // Assert
+    expect(repeated).toEqual({
+      decision: 'deny',
+      reason:
+        'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.',
+    })
+    expect(discarded).toEqual(repeated)
+    expect(afterRestart).toBeNull()
+    expect(fs.existsSync(paths.toolRunning)).toBe(false)
+  })
+
   it('holds GUI commands while user is typing in the HUD and denies if stop arrives during wait', () => {
     // Value: protects=GUI actions yield keyboard focus while the user types in the HUD and stop immediately if ⏹ Stop is clicked mid-wait; fails_when=GUI command executes during typing or ignores stop arriving while waiting; no_claim=real wall-clock sleep (uses deterministic clock/sleep injection)
     // Arrange
@@ -1112,6 +1153,29 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     expect(state).toMatchObject({ busy: false, stopped: true, sessionId: 'conv-owner' })
     expect(retry.stdout).toMatchObject({ terminationBehavior: 'terminate' })
     expect(readTrimmed(paths.stop)).toBe('on')
+  })
+
+  it('terminates invocation zero when Stop is on and stop-at cannot be read', () => {
+    // Value: protects=Stop when the Bridge cannot confirm that the chat Prompt came later (#83)
+    //   fails_when=the CLI emits {} or clears Stop as if the timestamp were absent
+    //   no_claim=Antigravity handling of the termination response
+    // Arrange
+    const { home, paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', Date.now())
+    atomicWrite(paths.stop, 'on')
+    fs.mkdirSync(paths.stopAt)
+
+    // Act
+    const stdout = execFileSync(AGY_HOOK, ['PreInvocation'], {
+      input: JSON.stringify({ conversationId: 'conv-owner', invocationNum: 0 }),
+      env: { ...process.env, DW_HOME: home },
+      encoding: 'utf8',
+    })
+
+    // Assert
+    expect(JSON.parse(stdout)).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readTrimmed(paths.stop)).toBe('on')
+    expect(readBridgeState(paths)).toMatchObject({ busy: false, stopped: true })
   })
 
   it('a new Antigravity chat turn keeps Stop pressed since the hook began', () => {

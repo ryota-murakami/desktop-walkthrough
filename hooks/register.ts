@@ -927,6 +927,11 @@ async function writeStopFlag(
         ? S.controlOffset
         : (await anchorStream($, p, ownerKey, 'control')).offset
       start = Math.min(through, offset)
+      // A reloaded Bridge can have a committed cursor but no lastStop. Read this walkthrough's
+      // earlier presses for their timestamps only. The poll cursor must never move backwards.
+      if (start > 0 && S.lastStop?.ownerKey !== ownerKey) {
+        start = await walkthroughOffset($, p, 'control', start)
+      }
     }
     const pending = await readNewLines($, p.control, start)
     if (pending.reset || pending.offset < through) return
@@ -1270,9 +1275,16 @@ async function anchorStream($: EngineInterface, p: Paths, ownerKey: string, kind
     }
   }
   if (resumed >= 0) return { offset: resumed, resumed: true }
+  return { offset: await walkthroughOffset($, p, kind, size), resumed: false }
+}
+
+/** Read dw start's boundary for the first poll and for Stop recovery after a reload.
+ * @param limit - Furthest byte this read can use, also the fallback for an absent or invalid offset.
+ */
+async function walkthroughOffset($: EngineInterface, p: Paths, kind: 'inbox' | 'control', limit: number) {
   const start = (await readTextIfThere($, `${p.bridge}/${kind}.offset`))?.trim() ?? ''
-  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), resumed: false }
-  return { offset: size, resumed: false }
+  const offset = Number(start)
+  return /^\d+$/.test(start) && Number.isSafeInteger(offset) && offset <= limit ? offset : limit
 }
 
 /** A reload keeps the failure list that goes with the inbox cursor. */
