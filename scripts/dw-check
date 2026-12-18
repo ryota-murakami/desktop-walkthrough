@@ -4299,33 +4299,41 @@ else
 fi
 # Value: protects=the word that a pending page could not be saved: one attempt, then the command that records the
 #   page, as dw explain names it for a page of its own, and no mark left behind; fails_when=the page is lost with
-#   no command named, or the mark stays and a later dw explain of that page saves its text under this page's title;
-#   why_new=the cases above save; seam=record_pending_page with a pages folder that cannot be written, and with a
-#   journal that cannot take the line (the page is saved then); no_claim=why the record could not take the page
+#   no command named, the command drops a title that was given with --title, or the mark stays and a later
+#   dw explain of that page saves its text under this page's title;
+#   why_new=the cases above save; seam=record_pending_page with a pages folder that cannot be written (once for a
+#   page titled by its heading, once for one whose data holds a given title), and with a journal that cannot
+#   take the line (the page is saved then); no_claim=why the record could not take the page
 pending_page_save_fails() {
   pending_page_fixture "$1"
   printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
   case "$2" in
     folder) chmod 555 "$1/pages" ;;
     journal) chmod 444 "$1/journal.md" ;;
+    # A title given with --title: the page's data holds it, and the page's heading says another
+    titled) chmod 555 "$1/pages"
+      printf '<script id="dw-data" type="application/json">\n{"n":3,"buildId":"build-3","title":"与えた題"}\n</script>\n' > "$EXPLAIN/pages/003.html" ;;
   esac
   record_pending_page
   echo "status $?, mark $([ -e "$EXPLAIN/.recording" ] && echo kept || echo gone), page $([ -e "$1/pages/03-三枚目.md" ] && echo saved || echo missing)"
 }
 pending_failed=""
-for failing in folder journal; do
+for failing in folder journal titled; do
   dir=$(two_page_record "pending-fails-$failing")
   DW_HOME="$scratch/pending-fails-$failing" in_dw pending_page_save_fails "$dir" "$failing"
   chmod 755 "$dir/pages"; chmod 644 "$dir/journal.md"
-  expected_page=missing; [ "$failing" = folder ] || expected_page=saved
-  if [[ "$out" == *"explainer: page 3 is shown, but the record could not keep it (see above): record it with: dw explain '$scratch/pending-fails-$failing/explain/pages/003.md' --page 3 --record 'pending-fails-$failing'"* ]] &&
+  expected_page=missing; [ "$failing" != journal ] || expected_page=saved
+  # The whole command to the end of its line: a title appears only where one was given
+  retry="dw explain '$scratch/pending-fails-$failing/explain/pages/003.md' --page 3 --record 'pending-fails-$failing'"
+  [ "$failing" != titled ] || retry="$retry --title '与えた題'"
+  if [[ "$out" == *"explainer: page 3 is shown, but the record could not keep it (see above): record it with: $retry"$'\n'* ]] &&
      [[ "$out" == *"status 1, mark gone, page $expected_page"* ]]; then
     pending_failed="$pending_failed $failing"
   fi
 done
 # Assert
-if [ "$pending_failed" = " folder journal" ]; then
-  pass "a pending page that cannot be saved is named once with the command that records it, and its mark goes"
+if [ "$pending_failed" = " folder journal titled" ]; then
+  pass "a pending page that cannot be saved is named once with the command that records it, a given title included, and its mark goes"
 else
   fail "a pending page whose save fails: '$pending_failed' / $out"
 fi
