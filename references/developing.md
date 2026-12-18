@@ -247,6 +247,7 @@ The Input box as the HUD's own text view (issue 98). The box was a `<textarea>` 
 | W253 | text copied with a PNG preview pastes at the caret without a saved picture | `hud-tests/acting/InputAttachmentsTests.swift` |
 | W254 | a replacement reading card clears the chat hint from the previous 質問 | `hud-tests/acting/AnswerTests.swift` |
 | W255 | an unread Answer leaves the Status bar to 次へ and the next Prompt card | the same |
+| W256 | a second typed Prompt keeps its receipt and progress while the first Answer stays unread | the same |
 | W211 | a long section heading shrinks first. A long sentence opens in full only on demand | the same |
 | W200 to W203 | a fresh HUD keeps a picture sent from an old Draft and one in the current Draft. A failed save leaves the text alone and a retry clears the failure hint. A file URL takes precedence over its preview and label. Two pastes in one second keep both files | the same |
 | W163 | a Draft over 1 MB (a text of 1,048,577 bytes put into the box) is not written: the box says `下書きを保存できませんでした`, and the file keeps the last text that fit, which is the size the next HUD reads back (`DraftSaveRule.fits`); once the box holds the file's text again the row no longer says so | the same |

@@ -1364,9 +1364,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         if pending == nil || pendingInput?.isPrompt == true {
             // A newer question takes the line while the unread Answer stays on its button.
             let cardStamp = cardLine == nil ? nil : askStamp
-            if let line = answers.sentence(after: max(status?.mtime ?? .distantPast, cardStamp ?? .distantPast)) {
+            let written = max(status?.mtime ?? .distantPast, cardStamp ?? .distantPast)
+            let sent = pending == nil ? nil : pendingInput?.at
+            if let line = answers.sentence(after: written, pendingPrompt: sent) {
                 pending = ("text.bubble.fill", line)
-            } else if !answers.preparing.isEmpty {
+            } else if let sent, written >= sent {
                 pending = nil
             }
         }

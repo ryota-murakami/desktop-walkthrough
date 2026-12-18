@@ -36,6 +36,22 @@ extension ActingCheck {
             expect.equal(hud.wholeLine.isVisible && !hud.wholeLine.ignoresMouseEvents, true, "open and takes clicks")
             expect.equal(hud.wholeLabel.stringValue, long, "complete section and sentence")
             hud.wholeButton.performClick(nil)
+
+            // Leave the button, then hover long enough to read the Whole line before pressing.
+            hud.box.layoutSubtreeIfNeeded()
+            let button = hud.screenRect(of: hud.wholeButton)
+            let outside = NSPoint(x: button.minX - 10, y: button.midY)
+            let inside = NSPoint(x: button.midX, y: button.midY)
+            let start = Date()
+            hud.updateWholeLine(mouse: outside)
+            hud.updateWholeLine(mouse: inside, now: start)
+            hud.updateWholeLine(mouse: inside, now: start.addingTimeInterval(0.4))
+            expect.equal(hud.wholeLine.isVisible, true, "hover opens the Whole line")
+            hud.wholeButton.performClick(nil)
+            hud.updateWholeLine(mouse: outside)
+            expect.equal(hud.wholeLine.isVisible, true, "the first press keeps it open after the pointer leaves")
+            hud.wholeButton.performClick(nil)
+            expect.equal(hud.wholeLine.isVisible, false, "the second press closes it")
             hud.label.stringValue = previous
             hud.updateWholeLine()
         }
@@ -315,6 +331,46 @@ extension ActingCheck {
             expect.equal(hud.label.stringValue, "「見た」を送信中…", "late press")
             expect.equal(hud.answers.unread, [0], "still unread")
             expect.equal(hud.arrivalButton.isHidden, false, "Answer still reachable")
+        }
+
+        // Value: protects=a second question while the first Answer is unread (#96);
+        //   fails_when=the old arrival hides sending or preparing; seam=the Bridge publishes both Answers
+        report.test("W256", "a new Prompt keeps its receipt and progress beside an unread Answer") { expect in
+            // Arrange. A different owner starts with just one unread Answer.
+            try? "another-question".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            let line = #"{"text":"質問"}"# + "\n"
+            try? line.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
+            let now = Date().timeIntervalSince1970 * 1000
+            let first = #"{"id":0,"items":[{"kind":"prompt","id":0,"text":"質問","deliveredAt":1},{"kind":"reply","text":"回答","at":1}],"end":{"reason":"wait","at":\#(now)}}"#
+            try? #"{"v":1,"isBusy":false,"answers":[\#(first)]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.refresh()
+
+            // Act in a later millisecond. The inbox truncates the HUD's full send time.
+            spin(0.02)
+            let sent = hud.submitPrompt("次の質問")
+            let sending = hud.label.stringValue
+            let at = Int((hud.pendingInput?.at.timeIntervalSince1970 ?? 0) * 1000)
+            let prompt = #"{"kind":"prompt","id":\#(line.utf8.count),"text":"次の質問","sentAt":\#(at),"deliveredAt":\#(at)}"#
+            let second = #"{"id":\#(line.utf8.count),"items":[\#(prompt)]}"#
+            try? #"{"v":1,"isBusy":true,"answers":[\#(first),\#(second)]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.refresh()
+
+            // Assert
+            expect.equal(sent, true, "sent")
+            expect.equal(sending, "「メッセージ」を送信中…", "new receipt")
+            expect.equal(hud.label.stringValue, "質問の回答を準備中：「次の質問」", "bar")
+            expect.equal(hud.askAnswerLine.title, "質問の回答を準備中：「次の質問」", "card")
+            expect.equal(hud.answers.unread, [0], "earlier Answer still unread")
+            expect.equal(hud.arrivalButton.isHidden, false, "earlier Answer still reachable")
+
+            // The next arrival must also yield a new sentence while the first remains unread.
+            let end = Date().timeIntervalSince1970 * 1000
+            let reply = #"{"id":\#(line.utf8.count),"items":[\#(prompt),{"kind":"reply","text":"次の回答","at":\#(end)}],"end":{"reason":"wait","at":\#(end)}}"#
+            try? #"{"v":1,"isBusy":false,"answers":[\#(first),\#(reply)]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            expect.equal(hud.label.stringValue, "回答が届きました：ミラーの回答欄", "new arrival")
+            expect.equal(hud.answers.unread, [0, line.utf8.count], "both stay unread")
         }
 
         // Value: protects=a failed delivery in the Transcript after closing the Answer;

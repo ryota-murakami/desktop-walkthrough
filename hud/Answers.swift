@@ -70,11 +70,19 @@ final class Answers {
     var sound: ((String) -> Void)?
 
     /// The bar gives a newer sentence priority. The capsule remains until explicitly read.
-    func sentence(after written: Date?) -> String? {
-        let date = written ?? .distantPast
-        if !unread.isEmpty, arrivedSince > date { return arrival }
-        if !preparing.isEmpty, preparingSince > date { return progress }
+    func sentence(after written: Date, pendingPrompt: Date?) -> String? {
+        // Compare with the receipt at inbox precision. The HUD captures sub-millisecond send times.
+        let sent = pendingPrompt.map {
+            Date(timeIntervalSince1970: ($0.timeIntervalSince1970 * 1000).rounded(.down) / 1000)
+        } ?? .distantPast
+        if progressIsNewer, preparingSince > written, preparingSince >= sent { return progress }
+        if !unread.isEmpty, arrivedSince > written, arrivedSince >= sent { return arrival }
         return nil
+    }
+
+    /// Show the new question on both surfaces while the older Answer keeps its button.
+    var progressIsNewer: Bool {
+        !preparing.isEmpty && (unread.isEmpty || preparingSince > arrivedSince)
     }
 
     /// A new owner starts at inbox.offset. A HUD restart in this walkthrough keeps read receipts.
@@ -321,9 +329,11 @@ final class Answers {
                     label = legacy ? "\(hud.agentIdentity.label) が答えました（ミラーの会話にあります）" : "回答が届きました"
                     if !receipts.read.contains(id) && !receipts.closed.contains(id) {
                         unread.append(id)
-                        if unread.count == 1 {
+                        // Older unread Answers keep their place without dating a later arrival.
+                        let arrived = Date(timeIntervalSince1970: when / 1000)
+                        if unread.count == 1 || arrived > arrivedSince {
                             arrival = legacy ? label : "回答が届きました：ミラーの回答欄"
-                            arrivedSince = Date(timeIntervalSince1970: when / 1000)
+                            arrivedSince = arrived
                         }
                     }
                     if receipts.signalled.insert(id).inserted {
@@ -506,7 +516,8 @@ extension HUD {
 
     /// A press shows one Answer on this Space. Unlike a summon it leaves focus where it is.
     @objc func showAnswer(_ sender: NSButton) {
-        let target = sender === preparingButton ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
+        let showsProgress = sender === preparingButton || (sender === askAnswerLine && answers.progressIsNewer)
+        let target = showsProgress ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
         guard let id = target, !exists(mirrorSuspendPath) else { return }
         if hudHidden { toggleHidden() }
         if !settings.isOn("mirror.visible") { settings.set("mirror.visible", 1) }
@@ -528,10 +539,10 @@ extension HUD {
             title = "チャットが前にあります。質問はチャットに書いてください"
         } else if answers.question != nil {
             title = "ミラーで質問を書いています"
+        } else if answers.progressIsNewer {
+            title = answers.progress
         } else if ready {
             title = answers.arrival + "（押すと開きます）"
-        } else if !answers.preparing.isEmpty {
-            title = answers.progress
         } else {
             title = ""
         }

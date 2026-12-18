@@ -878,9 +878,9 @@ extension HUD {
         return BarPointerRule.takesPointer(at: point, controls: controls, shownButtons: shownButtons, heightHandles: heightHandles)
     }
 
-    /// Pin the Whole line on demand. A second press always closes it.
+    /// The first press pins the Whole line even during hover. A second press closes it.
     @objc func toggleWholeLine() {
-        if wholeLine.isVisible {
+        if wholePinned {
             wholePinned = false
             wholeHover = .distantFuture
             wholeLine.orderOut(nil)
@@ -891,7 +891,7 @@ extension HUD {
     }
 
     /// Keep clicks on the text going through to the app. Only the button can open this panel.
-    func updateWholeLine() {
+    func updateWholeLine(mouse: NSPoint? = nil, now: Date = Date()) {
         if label.sentenceWasCut != !wholeButton.isHidden { wholeButton.isHidden = !label.sentenceWasCut }
         if wholeLine.isVisible && label.stringValue != wholeLabel.stringValue { wholePinned = false; wholeHover = nil }
         guard !hudHidden, !wholeButton.isHidden, let screen = panel.screen else {
@@ -901,11 +901,11 @@ extension HUD {
             return
         }
         let anchor = screenRect(of: wholeButton)
-        let mouse = NSEvent.mouseLocation
+        let mouse = mouse ?? NSEvent.mouseLocation
         if !anchor.contains(mouse) && !(wholeLine.isVisible && wholeLine.frame.insetBy(dx:-4,dy:-6).contains(mouse)) {
             wholeHover = nil
-        } else if wholeHover == nil { wholeHover = Date() }
-        guard wholePinned || (wholeHover.map { Date().timeIntervalSince($0) >= 0.3 } == true) else {
+        } else if wholeHover == nil { wholeHover = now }
+        guard wholePinned || (wholeHover.map { now.timeIntervalSince($0) >= 0.3 } == true) else {
             if wholeLine.isVisible { wholeLine.orderOut(nil) }
             return
         }
