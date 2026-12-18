@@ -536,7 +536,9 @@ function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, 
       const endsList = ch === ';' || (ch === '\n' && (hasToken || tokens.length > 0 || closedGroup !== undefined))
       const before = result.length
       const previous = tokens
-      flushCommand()
+      // A newline after a pipe can start here-document bodies before the receiving command.
+      // Keep its empty token list so the next word still has the pipe's input.
+      if (ch !== '\n' || endsList) flushCommand()
       // && and |& join two commands. Only a lone & lets the agent keep working.
       if (scope === 'foreground') {
         // Only an actual pipe supplies the next command. A redirect can take stdout elsewhere.

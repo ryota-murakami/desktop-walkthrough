@@ -349,6 +349,8 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "bash <<'EOF'\ndw ask 'Ready?'\nEOF",
     'env bash -s <<EOF\n"$DW" wait-user --read\nEOF',
     "echo 'dw ask Ready' | bash",
+    "echo 'dw ask Ready' | # continue\n\n  bash",
+    "cat <<'EOF' |\ndw ask Ready\nEOF\nbash -s",
     "cat <<'EOF' | sh\ndw act 'Open file'\nEOF",
     "eval eval eval eval 'dw ask Ready'",
   ]
@@ -367,6 +369,9 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "echo 'dw ask Ready' | cat; bash",
     "echo 'dw ask Ready' | bash -c 'echo done'",
     "echo 'dw ask Ready' | bash &",
+    "echo 'dw ask Ready' |\n  bash &",
+    "echo 'dw ask Ready' |\n  cat; bash",
+    "echo 'dw ask Ready' |\n  bash </dev/null",
     "echo 'dw say \"dw ask Ready\"' | bash",
     "printf '%s' 'dw ask Ready'; echo done | bash",
     "eval eval eval eval 'dw say \"Use dw wait-user\"'",
