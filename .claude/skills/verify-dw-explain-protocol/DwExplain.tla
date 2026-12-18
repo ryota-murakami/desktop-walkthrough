@@ -162,16 +162,6 @@ CancelPrepared(c) ==
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild>>
 
-(* A --then command whose page the record holds gives way before it reads code
-   or waits for the render. Lock 7 is released, and the page stays in the panel
-   and in the record. *)
-CancelRecorded(c) ==
-    /\ pc[c] = "unlock"
-    /\ \E reason \in {75, 76, 77, 130}: Finish(c, reason)
-    /\ lock7' = NoCall
-    /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
-                   pageBuild, loaded, reported, num, shown, myBuild>>
-
 (* The unlock-early mutant: release_lock 7 right after the number is taken *)
 UnlockEarly(c) ==
     /\ pc[c] = "unlockEarly"
@@ -303,7 +293,7 @@ PanelReports ==
 Next ==
     \/ \E c \in Calls :
          \/ TakeLock(c) \/ LockBusy(c) \/ Number(c) \/ CancelPrepared(c) \/ UnlockEarly(c)
-         \/ RmRendered(c) \/ Build(c) \/ Record(c) \/ Unlock(c) \/ CancelRecorded(c)
+         \/ RmRendered(c) \/ Build(c) \/ Record(c) \/ Unlock(c)
          \/ CodeRead(c) \/ Confirmed(c) \/ TimedOut(c)
          \/ ClearRecord(c) \/ ClearIndex(c) \/ ClearRendered(c)
     \/ PanelLoads \/ PanelReports
