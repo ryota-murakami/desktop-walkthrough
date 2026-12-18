@@ -2373,6 +2373,15 @@ else
   fail "dw term close of a window that is gone: Terminal not running '$not_running' | running '$running'"
 fi
 
+# A terminal survives dw end. A new demonstration needs a new walkthrough.
+mkdir -p "$scratch/end-open/term/main"
+echo 42 > "$scratch/end-open/term/main/window"
+DW_HOME="$scratch/end-open" in_dw start_stand_ins cmd_end
+if [ "$code" = 0 ] && [ -f "$scratch/end-open/term/main/window" ] &&
+  [[ "$out" == *"close them in Terminal"* ]] && [[ "$out" != *"dw term close"* ]]; then
+  pass "dw end leaves terminals open and explains how to close them after the HUD exits"
+else fail "dw end with an open terminal: $code $out"; fi
+
 # Value: protects=dw clear on a stopped walkthrough whose last Terminal window is already gone
 #   fails_when=removing its record waits for approval to act or a blocked end closes a live window
 #   seam=the real gate and shutdown with stand-ins for the Terminal, HUD and agent-desktop
@@ -2411,7 +2420,8 @@ for scenario in stale blocked finished idle; do
     [ -f "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ]; then
     pass "dw clear keeps the terminal and its record when it cannot lock the Bridge"
   elif [ "$scenario" = finished ] && [ "$code" = 0 ] && [ -f "$clear_home/term/main/window" ] &&
-    [ ! -e "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ] && [[ "$out" == *"stays open"* ]]; then
+    [ ! -e "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ] && [[ "$out" == *"stays open"* ]] &&
+    [[ "$out" != *"dw term close"* ]] && [[ "$out" != *"nothing of the walkthrough"* ]]; then
     pass "dw clear leaves a newly idle terminal open without a demonstration"
   elif [ "$scenario" = idle ] && [ "$code" = 0 ] && [ ! -e "$clear_home/term/main" ] &&
     [ ! -e "$clear_home/bridge/owner" ] && [ -f "$clear_home/closed" ]; then
@@ -2431,7 +2441,8 @@ clear_running_terminal() {
 mkdir -p "$scratch/clear-running/term/main"
 echo 42 > "$scratch/clear-running/term/main/window"
 DW_HOME="$scratch/clear-running" in_dw clear_running_terminal
-if [ "$code" = 0 ] && [[ "$out" == *"terminal 'main' is still running a command"* ]] && [[ "$out" != *"dw term close"* ]]; then
+if [ "$code" = 0 ] && [[ "$out" == *"terminal 'main' is still running a command"* ]] &&
+  [[ "$out" != *"dw term close"* ]] && [[ "$out" != *"nothing of the walkthrough"* ]]; then
   pass "dw clear reports a running command without asking for a demonstration"
 else fail "dw clear with a busy terminal: $code $out"; fi
 
@@ -15369,7 +15380,7 @@ browser_kept="$code:$(debug_kills_of_browser):$(jq -r '.port' "$debug_home/debug
 printf '%s' "$debug_record" > "$debug_home/record_dir"
 DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins cmd_clear
 # Assert
-if [ "$browser_kept" = "1:0:9222:s" ] && [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '^cleared: nothing of the walkthrough is left on screen'; then
+if [ "$browser_kept" = "1:0:9222:s" ] && [ "$code" = 1 ] && printf '%s\n' "$out" | grep -q '^cleared: walkthrough panels closed'; then
   pass "dw debug end keeps the records while a session is not ended and signals no process from the shell, and dw clear still clears and exits 1"
 else
   fail "dw debug end and dw clear with a session left: browser $browser_kept | clear $code:$out"
