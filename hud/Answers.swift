@@ -38,6 +38,7 @@ final class Answers {
     private let path = "\(bridgeDir)/answer-receipts.json"
     private var ownerStamp: Date?
     private var ownerID = ""
+    private var initialInboxSize: Int?
     private var offset = 0
     private var prompts: [SentPrompt] = []
     private var failed = Set<Int>()
@@ -102,15 +103,9 @@ final class Answers {
         {
             receipts = past
         }
-        // Save the boundary even before the first Prompt. A restart must replay this generation alone.
-        dirty = receipts.startOffset == nil && stamp != nil
-        if let start = receipts.startOffset {
-            offset = max(0, start)
-        } else {
-            let start = try? String(contentsOfFile: "\(bridgeDir)/inbox.offset", encoding: .utf8)
-            offset = max(0, Int(start?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0)
-            receipts.startOffset = offset
-        }
+        dirty = false
+        initialInboxSize = nil
+        offset = max(0, receipts.startOffset ?? 0)
         prompts = []
         answers = []
         failed = []
@@ -124,6 +119,38 @@ final class Answers {
         legacyBridge = false
         restoredInboxOffset = 0
         lastSound = .distantPast
+        refreshDue = true
+    }
+
+    /// Find this Walkthrough's first byte on refresh or before submitPrompt appends its first line.
+    /// Keep the original file size across read errors so a retry still sees that Prompt.
+    func prepareInbox() {
+        let owner = mtime(mirrorOwnerPath)
+        if owner != ownerStamp || receipts.generation.isEmpty { anchor(owner) }
+        guard receipts.startOffset == nil else { return }
+        if initialInboxSize == nil {
+            var info = stat()
+            if lstat(inboxPath, &info) == 0 {
+                guard (info.st_mode & S_IFMT) == S_IFREG else { return }
+                initialInboxSize = Int(info.st_size)
+            } else if errno == ENOENT {
+                initialInboxSize = 0
+            } else { return }
+        }
+        guard let size = initialInboxSize else { return }
+        let data: Data
+        do { data = try Data(contentsOf: URL(fileURLWithPath: "\(bridgeDir)/inbox.offset")) }
+        catch CocoaError.fileReadNoSuchFile { data = Data() }
+        catch { return }
+        // The Bridges skip earlier Prompts when dw start could not publish a valid offset.
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.utf8.allSatisfy({ (48...57).contains($0) }), let start = Int(text), start <= size {
+            offset = start
+        } else {
+            offset = size
+        }
+        receipts.startOffset = offset
+        dirty = owner != nil
         refreshDue = true
     }
 
@@ -219,9 +246,8 @@ final class Answers {
 
     /// Update durable state before sending any sound or notification. Mirrors the page protocol.
     func refresh(_ hud: HUD, now: Date = Date()) {
-        let owner = mtime(mirrorOwnerPath)
-        if owner != ownerStamp || receipts.generation.isEmpty { anchor(owner) }
-        readInbox()
+        prepareInbox()
+        if receipts.startOffset != nil { readInbox() }
         if !prompts.isEmpty {
             readDocuments()
             // A dead owner can leave a readable busy state for the HUD's entire grace period.
