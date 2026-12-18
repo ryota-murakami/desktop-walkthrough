@@ -345,6 +345,7 @@ The Note panel (issue 78; `hud/NoteRules.swift` with U306 to U315 in `hud-tests/
 | U315 | the lines `dw note --code` marked: `L53-59`, `L53` for one line, with `未確認` when the IDE did not read them back (`NoteRule.linesLabel`, `NoteRule.linesText`) | the same |
 | U316 | where the IDE answers nothing, a selection's rectangle comes from the rows painted in its blue (blue 60 to 150, above red by 40 and green by 15, runs over 300 px), window pixels divided by the capture's scale plus the window's origin, and the minimap's band does not widen it (`SelectionBandRule.rectangle`) | the same |
 | U317 | no rectangle from narrow blue runs (a token, an inlay hint) or from the minimap's grey (`SelectionBandRule.rectangle`) | the same |
+| U420 | a title or description names the click target. Only static text can use its value (`clickTargetName`) | `EditorState.swift` |
 | W106 | after two `dw note --keep` both Notes are in one panel: the second open, the first folded to its header above it, the panel as high as the open page, 4 pt and two headers, and `kept/<id>-shown.json` written | the line carries the value found and the value expected |
 | W107 | a press on the folded header opens that Note in its place, the rows keep their order, and the panel keeps its left and top edges even when two presses start consecutive folds | the same |
 | W108 | a press that moves 2 pt opens the row on release; one that moves 3 pt drags the panel by 3 pt and opens nothing | wait for the measured page and all fold completions. A trace in the VM showed the 3 pt move at release, then the unfinished fold moved the panel back (issue 110) |
@@ -442,6 +443,8 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | U322 | when a Note that arrived counts as on screen for the timing log (`TimingRule.isNoteOnScreen`): it is the open one, measured, ordered in and drawn (alpha 0 while the HUD is hidden) | `HIGRules.swift` |
 | U323 | the name of the mark a page's first render leaves for `dw timing` (`TimingRule.pageMarkName`): a build's id of hex digits and hyphens, never a path or a text | `HIGRules.swift` |
 | U370 | the hand-over mark is `<build>.in` (`TimingRule.handedMarkName`), the id is the one the page file embeds, and the stage words are `dw.in`, `dw.out`, `hud.page` | `HIGRules.swift` |
+| U435 | Only the selected Pause with its original build can close the Explainer after a delay | `HIGRules.swift` |
+| U436 | Manual hide, show and back require no page read and malformed requests do nothing | `HIGRules.swift` |
 | S1, S2 | `swiftc` is installed; the check builds (each printed only when it fails) | as for the acting check |
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
 | S4 | the scratch HUD drew its bar and page 1, holds no system-wide shortcut, its previews read the real pointer and the system's clock and hear clicks, and the page answered where its first code link is | read `preview.log` in the kept folder |

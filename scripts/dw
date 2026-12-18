@@ -2417,7 +2417,10 @@ cmd_click_xy() (
     # The AX lookup can take seconds. Its answer only applies to this window at this position.
     if [ -n "$shot" ]; then
       checked=$(shot_point "$shot" "$target" "$pixel") || exit $?
-      [ "$checked" = "$xy" ] || die "the window changed during the Accessibility check: take another shot"
+      if [ "$checked" != "$xy" ]; then
+        yield_to_user
+        die "the window changed during the Accessibility check: take another shot"
+      fi
     else
       # With no shot, keep the same focused window and screen bounds across the AX lookup.
       checked=$(shot_window "$target" focused) || { yield_to_user; die "refused: $target is not focused"; }
@@ -5198,14 +5201,34 @@ debug_drop_picture() {
   rm -f "$EXPLAIN/images/$1"
 }
 
-# After the HUD acknowledges a Pause, debug_show closes the Explainer to show the browser beside the IDE.
-# Hold the page lock through the request so a newer page or correction keeps its own visibility.
+# Give debug_show one verified page number and build for both the hide and a failed Note's retry.
+# Without a receipt, leave the page alone and let the Note proceed.
+debug_pause_receipt() {
+  local receipt extra pattern='^[1-9][0-9]* [0-9A-Fa-f-]{1,64}$'
+  if [ -f "$1" ] && { IFS= read -r receipt && ! IFS= read -r extra; } 2>/dev/null < "$1" \
+    && [ -z "$extra" ] && [[ "$receipt" =~ $pattern ]]; then
+    printf '%s\n' "$receipt"
+    return 0
+  fi
+  echo "debug show: skipped hiding the Explainer because the Pause receipt is missing or invalid" >&2
+  return 1
+}
+
+# After the HUD acknowledges a Pause, debug_show asks it to hide only that build.
+# The lock protects the current index. The HUD also checks what the reader selected.
 debug_hide_pause() {
-  local n="$1" build="$2"
-  hold_lock "$EXPLAIN/.dw-lock" 7 || return 1
+  local n="$1" build="$2" request="$EXPLAIN/visibility-request"
+  if ! hold_lock "$EXPLAIN/.dw-lock" 7; then
+    echo "debug show: skipped hiding the Explainer because the page lock was unavailable" >&2
+    return 1
+  fi
   if jq -e --argjson n "$n" '.current == $n' "$EXPLAIN/index.json" >/dev/null 2>&1 \
     && explain_page_matches_build "$n" "$build"; then
-    cmd_explain --hide >/dev/null
+    # Publish the complete request in one rename so a refresh cannot consume a partial line.
+    if ! printf 'hide-pause %s %s\n' "$n" "$build" > "$request.$$" || [ -d "$request" ] || ! mv -f "$request.$$" "$request"; then
+      rm -f "$request.$$"
+      echo "debug show: skipped hiding the Explainer because the request could not be written" >&2
+    fi
   fi
   release_lock 7
 }
@@ -5217,7 +5240,7 @@ debug_hide_pause() {
 debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
   local n file line picture="" anchor="" width="" left until status=0 part note_before note_now
-  local no_step="" step_ref="" step_place="" run="" steps_file="" page_n="" page_build=""
+  local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
@@ -5296,7 +5319,9 @@ debug_show() {
     debug_page_for_readers "$scratch" || { debug_drop_picture "$picture"; rm -rf "$scratch"; return 1; }
     # Keep the number and build assigned under the page lock. Another writer may correct the same page.
     (
-      cmd_explain "$scratch/page.md" --title "$title" --back && printf '%s %s\n' "$DW_EXPLAIN_PAGE" "$DW_EXPLAIN_BUILD" > "$scratch/page-number"
+      cmd_explain "$scratch/page.md" --title "$title" --back || exit $?
+      # A failed receipt write must not turn an acknowledged Pause into a failed page.
+      printf '%s %s\n' "$DW_EXPLAIN_PAGE" "$DW_EXPLAIN_BUILD" > "$scratch/page-number" || :
     ); part=$?
     # The gate ended it (the user sent a message or is still typing, 75; the stop button, 130): nothing more
     # is shown and no Pause is journaled, as for any command the gate ends
@@ -5306,7 +5331,8 @@ debug_show() {
     [ "$part" = 0 ] || [ -z "$picture" ] || grep -rqsF "$picture" "$EXPLAIN/pages" || debug_drop_picture "$picture"
     [ "$part" = 0 ] || status=$part
     # The Note may fail to add a step. Only this build can then lose its step list.
-    if [ "$part" = 0 ] && read -r page_n page_build < "$scratch/page-number"; then
+    if [ "$part" = 0 ] && receipt=$(debug_pause_receipt "$scratch/page-number"); then
+      read -r page_n page_build <<< "$receipt"
       debug_hide_pause "$page_n" "$page_build"
     fi
   fi

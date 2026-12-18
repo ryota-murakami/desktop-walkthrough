@@ -840,6 +840,44 @@ func sharedFileTests(_ report: TestReport) {
         expect.equal(fromBad, String?.none, "a build that is a path")
         expect.equal(TimingRule.stageEvents, ["dw.in", "dw.out", "hud.page"], "the stage words")
     }
+
+    // Value: protects=issue 159, only the Pause that is still selected may close the Explainer;
+    //   fails_when=the HUD trusts index.json.current, reuses a number after a correction or hides on a read failure;
+    //   seam=visibility requests and the selected page's dw-data; no_claim=WebKit display timing
+    report.test("U435", "a delayed hide leaves the reader's selection and a corrected Pause visible") { expect in
+        // Arrange
+        let request = "hide-pause 3 abc-123\n"
+        let pause = #"<script id="dw-data">{"n":3,"buildId":"abc-123"}</script>"#
+        let corrected = #"<script id="dw-data">{"n":3,"buildId":"abc-456"}</script>"#
+        // Act
+        let same = ExplainerVisibilityRule.action(for: request, shown: 3) { pause }
+        let replacement = ExplainerVisibilityRule.action(for: request, shown: 3) { corrected }
+        let unreadable = ExplainerVisibilityRule.action(for: request, shown: 3) { nil }
+        var reads = 0
+        let previous = ExplainerVisibilityRule.action(for: request, shown: 2) { reads += 1; return pause }
+        // Assert
+        expect.equal(same, .hide, "the acknowledged Pause")
+        expect.equal(replacement, nil, "a correction with the same page number")
+        expect.equal(unreadable, nil, "no page file")
+        expect.equal(previous, nil, "the previous page selected by the reader")
+        expect.equal(reads, 0, "a different selection requires no page read")
+    }
+
+    // Value: protects=manual visibility commands stay independent of Pause receipts;
+    //   fails_when=manual requests read the page or a broken request changes visibility;
+    //   seam=the HUD's visibility decision; no_claim=the panel's ordering on screen
+    report.test("U436", "manual hide, show and back work without a page and malformed requests do nothing") { expect in
+        // Arrange
+        var reads = 0
+        let requests = ["hide", "show", "back", "hide-pause", "hide-pause 3 /", "hide-pause 3 abc extra", ""]
+        // Act
+        let actions = requests.map { request in
+            ExplainerVisibilityRule.action(for: request, shown: 3) { reads += 1; return nil }
+        }
+        // Assert
+        expect.equal(actions, [.hide, .show, .back, nil, nil, nil, nil], "only explicit commands apply")
+        expect.equal(reads, 0, "no page needed")
+    }
 }
 
 /// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).

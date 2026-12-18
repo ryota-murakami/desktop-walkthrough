@@ -733,12 +733,17 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         var raise = false, lower = false
         if let request = try? String(contentsOfFile: explainVisibilityRequestPath, encoding: .utf8) {
             try? FileManager.default.removeItem(atPath: explainVisibilityRequestPath)
-            switch request.trimmingCharacters(in: .whitespacesAndNewlines) {
-            case "hide": settings.set("explain.visible", 0)
-            case "back": lower = true
-            default:
+            let action = ExplainerVisibilityRule.action(for: request, shown: shown) {
+                guard let page = pages.first(where: { $0.n == shown }) else { return nil }
+                return try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8)
+            }
+            switch action {
+            case .hide: settings.set("explain.visible", 0)
+            case .back: lower = true
+            case .show:
                 settings.set("explain.visible", 1)
                 raise = true
+            case nil: break
             }
         }
         let latestCleared = (try? String(contentsOfFile: explainClearedPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)

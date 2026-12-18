@@ -1539,7 +1539,14 @@ shot_stand_ins() {
     if [ -e "$DW_HOME/type-on-focus" ] && [ -e "$DW_HOME/mirror-suspend" ]; then touch "$DW_HOME/typing"; fi
     if [ -f "$DW_HOME/typing" ]; then focused=false; fi
     # Simulate a drag while the system is looking up the element.
-    if [ -f "$DW_HOME/moved" ]; then left=300; fi
+    if [ -f "$DW_HOME/moved" ]; then
+      left=300
+      # Interrupt the last inventory read while the same window keeps focus.
+      case "${interrupt_on_move:-}" in
+        stop) echo on > "$BRIDGE/stop" ;;
+        prompt) echo '{"text":"wait"}' >> "$BRIDGE/inbox.jsonl" ;;
+      esac
+    fi
     # An inventory can reorder JSON keys without changing the window.
     if [ -f "$DW_HOME/captured" ]; then
       printf '[{"id":"%s","app_name":"Sheet","pid":71,"visible":true,"is_focused":%s,"bounds":{"width":%s,"height":801,"x":%s,"y":60}}]\n' \
@@ -1574,7 +1581,8 @@ shot_stand_ins() {
     if [ -f "$DW_HOME/fail-click" ]; then echo '{"ok":false,"error":{"code":"CLICK_FAILED"}}'; else echo '{"ok":true}'; fi
   }
   timing_command_begin
-  "$@"
+  # The gate stand-in skips the inbox snapshot. These cases start with an empty inbox.
+  DW_GATE_INBOX_SIZE=0 "$@"
 }
 # Arrange
 shot_home="$scratch/shot home"
@@ -1668,6 +1676,26 @@ else
   fail "dw click-xy with typing during AX $shot_typing:$screen_typing or focus $shot_focus:$code, output <$out>"
 fi
 rm -f "$shot_home/type-on-focus" "$shot_home/typing" "$shot_home/hud.pid"
+# Value: protects=issue 161, Stop and a Prompt take priority over a moved shot point;
+#   fails_when=the window movement hides the interruption, clicks or leaves the Mirror hidden;
+#   seam=the inventory after a matching AX hit reports a move and writes the interruption;
+#   no_claim=the window manager's timing
+# Arrange
+mkdir -p "$shot_home/bridge"
+touch "$shot_home/move-on-hit"
+for interruption in stop prompt; do
+  if [ "$interruption" = stop ]; then expected_exit=130; else expected_exit=75; fi
+  # Act
+  interrupt_on_move="$interruption" shot_click 130,325 --expect B4
+  # Assert
+  if [ -f "$shot_home/moved" ] && [ "$code" = "$expected_exit" ] && [ ! -e "$shot_home/clicks" ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+    pass "dw click-xy --shot --expect yields to $interruption when the focused window moves during AX"
+  else
+    fail "dw click-xy --shot --expect with $interruption and a move ($code): $out"
+  fi
+  rm -f "$shot_home/moved" "$shot_home/bridge/stop" "$shot_home/bridge/inbox.jsonl"
+done
+rm -f "$shot_home/move-on-hit"
 # A fresh inventory can omit the origin. A missing x or y must never count as zero.
 # Arrange
 DW_HOME="$shot_home" shot_left=200 in_dw_with_trap shot_stand_ins windows_json
@@ -10117,7 +10145,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud/EditorState.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -10172,7 +10200,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud/EditorState.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -13940,10 +13968,82 @@ DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number
   DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins panel_renders cmd_debug show s \
   --title "停止の説明" --meaning "$debug_dir/m.md" --no-shot --no-note
 # Assert
-if [ "$code" = 0 ] && [ "$(cat "$debug_home/explain/visibility-request")" = hide ]; then
-  pass "dw debug show hides the Explainer once its own Pause renders"
+pause_html=$(printf '%s/explain/pages/%03d.html' "$debug_home" "$pause_number")
+pause_build=$(ack_page_data "$pause_html" | jq -r '.buildId // ""')
+if [ "$code" = 0 ] && [ -n "$pause_build" ] && [ "$(cat "$debug_home/explain/visibility-request")" = "hide-pause $pause_number $pause_build" ]; then
+  pass "dw debug show asks to hide only the Pause and build the HUD acknowledged"
 else
   fail "dw debug show after the Pause renders (exit $code): $out | visibility $(cat "$debug_home/explain/visibility-request")"
+fi
+
+# Value: protects=issue 159, an unreadable receipt or a busy page lock explains a skipped hide;
+#   fails_when=the caller gets a stale number for the Note retry or a failure replaces a visibility request;
+#   seam=the receipt file, a second lock on the same index and the visibility request;
+#   no_claim=the reader's on-screen selection
+# Arrange
+pause_home="$scratch/Pause visibility"
+mkdir -p "$pause_home/explain/pages"
+echo '{"current":3}' > "$pause_home/explain/index.json"
+printf '%s\n' '<script id="dw-data">' '{"n":3,"buildId":"abc-123"}' '</script>' > "$pause_home/explain/pages/003.html"
+echo show > "$pause_home/explain/visibility-request"
+# Act
+DW_HOME="$pause_home" in_dw debug_pause_receipt "$pause_home/missing"
+pause_missing="$code:$out"
+printf '3 abc-123 extra\n' > "$pause_home/page-number"
+DW_HOME="$pause_home" in_dw debug_pause_receipt "$pause_home/page-number"
+# Assert
+if [[ "$pause_missing" = "1:"*"skipped hiding the Explainer"*"receipt"* ]] && [ "$code" = 1 ] && [[ "$out" = *"skipped hiding the Explainer"*"receipt"* ]]; then
+  pass "dw debug show warns about a missing or malformed Pause receipt and returns no page for a Note correction"
+else
+  fail "dw debug show with a missing receipt <$pause_missing> or malformed receipt ($code) <$out>"
+fi
+# Act
+printf '3 abc-123\n' > "$pause_home/page-number"
+DW_HOME="$pause_home" in_dw debug_pause_receipt "$pause_home/page-number"
+# Assert
+if [ "$code:$out" = "0:3 abc-123" ]; then
+  pass "dw debug show reads the exact page and build for a hide or Note correction"
+else
+  fail "dw debug show reading a valid Pause receipt ($code): $out"
+fi
+# Hold the page lock as a second dw would. The hide has no time to wait for it.
+pause_while_locked() {
+  hold_lock "$EXPLAIN/.dw-lock" 8 || return 1
+  DW_LOCK_WAIT=0 debug_hide_pause 3 abc-123
+  release_lock 8
+}
+# Act
+DW_HOME="$pause_home" in_dw pause_while_locked
+# Assert
+if [[ "$out" = *"skipped hiding the Explainer"*"lock"* ]] && [ "$(cat "$pause_home/explain/visibility-request")" = show ]; then
+  pass "dw debug show warns about a busy page lock and leaves the pending show request alone"
+else
+  fail "dw debug show with a busy page lock ($code): $out"
+fi
+# Act
+DW_HOME="$pause_home" in_dw debug_hide_pause 3 abc-123
+pause_request="$code:$(cat "$pause_home/explain/visibility-request")"
+DW_HOME="$pause_home" in_dw cmd_explain --hide
+# Assert
+if [ "$pause_request" = "0:hide-pause 3 abc-123" ] && [ "$code" = 0 ] && [ "$(cat "$pause_home/explain/visibility-request")" = hide ]; then
+  pass "a Pause hide names the page and build while dw explain --hide remains unconditional"
+else
+  fail "Pause request <$pause_request> and dw explain --hide ($code): $out"
+fi
+
+# Arrange a failed rename after writing a complete request.
+pause_rename_fails() {
+  mv() { return 1; }
+  debug_hide_pause 3 abc-123
+}
+# Act
+DW_HOME="$pause_home" in_dw pause_rename_fails
+# Assert
+if [[ "$out" = *"skipped hiding the Explainer"*"written"* ]] && [ "$(cat "$pause_home/explain/visibility-request")" = hide ] \
+  && [ ! -e "$pause_home/explain/visibility-request.$$" ]; then
+  pass "dw debug show explains a failed hide request and keeps the manual request"
+else
+  fail "dw debug show after a failed hide request ($code): $out"
 fi
 
 # Value: protects=the Pause's picture is taken only of a window that is on screen: for one that is not, and for a

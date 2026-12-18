@@ -248,6 +248,27 @@ enum TimingRule {
     }
 }
 
+/// Changes the Explainer can make when its refresh tick picks up a visibility request.
+enum ExplainerVisibilityRule: String {
+    case hide, show, back
+
+    /// Apply a manual command immediately. A delayed hide from debug_show belongs to one Pause only.
+    ///
+    /// @param shown - The reader's selection, which can differ from index.json.current.
+    /// @param page - Reads that page only if a conditional request names its number.
+    /// @returns The action to take, or nil for an invalid request or a Pause no longer selected.
+    static func action(for request: String, shown: Int, page: () -> String?) -> Self? {
+        let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let manual = Self(rawValue: text) { return manual }
+        // A correction can replace the file without changing the number.
+        let parts = text.split(separator: " ")
+        guard parts.count == 3, parts[0] == "hide-pause", shown > 0, parts[1] == String(shown),
+              let build = TimingRule.pageMarkName(String(parts[2])),
+              let html = page(), TimingRule.buildId(inPage: html) == build else { return nil }
+        return .hide
+    }
+}
+
 // MARK: - Menu Bar Status Item
 
 /// Compact presentation for the menu bar `NSStatusItem` and its pull-down menu.
