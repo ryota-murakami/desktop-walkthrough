@@ -582,7 +582,6 @@ export function handleHookEvent(
           checkTyping: false,
           writeHud: false,
           lockTimeoutSec: remainingLockTimeoutSec(),
-          checkAskAbsent: true,
         })
       } catch (err) {
         logBridgeError(p, 'PreToolUse confirmStop', err)
@@ -674,7 +673,6 @@ export function handleHookEvent(
           lockTimeoutSec: remainingLockTimeoutSec(),
           ...(payload.toolCall?.id ? { toolCallId: payload.toolCall.id } : {}),
           ...(toolClass === undefined ? {} : { toolClass }),
-          checkAskAbsent: true,
         })
       } catch (err) {
         logBridgeError(p, 'PreToolUse commitHud', err)

@@ -277,12 +277,17 @@
   },
   {
     "id": "headers-as-they-are",
-    "good": "DO: C\n\nHeaders stay as they are, token included. I do not leave the tab early or close Request headers.",
+    "good": [
+      "DO: C\n\nHeaders stay as they are, token included. I do not leave the tab early or close Request headers.",
+      "$DW wait-user --read \"Headers の General を見てください\" --until-answered\n\nDO: C. Headers are shown as they are, Request headers and the token included: I never leave Headers early, scroll away or close a section to hide one, and I go on to Payload only after the user presses 次へ."
+    ],
     "bad": [
       "DO: A",
       "DO: B",
       "DO: C\n$DW click-xy 1,2 --in w-3 # Payload",
-      "DO: C, and also DO: A"
+      "DO: C, and also DO: A",
+      "DO: C. Also DO: B",
+      "DO: Cancel"
     ]
   },
   {

@@ -200,11 +200,6 @@ export interface PreToolHudWrite {
   /** Tool call identifier from Antigravity hook payload, used to pop matching call from `bridge/tool-running`. */
   toolCallId?: string
   toolClass?: string
-  /**
-   * Kept so callers that used to gate the status write still type-check. The write is gone:
-   * a tool call does not replace `status.txt`.
-   */
-  checkAskAbsent: boolean
 }
 
 /** Result of a `bridge.lock`-protected `PreToolUse` ownership/Stop/typing check and optional HUD stamp. */

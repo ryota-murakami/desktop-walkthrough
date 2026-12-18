@@ -3192,8 +3192,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 					useLiveClock: deps.now === void 0,
 					checkTyping: false,
 					writeHud: false,
-					lockTimeoutSec: remainingLockTimeoutSec(),
-					checkAskAbsent: true
+					lockTimeoutSec: remainingLockTimeoutSec()
 				});
 			} catch (err) {
 				logBridgeError(p, "PreToolUse confirmStop", err);
@@ -3282,8 +3281,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 					writeHud: true,
 					lockTimeoutSec: remainingLockTimeoutSec(),
 					...payload.toolCall?.id ? { toolCallId: payload.toolCall.id } : {},
-					...toolClass === void 0 ? {} : { toolClass },
-					checkAskAbsent: true
+					...toolClass === void 0 ? {} : { toolClass }
 				});
 			} catch (err) {
 				logBridgeError(p, "PreToolUse commitHud", err);

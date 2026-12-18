@@ -5,18 +5,7 @@
  * `待機中`, or `その他作業中`. A tool call does not write the bar's sentence.
  */
 
-import {
-  isAgentDesktopExecutable,
-  isDwExecutable,
-  simpleCommands,
-  waitsWhileTyping,
-  type SimpleCommand,
-} from '../../../hooks/commands'
-
-/** True when a command executable token invokes `dw` or `agent-desktop`. */
-function isGuiExecutable(cmd: SimpleCommand): boolean {
-  return isDwExecutable(cmd) || isAgentDesktopExecutable(cmd)
-}
+import { isDwExecutable, simpleCommands, waitsWhileTyping } from '../../../hooks/commands'
 
 /** Files belonging to this skill's own source or private notes. */
 const SKILL_FILE =
@@ -59,24 +48,6 @@ export type ToolClass = 'skill' | 'waiting' | 'other'
 export function commandOfTool(tool: string, args: Record<string, unknown>): string {
   if (tool !== 'run_command') return ''
   return typeof args.CommandLine === 'string' ? args.CommandLine : ''
-}
-
-/**
- * True when a tool call runs `dw` or `agent-desktop`.
- *
- * Why it exists: callers tell a command of this skill from any other shell command. Called by the
- * bridge tests; `PreToolUse` no longer writes a status line for either kind.
- *
- * @param tool - Tool name from `PreToolUse`.
- * @param args - Tool arguments object.
- * @returns Whether the call is one of the skill's own commands.
- *
- * @example
- * isGuiToolCall('run_command', { CommandLine: '$DW say "hello"' }) // true
- */
-export function isGuiToolCall(tool: string, args: Record<string, unknown>): boolean {
-  const command = commandOfTool(tool, args)
-  return command !== '' && simpleCommands(command).some(isGuiExecutable)
 }
 
 /**

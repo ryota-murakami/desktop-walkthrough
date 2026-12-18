@@ -133,7 +133,9 @@ const S = {
   // A new turn can start before its Prompt returns. Track each submission until its cursor is saved.
   pendingPrompts: new Map<StopBoundary, string>(),
   // A queued Prompt cannot retire its predecessor's Stop until that turn ends.
-  queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number } | undefined,
+  queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number; lift: boolean } | undefined,
+  // A tool and the control poll can both see the same Stop before the turn ends.
+  abort: undefined as { turnId: string; done: Promise<boolean> } | undefined,
   anchoredOwnerKey: undefined as string | undefined,
   controlAnchoredKey: undefined as string | undefined,
   inboxAnchoredKey: undefined as string | undefined,
@@ -176,6 +178,7 @@ function resetSessionState() {
   S.controlOffset = -1
   S.pendingPrompts.clear()
   S.queuedPrompt = undefined
+  S.abort = undefined
   S.anchoredOwnerKey = undefined
   S.controlAnchoredKey = undefined
   S.inboxAnchoredKey = undefined
@@ -469,7 +472,11 @@ async function holdForRules($: EngineInterface): Promise<string | undefined> {
   return rulesFailedLine($.plugin.name, tries.reason)
 }
 
-/** End the main loop's running turn, the id taken from memory or from the state file. */
+/**
+ * End the main loop's turn once when a tool or the control poll sees Stop.
+ *
+ * @returns True after the engine accepts the abort, false on failure, undefined while idle.
+ */
 async function abortRunningTurn($: EngineInterface) {
   const p = await paths($)
   let turnId = S.runningTurn
@@ -481,10 +488,18 @@ async function abortRunningTurn($: EngineInterface) {
     }
   }
   if (turnId === undefined) return
-  await $.turn.abort({ turnId }).catch(async (err: unknown) => {
-    // Recorded, not swallowed: a stop that did not stop must be diagnosable
-    await appendError($, p.errors, `turn.abort(${turnId}) failed: ${String(err)}`)
-  })
+  // Share an in-flight abort. Allow retries if the engine could not end the turn.
+  if (S.abort?.turnId === turnId) return S.abort.done
+  const done = $.turn.abort({ turnId }).then(
+    () => true,
+    async (err: unknown) => {
+      if (S.abort?.turnId === turnId) S.abort = undefined
+      await appendError($, p.errors, `turn.abort(${turnId}) failed: ${String(err)}`)
+      return false
+    },
+  )
+  S.abort = { turnId, done }
+  return done
 }
 
 /**
@@ -784,11 +799,11 @@ async function captureStopBoundary($: EngineInterface, controlPath: string): Pro
  */
 async function commitSupersededControls($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary, through: number) {
   if (through <= 0 || !(await isSameOwner($, p, ownerKey)) || S.stopSeq !== boundary.stopSeq) return
-  // A queued Prompt lifts the switch, but Stop must still abort the active turn.
+  // A queued Prompt cannot retire the Stop until the active turn ends.
   // Keep the furthest complete record if two submissions finish out of order.
   if (boundary.runningTurn !== undefined && boundary.runningTurn === S.runningTurn) {
     if (S.queuedPrompt?.ownerKey !== ownerKey || S.queuedPrompt.through < through) {
-      S.queuedPrompt = { boundary, ownerKey, through }
+      S.queuedPrompt = { boundary, ownerKey, through, lift: false }
     }
     return
   }
@@ -828,6 +843,8 @@ async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: stri
 /**
  * Lift `bridge/stop` only when no newer `stop` command arrived (processed or still unread in
  * `control.jsonl`) after `boundary` was captured, and the original owner generation still holds the HUD.
+ *
+ * @param aborted - The engine accepted the abort for the turn preceding the queued Prompt.
  */
 async function liftStopIfSuperseded(
   $: EngineInterface,
@@ -835,6 +852,7 @@ async function liftStopIfSuperseded(
   boundary: StopBoundary,
   ownerKey: string,
   requireLiveHud: boolean,
+  aborted = false,
 ) {
   if (S.stopSeq !== boundary.stopSeq || boundary.controlSize < 0) return
   let through = boundary.controlSize
@@ -855,6 +873,13 @@ async function liftStopIfSuperseded(
   const stillOwned = requireLiveHud ? await isSameActiveOwner($, p, ownerKey) : await isSameOwner($, p, ownerKey)
   // Re-check stopSeq after the ownership await so a Stop processed during that await is never cleared
   if (!stillOwned || S.stopSeq !== boundary.stopSeq) return
+  // Keep dw and tool.call stopped while the previous turn could still act.
+  if (!aborted && boundary.runningTurn !== undefined && S.runningTurn === boundary.runningTurn) {
+    if (S.queuedPrompt?.ownerKey !== ownerKey || S.queuedPrompt.through <= through) {
+      S.queuedPrompt = { boundary, ownerKey, through, lift: true }
+    }
+    return
+  }
   try {
     await $.fs.write(p.stop, 'off')
   } catch {
@@ -886,6 +911,24 @@ export function isStaleStopCommand(
   if (stopOn) return false
   if (typeof cmdTurnId !== 'string' || cmdTurnId.trim() === '') return false
   return cmdTurnId !== runningTurn
+}
+
+/**
+ * Count the Stop processed by pollControl. A Prompt can be accepted while the
+ * poller catches up. Keep it eligible to lift only presses already in its file snapshot.
+ *
+ * @param endOffset - Byte after the completed Stop, including the newline.
+ */
+function notePolledStop(ownerKey: string, endOffset: number) {
+  // The queue can still hold the same boundary while prompt.submit returns.
+  const prompts = new Map(S.pendingPrompts)
+  if (S.queuedPrompt) prompts.set(S.queuedPrompt.boundary, S.queuedPrompt.ownerKey)
+  for (const [boundary, owner] of prompts) {
+    if (owner === ownerKey && endOffset <= boundary.controlSize && boundary.stopSeq === S.stopSeq) {
+      boundary.stopSeq += 1
+    }
+  }
+  S.stopSeq += 1
 }
 
 /** Apply ⏹ stop / resume requests independently of inbox IO and pending prompt submissions. */
@@ -945,11 +988,16 @@ async function pollControl($: EngineInterface) {
         }
         if (!(await isSameActiveOwner($, p, ownerKey))) return
       }
-      S.stopSeq += 1
+      notePolledStop(ownerKey, item.endOffset)
       S.runningTools = []
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
-      await abortRunningTurn($)
+      const aborted = await abortRunningTurn($)
       if (S.controlAnchoredKey !== ownerKey) return
+      // A queued Prompt may have arrived during the abort. Recheck for newer presses before lifting.
+      const accepted = S.queuedPrompt
+      if (aborted && accepted?.lift && accepted.ownerKey === ownerKey && accepted.boundary.runningTurn === S.runningTurn) {
+        await liftStopIfSuperseded($, p, accepted.boundary, ownerKey, true, true)
+      }
       await commitCursor($, p, ownerKey, 'control')
       await syncToolRunning($, p, ownerKey)
       if (await isSameActiveOwner($, p, ownerKey)) {
@@ -1452,6 +1500,7 @@ export const register: Register = on => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
+      S.abort = undefined
       S.runningTurn = e.turnId
       noteTurnStart(e.turnId)
       // For dw timing: the turn's lines begin (timing.ts)
@@ -1492,7 +1541,11 @@ export const register: Register = on => {
       noteTimingTurnEnd($)
       // The turn may finish between control polls. Save the cursor before the next turn or a reload.
       if (queued && queued.boundary.runningTurn === e.turnId) {
-        await commitSupersededControls($, await paths($), queued.ownerKey, queued.boundary, queued.through)
+        if (queued.lift) {
+          await liftStopIfSuperseded($, await paths($), queued.boundary, queued.ownerKey, false)
+        } else {
+          await commitSupersededControls($, await paths($), queued.ownerKey, queued.boundary, queued.through)
+        }
       }
       if (await isActive($)) {
         await syncToolRunning($, await paths($))

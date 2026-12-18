@@ -1,7 +1,7 @@
 // The Status bar's sentence (issues 123, 124, 125, 127, 132): a card's line and back (W188), a waiting
 // input and a note's notice settled by a card (W180), the age mark drawn whole (W181), and the flash
 // when the words change (W182), an old sentence giving way to the section's flow (W183) and a Prompt
-// card's announcement on a handoff (W186 and W187, issue 154). It runs after the other surfaces and
+// card's announcement on a handoff (W186, W187 and W190, issue 154). It runs after the other surfaces and
 // before the layouts, which move the bar. A display here has no notch, so the cover's hole is given
 // to the label, as W17 reads the hole the label kept.
 import AppKit
@@ -161,9 +161,46 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: askPath)
             hud.refresh()
         }
+
+        // Value: protects=issue 154, a replacement Prompt card arrives just before a user action
+        //   fails_when=the button labels change before the Status bar or a delayed handoff interrupts the question
+        //   seam=the three card actions, the HUD's clock and captured announcements
+        //   no_claim=pointer delivery or VoiceOver audio playback
+        report.test("W190", "opening a replacement Prompt card updates the Status bar and announces only the new question") { expect in
+            // Each action can read the replacement before the next timer tick.
+            let actions = [
+                ("hand button", hud.showAsk),
+                ("parked strip", hud.revealParkedAsk),
+                ("notification", hud.revealAskOnActiveSpace),
+            ]
+            for (name, open) in actions {
+                // Arrange
+                publishCard(id: "w190-first", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
+                Session.busy(true)
+                Session.act()
+                hud.refresh()
+                expect.equal(hud.lastActivity, .performing, "\(name) before the handoff")
+                let start = spoken.count
+
+                // Act
+                Session.busy(false)
+                publishCard(id: "w190-next", text: "進みますか", ok: "進む", no: "戻る", line: "確認待ち：進みますか")
+                open()
+
+                // Assert before the timer can correct the line, then after the handoff delay.
+                expect.equal([hud.askOK.label, hud.askNo.label], ["進む", "戻る"], "\(name) buttons")
+                expect.equal(hud.label.stringValue, "確認待ち：進みますか", "\(name) Status bar")
+                hud.refresh()
+                clock.now += 0.6
+                hud.flushPendingGiveBack()
+                expect.equal(Array(spoken[start...]), ["確認：進みますか"], "\(name) announcements")
+                try? FileManager.default.removeItem(atPath: askPath)
+                hud.refresh()
+            }
+        }
     }
 
-    /// W180 to W183 and W186 to W188: the sentence on the real bar and the Prompt card's announcement.
+    /// W180 to W183, W186 to W188 and W190: the sentence on the real bar and the Prompt card's announcement.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
