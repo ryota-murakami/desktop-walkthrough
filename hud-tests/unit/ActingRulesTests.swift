@@ -122,6 +122,27 @@ func trailingSlotTests(_ report: TestReport) {
 
 /// U18 to U21: every cue agrees about who has the Mac.
 func actingRuleTests(_ report: TestReport) {
+    // Value: protects=the age mark and continuation thresholds without depending on a font
+    //   fails_when=an exact fit drops the mark or adds a continuation for the age alone
+    //   seam=the measured widths passed by the Status bar; no_claim=Core Text glyph widths
+    report.test("U461", "the age mark tolerates half a point and a continuation needs remaining text across a gap over 300 pt") { expect in
+        // Arrange
+        let rule = StatusLineLayoutRule.self
+        // Act
+        let exact = rule.fitsAgeMark(width: 40, remaining: 39.5)
+        let short = rule.fitsAgeMark(width: 40, remaining: 39.49)
+        let continuation = rule.showsContinuation(gap: 301, first: true, hasNextSpan: true, textRemains: true)
+        // Assert
+        expect.equal(exact, true, "half a point fits")
+        expect.equal(short, false, "more than half a point does not fit")
+        expect.equal(rule.sentenceWidth(span: 40, last: true, mark: 40), 40, "keep the sentence when the mark would take the entire span")
+        expect.equal(rule.sentenceWidth(span: 41, last: true, mark: 40), 1, "reserve the age on the last span")
+        expect.equal(rule.sentenceWidth(span: 41, last: false, mark: 40), 41, "an earlier span keeps its full width")
+        expect.equal(continuation, true, "a wide gap splits the sentence")
+        expect.equal(rule.showsContinuation(gap: 300, first: true, hasNextSpan: true, textRemains: true), false, "300 pt")
+        expect.equal(rule.showsContinuation(gap: 301, first: true, hasNextSpan: true, textRemains: false), false, "only the age remains")
+    }
+
     report.test("U18", "neither the border nor the label shows while the user types in the Mirror") { expect in
         // Arrange
         let acting = true

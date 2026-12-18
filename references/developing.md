@@ -369,6 +369,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U373 | a sentence from `status.txt` carries `（N 分前）` from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none (`StatusLineRule`) | the same |
 | U371 | a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
+| U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |
 | U329 | Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together as one, and the modifiers of a key press as none (`ShortcutCaptureRule`) | the same |
 | U330 | a Prompt card dropped over the Explainer stays where it was dropped; one that follows the bar steps aside to the Explainer's free side, 8 pt from it (`LayoutRule.askStepAside`) | the same |
 | W119 | a Prompt card's left part is its drag handle; a card moved there is kept in `ask-position`, stays where it was put, and the next question opens there | the line carries the value found and the value expected |
