@@ -388,7 +388,7 @@ turn_ended() {
 }
 # True when the session has gone, or a dw explain of it ended with status 3. The reason is written for the caller
 session_broke() {
-  if [ -n "$run_stream" ] && [ -f "$run_stream" ] && grep -q "the panel did not confirm it rendered" "$run_stream"; then
+  if [ -n "$run_stream" ] && [ -f "$run_stream" ] && grep -Eq "explainer: page [0-9]+ written, but the panel did not confirm it rendered" "$run_stream"; then
     echo "a dw explain ended with status 3: the page did not render within dw explain's wait" >> "$run_log"
     return 0
   fi
@@ -450,8 +450,17 @@ put_question() {
     jq -cn --arg text "$QUESTION" '{text:$text}' >> "$DW_HOME/bridge/inbox.jsonl"
   fi
 }
+# Preserve the last timing log before dw end archives it into the disposable state folder.
+# session_run calls this after ending the session so the last turn cannot change these files.
+save_timing() {
+  [ -d "$DW_HOME/timing" ] || return 0
+  rm -rf "$out/$name-timing"
+  cp -R "$DW_HOME/timing" "$out/$name-timing" || echo "could not save the timing log" >> "$run_log"
+}
+
 stop_session() {
   end_session
+  save_timing
   end_hud >> "$run_log" 2>&1 || true
 }
 
@@ -520,6 +529,7 @@ session_run() {
   wait_for 60 "the turn did not end within 60s" turn_ended || { stop_session; return 1; }
   # The session is ended before dw end, and seen gone, so it cannot start another HUD behind this one
   end_session
+  save_timing
   if ! grep -q $'prompt\tskill' "$DW_HOME/timing"/turn-*.tsv 2> /dev/null; then
     echo "the log holds no prompt skill" >> "$run_log"
     end_hud >> "$run_log" 2>&1 || true
@@ -539,8 +549,6 @@ session_run() {
     end_hud >> "$run_log" 2>&1 || true
     return 1
   fi
-  rm -rf "$out/$name-timing"
-  cp -R "$DW_HOME/timing" "$out/$name-timing" 2> /dev/null || true
   end_hud >> "$run_log" 2>&1 || return 1
   printf '%s\n' "$measured"
 }
@@ -586,8 +594,9 @@ fi
 i=1
 while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
   if [ "$session" = 1 ]; then
-    if measured=$(session_run "run-$i"); then
-      printf '%s\n' "$measured" | sed "s/^/run-$i\t/" >> "$out/bench.tsv"
+    # Keep the session pids in the shell handling INT and TERM.
+    if session_run "run-$i" > "$scratch/measurement"; then
+      sed "s/^/run-$i\t/" "$scratch/measurement" >> "$out/bench.tsv"
     else
       echo "  ✗ run $i failed: $(tail -n 3 "$out/run-$i.log" | tr '\n' ' ')"; failed=1
     fi
@@ -643,7 +652,7 @@ if [ "$session" = 1 ]; then
       my $rank = int(0.95 * $n); $rank++ if $rank < 0.95 * $n; $rank = 1 if $rank < 1; return $rank - 1;
     };
     my $missed = @wrong ? 1 : 0;
-    printf "model %s, effort %s; the warm-up ran first, so these runs find the prompt cache warm\n", $ENV{MODEL}, $ENV{EFFORT};
+    printf "model %s, effort %s; warm-up without a model, prompt cache state unknown\n", $ENV{MODEL}, $ENV{EFFORT};
     printf "%3s %9s %9s %6s\n", "n", "median", "p95", "limit";
     for my $row (@rows) {
       my ($id, $words) = @$row;

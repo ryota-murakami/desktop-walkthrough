@@ -7078,6 +7078,27 @@ rm -rf "$RECORDS/timed" "$DW_HOME/timing" "$DW_HOME/timing-unfiled" "$DW_HOME"/t
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
 
+# Value: protects=issue 80: count startup from the moment dw start began, even though it makes its own log later;
+#   fails_when=the bar's first 700 ms go under other tools, or startup keeps counting once dw start ends;
+#   seam=timing_begin and its exit trap with a HUD that draws 700 ms into startup; no_claim=a live HUD or model
+# Arrange
+startup="$scratch/startup"
+# Act
+(
+  source "$scratch/dwlib"
+  export TIMING="$startup"
+  timing_begin 1797340000000 sess-start gen-start
+  timing_mark dw.hud "" 1797340000700
+)
+startup_times=$(source "$scratch/dwlib"; timing_lines "$startup" | timing_measure)
+startup_marks=$(cut -f2 "$startup/dw.tsv" | tr '\n' ' ')
+# Assert
+if [ "$startup_times" = $'hud\t700\t700\t0\t700\t0\t0\t0' ] && [ "$startup_marks" = 'dw.start dw.in dw.hud dw.out ' ]; then
+  pass "dw timing counts startup under dw + HUD, from dw start until it exits"
+else
+  fail "the HUD's first 700 ms: '$startup_times' from '$startup_marks'"
+fi
+
 # Value: protects=issue 80: every millisecond of a stretch is one stage, the first that holds (WebKit, then dw, then
 #   a tool call, then the model), and the four add up to the total, as do commands and the rest. A tool call that
 #   began before the stretch counts only for the part inside (tools 800 ms, not the 500 ms it was already open).
@@ -7292,6 +7313,10 @@ limit_pid="$scratch/bench-limit.pid"
 cat > "$limit_stub/claude" <<EOF
 #!/bin/bash
 echo \$\$ > "$limit_pid"
+# The session may read the unexpanded diagnostic from scripts/dw before showing a page.
+echo 'echo "explainer: page \$n written, but the panel did not confirm it rendered (HUD closed?)"'
+mkdir -p "\$DW_HOME/timing"
+printf '1797340000000\tdw.start\t\n' > "\$DW_HOME/timing/dw.tsv"
 sleep 60
 EOF
 cat > "$limit_stub/agent-desktop" <<'EOF'
@@ -7320,6 +7345,13 @@ if [ "$limit_code" = 1 ] && [ "$limit_alive" = no ] && [ "$huds_before" = "$huds
   pass "a session that never answers is ended when its step limit is hit, and no HUD of the bench is left"
 else
   fail "the session that never answers: exit $limit_code, stand-in ${limit_alive}, HUDs before '${huds_before}' after '${huds_after}': $(printf '%s\n' "$limit_run" | tail -n 8 | tr '\n' ' ')"
+fi
+# Value: protects=issue 80: a failed run still records how far it got;
+#   fails_when=cleanup discards the first turn's timing log; no_claim=a successful run's samples
+if grep -q 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null; then
+  pass "dw-bench keeps the partial timing log when a session times out"
+else
+  fail "no timing log to diagnose the first card's timeout"
 fi
 rm -rf "$limit_home" "$limit_stub" "$limit_pid" "$limit_out"
 

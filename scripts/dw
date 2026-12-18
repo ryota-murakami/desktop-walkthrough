@@ -288,6 +288,8 @@ timing_begin() {
   chmod 700 "$TIMING" 2>/dev/null || true
   ( umask 077; timing_tag "$2" "$3" > "$TIMING/walkthrough" ) 2>/dev/null || true
   timing_mark dw.start "" "$1"
+  # Include the work that preceded this log, with the same time as dw.start.
+  timing_command_begin "$1"
 }
 
 # Move the log into the record of the walkthrough it belongs to (<record>/timing/<when it began>, with -2, -3…
@@ -6704,7 +6706,7 @@ timing_command_end() {
 timing_command_begin() {
   [ -d "$TIMING" ] || return 0
   timing_command_open=1
-  timing_mark dw.in
+  timing_mark dw.in "" "${1:-}"
   # A command that sets its own EXIT trap goes through trap() below, which keeps this mark on it.
   # The saved status is the command's: timing_command_end || true would otherwise leave the shell at 0
   builtin trap 'timing_status=$?; timing_command_end || true; exit $timing_status' EXIT
@@ -6783,7 +6785,8 @@ trap() {
 # Only when this file is the program: scripts/dw-check sources everything above the dispatcher as a
 # library, and a library must not write a mark or take the EXIT trap. The if leaves status 0 when sourced
 # (a failing test as the file's last command would fail the source under set -e)
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+# Start and resume open their own log. Never start a new interval in the previous one.
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ]; then
   timing_command_begin
 fi
 case "${1:-}" in
