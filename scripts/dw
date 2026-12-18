@@ -5633,7 +5633,10 @@ debug_run() {
   local node
   node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer at $NODE_BIN (check scripts/tools)" >&2; return 1; }
   [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the skill folder" >&2; return 1; }
-  DW_DEBUG_STATE_DIR="$DEBUG_HOME" "$node" "$DEBUG_DIST" "$@"
+  # The dispatcher binds every debugger call to this request, even if no browser existed yet.
+  # A direct call from the plumbing checks has no dispatcher or live HUD.
+  if [ "${DW_DISPATCHED:-}" = 1 ]; then local -x DW_DEBUG_DEMONSTRATION="$DW_DEMONSTRATION"; fi
+  DW_DEBUG_STATE_DIR="$DEBUG_HOME" DW_HOME="$DW_HOME" "$node" "$DEBUG_DIST" "$@"
 }
 
 # The subcommands, as the usage header of this file lists them
@@ -5643,10 +5646,12 @@ debug_usage() {
 
 # The window agent-desktop lists for process PID ("" when it has none yet). An app also lists windows that
 # are not on screen (a 500 x 500 pt one was seen first in the list, for Chrome and for PhpStorm): the largest
-# window that is on screen is the one meant; while none is, the largest of them all
+# window that is on screen is the one meant. Only status and unmeasured reads accept a hidden window.
 debug_window_of() {
-  ad list-windows 2>/dev/null | jq -r --arg pid "$1" '
-    [.data[]? | select((.pid | tostring) == $pid and .bounds.height > 100)]
+  windows_json | jq -r --arg pid "$1" --arg mode "${2:-}" '
+    [.[] | select((.pid | tostring) == $pid and (.id | type == "string" and test("^w-[0-9]+$"))
+        and (.bounds | all(.width, .height; type == "number" and isfinite and . > 0))
+        and ($mode != "visible" or .visible == true))]
     | sort_by(-(.bounds.width * .bounds.height))
     | (map(select(.visible != false))[0] // .[0]).id // empty'
 }
@@ -5691,11 +5696,11 @@ debug_browser_is_live() {
 # processes and recorded as the Debug browser, owned by the IDE, so dw debug layout, show and cookie
 # use it and dw debug end never quits it
 debug_attach() {
-  local line name profile ide found="" pid dir port url i wid
+  local line name profile ide found="" pid dir port url i wid edges
   gate; note_owner
   yield_to_user
   # Its one line names the session, wherever the name stood among the arguments
-  line=$(debug_run attach "$@") || return 1
+  line=$(debug_run attach "$@") || return $?
   printf '%s\n' "$line"
   name=$(printf '%s\n' "$line" | sed -n 's/^debug attach: \([^ ]*\) .*/\1/p')
   profile=$(jq -r --arg name "$name" '.[$name].ideBrowserProfile // empty' "$DEBUG_HOME/sessions.json" 2>/dev/null)
@@ -5708,7 +5713,12 @@ debug_attach() {
     sleep 0.5
   done
   if [ -z "$found" ]; then
+    yield_to_user
     echo "debug attach: the Chrome the IDE opened for this session was not found: dw debug show takes no picture of it and dw debug cookie cannot reach it" >&2
+    # Without a visible window the measured layout cannot be applied.
+    if [[ "$(layout_top "" edges)" == *" "* ]]; then
+      die "cannot place the Debug browser in Default Layout. The session is attached."
+    fi
     return 0
   fi
   pid=${found%%$'\t'*}; dir=${found#*$'\t'}
@@ -5716,8 +5726,20 @@ debug_attach() {
   url=$(jq -r --arg name "$name" '.[$name].pageUrl // empty' "$DEBUG_HOME/sessions.json" 2>/dev/null)
   # Recorded with its session too: a cookie for this session's page goes to it, whichever Chrome is recorded last
   debug_run browser-record --pid "$pid" --port "$port" --url "${url:-about:blank}" --profile "$dir" --session "$name" || return 1
-  wid=$(debug_window_of "$pid")
   # The session and browser are already recorded, even if a slow attach outlasted approval.
+  edges=$(layout_top "" edges) || edges=""
+  if [[ "$edges" == *" "* ]]; then
+    # Chrome can publish its port before the window appears. Never fit a partial inventory.
+    for i in 1 2 3; do
+      wid=$(debug_window_of "$pid" visible) || wid=""
+      yield_to_user
+      [ -z "$wid" ] || break
+      [ "$i" = 3 ] || sleep 0.3
+    done
+    [ -n "$wid" ] || die "cannot locate the Debug browser for Default Layout (pid $pid). The session is attached."
+  else
+    wid=$(debug_window_of "$pid")
+  fi
   echo "debug browser: ${wid:-w-?} pid $pid port $port (opened by the IDE)"
   if [ -n "$wid" ]; then fit_window "$wid"; fi
 }
@@ -6351,7 +6373,8 @@ debug_end() {
   # The Debug browser is the Chrome an IDE opened: it closes with the IDE's session. One the IDE left open
   # after its session stopped is closed by the Node side (closeLeftoverIdeBrowser); nothing is signalled here
   if [ -n "$DW_DEMONSTRATION" ]; then yield_to_user; fi
-  debug_run end ${name:+"$name"} ${forget_record:+--forget} || status=1
+  debug_run end ${name:+"$name"} ${forget_record:+--forget} || status=$?
+  case "$status" in 75|130) return "$status" ;; esac
   [ -z "$name" ] || return "$status"
   # A session that could not be ended keeps its record, and what belongs to its Pause stays with it
   if [ "$status" != 0 ] && [ -f "$DEBUG_HOME/sessions.json" ]; then return "$status"; fi
@@ -7013,7 +7036,10 @@ cmd_end() {
     # IDE's calls (minutes at worst), it would keep every other dw command and the HUD's hooks waiting
     hold_lock "$BRIDGE/bridge.lock" 6 || return 1
     release_lock 6
-    if ! debug_end; then
+    # A new approval is needed after an interruption. Leave the HUD available for it.
+    debug_end || {
+      interrupted=$?
+      case "$interrupted" in 75|130) return "$interrupted" ;; esac
       cleanup_failed=1
       if debug_has_browser; then
         echo "dw: dw debug end could not end everything (see above). The walkthrough will end." >&2
@@ -7021,7 +7047,7 @@ cmd_end() {
       else
         echo "dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again" >&2
       fi
-    fi
+    }
     debug_ended=1
   fi
   # Acquire bridge.lock (fd 6) before dismantling the HUD or removing ownership files so a concurrent
@@ -7898,6 +7924,19 @@ trap() {
   fi
 }
 
+# Internal recheck for the Node debugger after an IDE or Chrome wait. Never adopt a newer request.
+# Run outside the timing log: this is part of the command already in progress.
+if [ "${1:-}" = --check-demonstration ]; then
+  DW_DEMONSTRATION="${DW_DEBUG_DEMONSTRATION:-}"
+  if [ -z "$DW_DEMONSTRATION" ]; then
+    stop_gate
+    echo 'dw: outside a demonstration. Run dw act "<what to show>" first' >&2
+    exit 75
+  fi
+  yield_to_user
+  exit $?
+fi
+
 # Only when this file is the program: scripts/dw-check sources everything above the dispatcher as a
 # library, and a library must not write a mark or take the EXIT trap. The if leaves status 0 when sourced
 # (a failing test as the file's last command would fail the source under set -e)
@@ -7911,6 +7950,7 @@ case "${1:-}" in
   act) shift; cmd_act "$@"; exit $? ;;
   *) check_demonstration "$@" || exit $? ;;
 esac
+DW_DISPATCHED=1
 case "${1:-}" in
   build)    shift; cmd_build "$@" ;;
   doctor)   cmd_doctor ;;

@@ -80,8 +80,8 @@ function projectConfigurations(projectPath) {
 /**
  * Starts a stand-in IDE on a free port of 127.0.0.1.
  *
- * @param {{ sceneFile: string, requestsFile: string, toolsFile: string }} files - The scene it is
- *   driven by, the file it logs requests to, and the `tools/list` answer it gives.
+ * @param {{ sceneFile: string, requestsFile: string, toolsFile: string, onTool?: (name: string) => void }} files - The scene it is
+ *   driven by, the file it logs requests to, and the `tools/list` answer it gives. onTool lets a test interrupt dw while it awaits this call.
  * @returns {Promise<{ url: string, port: number, close: () => Promise<void> }>} Its Streamable HTTP
  *   endpoint and how to stop it.
  *
@@ -90,7 +90,7 @@ function projectConfigurations(projectPath) {
  * // DW_DEBUG_MCP_URL=ide.url dw debug attach s --ide phpstorm …
  * await ide.close()
  */
-export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
+export async function startStandInIde({ sceneFile, requestsFile, toolsFile, onTool }) {
   const listedTools = JSON.parse(fs.readFileSync(toolsFile, 'utf8')).tools
   let mcpSessions = 0
   // The ids this server gave out and has not been told to end: a request with any other id is refused
@@ -101,6 +101,7 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile }) {
 
   /** The answer of one tool: `{ value }`, `{ text }` for a tool that answers in text, or `{ error }`. */
   async function callTool(name, args) {
+    onTool?.(name)
     const scene = readScene()
     const session = (scene.sessions ?? {})[args.sessionId]
     switch (name) {

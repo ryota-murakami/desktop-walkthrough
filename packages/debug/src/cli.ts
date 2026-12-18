@@ -49,6 +49,7 @@ import {
   WAIT_DEFAULT_SECONDS,
   WAIT_MAX_SECONDS,
 } from './constants'
+import { DemonstrationInterrupted, requireDemonstration } from './demonstration'
 import { closeLeftoverIdeBrowser, realHost, type IdeBrowserHost, type IdeBrowserProfile } from './ideBrowser'
 import { JetBrainsBackend, missingFromToolset } from './jetbrains'
 import { debugLayout } from './layout'
@@ -622,12 +623,18 @@ async function attach(context: Context, args: string[]): Promise<number> {
     } catch (error) {
       // The session runs and its record could not be written (the state lock is held, the disk is full):
       // no later command could end it, so this one does, and takes back what it set
-      const isStopped = await backend.stop(started.sessionId).then(
-        () => true,
-        () => false,
+      const stopFailure = await stopSession(backend, claimed, started.sessionId).catch(
+        (failure: unknown) => failure,
       )
       await takeBack(context, backend, placed.set, project)
-      if (!isStopped) {
+      if (stopFailure instanceof DemonstrationInterrupted) {
+        // Leave the claim for debug end to clean up once the user has stopped the session in the IDE.
+        context.warn(
+          `debug attach: "${started.config}" still runs in the IDE and dw could not save its debugger session id: stop it there, then run dw debug end ${name}`,
+        )
+        return stopFailure.status
+      }
+      if (stopFailure !== undefined) {
         context.warn(
           `debug attach: "${started.config}" still runs in the IDE and dw has no record of it: stop it there`,
         )
@@ -1458,6 +1465,9 @@ async function end(context: Context, args: string[]): Promise<number> {
   }
   const failures = ended.flatMap((one) => one.failures)
   for (const failure of failures) context.warn(`dw: ${failure}`)
+  // Let every session finish its cleanup. Stop takes priority over any other interruption.
+  if (ended.some((one) => one.interrupted === 130)) return 130
+  if (ended.some((one) => one.interrupted === 75)) return EXIT_NOT_YET
   return failures.length === 0 ? EXIT_DONE : EXIT_FAILED
 }
 
@@ -1511,7 +1521,22 @@ function withinBudget<T>(step: () => Promise<T>, budget: EndBudget, what: string
 }
 
 /** What ending one session has to say: its lines in their order, and its failures for the end of the output. */
-type SessionEnd = { lines: { isWarning: boolean; text: string }[]; failures: string[] }
+type SessionEnd = {
+  lines: { isWarning: boolean; text: string }[]
+  failures: string[]
+  interrupted?: 75 | 130
+}
+
+/** Recheck before STOP can close Chrome, during normal cleanup and rollback of an unrecorded attach. */
+async function stopSession(
+  backend: DebuggerBackend,
+  session: StoredSession,
+  sessionId: string,
+): Promise<void> {
+  // An IDE-only session must still be able to release a paused program outside a demonstration.
+  if (session.ideBrowser !== null || session.ideBrowserProfile !== null) requireDemonstration()
+  await backend.stop(sessionId)
+}
 
 /**
  * Ends one session for `dw debug end`: its breakpoints removed and its debugger session stopped, then
@@ -1552,8 +1577,8 @@ async function endSession(
   forgets: boolean,
   budget: EndBudget,
 ): Promise<SessionEnd> {
-  const lines: SessionEnd['lines'] = []
-  const failures: string[] = []
+  const result: SessionEnd = { lines: [], failures: [] }
+  const { lines, failures } = result
   const print = (text: string): void => {
     lines.push({ isWarning: false, text })
   }
@@ -1561,6 +1586,10 @@ async function endSession(
     lines.push({ isWarning: true, text })
   }
   const noteFailure = (error: unknown): null => {
+    if (error instanceof DemonstrationInterrupted) {
+      result.interrupted = error.status
+      return null
+    }
     const failure =
       error instanceof DebugError
         ? `${error.code} ${name}: ${error.message}`
@@ -1580,7 +1609,7 @@ async function endSession(
     failures.push(
       `DEBUG_STATE ${name}: its dw debug attach still runs (pid ${attachPid}), at the IDE's dialog or on its way there: wait for it, or stop that command, then run dw debug end ${name} again`,
     )
-    return { lines, failures }
+    return result
   }
   // A record that keeps only what an earlier end could not remove (no debugger session, no attach)
   // has nothing left to ask an IDE that is gone: nothing listens at its address, and the clean-up goes on
@@ -1607,7 +1636,9 @@ async function endSession(
       return noteFailure(error)
     })
     if (sessionId !== null)
-      await withinBudget(() => backend.stop(sessionId), budget, 'the IDE answered').catch(noteFailure)
+      await withinBudget(() => stopSession(backend, session, sessionId), budget, 'the IDE answered').catch(
+        noteFailure,
+      )
     else {
       // No debugger session is known to stop: the IDE may run one all the same (a start allowed
       // after its attach was killed), and only the user can tell it from one of their own
@@ -1623,10 +1654,12 @@ async function endSession(
             ? `DEBUG_STATE ${name}: "${session.config}" runs in the IDE, and dw knows no debugger session of it: stop it there (its record is dropped, and nothing it uses is removed)`
             : `DEBUG_STATE ${name}: "${session.config}" runs in the IDE, and dw knows no debugger session of it: stop it there, then run dw debug end ${name} again`,
         )
-        if (!forgets) return { lines, failures }
+        if (!forgets) return result
       }
     }
   }
+  // A cancelled STOP leaves the debugger running. Keep its record even with --forget.
+  if (result.interrupted !== undefined) return result
   const isEnded = failures.length === 0
   if (!isEnded && !forgets) {
     // The session id and dw's breakpoints are the only handle on a program that may still sit
@@ -1634,7 +1667,7 @@ async function endSession(
     failures.push(
       `DEBUG_STATE ${name}: not ended, and its record is kept: run dw debug end ${name} again once the IDE answers (it may still sit paused there), or dw debug end ${name} --forget to drop the record as it is`,
     )
-    return { lines, failures }
+    return result
   }
   if (!isEnded && areBreakpointsLeft && session.breakpoints.length > 0) {
     // Forgotten with its breakpoints unremoved: named here, the last time dw can
@@ -1681,6 +1714,8 @@ async function endSession(
     if (leftover === 'closed')
       print(`debug end: ${name}: the Chrome the IDE had opened was still running: closed`)
   }
+  // If STOP also failed, a retry still needs the debugger session id and its breakpoints.
+  if (result.interrupted !== undefined && !isEnded) return result
   let isConfigLeft = false
   // The file of a configuration that runs is in use, like its Chrome: it stays with the forgotten record
   if (session.wroteConfig !== null && !runsInIde) {
@@ -1708,7 +1743,8 @@ async function endSession(
       )
     }
   }
-  if ((isChromeLeft || isConfigLeft) && !forgets) {
+  // If the IDE stopped but Chrome survived, a later approval needs the profile for cleanup.
+  if ((isChromeLeft || isConfigLeft) && (!forgets || result.interrupted !== undefined)) {
     // The debugger is stopped and dw's breakpoints are gone: the record keeps only what is still to
     // clean up, so that a second end tries that alone
     context.state.updateSession(name, (stored) => {
@@ -1738,7 +1774,7 @@ async function endSession(
     failures.push(
       `DEBUG_STATE ${name}: its debugger session is over, but ${left.join(' and ')} could not be removed, and its record keeps them: run dw debug end ${name} again`,
     )
-    return { lines, failures }
+    return result
   }
   if (isConfigLeft) {
     // Forgotten with its file in the project: named here, the last time dw can
@@ -1755,7 +1791,7 @@ async function endSession(
         ? `debug end: ${name} cleaned up (it had no debugger session to stop)`
         : `debug end: ${name} ended`,
   )
-  return { lines, failures }
+  return result
 }
 
 /**
@@ -1912,6 +1948,7 @@ async function main(): Promise<number> {
       throw new UsageError('debug: DW_DEBUG_STATE_DIR is not set (run this through scripts/dw)')
     return await command(context, args)
   } catch (error) {
+    if (error instanceof DemonstrationInterrupted) return error.status
     if (error instanceof DebugError) context.warn(`dw: ${error.code} ${error.message}`)
     else context.warn(`dw: ${error instanceof Error ? error.message : String(error)}`)
     return EXIT_FAILED

@@ -71,7 +71,12 @@
     },
     "@dw/debug#test": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hooks/secrets.ts", "$TURBO_ROOT$/fixtures/debug/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hooks/secrets.ts",
+        "$TURBO_ROOT$/fixtures/debug/**",
+        "$TURBO_ROOT$/scripts/dw"
+      ]
     },
     "@dw/codepreview#typecheck": {
       "dependsOn": ["^build"],

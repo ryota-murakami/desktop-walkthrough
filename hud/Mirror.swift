@@ -802,6 +802,8 @@ extension HUD {
         line["text"] = prompt
         line["at"] = Int(sentAt.timeIntervalSince1970 * 1000)
         if prompt != userText { line["typed"] = userText }
+        // A missing inbox.offset makes the current end the start of this Walkthrough.
+        answers.prepareInbox()
         guard let lineEnd = appendedLineEnd(inboxPath, line) else {
             noteNotSent("メッセージ")
             return false

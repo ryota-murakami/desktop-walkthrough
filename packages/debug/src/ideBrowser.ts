@@ -22,6 +22,7 @@ import {
   IDE_BROWSER_POLL_INTERVAL_MS,
   IDE_BROWSER_TERMINATE_WAIT_MS,
 } from './constants'
+import { requireDemonstration } from './demonstration'
 import { isProcessAlive } from './utils/isProcessAlive'
 
 /** What a running Chrome keeps in its profile folder; all four are stale once that Chrome is gone. */
@@ -144,6 +145,8 @@ export async function closeLeftoverIdeBrowser(
       const port = debuggingPort(profileDir)
       if (port !== null) await host.closeThroughPort(port)
       if (!(await isGoneWithin(runs, IDE_BROWSER_CLOSE_WAIT_MS, host))) {
+        // The user can take the Mac back while Chrome decides whether to close.
+        requireDemonstration()
         host.terminate(pid)
         if (!(await isGoneWithin(runs, IDE_BROWSER_TERMINATE_WAIT_MS, host))) {
           // Said as it is: the IDE would stop the next start at its "Another Browser Process" dialog

@@ -102,12 +102,16 @@ extension ActingCheck {
         Session.stop(false)
         Session.busy(true, tools: true, turnId: "questions")
         Session.toolRunning(true)
+        let cursor = "\(bridgeDir)/inbox.offset"
+        defer { try? FileManager.default.removeItem(atPath: cursor) }
         for path in [
             inboxPath, bridgeAckPath, bridgeInboxFailedPath, mirrorDraftPath, mirrorLivePath, feedPath,
-            "\(bridgeDir)/inbox.offset", "\(bridgeDir)/answer-receipts.json", askPath,
+            cursor, "\(bridgeDir)/answer-receipts.json", askPath,
         ] {
             try? FileManager.default.removeItem(atPath: path)
         }
+        // dw start publishes zero before the owner when the inbox is empty.
+        try? "0".write(toFile: cursor, atomically: true, encoding: .utf8)
         hud.refresh()
         try? FileManager.default.createDirectory(atPath: mirrorPageDir, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(atPath: mirrorPagePath)
@@ -448,9 +452,8 @@ extension ActingCheck {
 
             // Cursor commit precedes both the inbox ack and the live write. A later control ack
             // can also replace the inbox ack before the HUD reads it.
-            let start = "\(bridgeDir)/inbox.offset"
-            defer { try? FileManager.default.removeItem(atPath: start) }
-            try? "18".write(toFile: start, atomically: true, encoding: .utf8)
+            defer { try? "0".write(toFile: cursor, atomically: true, encoding: .utf8) }
+            try? "18".write(toFile: cursor, atomically: true, encoding: .utf8)
             for control in [false, true] {
                 try? FileManager.default.removeItem(atPath: bridgeAckPath)
                 if control {
@@ -466,6 +469,36 @@ extension ActingCheck {
                 expect.equal(status.contains("回答を復元できませんでした") && status.contains("入力欄に戻す"), true,
                              "without inbox ack, control \(control) (\(status))")
             }
+
+            // An ack for the first new Prompt must never bring back an earlier Walkthrough's Prompts.
+            for raw: String? in [nil, "0junk", "+0", "999999"] {
+                try? FileManager.default.removeItem(atPath: bridgeAckPath)
+                try? line.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+                try? FileManager.default.removeItem(atPath: cursor)
+                try? raw?.write(toFile: cursor, atomically: true, encoding: .utf8)
+                try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+                try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+                // Send before the first refresh for this owner.
+                expect.equal(hud.submitPrompt("新しい質問"), true, "first send")
+                let end = FileManager.default.contents(atPath: inboxPath)?.count ?? 0
+                try? #"{"kind":"inbox","offset":\#(end)}"#.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+                hud.answers.refresh(hud)
+                let rows = answerPage("Array.from(document.querySelectorAll('.prompt'), p => p.innerText).join(' ')")
+                expect.equal(receipt()["startOffset"] as? Int, 18, "inbox.offset \(raw ?? "missing")")
+                expect.equal(hud.answers.preparing, [18], "only the new Answer")
+                expect.equal(rows.contains("新しい質問") && !rows.contains("最初"), true, "Transcript (\(rows))")
+            }
+
+            // An unreadable offset must wait for a retry, even with an ack already on disk.
+            try? FileManager.default.removeItem(atPath: cursor)
+            try? FileManager.default.createDirectory(atPath: cursor, withIntermediateDirectories: false)
+            try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [], "no replay while inbox.offset cannot be read")
+            try? FileManager.default.removeItem(atPath: cursor)
+            try? "18".write(toFile: cursor, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [18], "the next refresh reads the published offset")
         }
 
         // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
@@ -523,8 +556,7 @@ extension ActingCheck {
             expect.equal(old.unread, [0], "unread until action")
             expect.equal(old.arrival, "Claude が答えました（ミラーの会話にあります）", "fallback")
             // A Bridge can advance its cursor independently of the start of this walkthrough.
-            let cursor = "\(bridgeDir)/inbox.offset"
-            defer { try? FileManager.default.removeItem(atPath: cursor) }
+            defer { try? "0".write(toFile: cursor, atomically: true, encoding: .utf8) }
             try? String(line.utf8.count).write(toFile: cursor, atomically: true, encoding: .utf8)
             expect.equal(try? String(contentsOfFile: cursor, encoding: .utf8), String(line.utf8.count), "cursor advanced")
             let restarted = Answers()
