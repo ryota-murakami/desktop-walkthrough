@@ -9899,7 +9899,7 @@ for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
 EOF
 chmod +x "$scratch/hanging-hud"
 
-# Count launch_hud's 0.2 s wait ticks without spending 10 wall-clock seconds, and skip prepare_assets. Then "$@"
+# Count launch_hud's 0.05 s wait ticks without spending 10 wall-clock seconds, and skip prepare_assets. Then "$@"
 with_counted_sleep() {
   sleep() { printf '%s\n' "${1:-}" >> "$scratch/launch-sleeps"; command sleep 0.005; }
   prepare_assets() { :; }
@@ -9911,7 +9911,7 @@ with_counted_sleep() {
 #   claiming it is running;
 #   fails_when=launch_hud falls back to hud_alive after 50 ticks, or cmd_start ignores launch_hud's exit status;
 #   why_new=issue 22 (and CodeRabbit on #23) caught launch_hud returning 0 and cmd_start printing running;
-#   seam=HUD_BIN is hanging-hud stamped into 2037; with_counted_sleep counts the 0.2 s ticks
+#   seam=HUD_BIN is hanging-hud stamped into 2037; with_counted_sleep counts the 0.05 s ticks
 mkdir -p "$DW_HOME/bin"
 cp "$scratch/hanging-hud" "$DW_HOME/bin/StatusHUD"
 touch -t 203701010000 "$DW_HOME/bin/StatusHUD"
@@ -9949,6 +9949,59 @@ else
   fail "hanging HUD: launch_hud code '$hang_code' ticks '$hang_ticks' / cmd_start hud line '$(grep '^hud:' <<< "$start_out")'"
 fi
 rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/hud.log" "$DW_HOME/record_dir" "$DW_HOME/last_record" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/ad_session" "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" "$RECORDS/hanging-hud-check"
+
+# Value: protects=issue 80: a failed dw go leaves no HUD that can open after dw end;
+#   fails_when=the child survives the timeout or dw signals a different process named by hud.pid;
+#   seam=the real launch_hud, a child stalled before its first write and a shortened clock;
+#   no_claim=what stalled AppKit at launch
+go_with_stalled_hud() {
+  local result child
+  # Arrange: the stand-in never writes its own hud.pid until after dw go returns.
+  need() { :; }
+  doctor_tools() { :; }
+  hud_build() { :; }
+  agent-desktop() { :; }
+  owner_pid() { :; }
+  window_for_tty() { :; }
+  window_for_antigravity() { :; }
+  go_checks() { :; }
+  cat > "$HUD_BIN" <<'EOF'
+#!/bin/bash
+trap '' TERM
+echo "$$" > "$1/starting"
+if [ -f "$1/other" ]; then cp "$1/other" "$1/hud.pid"; fi
+for _ in {1..200}; do [ -f "$1/release" ] && break; /bin/sleep 0.05; done
+echo "$$" > "$1/hud.pid"
+EOF
+  chmod +x "$HUD_BIN"
+  # Act
+  with_counted_sleep cmd_go stalled; result=$?
+  child=$(cat "$DW_HOME/starting")
+  # Assert before releasing a surviving stand-in for cleanup.
+  if kill -0 "$child" 2>/dev/null; then
+    touch "$DW_HOME/release"
+    wait "$child" 2>/dev/null || true
+    echo "the timed-out HUD survived dw go"
+    return 1
+  fi
+  [ -n "$child" ] && [ "$result" = 3 ] && [ ! -e "$DW_HOME/quit" ]
+}
+for pid_file in missing unrelated; do
+  stalled="$scratch/go-stalled-$pid_file"
+  mkdir -p "$stalled"
+  /bin/sleep 30 &
+  other=$!
+  if [ "$pid_file" = unrelated ]; then echo "$other" > "$stalled/other"; fi
+  DW_HOME="$stalled" DW_CONFIG="$stalled/config" in_dw go_with_stalled_hud
+  if [ "$code" = 0 ] && kill -0 "$other" 2>/dev/null && grep -q 'the HUD did not start' <<< "$out" \
+    && { [ ! -e "$stalled/hud.pid" ] || cmp -s "$stalled/other" "$stalled/hud.pid"; }; then
+    pass "dw go ends only its stalled HUD when hud.pid is $pid_file"
+  else
+    fail "dw go with $pid_file hud.pid (exit $code): $out"
+  fi
+  kill "$other" 2>/dev/null || true
+  wait "$other" 2>/dev/null || true
+done
 
 # Value: protects=dw end can end a walkthrough that dw start began: the process agent-desktop starts for its session
 #   (it outlives dw start) does not inherit the bridge lock dw start holds meanwhile;
