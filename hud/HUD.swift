@@ -142,7 +142,7 @@ let askPath = "\(stateDir)/ask.json"
 /// removed when the press answered it, put back when it was another card ({@link AskHandover}).
 let askHeldPath = "\(stateDir)/.ask-pressed.json"
 /// The answer to one card, `"<id> ok|no"`, written by the HUD while a `dw` waits for that card. `dw` takes
-/// it by rename; the HUD takes it back by removing it once no `dw` waits for that card (`HUD.followAskAnswer`).
+/// it by rename. The HUD also claims it by rename once the waiter leaves (`HUD.followAskAnswer`).
 ///
 /// @param cardID - The id of the card answered, as `ask.json` holds it.
 /// @returns `ask-answer.<id>` in the state folder.
@@ -532,6 +532,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
+    /// Distinguish presses even when their labels match. Card answers use the card id instead.
+    var pendingPressID: UInt64 = 0
     /// The inputs whose lines this HUD wrote into the Bridge's inbox, oldest first, twenty at most. When the Bridge
     /// gives a delivery up, its record names where the line ends, and this says which input that was
     /// ({@link HUD.noteFailedDeliveries}). Filled by {@link HUD.rememberSent}.
@@ -718,9 +720,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When a card that `dw` had replaced was last pressed (nil = the last press was on the open card):
     /// presses within one double-click interval of it are passed over ({@link AskNotificationRule.ignoresPress}).
     var askReplacedCardPressedAt: Date?
-    /// An answer written for a waiting `dw` that `dw` has not taken yet, looked at on every refresh
-    /// ({@link HUD.followAskAnswer}); nil once it was taken or taken back.
-    var askAnswerOut: AskAnswerOut?
+    /// A new card may be answered while an earlier answer still waits for a writable inbox.
+    var askAnswersOut: [AskAnswerOut] = []
     /// When the current question was first observed continuously out of sight (nil while in sight).
     var askOutOfSightSince: Date?
     /// Id of the question for which a system notification was already delivered (at most one per question).

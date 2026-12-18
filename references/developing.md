@@ -334,6 +334,10 @@ U278 to U280 and U319 in `hud-tests/unit/HIGRulesTests.swift` cover the one way 
 | W92 | with the inbox not writable, a late answer leaves the card on screen with its `ask.json`, a feedback button and the Input box keep their state, and the bar says each press was not sent; once writable, the same answer goes through | the same |
 | W93 | a press on a Prompt card whose `ask.json` is missing or empty reaches the inbox, makes no `ask.json` and leaves an empty one as it was | the same |
 | W94 | an answer whose `dw` ended before taking it reaches the inbox once at a later refresh, one `dw` took sends nothing more, and a waiter that names another card does not count | the same |
+| W217 | a failed inbox append keeps the answer in `ask-answer.<id>.pending`. The next refresh after the inbox becomes writable sends it once and preserves a newer Prompt's failure | `hud-tests/acting/PromptCard.swift` |
+| U443 | a late answer may change the Status bar only while its card id still owns the line | `hud-tests/unit/HIGRulesTests.swift` |
+| U441 | VoiceOver announces the Draft notice once and announces typing again when the user returns | `hud-tests/unit/MirrorFocusRulesTests.swift` |
+| U442 | releasing a modifier with no key down logs the modifier and the result | `hud-tests/unit/ModifierReleaseTests.swift` |
 | W95 | while Stop is set, a press on the card's answers or a feedback button sends and writes nothing, and the card goes with its `ask.json` at the HUD's next look (a card it never showed stays for after the Stop); a card's inbox line carries `"card": true` and a Prompt's does not | the same |
 | W96 | Playground on a reading card leaves the card open, sends its two lines to the inbox and `💬 フィードバック「Playground」` to the journal, and keeps the time of the first press in `ask-playground` and on its button, after its 4 s and a second press; a `--button "Playground"` on another card sends the plain line and leaves no mark | the same |
 | W97 | after a Playground press, a late 次へ carries the reminder and removes `ask-playground`; so does the first Prompt, and the second Prompt and the 次へ after it carry nothing | the same |

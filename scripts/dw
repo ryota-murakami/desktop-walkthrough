@@ -1879,7 +1879,7 @@ check_demonstration() {
 # Consume an answer for open question ID from ask-answer.ID if present, exiting 0 (ok) or 1 (no).
 # READING is true for a reading card (dw wait-user --read), whose second answer is a pause.
 # Returns 1 without exiting when no matching answer is present yet.
-# The file is taken by rename: the HUD takes back an answer whose waiter looks gone by removing the file,
+# Both the HUD and dw take the answer by renaming the same file to different destinations,
 # so exactly one of the two has it, and an answer is never delivered twice
 take_ask_answer() {
   local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" taken="$DW_HOME/.ask-answer.$1.$$"

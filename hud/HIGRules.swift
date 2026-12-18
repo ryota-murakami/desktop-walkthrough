@@ -952,14 +952,22 @@ enum AskNotificationRule {
         return (pid, String(parts[1]))
     }
 
+    /// Identifies the press shown on the bar while an older answer may still be waiting for delivery.
+    enum InputID: Equatable {
+        case answer(String)
+        case press(UInt64)
+
+        /// Called by the HUD before a late answer replaces a pending or failed input on the bar.
+        func belongsToAnswer(_ cardID: String) -> Bool { self == .answer(cardID) }
+    }
+
     /// What the HUD does, at a refresh, about an answer it wrote to `ask-answer.<id>` for a waiting `dw`.
     enum AnswerFollowUp: Equatable {
         /// The file is gone: `dw` took it. Nothing more to do.
         case taken
         /// The file is there and its `dw` still waits: look again at the next refresh.
         case waiting
-        /// The file is there and no `dw` waits for that card any more: remove the file, and, if that
-        /// worked, send the answer as a late one.
+        /// No waiter remains. Claim the answer by rename and keep it until the inbox accepts its line.
         case takeBack
     }
 
