@@ -9330,10 +9330,6 @@ window_by_dock() {
   "$@"
 }
 
-# Value: protects=issue 104, a refused automatic fit tells the reader how to make room before retrying;
-#   fails_when=dw front recommends itself, the refusal becomes a success or dw stage loses its desktop hint;
-#   seam=measured_windows rejects the move, ignores the frame or keeps a minimum height;
-#   no_claim=which of these a full-screen app reports
 # Refuse a bad height before trying to move the resized window.
 for inventory in partial-after rejected-after duplicate-after; do
   in_dw measured_windows "$inventory" window_by_dock 600 522 fit_window w-7
@@ -9341,6 +9337,11 @@ for inventory in partial-after rejected-after duplicate-after; do
     pass "Default Layout verifies the accepted height before moving the window ($inventory)"
   else fail "Default Layout moved after a failed height check ($inventory, exit $code): $out"; fi
 done
+
+# Value: protects=issue 104, a refused automatic fit tells the reader how to make room before retrying;
+#   fails_when=dw front recommends itself, the refusal becomes a success or dw stage loses its desktop hint;
+#   seam=measured_windows rejects the move, ignores the frame or keeps a minimum height;
+#   no_claim=which of these a full-screen app reports
 in_dw measured_windows immovable cmd_front w-42
 if [ "$code" = 1 ] && [[ "$out" == *"cannot move w-42"*"full screen"*"Layout > 解除（前の配置に戻す）"* ]] \
     && [[ "$out" != *"dw front"* ]]; then

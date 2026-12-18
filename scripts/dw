@@ -24,7 +24,8 @@
 #                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
 #                                  each model step of the walkthrough's session at that level, never harder than the
 #                                  session's own; session leaves every step as the session sends it. No word: print it
-#   clear                          end + close every idle walkthrough terminal (what /desktop-walkthrough clear runs)
+#   clear                          end and close idle walkthrough terminals with approval. After end or a HUD quit,
+#                                  remaining windows stay open for the user to close in Terminal
 #   step "<name>" [--flow "<flow>"]  set the section name and optional flow on the Status bar
 #   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
 #   explain <file.md|-> [--title "<title>"] [--replace]
@@ -78,7 +79,7 @@
 #                                  check the state first); a question comes from the mirror (76)
 #   wait-user --read --step ["<text>"]            the reading card of the current step: it says
 #                                  ステップ 3/5「<name>」のメモを読んでください from the run (dw note --step)
-#     both take: --ok "<label>" --no "<label>"   other words on the two answers
+#     both take: --ok "<label>" --no "<label>"   rename the answers. Omit --no with --read
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
 #   focus-chat                     bring the agent's chat (Terminal tab or Antigravity window) to the front for a longer question
@@ -95,7 +96,8 @@
 #   click-xy --shot <png> X,Y --in <w-ID> [--expect <name>]
 #                                  use the pixel in the PNG from shot, keeping its .json alongside it
 #   layout <left w-ID> <right w-ID>  tile two windows side by side
-#   stage <w-ID> [PERCENT]         app window left, explainer right (PERCENT of the screen, default 42), bar under the app
+#   stage <w-ID> [PERCENT]         app window left, explainer right (PERCENT of the screen, default 42)
+#                                  Default Layout keeps the Status bar in place. Otherwise it goes under the app.
 #   debug cookie <name>[=<value>] --url <url> [--session <name>]
 #                                  set one cookie in the Debug browser of the page it is for (Xdebug's trigger cookie):
 #                                  the Chrome of the session whose page has the origin of --url, or of --session.
