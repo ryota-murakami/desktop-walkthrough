@@ -631,6 +631,16 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// MirrorPage.swift). It takes the place of the feed whenever the page and the Bridge's Transcript
     /// are both there.
     let mirrorPage = MirrorPage()
+    let answers = Answers()
+    let preparingButton = NSButton()
+    let arrivalButton = NSButton()
+    let answerButtons = NSStackView()
+    let wholeButton = NSButton()
+    let wholeLine = NSPanel(contentRect:.zero, styleMask:[.borderless,.nonactivatingPanel], backing:.buffered,defer:true)
+    let wholeLabel = NSTextField(wrappingLabelWithString:"")
+    var wholeHover: Date?
+    var wholePinned = false
+    let askAnswerLine = NSButton()
     /// The app the user came from when the Input box took the keyboard: it gets the keyboard back.
     var mirrorPreviousApp: NSRunningApplication?
     /// Keys of long tool entries the user expanded (like an open <details>), kept while the HUD runs.
@@ -813,11 +823,18 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         summonMirrorHotKey.onPress = { [weak self] in self?.summonMirror() }
         summonMirrorChord.onPress = { [weak self] in self?.summonMirror() }
         applySummonMirrorKey()
+        answers.sound = { [weak self] name in self?.sounds.play(name) }
+        mirrorPage.onAnswer = { [weak self] message in
+            guard let self else { return }
+            self.answers.receive(message, hud: self)
+        }
         askNotifier.onAnswer = { [weak self] id, answer in
+            if id.hasPrefix("answer:"), let self { self.showAnswer(self.arrivalButton); return }
             guard let self, self.askID == id else { return }
             self.answerAsk(answer)
         }
         askNotifier.onReveal = { [weak self] id in
+            if id.hasPrefix("answer:"), let self { self.showAnswer(self.arrivalButton); return }
             guard let self, self.askID == id else { return }
             self.revealAskOnActiveSpace()
         }
@@ -1276,12 +1293,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainer.refresh()
         notePopup.refresh()
         codePreviews.refresh()
+        answers.refresh(self)
+        updateAnswerButtons()
         let announcedQuestion = updateAsk()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
-        let pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
+        var pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
+        if let line = answers.sentence(after: mtime(statusPath)) {
+            pending = ("text.bubble.fill", line)
+        } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
@@ -1319,6 +1341,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         } else {
             label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects())
         }
+        updateWholeLine()
         settingsButton.isActive = settingsCard.isOpen
         // Ending typing can show the new card in the same refresh. VoiceOver already heard
         // that question, but a separate takeover or a higher-priority notice still needs speech.

@@ -785,7 +785,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// Put page `n` on screen; an unknown number (the pages were cleared) empties the panel.
-    private func show(_ n: Int) {
+    func show(_ n: Int) {
         selection.reset()
         // Until the new page says what is read on it
         setProgress(read: 0, total: 0, animated: false)

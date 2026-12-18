@@ -48,6 +48,7 @@ final class StatusLabel: NSView {
     var hole: NSRect? { didSet { if oldValue != hole { relayout() } } }
     /// The sentence as last laid out, including a truncation `…` and a continuation ` ⋯`. Not the age mark.
     private(set) var laidOutSentence = ""
+    private(set) var sentenceWasCut = false
     /// The age mark the last layout kept. Empty when the mark was left out or there was none.
     private(set) var laidOutMark = ""
 
@@ -75,6 +76,7 @@ final class StatusLabel: NSView {
         if requestDisplay { needsDisplay = true }
         let flat = stringValue.replacingOccurrences(of: "\n", with: "  ")
         laidOutSentence = ""
+        sentenceWasCut = false
         laidOutMark = ""
         runs = []
         markRect = nil
@@ -86,9 +88,9 @@ final class StatusLabel: NSView {
         let continuationWidth = textWidth(continuation)
         let ellipsis = "…"
         let ellipsisWidth = textWidth(ellipsis)
-        let source = flat as NSString
+        var source = flat as NSString
         // Each fit check uses a UTF-16 offset into the same sentence, including retries with more rows.
-        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: flat, attributes: [.font: font]))
+        var typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: flat, attributes: [.font: font]))
 
         struct Piece {
             var text: String
@@ -190,6 +192,17 @@ final class StatusLabel: NSView {
         for rows in 1...maxRows {
             if let fitted = layout(rows: rows, mustFit: rows < maxRows) { pieces = fitted; break }
         }
+        // A long section heading yields its space to the sentence before we cut the latter.
+        if pieces.last?.truncated == true, flat.first == "【", let end = flat.range(of: "】 ") {
+            let section = flat.dropFirst()[..<end.lowerBound]
+            if section.count > 10 {
+                let short = "【" + String(section.prefix(10)) + "…】 " + flat[end.upperBound...]
+                source = short as NSString
+                typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: short, attributes: [.font: font]))
+                pieces = layout(rows: maxRows, mustFit: false) ?? pieces
+            }
+        }
+        sentenceWasCut = pieces.last?.truncated == true || pieces.isEmpty
         let lineHeightUsed = lineHeight
         for piece in pieces {
             // The continuation mark is the secondary colour; the sentence stays the label colour
@@ -350,7 +363,36 @@ extension HUD {
         }
         compactActingMark.isHidden = true
         applyActingLabelLook()
-        for v in [grip, statusIcon, label, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, resizeHandle] as [NSView] {
+        answerButtons.orientation = .horizontal
+        answerButtons.spacing = 6
+        wholeButton.title = "⌄"
+        wholeButton.toolTip = "全文を表示"
+        wholeButton.setAccessibilityLabel("全文を表示")
+        wholeButton.isBordered = false
+        wholeButton.target = self
+        wholeButton.action = #selector(toggleWholeLine)
+        wholeButton.isHidden = true
+        wholeButton.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        wholeButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        answerButtons.addArrangedSubview(wholeButton)
+        wholeLine.level = .statusBar
+        wholeLine.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        wholeLine.hasShadow = true
+        wholeLabel.font = NSFont.systemFont(ofSize: 15)
+        wholeLine.contentView?.addSubview(wholeLabel)
+        for button in [preparingButton, arrivalButton] {
+            button.target = self
+            button.action = #selector(showAnswer(_:))
+            button.isHidden = true
+            button.isBordered = false
+            button.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 10
+            button.layer?.backgroundColor = (button === arrivalButton ? NSColor.systemGreen.withAlphaComponent(0.35) : NSColor.white.withAlphaComponent(0.12)).cgColor
+            button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            answerButtons.addArrangedSubview(button)
+        }
+        for v in [grip, statusIcon, label, answerButtons, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, resizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
@@ -391,7 +433,9 @@ extension HUD {
             statusIcon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             iconSlot,
             iconGap,
-            label.trailingAnchor.constraint(equalTo: askButton.leadingAnchor, constant: -12),
+            label.trailingAnchor.constraint(equalTo: answerButtons.leadingAnchor, constant: -12),
+            answerButtons.trailingAnchor.constraint(equalTo: askButton.leadingAnchor),
+            answerButtons.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             askSlot,
             askGap,
             askButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
@@ -853,9 +897,53 @@ extension HUD {
         return BarPointerRule.takesPointer(at: point, controls: controls, shownButtons: shownButtons, heightHandles: heightHandles)
     }
 
+    /// Pin the Whole line on demand. A second press always closes it.
+    @objc func toggleWholeLine() {
+        if wholeLine.isVisible {
+            wholePinned = false
+            wholeHover = .distantFuture
+            wholeLine.orderOut(nil)
+        } else {
+            wholePinned = true
+            updateWholeLine()
+        }
+    }
+
+    /// Keep clicks on the text going through to the app. Only the button can open this panel.
+    func updateWholeLine() {
+        if label.sentenceWasCut != !wholeButton.isHidden { wholeButton.isHidden = !label.sentenceWasCut }
+        if wholeLine.isVisible && label.stringValue != wholeLabel.stringValue { wholePinned = false; wholeHover = nil }
+        guard !hudHidden, !wholeButton.isHidden, let screen = panel.screen else {
+            if wholeLine.isVisible { wholeLine.orderOut(nil) }
+            wholePinned = false
+            wholeHover = nil
+            return
+        }
+        let anchor = screenRect(of: wholeButton)
+        let mouse = NSEvent.mouseLocation
+        if !anchor.contains(mouse) && !(wholeLine.isVisible && wholeLine.frame.insetBy(dx:-4,dy:-6).contains(mouse)) {
+            wholeHover = nil
+        } else if wholeHover == nil { wholeHover = Date() }
+        guard wholePinned || (wholeHover.map { Date().timeIntervalSince($0) >= 0.3 } == true) else {
+            if wholeLine.isVisible { wholeLine.orderOut(nil) }
+            return
+        }
+        guard !wholeLine.isVisible else { return }
+        let bounds = usableFrame(of:screen)
+        let width = min(bounds.width, min(730, max(380,panel.frame.width * 0.7)))
+        wholeLabel.stringValue = label.stringValue
+        let height = min(bounds.height, ceil(wholeLabel.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:width-32,height:bounds.height)).height ?? 60) + 24)
+        let left = max(bounds.minX,min(anchor.maxX-width,bounds.maxX-width))
+        let bottom = panel.frame.minY - height - 3
+        let y = bottom >= bounds.minY ? bottom : min(panel.frame.maxY + 3,bounds.maxY-height)
+        wholeLine.setFrame(NSRect(x:left,y:y,width:width,height:height),display:false)
+        wholeLabel.frame = NSRect(x:14,y:10,width:width-28,height:height-20)
+        wholeLine.orderFrontRegardless()
+    }
+
     /// The bar's buttons that show: a height handle leaves the pointer to them.
     var shownBarButtons: [NSView] {
-        [askButton, explainButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
+        [wholeButton, preparingButton, arrivalButton, askButton, explainButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
     }
 
     /// The height handle that takes the pointer at a point on screen.
@@ -936,7 +1024,8 @@ extension HUD {
         mirrorButton.isHovered = mirrorRect.contains(mouse)
         settingsButton.isHovered = settingsRect.contains(mouse)
         stopButton.isHovered = stopRect?.contains(mouse) ?? false
-        let shownButtons = [askRect, explainRect, mirrorRect, settingsRect, stopRect].compactMap { $0 }
+        let extra = [wholeButton, preparingButton, arrivalButton].filter { !$0.isHidden }.map { screenRect(of: $0) }
+        let shownButtons = [askRect, explainRect, mirrorRect, settingsRect, stopRect].compactMap { $0 } + extra
         let controls = shownButtons + [resizeRect, gripRect]
         let heightHandles = [screenRect(of: barTopHandle), screenRect(of: barBottomHandle)]
         let heightHandle = BarPointerRule.heightHandleIndex(at: mouse, shownButtons: shownButtons, heightHandles: heightHandles)

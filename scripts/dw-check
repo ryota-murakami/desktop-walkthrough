@@ -11595,13 +11595,13 @@ else
   fail "dw gate fast resume: entered=$gate_entered rc=$gate_rc elapsed=${t_gate_elapsed}ms err=$(cat "$ask_home/gate.err")"
 fi
 
-echo "== dw wait-user --read: the reading card, its pause, and questions from the mirror (issue 61)"
+echo "== dw wait-user --read: the reading card and questions from the Mirror (issue 61)"
 read_home="$scratch/ask-read"
 mkdir -p "$read_home/bridge"
 printf '%s\n' "$$" > "$read_home/hud.pid"
 printf '%s\n' "$(date +%s)" > "$read_home/hud.alive"
 
-# Value: protects=dw wait-user --read opens the reading card: ask.json holds the question's words, ok 次へ, no 中断,
+# Value: protects=dw wait-user --read opens the reading card: ask.json holds the question's words, ok 次へ, empty no,
 #   buttons ["読んでいます", "Playground"] (issue 74) and read true, and 次へ ends the wait with exit 0;
 #   fails_when=--read is taken as words of the question, a preset label is missing, a button for questions
 #   (もっと詳しく) is added, or read is absent;
@@ -11613,32 +11613,30 @@ for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.
 open_card=$(jq -c '[.text, .ok, .no, .buttons, .read]' "$read_home/ask.json" 2>/dev/null)
 answer_card "$read_home" ok
 wait "$open_pid"; open_rc=$?
-if [ "$open_card" = '["ページ 3 を読んでください","次へ","中断",["読んでいます","Playground"],true]' ] && [ "$open_rc" = 0 ]; then
-  pass "dw wait-user --read opens the reading card: 次へ / 中断 and the feedback buttons 読んでいます and Playground"
+if [ "$open_card" = '["ページ 3 を読んでください","次へ","",["読んでいます","Playground"],true]' ] && [ "$open_rc" = 0 ]; then
+  pass "dw wait-user --read opens the reading card: 次へ alone and the feedback buttons 読んでいます and Playground"
 else
   fail "reading card: ask.json=$open_card rc=$open_rc out=$(cat "$read_home/open.out") err=$(cat "$read_home/open.err")"
 fi
 
-# Value: protects=中断 on a reading card ends the wait with exit 1 and stdout says it is a pause
-#   (⏸ 中断: the user paused the reading: ask nothing), with no order to ask in the chat;
-#   fails_when=the reading card's second answer prints the ❌ line that sends the agent to the chat, or exits 0;
-#   no_claim=what the agent does with the line (the manual's eval question pause-reading asks that); the answer is
-#   written to ask-answer.<id> directly, standing in for a click on the HUD
-rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
-DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --read "ページ 3 を読んでください" > "$read_home/pause.out" 2> "$read_home/pause.err" &
-pause_pid=$!
-for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.json" ] && break; sleep 0.02; done
-answer_card "$read_home" no
-wait "$pause_pid"; pause_rc=$?
-if [ "$pause_rc" = 1 ] && grep -qF "⏸ 中断: the user paused the reading: ask nothing" "$read_home/pause.out" \
-  && ! grep -qF "ask in the chat what happened" "$read_home/pause.out"; then
-  pass "中断 on a reading card is a pause: exit 1 and no order to ask in the chat"
-else
-  fail "中断 on a reading card: rc=$pause_rc out=$(cat "$read_home/pause.out") err=$(cat "$read_home/pause.err")"
-fi
+# Value: protects=the Question button leaves the waiter alive regardless of flag order (#96);
+#   fails_when=an explicit second answer revives the interrupt button; no_claim=the actual press (W208)
+for order in before after; do
+  if [ "$order" = before ]; then
+    DW_HOME="$read_home" scripts/dw wait-user --no "今日はここまで" --read "X" > "$read_home/pause.out" 2> "$read_home/pause.err"
+  else
+    DW_HOME="$read_home" scripts/dw wait-user --read "X" --no "今日はここまで" > "$read_home/pause.out" 2> "$read_home/pause.err"
+  fi
+  pause_rc=$?
+  if [ "$pause_rc" = 1 ] && grep -qF -- "--no does not go with --read" "$read_home/pause.err"; then
+    pass "--no $order --read is refused with the reading card's rule"
+  else
+    fail "--no $order --read rc=$pause_rc err=$(cat "$read_home/pause.err")"
+  fi
+done
 
 # Value: protects=dw wait-user --wait, on a reading card left open (exit 75), reads the card back from ask.json
-#   and answers its 中断 with the pause line and exit 1;
+#   and takes 次へ with exit 0;
 #   fails_when=--wait forgets that the open card is a reading card and prints the ❌ line;
 #   no_claim=none beyond protects
 rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
@@ -11647,11 +11645,11 @@ left_rc=$?
 DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$read_home/again.out" 2> "$read_home/again.err" &
 again_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && break; sleep 0.02; done
-answer_card "$read_home" no
+answer_card "$read_home" ok
 wait "$again_pid"; again_rc=$?
-if [ "$left_rc" = 75 ] && [ "$again_rc" = 1 ] && grep -qF "⏸ 中断: the user paused the reading: ask nothing" "$read_home/again.out" \
-  && ! grep -qF "ask in the chat what happened" "$read_home/again.out"; then
-  pass "dw wait-user --wait keeps the pause for a reading card left open"
+if [ "$left_rc" = 75 ] && [ "$again_rc" = 0 ] && grep -qF "✅ 次へ: the user answered yes / finished" "$read_home/again.out" \
+  && ! grep -qF "ask on the HUD what happened" "$read_home/again.out"; then
+  pass "dw wait-user --wait accepts 次へ on the original reading card"
 else
   fail "--wait on a reading card: first rc=$left_rc then rc=$again_rc out=$(cat "$read_home/again.out") err=$(cat "$read_home/again.err")"
 fi
@@ -11671,14 +11669,14 @@ step_buttons=$(jq -c '.buttons' "$read_home/ask.json" 2>/dev/null)
 answer_card "$read_home" no
 wait "$step_pid"; step_rc=$?
 if [ "$step_has_read" = false ] && [ "$step_buttons" = '[]' ] && [ "$step_rc" = 1 ] \
-  && grep -qF "❌ できない・中断: the user declined / could not do it: ask in the chat what happened" "$read_home/step.out" \
+  && grep -qF "❌ できない・中断: the user declined / could not do it: ask on the HUD what happened" "$read_home/step.out" \
   && ! grep -qF "⏸" "$read_home/step.out"; then
   pass "できない・中断 on a card for the user's own step still asks what happened"
 else
   fail "card for the user's own step: has read=$step_has_read buttons=$step_buttons rc=$step_rc out=$(cat "$read_home/step.out") err=$(cat "$read_home/step.err")"
 fi
 
-# Value: protects=--ok, --no and --button beside --read, before it and after it, rename the answers and add a
+# Value: protects=--ok and --button beside --read, before it and after it, rename the answers and add a
 #   button after 読んでいます and Playground (the preset is applied once every flag is read);
 #   fails_when=the preset overwrites a label given before --read, or a --button lands before 読んでいます or Playground;
 #   no_claim=none beyond protects
@@ -11695,15 +11693,11 @@ read_card_with() {
 }
 flags_ok_after=$(read_card_with --read "X" --ok "読みました" --button "あとで")
 flags_ok_before=$(read_card_with --ok "読みました" --button "あとで" --read "X")
-flags_no_after=$(read_card_with --read "X" --no "今日はここまで")
-flags_no_before=$(read_card_with --no "今日はここまで" --read "X")
-if [ "$flags_ok_after" = '["X","読みました","中断",["読んでいます","Playground","あとで"],true]' ] \
-  && [ "$flags_ok_before" = '["X","読みました","中断",["読んでいます","Playground","あとで"],true]' ] \
-  && [ "$flags_no_after" = '["X","次へ","今日はここまで",["読んでいます","Playground"],true]' ] \
-  && [ "$flags_no_before" = '["X","次へ","今日はここまで",["読んでいます","Playground"],true]' ]; then
-  pass "--ok, --no and --button beside --read, before it and after it, rename the answers and add a button"
+if [ "$flags_ok_after" = '["X","読みました","",["読んでいます","Playground","あとで"],true]' ] \
+  && [ "$flags_ok_before" = '["X","読みました","",["読んでいます","Playground","あとで"],true]' ]; then
+  pass "--ok and --button beside --read, before it and after it, rename the answers and add a button"
 else
-  fail "flags beside --read: ok after=$flags_ok_after ok before=$flags_ok_before no after=$flags_no_after no before=$flags_no_before"
+  fail "flags beside --read: ok after=$flags_ok_after ok before=$flags_ok_before"
 fi
 
 # Value: protects=a message from the mirror while a reading card is open ends the wait with exit 76, the
@@ -11762,10 +11756,10 @@ step_card_unplanned=$(read_card_with --read --step)
 DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "一つ目を直した" --step "First（直した）" --replace 1
 step_card_rewritten=$(read_card_with --read --step)
 # Assert
-if [ "$step_card" = '["ステップ 3/5「RuleC」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ] \
-  && [ "$step_card_words" = '["ステップ 3/5「RuleC」のメモを読んでください 読み終えたら 次へ","次へ","中断",["読んでいます","Playground"],true]' ] \
-  && [ "$step_card_unplanned" = '["ステップ 2「Second」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ] \
-  && [ "$step_card_rewritten" = '["ステップ 1「First（直した）」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ]; then
+if [ "$step_card" = '["ステップ 3/5「RuleC」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ] \
+  && [ "$step_card_words" = '["ステップ 3/5「RuleC」のメモを読んでください 読み終えたら 次へ","次へ","",["読んでいます","Playground"],true]' ] \
+  && [ "$step_card_unplanned" = '["ステップ 2「Second」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ] \
+  && [ "$step_card_rewritten" = '["ステップ 1「First（直した）」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ]; then
   pass "dw wait-user --read --step names the step of the Note on screen and its count from the run, with the total only for a planned run"
 else
   fail "the reading card of a step: planned $step_card | with words $step_card_words | unplanned $step_card_unplanned | rewritten $step_card_rewritten | $(cat "$read_home/flags.err" 2>&1)"
@@ -11799,7 +11793,7 @@ new_section=$(card_refused --read --step)
 CARD_REASON='--step goes with --read'
 no_read=$(card_refused --step "手順")
 # Assert
-if [ "$after_aside" = "1:1:none" ] && [ "$shown_again" = '["ステップ 3「Third」のメモを読んでください","次へ","中断",["読んでいます","Playground"],true]' ] \
+if [ "$after_aside" = "1:1:none" ] && [ "$shown_again" = '["ステップ 3「Third」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ] \
   && [ "$after_close" = "1:1:none" ] && [ "$new_section" = "1:1:none" ] && [ "$no_read" = "1:1:none" ]; then
   pass "dw wait-user --read --step opens no card while an aside shows, after the Note was closed, or in a new section, and --step needs --read"
 else
@@ -11825,7 +11819,7 @@ open_play_card() {
 }
 
 # Value: protects=issue 74: the answer that follows a Playground press on that card prints the reminder on the line
-#   right after its ✅ (次へ) or ⏸ (中断) line, with the time of the press, and uses the mark up;
+#   right after its ✅ (次へ) or ❌ (decline) line, with the time of the press, and uses the mark up;
 #   fails_when=take_ask_answer does not read ask-playground, prints the reminder somewhere else, or leaves the mark for
 #   the next answer;
 #   seam=the mark written as the HUD writes it (<card id> <epoch>); the answer written as the HUD writes it (answer_card);
@@ -11836,16 +11830,16 @@ answer_card "$play_home" ok
 wait "$PLAY_PID"; play_next_rc=$?
 play_next_lines=$(head -n 2 "$play_home/play.out")
 play_next_mark=$([ -e "$play_home/ask-playground" ] && echo left || echo used)
-open_play_card --read "ページ 5 を読んでください"
+open_play_card --no "今回はここまで" "次を試してください"
 printf '%s %s' "$PLAY_ID" "$play_epoch" > "$play_home/ask-playground"
 answer_card "$play_home" no
 wait "$PLAY_PID"; play_pause_rc=$?
 play_pause_lines=$(head -n 2 "$play_home/play.out")
 if [ "$play_next_rc" = 0 ] && [ "$play_next_lines" = "✅ 次へ: the user answered yes / finished
 $play_line" ] && [ "$play_next_mark" = used ] \
-  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "⏸ 中断: the user paused the reading: ask nothing. Say it on the bar and wait for their message
+  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "❌ 今回はここまで: the user declined / could not do it: ask on the HUD what happened
 $play_line" ] && [ ! -e "$play_home/ask-playground" ]; then
-  pass "after a Playground press, 次へ and 中断 print the reminder on the line after ✅ and ⏸, and use the mark up"
+  pass "after a Playground press, 次へ and declining a step print the reminder on the line after ✅ and ❌, and use the mark up"
 else
   fail "Playground reminder: next rc=$play_next_rc lines='$play_next_lines' mark $play_next_mark / pause rc=$play_pause_rc lines='$play_pause_lines'"
 fi

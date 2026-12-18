@@ -72,7 +72,7 @@
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
-#   wait-user --read "<what to read>"             the user reads: 次へ (exit 0) / 中断 (1: a pause, ask nothing) and the
+#   wait-user --read "<what to read>"             the user reads: 次へ (exit 0), 質問 (focus the Mirror and keep waiting) and the
 #                                  feedback buttons 読んでいます and Playground (the user went to try things in their own
 #                                  editor: ask and touch nothing; the answer after it prints "↩ Playground since HH:MM",
 #                                  check the state first); a question comes from the mirror (76)
@@ -1621,6 +1621,10 @@ cmd_say() {
     echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
     return 1
   fi
+  local sentence="$*"
+  if [ "${#sentence}" -gt 70 ]; then
+    echo "dw say: this line has ${#sentence} characters and the bar shows about 70. The user can open the whole line." >&2
+  fi
   note_owner; ensure_hud; mark_narration
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
@@ -1905,10 +1909,11 @@ take_ask_answer() {
   if [ -n "$DW_ACT_CONTEXT" ]; then
     rm -f "$BRIDGE/demonstration-pending.$id"
     echo "⏸ $no_label: the user declined this demonstration. Leave the Mac with them"
-  elif [ "$reading" = true ]; then
+  # A reading card left by an earlier HUD can still answer 中断 on --wait.
+  elif [ "$reading" = true ] && [ -n "$no_label" ]; then
     echo "⏸ ${no_label}: the user paused the reading: ask nothing. Say it on the bar and wait for their message"
   else
-    echo "❌ ${no_label}: the user declined / could not do it: ask in the chat what happened"
+    echo "❌ ${no_label}: the user declined / could not do it: ask on the HUD what happened"
   fi
   playground_reminder "$id"
   timing_user_back
@@ -2005,12 +2010,13 @@ cmd_ask() {
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
-  # The reading card (wait-user only): 次へ / 中断, then 読んでいます and Playground (the user goes to try things in
-  # their own editor). Applied once every flag is read, so --ok and --no win and each --button comes after them,
+  # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
+  # their own editor). Applied once every flag is read, so --ok wins and each --button comes after them,
   # whatever their order
   if [ "$reading" = true ]; then
     [ "$kind" = wait-user ] || die "dw $kind takes no --read"
-    ok_label="次へ"; no_label="中断"; buttons="読んでいます"$'\n'"Playground"$'\n'"$buttons"
+    [ -z "$no_given" ] || die "--no does not go with --read: a reading card has one answer, 次へ. Ask a question with 質問"
+    ok_label="次へ"; no_label=""; buttons="読んでいます"$'\n'"Playground"$'\n'"$buttons"
   fi
   ok_label="${ok_given:-$ok_label}"; no_label="${no_given:-$no_label}"
   if [ -n "$of_step" ]; then
@@ -2095,7 +2101,7 @@ cmd_ask() {
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     release_lock 4
     printf '%s %s\n' "$(date +%H:%M:%S)" "$kind: $text" >> "$DW_HOME/narration.log"
-    journal "${icon} ${text}（${ok_label}／${no_label}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
+    journal "${icon} ${text}（${ok_label}／${no_label:-質問}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
   fi
   hidden_note "the question"
   # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.

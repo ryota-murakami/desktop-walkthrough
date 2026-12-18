@@ -166,7 +166,15 @@ extension HUD {
         askGripMark.textColor = .secondaryLabelColor
         askExtras.orientation = .horizontal
         askExtras.spacing = 6
-        for v in [askGrip, askExtras, askNo, askOK] as [NSView] { root.addSubview(v) }
+        askAnswerLine.isBordered = false
+        askAnswerLine.isHidden = true
+        askAnswerLine.title = ""
+        askAnswerLine.target = self
+        askAnswerLine.action = #selector(showAnswer(_:))
+        askAnswerLine.font = NSFont.systemFont(ofSize: 12)
+        askAnswerLine.alignment = .left
+        askAnswerLine.lineBreakMode = .byTruncatingTail
+        for v in [askGrip, askExtras, askNo, askOK, askAnswerLine] as [NSView] { root.addSubview(v) }
         for v in [askGripMark, askIcon, askLabel] as [NSView] { askGrip.addSubview(v) }
     }
 
@@ -286,6 +294,7 @@ extension HUD {
             askNo.label = AskNotificationRule.resolvedLabel(obj["no"] as? String, fallback: AskNotificationRule.defaultNoLabel)
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
             askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
+            askNo.isHidden = askIsReadingCard && obj["no"] as? String == ""
             let icon = (obj["icon"] as? String) ?? "❓"
             askIconText = icon
             // What the session is told about this question keeps the icon as text
@@ -308,6 +317,7 @@ extension HUD {
                 announced = true
             }
         }
+        updateCardAnswer()
         updateAskPlacement()
         return announced
     }
@@ -405,7 +415,7 @@ extension HUD {
             title: "\(agentIdentity.label) からの確認",
             question: askLabel.stringValue,
             okLabel: askOK.label,
-            noLabel: askNo.label,
+            noLabel: askNo.isHidden ? "" : askNo.label,
             urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive(for: askID)),
             sound: settings.isOn("ask.sound")
         )
@@ -537,7 +547,7 @@ extension HUD {
         let lineWidth = ceil(text.size(withAttributes: [.font: font]).width) + 8
         // The answers differ by style, not by size: one height for every button of the card
         let buttonHeight = CapsuleButton.height
-        let noWidth = max(askNo.intrinsicContentSize.width, 96)
+        let noWidth: CGFloat = askNo.isHidden ? 0 : max(askNo.intrinsicContentSize.width, 96)
         let okWidth = max(askOK.intrinsicContentSize.width, 84)
         let extras = askExtras.arrangedSubviews.isEmpty ? NSSize.zero : askExtras.fittingSize
         let rowWidth = { (twoRows: Bool) in
@@ -545,8 +555,8 @@ extension HUD {
                                                         okWidth: Double(okWidth), gap: Double(gap), twoRows: twoRows))
         }
 
-        let size: NSSize
-        let textFrame: NSRect
+        var size: NSSize
+        var textFrame: NSRect
         let buttonsY: CGFloat
         let oneRow = textX + lineWidth + 12 + rowWidth(false) + pad
         let fitsOneRow = oneRow <= Self.askMaxWidth
@@ -564,6 +574,12 @@ extension HUD {
             size = NSSize(width: width, height: pad + textHeight + 10 + buttonHeight + pad - 2)
             textFrame = NSRect(x: textX, y: size.height - pad - textHeight, width: textWidth, height: textHeight)
             buttonsY = pad - 2
+        }
+        if !askAnswerLine.isHidden {
+            size.height += 23
+            textFrame.origin.y += 23
+            askAnswerLine.frame = NSRect(x: textX, y: 3, width: size.width - textX - pad, height: 20)
+            if !fitsOneRow { askAnswerLine.frame.origin.y = buttonsY + buttonHeight + 2 }
         }
         askGrip.frame = NSRect(origin: .zero, size: size)
         askLabel.frame = textFrame
@@ -695,6 +711,15 @@ extension HUD {
         }
         askExtraLabels = labels
         askFeedbackCooling = []
+        if askNo.isHidden {
+            let question = CapsuleButton(style: .secondary)
+            question.label = "質問"
+            question.target = self
+            question.action = #selector(askQuestionTapped)
+            question.heightAnchor.constraint(equalToConstant: CapsuleButton.height).isActive = true
+            question.toolTip = "ミラーで質問を書く（次へを押すまでこのカードは残ります）"
+            askExtras.addArrangedSubview(question)
+        }
         for (index, label) in labels.enumerated() {
             let button = CapsuleButton(style: .secondary)
             button.target = self
@@ -827,6 +852,7 @@ extension HUD {
         // The card that took a pressed card's place: the rest of a double click is not its answer
         guard !AskNotificationRule.ignoresPress(at: pressedAt, afterPressOnReplacedCardAt: askReplacedCardPressedAt,
                                                 doubleClickInterval: NSEvent.doubleClickInterval) else { return }
+        guard answer != "no" || !askNo.isHidden else { return }
         let cardID = askID
         let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
         // dw may have rewritten or removed ask.json since the last refresh: the card it holds now decides.

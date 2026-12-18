@@ -48,6 +48,8 @@ final class InputTextView: NSTextView {
         composingAtKeyDown = hasMarkedText()
         keyEvent = event
         // Any key but Esc ends the wait for the second Esc
+        if event.keyCode == UInt16(kVK_Tab), event.modifierFlags.contains(.shift),
+           !hasMarkedText(), box?.focusAnswers() == true { return }
         if event.keyCode != UInt16(kVK_Escape) { box?.endEscWait() }
         super.keyDown(with: event)
         keyEvent = nil
@@ -421,6 +423,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     var onSend: (String) -> Bool = { _ in false }
     /// Stop the running turn (`HUD.requestStop`).
     var onInterrupt: () -> Void = {}
+    var focusAnswers: () -> Bool = { false }
     /// Give the keyboard back to the app the user came from (`HUD.returnMirrorFocus`).
     var onRelease: () -> Void = {}
     /// The text view took or lost the place of first responder.
@@ -793,6 +796,13 @@ final class InputBox: NSView, NSTextViewDelegate {
         storage.setAttributes(textAttributes, range: NSRange(location: 0, length: storage.length))
         textView.typingAttributes = textAttributes
         textView.setSelectedRange(NSRange(location: storage.length, length: 0))
+    }
+
+    /// Put an unanswered Prompt back only in an empty Input box. Never replace a Draft or composition.
+    func recallPrompt(_ text: String) {
+        guard textView.string.isEmpty, !textView.hasMarkedText() else { return }
+        showRecalled(text)
+        syncAfterEdit()
     }
 
     // MARK: every change of the text
