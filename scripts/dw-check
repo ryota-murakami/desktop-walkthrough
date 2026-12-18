@@ -1860,7 +1860,15 @@ relaunch_with_failed_build() {
   mkdir -p "$(dirname "$HUD_BIN")"
   printf '%s\n' '#!/bin/bash' 'touch "$1/launched"' > "$HUD_BIN"
   chmod +x "$HUD_BIN"
-  if [ "$1" = step ]; then cmd_step "次の章" --flow "一→二"; else cmd_say "次の手順へ進みます"; fi
+  case "$1" in
+    step) cmd_step "次の章" --flow "一→二" ;;
+    step-stopped)
+      # The user presses Stop after dw step's own look and before dw say's
+      eval "real_$(declare -f write_section)"
+      write_section() { echo on > "$BRIDGE/stop"; real_write_section "$@"; }
+      cmd_step "次の章" --flow "一→二" ;;
+    *) cmd_say "次の手順へ進みます" ;;
+  esac
 }
 # Arrange: a walkthrough whose HUD is gone, HUD sources that no longer compile, and a section with its flow
 relaunch_home="$scratch/relaunch-broken"
@@ -1889,6 +1897,20 @@ if [ "$code" = 3 ] && [ "$(cat "$relaunch_home/step")" = '前の章' ] && [ "$(c
   pass "dw step with a HUD that cannot be rebuilt ends with 3 and leaves the section and its flow as they were"
 else
   fail "dw step with a HUD that cannot be rebuilt (exit $code): step '$(cat "$relaunch_home/step" 2>&1)', flow '$(cat "$relaunch_home/flow.txt" 2>&1)', $(ls -A "$relaunch_home" | tr '\n' ' ') / $out"
+fi
+# Value: protects=the same when Stop ends dw say inside dw step: the section and its flow are put back, and the
+#   command ends with 130; fails_when=dw say runs in dw step's own shell: its Stop check ends that shell with the
+#   section staged; why_new=the case above ends dw say with a status it returns;
+#   seam=dw's own cmd_step and write_section, Stop written between dw step's look and dw say's; no_claim=the bar
+# Act
+CLAUDE_CODE_SESSION_ID=sess-owner DW_HOME="$relaunch_home" in_dw relaunch_with_failed_build step-stopped
+rm -f "$relaunch_home/bridge/stop"
+# Assert
+if [ "$code" = 130 ] && [ "$(cat "$relaunch_home/step")" = '前の章' ] && [ "$(cat "$relaunch_home/flow.txt" 2>/dev/null)" = '前の流れ' ] &&
+   [ -z "$(find "$relaunch_home" -maxdepth 1 -name '.section.*')" ]; then
+  pass "dw step that Stop ends inside its dw say ends with 130 and leaves the section and its flow as they were"
+else
+  fail "dw step stopped inside dw say (exit $code): step '$(cat "$relaunch_home/step" 2>&1)', flow '$(cat "$relaunch_home/flow.txt" 2>&1)', $(ls -A "$relaunch_home" | tr '\n' ' ') / $out"
 fi
 
 # Run "$@" with dw's SKILL_DIR pointing at another folder (read by dw's functions sourced in in_dw)
@@ -4110,6 +4132,7 @@ mv "$dir/pages/01-一枚目.md" "$dir/pages/.01.aside.99999.0"
 printf '# 二枚目の前の版\n' > "$dir/pages/.02.aside.99999.0"
 : > "$dir/pages/.sections.rows.99999"
 : > "$dir/pages/sections.tsv.part.99999"
+: > "$dir/.handbook.md.99999"
 printf '# 途中\n' > "$dir/pages/.01.md.part.99999"
 printf '# 三枚目\n' > "$scratch/third.md"
 # Act: another page is saved
@@ -4117,7 +4140,7 @@ in_dw record_page 3 "三枚目" "$scratch/third.md" "" quiet
 # Assert
 if [ "$code" = 0 ] && [ "$(cat "$dir/pages/01-一枚目.md" 2>/dev/null)" = $'# 一枚目\n\n本文 1' ] &&
    [ "$(cat "$dir/pages/02-二枚目.md")" = $'# 二枚目\n\n本文 2' ] && [ -f "$dir/pages/03-三枚目.md" ] &&
-   [ -z "$(find "$dir/pages" -maxdepth 1 \( -name '.*.aside.*' -o -name '*.part.*' -o -name '.sections.rows.*' \))" ]; then
+   [ -z "$(find "$dir" -maxdepth 2 \( -name '.*.aside.*' -o -name '*.part.*' -o -name '.sections.rows.*' -o -name '.handbook.md.*' \))" ]; then
   pass "the next save of a page puts back a page that an ended dw had moved aside and removes what it left"
 else
   fail "a Record with the left-overs of an ended dw (exit $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ')"

@@ -1248,14 +1248,14 @@ title_slug() {
     print $slug;'
 }
 
-# Clear what a dw that was ended inside record_page left in DIR's pages/. Its scratch files go. A page it had moved
-# aside comes back under its number when the record has no page of that number, titled by its own heading, and goes
-# when the record has one. Called by record_page with the record's lock held and none of its own files made yet:
-# whatever bears these names then is left over
+# Clear what a dw that was ended inside record_page left in the record DIR. Its scratch files and its staged
+# handbook go. A page it had moved aside comes back under its number when the record has no page of that number,
+# titled by its own heading, and goes when the record has one. Called by record_page with the record's lock held
+# and none of its own files made yet: whatever bears these names then is left over
 record_sweep() {
   local dir="$1" file nn heading
   for file in "$dir"/pages/.sections.rows.* "$dir"/pages/sections.tsv.part.* "$dir"/pages/.[0-9]*.md.part.* \
-    "$dir"/pages/.[0-9]*.aside.*.*; do
+    "$dir"/.handbook.md.* "$dir"/pages/.[0-9]*.aside.*.*; do
     [ -f "$file" ] || continue
     case "$file" in
       */.[0-9]*.aside.*.*)
@@ -1447,6 +1447,8 @@ record_page() {
     return 1
   fi
   for ((i = 0; i < ${#aside[@]}; i++)); do rm -f "$dir/pages/.$nn.aside.$$.$i"; done
+  # In the journal of the record the page went into, written with the page: a Stop right after it loses no line
+  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
   take_signals_again "$signals"
   # Said when something of the earlier file was left behind, so once: the next save finds a file
   # that is its owner's alone already
@@ -1455,8 +1457,6 @@ record_page() {
   fi
   record_handbook "$dir"
   release_lock 8
-  # In the journal of the record the page went into
-  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
 }
 
 # Empty the sections.tsv of the record in DIR (an index without rows): staged beside it and renamed
@@ -1868,8 +1868,10 @@ write_section() {
   fi
   # Keep the previous run and heading intact until the new sentence has reached the Status bar.
   # A HUD relaunched by dw say must not inherit either lock.
+  # In a shell of its own: dw say ends its shell on Stop, and on a HUD that cannot be built returns 3. Either way
+  # what was staged is put back
   local said=0
-  DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- 6>&- || said=$?
+  ( DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" ) 5>&- 6>&- || said=$?
   if [ "$said" != 0 ]; then
     if [ -f "$stage/previous" ]; then
       mv -f "$stage/previous" "$DW_HOME/step" || return 1
@@ -1879,8 +1881,8 @@ write_section() {
     if [ -f "$stage/flow" ]; then mv "$stage/flow" "$DW_HOME/flow.txt" || return 1; fi
     rm -f "$stage/new-flow"
     rmdir "$stage"
-    # A HUD that could not be built keeps its own status
-    [ "$said" != 3 ] || return 3
+    # Stop and a HUD that could not be built keep their own status
+    case "$said" in 3|130) return "$said" ;; esac
     return 1
   fi
   rm -f "$stage/previous" "$stage/flow"
@@ -6840,7 +6842,7 @@ time_restored_page() {
 record_folder_taken() {
   [ ! -f "$RECORDS/$1/journal.md" ] || return 1
   [ -n "$(record_pages "$RECORDS/$1" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$1" >/dev/null || return 1
-  echo "dw $2: $RECORDS/$1 holds pages but no journal.md. Fix: put its journal.md back, or use another name." >&2
+  echo "dw $2: $RECORDS/$1 holds pages but no journal.md. Fix: put its journal.md back and run dw go $1, or use another name." >&2
   # The answer is yes also when the line could not be written
   return 0
 }
