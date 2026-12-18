@@ -34,6 +34,7 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private var isLoading = false
     /// Modification time of the page file that was loaded: a file with another time is loaded anew.
     private var pageStamp: Date?
+    private var pageOwner: Date?
     /// True once the loaded page said it takes documents.
     private(set) var isReady = false
     /// Modification times of the documents last handed over: each goes to the page only when it changed.
@@ -66,10 +67,8 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         super.init()
     }
 
-    /// True when the page is there and the Transcript on file is the owning Session's: the Mirror then
-    /// shows the page, not the feed. A Transcript that a Session before it left behind is not shown.
-    var isAvailable: Bool {
-        guard exists(mirrorPagePath), exists(mirrorTranscriptPath) else { return false }
+    /// Only hand over the Transcript and live state when the Transcript belongs to this Session.
+    private var hasCurrentTranscript: Bool {
         let modified = mtime(mirrorTranscriptPath)
         if modified != transcriptSessionStamp {
             transcriptSessionStamp = modified
@@ -111,17 +110,30 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     /// Hand the page what changed since the last call: the zoom, the Transcript, the live state.
     ///
     /// @param zoom - The Mirror's text size, as a factor of the page's base size.
-    func refresh(zoom: CGFloat) {
-        guard isAvailable else { return }
+    /// @param localPromptOwner - Owner timestamp of the HUD's local Prompts, if any.
+    /// @returns Whether the page should take the feed's place.
+    func refresh(zoom: CGFloat, localPromptOwner: Date?) -> Bool {
+        guard exists(mirrorPagePath), let owner = mtime(mirrorOwnerPath) else { return false }
+        let current = hasCurrentTranscript
+        // A new owner or a withdrawn Transcript must not show the old page with a new Prompt.
+        if owner != pageOwner || (!current && transcriptStamp != nil) {
+            pageOwner = owner
+            isLoading = false
+            transcriptStamp = nil
+        }
+        // Warm up WebKit while the feed is visible, even if the first Bridge write is late.
         load()
-        guard isReady else { return }
+        guard isReady else { return current }
         if zoom != zoomSent {
             zoomSent = zoom
             // The page's text size is one variable; 13 px is its size at zoom 1, the Mirror's base
             webView.evaluateJavaScript("document.documentElement.style.setProperty('--mirror-font-size', '\(13 * zoom)px')")
         }
-        hand(mirrorTranscriptPath, to: "receiveTranscript", stamp: &transcriptStamp)
-        hand(mirrorLivePath, to: "receiveLive", stamp: &liveStamp)
+        if current {
+            hand(mirrorTranscriptPath, to: "receiveTranscript", stamp: &transcriptStamp)
+            hand(mirrorLivePath, to: "receiveLive", stamp: &liveStamp)
+        }
+        return current || localPromptOwner == owner
     }
 
     /// Give one document to the page when its file changed. The file is JSON, which is a JavaScript

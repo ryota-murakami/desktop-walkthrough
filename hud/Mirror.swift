@@ -643,13 +643,12 @@ extension HUD {
     ///
     /// @returns True while the page is what the Mirror shows.
     func updateMirrorPage() -> Bool {
-        let paged = mirrorPage.isAvailable
+        let paged = mirrorPage.refresh(zoom: zoom, localPromptOwner: answers.localPromptOwner)
         if mirrorPage.webView.isHidden == paged {
             mirrorPage.webView.isHidden = !paged
             scroll.isHidden = paged
             applyMirrorOpacity()
         }
-        if paged { mirrorPage.refresh(zoom: zoom) }
         return paged
     }
 
@@ -800,6 +799,8 @@ extension HUD {
         }
         finishQuestion()
         answers.refresh(self)
+        // A local echo can be the first thing the page has to show.
+        _ = updateMirrorPage()
         // Used up once the line that carries it is written
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)
