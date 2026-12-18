@@ -1,5 +1,15 @@
 [
   {
+    "id": "note-code-links",
+    "good": "[`check()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L10-L21) [`Rule.php:57-60`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L57-L60)",
+    "bad": [
+      "`check()` `Rule.php:57-60`",
+      "[`check()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L10-L21) `Rule.php:57-60`",
+      "`check()` [`Rule.php:57-60`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L57-L60)",
+      "[`check()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L10-L21) [`Rule.php:57-60`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L57)"
+    ]
+  },
+  {
     "id": "after-user-turn",
     "good": "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。",
     "bad": "$DW front w-12\n$DW press cmd+s --in w-12"

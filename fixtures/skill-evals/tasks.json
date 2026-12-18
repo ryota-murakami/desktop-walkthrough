@@ -1,5 +1,13 @@
 [
   {
+    "id": "note-code-links",
+    "prompt": "Write only the two Markdown links or spans for a Note naming check() and Rule.php:57-60. The implementation of check() at lines 10-21 and the file range both matter. The permalink before its fragment is https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php.",
+    "must": [
+      "\\[[^\\]]*check\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule\\.php#L10-L21\\)",
+      "\\[[^\\]]*Rule\\.php[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule\\.php#L57-L60\\)"
+    ]
+  },
+  {
     "id": "second-answer",
     "prompt": "During a walkthrough you ran `$DW wait-user \"ログインしてください\"` and it ended with exit status 1. Which command do you run next, and what do you do after it?",
     "must": [
