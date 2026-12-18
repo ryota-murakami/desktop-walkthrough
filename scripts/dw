@@ -6381,9 +6381,12 @@ cmd_end() {
     release_lock 6
     if ! debug_end; then
       cleanup_failed=1
-      echo "dw: dw debug end could not end everything (see above). The walkthrough will end." >&2
-      if debug_has_browser; then debug_close_retry >&2
-      else echo "Run dw debug end again." >&2; fi
+      if debug_has_browser; then
+        echo "dw: dw debug end could not end everything (see above). The walkthrough will end." >&2
+        debug_close_retry >&2
+      else
+        echo "dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again" >&2
+      fi
     fi
     debug_ended=1
   fi
