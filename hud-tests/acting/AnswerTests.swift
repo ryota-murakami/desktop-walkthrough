@@ -183,6 +183,12 @@ extension ActingCheck {
             expect.equal(hud.modBusy == true && exists(typingPath), true, "busy turn and active typing")
 
             // Act
+            try? #"{"role":"agent","text":"回答中"}"#.write(toFile: feedPath, atomically: true, encoding: .utf8)
+            expect.equal(hud.updateMirrorPage(), false, "the previous feed stays visible before a local Prompt")
+            shiftTabInInputBox()
+            expect.equal(box.text, "説明して", "Shift+Tab leaves the Draft alone with only a feed")
+            try? FileManager.default.removeItem(atPath: feedPath)
+            expect.equal(hud.updateMirrorPage(), true, "the waiting page replaces the empty feed")
             shiftTabInInputBox()
             let stayed = box.hasFirstResponder && exists(typingPath)
             _ = answerPage("document.readyState")

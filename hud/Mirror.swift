@@ -552,10 +552,11 @@ extension HUD {
     /// Shift+Tab in the Input box leaves 質問 and typing intact until the page has an Answers area.
     /// A later key, click or focus change cancels the transfer while WebKit checks the page.
     ///
-    /// @returns True when the page handles the key, including an empty Answers area.
+    /// @returns True to consume Shift+Tab even if no Answer is available.
     private func focusAnswers() -> Bool {
         let web = mirrorPage.webView
-        guard mirrorPage.isReady, !web.isHidden else { return false }
+        // Passing this key to NSTextView while the feed is showing inserts a tab in the Draft.
+        guard mirrorPage.isReady, !web.isHidden else { return true }
         let request = UUID()
         inputBox.pendingAnswerFocus = request
         web.evaluateJavaScript("!!document.querySelector('.answers')") { [weak self] result, _ in
