@@ -442,6 +442,8 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | U322 | when a Note that arrived counts as on screen for the timing log (`TimingRule.isNoteOnScreen`): it is the open one, measured, ordered in and drawn (alpha 0 while the HUD is hidden) | `HIGRules.swift` |
 | U323 | the name of the mark a page's first render leaves for `dw timing` (`TimingRule.pageMarkName`): a build's id of hex digits and hyphens, never a path or a text | `HIGRules.swift` |
 | U370 | the hand-over mark is `<build>.in` (`TimingRule.handedMarkName`), the id is the one the page file embeds, and the stage words are `dw.in`, `dw.out`, `hud.page` | `HIGRules.swift` |
+| U435 | Only the selected Pause with its original build can close the Explainer after a delay | `HIGRules.swift` |
+| U436 | Manual hide, show and back require no page read and malformed requests do nothing | `HIGRules.swift` |
 | S1, S2 | `swiftc` is installed; the check builds (each printed only when it fails) | as for the acting check |
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
 | S4 | the scratch HUD drew its bar and page 1, holds no system-wide shortcut, its previews read the real pointer and the system's clock and hear clicks, and the page answered where its first code link is | read `preview.log` in the kept folder |

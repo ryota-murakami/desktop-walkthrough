@@ -1,6 +1,6 @@
 # dw debug: pause the IDE's debugger and explain each Pause
 
-`dw debug` drives PhpStorm's own debugger. At each breakpoint it shows the Pause in the IDE, the browser and a Note with what the line does and the values it holds. With pages, `show` also adds an Explainer page and closes the panel so the browser and IDE stay in view. `dw debug` needs Node 22 or newer. `dw doctor` says whether Node and the IDE's debugger answer.
+`dw debug` drives PhpStorm's own debugger. At each breakpoint it shows the Pause in the IDE, the browser and a Note with what the line does and the values it holds. With pages, `show` also adds an Explainer page and closes the panel if it still shows that Pause. Selecting another page or correcting the Pause keeps the panel open. `dw debug` needs Node 22 or newer. `dw doctor` says whether Node and the IDE's debugger answer.
 
 ## The rhythm of one Pause
 
