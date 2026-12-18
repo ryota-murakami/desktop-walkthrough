@@ -1929,6 +1929,34 @@ for (const [at, name] of [
   })
 }
 
+// Value: protects=issue 83, the control entry can outlive the Bridge that consumed it
+//   fails_when=a reload lets an older Prompt clear Stop after stop-at failed to update
+//   seam=an inbox line pending at reload and the control cursor committed by a real poll
+test('after a reload, a pending Mirror Prompt leaves a newer Stop in the control log in force', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const dir = h.bridge
+  h.writeFile(dir + '/control.offset', '0')
+  h.writeFile(dir + '/inbox.offset', '0')
+  h.writeFile(dir + '/control.jsonl', '{"cmd":"stop","at":201}\n')
+  h.writeFile(dir + '/stop', 'on')
+  await h.clock.advance(700)
+  expect(JSON.parse(h.readFile(dir + '/control.cursor.sess-15.json') ?? '{}').offset).toBe(24)
+  h.appendFile(dir + '/inbox.jsonl', '{"at":200,"text":"earlier"}\n')
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.clock.advance(800)
+
+  // Assert
+  expect(h.submitted).toEqual(['earlier'])
+  expect(h.readFile(dir + '/stop')).toBe('on')
+  expect(h.readFile(dir + '/lift.cursor.sess-15.json')).toBeUndefined()
+  h.appendFile(dir + '/inbox.jsonl', '{"at":202,"text":"later"}\n')
+  await h.clock.advance(200)
+  expect(h.readFile(dir + '/stop')).toBe('off')
+})
+
 // Value: protects=issue 83, a typed Prompt resumes only a strictly earlier Stop
 //   fails_when=a tie clears Stop or the later Prompt cannot resume; no_claim=clock changes on this Mac
 test('a Mirror Prompt leaves a simultaneous Stop on and lifts an earlier Stop', async ($, on) => {
