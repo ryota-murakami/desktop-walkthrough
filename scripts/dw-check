@@ -8473,7 +8473,11 @@ in_dw timing_page_shown front "$DW_HOME/explain/rendered/no-mark-0000.json"
 in_dw timing_page_shown front "$DW_HOME/explain/rendered/bbbb-1111.json"
 in_dw timing_page_shown front "$DW_HOME/explain/rendered/../pages.json"
 in_dw timing_page_shown front ""
-none_yet=$(wc -l < "$DW_HOME/timing/dw.tsv" 2>/dev/null | tr -d ' ')
+# Before the first visible page the log can be absent. Count even a partial write.
+bytes_before=0
+if [ -e "$DW_HOME/timing/dw.tsv" ]; then
+  bytes_before=$(stat -f '%z' "$DW_HOME/timing/dw.tsv") || bytes_before=unknown
+fi
 in_dw timing_page_shown front "$DW_HOME/explain/rendered/$build.json"
 line=$(cat "$DW_HOME/timing/dw.tsv" 2>&1)
 marks_left=$(find "$DW_HOME/timing/pages" -mindepth 1 | sed 's|.*/||' | sort | tr '\n' ' ')
@@ -8483,10 +8487,10 @@ printf '%s\t%s\t%s\n' 1797340000000 dw.start "" >> "$DW_HOME/timing/dw.tsv"
 in_dw timing_archive
 in_record=$(find "$RECORDS/marked/timing" -name 'aaaa-left' -o -name pages | wc -l | tr -d ' '):$(find "$RECORDS/marked/timing" -name dw.tsv | wc -l | tr -d ' ')
 # Assert
-if [ "${none_yet:-0}" = 0 ] && [ "$line" = "1797340032123	dw.page	front" ] && [ "$marks_left" = "aaaa-left " ] && [ "$in_record" = "0:1" ]; then
+if [ "$bytes_before" = 0 ] && [ "$line" = "1797340032123	dw.page	front" ] && [ "$marks_left" = "aaaa-left " ] && [ "$in_record" = "0:1" ]; then
   pass "a page gets a line of the timing log only when its dw explain put it in front and the HUD marked that build's first render, at the mark's own moment"
 else
-  fail "the page's line: before the page in front ${none_yet:-0} lines | then '$line' | marks left '$marks_left' | marks and dw.tsv in the record $in_record"
+  fail "the page's line: bytes before the page in front $bytes_before | then '$line' | marks left '$marks_left' | marks and dw.tsv in the record $in_record"
 fi
 rm -rf "$DW_HOME/timing" "$RECORDS/marked" "$DW_HOME/record_dir" "$scratch/mark-target"
 
