@@ -707,6 +707,7 @@ function simpleCommands(command) {
 */
 function scanned(command, scope, isBody = false, loopDepth = 0) {
 	const result = [];
+	const inputs = /* @__PURE__ */ new Map();
 	let listStart = 0;
 	let tokens = [];
 	let cur = "";
@@ -737,12 +738,13 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 	};
 	const flushToken = () => {
 		if (!hasToken) return;
-		if (!curQuoted && /^(?:for|while|until|done|[{}])$/.test(cur) && tokens.every((word) => !word.quoted && (word.value === "time" || SHELL_KEYWORDS.has(word.value)))) {
-			if (cur === "done" || cur === "}") closeGroup(cur);
+		if (!curQuoted && (/^(?:for|while|until|done|[{}])$/.test(cur) || scope === "foreground" && /^(?:if|fi|case|esac)$/.test(cur)) && tokens.every((word) => !word.quoted && (word.value === "time" || SHELL_KEYWORDS.has(word.value)))) {
+			if (cur === "done" || cur === "}" || cur === "fi" || cur === "esac") closeGroup(cur);
 			else {
-				if (cur !== "{") loopDepth += 1;
+				const end = cur === "{" ? "}" : cur === "if" ? "fi" : cur === "case" ? "esac" : "done";
+				if (end === "done") loopDepth += 1;
 				groups.push({
-					end: cur === "{" ? "}" : "done",
+					end,
 					first: result.length,
 					listStart,
 					depth: substitutions.length,
@@ -812,7 +814,14 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 				if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) continue;
 				words.push(tok.value);
 			}
+			const input = inputs.get(tokens);
+			if (input) {
+				input.at = result.length;
+				const stdin = tokens.findLast((word) => word.redirect && /^0?</.test(word.value));
+				input.redirected = !!stdin && !/^0?<<(?!<)/.test(stdin.value);
+			}
 			result.push({
+				...input ? { input } : {},
 				exe: exeTok.value,
 				exeSingleQuoted: exeTok.singleQuoted,
 				...loopDepth > 0 ? { inLoop: true } : {},
@@ -1026,15 +1035,25 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 		}
 		if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<" && command[i - 1] !== "<" && !substitutions.some((frame) => frame.arithmetic)) {
 			const opened = heredocAt(command, i + 2);
-			if (opened !== void 0) heredocs.push({
-				...opened,
-				depth: substitutions.length
-			});
+			if (opened !== void 0) {
+				const input = scope === "foreground" ? inputs.get(tokens) ?? {} : void 0;
+				if (input) inputs.set(tokens, input);
+				const otherDescriptor = !curQuoted && /^[1-9]\d*$/.test(cur);
+				heredocs.push({
+					...opened,
+					input,
+					otherDescriptor,
+					depth: substitutions.length
+				});
+			}
 		}
 		if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") {
 			const endsList = ch === ";" || ch === "\n" && (hasToken || tokens.length > 0 || closedGroup !== void 0);
+			const before = result.length;
+			const previous = tokens;
 			flushCommand();
 			if (scope === "foreground") {
+				if (ch === "|" && command[i + 1] !== "|" && result.length > before && !previous.some((word) => word.redirect && /^(?:1?>|&>)/.test(word.value))) inputs.set(tokens, { pipe: result.at(-1) });
 				if ((ch === "&" || ch === "|") && command[i + 1] === "&") i += 1;
 				else if (ch === "&") result.splice(listStart);
 				else if (endsList) listStart = result.length;
@@ -1054,6 +1073,12 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 						}
 						break;
 					}
+					const input = heredoc.input;
+					if (input?.at !== void 0 && result[input.at]?.input !== input) {
+						i = body.resume;
+						continue;
+					}
+					if (input && !input.redirected && !heredoc.otherDescriptor) input.text = command.slice(i + 1, body.end);
 					if (!heredoc.literal) {
 						const inBody = scanned(command.slice(i + 1, body.end), scope, true, loopDepth);
 						for (const inner of inBody.commands) result.push(inner);
@@ -1062,6 +1087,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 					}
 					i = body.resume;
 				}
+				if (scope === "foreground" && endsList) listStart = result.length;
 			}
 			continue;
 		}
@@ -1453,10 +1479,11 @@ function envSplit(words, programAt) {
 * file or its input, and with `-s` it may read its input besides.
 *
 * @param run - A simple command, its wrappers taken off ({@link unwrapped}).
+* @param foreground - The wait check skips scripts read only for syntax checks.
 * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
 *   file or its input. fileAt points to the script when the shell reads a file.
 */
-function shellTexts(run) {
+function shellTexts(run, foreground) {
 	const program = baseName(run.exe);
 	if (program === "eval") return {
 		texts: [run.words.join(" ")],
@@ -1484,6 +1511,10 @@ function shellTexts(run) {
 		}
 		if (word === "--rcfile" || word === "--init-file") at += 1;
 		if (!isOptions) continue;
+		if (foreground && word.startsWith("-") && word.includes("n")) return {
+			texts: [],
+			readsMore: false
+		};
 		if (word.startsWith("-") && word.includes("c")) hasCommandOption = true;
 		if (word.startsWith("-") && word.includes("s")) readsInput = true;
 		if (/[oO]$/.test(word)) at += 1;
@@ -1492,6 +1523,15 @@ function shellTexts(run) {
 		texts: [],
 		readsMore: true
 	};
+}
+/** Recover literal script input for a foreground shell. An unrelated argument is never a script. */
+function scriptInput(input) {
+	if (input.text !== void 0) return input.text;
+	if (!input.pipe || input.redirected) return;
+	const source = unwrapped(input.pipe);
+	const name = baseName(source.exe);
+	if (name === "echo") return source.words.slice(source.firstArg === "-n" ? 1 : 0).join(" ");
+	if (name === "cat" && source.words.length === 0) return input.pipe.input?.text;
 }
 /**
 * Check what the shell runs for the typing, rules and walkthrough start decisions.
@@ -1521,7 +1561,7 @@ function matchesCommand(command, matches, matchesText, scope = "all") {
 			if (!run.exeSingleQuoted && name.includes("$")) checkWholeCall = true;
 			const source = name === "source" || name === ".";
 			if (!source && !SHELLS.has(name)) continue;
-			const shell = shellTexts(run);
+			const shell = shellTexts(run, scope === "foreground");
 			if (source || shell.readsMore) {
 				const at = source ? run.firstArg === "--" ? 1 : 0 : shell.fileAt;
 				const file = at === void 0 ? void 0 : run.words[at];
@@ -1529,11 +1569,15 @@ function matchesCommand(command, matches, matchesText, scope = "all") {
 					if (matches(commandAt(run, at), inLoop, discardsOutput)) return true;
 					continue;
 				}
+				if (cmd.input && !source && (at === void 0 || file === "/dev/stdin")) {
+					const script = scriptInput(cmd.input);
+					if (script !== void 0) shell.texts.push(script);
+				}
 				if (file && !file.includes("$") && !file.startsWith("/dev/") && !mayFeedScript) {
 					if (matchesText?.(run.words.join(" "))) return true;
 				} else checkWholeCall = true;
 			}
-			if (depth >= 3) checkWholeCall = true;
+			if (depth >= (scope === "foreground" ? 16 : 3)) checkWholeCall = true;
 			else if (shell.texts.some((text) => visit(scanned(text, scope), depth + 1, inLoop, discardsOutput))) return true;
 		}
 		return false;

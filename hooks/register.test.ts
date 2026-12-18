@@ -340,6 +340,79 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
   expect(others).toEqual(working.map(() => 'other'))
 })
 
+// Value: protects=the first real wait in a script supplied to a shell (#96, #103);
+// fails_when=the reader misses a shell's input or scans arguments and other here-documents as commands;
+// no_claim=reading a file or evaluating dynamic shell variables
+test('the Status bar recognizes a Prompt card in shell input and skips inert text beside it', () => {
+  // Arrange
+  const waiting = [
+    "bash <<'EOF'\ndw ask 'Ready?'\nEOF",
+    'env bash -s <<EOF\n"$DW" wait-user --read\nEOF',
+    "echo 'dw ask Ready' | bash",
+    "cat <<'EOF' | sh\ndw act 'Open file'\nEOF",
+    "eval eval eval eval 'dw ask Ready'",
+  ]
+  const working = [
+    "cat <<'EOF'\ndw ask Ready\nEOF\nbash",
+    "bash <<'EOF'\ndw say 'Use dw ask later'\n# dw wait-user\nEOF",
+    "bash <<'EOF'\ncat <<'TEXT'\ndw ask Ready\nTEXT\nEOF",
+    "bash <<'EOF'\ndw ask Ready &\nEOF",
+    "bash <<'EOF' &\ndw ask Ready\nEOF",
+    "bash script.sh <<'EOF'\ndw ask Ready\nEOF",
+    "bash 3<<'EOF'\ndw ask Ready\nEOF",
+    "bash <<'EOF' </dev/null\ndw ask Ready\nEOF",
+    "bash -n <<'EOF'\ndw ask Ready\nEOF",
+    "echo 'dw ask Ready' | bash </dev/null",
+    "echo 'dw ask Ready' >file | bash",
+    "echo 'dw ask Ready' | cat; bash",
+    "echo 'dw ask Ready' | bash -c 'echo done'",
+    "echo 'dw ask Ready' | bash &",
+    "echo 'dw say \"dw ask Ready\"' | bash",
+    "printf '%s' 'dw ask Ready'; echo done | bash",
+    "eval eval eval eval 'dw say \"Use dw wait-user\"'",
+  ]
+
+  // Act
+  const missed = waiting.filter((command) => classifyTool('Bash', { command }) !== 'waiting')
+  const spurious = working.filter((command) => classifyTool('Bash', { command }) === 'waiting')
+
+  // Assert
+  expect(missed).toEqual([])
+  expect(spurious).toEqual([])
+})
+
+// Value: protects=the Answer through a background job and a foreground redirection (#96);
+// fails_when=a nested semicolon or a delayed here-document body escapes a trailing ampersand;
+// no_claim=which branch of an if or case runs
+test('background conditionals and here-document substitutions leave the Answer open', () => {
+  // Arrange
+  const waiting = [
+    'if test -f ok; then dw ask Ready; fi',
+    'case x in x) dw ask Ready;; esac',
+    'cat <<EOF\n$(dw ask Ready)\nEOF',
+    'cat <<EOF\n$(dw ask Ready)\nEOF\necho done &',
+    'dw ask Ready &>file',
+    'dw act Demo&>>file',
+    'dw ask Ready; if true; then echo x; fi &',
+  ]
+  const working = [
+    'if test -f ok; then dw ask Ready; fi &',
+    'case x in x) dw ask Ready;; esac &',
+    'if true; then case x in x) dw wait-user Ready;; esac; fi &',
+    'cat <<EOF &\n$(dw ask Ready)\nEOF',
+    'cat <<EOF | cat &\n$(dw ask Ready)\nEOF',
+    'dw ask Ready &>file &',
+  ]
+
+  // Act
+  const missed = waiting.filter((command) => classifyTool('Bash', { command }) !== 'waiting')
+  const spurious = working.filter((command) => classifyTool('Bash', { command }) === 'waiting')
+
+  // Assert
+  expect(missed).toEqual([])
+  expect(spurious).toEqual([])
+})
+
 test('looking at a file outside the skill keeps the state already shown', () => {
   // Arrange
   const input = { file_path: '/tmp/screenshot.png' }
