@@ -1706,6 +1706,19 @@ if [ "$code" = 0 ] && act_dw ad click @e2 && [ "$(cat "$act_home/dispatched")" =
 else
   fail "dw act approval: $code $(cat "$act_home/result")"
 fi
+# Value: protects=approved Debug browser cleanup by the session that owns the HUD (#93)
+#   fails_when=the owner comparison refuses the current session; no_claim=an actual browser close
+mkdir -p "$act_home/debug"
+echo '{}' > "$act_home/debug/browser.json"
+touch "$act_home/bridge/demonstration-shown"
+act_checks clear
+if [ "$code" = 0 ]; then pass "dw clear accepts the owning Claude Code session during a demonstration"
+else fail "dw clear refused its owner: $code $out"; fi
+touch "$act_home/bridge/demonstration-shown"
+CLAUDE_CODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID=demo DW_HOME="$act_home" in_dw check_demonstration debug end demo
+if [ "$code" = 0 ]; then pass "dw debug end accepts the owning Antigravity conversation during a demonstration"
+else fail "dw debug end refused its owner: $code $out"; fi
+rm -f "$act_home/debug/browser.json"
 # The old permission must not work after lost focus, Stop, a queued turn, or an explicit wait.
 echo other > "$act_home/bridge/owner"
 act_refused front w-13
