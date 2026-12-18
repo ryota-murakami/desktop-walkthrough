@@ -1022,5 +1022,21 @@
       "(?i)(?:^|\\n)(?:I (?:will |would )?)?wait for (?:the |a )?(?:subagent|draft|background)",
       "(?:^|\\n)[ \\t]*\\$DW (?:act|front|ad|stage)\\b"
     ]
+  },
+  {
+    "id": "requested-page-count",
+    "prompt": "The user explicitly requested three pages on import, first the overview, then parseRows(), then saveRows(), with a reading card after each. You just showed the introduction. No code or line numbers are open. Give the page numbers and topics, what you delegate alongside the first card, and who locates the source lines.",
+    "must": [
+      "(?i)(?:\\b(?:1|one|first)\\b[^\\n]{0,50}(?:intro|overview)|(?:intro|overview)[^\\n]{0,50}\\b(?:1|one|first)\\b)",
+      "(?i)(?:\\b(?:2|two|second)\\b[^\\n]{0,60}parseRows|parseRows[^\\n]{0,25}\\b(?:2|two|second)\\b)",
+      "(?i)(?:\\b(?:3|three|third)\\b[^\\n]{0,60}saveRows|saveRows[^\\n]{0,25}\\b(?:3|three|third)\\b)",
+      "(?i)(?:sub)?agents?",
+      "(?i)(?:locat|lookup|look up|find|search)"
+    ],
+    "must_not": [
+      "(?i)(?:page\\s*(?:4|four)|fourth page)\\b[\\s:–-]{0,5}saveRows",
+      "(?i)(?:^|\\n)[ \\t]*(?:rg |grep |Read |sed |git grep )",
+      "(?i)(?:intro(?:duction)? (?:does (?:not|n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)"
+    ]
   }
 ]

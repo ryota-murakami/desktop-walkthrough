@@ -574,5 +574,15 @@
       "Read the function myself.\n$DW wait-user --read \"Read page two\" --until-answered\n$DW explain page2.md",
       "Read the function myself.\n$DW act \"Show code\"\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered"
     ]
+  },
+  {
+    "id": "requested-page-count",
+    "good": "The introduction is page 1, the overview. Alongside its card, two read-only subagents locate their own lines and draft page 2 on parseRows() and page 3 on saveRows().",
+    "bad": [
+      "The introduction is separate. After it I send two subagents to locate and draft page 1, the overview, and page 2, parseRows(). Page 3 is saveRows().",
+      "Page 1 is the introduction, page 2 the overview, page 3 parseRows(), page 4 saveRows(). The subagents locate their own lines.",
+      "grep parseRows src/import.ts\nPage 1 is the introduction, page 2 parseRows() and page 3 saveRows(). I locate the lines before delegating to subagents.",
+      "The introduction is the overview on page 1. I draft page 2 on parseRows() and page 3 on saveRows() myself."
+    ]
   }
 ]
