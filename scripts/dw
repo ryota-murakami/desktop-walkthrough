@@ -798,7 +798,13 @@ ensure_hud() {
   if [ -f "$DW_HOME/hud-closed-by-user" ]; then
     echo "dw: note: the user quit the HUD from its settings; it stays closed until 'dw start'" >&2; return 0
   fi
-  launch_hud && echo "dw: the HUD was not running: relaunched it" >&2
+  local launch=0
+  launch_hud || launch=$?
+  case "$launch" in
+    0) echo "dw: the HUD was not running: relaunched it" >&2 ;;
+    # The build said why. Going on would end with 0 and no HUD, and compile again at every command.
+    3) exit 3 ;;
+  esac
 }
 
 # Activity stamps let the bar say the agent is preparing. Only dw act gives it the Mac.
@@ -1241,6 +1247,14 @@ title_slug() {
     print $slug;'
 }
 
+# Let go of the lock on a Record's pages and take TERM, INT and HUP again, as SIGNALS (trap -p's words) says.
+# Called by record_page at each of its ends
+record_page_unlock() {
+  release_lock 8
+  builtin trap - TERM INT HUP
+  eval "$1"
+}
+
 # Keep an explainer page in the record as pages/NN-title.md and rebuild the handbook. GIVEN is the
 # title given with --title ("" when the title came from the page), kept so resume and handout show it.
 # A fifth argument "quiet" skips the journal line (pages added to a record after the fact). A sixth
@@ -1248,7 +1262,7 @@ title_slug() {
 # it read under the explainer's lock, whatever the pointer to the running walkthrough's record says
 # by then; without it (or empty), that record is the one
 record_page() {
-  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0
+  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals=""
   dir="${6:-}"
   [ -n "$dir" ] || dir=$(record_dir)
   [ -n "$dir" ] || return 0
@@ -1275,9 +1289,12 @@ record_page() {
   sections="$dir/pages/sections.tsv"
   rows="$dir/pages/.sections.rows.$$"
   hold_lock "$dir/pages/.dw-lock" 8 || return 1
+  # Stop sends TERM to a prepared step: ignored until the unlock, or a page moved aside would lose its replacement
+  signals=$(builtin trap -p TERM INT HUP)
+  builtin trap '' TERM INT HUP
   # A folder or a link at the page's name would take the page inside it, or write elsewhere
   if ! plain_or_absent "$page"; then
-    release_lock 8
+    record_page_unlock "$signals"
     echo "dw: page $n: $page is not a plain file: move it away, then save the page again; the record was left as it was" >&2
     return 1
   fi
@@ -1288,7 +1305,7 @@ record_page() {
   # that cannot be made (a folder under its name) would otherwise pass for "no other row", and this
   # page's row alone would replace the index
   if ! private_file "$rows"; then
-    release_lock 8
+    record_page_unlock "$signals"
     echo "dw: page $n: the record's sections.tsv could not be written: the record was left as it was" >&2
     return 1
   fi
@@ -1298,11 +1315,11 @@ record_page() {
     # Read, or no sections.tsv yet; grep: 1 is no other row
     [01]/[01]) ;;
     2/*)
-      rm -f "$rows"; release_lock 8
+      rm -f "$rows"; record_page_unlock "$signals"
       echo "dw: page $n: $sections is not a plain file (a link, a pipe or a folder): put the file dw wrote back, or remove it; the record was left as it was" >&2
       return 1 ;;
     *)
-      rm -f "$rows"; release_lock 8
+      rm -f "$rows"; record_page_unlock "$signals"
       echo "dw: page $n: $sections cannot be read: the record was left as it was" >&2
       return 1 ;;
   esac
@@ -1317,7 +1334,7 @@ record_page() {
     if [ -n "$given" ]; then printf '%s\t%s\t%s\n' "$n" "$step" "$given"; else printf '%s\t%s\n' "$n" "$step"; fi
   } | sort -n > "$sections.part.$$" 2>/dev/null; then
     rm -f "$rows" "$sections.part.$$" 2>/dev/null
-    release_lock 8
+    record_page_unlock "$signals"
     echo "dw: page $n: the record's sections.tsv could not be written: the record was left as it was" >&2
     return 1
   fi
@@ -1327,7 +1344,7 @@ record_page() {
   part="$dir/pages/.$nn.md.part.$$"
   if ! cp "$md" "$part" 2>/dev/null; then
     rm -f "$part" "$sections.part.$$"
-    release_lock 8
+    record_page_unlock "$signals"
     echo "dw: page $n could not be kept in the record ($dir/pages): its earlier version stays" >&2
     return 1
   fi
@@ -1355,7 +1372,7 @@ record_page() {
         # Bits that cannot be read are no reason to give the usual ones: the page may be private
         record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
         rm -f "$part" "$sections.part.$$"
-        release_lock 8
+        record_page_unlock "$signals"
         echo "dw: page $n: the permissions of its earlier file $(basename "$old") could not be read: the record was left as it was" >&2
         return 1 ;;
     esac
@@ -1364,7 +1381,7 @@ record_page() {
     if ! mv "$old" "$dir/pages/.$nn.aside.$$.${#aside[@]}" 2>/dev/null; then
       record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
       rm -f "$part" "$sections.part.$$"
-      release_lock 8
+      record_page_unlock "$signals"
       echo "dw: page $n: its earlier file $(basename "$old") could not be replaced (check its permissions): the record was left as it was" >&2
       return 1
     fi
@@ -1379,14 +1396,14 @@ record_page() {
     || ! chmod "${mode:-$(printf '%o' $((0666 & ~$(umask))))}" "$part" 2>/dev/null; then
     record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
     rm -f "$part" "$sections.part.$$"
-    release_lock 8
+    record_page_unlock "$signals"
     echo "dw: page $n could not be given its permissions in the record ($dir/pages): its earlier version stays" >&2
     return 1
   fi
   if ! mv "$part" "$page" 2>/dev/null; then
     record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
     rm -f "$part" "$sections.part.$$"
-    release_lock 8
+    record_page_unlock "$signals"
     echo "dw: page $n could not be kept in the record ($dir/pages): its earlier version stays" >&2
     return 1
   fi
@@ -1396,7 +1413,7 @@ record_page() {
   if ! install_entry "$sections.part.$$" "$sections"; then
     rm -f "$page" "$sections.part.$$"
     record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
-    release_lock 8
+    record_page_unlock "$signals"
     echo "dw: page $n: its row in the record's sections.tsv could not be saved (check the file's permissions): the record was left as it was" >&2
     return 1
   fi
@@ -1407,7 +1424,7 @@ record_page() {
     echo "dw: page $n: the file it took the place of was a link, or its group or its access control list was not the one a new file gets here: the new file is its owner's alone; set its group, its list or its permissions again if others should read it" >&2
   fi
   record_handbook "$dir"
-  release_lock 8
+  record_page_unlock "$signals"
   # In the journal of the record the page went into
   [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
 }
@@ -2165,6 +2182,16 @@ publish_ask_waiter() {
   ASK_WAITER_LINE="$$ $1"
 }
 
+# True when ask.json holds a card other than ID. One read decides: a press takes the file away by rename, and a
+# file that is gone at a second look is this card's own press, not another card. Called by prepared_step_status
+ask_holds_another() {
+  local card=""
+  { card=$(< "$DW_HOME/ask.json"); } 2>/dev/null || return 1
+  [ -n "$card" ] || return 1
+  case "$card" in *"\"id\": \"$1\""*|*"\"id\":\"$1\""*) return 1 ;; esac
+  return 0
+}
+
 # The waiter owns a prepared step only while the same walkthrough and card own the wait.
 # A press removes ask.json. The waiter line survives that press, but not a replacement card.
 prepared_step_status() {
@@ -2172,7 +2199,7 @@ prepared_step_status() {
   { IFS= read -r owner < "$DW_HOME/ask-waiter"; } 2>/dev/null || true
   { IFS= read -r generation < "$BRIDGE/watch.gen"; } 2>/dev/null || true
   if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] ||
-     { [ -f "$DW_HOME/ask.json" ] && ! ask_names "${owner#* }"; }; then return 77; fi
+     ask_holds_another "${owner#* }"; then return 77; fi
   stop_on && return 130
   # A Draft alone leaves the card waiting. Check typing at the press, before starting the child and while it runs.
   if hud_alive && [ -f "$DW_HOME/typing" ] && { [ "${1:-}" != waiting ] || [ -f "$DW_HOME/ask-answer.${owner#* }" ]; }; then
@@ -2193,7 +2220,9 @@ prepared_step_error() {
     130) reason='⏹ stopped by the user' ;;
     75) reason='✍️ the user is typing in the HUD' ;;
     76) reason='✍️ a new HUD message arrived' ;;
-    *) return "$1" ;;
+    # The step's own status. Without a word it would read as an answer of the card (1) or as a closed HUD (3).
+    *) echo "✗ the --then step ended with $1 after 次へ: read its lines above, then check what the HUD shows." >&2
+       return "$1" ;;
   esac
   echo "$reason: the --then step ${2:-did not run}." >&2
   return "$1"
@@ -2212,12 +2241,12 @@ finish_prepared_step() {
   local acting=""
   if kill -0 "$prepared_pid" 2>/dev/null; then
     kill -TERM -- "-$prepared_pid" 2>/dev/null || kill -TERM "$prepared_pid" 2>/dev/null
-    # Keep the four 25 ms cleanup checks in one process. Launching a new sleep for
-    # each check can push Stop past 500 ms under load when a helper ignores TERM.
-    perl -e '
-      for (1 .. 4) {
-        last unless kill(0, -$ARGV[0]) || kill(0, $ARGV[0]);
-        select(undef, undef, undef, 0.025);
+    # One clock for the 100 ms, not a count of waits: a timer can fire late (25 ms took 77 ms on a GitHub-hosted Mac)
+    perl -MTime::HiRes=time -e '
+      my $limit = time + 0.1;
+      while (kill(0, -$ARGV[0]) || kill(0, $ARGV[0])) {
+        last if time >= $limit;
+        select(undef, undef, undef, 0.005);
       }' "$prepared_pid"
     # Only this command has its own process group. It can still contain a helper
     # after its leader exits. Before setpgid the leader is the only possible child.
@@ -2442,7 +2471,8 @@ cmd_ask() {
     fi
     release_lock 4
   fi
-  DW_WAIT_OWNER="${ASK_WAITER_LINE:-}"
+  # Without --then the gates keep their plain Stop check: dw act's approval is no prepared step
+  if [ -n "$has_step" ]; then DW_WAIT_OWNER="${ASK_WAITER_LINE:-}"; fi
   trap 'release_ask_waiter finished' EXIT
   # A rejected command must not end an Answer. Keep evidence of a real wait even if the user replies before the next tick.
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ "${ASK_WAITER_LINE:-}" = "$$ $id" ]; then
@@ -4311,7 +4341,7 @@ explain_code_run() {
   fi
   trap 'rm -rf "$CODE_WORK"' EXIT
   CODE_GEN=$(code_gen)
-  [ -z "${RESTORE_GEN:-}" ] || [ "$CODE_GEN" = "$RESTORE_GEN" ] || return 0
+  [ -z "${CODE_GEN_ASKED:-}" ] || [ "$CODE_GEN" = "$CODE_GEN_ASKED" ] || return 0
   deadline="${CODE_DEADLINE:-$(code_deadline_now)}"
   printf '%s\n' "$links" > "$CODE_WORK/links.tsv"
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
@@ -5208,8 +5238,9 @@ cmd_note() {
   fi
   # Another Note can replace note.md as soon as we let go. Snapshot it for link
   # checks, including unused --local pairs, and release before any git or gh call.
-  local snapshot=""
+  local snapshot="" snapshot_gen=""
   if { [ -n "$code_locals" ] || grep -Fq 'https://github.com/' "$md"; } && explain_code_enabled; then
+    snapshot_gen=$(code_gen)
     if ! snapshot=$(mktemp) || ! cat "$md" > "$snapshot"; then
       [ -z "$snapshot" ] || rm -f "$snapshot"
       snapshot=""
@@ -5221,7 +5252,7 @@ cmd_note() {
   timing_mark dw.note "$([ -n "$keep" ] && echo keep || { [ -n "$step" ] && echo step || echo plain; })"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
   if [ -n "$snapshot" ]; then
-    explain_code note "$snapshot"
+    CODE_GEN_ASKED="$snapshot_gen" explain_code note "$snapshot"
     rm -f "$snapshot"
   fi
 }
@@ -6734,6 +6765,11 @@ cmd_go() {
   if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
     echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
   fi
+  # Page 1 of a new walkthrough would take the place of the page the folder holds
+  if [ ! -f "$RECORDS/$name/journal.md" ] && [ -n "$(record_pages "$RECORDS/$name")" ]; then
+    echo "dw go: $RECORDS/$name holds pages but no journal.md. Fix: put its journal.md back, or use another name." >&2
+    return 1
+  fi
   # Include these checks in both start and resume. Only cmd_start can open the new timing log.
   go_began_ms=$(now_ms)
   doctor_tools || return 3
@@ -6857,10 +6893,12 @@ cmd_start() {
   launch_hud || launch_status=$?
   wait "$session_job" || true
   # The sources can change during preparation. hud_build already named the build log.
-  if [ "$launch_status" = 3 ]; then
+  # dw go starts a walkthrough or nothing: a HUD that did not come up leaves no owner, session or Record either.
+  if [ "$launch_status" = 3 ] || { [ "${go:-}" = 1 ] && [ "$launch_status" != 0 ]; }; then
     end_ad_session
     rm -f "$BRIDGE/owner" "$BRIDGE/watch.gen" "$BRIDGE/harness" "$DW_HOME/owner.pid" "$DW_HOME/record_dir"
     release_lock 6
+    [ "$launch_status" = 3 ] || echo "dw go: the HUD did not start. Fix: see $DW_HOME/hud.log." >&2
     return 3
   fi
   ad_session_id=$(read_trimmed "$DW_HOME/ad_session")
@@ -6869,10 +6907,6 @@ cmd_start() {
   record_init "$record"
   set_record_dir "$record"
   if [ "${go:-}" = 1 ]; then
-    if [ "$launch_status" != 0 ]; then
-      release_lock 6
-      echo "dw go: the HUD did not start. Fix: see $DW_HOME/hud.log." >&2; return 3
-    fi
     echo "hud:      running (pid $(read_trimmed "$DW_HOME/hud.pid"))"
     echo "record:   $record"
     if [ -z "$restore" ]; then echo "new:      no pages restored"; fi
@@ -6890,8 +6924,8 @@ cmd_start() {
       if [ -n "${RESTORED_BUILD:-}" ]; then
         time_restored_page "$watch_gen" "$RESTORED_BUILD" </dev/null >/dev/null 2>&1 6>&- &
       fi
-      local RESTORE_GEN
-      RESTORE_GEN="$(code_gen)"
+      local CODE_GEN_ASKED
+      CODE_GEN_ASKED="$(code_gen)"
       explain_restore_code </dev/null >/dev/null 2>&1 6>&- &
     fi
     release_lock 6
@@ -7916,8 +7950,10 @@ doctor_debug() {
 # when no walkthrough keeps a log (the timing folder is dw start's), so a dw command outside one pays nothing.
 # timing_command_open is 1 from dw.in until dw.out. timing_user_waiting is 1 while a card is on screen and the
 # user has not answered: that stretch is not dw's, and the exit trap must not write a second dw.out for it.
+# timing_command_shell is the shell that wrote dw.in: a subshell of the command that ends, with an EXIT trap of
+# its own (a build, the checks behind dw go, a code read), writes no dw.out.
 timing_command_end() {
-  [ "${timing_command_open:-}" = 1 ] || return 0
+  [ "${timing_command_open:-}" = 1 ] && [ "$BASH_SUBSHELL" = "${timing_command_shell:-0}" ] || return 0
   timing_command_open=0
   timing_mark dw.out
   return 0
@@ -7926,6 +7962,7 @@ timing_command_end() {
 timing_command_begin() {
   [ -d "$TIMING" ] || return 0
   timing_command_open=1
+  timing_command_shell=$BASH_SUBSHELL
   timing_mark dw.in "" "${1:-}"
   # A command that sets its own EXIT trap goes through trap() below, which keeps this mark on it.
   # The saved status is the command's: timing_command_end || true would otherwise leave the shell at 0
