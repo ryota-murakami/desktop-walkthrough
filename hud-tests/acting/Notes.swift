@@ -21,7 +21,7 @@ extension ActingCheck {
     }
 
     /// Write a kept Note as `dw note --keep` writes it: its page first, its file last.
-    private func keepNote(_ id: String, seq: Int, title: String, height: Int = 100, anchor: [Double]? = [200, 200, 300, 40],
+    func keepNote(_ id: String, seq: Int, title: String, height: Int = 100, anchor: [Double]? = [200, 200, 300, 40],
                           closed: String? = nil, page: String? = nil) {
         try? FileManager.default.createDirectory(atPath: noteKeptDir, withIntermediateDirectories: true)
         try? (page ?? notePage(id: id, height: height)).write(toFile: "\(noteKeptDir)/\(id).html", atomically: true, encoding: .utf8)
@@ -50,7 +50,7 @@ extension ActingCheck {
     }
 
     /// Every Note gone: the files removed as dw note --clear removes them, and the panel hidden.
-    private func clearNotes() {
+    func clearNotes() {
         try? FileManager.default.removeItem(atPath: noteKeptDir)
         try? FileManager.default.removeItem(atPath: notePath)
         reach(within: 5) { !self.hud.notePopup.panel.isVisible && self.hud.notePopup.rows.isEmpty }
@@ -331,6 +331,28 @@ extension ActingCheck {
             expect.equal(gone, true, "note-shown.json gone after ×")
             expect.equal(exists(noteShownPath), false, "note-shown.json still gone 0.6 s later")
             expect.equal(exists(notePath), true, "the Note's own file")
+        }
+
+        // Value: protects=issue 80: dw pause can tell whether the Note fits without scrolling;
+        //   fails_when=a clipped Note says whole or a short Note says cut;
+        //   seam=the actual Note panel and receipt; no_claim=horizontal scrolling or folded steps
+        report.test("W241", "the Note reports whether all its text fits vertically") { expect in
+            // Arrange
+            clearNotes()
+            defer { clearNotes() }
+
+            // Act and assert on each fresh Note, matching the specific receipt.
+            for (id, height, fits) in [("short", 80, true), ("long", 4000, false)] {
+                plainNote(id, seq: height, title: id, height: height)
+                expect.equal(noteOpen(id, rows: 1), true, "open \(id)")
+                let reported = reach(within: 3) {
+                    guard let data = FileManager.default.contents(atPath: noteShownPath),
+                          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          object["id"] as? String == id else { return false }
+                    return object["whole"] as? Bool == fits
+                }
+                expect.equal(reported, true, "whole is \(fits) for \(id)")
+            }
         }
 
         // Value: protects=issue 80: the frame dw note prints is the one the Note rests at, so the agent points at the

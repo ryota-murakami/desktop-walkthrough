@@ -61,3 +61,27 @@ func popupFrame(size: NSSize, anchor: NSRect, visible: NSRect, sides: [PopupSide
     let side: PopupSide = room(.above) >= room(.below) ? .above : .below
     return frame(side, NSSize(width: min(size.width, area.width), height: min(size.height, max(minHeight, room(side)))))
 }
+
+/// One sentence from dw say --near, scoped to a single approved demonstration.
+struct CaptionRequest: Decodable {
+    let id: String
+    let demonstration: String
+    let anchor: [CGFloat]
+    let text: String
+
+    /// Convert the target from Accessibility screen points when the Caption receives a request.
+    /// The primary screen sets the origin even for targets on a second display.
+    func target(primaryHeight: CGFloat) -> NSRect? {
+        guard anchor.count == 4, anchor.allSatisfy(\.isFinite), anchor[2] > 0, anchor[3] > 0 else { return nil }
+        return NSRect(x: anchor[0], y: primaryHeight - anchor[1] - anchor[3], width: anchor[2], height: anchor[3])
+    }
+
+    /// Keep all the words and the target visible. The HUD withholds the receipt if neither fits.
+    static func frame(for size: NSSize, beside target: NSRect, in visible: NSRect) -> NSRect? {
+        let frame = popupFrame(size: size, anchor: target, visible: visible,
+                               sides: [.right, .left, .below, .above], minHeight: size.height)
+        guard frame.size == size, visible.contains(frame), visible.intersects(target),
+              !frame.intersects(target) else { return nil }
+        return frame
+    }
+}

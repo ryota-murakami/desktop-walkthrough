@@ -397,18 +397,20 @@ final class StopButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// Switch between "stop" (red) and "clear the stop" (outlined) looks.
-    func setStopped(_ value: Bool) {
-        stopped = value
-        let text = value ? "解除" : "停止"
-        let symbol = value ? "arrow.uturn.backward" : "stop.fill"
-        let label = value ? "停止を解除" : "エージェントを停止"
+    func setStopped(_ value: Bool, pending: Bool = false) {
+        // A pending Stop sends Stop again. Show 解除 only after the Bridge acknowledges it.
+        stopped = value && !pending
+        let text = pending ? NavigationRule.stopPending : (value ? "解除" : "停止")
+        let symbol = stopped ? "arrow.uturn.backward" : "stop.fill"
+        let label = pending ? NavigationRule.resendStop : (value ? "停止を解除" : "エージェントを停止")
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
         contentTintColor = .white
         attributedTitle = NSAttributedString(string: " " + text, attributes: [
             .font: NSFont.systemFont(ofSize: 14, weight: .bold), .foregroundColor: NSColor.white,
         ])
-        toolTip = value ? "停止を解除します（メッセージを送っても解除されます）" : "エージェントの処理を今すぐ止めます（\(ShortcutConflictRule.stopDisplay) でも止められます）"
+        let hint = settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でも止められます）" : ""
+        toolTip = pending ? label : (value ? "停止を解除します（メッセージを送っても解除されます）" : "エージェントの処理を今すぐ止めます" + hint)
         // The visible title is just "停止": give assistive tools the full meaning
         setAccessibilityTitle(label)
         setAccessibilityLabel(label)
@@ -1067,7 +1069,7 @@ final class StateBadge: NSView {
         layer?.backgroundColor = NSColor.white.withAlphaComponent(contrast ? 0.20 : 0.10).cgColor
         layer?.borderWidth = contrast ? 1 : 0
         layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
-        toolTip = "セッションの状態：\(look.label)（\(ShortcutConflictRule.stopDisplay) でいつでも止められます）"
+        toolTip = "セッションの状態：\(look.label)" + (settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でいつでも止められます）" : "")
         setAccessibilityLabel("状態：\(look.label)")
     }
 

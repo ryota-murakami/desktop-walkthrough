@@ -290,23 +290,16 @@ extension HUD {
         return notch.width > 0 ? notch : nil
     }
 
-    /// Display notches of every screen the bar currently touches, in screen points.
-    ///
-    /// Why it exists: a bar spanning two displays can have its plate or controls under the second
-    /// display's notch even when `panel.screen` has none. Read by {@link HUD.notchHole},
-    /// {@link HUD.layoutBarForHeight}, {@link HUD.updateActingLabelVisibility} and
-    /// {@link HUD.updatePreparingLabelVisibility}.
+    /// Keep the controls and text clear of the display notch as the Status bar moves.
     func notchRects() -> [NSRect] {
-        let frame = panel.frame
-        let screens = frame.isEmpty ? (panel.screen.map { [$0] } ?? []) : NSScreen.screens.filter { $0.frame.intersects(frame) }
-        return screens.compactMap { Self.notchRect(on: $0) }
+        notchRect().map { [$0] } ?? []
     }
 
     /// The display notch of the bar's screen, in screen points; nil on a display without one.
     ///
     /// Kept for callers (such as W17 in hud-tests/acting) asking for the bar's primary screen notch.
     func notchRect() -> NSRect? {
-        panel.screen.flatMap { Self.notchRect(on: $0) } ?? notchRects().first
+        NSScreen.main.flatMap { Self.notchRect(on: $0) }
     }
 
     /// Part of the status text that a display notch would hide (in the label's coordinates, origin
@@ -626,6 +619,7 @@ extension HUD {
         statusIcon.symbolConfiguration = .init(pointSize: label.font.pointSize, weight: .semibold)
         // Measure the wider of the two plates so neither acting nor preparing ever overflows the slot,
         // and keep the stop button, icon buttons and status line clear of any display notch
+        preparingLabel.showPreparing(agent: agentIdentity.label, shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
         let plate = Double(max(actingLabel.plateWidth, preparingLabel.plateWidth))
         let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate,
                                           hasAskButton: !askButton.isHidden, notches: notchRects())
@@ -733,14 +727,13 @@ extension HUD {
     /// a resize left them): a bar previously saved in Default Layout (`hud-layout`) recomputes Default
     /// Layout for the screen it starts on so a narrower display never clips 停止 past the right edge;
     /// a saved place alone restores as a version before layouts placed it; no saved place starts in
-    /// Default Layout ({@link LayoutRule.resolveLaunch}); and a saved frame off every connected screen
+    /// Default Layout ({@link LayoutRule.resolveLaunch}); and a saved frame outside the display
     /// shows in Default Layout while leaving its files untouched.
     ///
     /// Called once at launch by {@link HUD.buildStatusBar}, and by {@link HUD.resetBarFrame} after
     /// it removed the files: a bar with no saved frame starts in Default Layout.
     func placeStatusBar() {
-        // The screen the bar is on; at launch, before it has a frame, the main screen
-        guard !positioned, let fallback = (panel.frame.isEmpty ? nil : panel.screen) ?? NSScreen.main else { return }
+        guard !positioned, let screen = NSScreen.main else { return }
         positioned = true
         /// A number a saved file holds, nil when the file is missing or holds none.
         func number(_ path: String) -> Double? {
@@ -751,17 +744,7 @@ extension HUD {
         let place = parts.count == 2 ? CGPoint(x: parts[0], y: parts[1]) : nil
         let width = number(widthPath)
         let height = number(heightPath)
-        // Prefer the connected screen that actually holds the saved bar (e.g. Default Layout on a second display)
-        let screen: NSScreen
-        if place != nil {
-            let tentative = LayoutRule.launchFrame(screen: fallback.frame, layout: defaultBarFrame(on: fallback),
-                                                   place: place, width: width, height: height)
-            screen = NSScreen.screens.first { LayoutRule.isOnScreen(tentative, screens: [$0.frame]) } ?? fallback
-        } else {
-            screen = fallback
-        }
         let placement = LayoutRule.resolveLaunch(screen: screen.frame, layout: defaultBarFrame(on: screen),
-                                                 screens: NSScreen.screens.map(\.frame),
                                                  place: place, width: width, height: height,
                                                  recordedLayoutFrame: savedBarLayoutFrame())
         switch placement {
@@ -1091,6 +1074,7 @@ extension HUD {
     /// Revoke permission on Stop, a new Prompt or a display change. Used before the next action
     /// can run, including when Stop and 解除 both occur between refreshes.
     func endDemonstration() {
+        caption.hide()
         demonstration = nil
         for path in [demonstrationPath, demonstrationShownPath] where exists(path) {
             try? FileManager.default.removeItem(atPath: path)
@@ -1118,11 +1102,13 @@ extension HUD {
     func confirmDemonstration() {
         guard let demonstration, !hudHidden, panel.isVisible, !stopButton.isHidden,
               !actingLabel.isHidden || !compactActingMark.isHidden,
-              borderTarget == 1, borderOpacity == 1, performingBorders.first?.isVisible == true else {
+              borderTarget == 1, borderOpacity == 1, performingBorder?.isVisible == true else {
+            caption.hide()
             if exists(demonstrationShownPath) { try? FileManager.default.removeItem(atPath: demonstrationShownPath) }
             return
         }
         try? demonstration.write(toFile: demonstrationShownPath, atomically: true, encoding: .utf8)
+        caption.refresh(self, demonstration: demonstration)
     }
 
     /// Read the newest running tool's class for the badge. A tool class never grants control.
@@ -1167,7 +1153,7 @@ extension HUD {
     ///
     /// Called by {@link HUD.refresh} on every tick. The border and the label are worked out again
     /// each time, because the mode, the bar's width and the notch change what shows while the state
-    /// stays the same; only the stop button and the badge follow the state alone.
+    /// stays the same. A prepared step also needs Stop after the turn ends.
     ///
     /// @param activity - The session's state ({@link HUD.currentActivity}).
     /// @param modeLine - The status line of a mode that changed in this refresh (stopped, typing,
@@ -1200,9 +1186,10 @@ extension HUD {
         lastHandoff = handoff
         flushPendingGiveBack()
         let rawBadge = ActivityRule.badgeActivity(for: activity, toolRunning: lastToolRunning)
-        let button = activity == .performing || activity == .stopped
+        // A prepared step can run between turns without taking the Mac.
+        let button = activity == .performing || activity == .stopped || preparedStepIsActing()
         if button {
-            if changed {
+            if changed || stopButton.isHidden {
                 stopButton.isHidden = false
                 stateBadge.isHidden = true
             }
@@ -1212,7 +1199,7 @@ extension HUD {
             // Settle narrow-bar badge transitions between .thinking and .other for 2 s just like main activity
             let settledBadge = ActivityRule.settle(raw: rawBadge, shown: lastBadgeActivity, differsSince: badgeDiffersSince, now: Date())
             badgeDiffersSince = settledBadge.differsSince
-            if changed {
+            if changed || !stopButton.isHidden {
                 stopButton.isHidden = true
                 stateBadge.isHidden = false
             }
@@ -1248,7 +1235,7 @@ extension HUD {
     func updatePreparingLabelVisibility() {
         let plate = screenRect(of: preparingLabel)
         let underNotch = ActingRule.underAnyNotch(rect: plate, notches: notchRects(), margin: ActingRule.notchMargin)
-        let preparing = lastActivity == .preparing
+        let preparing = lastActivity == .preparing && stopButton.isHidden
         let shows = ActingRule.showsPreparingLabel(preparing: preparing, fits: actingLabelFits,
                                                    underNotch: underNotch, hudHidden: hudHidden)
         // Set only on a change: the label's light starts over each time it appears (including HUD re-show)

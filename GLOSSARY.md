@@ -17,6 +17,9 @@ _Avoid_: demo, tour
 **Demonstration**:
 The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
 
+**Prepared step**:
+A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card.
+
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
 
@@ -37,11 +40,14 @@ Everything the skill shows on screen over the user's apps.
 The line that says what the agent is doing right now, with the buttons of the other surfaces.
 _Avoid_: toolbar
 
+**Caption**:
+One sentence in an orange frame beside a Demonstration target. A Caption takes no clicks or keys.
+
 **Explainer**:
 The panel of numbered pages that carry the reasoning.
 
 **Note**:
-A short explanation shown beside the thing it explains. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
+A short explanation shown beside the thing it explains. A link on a name or file range can show a Code preview. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
 _Avoid_: popup, tooltip, banner
 
 **Stepper**:
@@ -53,7 +59,7 @@ The steps of one section, explained in the order the code runs (a Call Stack, a 
 _Avoid_: sequence, flow, chain
 
 **Code preview**:
-The code a link on an Explainer page points at, in a panel of its own beside the Explainer: shown while the pointer rests on the link, kept once pinned. A button in its header copies that code.
+The code a link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor.
 _Avoid_: popup, tooltip, peek, hover card
 
 **Values**:
@@ -73,7 +79,7 @@ The keys the agent sends, drawn large in a corner of the screen for a few second
 _Avoid_: keycast (that is the command and the file), key logger (it never reads the user's keyboard)
 
 **Screen border**:
-The glowing line around every screen while the agent operates the Mac.
+The glowing line around the screen while the agent operates the Mac.
 _Avoid_: frame, green line
 
 **Acting label**:
@@ -81,8 +87,11 @@ The words on the Status bar, beside the stop button, that say the agent is opera
 _Avoid_: spinner, shimmer (that is how it is drawn)
 
 **Preparing label**:
-The Acting label's plate with the words `<Agent> preparing` (`Claude preparing` or `Antigravity preparing`), between two stretches of a walkthrough: the agent prepares its next step, and the Mac is the user's (no border, no stop button).
+The Acting label's plate with the words `<Agent> preparing` (`Claude preparing` or `Antigravity preparing`), followed by the Stop shortcut while it is on (`（⌃⌥⌘S で停止）`), between two stretches of a walkthrough: the agent prepares its next step, and the Mac is the user's (no border, no stop button).
 _Avoid_: spinner, loading
+
+**Navigation**:
+What a surface shows, in each of its states, about where the user is (its Place) and what they can do next (its Next move). `references/hud.md` lists them in one table for each of eight surfaces.
 
 ### Debugging
 
@@ -161,7 +170,7 @@ A file whose text a walkthrough's agent must have: `SKILL.md`, the guides under 
 _Avoid_: reference (a guide is one kind of Rule file), doc
 
 **Rules message**:
-The one message in which a Bridge hands every Rule file to the agent, whole, right after `dw start` and again when the conversation lost it (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
+The one message in which a Bridge hands every Rule file to the agent, whole: right after a start (`dw go`, `dw start` or `dw resume`) in a conversation that does not hold them yet, and again when the conversation lost them (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
 _Avoid_: context injection, system prompt (it is a message of the conversation)
 
 **Hand-over**:

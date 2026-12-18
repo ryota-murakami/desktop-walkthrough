@@ -1414,8 +1414,10 @@ enum StatusLineRule {
     /// @param flowText - The section's flow (`flow.txt`), when the file holds one. It takes the place of a
     ///   sentence that is 120 s old or older, and it carries no mark: the flow is current for the whole section.
     /// @param typingSentence - The typing line.
+    /// @param receipt - The line that says an answer was taken, while the card it belongs to was the last one.
+    /// @param stopPending - Whether a Stop is still on its way to the agent: the stopped line then says so.
     /// @returns Delivery failures first, then Stop. A restore failure precedes typing and pending Answer progress.
-    ///   Then come routine notices, the card, then `status.txt` while it
+    ///   Then come routine notices, the card, the receipt of an answer, then `status.txt` while it
     ///   is younger than 120 s, then the flow, then `status.txt` with its age mark.
     ///   The mark is set only for a non-empty sentence from `status.txt`.
     static func line(
@@ -1430,16 +1432,18 @@ enum StatusLineRule {
         statusWritten: Date?,
         now: Date,
         flowText: String?,
-        typingSentence: String
+        typingSentence: String,
+        receipt: String? = nil,
+        stopPending: Bool = false
     ) -> StatusLineChoice {
-        // The bar can hold an unread Answer long after a later delivery fails.
+        // A failed delivery stays visible even while another Answer is arriving.
         if let notDelivered {
             return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
         }
         switch mode {
         case "stopped":
             return StatusLineChoice(symbol: "stop.circle.fill",
-                                    sentence: "停止しました。ミラーの入力欄からメッセージを送ると再開します", mark: nil)
+                                    sentence: stopPending ? NavigationRule.stopping : NavigationRule.stopped, mark: nil)
         case "typing":
             if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
@@ -1453,6 +1457,7 @@ enum StatusLineRule {
             if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
             if let cardLine { return StatusLineChoice(symbol: nil, sentence: cardLine, mark: nil) }
+            if let receipt { return StatusLineChoice(symbol: nil, sentence: receipt, mark: nil) }
             // A sentence under two minutes is what was just said. After that the section's flow, when there is
             // one, is the current line and is not called old. With no flow the sentence stays and carries the mark
             let seconds = statusWritten.map { now.timeIntervalSince($0) }

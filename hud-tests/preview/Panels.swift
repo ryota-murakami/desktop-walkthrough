@@ -47,7 +47,7 @@ func runCoverMode(_ numbers: [String]) -> Never {
 extension PreviewCheck {
     // MARK: the reading panels
 
-    /// W50 to W56, in order.
+    /// The Explainer and Note checks run after the Code preview checks.
     func readingPanels() {
         showsCursorsFromAlwaysActiveAreas()
         drawsOneOutlineWidth()
@@ -55,6 +55,9 @@ extension PreviewCheck {
         copiesFromAPageAndANote()
         litsTheBookButtonOnlyInSight()
         keepsANumberInATableOnOneLine()
+        showsCodeBesideANote()
+        loadsAPageDuringAWindowQuery()
+        timesOnlyAnOpenExplainer()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -92,7 +95,7 @@ extension PreviewCheck {
     @discardableResult
     private func showNote(_ id: String, markdown: String) -> Bool {
         let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        let template = (try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)) ?? ""
+        let template = (try? String(contentsOfFile: "\(explainDir)/note-template.html", encoding: .utf8)) ?? ""
         try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
             .write(toFile: notePagePath, atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
@@ -104,6 +107,75 @@ extension PreviewCheck {
     private func clearNote() {
         try? FileManager.default.removeItem(atPath: notePath)
         reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+    }
+
+
+    /// W58 exercises a Note through WebKit, including switching between the two surfaces.
+    private func showsCodeBesideANote() {
+        // Value: protects=the Note reports its own hover without activating an editor, pins stay and
+        //   the unpinned preview closes with the Note;
+        //   fails_when=a page clear cancels a Note hover, a panel covers the Note or a button is lost;
+        //   why_new=earlier checks send dwPointer to the Explainer only;
+        //   seam=the real Note template, an injected pointer and the test pasteboard;
+        //   no_claim=opening apps or sending the real pointer
+        report.test("W58", "a Note's code opens beside it, with the same editor buttons as the page, and only its pin survives closing the Note") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            let key = "acme/shop@\(Fixture.commit):src/board/Board.tsx"
+            let table = "\(explainDir)/code/local.tsv"
+            try? "\(key)\t\(codeFilesDir)/0001.txt\n".write(toFile: table, atomically: true, encoding: .utf8)
+            defer {
+                try? FileManager.default.removeItem(atPath: table)
+                clearNote()
+                startOver()
+            }
+            let page = hover(Fixture.board)
+            let pageLabels = page?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let expected = CodeEditor.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier), last: lastCodeEditor)
+            expect.equal(pageLabels, expected.map { $0.name + " で開く" }, "page buttons")
+            startOver()
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let text = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
+
+            // Act
+            func restInNote(_ id: String) -> CodePreviewPanel? {
+                guard showNote(id, markdown: text) else { return nil }
+                let _ = noteAnswer("""
+                  (() => {
+                    const b = document.querySelector('#content a').getBoundingClientRect();
+                    dwPointer(b.left + 1, b.top + 1);
+                  })()
+                  """)
+                guard reach({ Fixture.board.isThe(self.previews.link?.0) }), let link = previews.link else { return nil }
+                movePointerAtOnce(to: CGPoint(x: link.1.midX, y: link.1.midY))
+                letTicksRun()
+                advance(0.31)
+                guard reach(within: 5, { self.previews.unpinned?.isDrawn == true }) else { return nil }
+                return previews.unpinned
+            }
+
+            // Assert
+            let preview = restInNote("board")
+            expect.equal(preview?.link?.lines, 289...307, "Note link")
+            guard let preview else { return }
+            expect.equal(preview.panel.frame.intersects(hud.notePopup.panel.frame), false, "beside the Note")
+            let labels = preview.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            expect.equal(labels, pageLabels, "Note editor buttons")
+            expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "foreground app")
+            _ = showPage(2)
+            expect.equal(previews.unpinned === preview, true, "after page change")
+            preview.copyButton.performClick(nil)
+            expect.equal(previews.pasteboard.string(forType: .string)?.split(separator: "\n").count, 19, "copied lines")
+            clearNote()
+            expect.equal(previews.unpinned == nil, true, "closed with Note")
+            let again = restInNote("again")
+            expect.equal(again != nil, true, "second Note")
+            if let again { press("コードをピン留め", in: again) }
+            clearNote()
+            expect.equal(previews.pinned.count, 1, "pin survives")
+            _ = showPage(1)
+        }
     }
 
     /// The window numbers the window server lists in front of a window.
@@ -360,6 +432,74 @@ extension PreviewCheck {
             expect.equal([unlit, switchedOn], [true, true], "the button unlit, and explain.visible still on, while the window covers the panel")
             expect.equal(forward, true, "the panel in sight and the button lit after a press")
             expect.equal(stillOn, true, "the Explainer still on screen after the press")
+        }
+    }
+
+    /// Hold the book button's window query while WebKit draws the next Explainer page.
+    private func loadsAPageDuringAWindowQuery() {
+        // Value: protects=issue 80, a slow window server cannot block a page's render report;
+        //   fails_when=refresh blocks the main thread or queues another query while one waits;
+        //   seam=the window list waits for the test to release it; no_claim=launch time or VM speed
+        report.test("W59", "the Explainer renders another page while the book button waits for the window server") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            try? FileManager.default.removeItem(atPath: explainRenderedPath)
+            let original = explainer.overlappingWindows
+            let started = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let finished = DispatchSemaphore(value: 0)
+            explainer.overlappingWindows = { _, _ in
+                started.signal()
+                // A synchronous lookup must fail the check without hanging the HUD.
+                if !Thread.isMainThread { _ = release.wait(timeout: .now() + 10) }
+                finished.signal()
+                return []
+            }
+            defer {
+                self.explainer.overlappingWindows = original
+                release.signal()
+                _ = self.showPage(1)
+            }
+            // Act
+            let waiting = reach { started.wait(timeout: .now()) == .success }
+            let rendered = showPage(2) && reach {
+                guard let data = FileManager.default.contents(atPath: explainRenderedPath),
+                      let report = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+                return report["page"] as? Int == 2
+            }
+            // Assert
+            expect.equal(waiting && rendered, true, "page 2 rendered during the query")
+            expect.equal(finished.wait(timeout: .now()) == .timedOut, true, "the query still waited")
+            expect.equal(started.wait(timeout: .now()) == .timedOut, true, "one query at a time")
+        }
+    }
+
+    /// Send two render reports from the same page with the Explainer closed, then open.
+    private func timesOnlyAnOpenExplainer() {
+        // Value: protects=issue 80, dw timing counts a restored page only when the panel is open;
+        //   fails_when=a hidden render leaves a timing mark or loses its per-build report;
+        //   seam=the Explainer's own WebKit message handler and timing files; no_claim=window coverage or launch time
+        report.test("W60", "a hidden Explainer confirms its build without counting a first page in dw timing") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            let timing = "\(scratch)/timing"
+            try? FileManager.default.createDirectory(atPath: timing, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(atPath: timing) }
+            // Act
+            settings.set("explain.visible", 0)
+            let closed = reach { !self.explainer.panel.isVisible }
+            _ = pageAnswer("window.webkit.messageHandlers.dw.postMessage({type:'rendered',page:1,buildId:'600',diagrams:0,errors:[]})")
+            let confirmed = reach { exists("\(explainRenderedDir)/600.json") }
+            settings.set("explain.visible", 1)
+            let open = reach { self.explainer.panel.isVisible }
+            _ = pageAnswer("window.webkit.messageHandlers.dw.postMessage({type:'rendered',page:1,buildId:'601',diagrams:0,errors:[]})")
+            let timed = reach { exists("\(timing)/pages/601") }
+            // Assert
+            expect.equal([closed, confirmed], [true, true], "the closed panel still confirmed its build")
+            expect.equal([open, timed], [true, true], "the open panel left a timing mark")
+            expect.equal(exists("\(timing)/pages/600"), false, "the closed panel left no timing mark")
         }
     }
 

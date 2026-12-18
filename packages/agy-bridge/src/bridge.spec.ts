@@ -42,6 +42,7 @@ import {
 import type { BridgePaths } from './types'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
+const DW_TOOLS = path.join(REPO_ROOT, 'scripts/test-tools')
 const AGY_HOOK = path.join(REPO_ROOT, 'scripts/agy-hook')
 const DW_SCRIPT = path.join(REPO_ROOT, 'scripts/dw')
 
@@ -209,7 +210,7 @@ describe("the walkthrough's timing log (issue 80)", () => {
     fs.mkdirSync(path.join(home, 'timing'))
     execFileSync('mkfifo', [ownerFile(home)])
     const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
-    const env = { ...process.env, DW_HOME: home }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home }
     const run = (event: string) =>
       execFileSync(AGY_HOOK, [event], {
         input: JSON.stringify({ ...owner, toolCall }),
@@ -1215,7 +1216,7 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     // Act
     const stdout = execFileSync(AGY_HOOK, ['PreInvocation'], {
       input: JSON.stringify({ conversationId: 'conv-owner', invocationNum: 0 }),
-      env: { ...process.env, DW_HOME: home },
+      env: { ...process.env, DW_TOOLS, DW_HOME: home },
       encoding: 'utf8',
     })
 
@@ -1923,7 +1924,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       `#!/bin/sh\necho called >> ${JSON.stringify(callsFile)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
       { mode: 0o755 },
     )
-    const env = { ...process.env, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
 
     // Act — 3 payloads that must all bypass Node and emit empty stdout for PreToolUse
     const payloads = [
@@ -1979,7 +1980,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       `#!/bin/sh\necho called >> ${JSON.stringify(callsFile)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
       { mode: 0o755 },
     )
-    const env = { ...process.env, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
     const nodeCalls = () =>
       fs.existsSync(callsFile)
         ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).length
@@ -2040,7 +2041,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       `#!/bin/sh\necho called >> ${JSON.stringify(callsFile)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
       { mode: 0o755 },
     )
-    const env = { ...process.env, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
     const nodeCalls = () =>
       fs.existsSync(callsFile)
         ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).length
@@ -2132,7 +2133,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
     const runWatchInbox = (): Promise<{ code: number | null; stdout: string }> =>
       new Promise((resolve, reject) => {
         const child = spawn(DW_SCRIPT, ['watch-inbox', '--timeout', '2'], {
-          env: { ...process.env, DW_HOME: home, DW_WATCH_POLL_INTERVAL: '0.05' },
+          env: { ...process.env, DW_TOOLS, DW_HOME: home, DW_WATCH_POLL_INTERVAL: '0.05' },
           stdio: ['ignore', 'pipe', 'pipe'],
         })
         let stdout = ''
@@ -2146,7 +2147,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
     const runPreInvocationHook = (): Promise<{ code: number | null; stdout: string }> =>
       new Promise((resolve, reject) => {
         const child = spawn(AGY_HOOK, ['PreInvocation'], {
-          env: { ...process.env, DW_HOME: home },
+          env: { ...process.env, DW_TOOLS, DW_HOME: home },
           stdio: ['pipe', 'pipe', 'pipe'],
         })
         let stdout = ''
@@ -3144,6 +3145,23 @@ describe('CodeRabbit review hardening regressions', () => {
     expect(res).toEqual({ stdout: null, exitCode: 0 })
     // Clean up directory before temp dir cleanup
     fs.rmdirSync(paths.toolRunning)
+  })
+
+  // Value: protects=waitingIdle after Stop; fails_when=a running invocation writes the idle time or the end loses it; no_claim=HUD timing
+  it('records the completed Antigravity turn for the Status bar', () => {
+    // Arrange
+    const { paths } = makeTempHome()
+    const t0 = 1_700_000_400_000
+    const idle = paths.bridge + '/idle-since'
+    const event = { conversationId: 'conv-idle', rootConversationId: 'conv-idle' }
+    activateOwner(paths, 'conv-idle', 'gen-idle', t0)
+    // Act
+    handleHookEvent('PreInvocation', { ...event, invocationNum: 0 }, paths, { now: () => t0 })
+    const during = fs.existsSync(idle)
+    handleHookEvent('Stop', event, paths, { now: () => t0 + 100 })
+    // Assert
+    expect(during).toBe(false)
+    expect(readTrimmed(idle)).toBe('1700000400100')
   })
 
   // Value: protects=Antigravity Bridge writes a distinct turnId in state.json per turn, preserves it across invocations of one turn, and clears it when idle;
@@ -4633,6 +4651,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
       ).stdout
 
     // Act
+    const go = answerTo('$DW go demo && $DW front Safari')
     const chained = answerTo('$DW start --name demo && $DW front Safari')
     const alone = answerTo('$DW start --name demo')
     const chainedBySubagent = fromSubagent('$DW start --name demo && $DW front Safari')
@@ -4644,6 +4663,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
       reason:
         'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
     }
+    expect(go).toEqual(refusal)
     expect(chained).toEqual(refusal)
     expect(alone).toBeNull()
     expect(chainedBySubagent).toEqual(refusal)

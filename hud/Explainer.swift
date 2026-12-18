@@ -539,6 +539,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private let root = NSView()
     private let grip = DragHandle()
     private let heading = NSTextField(labelWithString: "⠿ 解説")
+    let loading = NavigationLoad()
+    private var loadingNavigation: WKNavigation?
     private let pageLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let zoomLabel = NSTextField(labelWithString: "")
@@ -715,6 +717,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
         // Under the header's buttons: a corner handle over the close button would resize on a click meant to close
         pinEdgeHandles(handles, to: root, below: listButton)
+        loading.install(over: webView)
         panel.contentView = root
         // Pages that were there before this launch (a new build, the agent restarted) are not news:
         // the newest one is loaded again, and the panel stays open or closed as the user left it
@@ -818,6 +821,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let page = pages.first(where: { $0.n == n }) else {
             shown = 0
             isLoadingPage = false
+            loading.end()
+            loadingNavigation = nil
             webView.loadHTMLString("", baseURL: nil)
             updateHeader()
             onChange?(true)
@@ -830,7 +835,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             timingPageHanded(TimingRule.buildId(inPage: html))
         }
         // Read access to the whole folder: pages load the shared libraries from `vendor/`
-        webView.loadFileURL(URL(fileURLWithPath: "\(explainDir)/\(page.file)"), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
+        loading.start()
+        loadingNavigation = webView.loadFileURL(URL(fileURLWithPath: "\(explainDir)/\(page.file)"), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         updateHeader()
         onChange?(true)
     }
@@ -880,18 +886,18 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// True while the panel is open on a desktop other than the one the user is looking at.
     var isOnAnotherSpace: Bool { panel.isOnAnotherSpace }
 
-    /// Ordinary windows of other apps that overlap the panel, front to back (no menus, no Dock, no HUD surface).
-    ///
-    /// @param aboveOnly - true: only the windows in front of the panel; false: every window on screen.
-    /// @returns Their window numbers.
-    private func overlappingWindows(aboveOnly: Bool) -> [Int] {
-        guard panel.isVisible, let primary = NSScreen.screens.first,
-              let list = CGWindowListCopyWindowInfo([aboveOnly ? .optionOnScreenAboveWindow : .optionOnScreenOnly, .excludeDesktopElements],
-                                                    aboveOnly ? CGWindowID(panel.windowNumber) : kCGNullWindowID) as? [[String: Any]]
-        else { return [] }
-        // Window bounds come with the origin at the top left of the primary screen
+    /// Panel bounds in the window server's coordinates. Only the main thread reads AppKit state.
+    private var windowBounds: CGRect? {
+        guard panel.isVisible, let primary = NSScreen.main else { return nil }
         let frame = panel.frame
-        let mine = CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
+        return CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// Other apps' ordinary windows overlapping the panel, front to back. Pass a window number
+    /// to count only those above it. The preview check can hold the window server's reply.
+    var overlappingWindows: @Sendable (CGRect, CGWindowID?) -> [Int] = { mine, above in
+        let options: CGWindowListOption = [above == nil ? .optionOnScreenOnly : .optionOnScreenAboveWindow, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, above ?? kCGNullWindowID) as? [[String: Any]] else { return [] }
         let me = Int(ProcessInfo.processInfo.processIdentifier)
         return list.compactMap { info -> Int? in
             guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
@@ -904,18 +910,49 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// True when a window of another app lies over part of the panel.
-    var isCovered: Bool { !overlappingWindows(aboveOnly: true).isEmpty }
+    var isCovered: Bool {
+        guard let bounds = windowBounds else { return false }
+        return !overlappingWindows(bounds, CGWindowID(panel.windowNumber)).isEmpty
+    }
 
     /// True while the reader has the panel before them: open on the desktop they are looking at,
     /// with no window of another app over it. The book button on the bar shows this, not the switch:
     /// a panel that an app has come in front of is not "shown" to the person looking for it.
     var isInSight: Bool { panel.isVisible && panel.isOnActiveSpace && !isCovered }
 
+    private var checkingCoverage = false
+
+    /// Keep the book button current without blocking WebKit's render report on a window server query.
+    /// HUD.refresh calls this on each tick. Clicks and Prompts still check isCovered synchronously.
+    func refreshBookButton(_ button: IconButton) {
+        guard let bounds = windowBounds, panel.isOnActiveSpace else {
+            button.isActive = false
+            return
+        }
+        // A slow server gets one request at a time. Only the window list runs off the main thread.
+        guard !checkingCoverage else { return }
+        checkingCoverage = true
+        let number = CGWindowID(panel.windowNumber)
+        let query = overlappingWindows
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak button] in
+            let inSight = query(bounds, number).isEmpty
+            DispatchQueue.main.async { [weak self, weak button] in
+                guard let self else { return }
+                self.checkingCoverage = false
+                // Ignore a result for a panel the reader has since closed or moved.
+                guard self.windowBounds == bounds, self.panel.isOnActiveSpace,
+                      self.panel.windowNumber == Int(number) else { return }
+                button?.isActive = inSight
+            }
+        }
+    }
+
     /// Step behind the app the reader should look at: just below the frontmost window of another app
     /// that overlaps the panel. Where nothing overlaps there is nothing to step behind, and a panel
     /// on another desktop is out of the way already.
     func sendBehind() {
-        guard panel.level == .normal, panel.isOnActiveSpace, let front = overlappingWindows(aboveOnly: false).first else { return }
+        guard panel.level == .normal, panel.isOnActiveSpace, let bounds = windowBounds,
+              let front = overlappingWindows(bounds, nil).first else { return }
         panel.order(.below, relativeTo: front)
     }
 
@@ -969,14 +1006,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                                   of: bar, minHeight: 240, inLayout: inLayout)
     }
 
-    /// The frame saved by the last drag, if it still fits on a connected screen, cleared of a Default
+    /// The frame saved by the last drag, if it still fits on screen, cleared of a Default
     /// Layout bar so a restored panel never starts with its header behind the bar.
     private func savedFrame() -> NSRect? {
         guard let s = try? String(contentsOfFile: explainFramePath, encoding: .utf8) else { return nil }
         let v = s.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         guard v.count == 4 else { return nil }
         let r = NSRect(x: v[0], y: v[1], width: v[2], height: v[3])
-        guard NSScreen.screens.contains(where: { $0.frame.intersects(r) }) else { return nil }
+        guard NSScreen.main?.frame.intersects(r) == true else { return nil }
         return barInLayout() ? LayoutRule.cleared(r, of: barFrame(), minHeight: 240, inLayout: true) : r
     }
 
@@ -1072,8 +1109,11 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// selected (the panel never becomes key, so Command-C reaches the page through {@link PageSelection}).
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
-        // Before the switch, whose "rendered" case the explain protocol's check holds to its model as it is
-        if type == "rendered" { timingPageRendered(body["buildId"] as? String) }
+        // On resume WebKit draws even a closed Explainer. Confirm every build below, but time only the page on screen.
+        if type == "rendered", body["page"] as? Int == shown,
+           panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace {
+            timingPageRendered(body["buildId"] as? String)
+        }
         switch type {
         case "rendered":
             if let data = sanitizeRenderedReport(body) {
@@ -1124,20 +1164,28 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// New document committed: the replaced page is gone, so messages from the new page may be accepted
     /// before `didFinish` fires (inline scripts run between `didCommit` and `didFinish`).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard navigation === loadingNavigation else { return }
+        loading.end()
         isLoadingPage = false
     }
 
     /// A page finished loading: the HUD gives it back what is kept for it (see Reading.swift).
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === loadingNavigation else { return }
+        loading.end()
         isLoadingPage = false
         if shown > 0 { onPageLoaded?(shown) }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard navigation === loadingNavigation else { return }
+        loading.end()
         isLoadingPage = false
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard navigation === loadingNavigation else { return }
+        loading.end()
         isLoadingPage = false
     }
 

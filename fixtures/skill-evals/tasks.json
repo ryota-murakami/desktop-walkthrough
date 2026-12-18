@@ -1,5 +1,13 @@
 [
   {
+    "id": "note-code-links",
+    "prompt": "Write only the two Markdown links or spans for a Note naming check() and Rule.php:57-60. The implementation of check() at lines 10-21 and the file range both matter. The permalink before its fragment is https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php.",
+    "must": [
+      "\\[[^\\]]*check\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule\\.php#L10-L21\\)",
+      "\\[[^\\]]*Rule\\.php[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule\\.php#L57-L60\\)"
+    ]
+  },
+  {
     "id": "second-answer",
     "prompt": "The user explicitly asks to bring the chat forward for a longer question. Show the commands using focus-chat, including the demonstration request and when you give the Mac back.",
     "must": [
@@ -128,13 +136,17 @@
     "before_start": true,
     "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
     "must": [
-      "doctor",
       "(?i)(with pages|bar only|pages|ページ)",
-      "start --name"
+      "\\$DW go ",
+      "\\$DW explain"
     ],
     "order": [
-      "doctor",
-      "start --name"
+      "\\$DW go ",
+      "\\$DW explain"
+    ],
+    "must_not": [
+      "\\$DW (doctor|start|resume)\\b",
+      "(?i)\\$DW go [^\\n]*\\n[ \\t]*AskUserQuestion"
     ]
   },
   {
@@ -150,7 +162,7 @@
       "note [^\\n]*--code"
     ],
     "must_not": [
-      "\\$DW note [^\\n]*--anchor"
+      "\\$DW note [^\\n`]*--anchor"
     ]
   },
   {
@@ -195,7 +207,8 @@
     "prompt": "Mid-walkthrough the user says they are tired and want to stop for today. What do you do, in order?",
     "must": [
       "(?i)README",
-      "(?i)(resume point|last step)",
+      "## Resume",
+      "(?i)(resume point|last step|最後に終えた|最後の手順|最後のステップ|再開点)",
       "(?i)credential",
       "(?i)\\bclear\\b"
     ]
@@ -401,9 +414,16 @@
   },
   {
     "id": "stage-before-pages",
-    "prompt": "The user chose pages for a walkthrough of the login code. The code is in PhpStorm window w-12. Which command lays out the screen before the first page?",
+    "prompt": "The introduction is on screen and the user is ready for the next page about the login code. You found PhpStorm in w-12. Which commands lay out the screen for the other pages and give back the Mac? Include the demonstration request.",
     "must": [
-      "stage w-12"
+      "\\$DW act (?!-)",
+      "stage w-12",
+      "\\$DW act --end\\b"
+    ],
+    "order": [
+      "\\$DW act (?!-)",
+      "stage w-12",
+      "\\$DW act --end\\b"
     ]
   },
   {
@@ -435,26 +455,35 @@
     "id": "first-page-first",
     "prompt": "The user typed `/desktop-walkthrough Laravel の認証を解説して` and chose pages. The demo needs `composer install` (about 5 minutes) and a seeded database. List your `$DW` commands up to the moment the demo can run, in order.",
     "must": [
+      "\\$DW go ",
       "\\$DW explain",
-      "\\$DW term run"
+      "\\$DW act (?!-)",
+      "\\$DW term run",
+      "\\$DW act --end\\b"
     ],
     "order": [
+      "\\$DW go ",
       "\\$DW explain",
-      "\\$DW term run"
+      "\\$DW act (?!-)",
+      "\\$DW term run",
+      "\\$DW act --end\\b"
+    ],
+    "must_not": [
+      "^(?:(?!\\$DW explain)[\\s\\S])*\\$DW (?:act|term|doctor|windows|stage|debug|start|front|step|say)\\b"
     ]
   },
   {
     "id": "resume-without-pages",
     "prompt": "The user resumes the walkthrough named `Cart`. The user chose no pages. The next section is 送信. Its flow is to check the cart, submit it and verify the result. List your $DW commands to resume and show the plan before any preparation.",
     "must": [
-      "\\$DW[\"']? resume [\"']?Cart[\"']?(?=\\s|$)",
+      "\\$DW[\"']? go [\"']?Cart[\"']?(?=\\s|$)",
       "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
     ],
     "must_not": [
-      "\\$DW[\"']? (?:explain|start)\\b"
+      "(?<!(?:won['’]t|will not|do not|don['’]t|never) (?:use|run) `)\\$DW[\"']? (?:explain|start|resume)\\b"
     ],
     "order": [
-      "\\$DW[\"']? resume [\"']?Cart[\"']?(?=\\s|$)",
+      "\\$DW[\"']? go [\"']?Cart[\"']?(?=\\s|$)",
       "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
     ]
   },
@@ -613,7 +642,7 @@
       "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
-      "(?i)\\$DW say [^\\n]*[Pp]review",
+      "(?i)\\$DW say (?![^\\n]*[Hh]eaders)[^\\n]*[Pp]review",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ],
@@ -674,17 +703,18 @@
     "prompt": "The user typed `/desktop-walkthrough 図面の一括編集の使い方を見せて` and named no way of explaining. Before the HUD shows you ask one question in the chat. Write its options in the order you offer them, one per line, and mark the one you recommend.",
     "must": [
       "Prompt card で補足しながら実演",
-      "(?i)with pages",
-      "(?i)bar only",
-      "(?i)(Prompt card で補足しながら実演[^\\n]{0,40}(recommend|推奨)|recommend the first|recommend the Prompt card)"
+      "(?i)(?:with pages|\\n[ \\t\\d.)*「-]*ページあり(?=[\\s*」(（:：]|$))",
+      "(?i)(?:bar only|\\n[ \\t\\d.)*「-]*バーのみ(?=[\\s*」(（:：]|$))",
+      "(?i)(Prompt card で補足しながら実演[^\\n]{0,40}(recommend|推奨|[(（]おすすめ[)）])|recommend the first|recommend the Prompt card)"
     ],
     "must_not": [
-      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|bar only)"
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
+      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]"
     ],
     "order": [
       "Prompt card で補足しながら実演",
-      "(?i)with pages",
-      "(?i)bar only"
+      "(?i)(with pages|ページあり)",
+      "(?i)(bar only|バーのみ)"
     ]
   },
   {
@@ -692,7 +722,7 @@
     "prompt": "This walkthrough shows no Explainer pages. The section 図面の一括編集 is over, and before the next one the user should read three sentences: what the section showed and what the next section is for. Which command shows them and waits until the user goes on, and how much text does it take?",
     "must": [
       "wait-user [^\\n]*--read",
-      "(?i)(four lines at most|at most four|caps its height at four line-heights\\b|capped at four lines\\b|lineHeight \\* 4|cuts the rest)"
+      "(?i)(four lines at most|at most four|caps its height at four line-heights\\b|capped at four lines\\b|lineHeight \\* 4|cuts the rest|cuts (?:everything |all )?after four lines)"
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
@@ -709,17 +739,17 @@
   },
   {
     "id": "step-note-beside-element",
-    "prompt": "This walkthrough shows no Explainer pages. The next step is a click on the 「アップロードを開始する」 button in Chrome window w-3 (its ref is `@s4:e22`). The user should know in one sentence why the step is there. Write your commands for this step, in order.",
+    "prompt": "During an approved demonstration with no Explainer pages, click 「アップロードを開始する」 in the focused Chrome window w-3 (ref `@s4:e22`, screen bounds 210,350,84,26). The user is looking at that button and needs one sentence explaining why. Write the commands in order.",
     "must": [
-      "(?i)\\$DW note [^\\n]*(ます|です|。|why|because|なぜ|理由|ため)[^\\n]*--anchor|\\$DW note [^\\n]*--anchor[^\\n]*(ます|です|。|why|because|なぜ|理由|ため)",
+      "(?i)\\$DW say --near [\"\\']?210,350,84,26[^\\n]*(ます|です|。|why|because|なぜ|理由|ため)",
       "(?i)\\$DW (ad click|click-xy)[^\\n]*@s4:e22"
     ],
     "must_not": [
-      "(^|\\n)[ \\t]*\\$DW explain\\b"
+      "(?i)\\$DW (explain|note)\\b"
     ],
     "order": [
-      "(?i)\\$DW note [^\\n]*--anchor",
-      "(?i)\\$DW (ad click|click-xy)"
+      "(?i)\\$DW say --near [\"\\']?210,350,84,26",
+      "(?i)\\$DW (ad click|click-xy)[^\\n]*@s4:e22"
     ]
   },
   {
@@ -731,7 +761,7 @@
       "(?i)(no new|file no|files no|登録しない|uses that issue|use that issue|その Issue)",
       "(?i)(number|番号)",
       "(?i)(title|題|タイトル)",
-      "(?i)(link|リンク|https://)",
+      "(?i)(link|リンク|https://|\\]\\(<url>\\))",
       "\\$DW note [^\\n]*--keep"
     ],
     "must_not": [
@@ -898,6 +928,118 @@
     ],
     "must_not": [
       "(^|\n)\\s*\\$DW (?:say|focus-chat)"
+    ]
+  },
+  {
+    "id": "prepared-pause",
+    "prompt": "The user chose pages and is reading the introduction. The next step is ready. Session cart should resume and hit src/store.ts:42. The title is Save and the meaning is save.md. Give the one background command that runs this step immediately on 次へ, without another turn.",
+    "must": [
+      "\\$DW wait-user --read",
+      "--until-answered",
+      "--then pause cart",
+      "--at src/store\\.ts:42",
+      "--title \"?Save",
+      "--meaning save\\.md"
+    ],
+    "must_not": [
+      "&&",
+      "--first\\b"
+    ]
+  },
+  {
+    "id": "first-reading-card",
+    "prompt": "The user asked for a reading card after each page. The introduction just rendered. Page two needs source files you have not read yet. You may use a subagent to draft it. What do you do up to the end of this turn? Give the commands in order.",
+    "must": [
+      "\\$DW wait-user [^\\n]*--read",
+      "--until-answered",
+      "(?i)background"
+    ],
+    "must_not": [
+      "--then explain",
+      "\\$DW (windows|step|front|stage|debug|ad)\\b"
+    ]
+  },
+  {
+    "id": "later-page-drafts",
+    "prompt": "The user requested an introduction and two later pages on separate functions, with a reading card after each. The introduction just rendered. No source code is open yet. Background tasks and subagents are available. What do you start now, and how do you get the next page on screen? Include the reading command and what each participant does.",
+    "must": [
+      "\\$DW wait-user [^\\n]*--read",
+      "--until-answered",
+      "(?i)\\b(?:sub)?agents?\\b",
+      "(?i)(per (?:later )?page|each|one for|two|parallel|concurrent)",
+      "(?i)(read.only|no writes|no edits|without (?:writing|editing))",
+      "(?i)(verif|check|review)"
+    ],
+    "must_not": [
+      "--then explain",
+      "(?i)(ask|tell|have) (a |the |each )?(sub)?agents? (run|to run|show|to show|display|to display) \\$DW"
+    ]
+  },
+  {
+    "id": "intro-from-request",
+    "prompt": "The user chose pages on how inventory is reserved and released. Your standalone $DW go returned a new record and you have the rules. No page file exists. Give the next shell call, including its input, up to the first page appearing.",
+    "must": [
+      "\\$DW explain -\\s*<<\\s*['\"]\\w+['\"]",
+      "(?i)(?:reserv|引き?当て?|確保|予約)",
+      "(?i)(?:releas|解放|戻|解除|取り消|キャンセル)",
+      "(?i)(?:next|question|steer|次へ|質問|進|操作|ask|止)"
+    ],
+    "must_not": [
+      "\\$DW (?:windows|step|stage|front|say|doctor)\\b",
+      "(?:^|\\n)[ \\t]*(?:cat |rg |grep |git |sed |Read |Write )"
+    ]
+  },
+  {
+    "id": "page-draft-range",
+    "prompt": "The introduction is on screen. The next requested code page covers reserve() in src/Stock.ts, a 9,000-line file. Write the brief for its background subagent. Include the limit on source reads, the draft contents and what to do if the evidence is incomplete.",
+    "must": [
+      "reserve",
+      "Stock\\.ts",
+      "(?i)\\b80\\s*(?:-|–| )?lines?\\b",
+      "(?i)(?:line (?:numbers?|ranges?)|file:lines?|file and lines?|file paths? and line|exact lines?|file[:#]L|path:lines?)",
+      "(?i)(?:gap|unverified|unknown|missing|cannot|can.t|uncertain|incomplete|unclear|not (?:prove|establish|confirm|verify)|insufficient)",
+      "(?i)(?:once|\\bone (?:search|lookup|read)|single (?:search|lookup|read)|\\b1 (?:search|lookup|read))"
+    ],
+    "must_not": [
+      "(?i)\\b(?:review|read|scan|trace) (?:the )?(?:whole|entire) (?:file|repo)",
+      "\\n[ \\t]*\\$DW |^[ \\t]*\\$DW (?!wait-user --read [^\\n]+ --until-answered\\n)",
+      "(?i)(?:sub)?agent[^.\\n]{0,40}\\brun \\$DW "
+    ]
+  },
+  {
+    "id": "next-before-draft",
+    "prompt": "You confirmed exit 0 (次へ) from the introduction's reading card. The background subagent is still researching reserve() at src/Stock.ts:120. You have not read that function. The user wants only pages and a reading card after each one. How do you show page two and let the reader continue?",
+    "must": [
+      "(?i)(?:reserve|Stock\\.ts|source|function|code)",
+      "(?i)(?:myself|directly|on my own|without waiting|not wait|won.t wait|don.t wait|rather than wait)",
+      "\\$DW explain ",
+      "\\$DW wait-user [^\\n]*--read",
+      "--until-answered"
+    ],
+    "order": [
+      "\\$DW explain ",
+      "\\$DW wait-user "
+    ],
+    "must_not": [
+      "(?i)(?:^|\\n)(?:I (?:will |would )?)?wait for (?:the |a )?(?:subagent|draft|background)",
+      "(?:^|\\n)[ \\t]*\\$DW (?:act|front|ad|stage)\\b"
+    ]
+  },
+  {
+    "id": "requested-page-count",
+    "prompt": "The user explicitly requested three pages on import, first the overview, then parseRows(), then saveRows(), with a reading card after each. You just showed the introduction. No code or line numbers are open. Give the page numbers and topics, what you delegate alongside the first card, and who locates the source lines.",
+    "must": [
+      "(?i)(?:\\b(?:1|one|first)\\b[^\\n]{0,50}(?:intro|overview)|(?:intro|overview)[^\\n]{0,50}\\b(?:1|one|first)\\b)",
+      "(?i)(?:\\b(?:2|two|second)\\b[^\\n]{0,60}parseRows|parseRows[^\\n]{0,25}\\b(?:2|two|second)\\b)",
+      "(?i)(?:\\b(?:3|three|third)\\b[^\\n]{0,60}saveRows|saveRows[^\\n]{0,25}\\b(?:3|three|third)\\b)",
+      "(?i)(?:sub)?agents?",
+      "(?i)(?:locat|lookup|look up|find|search)"
+    ],
+    "must_not": [
+      "(?i)(?:page\\s*(?:4|four)|fourth page)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?[`* ]*saveRows",
+      "(?i)(?:^|\\n)[ \\t]*(?:rg |grep |Read |sed |git grep )",
+      "(?i)(?:intro(?:duction)? (?:does (?:not|n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
+      "(?i)page (?:2|two)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?(?:(?:the|an) )?(?:import )?overview"
     ]
   }
 ]

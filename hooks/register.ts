@@ -1824,6 +1824,8 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    // A queued Prompt can need several writes to clear Stop. Keep newer narration ahead of this turn.
+    const endedAt = Date.now()
     const done = await next(e)
     if (e.agentId === undefined) {
       const queued = S.queuedPrompt
@@ -1849,8 +1851,10 @@ export const register: Register = on => {
         }
       }
       if (await isActive($)) {
-        await syncToolRunning($, await paths($))
+        const p = await paths($)
+        await syncToolRunning($, p)
         await writeState($)
+        await $.fs.write(p.bridge + '/idle-since', String(endedAt)).catch(() => undefined)
         await syncFeed($).catch(() => undefined)
       }
       // The request that carried the rules may be the turn's last, with no command after it: the record on file,

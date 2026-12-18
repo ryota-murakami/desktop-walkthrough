@@ -72,6 +72,7 @@ Read every result with the pstack `/statechart` skill. For a violation it shows 
 |---|---|
 | `TakeLock`, `LockBusy` | `hold_lock "$EXPLAIN/.dw-lock" 7`, which gives up after `DW_LOCK_WAIT` ("being changed by another dw: nothing changed") |
 | `Number` | `n=$(jq -r '.current // 0' ...)`, then max + 1 for a new page. Under lock 7, `--page N` takes N or refuses the rewrite if the page is missing or its build no longer matches the expected Pause build |
+| `CancelPrepared` | A prepared page gives way to typing, a message, a replacement card or Stop before the first page write. The computed number stays local, and lock 7 is released. |
 | `RmRendered` | Pre-#10 mutant only (`Variant = "shared-rendered"`): `rm -f "$EXPLAIN/rendered.json"` before explain_build |
 | `Build` | `explain_build`: unique `buildId` embedded in `pages/NNN.html`; pages gains N; `.current` becomes N, or the shown page for a `--page` rewrite |
 | `Record` | `record_page "$n" ...` |
@@ -110,6 +111,8 @@ Fixed in GitHub issue #10: each `cmd_explain` build gets a unique `buildId` embe
 - **Assumed:** hold_lock excludes every other holder (flock). Each index.json and rendered.json write is one rename or one small write (`jq ... > part && mv`, Swift `.atomic`).
 - **Left out:**
   - File-system failures. A failing record_page leaves the page in the panel but not in the record and prints a retry command, so `RecordMatchesPanel` is claimed only for runs where no file operation fails.
+  - A `dw explain` that is ended after the panel listed the page and before the record held it (Stop on a prepared page: TERM to its process group, KILL 100 ms later; Ctrl-C). The page is then in the panel and not in the record until its mark (`.recording` in the panel's folder: page, build, record) is read under lock 7 by the wait that ended the step, or by the next `dw explain`, `dw explain --rebuild` or `dw record`: `record_pending_page` saves that one page when the panel lists it and shows the mark's build. It tries once: a page the record cannot take is named with the command that records it, and the mark goes either way, and the next `record_page` or `dw explain --clear` clears what the step left in the record's folder. A Stop after record_page's renames leaves handbook.md as it was until the next save. `CancelPrepared` is the step's own look before it writes; an end by force after it is not in the model.
+  - `record_clear` takes lock 8 twice: once to put back or remove what an ended dw left, then for the archive. Both are inside lock 7.
   - Locks 8 and 9 themselves. They are always taken inside lock 7 on these paths, and hold_lock gives up after `DW_LOCK_WAIT`, so they cannot deadlock.
   - The code cache (`explain_code_held`, lock 9). `explain_code_clear`'s own comment says a read may put an entry back after a clear, harmlessly.
   - `cmd_record`, `explain_rebuild` and `dw start`, which also take lock 7 or move the record pointer.

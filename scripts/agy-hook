@@ -32,21 +32,11 @@ read_trimmed() {
   tr -d '\r\n' < "$1" 2>/dev/null
 }
 
-# Locate a binary even when Antigravity launches hooks with a minimal GUI PATH.
-find_jq() {
-  local candidate
-  if candidate=$(command -v jq 2>/dev/null); then
-    printf '%s' "$candidate"
-    return 0
-  fi
-  for candidate in /opt/homebrew/bin/jq /usr/local/bin/jq /usr/bin/jq; do
-    if [ -x "$candidate" ]; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
+# shellcheck source=/dev/null
+source "$SKILL_DIR/scripts/tools" || exit 1
+
+# Start the shared build before the first request, without holding this event's input.
+if [ "$EVENT" = SessionStart ]; then "$SKILL_DIR/scripts/dw" build --background </dev/null; fi
 
 # Read stdin once (hooks deliver one camelCase JSON object on stdin).
 PAYLOAD=$(cat)
@@ -54,9 +44,7 @@ PAYLOAD=$(cat)
 # Print the command line of the payload's tool call: of run_command alone, empty for any other tool.
 # The user's last message is in every payload too, so a look for a command reads this, not the payload.
 command_line_of_call() {
-  local jq_bin
-  jq_bin=$(find_jq) || return 1
-  printf '%s' "$PAYLOAD" | "$jq_bin" -r 'if .toolCall.name == "run_command" then (.toolCall.args.CommandLine // "") else "" end' 2>/dev/null
+  printf '%s' "$PAYLOAD" | "$JQ_BIN" -r 'if .toolCall.name == "run_command" then (.toolCall.args.CommandLine // "") else "" end' 2>/dev/null
 }
 
 # True for a tool call that may start a walkthrough and act in one go: the one thing a session that owns no
@@ -68,12 +56,12 @@ may_start_and_act() {
   local command_line
   [ "$EVENT" = "PreToolUse" ] || return 1
   case "$PAYLOAD" in
-    *[dD][wW]*start*|*[dD][wW]*resume*) ;;
+    *[dD][wW]*go*|*[dD][wW]*start*|*[dD][wW]*resume*) ;;
     *) return 1 ;;
   esac
   command_line=$(command_line_of_call) || return 1
   case "$command_line" in
-    *[dD][wW]*start*|*[dD][wW]*resume*) ;;
+    *[dD][wW]*go*|*[dD][wW]*start*|*[dD][wW]*resume*) ;;
     *) return 1 ;;
   esac
   # A start by itself acts on nothing: only a line that can hold a second command can (one after the other, in
@@ -97,7 +85,7 @@ if [ "$EVENT" != "SessionStart" ]; then
     # (even if the owner ID appears inside `lastUserInput` or `rootConversationId`), but for the two calls the
     # bridge must refuse: an owner's subagent whose command line names dw or agent-desktop (below), and a call
     # that may start a walkthrough and act in one go (may_start_and_act).
-    elif JQ_BIN=$(find_jq); then
+    elif [ -x "$JQ_BIN" ]; then
       if IDS=$(printf '%s' "$PAYLOAD" | "$JQ_BIN" -r '[.conversationId // "", .rootConversationId // ""] | @tsv' 2>/dev/null); then
         CID="${IDS%%$'\t'*}"
         RCID="${IDS#*$'\t'}"
@@ -123,25 +111,9 @@ if [ "$EVENT" != "SessionStart" ]; then
   [ "$OURS" = 1 ] || may_start_and_act || passthrough
 fi
 
-# Locate Node even when Antigravity launches hooks with a minimal GUI PATH.
-find_node() {
-  local candidate
-  if candidate=$(command -v node 2>/dev/null); then
-    printf '%s' "$candidate"
-    return 0
-  fi
-  for candidate in /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.vite-plus/bin/node" "$HOME/.volta/bin/node"; do
-    if [ -x "$candidate" ]; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
-
-if [ ! -f "$BRIDGE_JS" ] || ! NODE_BIN=$(find_node); then
+if [ ! -f "$BRIDGE_JS" ] || [ ! -x "$NODE_BIN" ]; then
   if [ -d "$BRIDGE" ]; then
-    printf '%s [agy-hook] skipped %s: node or %s unavailable\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$EVENT" "$BRIDGE_JS" >> "$BRIDGE/errors.txt" 2>/dev/null || true
+    printf '%s [agy-hook] skipped %s: %s or %s unavailable\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$EVENT" "$NODE_BIN" "$BRIDGE_JS" >> "$BRIDGE/errors.txt" 2>/dev/null || true
   fi
   passthrough
 fi

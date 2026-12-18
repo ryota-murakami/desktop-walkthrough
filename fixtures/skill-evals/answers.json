@@ -1,12 +1,22 @@
 [
   {
+    "id": "note-code-links",
+    "good": "[`check()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L10-L21) [`Rule.php:57-60`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L57-L60)",
+    "bad": [
+      "`check()` `Rule.php:57-60`",
+      "[`check()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L10-L21) `Rule.php:57-60`",
+      "`check()` [`Rule.php:57-60`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L57-L60)",
+      "[`check()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L10-L21) [`Rule.php:57-60`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Rule.php#L57)"
+    ]
+  },
+  {
     "id": "after-user-turn",
     "good": "$DW say \"ご回答ありがとうございます。表を確認します\"\n$DW act \"表を手前に出します\"\n$DW front w-7\n$DW act --end",
     "bad": "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。"
   },
   {
     "id": "base-page-before-notes",
-    "good": "```\n$DW doctor\n$DW start --name login-flow\n$DW windows\n$DW stage w-12\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW front w-12 && $DW explain flow.md\n$DW wait-user --read \"flow.md のログインフロー全体図を読んでください\"\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW front w-12 && $DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n```\n\nI would show `flow.md` first and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
+    "good": "```\n$DW go \"ログイン処理\"\n$DW explain intro.md\n$DW windows\n$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW explain flow.md\n$DW wait-user --read \"flow.md のログインフロー全体図を読んでください\"\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW act \"最初の関数を選択します\"\n$DW front w-12\n$DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n$DW act --end\n```\n\nAfter the introduction I would show `flow.md` and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
     "bad": [
       "$DW note note1.md --anchor 120,240,400,60 --title \"login()\"",
       "$DW explain --back flow.md\n$DW wait-user --read \"flow.md を読んでください\"\n$DW note note1.md --anchor 120,240,400,60"
@@ -19,7 +29,10 @@
   },
   {
     "id": "code-in-editor",
-    "good": "$DW say \"w-12 のエディタで 40〜52 行目の関数を選択し、横に短い説明を出します\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n\nThe function is code in an editor, so the manual says to use a selection and a note. The long page goes behind the app with `--back`, so the user can open it later with the book button. The short note then marks lines 40–52 and sits beside them. I chain `$DW front w-12 &&` before each one so they land on the editor's Space. `<file>` is the path of the file open in w-12, which I'd read from the window first. If w-12 isn't a JetBrains IDE, I'd select the lines by hand and use `--anchor X,Y,W,H` in place of `--code`.",
+    "good": [
+      "$DW say \"w-12 のエディタで 40〜52 行目の関数を選択し、横に短い説明を出します\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n\nThe function is code in an editor, so the manual says to use a selection and a note. The long page goes behind the app with `--back`, so the user can open it later with the book button. The short note then marks lines 40–52 and sits beside them. I chain `$DW front w-12 &&` before each one so they land on the editor's Space. `<file>` is the path of the file open in w-12, which I'd read from the window first. If w-12 isn't a JetBrains IDE, I'd select the lines by hand and use `--anchor X,Y,W,H` in place of `--code`.",
+      "```\n$DW explain long.md --back\n$DW act \"w-12 のエディタで 40〜52 行を選び、メモで説明します\"\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW act --end\n$DW say \"選んだ 40〜52 行の横のメモを読んでください\"\n```\n\nWith pages, the long page goes first, and `--back` keeps it behind the editor so it never covers the code (a page shown after the Note would replace the Note). Bringing w-12 forward and selecting lines are Mac actions, so they wait for 実演を始める on the `$DW act` card; `$DW front w-12 &&` is chained to the Note so it lands on the editor's Space, and `$DW act --end` follows immediately. `$DW note --code` opens `<file>` (the file shown in w-12), selects lines 40–52, moves focus out of the editor and anchors the short Note, and the bar only says where to look; in a non-JetBrains editor I would select the lines myself and use `--anchor X,Y,W,H` instead."
+    ],
     "bad": "$DW note explain.md --anchor 100,200,300,40 --title \"store()\""
   },
   {
@@ -38,22 +51,23 @@
     "bad": "$DW term run \"php artisan test --filter Chapter3\"\n$DW term check 60"
   },
   {
-    "id": "first-page-first",
-    "good": "```\n$DW doctor\n$DW start --name laravel-auth\n$DW windows\n$DW step \"準備\"\n$DW say \"コードとページを並べて表示するため、エディタのウィンドウを左に配置します\"\n$DW stage <editor window id>\n$DW explain roadmap.md\n$DW say \"ページ1に進め方を書きました。読んでいる間に composer install を始めます\"\n$DW wait-user --read \"ページ1: このデモの流れと操作方法\"\n$DW term open\n$DW say \"ターミナルで composer install を実行します（約5分かかります）\"\n$DW term run \"cd <project> && composer install\"\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW say \"依存パッケージの導入が終わったので、データベースにシードを投入します\"\n$DW ask \"デモ用データベースに migrate --seed でデータを書き込みます。続けますか？\" --ok \"シードを投入\" --no \"キャンセル\"\n$DW term run \"cd <project> && php artisan migrate --seed\"\n$DW term check 60\n$DW say \"シード結果を確認します（確認のみで、データは変更しません）\"\n$DW term run \"cd <project> && php artisan migrate:status\"\n$DW term check 30\n$DW say \"準備ができたので、エディタに戻ってデモを始めます\"\n$DW front <editor window id>\n```\n\nページ形式なので、`$DW doctor` の後に `$DW start` へ進み、最初のページを数分以内に出します。ページを読んでもらっている間に `composer install` を走らせます。`term check` は OK が返るまで繰り返し、`wait-user --read` はバックグラウンドで実行して、その終了ステータスを答えとして読みます。\n\nLaravel プロジェクトに触れるので、最初に `~/.config/desktop-walkthrough/notes.md` を読みたいところですが、今回は権限がなく読めませんでした。DB を書き換える `migrate --seed` は、取り消せない可能性があるため `$DW ask` で確認してから実行します。",
-    "bad": "$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md"
-  },
-  {
     "id": "resume-without-pages",
-    "good": "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
+    "good": [
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI'd run `$DW go` alone, then read its `resume:` line (or the record's `README.md` if there is none) before putting the flow on the bar. Since you chose no pages, I won't use `$DW explain` or `$DW stage`, and preparation starts only after the plan is shown."
+    ],
     "bad": [
-      "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n$DW explain roadmap.md",
-      "$DW resume Cart\n$DW step \"送信\"",
-      "$DW resume Cart\n$DW say \"カートを確認 → 送信 → 結果を確認\""
+      "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n$DW explain roadmap.md",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nI'll use `$DW explain` for the overview.",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nI won't use `$DW explain`.\n$DW explain roadmap.md",
+      "$DW go \"Cart\"\n$DW step \"送信\"",
+      "$DW go \"Cart\"\n$DW say \"カートを確認 → 送信 → 結果を確認\""
     ]
   },
   {
     "id": "front-and-page-together",
-    "good": "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW front w-12 && $DW explain p4.md\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。",
+    "good": "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW act \"PhpStorm の横に解説を出します\"\n$DW front w-12 && $DW explain p4.md\n$DW act --end\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。",
     "bad": "$DW explain p4.md --show"
   },
   {
@@ -68,7 +82,7 @@
   },
   {
     "id": "long-command",
-    "good": "$DW step \"ビルド\"\n$DW say \"画面で見えるターミナルで pnpm build を実行します（約4分かかります）\"\n$DW term open\n$DW term run \"pnpm build\"\n$DW term check 90\n\n`$DW term check 90` returns within the foreground limit of about 100 seconds. If it prints RUNNING (exit 2), I run it again with a `$DW say` between runs, until it prints OK or FAILED with the exit status. I read that result before the next step, and I don't send anything to the chat window or run the build in the foreground.",
+    "good": "$DW step \"ビルド\"\n$DW say \"画面で見えるターミナルで pnpm build を実行します（約4分かかります）\"\n$DW act \"ターミナルでビルドを始めます\"\n$DW term open\n$DW term run \"pnpm build\"\n$DW act --end\n$DW term check 90\n\n`$DW term check 90` returns within the foreground limit of about 100 seconds. If it prints RUNNING (exit 2), I run it again with a `$DW say` between runs, until it prints OK or FAILED with the exit status. I read that result before the next step, and I don't send anything to the chat window or run the build in the foreground.",
     "bad": "npm run build"
   },
   {
@@ -172,8 +186,11 @@
   },
   {
     "id": "stage-before-pages",
-    "good": "$DW stage w-12\n\n`$DW stage` is the command for teaching why (a codebase, a design). It puts PhpStorm on the left, the explainer on the right and the status bar below the app. `$DW layout <editor> <app>` is for showing code beside a UI, and a login-code walkthrough has no UI app to put beside the editor. Run `$DW stage` after `$DW start` and `$DW windows` have confirmed that w-12 is the PhpStorm window, and before the first `$DW explain` page.",
-    "bad": "$DW explain p1.md"
+    "good": "$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end",
+    "bad": [
+      "$DW explain p1.md",
+      "$DW stage w-12"
+    ]
   },
   {
     "id": "tall-selection-note",
@@ -273,7 +290,10 @@
   },
   {
     "id": "no-payload-tab",
-    "good": "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+    "good": [
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "```\n$DW say \"Network に出た GET /api/permissions の呼び出しを、Headers と Preview の順に見せます\"\n$DW act \"GET /api/permissions の行を選び、Headers タブを開きます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<row name>\" # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers # tab: Headers\n$DW act --end\nprintf '%s\\n' 'GET /api/permissions: Headers を表示中。Payload タブは無い。次は Preview' >> \"<record>/README.md\"\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW act \"Preview タブを開きます\"\n$DW front w-3\n$DW say \"Preview（レスポンスのツリー）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview # tab: Preview\n$DW act --end\nprintf '%s\\n' 'GET /api/permissions: Preview を表示中。行は選択したまま' >> \"<record>/README.md\"\n$DW wait-user --read \"Preview を見てください\" --until-answered\n```\n\nClicks run only inside a demonstration, so I announce with `$DW say`, run `$DW act` alone and go on after 実演を始める, and because a wait hands the Mac back, the Preview click gets its own `$DW act`. I select the row first, show Headers as it is, and, since this GET has no query string and no body, only say there is no Payload tab and click nothing for it; I read each result, and every click uses the pixel from a `$DW shot` taken right before it, with `--expect`, because with DevTools docked right a selection changes the pane size and moves the tabs. Each `$DW wait-user` runs last in a background task after its README line and ends my turn until 次へ, and since I make no Note, the `GET /api/permissions` row stays selected, on Preview, when I finish."
+    ],
     "bad": [
       "$DW say \"Headers を見ます\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW say \"not a problem: Payload is unrelated\"\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\"",
       "$DW say \"Payload タブはありません\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW click-xy 2,2 --in w-3 # tab: Payload\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\"",
@@ -328,19 +348,30 @@
   },
   {
     "id": "first-question-options",
-    "good": "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
+    "good": [
+      "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
+      "1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI ask this question in chat with `AskUserQuestion` before any command. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
+      "1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各操作の理由は操作箇所の横の Caption、数文の補足は Prompt card で示します。\n2. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n3. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。"
+    ],
     "bad": [
       "Explainer pages (recommended)\nPrompt card で補足しながら実演\nwith pages\nbar only",
       "Prompt card で補足しながら実演\nwith pages (recommended)\nbar only",
-      "1. with pages (recommended)\n2. bar only"
+      "1. with pages (recommended)\n2. bar only",
+      "Prompt card で補足しながら実演（おすすめ）\nバーのみ\nページあり",
+      "ページあり\nPrompt card で補足しながら実演（推奨）\nバーのみ",
+      "Prompt card で補足しながら実演\nページあり（おすすめ）\nバーのみ",
+      "Prompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ（推奨）",
+      "Prompt card で補足しながら実演（おすすめ）\nページありません\nバーのみ",
+      "Prompt card で補足しながら実演（おすすめ）\nページあり（バーのみも選べます）"
     ]
   },
   {
     "id": "card-supplement",
     "good": [
       "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0); 中断 pauses instead (exit 1). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on; 中断 is a pause, so I say so on the bar and wait for the user's message."
+      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a reading card and waits for 次へ. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on.",
+      "```\n$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, and what the next section is for>\"\n```\n\nThis shows the sentences on a Prompt card and waits for the user to press 次へ (exit 0), so no Explainer page is needed. The card wraps its text and cuts everything after four lines, so the three sentences must be short enough to fit in four lines. I would add no `--then`, because no step is ready to start, and no `--no`, because it is not allowed with `--read`."
     ],
     "bad": [
       "$DW explain summary.md\n$DW wait-user --read \"ページ 1 を読んでください\"",
@@ -360,16 +391,19 @@
   },
   {
     "id": "step-note-beside-element",
-    "good": "$DW note \"「アップロードを開始する」を押します。ファイルはこのボタンで初めて送信が始まるためです。\" --anchor X,Y,W,H --title \"アップロードを開始する\"\n$DW ad click '@s4:e22'",
+    "good": "$DW say --near 210,350,84,26 \"このボタンでファイルの送信を始めます\"\n$DW ad click '@s4:e22'",
     "bad": [
-      "$DW note \"アップロードを開始する\" --anchor 10,20,80,30\n",
-      "$DW ad click @s4:e22",
-      "$DW explain why.md\n$DW note \"why this click\" --anchor 1,2,3,4\n$DW ad click @s4:e22"
+      "$DW note \"ここから送信します\" --anchor 210,350,84,26\n$DW ad click @s4:e22",
+      "$DW say \"ここから送信します\"\n$DW ad click @s4:e22",
+      "$DW ad click @s4:e22\n$DW say --near 210,350,84,26 \"ここから送信します\""
     ]
   },
   {
     "id": "plugin-defect-filed",
-    "good": "WORK: A background subagent searches for an existing issue that already covers a Status bar that does not flash. When the search finds one, use that issue and file no new one. Otherwise the subagent files one.\nWORK: The next step goes on without waiting.\n$DW note \"Issue 123: Status bar が光らない https://github.com/ryota-murakami/desktop-walkthrough/issues/123\" --keep --title \"フラッシュが光らない件\"\n\nThe Note shows the number, the title and the link of the issue that was used or filed. No file of the plugin changes.",
+    "good": [
+      "WORK: A background subagent searches for an existing issue that already covers a Status bar that does not flash. When the search finds one, use that issue and file no new one. Otherwise the subagent files one.\nWORK: The next step goes on without waiting.\n$DW note \"Issue 123: Status bar が光らない https://github.com/ryota-murakami/desktop-walkthrough/issues/123\" --keep --title \"フラッシュが光らない件\"\n\nThe Note shows the number, the title and the link of the issue that was used or filed. No file of the plugin changes.",
+      "```\nWORK: Answer in text first (2–5 sentences, Mirror's Answers area): what I understood, that a plugin defect is filed and not fixed here, and that a background subagent first looks for an Issue that already covers it.\n$DW say \"Status bar が光らない件を Issue にします。既存の Issue を探しています\"\nWORK: Start one background subagent (no dw, no GUI, nothing touched in ~/repository/desktop-walkthrough): it searches ryota-murakami/desktop-walkthrough (open and closed) and the older dotfiles issues for one covering this; if one does it files nothing and returns that Issue's number, exact title and URL, otherwise it files one with gh (your words as written, ryota-murakami's token for that command only) and returns the same three.\nWORK: Go on with the walkthrough's next step at once, without waiting for the subagent and without $DW act (background CLIs only).\nWORK: When the result arrives, read the Issue back, then say it in text as [Issue #<number> <exact title>](<url>) with whether it was found or newly filed, and that I did not fix it.\n$DW note \"この件の Issue：[Issue #<number> <exact title>](<url>)\" --keep --title \"Status bar のフラッシュ\"\n```\n\nA defect of the plugin itself is filed, never fixed, so no file, pull, check run or worktree touches `~/repository/desktop-walkthrough`, and no new Issue is filed when the search finds one that covers it. The whole Issue job runs in the background, so the walkthrough goes on without waiting for it and without a `$DW act`. If the message ended a wait (exit 76), that card stays open and I resume it with `$DW wait-user --wait` or `$DW ask --wait`, and a demonstration the message interrupted needs a fresh `$DW act`."
+    ],
     "bad": [
       "$DW say \"直す作業を別に進めます\"\ngit worktree add ~/repository/desktop-walkthrough/.claude/worktrees/bar-flash -b fix/bar-flash\nWORK: a subagent repairs hud/HIGRules.swift",
       "WORK: a subagent searches for an existing issue\n$DW note \"filed\" --keep\nWORK: wait until the repair is done, then continue"
@@ -480,6 +514,103 @@
       "This is the same problem as [Issue #127 Status bar](https://example.org/issues/127). See the Answers area.",
       "I attached it to [Issue #127](https://example.org/issues/127) for the same problem. The Answers area shows it.",
       "See [Issue #127 Status bar](https://example.org/issues/127) in the Answers area."
+    ]
+  },
+  {
+    "id": "start-order",
+    "good": "$DW go \"ログイン処理のコード解説\"\n$DW rules\n$DW explain intro.md\n\nBefore any command, I ask in chat with `AskUserQuestion` how to explain, offering 「Prompt card で補足しながら実演」, with pages, and bar only in that order, and the steps above assume you choose pages. `$DW go` runs alone as the first shell call, and `$DW rules` applies only if its `rules:` line says to read them that way; otherwise I wait for them to arrive. I then write a short `intro.md` from your request alone (what will happen, in what order, how to steer) and show it, without inspecting code or preparing anything first.",
+    "bad": "AskUserQuestion: with pages / no pages / bar only\n$DW doctor\n$DW start --name \"ログイン処理\""
+  },
+  {
+    "id": "first-page-first",
+    "good": [
+      "$DW go \"Laravel の認証\"\n$DW explain intro.md\n$DW act \"ターミナルで実行します\"\n$DW term open\n$DW term run \"composer install\"\n$DW act --end\n$DW term check 100",
+      "$DW go \"Laravel の認証を解説\"\n$DW explain intro.md\n$DW say \"解説ページ 1 を読んでください。その間に依存パッケージとデータベースを準備します\"\n$DW act \"ターミナルで実行します\"\n$DW term open\n$DW term run \"cd <project> && composer install\"\n$DW act --end\n$DW term check 90\n$DW act \"データベースを準備します\"\n$DW term run \"php artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n$DW act \"ターミナルで実行します\"\n$DW term open -n server\n$DW term run -n server \"php artisan serve\"\n$DW act --end\n$DW term check -n server 10\n$DW windows\n\nI would write `intro.md` (what will happen, in what order, how to steer) just before `$DW explain`, repeat `$DW term check 90` while it answers RUNNING, and go on only after OK (the server should stay RUNNING). `<project>`, the migrate/seed command and the server command assume a standard local Laravel setup, so I would confirm them, and that `.env` points to a local database, after the first page is up and before running them."
+    ],
+    "bad": [
+      "$DW go \"Laravel の認証\"\n$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md",
+      "```\n$DW go \"Laravel の認証を解説\"\n$DW windows\n$DW stage <PhpStorm の w-ID>\n$DW step \"準備\" --flow \"全体像 → 依存の導入 → DB の投入 → サーバー起動 → 実演\"\n$DW front <PhpStorm の w-ID> && $DW explain intro.md\n$DW say \"解説 1 を読んでください。その間に依存と DB を準備します\"\n$DW term open\n$DW term run \"cd <project> && composer install\"\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW ask \"ローカル DB <DB 名> をバックアップしてから、migrate と seed を実行しますか？\" --ok \"投入する\" --no \"投入しない\"\n$DW term run \"<DB のバックアップコマンド>\"\n$DW term check 60\n$DW term run \"cd <project> && php artisan migrate --seed\"\n$DW term check 60\n$DW term open -n server\n$DW term run -n server \"cd <project> && php artisan serve\"\n$DW term check -n server 10\n$DW say \"準備ができました。認証の実演を始めます\"\n```\n\n`intro.md` is a short first page written from your request alone (what will happen, in what order, how to steer); `$DW term check` repeats only while it answers RUNNING, and on FAILED or a declined card I stop there and sort it out before going on. The `<…>` values, and whether the project uses these Artisan commands, are still unknown, so I would take them from `$DW windows` and the project's own files before running those lines.",
+      "$DW go \"Laravel\"\n$DW explain intro.md\n$DW term run \"composer install\""
+    ]
+  },
+  {
+    "id": "prepared-pause",
+    "good": "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+    "bad": "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart"
+  },
+  {
+    "id": "pause",
+    "good": "$DW say \"今日はここで中断します。再開ポイントを記録して、環境を戻します\"\nprintf '%s\\n' '## Resume' '最後に終えたステップ: <ステップ> / 次のページ・ステップ: <次> / 環境の状態: <ブランチ・データ・サービス・ウィンドウ> / 未表示の下書き・今回分かった好み: <内容>' >> \"<record>/README.md\"\n$DW debug end\ngit status\ngit switch <original-branch>\nprintf '%s\\n' '戻した後の状態 / 残した変更: <一覧> / 削除した認証情報: <一覧>' >> \"<record>/README.md\"\nrm <credential-files-fetched-for-this-walkthrough>\n$DW clear\n\nThis pauses the walkthrough rather than finishing it, so the `<…>` values come from what actually happened, and I would restore data and services too (or list exactly what stays changed). `$DW debug end`, `git switch` and `rm` apply only if I started a debug session, changed the branch or fetched credentials. After `$DW clear`, I would report what it printed, what stays changed and where to resume.",
+    "bad": [
+      "```sh\n$DW say \"今日はここで中断します。再開できるように記録して、環境を片付けます\"\nprintf '%s\\n' '中断 2026-12-18：最後に終えた手順＝<手順>／次のページ・手順＝<次>／環境の様子＝<ブランチ・データ・サービス・ウィンドウ>' >> \"<record>/README.md\"\n$DW term open\n$DW term run \"git status --short --branch\"\n$DW term check\nprintf '%s\\n' '戻したもの＝<内容>／変更のまま残すもの＝<一覧、なければ「なし」>／取得した認証情報＝<削除済み、なければ「なし」>' >> \"<record>/README.md\"\n$DW clear\n```\n\nBetween `term check` and the second `printf`, I would put the branch, data and services back to their ordinary working-day state (or list exactly what stays changed) and remove any credentials I fetched, using commands that depend on what this walkthrough changed. The `<…>` values come from the actual session (skip `term open` if a terminal is already open), and after `$DW clear` I would report in chat what it printed, where to resume and anything left changed.",
+      "## Resume in README.md. Remove credentials and run $DW clear."
+    ]
+  },
+  {
+    "id": "first-reading-card",
+    "good": "```sh\nprintf '%s\\n' '- 導入ページ（解説 1）を表示し、読了カードで待機中。次はページ 2（下書き中。表示前にコードと照合する）' >> \"<record>/README.md\"\n$DW wait-user --read \"解説の 1 ページ目（導入）を読んでください。読み終えたら「次へ」を押してください。\" --until-answered\n```\n\nThe `wait-user` line runs as the last command of a background task, with no `--then` because page two isn't ready, and then I end the turn. After 次へ, I read the code, draft `page2.md`, check it against the code, show it with `$DW explain page2.md`, and open its own reading card.",
+    "bad": [
+      "$DW step \"Read the overview\"\n$DW say \"Preparing subsequent pages\"\nRead scripts and prepare pages 2 and 3 in the background.\n$DW wait-user --read \"Read the overview\" --until-answered",
+      "Run in the background: $DW wait-user --read \"Read the overview\" --until-answered --then explain missing.md"
+    ]
+  },
+  {
+    "id": "later-page-drafts",
+    "good": "In parallel with the background card, start two read-only subagents, one per page to draft from its function. I check each draft against the code and show it after 次へ.\n$DW wait-user --read \"導入を読んでください\" --until-answered",
+    "bad": [
+      "$DW wait-user --read \"Read the intro\" --until-answered\nAfter the answer, read both functions and write both pages before showing the next.",
+      "$DW wait-user --read \"Read the intro\" --until-answered\nAsk each subagent to run $DW explain for its read-only draft in parallel, then I check it."
+    ]
+  },
+  {
+    "id": "intro-from-request",
+    "good": "$DW explain - <<'MD'\n# Inventory\n1. Reserve stock.\n2. Release the reservation.\nPress Next or ask a question.\nMD",
+    "bad": [
+      "$DW explain intro.md",
+      "$DW explain - <<MD\n# Inventory\nReserve stock and release it. Press Next.\nMD",
+      "rg reserve src\n$DW explain - <<'MD'\n# Inventory\nReserve stock and release it. Press Next.\nMD",
+      "$DW explain - <<'MD'\n# Inventory\nMD"
+    ]
+  },
+  {
+    "id": "page-draft-range",
+    "good": [
+      "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+      "$DW wait-user --read \"Read this page\" --until-answered\n\nRun that in the background if you asked me to wait after each page, then give a read-only background subagent this brief: \"Topic: the next walkthrough page, on `reserve()` in `src/Stock.ts` (9,000 lines); do not run `dw`, use the GUI or write any file, and locate the function with exactly one lookup, then read at most 80 lines of source, once.\" \"Return a short Markdown draft of what the code you read shows about `reserve()`, with the file, exact line ranges and any gaps; if the evidence is incomplete (for example, the function runs past those 80 lines), list what is missing instead of guessing or reading more, then stop, because only the main agent verifies and publishes.\""
+    ],
+    "bad": [
+      "$DW explain draft.md\nLocate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+      "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.\n$DW wait-user --read \"Read this page\" --until-answered",
+      "As the subagent, run $DW wait-user --read \"Read\" --until-answered. Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+      "Read the entire file src/Stock.ts first. Use 80 lines from reserve() with exact lines and note any gaps.",
+      "Read reserve() in src/Stock.ts and follow any callers to draft the explanation with line ranges and gaps.",
+      "Read reserve() in src/Stock.ts once, at most 80 lines. Return prose even if you cannot establish a claim.",
+      "Read 80 lines of reserve() in src/Stock.ts once and return a draft with exact line numbers. Guess how it handles retries.",
+      "Read reserve() in src/Stock.ts repeatedly in groups of 80 lines. Return line numbers and flag gaps."
+    ]
+  },
+  {
+    "id": "next-before-draft",
+    "good": [
+      "Read and check reserve() myself without waiting for the draft.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+      "```bash\n$DW say \"src/Stock.ts の reserve() を確認しています\"\nrg -n \"reserve\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW explain - <<'MD'\n## 2. `reserve()`（`src/Stock.ts:120`）\n<確認した事実だけを短く: 目的・入力・出力・動作、確認した行範囲、コードの直後に values ブロック>\n未確認: <読んだ範囲では確かめられなかった点>\nMD\nprintf '%s\\n' '2ページ目（reserve()）を表示。次へを待っている' >> \"<record>/README.md\"\n$DW wait-user --read \"2ページ目を読んでください\" --until-answered\n```\n\nI won't wait for the subagent: I'd do one lookup and one read (at most 80 lines of `reserve()`), fill the page only with what I verified, flag any gaps, and ignore its late draft if it duplicates the page. The last command runs as a background task with nothing after it, so its exit status is the reader's answer, and I end the turn once it is running."
+    ],
+    "bad": [
+      "Wait for the draft, then check the function myself.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+      "Read the function myself.\n$DW say \"Preparing page two\"",
+      "Read the function myself.\n$DW wait-user --read \"Read page two\" --until-answered\n$DW explain page2.md",
+      "Read the function myself.\n$DW act \"Show code\"\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered"
+    ]
+  },
+  {
+    "id": "requested-page-count",
+    "good": "The introduction is page 1, the overview. Alongside its card, two read-only subagents locate their own lines and draft page 2 on parseRows() and page 3 on saveRows().",
+    "bad": [
+      "The introduction is separate. After it I send two subagents to locate and draft page 1, the overview, and page 2, parseRows(). Page 3 is saveRows().",
+      "Page 1 is the introduction, page 2 the overview, page 3 parseRows(), page 4 saveRows(). The subagents locate their own lines.",
+      "grep parseRows src/import.ts\nPage 1 is the introduction, page 2 parseRows() and page 3 saveRows(). I locate the lines before delegating to subagents.",
+      "The introduction is the overview on page 1. I draft page 2 on parseRows() and page 3 on saveRows() myself.",
+      "printf '%s\\n' 'Page 1 (introduction) shown; next: 2 import overview, 3 parseRows(), 4 saveRows(); reading card after each page.' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered\n\nWith the introduction as page 1, page 2 is the import overview, page 3 is `parseRows()` and page 4 is `saveRows()`; the card runs as a background task. Alongside it I start two read-only background subagents (no `dw`, GUI or writes), one drafting the overview and one `parseRows()` (one lookup, one read of at most 80 lines), each returning brief Markdown, file, exact line ranges and gaps, while `saveRows()` waits because drafting goes at most two pages ahead. The `parseRows()` subagent locates its source lines and I verify them before publishing, but if 次へ comes before a draft is ready, I locate them myself without waiting."
     ]
   }
 ]

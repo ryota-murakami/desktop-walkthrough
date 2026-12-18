@@ -120,11 +120,14 @@ func pasteIntoInput(_ text: String, of pid: pid_t) -> Int32 {
     usleep(120_000)
     post(.leftMouseDown, at: middle)
     post(.leftMouseUp, at: middle)
+    // Focus can move while the HUD reads the pasteboard. Check it again before sending.
+    func inputIsFocused() -> Bool {
+        if attribute(area, kAXFocusedAttribute) as? Bool == true { return true }
+        return attribute(app, kAXFocusedUIElementAttribute).map { CFEqual($0, area) } ?? false
+    }
     var focused = false
     for _ in 0..<20 {
-        let flag = attribute(area, kAXFocusedAttribute) as? Bool == true
-        let same = attribute(app, kAXFocusedUIElementAttribute).map { CFEqual($0, area) } ?? false
-        if flag || same { focused = true; break }
+        if inputIsFocused() { focused = true; break }
         usleep(50_000)
     }
     guard focused else {
@@ -140,7 +143,15 @@ func pasteIntoInput(_ text: String, of pid: pid_t) -> Int32 {
         FileHandle.standardError.write(Data("press: the key event could not be made\n".utf8))
         return 1
     }
-    usleep(150_000)
+    // Keep the pasteboard intact until AppKit has actually inserted the whole question.
+    for _ in 0..<40 {
+        if attribute(area, kAXValueAttribute) as? String == text { break }
+        usleep(25_000)
+    }
+    guard attribute(area, kAXValueAttribute) as? String == text, inputIsFocused() else {
+        FileHandle.standardError.write(Data("press: the focused Input box did not contain the question\n".utf8))
+        return 1
+    }
     guard key(36) else {
         FileHandle.standardError.write(Data("press: the key event could not be made\n".utf8))
         return 1

@@ -3950,7 +3950,10 @@ async function recordPause(context, name, session, backend, status, readTimeoutM
 	};
 }
 async function wait(context, args) {
-	const { values, positionals } = parsed("wait", args, { timeout: { type: "string" } });
+	const { values, positionals } = parsed("wait", args, {
+		timeout: { type: "string" },
+		json: { type: "boolean" }
+	});
 	const asked = numberOption("wait", values, "timeout", {
 		least: 0,
 		most: 86400,
@@ -4031,7 +4034,7 @@ async function wait(context, args) {
 			watched
 		};
 	}), named);
-	if ("paused" in outcome) return reportPause(context, outcome.paused, Math.max(PAUSE_READ_MIN_MS, deadline - Date.now()));
+	if ("paused" in outcome) return reportPause(context, outcome.paused, Math.max(PAUSE_READ_MIN_MS, deadline - Date.now()), values["json"] === true);
 	if ("ended" in outcome) {
 		context.print(`stopped ${outcome.ended.name}`);
 		return EXIT_FAILED;
@@ -4101,9 +4104,15 @@ function forgetPause(context, name, session) {
 		pause: null
 	});
 }
-async function reportPause(context, paused, readTimeoutMs) {
+async function reportPause(context, paused, readTimeoutMs, json) {
 	const { pause, top } = await recordPause(context, paused.name, paused.session, paused.backend, paused.status, readTimeoutMs);
-	context.print(`paused ${paused.name} ${shownFile(paused.session.project, pause.file)}:${pause.line} ${top?.label ?? ""}`.trimEnd());
+	const place = `${shownFile(paused.session.project, pause.file)}:${pause.line}`;
+	if (json) context.print(JSON.stringify({
+		name: paused.name,
+		project: paused.session.project,
+		place
+	}));
+	else context.print(`paused ${paused.name} ${place} ${top?.label ?? ""}`.trimEnd());
 	return EXIT_DONE;
 }
 async function show(context, args) {

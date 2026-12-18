@@ -13,11 +13,13 @@ claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-w
 claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
 ```
 
-Run `/desktop-walkthrough:desktop-walkthrough` with the task. Check for `bridge:   connected` when the HUD starts. For live edits on this Mac, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
+Run `/desktop-walkthrough:desktop-walkthrough` with the task. For live edits on this Mac and a check that the hooks run, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
 
 [Link Antigravity to the same checkout](references/antigravity.md#install-in-antigravity) so the HUD and the Mirror always use the same sources.
 
 ## Usage
+
+SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
 
 - **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
@@ -52,7 +54,7 @@ Numbered Markdown + Mermaid pages with reading checkmarks and inline variable va
 
 ### Code preview
 
-Hover or pin up to 4 code panels beside the Explainer with linked-line markers, copy button, and inline values.
+Hover or pin up to 4 code panels beside the Explainer or a Note, with linked-line markers, copy button, inline values, and buttons that open the local file in a running editor.
 
 ![Code preview](docs/images/code-preview.png)
 

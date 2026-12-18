@@ -191,6 +191,11 @@ struct CodePreviewRelease {
     let text: String?
 }
 
+/// The panel never needs a first click to activate it.
+private final class CodeEditorButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// One code preview: a file's code in a small panel, opened at the lines its link names.
 ///
 /// Why it exists: a page of the explainer names code by a link to its lines, and reading those lines
@@ -205,12 +210,24 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private static let buttonSide: CGFloat = 26
     /// Seconds a page is given to paint before its rows are shown anyway (its window is covered, the display sleeps).
     private static let paintWait = 0.25
-    /// Seconds a page is given to post `{type: "shown"}` before the panel treats the load as failed.
-    private static let shownWait = 5.0
+    /// Schedule the watchdog when a preview waits for its shown receipt. The acting check can
+    /// deliver that same timeout after observing the spinner, even on a busy main queue.
+    var scheduleShownTimeout: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
 
-    private enum PageState { case none, loading, ready }
+    private let loading = NavigationLoad()
+    private var loadingNavigation: WKNavigation?
+    private var failureTimer: DispatchWorkItem?
+    var isShowingFailure: Bool { page == .failed }
 
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    var fromNote = false
+    let editorRow = NSStackView()
+    private lazy var pageBottom = webView.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+    private var editors: [CodeEditor] = []
+    var editorHeight: CGFloat { editors.isEmpty ? 0 : CodePreviewLayout.header }
+    var onEditorPress: ((CodeEditor, CodePreviewContent) -> Void)?
     private let root = NSView()
     private let strip = NSView()
     private let rule = NSView()
@@ -255,7 +272,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     /// True while this panel has an active drag whose button has not yet been seen up: a lost drag cannot
     /// be re-held by a second press elsewhere inside 0.3 s.
     var isDragHeld: Bool { isDragging && dragButtonUpSince == nil }
-    private var page = PageState.none
+    private var page = CodePreviewPageState.none
     /// Number of the content sent to the page last: the page answers with it, and an answer for an older one is dropped.
     private var requestID = 0
     /// Number of web-process terminations seen while displaying the current request.
@@ -352,7 +369,9 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         copyButton.isHidden = true
         copyButton.setAccessibilityElement(false)
 
-        for view in [strip, leadGrip, grip, pathControl, linesControl, webView, copyButton, pinButton, closeButton] as [NSView] {
+        editorRow.spacing = 6
+        editorRow.orientation = .horizontal
+        for view in [strip, leadGrip, grip, pathControl, linesControl, webView, copyButton, pinButton, closeButton, editorRow] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -413,12 +432,15 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             closeButton.widthAnchor.constraint(equalToConstant: Self.buttonSide),
             closeButton.heightAnchor.constraint(equalToConstant: Self.buttonSide),
 
-            // Edge to edge under the header: the rules count the page's height from there to the panel's bottom
+            // Reserve a row below the code only when a running editor can open it.
             webView.topAnchor.constraint(equalTo: strip.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            pageBottom,
+            editorRow.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -3),
+            editorRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
         ])
+        loading.install(over: webView)
         panel.contentView = root
         applyLook()
     }
@@ -437,6 +459,30 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         pinButton.activeTint = accentColour
     }
 
+    /// Rebuild the row on reuse. Each editor gets its own icon and a VoiceOver action.
+    func showEditors(_ choices: [(CodeEditor, NSImage)]) {
+        for button in editorRow.arrangedSubviews { button.removeFromSuperview() }
+        editors = choices.map { $0.0 }
+        pageBottom.constant = -editorHeight
+        for (index, choice) in choices.enumerated() {
+            let (editor, icon) = choice
+            let button = CodeEditorButton(image: icon, target: self, action: #selector(editorTapped(_:)))
+            button.tag = index
+            button.isBordered = false
+            button.imageScaling = .scaleProportionallyDown
+            button.toolTip = "\(editor.name) で開く"
+            button.setAccessibilityLabel(button.toolTip)
+            editorRow.addArrangedSubview(button)
+            button.widthAnchor.constraint(equalToConstant: Self.buttonSide).isActive = true
+            button.heightAnchor.constraint(equalToConstant: Self.buttonSide).isActive = true
+        }
+    }
+
+    @objc private func editorTapped(_ button: NSButton) {
+        guard let content, editors.indices.contains(button.tag) else { return }
+        onEditorPress?(editors[button.tag], content)
+    }
+
     // MARK: showing
 
     /// Show `content` at `frame`: the header at once, the code as soon as the page has drawn it.
@@ -451,6 +497,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     /// @param forward - True to come in front on the desktop the reader is looking at (a preview
     ///   that follows a link); false to stay where it is among the windows (a notice whose code arrived).
     func present(_ content: CodePreviewContent, at frame: NSRect, forward: Bool) {
+        failureTimer?.cancel()
+        loading.start()
         self.content = content
         // A drag in the file shown before ends with it (the page says so too, for the redraw)
         isDragging = false
@@ -539,14 +587,14 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         case .loading:
             // Sent when the page has loaded
             break
-        case .none:
+        case .none, .failed:
             page = .loading
             // Read access to the whole folder: the page loads highlight.js from `vendor/`
-            webView.loadFileURL(URL(fileURLWithPath: codePagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
+            loadingNavigation = webView.loadFileURL(URL(fileURLWithPath: codePagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         }
     }
 
-    /// Close a wedged load if `{type: "shown"}` never arrives within {@link shownWait}.
+    /// Offer the GitHub link if the page has not sent its shown receipt within five seconds.
     private func armShownWatchdog(for id: Int) {
         shownWatchdog?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -554,7 +602,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             self.pageFailed()
         }
         shownWatchdog = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.shownWait, execute: item)
+        scheduleShownTimeout(5, item)
     }
 
     /// The page has the content in its document: show the code once the page has painted it.
@@ -563,6 +611,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         shownWatchdog = nil
         let lift = { [weak self] in
             guard let self, id == self.requestID, self.content != nil, !self.isDrawn else { return }
+            guard !self.isShowingFailure else { return }
+            self.loading.end()
             self.isDrawn = true
             self.webView.alphaValue = 1
         }
@@ -575,6 +625,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
 
     /// Take the panel off the screen and empty it; it is spare from here.
     func dismiss() {
+        failureTimer?.cancel()
+        loading.end()
         content = nil
         copyable = nil
         copyBaseLabel = ""
@@ -708,15 +760,21 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === loadingNavigation, !isShowingFailure else { return }
         page = .ready
         send()
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { pageFailed() }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { pageFailed() }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if navigation === loadingNavigation { pageFailed() }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if navigation === loadingNavigation { pageFailed() }
+    }
 
     /// The page's process ended: reload up to the per-request cap, then close so a crashing file cannot loop forever.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !isShowingFailure else { return }
         page = .none
         // The page that reported the drag and selection is gone and will never report their end
         isDragging = false
@@ -733,12 +791,23 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         }
     }
 
-    /// Without its page a preview has nothing to show: it closes, and the link opens GitHub as before.
+    /// Leave the GitHub link usable for four seconds when WebKit fails or never reports shown.
     private func pageFailed() {
+        guard !isShowingFailure else { return }
         shownWatchdog?.cancel()
         shownWatchdog = nil
-        page = .none
-        if content != nil { onClose?(self) }
+        loadingNavigation = nil
+        page = .failed
+        guard content != nil else { return }
+        webView.alphaValue = 0
+        loading.end(failure: NavigationRule.codeFailure)
+        let id = requestID
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.requestID == id, self.isShowingFailure else { return }
+            self.onClose?(self)
+        }
+        failureTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
     }
 
     /// The page reports that it has drawn a file (`{type: "shown", id}`), what is selected in it, and
@@ -768,7 +837,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
                 .flatMap { webView.screenRect(ofPage: NSRect(origin: $0, size: .zero))?.origin }
             onRelease?(self, CodePreviewRelease(selected: (body["selected"] as? Bool) == true, place: place, text: body["text"] as? String))
         case "shown":
-            guard content != nil, codePreviewMessageID(body["id"]) == requestID else { return }
+            guard !isShowingFailure, content != nil, codePreviewMessageID(body["id"]) == requestID else { return }
             reveal(requestID)
         default:
             break
@@ -853,13 +922,15 @@ final class CodePreviews {
     var usableFrame: (NSScreen) -> NSRect = { $0.frame }
 
     private weak var explainer: Explainer?
+    private weak var note: NotePopup?
+    private var linkFromNote = false
     /// Every panel made so far, in use or spare: five at most.
     private(set) var panels: [CodePreviewPanel] = []
     /// The preview that follows the pointer.
     private(set) var unpinned: CodePreviewPanel?
     /// The pinned previews, the one pinned first at the front.
     private(set) var pinned: [CodePreviewPanel] = []
-    /// The code link the explainer's page last said is under the pointer, with its place on screen.
+    /// The last code link under the pointer on either reading surface, with its box on screen.
     private(set) var link: (CodeLink, CGRect)?
     private var hover = CodePreviewHover()
     /// Hears a mouse-down in any app while there is a preview that such a click closes.
@@ -880,7 +951,23 @@ final class CodePreviews {
             self?.linkChanged(href: href, rect: rect, values: values, source: source)
         }
         explainer.onChange = { [weak self] pageLoaded in self?.explainerChanged(pageLoaded: pageLoaded) }
-        explainer.onCleared = { [weak self] in self?.closeAll() }
+        explainer.onCleared = { [weak self] in self?.clearPagePreviews() }
+    }
+
+    /// Listen to the open Note in the same hover loop as the page.
+    func attach(to note: NotePopup) {
+        self.note = note
+        note.onCodeLink = { [weak self] href, rect in self?.linkChanged(href: href, rect: rect, fromNote: true) }
+        note.onNoteChange = { [weak self] in
+            if self?.linkFromNote == true { self?.link = nil }
+            if self?.unpinned?.fromNote == true { self?.closeUnpinned() }
+        }
+    }
+
+    /// Clearing pages leaves Notes and their pins on screen.
+    private func clearPagePreviews() {
+        if !linkFromNote { link = nil }
+        for panel in panels where panel.content != nil && !panel.fromNote { close(panel) }
     }
 
     /// The explainer's page said which link is under the pointer.
@@ -893,7 +980,15 @@ final class CodePreviews {
     /// @param rect - The link's box on screen.
     /// @param values - Optional `[[row, text], ...]` debugger-style values from the page.
     /// @param source - Optional `"run" | "test" | "example"` provenance string from the page.
-    func linkChanged(href: String?, rect: CGRect, values: Any? = nil, source: Any? = nil) {
+    func linkChanged(href: String?, rect: CGRect, values: Any? = nil, source: Any? = nil, fromNote: Bool = false) {
+        // A delayed exit from the other surface must not clear a newer link.
+        if fromNote != linkFromNote {
+            guard href != nil else { return }
+            // Even the same link needs a fresh placement beside its new surface.
+            if unpinned?.fromNote != fromNote { closeUnpinned() }
+            hover = CodePreviewHover()
+            linkFromNote = fromNote
+        }
         guard settings.isOn("explain.codePreview"), let href, let parsed = parseCodeLink(href) else {
             link = nil
             return
@@ -928,7 +1023,8 @@ final class CodePreviews {
                           held: held, isCovered: isCovered) {
         case .none: break
         case let .show(link, anchor): show(link, anchor: anchor)
-        case .closeUnpinned: closeUnpinned()
+        case .closeUnpinned:
+            if unpinned?.isShowingFailure != true { closeUnpinned() }
         }
     }
 
@@ -977,7 +1073,10 @@ final class CodePreviews {
             // `dw` may still have been reading when the reader came to the link: the index is read again
             guard content.mayArrive else { continue }
             let next = Self.content(for: content.link, anchor: content.anchor)
-            if next.notice != content.notice { panel.present(next, at: frame(for: next, in: panel), forward: false) }
+            if next.notice != content.notice {
+                panel.showEditors(editorChoices(content.link))
+                panel.present(next, at: frame(for: next, in: panel), forward: false)
+            }
         }
     }
 
@@ -990,12 +1089,12 @@ final class CodePreviews {
         let wanted = page > 0 && settings.isOn("explain.visible")
         if page == 0 {
             // The pages were cleared: nothing of them stays
-            if lastPage != 0 { closeAll() }
-            link = nil
+            if lastPage != 0 { clearPagePreviews() }
+            if !linkFromNote { link = nil }
         } else if pageLoaded || (wasWanted && !wanted) {
             // The link the pointer was on is gone with its page; what the reader pinned stays
-            link = nil
-            closeUnpinned()
+            if !linkFromNote { link = nil }
+            if unpinned?.fromNote == false { closeUnpinned() }
         }
         lastPage = page
         wasWanted = wanted
@@ -1005,6 +1104,7 @@ final class CodePreviews {
     func settingChanged() {
         if settings.isOn("explain.codePreview") {
             explainer?.evaluate("window.dwRecheckCodeLink && dwRecheckCodeLink()")
+            note?.evaluate("window.dwRecheckCodeLink && dwRecheckCodeLink()")
             return
         }
         link = nil
@@ -1018,13 +1118,7 @@ final class CodePreviews {
         for panel in panels {
             panel.applyZoom(zoom)
             guard let content = panel.content else { continue }
-            if panel.isPinned {
-                let visible = (panel.panel.screen ?? NSScreen.main).map(usableFrame) ?? panel.panel.frame
-                let size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible, room: panel.panel.frame.width, minRows: content.minRows)
-                panel.place(codePreviewResized(panel.panel.frame, to: size, visible: visible))
-            } else {
-                panel.place(frame(for: content, in: panel))
-            }
+            panel.place(frame(for: content, in: panel))
         }
     }
 
@@ -1090,6 +1184,71 @@ final class CodePreviews {
         }
     }
 
+
+    /// A page only supplies a GitHub link. Resolve the editor destination from dw's
+    /// private cache whenever the link opens or a button is pressed.
+    private static func localFile(_ link: CodeLink) -> String? {
+        func table(_ name: String) -> String {
+            guard let data = readPlainFile(atPath: "\(explainDir)/code/\(name).tsv", maxBytes: 4_194_304) else { return "" }
+            return String(decoding: data, as: UTF8.self)
+        }
+        return link.localFile(clones: table("clones"), local: table("local"))
+    }
+
+    /// A hover only reads the list and icons. No file goes to an editor until a press.
+    private func editorChoices(_ link: CodeLink) -> [(CodeEditor, NSImage)] {
+        guard Self.localFile(link) != nil else { return [] }
+        let apps = NSWorkspace.shared.runningApplications
+        return CodeEditor.running(apps.compactMap(\.bundleIdentifier), last: lastCodeEditor).compactMap { editor in
+            guard let app = apps.first(where: { $0.bundleIdentifier == editor.bundleID }), let icon = app.icon else { return nil }
+            return (editor, icon)
+        }
+    }
+
+    /// Recheck the file and linked code off the HUD thread, then hand the absolute path
+    /// to the selected running app. A stale button or a failed launcher gets a notice.
+    private func openEditor(_ editor: CodeEditor, content: CodePreviewContent) {
+        let failure = "\(editor.name) で開けませんでした"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let file = Self.localFile(content.link), FileManager.default.isReadableFile(atPath: file) else {
+                DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
+                return
+            }
+            let local = readPlainFile(atPath: file, maxBytes: codeFileLimit).flatMap { String(data: $0, encoding: .utf8) }
+            let matched = local.flatMap { codeEditorLine(text: content.text, lines: content.link.lines, local: $0) }
+            let line = matched ?? content.link.lines?.lowerBound ?? 1
+            DispatchQueue.main.async { [weak self] in
+                guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == editor.bundleID }),
+                      !app.isTerminated, let bundle = app.bundleURL else { self?.note?.showNotice(failure); return }
+                let task = Process()
+                task.executableURL = bundle.appendingPathComponent(editor.launcher.path)
+                task.arguments = editor.arguments(file: file, line: line)
+                // An editor terminal can set this to route any CLI to its own remote window.
+                var environment = ProcessInfo.processInfo.environment
+                environment.removeValue(forKey: "VSCODE_IPC_HOOK_CLI")
+                task.environment = environment
+                task.standardInput = FileHandle.nullDevice
+                task.standardOutput = FileHandle.nullDevice
+                task.standardError = FileHandle.nullDevice
+                task.terminationHandler = { [weak self] process in
+                    if process.terminationStatus != 0 {
+                        DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
+                    }
+                }
+                do {
+                    try task.run()
+                    // Some launchers reuse a hidden window without activating its app.
+                    app.activate(options: [])
+                    if matched == nil && content.link.lines != nil {
+                        self?.note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
+                    }
+                } catch {
+                    self?.note?.showNotice(failure)
+                }
+            }
+        }
+    }
+
     /// Show a link's code in the preview that follows the pointer, in place of what it showed.
     private func show(_ link: CodeLink, anchor: CGRect) {
         // A state folder written by an older `dw` has no page for the preview: the link opens GitHub as before
@@ -1097,6 +1256,8 @@ final class CodePreviews {
         let content = Self.content(for: link, anchor: anchor)
         let panel = unpinned ?? sparePanel()
         unpinned = panel
+        panel.fromNote = linkFromNote
+        panel.showEditors(editorChoices(link))
         panel.present(content, at: frame(for: content, in: panel), forward: true)
         hearClicks()
     }
@@ -1111,18 +1272,26 @@ final class CodePreviews {
     private func frame(for content: CodePreviewContent, in panel: CodePreviewPanel) -> NSRect {
         let zoom = CGFloat(settings.value("explain.zoom"))
         let current = panel.panel.frame
-        guard !panel.isPinned, let explainer, let visible = (explainer.panel.screen ?? NSScreen.main).map(usableFrame) else {
+        let owner = panel.fromNote ? note?.panel : explainer?.panel
+        guard !panel.isPinned, let owner, let visible = (owner.screen ?? NSScreen.main).map(usableFrame) else {
             let visible = (panel.panel.screen ?? NSScreen.main).map(usableFrame) ?? current
-            let size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible, room: current.width, minRows: content.minRows)
+            var size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible, room: current.width, minRows: content.minRows)
+            size.height += panel.editorHeight
             return codePreviewResized(current, to: size, visible: visible)
         }
-        let beside = explainer.panel.frame
-        let size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible,
+        let beside = owner.frame
+        var size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible,
                                    room: codePreviewRoom(explainer: beside, visible: visible).room, minRows: content.minRows)
+        size.height += panel.editorHeight
+        // The page's fallback can cover its other rows. Leave every row of a Note clear.
+        if panel.fromNote, codePreviewRoom(explainer: beside, visible: visible).side == nil {
+            return popupFrame(size: size, anchor: beside, visible: visible, sides: [.below, .above],
+                              gap: CodePreviewLayout.gap, minHeight: 0)
+        }
         return codePreviewFrame(size: size, link: content.anchor,
                                 firstLinkedRowOffset: codePreviewRowOffset(rowsAbove: content.rowsAboveLinked, zoom: zoom),
                                 explainer: beside, visible: visible, taken: pinned.map(\.panel.frame),
-                                minHeight: codePreviewHeight(rows: content.minRows, zoom: zoom))
+                                minHeight: codePreviewHeight(rows: content.minRows, zoom: zoom) + panel.editorHeight)
     }
 
     /// A panel that shows nothing: one made before, or a new one.
@@ -1130,6 +1299,7 @@ final class CodePreviews {
         if let spare = panels.first(where: { $0.content == nil }) { return spare }
         let panel = CodePreviewPanel()
         panel.onPin = { [weak self] in self?.pinPressed($0) }
+        panel.onEditorPress = { [weak self] in self?.openEditor($0, content: $1) }
         panel.onClose = { [weak self] in self?.close($0) }
         panel.onDragged = { [weak self] in self?.pin($0) }
         panel.onOpen = { [weak self] link in

@@ -168,7 +168,9 @@ test('a header that cannot be sent is refused without quoting it', () => {
 test('a headers file must be mode 0600, and its content is never quoted', () => {
   // Arrange
   const headersFile = path.join(folder, 'headers.json')
-  fs.writeFileSync(headersFile, '{"X-Test":"h-123"}', { mode: 0o644 })
+  fs.writeFileSync(headersFile, '{"X-Test":"h-123"}')
+  // A restrictive umask can turn mode 0644 into 0600 at creation and skip the refusal.
+  fs.chmodSync(headersFile, 0o644)
   const brokenFile = path.join(folder, 'broken.json')
   fs.writeFileSync(brokenFile, '{"X-Test": h-123', { mode: 0o600 })
 

@@ -41,12 +41,13 @@ func runEditorModeIfAsked() {
         guard AXUIElementCopyElementAtPosition(system, x, y, &hit) == .success, let hit else { exit(1) }
         guard let name = clickTargetName({ axValue(hit, $0) as? String }) else { exit(1) }
         var hitPID: pid_t = 0
-        guard AXUIElementGetPid(hit, &hitPID) == .success, let screen = NSScreen.screens.first else { exit(2) }
+        guard AXUIElementGetPid(hit, &hitPID) == .success else { exit(2) }
         let app = AXUIElementCreateApplication(pid)
         let owner = axValue(hit, kAXWindowAttribute)
         let focused = axValue(app, kAXFocusedWindowAttribute)
         // This mode exits before main starts AppKit. Without an application the window lookup returns 0.
         NSApplication.shared.setActivationPolicy(.prohibited)
+        guard let screen = NSScreen.main else { exit(2) }
         // AX uses the top left of the primary display. AppKit uses its bottom left.
         let point = NSPoint(x: CGFloat(x), y: screen.frame.maxY - CGFloat(y))
         let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)

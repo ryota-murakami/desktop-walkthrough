@@ -25,10 +25,10 @@ See [PR #142](https://github.com/ryota-murakami/desktop-walkthrough/pull/142) fo
 
 ## Requirements
 
-- **Runtime (macOS)**: [agent-desktop](https://github.com/vercel-labs/agent-desktop) native binary with Accessibility permission (`System Settings -> Privacy & Security -> Accessibility`), `jq`, Xcode Command Line Tools (`swiftc`), and `Terminal.app` (for `dw term`). Optional: `python3` (renders WAV sound effects; without it the HUD runs silently). Check with `scripts/dw doctor`.
-- **Antigravity (Gemini) runtime**: Node `>=22` on `PATH` for `scripts/agy-hook` -> committed `packages/agy-bridge/dist/bridge.mjs` (zero `node_modules` required at runtime).
-- **`dw debug` runtime (optional)**: Node `>=22` on `PATH` for the committed `packages/debug/dist/debug.mjs` (zero `node_modules`), and PhpStorm with its built-in MCP server on (`Settings | Tools | MCP Server`; it has the Debugger MCP Toolset). `scripts/dw doctor` says whether it answers.
-- **Code previews on GitHub links (optional)**: `git` (reads matching local clones without fetching) and `gh` (fallback when no local clone matches). `DW_CODE_WAIT` (default `10` s, max `300` s) bounds each `gh` call; `DW_CODE_BUDGET` (default `20` s) bounds total code-read time per command (`dw explain`, `dw explain --rebuild`, `dw resume`). Cached files live in `~/.local/state/desktop-walkthrough/explain/code/` (`0700`/`0600`), skip reading when `explain.codePreview` is off, and are cleared by `dw explain --clear`, `dw explain --clear-code`, `dw start`, and `dw end`.
+- **Runtime (macOS)**: [agent-desktop](https://github.com/vercel-labs/agent-desktop) native binary with Accessibility permission (`System Settings -> Privacy & Security -> Accessibility`), `jq`, Xcode Command Line Tools (`swiftc`), and `Terminal.app` (for `dw term`). `python3` renders the WAV sound effects. `scripts/tools` lists the paths for `scripts/dw`, `scripts/agy-hook` and `scripts/dw-bench`. `dw go` and `scripts/dw doctor` stop at the first missing executable and name it. Checks set `DW_TOOLS` to `scripts/test-tools` for their stand-ins.
+- **Antigravity (Gemini) runtime**: Node `>=22` at `NODE_BIN` in `scripts/tools` for `scripts/agy-hook` -> committed `packages/agy-bridge/dist/bridge.mjs` (zero `node_modules` required at runtime).
+- **`dw debug` runtime (optional)**: Node `>=22` at `NODE_BIN` in `scripts/tools` for the committed `packages/debug/dist/debug.mjs` (zero `node_modules`), and PhpStorm with its built-in MCP server on (`Settings | Tools | MCP Server`; it has the Debugger MCP Toolset). `scripts/dw doctor` says whether it answers.
+- **Code previews on GitHub links (optional)**: `git` (reads matching local clones without fetching) and `gh` (fallback when no local clone matches). `DW_CODE_WAIT` (default `10` s, max `300` s) bounds each `gh` call; `DW_CODE_BUDGET` (default `20` s) is the time after which a command starts no further code read (`dw note`, `dw explain`, `dw explain --rebuild`, `dw resume`); a read already under way still ends at its own limit. Cached files live in `~/.local/state/desktop-walkthrough/explain/code/` (`0700`/`0600`), skip reading when `explain.codePreview` is off, and are cleared by `dw explain --clear` (unless a Note still has GitHub links), `dw explain --clear-code`, `dw start`, and `dw end`.
 - **Screen-capture & real-pointer checks**: `scripts/hud-acting-check` (for `R` window captures; `--no-screen` skips `R`), `scripts/hud-preview-check --captures`, `scripts/hud-preview-pointer-check --captures`, and `scripts/check --screen` require Screen Recording permission for the terminal (`System Settings -> Privacy & Security -> Screen & System Audio Recording`). `scripts/hud-preview-pointer-check` (opt-in `CGEvent` check, excluded from `scripts/check --screen`) also requires Accessibility permission and hands-off or VM execution. `scripts/hud-mirror-pointer-check` posts clicks and keys to the whole screen session, and `scripts/hud-typing-bench` posts keys the same way and loads every core: run them in CI (the job `mirror-pointer`) or a VM only.
 - **Development (packages & hooks)**: Node `>=22.12` and `pnpm` (`pnpm@12.21.0`; run `pnpm install`, then `pnpm verify` or `pnpm check`). A walkthrough needs neither: Claude Code runs the hooks as they are, and Antigravity and `dw debug` need only Node `>=22` (no `pnpm` or `node_modules`) because built artifacts (`packages/mirror/dist/index.html`, `packages/handout/dist/*`, `packages/agy-bridge/dist/bridge.mjs`, `packages/debug/dist/debug.mjs`) are committed.
 - **Runtime state & records**: built HUD binaries (`StatusHUD`, `HandoutRenderer`), `settings.json`, logs, the Draft of the Mirror's Input box (`mirror-draft.txt`), and `dw debug`'s state (`debug/`: sessions, layout, the Debug browser's Chrome profile) live in `~/.local/state/desktop-walkthrough/` (never in this repo). Recorded walkthroughs live in `~/.config/desktop-walkthrough/walkthroughs/`.
@@ -47,7 +47,7 @@ claude plugin list --json | jq '.[] | select(.id | startswith("desktop-walkthrou
 
 Expect only `desktop-walkthrough@desktop-walkthrough`, enabled. Check that both old discovery links are absent. If the plugin fails to load, uninstall that marketplace entry and restore both links to their original folders.
 
-After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. Start `/desktop-walkthrough:desktop-walkthrough` and check that `dw start` prints `bridge:   connected`. Keep the two agent-desktop skills installed separately.
+After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. To check the hooks, run `scripts/dw start` in that session, check that it prints `bridge:   connected`, and end it with `scripts/dw end`. `dw go`, which the skill runs, returns before that line. Keep the two agent-desktop skills installed separately.
 
 For Antigravity, follow [Install in Antigravity](references/antigravity.md#install-in-antigravity). Wait for the HUD to close. Keep a backup of a previous copy and skip creating the link when it already points at this checkout.
 
@@ -58,10 +58,11 @@ For Antigravity, follow [Install in Antigravity](references/antigravity.md#insta
 | `SKILL.md`, `skills/desktop-walkthrough/SKILL.md` | Dual-harness operating manual (symlinked under `skills/`, hard cap `<= 24,000` bytes for Antigravity) |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/commands.ts`), the Rules message both bridges hand to the agent (`hooks/rules.ts`, `hooks/rulesRecord.ts`), and the Handout's masker (`hooks/secrets.ts`, which no hooks module imports) |
 | `scripts/rules` | The Rule files of a walkthrough, in the order the bridges hand them to the agent (`dw rules` lists them) |
+| `scripts/tools`, `scripts/test-tools` | The fixed paths of the programs `scripts/dw`, `scripts/agy-hook` and `scripts/dw-bench` run on this Mac, and the paths the checks take from `PATH` instead, with their stand-ins first (`DW_TOOLS`) |
 | `.antigravity-plugin/plugin.json`, `hooks.json`, `scripts/agy-hook`, `packages/agy-bridge` | Antigravity plugin manifest, root lifecycle hooks, fast-path wrapper, and committed Node ESM bridge (`dist/bridge.mjs`) |
 | `packages/protocol`, `packages/mirror`, `packages/handout`, `packages/codepreview` | Zod bridge/UI schemas, single-file Mirror page (`dist/index.html`), Handout builder/controller (`dist/`), inline HTML script specs |
 | `packages/debug`, `fixtures/debug/` | `dw debug`'s IDE side as one committed Node ESM bundle (`dist/debug.mjs`): the `DebuggerBackend` seam with its `jetbrains` backend (PhpStorm's Debugger MCP Toolset over MCP), state files, values, Pause page and Note Markdown; and the stand-in IDE and Chrome its tests and `scripts/dw-check` run against |
-| `hud/` | macOS AppKit `StatusHUD` sources (`HUD`, `Bar`, `Border*`, `Acting*`, `LayoutRules`, `HIGRules`, `Mirror*`, `MirrorFocusRules`, `InputBox`, `InputBoxRules`, `Explainer`, `CodePreview*`, `AskPrompt`, `AskNotification`, `MenuBarItem`, `Note`, `NoteRules`, `ModifierRelease`, `EditorState`, `KeyCast`, `Reading`, `Sound`, `Effects`, `Settings*`, `Controls`, `Appearance`, `PopupFrame`, `Pending`) |
+| `hud/` | macOS AppKit `StatusHUD` sources (`HUD`, `Bar`, `Border*`, `Acting*`, `LayoutRules`, `HIGRules`, `Mirror*`, `MirrorFocusRules`, `Answers`, `InputBox`, `InputBoxRules`, `InputAttachments`, `Explainer`, `CodePreview*`, `Caption`, `Navigation*`, `AskPrompt`, `AskNotification`, `MenuBarItem`, `Note`, `NoteRules`, `ModifierRelease`, `EditorState`, `KeyCast`, `Reading`, `Sound`, `Effects`, `Settings*`, `Controls`, `Appearance`, `PopupFrame`, `Pending`) |
 | `handout/main.swift`, `explainer/*.html`, `sounds/synth.py` | Offscreen WebKit `HandoutRenderer`, Explainer/Code preview/Note/Effects HTML templates, procedural WAV sound generator |
 | `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check`, `scripts/skill-eval.mjs`, `scripts/dw-bench` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`), verification runners, and the questions that check the manual (`fixtures/skill-evals/tasks.json`) |
 | `hud-tests/`, `fixtures/` | Swift unit (`unit/`), acting (`acting/`), preview (`preview/`), real-pointer (`preview-pointer/`, `mirror-pointer/`), golden (`fixtures/hud-golden/`), and link (`fixtures/code-links/links.tsv`) test suites, and the program of `scripts/hud-typing-bench` (`typing-bench/`) |
@@ -71,6 +72,7 @@ For Antigravity, follow [Install in Antigravity](references/antigravity.md#insta
 ```sh
 scripts/check                                      # Static + unit + hooks + workspace checks (add --strict for dw-check --strict)
 scripts/hud-unit                                   # Swift rule + offscreen render unit tests (no screen required)
+scripts/hud-unit --write-navigation                # Regenerate the Navigation tables of references/hud.md (U456 fails while they differ)
 scripts/dw-check --strict                          # Plumbing tests with stand-ins (0 unchecked required)
 pnpm --filter @dw/debug test                       # dw debug's backends, values and Markdown against the stand-in IDE, bridge and Chrome
 scripts/handout-check                              # Headless WebKit Handout + HUD golden checks
@@ -86,7 +88,7 @@ scripts/rules-live-check --runs 3                  # Real headless Claudes: one 
 scripts/delivery-live-check                        # A real, idle headless Claude gets three messages (a leading path, ordinary text and a question with an image path) and answers each; --before-first-tick: a message written before the Bridge's first look (asks a model: by hand)
 ```
 
-Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop.
+Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-acting-check --phase navigation`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop.
 
 ## Non-Negotiable Invariants
 
@@ -112,7 +114,7 @@ cd ~/.local/state/desktop-walkthrough && test -e layout-before/.kept && sh -c 'f
 ## Reference Pointers
 
 - **Terminology (canonical names)**: read [GLOSSARY.md](GLOSSARY.md) before naming HUD surfaces, states, or commands.
-- **What the user sees on the HUD (surfaces, bar states, Spaces, layouts)**: read [references/hud.md](references/hud.md).
+- **What the user sees on the HUD (surfaces, bar states, Navigation, Spaces, layouts)**: read [references/hud.md](references/hud.md).
 - **Cutting or moving text of `SKILL.md` or `references/`**: read "Editing the manual" in [references/developing.md](references/developing.md).
 - **HUD/bridge/test development loop & test ID index**: read [references/developing.md](references/developing.md) before changing `hud/`, `hooks/`, `scripts/dw`, or `hud-tests/`.
 - **Antigravity hooks, Reactive Wakeup (`dw watch-inbox`), and harness differences**: read [references/antigravity.md](references/antigravity.md).

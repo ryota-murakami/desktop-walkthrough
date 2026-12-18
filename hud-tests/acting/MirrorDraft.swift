@@ -18,7 +18,7 @@ extension ActingCheck {
     // MARK: K, a draft in the Mirror's Input box
 
     /// The line while the box has the keyboard.
-    private var typingLine: String { "入力中のため、エージェントの画面操作は待機しています" }
+    private var typingLine: String { "入力中：Enter で送信。画面操作は待機中です" }
     /// The line while a draft waits.
     /// The check runs with no shortcut that summons the Mirror (settings.json: mirror.summonKey 0), so the line names none.
     private var draftNotice: String { "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます" }
@@ -280,7 +280,7 @@ extension ActingCheck {
         if !FileManager.default.fileExists(atPath: inboxPath) { FileManager.default.createFile(atPath: inboxPath, contents: nil) }
         try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
         hud.askOK.performClick(nil)
-        w115.equal(hud.label.stringValue, "「続ける」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's line after a press that was not sent, while typing")
+        w115.equal(hud.label.stringValue, "「続ける」を送れませんでした。もう一度押してください", "the bar's line after a press that was not sent, while typing")
         w115.equal(exists(typingPath), true, "typing while that line shows")
         try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
         for path in [askPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }

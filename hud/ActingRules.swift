@@ -277,7 +277,7 @@ enum SettingsValueRule {
 ///
 /// Here, with Foundation only, so the unit tests can replay a sequence of states through
 /// {@link ActivityRule}. {@link HUD.currentActivity} works it out on every refresh tick.
-enum Activity: String {
+enum Activity: String, CaseIterable {
     /// A demonstration is in progress. The stop button shows.
     case performing
     /// The user pressed stop.

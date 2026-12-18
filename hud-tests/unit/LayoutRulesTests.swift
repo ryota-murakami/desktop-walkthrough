@@ -239,6 +239,29 @@ func usableFrameTests(_ report: TestReport) {
         // Assert
         expect.equal(area, CGRect(x: 0, y: 70, width: 1728, height: 1023), "the usable frame")
     }
+
+    // Value: protects=a Caption stays beside a cell and below the Status bar (#130);
+    //   fails_when=the top-left conversion flips twice, negative coordinates are mishandled, or the cell is covered;
+    //   seam=the screen bounds and measured text; no_claim=AppKit focus or window order, or which display is chosen
+    report.test("U437", "a Caption stays clear of the target, also at negative coordinates, and refuses an impossible placement") { expect in
+        // Arrange
+        let available = CGRect(x: -1000, y: 0, width: 1000, height: 740)
+        let size = CGSize(width: 200, height: 40)
+        let cell = CaptionRequest(id: "1", demonstration: "demo", anchor: [-900, 80, 40, 20], text: "金額順です")
+        let edge = CaptionRequest(id: "2", demonstration: "demo", anchor: [-70, 80, 60, 20], text: "保存します")
+        // Act
+        let first = cell.target(primaryHeight: 800)
+        let second = edge.target(primaryHeight: 800)
+        // Assert
+        expect.equal(first, CGRect(x: -900, y: 700, width: 40, height: 20), "top-left points on the left display")
+        expect.equal(first.flatMap { CaptionRequest.frame(for: size, beside: $0, in: available) },
+                     CGRect(x: -850, y: 680, width: 200, height: 40), "right of a cell")
+        expect.equal(second.flatMap { CaptionRequest.frame(for: size, beside: $0, in: available) },
+                     CGRect(x: -280, y: 680, width: 200, height: 40), "left of a button at the right edge")
+        expect.equal(CaptionRequest.frame(for: size, beside: available, in: available), nil, "no free side")
+        let invalid = CaptionRequest(id: "3", demonstration: "demo", anchor: [0, 0, 0, 20], text: "幅なし")
+        expect.equal(invalid.target(primaryHeight: 800), nil, "a zero-width target")
+    }
 }
 
 /// U121 to U124: how high the Status bar's controls are.
@@ -461,41 +484,40 @@ func launchFrameTests(_ report: TestReport) {
     //   2560, 24), one more than 1 pt across a top or bottom edge, or one on a display beside the main one that is gone
     //   (touching an edge is not on it), or under it, is not on the connected displays, so its launch shows it in
     //   Default Layout and not where its stop button cannot be pressed; a bar whose top edge a display holds 24 pt or
-    //   more above its bottom edge is on it: on a second display left of the main one, 1 pt over the top edge
+    //   more above its bottom edge is on it: 1 pt over the top edge
     //   (rounding), and dragged past the right or the bottom edge too;
     //   fails_when=the rule only asks whether the frame meets a screen (as the Explainer's saved frame does), so a bar
     //   with 17 pt above the top edge passes; or it asks for the whole frame, so a bar the user dragged 20 pt past the
-    //   right edge is moved; or it reads the first display alone; or its 1 pt is missing or reaches across, so a bar
+    //   right edge is moved; or its 1 pt is missing or reaches across, so a bar
     //   touching a display it has gone from passes;
     //   why_new=every launch before restored a saved frame without asking where the screens are;
     //   seam=none, a pure function;
     //   no_claim=how placeStatusBar acts on the answer (hud-acting-check W56, W42)
-    report.test("U137", "a bar saved on a taller display, across the top edge, beside or under the displays is off them; one whose top edge a display holds is on it, past its right or bottom edge too") { expect in
-        // Arrange: the main display, 1728 x 1117, and a second one of 1920 x 1080 on its left
+    report.test("U137", "a bar saved on a taller display, across the top edge, beside or under the display is off screen; one whose top edge a display holds is on it, past its right or bottom edge too") { expect in
+        // Arrange: the main display, 1728 x 1117
         let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-        let screens = [main, CGRect(x: -1920, y: 0, width: 1920, height: 1080)]
         // Act and assert
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1392, width: 2560, height: 24), screens: screens), false,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1392, width: 2560, height: 24), screen: main), false,
                      "Default Layout of a 2560 x 1440 display, above the main one's top edge")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1110, width: 1728, height: 24), screens: screens), false,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1110, width: 1728, height: 24), screen: main), false,
                      "a bar with 17 pt of its height above the main display's top edge")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1094.5, width: 1728, height: 24), screens: screens), false,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1094.5, width: 1728, height: 24), screen: main), false,
                      "a bar 1.5 pt above the main display's top edge")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: -1.5, width: 1728, height: 24), screens: screens), false,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: -1.5, width: 1728, height: 24), screen: main), false,
                      "a 24 pt bar 1.5 pt under the main display's bottom edge: its top edge 22.5 pt up")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: -24, width: 1728, height: 24), screens: screens), false,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: -24, width: 1728, height: 24), screen: main), false,
                      "Default Layout of a display under the main one that is gone: its top edge on the bottom edge")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 1728, y: 1069, width: 1728, height: 24), screens: screens), false,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 1728, y: 1069, width: 1728, height: 24), screen: main), false,
                      "a bar on a display right of the main one that is gone, touching its right edge")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1094, width: 1728, height: 24), screens: screens), true,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1094, width: 1728, height: 24), screen: main), true,
                      "a bar 1 pt above the main display's top edge (rounding)")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1069, width: 1728, height: 24), screens: screens), true,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 0, y: 1069, width: 1728, height: 24), screen: main), true,
                      "the main display's own Default Layout, edge to edge")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: -1920, y: 1032, width: 1920, height: 24), screens: screens), true,
-                     "Default Layout of the display on the left")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 20, y: 120, width: 1728, height: 24), screens: screens), true,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: -1920, y: 1032, width: 1920, height: 24), screen: main), false,
+                     "a saved frame that ends at the left edge stays off screen")
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 20, y: 120, width: 1728, height: 24), screen: main), true,
                      "a bar dragged 20 pt past the main display's right edge")
-        expect.equal(LayoutRule.isOnScreen(CGRect(x: 100, y: -10, width: 1240, height: 60), screens: screens), true,
+        expect.equal(LayoutRule.isOnScreen(CGRect(x: 100, y: -10, width: 1240, height: 60), screen: main), true,
                      "a 60 pt bar dragged 10 pt past the main display's bottom edge")
     }
 }
@@ -655,16 +677,16 @@ func layoutEdgeTests(_ report: TestReport) {
         let wideLayout = CGRect(x: 0, y: 1069, width: 2560, height: 24)
         let narrowScreen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
         // Act
-        let recomputed = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar, screens: [narrowScreen],
+        let recomputed = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar,
                                                   place: CGPoint(x: 0, y: 1069), width: 2560, height: 24,
                                                   recordedLayoutFrame: wideLayout)
-        let dragged = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar, screens: [narrowScreen],
+        let dragged = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar,
                                                place: CGPoint(x: 20, y: 120), width: 1728, height: 24,
                                                recordedLayoutFrame: layoutBar)
-        let placeAlone = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar, screens: [narrowScreen],
+        let placeAlone = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar,
                                                   place: CGPoint(x: 244, y: 22), width: nil, height: nil,
                                                   recordedLayoutFrame: layoutBar)
-        let offScreen = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar, screens: [narrowScreen],
+        let offScreen = LayoutRule.resolveLaunch(screen: narrowScreen, layout: layoutBar,
                                                  place: CGPoint(x: 0, y: 1392), width: 2560, height: 24,
                                                  recordedLayoutFrame: nil)
         // Assert
@@ -744,7 +766,7 @@ private let oneScreen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
 
 /// Where turning Default Layout off puts the surfaces, with the main screen alone connected.
 private func offPlan(_ sets: [KeptFrames]) -> LayoutOffPlan {
-    LayoutRule.offPlan(sets: sets, screen: oneScreen, layout: layoutBar, screens: [oneScreen], layouts: [layoutBar])
+    LayoutRule.offPlan(sets: sets, screen: oneScreen, layout: layoutBar)
 }
 
 /// U290 to U296 cover the frames restored by 解除. U438 to U440 cover the result on the Status bar.
@@ -847,8 +869,7 @@ func layoutOffTests(_ report: TestReport) {
         // Act
         let none = offPlan([])
         let unmarked = offPlan([KeptFrames(whole: false, files: lastFiles), KeptFrames(whole: false, files: beforeFiles)])
-        let onNarrow = LayoutRule.offPlan(sets: [], screen: narrow, layout: CGRect(x: 0, y: 720, width: 1024, height: 24), screens: [narrow],
-                                          layouts: [CGRect(x: 0, y: 720, width: 1024, height: 24)])
+        let onNarrow = LayoutRule.offPlan(sets: [], screen: narrow, layout: CGRect(x: 0, y: 720, width: 1024, height: 24))
         // Assert
         expect.equal(none, LayoutOffPlan(bar: CGRect(x: 244, y: 22, width: 1240, height: 60), barSet: nil, explainer: .byDefault, mirror: .byDefault, promptCard: .byDefault),
                      "with no set")

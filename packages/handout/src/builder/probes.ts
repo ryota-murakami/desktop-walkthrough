@@ -33,10 +33,9 @@ export interface MeasureArgs {
 }
 
 /**
- * Probe run after a page reported: open every `<details>` (an accordion's shared name taken off, so
- * opening one closes no other), measure each diagram label by its box and by the text it holds, put
- * every details back as the author left it and take the content. Closed details lay nothing out, so
- * their labels would measure 0 (DX D9).
+ * After a page reports, return plain content at once. For diagrams, temporarily remove shared names
+ * and open every `<details>` so one cannot close another. Measure each label and its box, then restore
+ * the names and open states. Labels inside closed details would measure 0 (DX D9).
  *
  * @param args - Where the content is.
  * @returns A {@link PageMeasurement}, parsed by the builder.
@@ -47,6 +46,9 @@ export interface MeasureArgs {
 export async function measurePage(args: MeasureArgs): Promise<unknown> {
   const content = document.getElementById(args.contentId)
   if (!content) return { html: '', diagrams: [] }
+  // Only diagrams need layout. Even an empty holder must reach the diagram checks.
+  const diagramSelector = '.diagram'
+  if (!content.querySelector(diagramSelector)) return { html: content.innerHTML, diagrams: [] }
   const allDetails = Array.from(content.querySelectorAll('details'))
   const wasOpen = allDetails.map((details) => details.open)
   // Details that share a name are an accordion: opening one would close another. Each is measured
@@ -81,7 +83,7 @@ export async function measurePage(args: MeasureArgs): Promise<unknown> {
       }
       return null
     }
-    diagrams = Array.from(content.querySelectorAll('.diagram')).map((holder) => {
+    diagrams = Array.from(content.querySelectorAll(diagramSelector)).map((holder) => {
       const svg = holder.querySelector('svg')
       const labels = svg
         ? Array.from(svg.querySelectorAll('foreignObject, text')).map((label) => {

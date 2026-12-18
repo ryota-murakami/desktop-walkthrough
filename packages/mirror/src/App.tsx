@@ -1,11 +1,12 @@
 import type { TranscriptDocument } from '@dw/protocol'
-import { useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { AnswersArea, withPrompts } from './answers/AnswersArea'
 import { LiveArea } from './live/LiveArea'
+import { useReducedMotion } from './live/useReducedMotion'
 import { Transcript } from './rows/Transcript'
 import { useAnswers, useLive, useTranscript } from './store'
-import { useStickToBottom } from './terminal'
+import { isAtBottom, useStickToBottom } from './terminal'
 
 /**
  * Whether an incoming Transcript starts a fresh conversation rather than extending the current one.
@@ -52,27 +53,105 @@ export function App() {
   const live = useLive()
   const answers = useAnswers()
   const { ref: scrollRef, follow, pin } = useStickToBottom()
+  const element = useRef<HTMLDivElement | null>(null)
+  const attach = useCallback(
+    (node: HTMLDivElement | null) => {
+      element.current = node
+      scrollRef(node)
+    },
+    [scrollRef],
+  )
+  const [newRows, setNewRows] = useState(false)
+  const reducedMotion = useReducedMotion()
+  const animation = useRef<number | null>(null)
+  const cancelReturn = useCallback(() => {
+    if (animation.current !== null) cancelAnimationFrame(animation.current)
+    // A Session change can interrupt the return. The next manual scroll must still clear the button.
+    animation.current = null
+  }, [])
   const previousTranscriptRef = useRef<TranscriptDocument | undefined>(undefined)
 
   // Sync scroll before paint on every Transcript or live-area commit so layout changes never race scroll events
+  useLayoutEffect(follow)
+
   useLayoutEffect(() => {
-    const isFresh = isFreshTranscript(previousTranscriptRef.current, transcript)
+    const previous = previousTranscriptRef.current
     previousTranscriptRef.current = transcript
-    if (isFresh) {
+    if (isFreshTranscript(previous, transcript)) {
+      cancelReturn()
+      setNewRows(false)
       pin()
       return
     }
-    follow()
-  })
+    // Streaming edits can grow a Row without adding one. Compare IDs even when old Rows dropped.
+    if (
+      previous &&
+      transcript &&
+      previous !== transcript &&
+      element.current &&
+      !isAtBottom(element.current)
+    ) {
+      const ids = new Set(previous.rows.map((row) => row.id))
+      if (transcript.rows.some((row) => !ids.has(row.id))) setNewRows(true)
+    }
+  }, [transcript, pin, cancelReturn])
+
+  // Rejoin the Transcript after the reader requests it. Honor Reduce motion.
+  const reveal = useCallback(() => {
+    const target = element.current
+    if (!target) return
+    const start = performance.now()
+    const from = target.scrollTop
+    const duration = reducedMotion ? 0 : 200
+    const move = () => {
+      const fraction = duration ? (performance.now() - start) / duration : 1
+      if (fraction >= 1) {
+        pin()
+        setNewRows(false)
+        animation.current = null
+        return
+      }
+      target.scrollTop = from + (target.scrollHeight - target.clientHeight - from) * (1 - (1 - fraction) ** 3)
+      animation.current = requestAnimationFrame(move)
+    }
+    cancelReturn()
+    move()
+  }, [cancelReturn, pin, reducedMotion])
+
+  useEffect(() => {
+    const end = (event: KeyboardEvent) => {
+      if (!newRows || event.key !== 'End' || event.defaultPrevented) return
+      event.preventDefault()
+      reveal()
+    }
+    window.addEventListener('keydown', end)
+    return () => {
+      window.removeEventListener('keydown', end)
+      cancelReturn()
+    }
+  }, [cancelReturn, newRows, reveal])
 
   return (
     <div className="mirror">
-      <div ref={scrollRef} className="mirror-scroll">
-        {/* The first child is what grows; the scroll hook watches it */}
-        {transcript || answers?.prompts.length ? (
-          <Transcript key={transcript?.sessionId} rows={withPrompts(transcript?.rows ?? [], answers)} />
-        ) : (
-          <p className="mirror-empty dim dim-inactive">Waiting for the session…</p>
+      <div className="mirror-transcript">
+        <div
+          ref={attach}
+          className="mirror-scroll"
+          onScroll={(event) => {
+            if (newRows && animation.current === null && isAtBottom(event.currentTarget)) setNewRows(false)
+          }}
+        >
+          {/* The first child is what grows; the scroll hook watches it */}
+          {transcript || answers?.prompts.length ? (
+            <Transcript key={transcript?.sessionId} rows={withPrompts(transcript?.rows ?? [], answers)} />
+          ) : (
+            <p className="mirror-empty dim dim-inactive">Waiting for the session…</p>
+          )}
+        </div>
+        {newRows && (
+          <button type="button" className="new-rows" aria-label="新しい行へ移動" onClick={reveal}>
+            ↓ 新しい行
+          </button>
         )}
       </div>
       {answers && <AnswersArea key={answers.generation} document={answers} />}

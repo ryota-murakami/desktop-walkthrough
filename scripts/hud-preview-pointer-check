@@ -44,6 +44,7 @@ for argument in "$@"; do
   esac
 done
 cd "$(dirname "$0")/.." || exit 1
+export DW_TOOLS="$PWD/scripts/test-tools"
 
 # The check's last line counts the time from here, the build included
 HUD_CHECK_STARTED=$(date +%s)

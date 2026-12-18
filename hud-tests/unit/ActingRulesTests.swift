@@ -198,7 +198,7 @@ func actingRuleTests(_ report: TestReport) {
 
     report.test("U21", "VoiceOver hears one line per change: the handoff each way, and the takeover first when typing ends while the agent acts") { expect in
         // Arrange
-        let typing = "入力中のため、エージェントの画面操作は待機しています", narration = "Safari を開きます"
+        let typing = "入力中：Enter で送信。画面操作は待機中です", narration = "Safari を開きます"
         let cases: [(before: Bool, after: Bool, modeLine: String?)] = [
             (false, true, nil), (true, false, nil), (true, true, nil), (false, false, nil),
             (true, false, typing), (false, true, narration), (false, true, ""), (false, false, typing), (false, false, ""),
@@ -208,8 +208,8 @@ func actingRuleTests(_ report: TestReport) {
         // Assert
         expect.equal(lines, [
             "Claude が Mac を操作します", "Claude の操作が終わりました", "nothing", "nothing",
-            "入力中のため、エージェントの画面操作は待機しています", "Claude が Mac を操作します。Safari を開きます", "Claude が Mac を操作します",
-            "入力中のため、エージェントの画面操作は待機しています", "nothing",
+            "入力中：Enter で送信。画面操作は待機中です", "Claude が Mac を操作します。Safari を開きます", "Claude が Mac を操作します",
+            "入力中：Enter で送信。画面操作は待機中です", "nothing",
         ], "lines for: taking, giving back, no change while acting, no change at rest; typing takes the Mac away, typing ends while acting (with and without a status line), a mode changes at rest (with and without a line)")
     }
 }

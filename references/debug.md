@@ -4,6 +4,14 @@
 
 Opening and placing the Debug browser or bringing the IDE forward are demonstrations. Start with `dw act "<what to show>"`. End with `dw act --end` after the last GUI action. Ending a session that closes a Debug browser needs a demonstration too.
 
+For a prepared Pause, `dw pause <session> --at <file>:<line> --title "<title>" --meaning <file>` resumes that session, then waits for any watched session to pause. `--first` only waits. It checks the line again in `dw debug show`. It leaves focus alone. To bring the IDE forward, ask for a demonstration separately. Add `--no-page` for a Note alone. A different line shows nothing. A cut Note stays on screen. Both exit 4. A 60 s wait that finds only running sessions exits 3. Check the request and wait again with `--first`.
+
+If the next Pause is ready when a page renders, run one background wait.
+
+```sh
+$DW wait-user --read "Read the introduction" --until-answered --then pause cart --at src/store.ts:42 --title "Save" --meaning save.md
+```
+
 ## The rhythm of one Pause
 
 1. `dw say` what you are about to do in the browser. Show it in a demonstration.

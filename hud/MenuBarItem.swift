@@ -86,7 +86,7 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
 
         // Stop / resume action
         let stopHint = settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay)）" : ""
-        let stopItem = NSMenuItem(title: "\(presentation.stopTitle)\(stopHint)", action: #selector(stopTapped), keyEquivalent: "")
+        let stopItem = NSMenuItem(title: hud.stopPending ? NavigationRule.resendStop : "\(presentation.stopTitle)\(stopHint)", action: #selector(stopTapped), keyEquivalent: "")
         stopItem.target = self
         stopItem.isEnabled = presentation.stopEnabled
         menu.addItem(stopItem)

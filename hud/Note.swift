@@ -13,7 +13,7 @@ import WebKit
 let notePath = "\(explainDir)/note.json"
 /// The Note without `--keep` rendered as a page (from `explainer/note.html`), beside the explainer's `vendor/` libraries.
 let notePagePath = "\(explainDir)/note.html"
-/// Where the HUD says the Note without `--keep` is on screen (`{"id", "frame"}`): `dw note` waits for it.
+/// Where the HUD says the Note without `--keep` is on screen (`{"id", "frame", "whole"}`): `dw note` waits for it.
 let noteShownPath = "\(explainDir)/note-shown.json"
 /// The kept Notes (`dw note --keep`), each in files of its own so that `dw` and the HUD never write the
 /// same one: `<id>.json` (as `note.json`, and `closed`: the title of the oldest Note a sixth one closed)
@@ -44,7 +44,7 @@ struct HeldNote: Equatable {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = object["id"].map({ "\($0)" }), !id.isEmpty else { return nil }
         var anchor: NSRect?
-        if let v = (object["anchor"] as? [NSNumber])?.map({ CGFloat($0.doubleValue) }), v.count == 4, let primary = NSScreen.screens.first {
+        if let v = (object["anchor"] as? [NSNumber])?.map({ CGFloat($0.doubleValue) }), v.count == 4, let primary = NSScreen.main {
             // Accessibility and screenshots count from the top left; AppKit from the bottom left
             anchor = NSRect(x: v[0], y: primary.frame.height - v[1] - v[3], width: v[2], height: v[3])
         }
@@ -152,7 +152,10 @@ final class NoteRowHeader: HoverCursorView {
     func show(_ note: HeldNote, place: String?, label: String, open: Bool) {
         isOpen = open
         titleLabel.stringValue = NoteRule.shownTitle(note.row.title)
-        titleLabel.toolTip = titleLabel.stringValue
+        toolTip = open ? nil : NavigationRule.openNote
+        // A folded row's title can be cut too: its tooltip keeps the whole title, with how to open the Note under it
+        titleLabel.toolTip = open ? titleLabel.stringValue : "\(titleLabel.stringValue)\n\(NavigationRule.openNote)"
+        setAccessibilityHelp(toolTip)
         linesLabel.stringValue = note.lines.map { NoteRule.linesText($0, checked: note.linesChecked) } ?? ""
         placeLabel.stringValue = place ?? ""
         chevron.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
@@ -251,13 +254,19 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var hasRead = false
     /// The rows from top to bottom, and the Note that is open.
     private(set) var rows: [NoteRow] = []
-    private(set) var openID: String?
+    private(set) var openID: String? {
+        didSet { if oldValue != openID { onNoteChange?() } }
+    }
+    private(set) lazy var pointer = PagePointer(webView: webView)
+    var onNoteChange: (() -> Void)?
+    var onCodeLink: ((String?, NSRect) -> Void)?
     private(set) var headers: [String: NoteRowHeader] = [:]
     /// Height of each Note's page in points, once its page reported it.
     private var heights: [String: CGFloat] = [:]
     /// The frame last written to each Note's shown file: the same frame is not written again (a write
     /// into the kept Notes' folder makes the HUD read it again).
     private var lastShown: [String: NSRect] = [:]
+    private var lastWhole: [String: Bool] = [:]
     /// True from a Note's arrival until it is placed beside its anchor.
     private var placesBesideAnchor = false
     /// The Note that arrived and is not on screen yet: its first moment on screen goes into the timing log.
@@ -331,6 +340,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.configuration.userContentController.add(self, name: "dw")
         // Before the first note loads: its script goes into the pages loaded after this
         _ = selection
+        _ = pointer
         if webView.responds(to: Selector(("_setDrawsBackground:"))) { webView.setValue(false, forKey: "drawsBackground") }
         webView.isHidden = true
         root.addSubview(webView)
@@ -363,6 +373,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             readNotes()
         }
         showOrHide()
+        pointer.checkPresence()
     }
 
     /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
@@ -420,7 +431,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             guard let arrival = note(id), rows.contains(where: { $0.id == id }) else { continue }
             announce(NoteRule.arrivalAnnouncement(of: arrival.row, in: rows))
             if let closed = arrival.closed {
-                notice = (NoteRule.oldestClosedLine(title: closed), clock(), mtime(statusPath), mtime(askPath))
+                showNotice(NoteRule.oldestClosedLine(title: closed))
             }
         }
     }
@@ -444,6 +455,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             headers[id] = nil
             heights[id] = nil
             lastShown[id] = nil
+            lastWhole[id] = nil
         }
         for (index, row) in rows.enumerated() {
             let header = headers[row.id] ?? makeHeader(row.id)
@@ -516,6 +528,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             isPlacing = false
             layoutRows()
         }
+        panel.setAccessibilityHelp(nil)
         webView.loadFileURL(URL(fileURLWithPath: held.pagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
     }
 
@@ -578,7 +591,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private func placeBesideAnchor() {
         guard let id = openID, let held = note(id) else { return }
         placementAnchor = held.anchor
-        guard let screen = held.anchor.flatMap({ a in NSScreen.screens.first { $0.frame.intersects(a) } }) ?? NSScreen.main else { return }
+        guard let screen = NSScreen.main else { return }
         let visible = usableFrame(screen)
         let height = NoteRule.panelHeight(content: Double(heights[id] ?? 0), rows: rows.count, usableHeight: Double(visible.height))
         let size = NSSize(width: held.width, height: height)
@@ -634,11 +647,16 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if placementAnchor != nil, open?.anchor == placementAnchor { placeBesideAnchor() } else { reframe(animated: false) }
     }
 
-    /// The status bar's line while it says that a sixth kept Note closed the oldest.
+    /// Put a closed Note or a failed editor jump on the Status bar until the next narration.
+    func showNotice(_ line: String) {
+        notice = (line, clock(), mtime(statusPath), mtime(askPath))
+    }
+
+    /// The latest editor warning or the notice that a sixth kept Note closed the oldest.
     ///
     /// Called by {@link HUD.noteNoticeLine} (Reading.swift) for the line of the running mode.
     ///
-    /// @returns `古いメモ「…」を閉じました` for 4 s on the HUD's clock; nil after that, and once a narration
+    /// @returns The notice for 4 s on the HUD's clock, nil after that and once a narration
     ///   rewrote `status.txt`.
     func noticeLine() -> String? {
         guard let notice else { return nil }
@@ -666,7 +684,17 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The page reports the height of its text (CSS pixels) whenever it changes, and what is selected in it.
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let open = openID else { return }
+        // Ignore events queued before this Note replaced the previous one.
+        if body["type"] as? String == "codeLink", "\(body["id"] ?? "")" == open {
+            let box = codeLinkPageBox(body["rect"]).flatMap {
+                webView.screenRect(ofPage: NSRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]))
+            }
+            onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero)
+        }
         if body["type"] as? String == "selection" { selection.update(text: body["text"] as? String ?? "") }
+        if body["type"] as? String == "overflow", body["id"] as? String == open {
+            panel.setAccessibilityHelp(body["visible"] as? Bool == true ? NavigationRule.moreNote : nil)
+        }
         if body["type"] as? String == "understood", "\(body["id"] ?? "")" == open { onUnderstood?(open, title) }
         guard body["type"] as? String == "size",
               "\(body["id"] ?? "")" == open, let height = (body["height"] as? NSNumber)?.doubleValue else { return }
@@ -772,13 +800,18 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         refresh()
     }
 
-    /// Tell `dw note` where the open Note is: `{"id", "frame"}` in its own file.
+    /// Tell `dw note` where the open Note is: `{"id", "frame", "whole"}` in its own file.
     ///
     /// @param f - The panel's frame, the one a fold that runs ends at.
     private func reportShown(_ f: NSRect) {
-        guard let open = openID, let held = note(open), lastShown[open] != f || !exists(held.shownPath) else { return }
+        guard let open = openID, let held = note(open), let content = heights[open], content > 0,
+              let page = rowFrames(in: f.size).page else { return }
+        // The page reports its text height in points after zoom. Only vertical clipping matters.
+        let whole = content <= page.height + 1
+        guard lastShown[open] != f || lastWhole[open] != whole || !exists(held.shownPath) else { return }
         lastShown[open] = f
-        let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height]]
+        lastWhole[open] = whole
+        let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height], "whole": whole]
         if let data = try? JSONSerialization.data(withJSONObject: report) {
             try? data.write(to: URL(fileURLWithPath: held.shownPath), options: .atomic)
         }

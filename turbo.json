@@ -35,7 +35,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/hooks/commands.ts",
         "$TURBO_ROOT$/hooks/rules.ts",
-        "$TURBO_ROOT$/hooks/secrets.ts"
+        "$TURBO_ROOT$/hooks/rulesRecord.ts"
       ]
     },
     "@dw/agy-bridge#typecheck": {
@@ -44,7 +44,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/hooks/commands.ts",
         "$TURBO_ROOT$/hooks/rules.ts",
-        "$TURBO_ROOT$/hooks/secrets.ts"
+        "$TURBO_ROOT$/hooks/rulesRecord.ts"
       ]
     },
     "@dw/agy-bridge#test": {
@@ -53,8 +53,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/hooks/commands.ts",
         "$TURBO_ROOT$/hooks/rules.ts",
-        "$TURBO_ROOT$/hooks/secrets.ts",
-        "$TURBO_ROOT$/scripts/agy-hook"
+        "$TURBO_ROOT$/hooks/rulesRecord.ts",
+        "$TURBO_ROOT$/scripts/agy-hook",
+        "$TURBO_ROOT$/scripts/tools",
+        "$TURBO_ROOT$/scripts/test-tools"
       ]
     },
     "@dw/debug#build": {
@@ -73,7 +75,9 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/hooks/secrets.ts",
         "$TURBO_ROOT$/fixtures/debug/**",
-        "$TURBO_ROOT$/scripts/dw"
+        "$TURBO_ROOT$/scripts/dw",
+        "$TURBO_ROOT$/scripts/tools",
+        "$TURBO_ROOT$/scripts/test-tools"
       ]
     },
     "@dw/codepreview#typecheck": {

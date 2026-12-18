@@ -23,6 +23,7 @@ case "${1:-}" in
     exit 2 ;;
 esac
 cd "$(dirname "$0")/.." || exit 1
+export DW_TOOLS="$PWD/scripts/test-tools"
 SKILL_DIR=$(pwd)
 # DW_GOLDEN_DIR: a copy of the fixtures to capture into instead (scripts/dw-check checks capture there)
 GOLDEN="${DW_GOLDEN_DIR:-$SKILL_DIR/fixtures/hud-golden}"

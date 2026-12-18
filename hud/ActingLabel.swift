@@ -43,14 +43,14 @@ final class ActingLabel: NSView {
     }
 
     /// The words the label draws; its dots follow them without a space.
-    let words: String
+    private(set) var words: String
     /// What assistive tools read: the same form as the state badge's name ("状態：待機中").
     let spokenName: String
 
     /// Where the label's characters are: the width of the words with all their dots, and each
-    /// character's horizontal centre as a fraction of that width. Worked out once per label: the
-    /// type and the words never change.
-    private let layout: (width: Double, centres: [Double])
+    /// character's horizontal centre as a fraction of that width. Worked out when the words are set:
+    /// the type never changes, and the words change only with the Stop shortcut on the preparing label.
+    private var layout: (width: Double, centres: [Double])
 
     /// Measure a text in the label's type.
     ///
@@ -103,6 +103,16 @@ final class ActingLabel: NSView {
         // own, and a layer left as it was is stretched to the bar's new height
         layerContentsRedrawPolicy = .duringViewResize
         translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    /// Refit the plate when the Stop shortcut is enabled or disabled in Settings.
+    func showPreparing(agent: String, shortcut: String?) {
+        let next = NavigationRule.preparing(agent, shortcut)
+        guard words != next else { return }
+        words = next
+        layout = Self.measure(next)
+        constraints.first { $0.firstAttribute == .width && $0.secondItem == nil }?.constant = plateWidth
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

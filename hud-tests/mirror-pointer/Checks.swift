@@ -667,7 +667,7 @@ final class MirrorPointerCheck {
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
         hands.click(at: point(atCharacter: 8))
-        p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == "入力中のため、エージェントの画面操作は待機しています" },
+        p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == "入力中：Enter で送信。画面操作は待機中です" },
                    found: "typing \(exists(typingPath)), line \(hud.label.stringValue)", expected: "typing and the typing line while the box has the keyboard")
         other.bringToFront()
         let notice = "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"

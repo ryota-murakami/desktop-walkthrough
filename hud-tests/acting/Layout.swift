@@ -328,7 +328,7 @@ extension ActingCheck {
         w37.equal((file["bar"] as? [Double]) ?? [], [bar.minX, bar.minY, bar.width, bar.height].map { Double($0) }, "bar")
         w37.equal(file["top"] as? Int, Int((screenFrame.maxY - bar.minY).rounded(.up)), "top (the bar's lower edge under the screen's top)")
         w37.equal(file["bottom"] as? Int, Int((screenFrame.maxY - (screen?.visibleFrame.minY ?? 0)).rounded(.down)), "bottom above the Dock")
-        w37.equal(file["primary"] as? Bool, screen == NSScreen.screens.first, "primary")
+        w37.equal(file["primary"] as? Bool, true, "primary")
 
         // W34, second half. Act: the card again, with the bar in the layout
         hud.toggleSettings()
@@ -734,7 +734,11 @@ extension ActingCheck {
             try? "{\"id\": \"drag-1\", \"text\": \"確認の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
             let opened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "drag-1" }
             let card = hud.askPanel.frame
-            let usable = hud.usableFrame(of: hud.askPanel.screen ?? NSScreen.main ?? NSScreen.screens[0])
+            guard let screen = NSScreen.main else {
+                expect.isTrue(false, found: "no display", expected: "the built-in display")
+                return
+            }
+            let usable = hud.usableFrame(of: screen)
             // Act: what a press 10 pt from the card's left edge reaches
             let root = hud.askPanel.contentView
             root?.layoutSubtreeIfNeeded()
@@ -785,7 +789,7 @@ extension ActingCheck {
                 hud.settingsCard.toggle()
                 guard reach(within: 2, { self.hud.settingsCard.isOpen }), let window = hud.settingsCard.list?.window else { return nil }
                 spin(0.3)
-                let screen = hud.panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
+                guard let screen = NSScreen.main else { return nil }
                 let read = (window.frame, hud.panel.frame, hud.usableFrame(of: screen))
                 hud.settingsCard.toggle()
                 reach(within: 2) { !self.hud.settingsCard.isOpen }

@@ -1,7 +1,7 @@
-// Screen border of the HUD: a glowing blue line around every screen while the agent has the Mac,
+// Screen border of the HUD: a glowing blue line around the display while the agent has the Mac,
 // the way an agent marks the page it operates. It says "the agent is driving this Mac now: using it
 // yourself would collide". The border's shape, colour and fade are plain functions in
-// BorderGlow.swift; this file gives each screen a click-through window that shows them.
+// BorderGlow.swift; this file creates a click-through window that shows them.
 // Methods of the HUD class.
 import AppKit
 
@@ -19,7 +19,7 @@ struct BorderImageKey: Equatable {
 extension HUD {
     // MARK: screen border
 
-    /// Decide whether the border shows, and keep one window per screen in step with the displays.
+    /// Decide whether the border shows, and keep its one window on this Mac's display (`NSScreen.main`).
     ///
     /// Why it exists: the user switched to another app in the middle of a performed step, the agent's
     /// keys were refused or went nowhere and the step fell apart; while the agent only waits, edits
@@ -27,7 +27,7 @@ extension HUD {
     /// at one end of the bar; the border says it wherever the user is looking.
     /// It takes no argument: {@link ActingRule.showsBorder} decides from the state and the mode the
     /// HUD last saw, so every caller gets the same answer. Called by {@link HUD.applyActivity} on
-    /// every refresh tick (a display that was connected or rearranged is followed), and by
+    /// every refresh tick (the display scale can change), and by
     /// {@link HUD.applySetting} and {@link HUD.applyDisplayOptions}.
     /// It only sets what is wanted; {@link HUD.stepBorderFade} moves the opacity there.
     func updatePerformingBorder() {
@@ -46,27 +46,16 @@ extension HUD {
         }
         // Neither wanted nor on its way out: no window stays on screen
         guard wanted || borderOpacity > 0 else {
-            for window in performingBorders where window.isVisible { window.orderOut(nil) }
+            if performingBorder?.isVisible == true { performingBorder?.orderOut(nil) }
             return
         }
-        let screens = NSScreen.screens
-        // One click-through window per screen, created when a screen appears
-        while performingBorders.count < screens.count {
-            performingBorders.append(makeBorderWindow())
-            performingBorderImages.append(nil)
-        }
-        for (index, window) in performingBorders.enumerated() {
-            guard index < screens.count else {
-                if window.isVisible { window.orderOut(nil) }
-                continue
-            }
-            let screen = screens[index]
-            if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
-            applyBorderImage(at: index, on: screen)
-            // A window made for a screen that was connected meanwhile takes the current opacity at once
-            window.alphaValue = CGFloat(borderOpacity)
-            if !window.isVisible { window.orderFrontRegardless() }
-        }
+        guard let screen = NSScreen.main else { return }
+        let window = performingBorder ?? makeBorderWindow()
+        performingBorder = window
+        if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
+        applyBorderImage(to: window, on: screen)
+        window.alphaValue = CGFloat(borderOpacity)
+        if !window.isVisible { window.orderFrontRegardless() }
     }
 
     /// Move the border's opacity one step toward what is wanted.
@@ -82,23 +71,23 @@ extension HUD {
         guard borderOpacity != borderTarget else { return }
         let duration = BorderGlow.fadeDuration(reduceMotion: DisplayOptions.reduceMotion, hudHidden: hudHidden)
         borderOpacity = BorderGlow.fadeStep(current: borderOpacity, target: borderTarget, dt: passed, duration: duration)
-        for window in performingBorders { window.alphaValue = CGFloat(borderOpacity) }
-        // Faded out: the windows leave the screen. Not at the start of a fade in, which is at 0 too
+        performingBorder?.alphaValue = CGFloat(borderOpacity)
+        // Faded out: the window leaves the screen. Not at the start of a fade in, which is at 0 too
         if borderOpacity == 0, borderTarget == 0 {
-            for window in performingBorders where window.isVisible { window.orderOut(nil) }
+            if performingBorder?.isVisible == true { performingBorder?.orderOut(nil) }
         }
     }
 
     /// Give one border window the image for its screen, when the one it has was built for something else.
     ///
-    /// @param index - Index of the window in {@link HUD.performingBorders}.
+    /// @param window - The click-through panel that surrounds the display.
     /// @param screen - The screen the window surrounds.
-    private func applyBorderImage(at index: Int, on screen: NSScreen) {
+    private func applyBorderImage(to window: NSPanel, on screen: NSScreen) {
         let key = BorderImageKey(scale: max(1, Int(screen.backingScaleFactor.rounded(.up))),
                                  lineWidth: Double(performingBorderWidth(on: screen)),
                                  glow: BorderGlow.glows(reduceTransparency: DisplayOptions.reduceTransparency,
                                                         increaseContrast: DisplayOptions.increaseContrast))
-        guard performingBorderImages[index] != key, let layer = performingBorders[index].contentView?.layer else { return }
+        guard performingBorderImage != key, let layer = window.contentView?.layer else { return }
         let side = Int(BorderGlow.side) * key.scale
         let bytes = Data(BorderGlow.pixels(scale: key.scale, lineWidth: key.lineWidth, glow: key.glow))
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: bytes as CFData),
@@ -108,14 +97,14 @@ extension HUD {
         layer.contents = image
         // A hosted layer's scale is ours to keep: it says how many of the image's pixels are one point
         layer.contentsScale = CGFloat(key.scale)
-        performingBorderImages[index] = key
+        performingBorderImage = key
     }
 
     /// Width of the line on one screen, in points.
     ///
     /// Why it exists: the setting, the screen and "Increase contrast" are read here, and
     /// {@link BorderGlow.lineWidth} bounds the width. Called by {@link HUD.applyBorderImage}
-    /// for every screen, on every refresh tick and when the setting changes.
+    /// on every refresh tick and when the setting changes.
     ///
     /// @param screen - The screen the line surrounds; its scale gives the size of one physical pixel.
     /// @returns The width {@link BorderGlow.lineWidth} gives for the setting on this screen.

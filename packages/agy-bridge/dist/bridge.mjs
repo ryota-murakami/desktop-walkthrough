@@ -1374,7 +1374,7 @@ function isAgentDesktopExecutable(cmd) {
 }
 /**
 * The `dw` commands that wait for a user who types: those that bring a window forward, send keys or clicks, or drive
-* Terminal and the IDE, and those that close the HUD or start it anew (`start`, `resume`, `end`, `clear`), which
+* Terminal and the IDE, and those that close the HUD or start it anew (`go`, `start`, `resume`, `end`, `clear`), which
 * would take the Mirror's Input box away with the text being typed in it.
 */
 var HELD_SUBCOMMANDS = /* @__PURE__ */ new Set([
@@ -1386,9 +1386,11 @@ var HELD_SUBCOMMANDS = /* @__PURE__ */ new Set([
 	"code",
 	"term",
 	"debug",
+	"pause",
 	"keycast",
 	"layout",
 	"focus-chat",
+	"go",
 	"start",
 	"resume",
 	"end",
@@ -1657,6 +1659,7 @@ function matchesCommand(command, matches, matchesText, scope = "all") {
 }
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
+	"go",
 	"start",
 	"resume",
 	"end",
@@ -1683,41 +1686,36 @@ function actingText(subcommands) {
 	const names = [...subcommands].join("|");
 	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:${names})${NAME_END}`);
 }
-/** Text that looks like the beginning of a Note: `dw note` and a blank. */
 var NOTE_TEXT = new RegExp(`${DW_IN_TEXT}note["']?\\s`, "g");
+var WAIT_TEXT = new RegExp(`${DW_IN_TEXT}wait-user["']?\\s`, "g");
 /**
-* True when the text looks like `dw note` with `--code` behind it in the same command (before the next `;`, `&`,
-* `|` or new line).
+* Detect the flag that makes a Note or reading card act when a shell command is ambiguous.
+* Keep both scans moving forward even when a line names the same command thousands of times.
 *
-* Why it is no pattern: one pattern for both read the text again from every `dw note` to its line's end, which
-* took seconds on a long text that names the command over and over. Here the next `--code` and the next end of a
-* command are each looked for from where the last look ended, so the text is read once.
-*
-* @param text - A command's text.
+* @param command - A global pattern that matches the start of the command.
+* @param flag - A global pattern for the option that arms the command.
 */
-function looksLikeANoteWithCode(text) {
-	if (!text.includes("--code")) return false;
-	const code = /--code(?:[\s="']|$)/g;
+function looksLikeActionWithFlag(text, command, flag) {
 	const commandEnd = /[;&|\n]/g;
-	let codeAt = -1;
+	let flagAt = -1;
 	let endAt = -1;
-	for (const note of text.matchAll(NOTE_TEXT)) {
-		const from = note.index + note[0].length;
-		if (codeAt < from) {
-			code.lastIndex = from;
-			const found = code.exec(text);
+	for (const match of text.matchAll(command)) {
+		const from = match.index + match[0].length;
+		if (flagAt < from) {
+			flag.lastIndex = from;
+			const found = flag.exec(text);
 			if (found === null) return false;
-			codeAt = found.index;
+			flagAt = found.index;
 		}
 		if (endAt !== text.length && endAt < from) {
 			commandEnd.lastIndex = from;
 			endAt = commandEnd.exec(text)?.index ?? text.length;
 		}
-		if (codeAt < endAt) return true;
+		if (flagAt < endAt) return true;
 	}
 	return false;
 }
-/** Text that looks like a command that waits while the user types (a Note with `--code` apart: {@link looksLikeANoteWithCode}). */
+/** Text that looks like an action, apart from Notes and reading cards with a specific option. */
 var ACTING_TEXT = actingText(HELD_SUBCOMMANDS);
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
 var APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)));
@@ -1738,12 +1736,12 @@ function textToLookAt(command, comments) {
 	}
 	return (text + command.slice(from)).replace(/\\\n/g, "");
 }
-/** True when the text looks like a command the pattern names, or like a Note with `--code`. */
+/** True when the text looks like a command the pattern names, a Note that opens code or a prepared step. */
 function looksActing(text, pattern) {
-	return pattern.test(text) || looksLikeANoteWithCode(text);
+	return pattern.test(text) || text.includes("--code") && looksLikeActionWithFlag(text, NOTE_TEXT, /--code(?:[\s="']|$)/g) || text.includes("--then") && looksLikeActionWithFlag(text, WAIT_TEXT, /--then(?:[\s"']|$)/g);
 }
-/** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
-var STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)${NAME_END}`);
+/** Text that looks like `dw go`, `dw start` or `dw resume`, in a command that cannot be read word by word. */
+var STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:go|start|resume)${NAME_END}`);
 /** cmd_note consumes one value after each of these options. Keep in sync with scripts/dw. */
 var NOTE_VALUE_OPTIONS = /* @__PURE__ */ new Set([
 	"--title",
@@ -1763,10 +1761,19 @@ function actsOnAnotherApp(cmd) {
 	if (isAgentDesktopExecutable(cmd)) return true;
 	if (!isDwExecutable(cmd)) return false;
 	if (HELD_SUBCOMMANDS.has(cmd.firstArg ?? "")) return true;
+	if (cmd.firstArg === "wait-user") {
+		for (let at = 1; at < cmd.words.length; at += 1) {
+			const word = cmd.words[at];
+			if (word === "--button" || word === "--ok" || word === "--no") at += 1;
+			else if (word === "--then" || /\$\{[^}]*--then/.test(word)) return true;
+		}
+		return false;
+	}
 	if (cmd.firstArg !== "note") return false;
 	for (let at = 1; at < cmd.words.length; at += 1) {
 		const word = cmd.words[at];
-		if (NOTE_VALUE_OPTIONS.has(word)) at += 1;
+		if (word === "--local") at += 2;
+		else if (NOTE_VALUE_OPTIONS.has(word)) at += 1;
 		else if (word === "--code" || word.startsWith("--code=") || /\$\{[^}]*--code/.test(word)) return true;
 	}
 	return false;
@@ -1799,8 +1806,8 @@ function actionRefusal(command) {
 * @param command - The command's text.
 * @returns
 * - True: a simple command that runs `agent-desktop`, or `dw` with `ad`, `press`, `click-xy`, `front`, `stage`,
-*   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, `start`, `resume`, `end`, `clear`, or `note` with a
-*   `--code` word
+*   `code`, `term`, `debug`, `pause`, `keycast`, `layout`, `focus-chat`, `go`, `start`, `resume`, `end`, `clear`,
+*   `note` with `--code` or `wait-user` with `--then`
 * - True: the same behind a program that runs the program named among its words (`command "$DW" front w-42`,
 *   `sudo agent-desktop click @e1`), in a shell's text (`bash -c "…"`, `eval "…"`), and inside a substitution
 * - True: a command line that runs something which cannot be read off its words ({@link matchesCommand}:
@@ -1840,16 +1847,16 @@ function actsOnAnApp(command) {
 	return matchesCommand(command, (cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd), (text) => looksActing(text, APP_ACTING_TEXT));
 }
 /**
-* True for a shell command that begins a walkthrough: `dw start` or `dw resume` among its simple commands.
+* True for a shell command that begins a walkthrough: `dw go`, `dw start` or `dw resume` among its simple commands.
 *
 * Why it exists: the session that runs it becomes the walkthrough's owner inside that call, so a command that acts
 * in the same call is checked before anyone owns the walkthrough. The bridges refuse the two together.
 * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
 *
 * @param command - The command's text.
-* @returns True when one of its simple commands is `dw start` or `dw resume`, also behind a program that runs the
+* @returns True when one of its simple commands is `dw go`, `dw start` or `dw resume`, also behind a program that runs the
 *   program named among its words (`command`, `env`, `xargs`) and in a shell's text (`bash -c "…"`), or when the
-*   line runs something that cannot be read off its words and its text looks like one of the two.
+*   line runs something that cannot be read off its words and its text looks like one of them.
 *
 * @example
 * startsAWalkthrough('$DW start --name demo && $DW front w-42')          // true
@@ -1857,8 +1864,8 @@ function actsOnAnApp(command) {
 * startsAWalkthrough('$DW say "dw start は済んでいます"')                   // false
 */
 function startsAWalkthrough(command) {
-	if (!/\b(?:start|resume)\b/.test(command)) return false;
-	return matchesCommand(command, (cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"), (text) => STARTING_TEXT.test(text));
+	if (!/\b(?:go|start|resume)\b/.test(command)) return false;
+	return matchesCommand(command, (cmd) => isDwExecutable(cmd) && (cmd.firstArg === "go" || cmd.firstArg === "start" || cmd.firstArg === "resume"), (text) => STARTING_TEXT.test(text));
 }
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
 function beginsOrEndsAWalkthrough(cmd) {
@@ -4463,6 +4470,11 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		at: now(),
 		...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
 	});
+	try {
+		atomicWrite(p.bridge + "/idle-since", String(now()));
+	} catch {
+		logBridgeError(p, "Stop", "idle-since could not be written");
+	}
 	if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, false, now());
 	return {
 		stdout: {},
