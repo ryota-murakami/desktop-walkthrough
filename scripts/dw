@@ -5326,8 +5326,9 @@ debug_attach() {
   # Recorded with its session too: a cookie for this session's page goes to it, whichever Chrome is recorded last
   debug_run browser-record --pid "$pid" --port "$port" --url "${url:-about:blank}" --profile "$dir" --session "$name" || return 1
   wid=$(debug_window_of "$pid")
-  if [ -n "$wid" ]; then fit_window "$wid"; fi
+  # The session and browser are already recorded, even if a slow attach outlasted approval.
   echo "debug browser: ${wid:-w-?} pid $pid port $port (opened by the IDE)"
+  if [ -n "$wid" ]; then fit_window "$wid"; fi
 }
 
 # The Chrome an IDE opened for a debug session: the browser process (not one of its helpers) whose
