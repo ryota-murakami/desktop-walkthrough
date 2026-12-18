@@ -63,6 +63,8 @@ final class Answers {
     private(set) var arrival = ""
     var question: String? { didSet { refreshDue = true } }
     var chatInFront = false
+    /// A deliberate Answer press keeps the Mirror visible until the chat leaves the front.
+    var revealedOverChat = false
 
     /// Route the optional sound through a replaceable closure for an acting check in a muted VM.
     var sound: ((String) -> Void)?
@@ -78,6 +80,7 @@ final class Answers {
     /// A new owner starts at inbox.offset. A HUD restart in this walkthrough keeps read receipts.
     private func anchor(_ stamp: Date?) {
         ownerStamp = stamp
+        revealedOverChat = false
         let sid =
             (try? String(contentsOfFile: mirrorOwnerPath, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
         ownerID = sid
@@ -358,9 +361,12 @@ final class Answers {
             list.append(view)
         }
         let rows: [Fields] = prompts.map { p in
-            [
+            // Closing or paging past an Answer must not turn a failed send into a delivery receipt.
+            let fallback = failed.contains(p.end) ? "⚠ \(hud.agentIdentity.app) に渡せませんでした"
+                : (receipts.replied.contains(p.id) ? "回答済み" : "届きました")
+            return [
                 "id": p.id, "at": p.at, "text": p.text,
-                "delivery": delivery[p.id] ?? (receipts.replied.contains(p.id) ? "回答済み" : "届きました"),
+                "delivery": delivery[p.id] ?? fallback,
             ]
         }
         var document: Fields = ["generation": receipts.generation, "prompts": rows, "answers": list]
@@ -490,9 +496,10 @@ extension HUD {
     /// A press shows one Answer on this Space. Unlike a summon it leaves focus where it is.
     @objc func showAnswer(_ sender: NSButton) {
         let target = sender === preparingButton ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
-        guard let id = target else { return }
+        guard let id = target, !exists(mirrorSuspendPath) else { return }
         if hudHidden { toggleHidden() }
         if !settings.isOn("mirror.visible") { settings.set("mirror.visible", 1) }
+        answers.revealedOverChat = isClaudeInFront()
         answers.select(id)
         answers.refresh(self)
         _ = updateMirrorPage()

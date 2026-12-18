@@ -925,10 +925,13 @@ async function writeStopFlag(
     const pending = await readNewLines($, p.control, through)
     if (pending.reset || pending.lines.some(item => !item.complete || item.parsed?.cmd === 'stop')) return
     if (String(await $.fs.read(p.stop)).trim() !== 'on') return
-    if (boundary.promptAt !== undefined && (await $.fs.exists(p.stopAt))) {
+    // A blocked HUD still publishes the press time, even if it cannot append a control line.
+    const newerPress = async () => {
+      if (boundary.promptAt === undefined || !(await $.fs.exists(p.stopAt))) return false
       const at = Number(await $.fs.read(p.stopAt))
-      if (!Number.isFinite(at) || at >= boundary.promptAt) return
+      return !Number.isFinite(at) || at >= boundary.promptAt
     }
+    if (await newerPress()) return
     // A reload before the next poll must not replay the prefix this Prompt supersedes.
     if (!(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
     if (through > 0) {
@@ -944,7 +947,9 @@ async function writeStopFlag(
         .catch(() => undefined)
       const last = after?.lines.filter(item => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume').at(-1)
       const uncertain = !after || after.reset || after.lines.some(item => !item.complete)
-      const expected = uncertain || last?.parsed?.cmd === 'stop' ? 'on' : 'off'
+      // If Stop raced the final write, restore its switch. A later explicit resume still wins.
+      const pressed = last ? last.parsed?.cmd === 'stop' : await newerPress().catch(() => true)
+      const expected = uncertain || pressed ? 'on' : 'off'
       if (expected === flag) return flag
       if (!(await isSameOwner($, p, ownerKey))) return
       flag = expected

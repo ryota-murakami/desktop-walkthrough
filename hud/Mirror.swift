@@ -505,7 +505,7 @@ extension HUD {
     /// True when the terminal window hosting the agent's chat is the frontmost normal window.
     ///
     /// Called by {@link HUD.updateMirrorVisibility}, {@link HUD.isMirrorConcealed}, and {@link HUD.toggleStop}.
-    func isClaudeInFront() -> Bool {
+    func chatWindowIsFrontmost() -> Bool {
         guard claudeWindowID != 0,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
@@ -518,10 +518,14 @@ extension HUD {
     /// that requests suspension meanwhile sees typing at its last check and yields (issue 107).
     /// Hiding the whole HUD gives the keyboard back first.
     func isMirrorConcealed() -> Bool {
+        // End the explicit reveal when the owner hides the Mirror or switches away from the chat.
+        if answers.revealedOverChat && (hudHidden || !settings.isOn("mirror.visible") || !isClaudeInFront()) {
+            answers.revealedOverChat = false
+        }
         return MirrorFocusRule.isConcealed(
             hudHidden: hudHidden,
             mirrorSuspended: exists(mirrorSuspendPath),
-            claudeInFront: isClaudeInFront(),
+            claudeInFront: !answers.revealedOverChat && isClaudeInFront(),
             inputFocused: !hudHidden && mirrorIsKey() && inputBox.hasFirstResponder
         )
     }

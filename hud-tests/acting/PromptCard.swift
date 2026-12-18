@@ -341,6 +341,8 @@ extension ActingCheck {
             expect.equal(early, 0, "no early delivery")
             expect.equal(failed, true, "the bar reports the failed answer")
             expect.equal(stillNewer, true, "the failed retry keeps the newer status")
+            expect.equal(hud.label.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "the visible failure after retry")
+            expect.equal(hud.lastSymbol, "exclamationmark.triangle.fill", "warning symbol")
             expect.equal(hud.pendingInput?.at == newer && hud.pendingInput?.notSent == true, true, "the successful retry keeps the newer status")
             expect.equal(Array(inboxLines().dropFirst(before)), ["[HUD] ❓ 先に進みますか → 「続ける」を押しました"], "one late answer")
             expect.equal(answerFiles(), [], "the answer file is gone after delivery")

@@ -149,11 +149,30 @@ extension ActingCheck {
             expect.equal(sounds, ["answer"], "sound once")
             expect.equal(hud.answers.unread, [0], "unread")
             expect.equal(hud.arrivalButton.isHidden, false, "a lasting signal")
+            // The unread Answer stays available while the bar has a more urgent failure.
+            hud.showLayoutNotice(.restoreFailed(file: "hud-width", more: 0))
+            hud.refresh()
+            expect.equal(hud.label.stringValue.hasPrefix("前の配置に戻せませんでした（hud-width）"), true, "restore warning")
+            hud.noteNotSent("新しい入力")
+            expect.equal(hud.label.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "delivery failure")
             hud.askQuestionTapped()
             expect.equal(hud.answers.unread, [0], "asking again leaves the reply unread")
             _ = hud.inputBox.press(.escape(isRepeat: false))
+            // The chat still owns the keyboard on this Space. A reveal must survive the next refresh.
             let beforeReading = mirrorActivations
+            let previousFront = hud.isClaudeInFront
+            defer { hud.isClaudeInFront = previousFront }
+            hud.isClaudeInFront = { true }
             hud.arrivalButton.performClick(nil)
+            hud.refresh()
+            expect.equal(hud.mirror.isVisible && hud.mirror.alphaValue > 0 && !hud.mirror.ignoresMouseEvents, true, "visible over the chat")
+            hud.isClaudeInFront = { false }
+            hud.refresh()
+            hud.isClaudeInFront = { true }
+            hud.refresh()
+            expect.equal(hud.mirror.alphaValue, 0, "returning to the chat conceals it as usual")
+            hud.isClaudeInFront = previousFront
+            hud.refresh()
             let link = answerPage("document.querySelector('.answers a')?.href")
             expect.equal(link, "https://github.com/ryota-murakami/desktop-walkthrough/issues/127", "Issue link")
             let body = answerPage("document.querySelector('.answers')?.innerText")
@@ -222,6 +241,59 @@ extension ActingCheck {
             restarted.refresh(hud)
             expect.equal(restarted.unread, [0], "unread after restart")
             expect.equal(sounds, ["answer"], "no repeat")
+        }
+
+        // Value: protects=a failed delivery in the Transcript after closing the Answer;
+        //   fails_when=the row claims the original Prompt arrived; no_claim=the cause of the Bridge failure
+        report.test("W242", "closing a failed Answer keeps its failed delivery in the Transcript") { expect in
+            // Arrange
+            try? "failure".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            try? transcript.replacingOccurrences(of: "questions", with: "failure")
+                .write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+            let line = #"{"text":"失敗した質問"}"# + "\n"
+            try? line.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            try? "{\"failed\":[{\"offset\":\(line.utf8.count)}]}".write(toFile: bridgeInboxFailedPath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            _ = hud.updateMirrorPage()
+            let failed = answerPage("document.querySelector('.answer-status')?.innerText")
+            // Act
+            let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()")
+            let row = answerPage("document.querySelector('.prompt')?.parentElement?.parentElement?.innerText")
+            // Assert
+            expect.equal(failed.contains("渡せませんでした"), true, "failed before closing (\(failed))")
+            expect.equal(clicked, "true", "closed the Answer")
+            expect.equal(row.contains("失敗した質問") && row.contains("渡せませんでした"), true, "original Prompt and failure (\(row))")
+        }
+
+        // Value: protects=the Stop button when a Bridge stalls under the lock;
+        //   fails_when=the HUD waits for the stalled process; no_claim=a particular lock owner
+        report.test("W243", "Stop reaches the switch and the control stream while a Bridge holds stop.lock") { expect in
+            // Arrange. Release the lock independently so even the broken version finishes.
+            let fd = open(stopLockPath, O_CREAT | O_RDWR, 0o600)
+            guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+                if fd >= 0 { close(fd) }
+                expect.equal(false, true, "held stop.lock")
+                return
+            }
+            Session.stop(false)
+            let unlock = DispatchSemaphore(value: 0)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.7) {
+                close(fd)
+                unlock.signal()
+            }
+            let at = Date()
+            // Act
+            setStop(true, at: at, turnId: "waiting")
+            let elapsed = Date().timeIntervalSince(at)
+            let control = (try? String(contentsOfFile: controlPath, encoding: .utf8))?.split(separator: "\n").last
+            // Assert
+            expect.equal(elapsed < 0.25, true, "returned before lock release (\(elapsed) s)")
+            expect.equal(isStopOn(), true, "switch on")
+            expect.equal(control?.contains("waiting"), true, "Stop sent to the waiting turn")
+            expect.equal((try? String(contentsOfFile: stopAtPath, encoding: .utf8)), String(Int(at.timeIntervalSince1970 * 1000)), "press time")
+            _ = unlock.wait(timeout: .now() + 2)
+            Session.stop(false)
         }
     }
 }

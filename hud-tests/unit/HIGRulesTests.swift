@@ -1230,6 +1230,40 @@ func barChangeEffectTests(_ report: TestReport) {
 
 /// U373: which sentence the bar shows, and the age mark (`StatusLineRule`).
 func statusLineRuleTests(_ report: TestReport) {
+    // Value: protects=issue 83, a delivery failure in running mode with an older Answer;
+    //   fails_when=Answer progress replaces the warning or the warning symbol goes missing;
+    //   seam=the lines available to HUD.refresh; no_claim=the VoiceOver announcement
+    report.test("U462", "an unread or preparing Answer cannot hide a failed delivery on the Status bar") { expect in
+        // Arrange
+        let failure = (symbol: "exclamationmark.triangle.fill", sentence: "送れませんでした")
+        for progress in ["回答が届きました", "質問の回答を準備中"] {
+            // Act
+            let line = StatusLineRule.line(mode: "running", notDelivered: failure,
+                pending: ("text.bubble.fill", progress), layoutNotice: nil, noteNotice: nil,
+                cardLine: nil, statusText: "前の手順", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
+            // Assert
+            expect.equal(line, StatusLineChoice(symbol: "exclamationmark.triangle.fill", sentence: "送れませんでした", mark: nil), progress)
+        }
+    }
+
+    // Value: protects=issue 83, a blocked frame write while an unread Answer is on the bar;
+    //   fails_when=the restore warning expires behind the Answer or routine notices replace progress;
+    //   seam=the two kinds of Layout notice; no_claim=the file write
+    report.test("U463", "a failed Layout restore takes priority over Answer progress while an ordinary notice waits") { expect in
+        // Arrange
+        let progress = (symbol: "text.bubble.fill", sentence: "回答が届きました")
+        // Act
+        let warning = StatusLineRule.line(mode: "running", notDelivered: nil, pending: progress,
+            layoutNotice: "前の配置に戻せませんでした", layoutSymbol: "exclamationmark.triangle.fill",
+            noteNotice: nil, cardLine: nil, statusText: "", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
+        let ordinary = StatusLineRule.line(mode: "running", notDelivered: nil, pending: progress,
+            layoutNotice: "解除しました", noteNotice: nil, cardLine: nil, statusText: "", statusWritten: nil,
+            now: Date(), flowText: nil, typingSentence: "")
+        // Assert
+        expect.equal(warning, StatusLineChoice(symbol: "exclamationmark.triangle.fill", sentence: "前の配置に戻せませんでした", mark: nil), "failure")
+        expect.equal(ordinary.sentence, "回答が届きました", "ordinary notice")
+    }
+
     // Value: protects=issue 132, a sentence staying as if it were current, and issue 124's card: the bar shows the
     //   open card's line and returns to status.txt when no card is open; a sentence from status.txt carries
     //   （N 分前） from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none;

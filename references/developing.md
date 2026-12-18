@@ -230,6 +230,8 @@ The Input box as the HUD's own text view (issue 98). The box was a `<textarea>` 
 | W210 | a reply reaches a hidden Mirror without taking the keyboard. The signal sounds only once and the Answer has the reason, title and link | the same |
 | W212 | a send waiting for its ack shows the delivery delay at eight seconds and the lost connection at two minutes | the same |
 | W213 | a legacy Bridge reports idle after ack. Its unread Answer and single signal survive a restart | the same |
+| W242 | closing a failed Answer leaves its failed delivery in the Transcript | `hud-tests/acting/AnswerTests.swift` |
+| W243 | Stop reaches the switch and control stream while a Bridge holds `stop.lock` | the same |
 | W211 | a long section heading shrinks first. A long sentence opens in full only on demand | the same |
 | W200 to W203 | a fresh HUD keeps a picture sent from an old Draft and one in the current Draft. A failed save leaves the text alone and a retry clears the failure hint. A file URL takes precedence over its preview and label. Two pastes in one second keep both files | the same |
 | W163 | a Draft over 1 MB (a text of 1,048,577 bytes put into the box) is not written: the box says `下書きを保存できませんでした`, and the file keeps the last text that fit, which is the size the next HUD reads back (`DraftSaveRule.fits`); once the box holds the file's text again the row no longer says so | the same |
@@ -383,6 +385,8 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U327 | the hand button is lit only while its card is before the user in full, and carries a dot while the question waits on another desktop, behind the Explainer, as a parked strip, hidden or put away (`AskStageRule.inSight`, `AskStageRule.handButton`) | the same |
 | U328 | a changed sentence fades in (0.2 s; 0.15 s under Reduce motion) and flashes (0.3 s) when the sentence or the mode changes, `bar.flash` is on and Reduce motion is off; the first line only fades, and the age mark is not a change (`BarChangeEffectRule`) | the same |
 | U373 | a sentence from `status.txt` carries `（N 分前）` from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none (`StatusLineRule`) | the same |
+| U462 | an unread or preparing Answer cannot hide a delivery failure | `HIGRulesTests.swift` |
+| U463 | a failed Layout restore takes priority over Answer progress, an ordinary notice waits | the same |
 | U371 | a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |

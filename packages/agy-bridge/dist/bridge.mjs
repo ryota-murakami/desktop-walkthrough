@@ -173,11 +173,19 @@ function liftStop(p, promptAt) {
 			timeout: 2e3
 		});
 		if (!isStopOn(p)) return;
-		if (promptAt !== void 0 && fs.existsSync(p.stopAt)) {
+		const newerPress = () => {
+			if (promptAt === void 0 || !fs.existsSync(p.stopAt)) return false;
 			const at = Number(fs.readFileSync(p.stopAt, "utf8"));
-			if (!Number.isFinite(at) || at >= promptAt) return;
-		}
+			return !Number.isFinite(at) || at >= promptAt;
+		};
+		if (newerPress()) return;
 		atomicWrite(p.stop, "off");
+		let restore = true;
+		try {
+			restore = newerPress();
+		} finally {
+			if (restore) atomicWrite(p.stop, "on");
+		}
 	} finally {
 		fs.closeSync(fd);
 	}
