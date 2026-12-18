@@ -173,12 +173,21 @@ final class Answers {
         }
     }
 
+    /// Check the build again on a press, even if the Mirror still displays an earlier index.
+    private func linkedPage(_ key: String, hud: HUD, onPress: Bool = false) -> Int? {
+        let parts = key.split(separator: ":")
+        guard parts.count == 3, parts[0] == "page", let n = Int(parts[1]),
+            hud.explainer.answerPageKey(n, onPress: onPress) == key else { return nil }
+        return n
+    }
+
     /// A page or kept Note is related material only within the interval the Bridge reported.
     private func surfaces(_ hud: HUD) -> [(String, String, Date)] {
         var shown: [(String, String, Date)] = []
-        if hud.explainer.shown > 0, let stamp = mtime(explainIndexPath) {
+        if hud.explainer.shown > 0, let stamp = mtime(explainIndexPath),
+            let key = hud.explainer.answerPageKey(hud.explainer.shown) {
             let page = hud.explainer.shown
-            shown.append(("page:\(page)", "ページ \(page) を開く", stamp))
+            shown.append((key, "ページ \(page) を開く", stamp))
         }
         for note in hud.notePopup.rows where note.kept {
             if let stamp = mtime("\(noteKeptDir)/\(note.id).json") {
@@ -292,6 +301,7 @@ final class Answers {
                 }
             }
             let links = (receipts.shown[id] ?? [:]).compactMap { key, title -> [String: String]? in
+                if key.hasPrefix("page:"), linkedPage(key, hud: hud) == nil { return nil }
                 if key.hasPrefix("note:") && !shown.contains(where: { $0.0 == key }) { return nil }
                 return ["key": key, "title": title]
             }.sorted { ($0["key"] ?? "") < ($1["key"] ?? "") }
@@ -435,14 +445,15 @@ final class Answers {
             receipts.closed.insert(id)
         case "surface":
             guard let key = message["key"] as? String, receipts.shown[id]?[key] != nil else { return }
-            receipts.read.insert(id)
-            if key.hasPrefix("page:"), let n = Int(key.dropFirst(5)) {
+            if key.hasPrefix("page:") {
+                guard let n = linkedPage(key, hud: hud, onPress: true) else { return }
                 settings.set("explain.visible", 1)
                 hud.explainer.show(n)
                 hud.explainer.bringToFront()
             } else if key.hasPrefix("note:") {
                 hud.notePopup.open(String(key.dropFirst(5)))
             }
+            receipts.read.insert(id)
         default: return
         }
         dirty = true
