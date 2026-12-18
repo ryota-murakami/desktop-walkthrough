@@ -3762,6 +3762,31 @@ test('a very long command line is read without an overflow and within three seco
   expect(elapsed).toBeLessThan(3000)
 })
 
+// Value: protects=issue 103, only a default in program position can name the command to hold;
+//   fails_when=a path default hides an action or a fixed program's arguments make a test or narration wait;
+//   no_claim=which branch of the expansion the shell takes
+test('a path default holds clicks and keys while typing and leaves literal paths and quoted examples alone', () => {
+  // Arrange
+  const commands = [
+    '${AD:-/opt/homebrew/bin/agent-desktop} click @e1',
+    '"${DW:-scripts/dw}" press x',
+    'env "${AD-/usr/local/bin/agent-desktop}" click @e1',
+    '${DW:-scripts/dw} say "agent-desktop click @e1"',
+    "'${AD:-/opt/homebrew/bin/agent-desktop}' click @e1",
+    "env '${AD:-/opt/homebrew/bin/agent-desktop}' click @e1",
+    '\\${AD:-/opt/homebrew/bin/agent-desktop} click @e1',
+    'printf "%s" "${AD:-/opt/homebrew/bin/agent-desktop}"',
+    '"${ROOT:-/opt}/bin/vitest" run -t "agent-desktop click"',
+    '/opt/homebrew/bin/agent-desktop-helper "dw front w-42"',
+  ]
+
+  // Act
+  const waits = commands.map((command) => waitsWhileTyping(command))
+
+  // Assert
+  expect(waits).toEqual([true, true, true, false, false, false, false, false, false, false])
+})
+
 // Value: protects=issue 96: while the person types, a `dw say` and a file written into the record folder run at
 //   once, and a command that clicks still waits until the typing ends;
 //   fails_when=the tool.call hook holds a command that only shows something (64 s without a sign on 2026-12-16),
@@ -4541,6 +4566,33 @@ test('a command that acts is refused until the model was sent the rules, and the
   expect(rulesRecordOf(h)?.state).toBe('in force')
   expect(h.appended.length).toBe(1)
   expect(h.ran).toEqual(['$DW front w-42'])
+})
+
+// Value: protects=issue 103, a click whose executable defaults to a path waits for the rules and typing;
+//   fails_when=the final path component hides the variable expansion from either decision;
+//   no_claim=the value of AD in a real shell. The test engine only records the command.
+test('a click with an agent-desktop path default waits for the rules and the end of typing', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  const command = '${AD:-/opt/homebrew/bin/agent-desktop} click @e1'
+
+  // Act
+  const first = await $.tool.call({ tool: 'Bash', command } as never)
+  await sendStep($, { turnId: 'turn-1' })
+  h.writeFile(`${h.home}/typing`, '1')
+  const retry = $.tool.call({ tool: 'Bash', command } as never)
+  await h.clock.advance(600)
+  const whileTyping = [...h.ran]
+  h.files.delete(`${h.home}/typing`)
+  await h.clock.advance(500)
+  const result = await retry
+
+  // Assert
+  expect(refusalOf(first)).toBe(RULES_HANDED_LINE)
+  expect(whileTyping).toEqual([])
+  expect(refusalOf(result)).toBeUndefined()
+  expect(h.ran).toEqual([command])
 })
 
 // Value: protects=issue 101: the rules are in force only once the conversation holds the message, not once some

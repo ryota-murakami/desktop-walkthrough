@@ -2866,6 +2866,36 @@ else
   fail "dw term close of a window that is gone: Terminal not running '$not_running' | running '$running'"
 fi
 
+# Value: protects=issue 93, forgetting an already closed window through the actual approval check
+#   fails_when=the stale record prompts for a demonstration or a window that reopened gets closed
+#   seam=the dispatcher's check and subcommand with a stand-in for Terminal
+dispatch_term_close() {
+  term_exists() {
+    if [ "$window_state" = gone ]; then return 1; fi
+    if [ "$window_state" = reopened ] && [ ! -e "$DW_HOME/probed" ]; then
+      : > "$DW_HOME/probed"
+      return 1
+    fi
+    return 0
+  }
+  osascript() { : > "$DW_HOME/closed"; }
+  check_demonstration term close -n example || return $?
+  cmd_term close -n example
+}
+for window_state in gone open reopened; do
+  close_home="$scratch/term-close-$window_state"
+  mkdir -p "$close_home/term/example" "$close_home/bridge"
+  echo 42 > "$close_home/term/example/window"
+  DW_HOME="$close_home" in_dw dispatch_term_close
+  if [ "$window_state" = gone ] && [ "$code" = 0 ] && [ ! -e "$close_home/term/example" ] &&
+    [ ! -e "$close_home/closed" ] && [[ "$out" == *"already closed"* ]]; then
+    pass "dw term close -n forgets the closed window without asking for a demonstration"
+  elif [ "$window_state" != gone ] && [ "$code" = 1 ] && [ -f "$close_home/term/example/window" ] &&
+    [ ! -e "$close_home/closed" ] && [[ "$out" == *"dw act "* ]]; then
+    pass "dw term close -n requires a demonstration for a window that is $window_state"
+  else fail "dw term close -n with window $window_state: $code $out"; fi
+done
+
 # A terminal survives dw end. A new demonstration needs a new walkthrough.
 mkdir -p "$scratch/end-open/term/main"
 echo 42 > "$scratch/end-open/term/main/window"

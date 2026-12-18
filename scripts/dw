@@ -1940,7 +1940,18 @@ check_demonstration() {
     front|click-xy|press|focus-chat|code|layout|stage) ;;
     say) [ "${2:-}" = --near ] || return 0 ;;
     note) note_opens_code "$@" || return 0 ;;
-    term) case "${2:-}" in open|run|close) ;; check) end_demonstration; return ;; *) return 0 ;; esac ;;
+    term)
+      case "${2:-}" in
+        open|run) ;;
+        close)
+          # Forgetting a window already closed in Terminal takes no focus. Check again before closing.
+          stop_gate
+          local term_name=main
+          if [ "${3:-}" = -n ]; then term_name="${4:?-n needs a name}"; fi
+          if [ -n "$(term_id)" ] && ! term_exists; then return 0; fi ;;
+        check) end_demonstration; return ;;
+        *) return 0 ;;
+      esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
       end) debug_has_browser || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
     clear|end)
@@ -3111,6 +3122,8 @@ cmd_term_close() {
     echo "terminal '$term_name' stays open. You can close it in Terminal."
     return 0
   fi
+  # The window may have reappeared since preflight found only a stale record.
+  [ -n "$DW_DEMONSTRATION" ] || die 'outside a demonstration. Run dw act "<what to show>" first'
   yield_to_user
   osascript -e "tell application \"Terminal\" to close window id $(term_id)" >/dev/null 2>&1
   rm -rf "$(term_dir)"; echo "closed terminal '$term_name'"

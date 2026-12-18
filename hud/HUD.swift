@@ -694,6 +694,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let wholeLabel = NSTextField(wrappingLabelWithString:"")
     var wholeHover: Date?
     var wholePinned = false
+    var wholePlacement: (bar: NSRect, anchor: NSRect, bounds: NSRect)?
     let askAnswerLine = NSButton()
     /// The app the user came from when the Input box took the keyboard: it gets the keyboard back.
     var mirrorPreviousApp: NSRunningApplication?
