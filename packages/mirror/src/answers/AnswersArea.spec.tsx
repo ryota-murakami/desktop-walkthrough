@@ -1,11 +1,12 @@
 import type { AnswersDocument } from '@dw/protocol'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { App } from '../App'
 import { receiveAnswers, receiveTranscript, resetStore } from '../store'
 
 afterEach(() => {
+  vi.useRealTimers()
   resetStore()
   delete window.dwMirrorPosted
 })
@@ -240,4 +241,62 @@ test('tabbing past the summary leaves the Answer unread until the reader opens i
   fireEvent.click(summary)
   expect(window.dwMirrorPosted).toEqual([{ type: 'answer', generation: 's', id: 4, action: 'read' }])
   expect(screen.getByRole('region', { name: '回答欄' }).dataset.open).toBe('true')
+})
+
+// Value: protects=Shift+Tab from the native Input box when only the summary fits (#96);
+//   fails_when=arrow keys mark a hidden Answer read or Enter leaves it hidden; no_claim=WebKit layout
+test('the collapsed Answers area opens on Enter and leaves hidden replies unread on arrow keys', () => {
+  // Arrange
+  receiveAnswers(doc)
+  const { container } = render(<App />)
+  const area = screen.getByRole('region', { name: '回答欄' })
+  Object.defineProperty(container.querySelector('.answer-summary'), 'offsetHeight', { value: 24 })
+  area.focus()
+
+  // Act
+  fireEvent.keyDown(area, { key: 'ArrowLeft' })
+  fireEvent.keyDown(area, { key: 'ArrowRight' })
+  fireEvent.keyDown(area, { key: 'x' })
+
+  // Assert
+  expect(window.dwMirrorPosted).toBeUndefined()
+  fireEvent.keyDown(area, { key: 'Enter' })
+  expect(area.dataset.open).toBe('true')
+  expect(window.dwMirrorPosted).toEqual([{ type: 'answer', generation: 's', id: 4, action: 'read' }])
+})
+
+// Value: protects=the six seconds to undo closing an Answer across a new Prompt (#96);
+//   fails_when=another send cancels undo or resets its timer; no_claim=HUD receipt writes
+test('a new Prompt and an Answer selection keep the original six seconds to undo a close', () => {
+  // Arrange
+  vi.useFakeTimers()
+  receiveAnswers(doc)
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: 'この回答を閉じる' }))
+  const prompts = [{ id: 12, text: '次の質問', at: 22, delivery: '送信中…' }]
+
+  // Act
+  act(() => {
+    vi.advanceTimersByTime(1000)
+    receiveAnswers({ generation: 's', prompts, answers: [] })
+  })
+  act(() => {
+    vi.advanceTimersByTime(2000)
+    receiveAnswers({
+      ...doc,
+      prompts,
+      answers: [{ ...doc.answers[0]!, id: 12 }],
+      show: { id: 12, request: 1 },
+    })
+  })
+
+  // Assert
+  act(() => {
+    vi.advanceTimersByTime(2999)
+  })
+  expect(screen.getByText('元に戻す').hidden).toBe(false)
+  act(() => {
+    vi.advanceTimersByTime(1)
+  })
+  expect(screen.queryByText('元に戻す')).toBeNull()
 })

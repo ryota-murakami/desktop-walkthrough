@@ -27,6 +27,19 @@ test('the Mirror refuses a transcript written for another protocol version', () 
   expect(parsed.success).toBe(false)
 })
 
+test('a live state can mark the restored inbox boundary without affecting older Bridges', () => {
+  // Arrange
+  const document = { ...liveWhileToolRuns, answers: [], restoredInboxOffset: 18 }
+
+  // Act
+  const live = liveDocumentSchema.parse(document)
+
+  // Assert
+  expect(live.restoredInboxOffset).toBe(18)
+  expect(liveDocumentSchema.parse(liveWhileToolRuns).restoredInboxOffset).toBeUndefined()
+  expect(liveDocumentSchema.safeParse({ ...document, restoredInboxOffset: -1 }).success).toBe(false)
+})
+
 test('the Mirror refuses a live state whose spinner names a mode Claude Code does not have', () => {
   // Arrange
   const document = { ...liveWhileToolRuns, spinner: { word: 'Puzzling', suffix: '…', mode: 'daydreaming' } }

@@ -84,8 +84,10 @@ final class InputTextView: NSTextView {
         }
         do {
             let text = try InputAttachments.text(from: board, type: type)
+            let selection = selectedRange()
+            let edit = AttachmentRule.insertion(text, replacing: selection, in: string)
             breakUndoCoalescing()
-            insertText(text, replacementRange: selectedRange())
+            insertText(edit, replacementRange: selection)
             breakUndoCoalescing()
             box.didReadAttachment(nil)
             return true
@@ -465,6 +467,8 @@ final class InputBox: NSView, NSTextViewDelegate {
     private(set) var hasFirstResponder = false
     /// The text the rule was last told of.
     private var syncedText = ""
+    /// A retry can clear only the text restored for the failed line at this inbox offset.
+    private var restoredFailureEnd: Int?
     /// The text as it was the last time it was settled ({@link DraftSaveRule.committed}): what the Draft file is
     /// to hold.
     private var committedText = ""
@@ -628,6 +632,10 @@ final class InputBox: NSView, NSTextViewDelegate {
         editingObserver = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification,
                                                                  object: storage, queue: nil) { [weak self] _ in
             guard let self else { return }
+            // A character edit, even one undone before syncAfterEdit, makes this the user's own Draft.
+            if self.restoredFailureEnd != nil, self.storage.editedMask.contains(.editedCharacters) {
+                self.restoredFailureEnd = nil
+            }
             if self.undo.isUndoing { self.editWasUndo = true }
             guard !self.syncPending else { return }
             self.syncPending = true
@@ -720,12 +728,27 @@ final class InputBox: NSView, NSTextViewDelegate {
             return
         }
         InputAttachments.sent(text)
+        finishSend(text, now: now)
+        onRelease()
+    }
+
+    /// After Answers successfully retries a failed Prompt, retire its automatic restoration.
+    /// Keep the keyboard where it is and preserve any other Draft or composition.
+    func didRetry(_ text: String, inboxEnd: Int) {
+        InputAttachments.sent(text)
+        guard restoredFailureEnd == inboxEnd, rule.wasNotSent, !textView.hasMarkedText(),
+            DraftSaveRule.sameBytes(textView.string, text) else { return }
+        finishSend(text, now: clock())
+        syncAfterEdit()
+    }
+
+    /// Clear the box, hint and saved Draft together after a send or matching retry succeeds.
+    private func finishSend(_ text: String, now: TimeInterval) {
         rule.didSend(text, now: now)
         setText("")
         // The text is a Prompt now: nothing of it stays on file
         committedText = ""
         writeDraft()
-        onRelease()
     }
 
     /// Put a Prompt the Bridge could not hand to the session back into the box, and say under it that it was not
@@ -738,13 +761,15 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// is shown then, since it would stand under another text. Called by {@link HUD.noteNotDelivered}.
     ///
     /// @param text - The Prompt as the user sent it.
+    /// @param inboxEnd - Distinguishes two failures with the same Prompt.
     /// @returns True when the text is in the box now.
     @discardableResult
-    func restoreUnsent(_ text: String) -> Bool {
+    func restoreUnsent(_ text: String, inboxEnd: Int) -> Bool {
         guard !text.isEmpty, textView.string.isEmpty, !textView.hasMarkedText() else { return false }
         showRecalled(text)
         syncAfterEdit()
         // After the look at the edit, which ends every notice about the text from before
+        restoredFailureEnd = inboxEnd
         rule.didNotSend()
         refresh()
         return true

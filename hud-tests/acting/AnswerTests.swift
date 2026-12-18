@@ -257,6 +257,7 @@ extension ActingCheck {
             writeAnswer()
             expect.equal(hud.preparingButton.isHidden, false, "preparing")
             expect.equal(hud.askAnswerLine.title.hasPrefix("質問の回答を準備中"), true, "on the card")
+            expect.equal(hud.lastActivity, .other, "the open reading card no longer says waiting while a tool runs")
             settings.set("mirror.visible", 0)
             items.append([
                 "kind": "reply",
@@ -269,6 +270,7 @@ extension ActingCheck {
             expect.equal(sounds.isEmpty, true, "no sound until the Yield")
             answer["end"] = ["reason": "wait", "at": Date().timeIntervalSince1970 * 1000]
             writeAnswer()
+            expect.equal(hud.lastActivity, .waiting, "the reading card waits again after the Answer")
             spin(2)
             expect.equal(hud.mirror.isVisible, false, "Mirror stays off")
             expect.equal(sounds, ["answer"], "sound once")
@@ -361,12 +363,19 @@ extension ActingCheck {
             // Arrange. Sending calls notePending, whose refresh reads bridge/state.json again.
             Session.noBridge()
             hud.syncModState()
+            // The sixth offline send pushes the first out of the pager, without acknowledging it.
+            for number in 1...5 {
+                _ = appendLine(inboxPath, ["text": "未送信の質問\(number)", "at": Date().timeIntervalSince1970 * 1000])
+            }
+            let id = FileManager.default.contents(atPath: inboxPath)?.count ?? 0
             // Act
             expect.equal(hud.submitPrompt("まだ届いていない質問"), true, "published")
             let now = Date()
             expect.equal(hud.modBusy == nil, true, "the Bridge stays disconnected after the send refresh")
             hud.answers.refresh(hud, now: now.addingTimeInterval(10))
             // Assert
+            let oldest = answerPage("Array.from(document.querySelectorAll('.prompt')).find(p => p.innerText.includes('未送信の質問1'))?.parentElement?.parentElement?.innerText")
+            expect.equal(oldest.contains("まだ届いていません"), true, "off-pager Prompt still awaiting delivery (\(oldest))")
             let slow = answerPage("document.querySelector('.answer-status')?.innerText")
             expect.equal(slow.contains("まだ届いていません"), true, "after eight seconds (\(slow))")
             hud.answers.refresh(hud, now: now.addingTimeInterval(121))
@@ -374,6 +383,46 @@ extension ActingCheck {
             expect.equal(lost.contains("接続が切れました"), true, "after two minutes (\(lost))")
             expect.equal(hud.answers.unread, [], "no signal without delivery")
             expect.equal(hud.answers.preparing.isEmpty, true, "no progress for a lost send")
+
+            // The Transcript still needs the delivery state after closing the lost Answer.
+            hud.answers.receive(["action": "close", "id": id, "generation": receipt()["generation"] as? String ?? ""], hud: hud)
+            hud.answers.refresh(hud, now: now.addingTimeInterval(121))
+            expect.equal((receipt()["closed"] as? [Int])?.contains(id), true, "the lost Answer closed")
+            let closed = answerPage("Array.from(document.querySelectorAll('.prompt')).find(p => p.innerText.includes('まだ届いていない質問'))?.parentElement?.parentElement?.innerText")
+            expect.equal(closed.contains("接続が切れました"), true, "the closed Prompt stays lost (\(closed))")
+
+            // A healthy Bridge can write an ack before its live document. Only a reload can
+            // confirm it already passed this line and could not recover the corresponding Answer.
+            try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            let line = #"{"text":"最初"}"# + "\n"
+            try? line.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? #"{"kind":"inbox","offset":18}"#.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+            try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            Session.busy(true, tools: true, turnId: "reload")
+            hud.syncModState()
+            hud.answers.refresh(hud)
+            hud.answers.refresh(hud, now: Date().addingTimeInterval(360))
+            expect.equal(hud.answers.preparing, [0], "an ack alone does not end an Answer")
+            try? #"{"v":1,"isBusy":true,"answers":[],"restoredInboxOffset":18}"#
+                .write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [], "the restored cursor passed the missing Answer")
+            expect.equal(hud.answers.unread, [], "no arrival for an unrecovered Answer")
+            let missing = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(missing.contains("回答を復元できませんでした") && missing.contains("入力欄に戻す"), true, "recovery (\(missing))")
+
+            // A later delivery is beyond the restored offset and still awaits its own live update.
+            try? (line + line).write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? #"{"kind":"inbox","offset":36}"#.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [18], "active delivery after reload")
+            let active = #"{"id":18,"items":[{"kind":"prompt","id":18,"text":"最初","deliveredAt":1}]}"#
+            try? #"{"v":1,"isBusy":true,"answers":[\#(active)],"restoredInboxOffset":18}"#
+                .write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [18], "the live Answer still waits for the reply")
+            let count = answerPage("document.querySelector('.answer-controls')?.innerText")
+            expect.equal(count.contains("2/2"), true, "the missing Answer stays reachable (\(count))")
         }
 
         // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
@@ -396,6 +445,20 @@ extension ActingCheck {
             old.refresh(hud)
             expect.equal(old.preparing, [0], "waiting for idle")
             expect.equal(sounds.isEmpty, true, "ack alone has no sound")
+            // Housekeeping saw the owner exit. The old busy state still parses.
+            let now = Date()
+            hud.ownerGoneSince = now
+            old.refresh(hud, now: now)
+            old.refresh(hud, now: now.addingTimeInterval(119))
+            expect.equal(old.preparing, [0], "before the connection deadline")
+            old.refresh(hud, now: now.addingTimeInterval(121))
+            expect.equal(old.preparing, [], "the stale busy state cannot keep the Answer preparing")
+            let lost = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(lost.contains("接続が切れました"), true, "owner exited (\(lost))")
+            expect.equal(lost.contains("入力欄に戻す"), true, "lost Answer can be restored")
+            hud.ownerGoneSince = nil
+            old.refresh(hud)
+            expect.equal(old.preparing, [0], "reconnected")
             Session.busy(false)
             hud.syncModState()
             old.refresh(hud)
@@ -403,6 +466,11 @@ extension ActingCheck {
             expect.equal(sounds, ["answer"], "one signal")
             expect.equal(old.unread, [0], "unread until action")
             expect.equal(old.arrival, "Claude が答えました（ミラーの会話にあります）", "fallback")
+            // A Bridge can advance its cursor independently of the start of this walkthrough.
+            let cursor = "\(bridgeDir)/inbox.offset"
+            defer { try? FileManager.default.removeItem(atPath: cursor) }
+            try? String(line.utf8.count).write(toFile: cursor, atomically: true, encoding: .utf8)
+            expect.equal(try? String(contentsOfFile: cursor, encoding: .utf8), String(line.utf8.count), "cursor advanced")
             let restarted = Answers()
             restarted.sound = { sounds.append($0) }
             restarted.refresh(hud)
@@ -538,11 +606,37 @@ extension ActingCheck {
             expect.equal(input.string, "失敗した質問", "empty Input box")
         }
 
-        // Value: protects=one retry per failed Prompt; fails_when=two presses append two inbox lines;
-        // why_new=W242 never resends; seam=none; no_claim=Bridge delivery
-        report.test("W251", "two retry presses append the failed Prompt only once") { expect in
-            // Arrange
-            let retry: [String: Any] = ["action": "retry", "id": 0, "generation": receipt()["generation"] as? String ?? ""]
+        // Value: protects=one retry per failed Prompt and the user's current Draft;
+        // fails_when=a retry leaves the failure hint, appends twice or clears an edit;
+        // seam=the Bridge's failed delivery record; no_claim=Bridge delivery
+        report.test("W251", "two retry presses send once and clear only the automatically restored Draft") { expect in
+            // Arrange. The Bridge gives up the Prompt from W242 while the Input box is empty.
+            let generation = receipt()["generation"] as? String ?? ""
+            let retry: [String: Any] = ["action": "retry", "id": 0, "generation": generation]
+            let input = hud.inputBox
+            input.textView.string = ""
+            input.flushDraft()
+            defer {
+                input.textView.string = ""
+                input.flushDraft()
+            }
+            let end = FileManager.default.contents(atPath: inboxPath)?.count ?? 0
+            hud.rememberSent("メッセージ", inboxText: "失敗した質問", inboxEnd: end, userText: "失敗した質問", at: Date())
+
+            // Let HUD.noteFailedDeliveries match the failure to the actual send.
+            func failLastSend() {
+                guard let sent = hud.sentInputs.last else { return }
+                let record: [String: Any] = ["text": sent.inboxText, "offset": sent.inboxEnd,
+                    "at": sent.at.addingTimeInterval(1).timeIntervalSince1970 * 1000]
+                try? JSONSerialization.data(withJSONObject: ["failed": [record]])
+                    .write(to: URL(fileURLWithPath: bridgeInboxFailedPath), options: .atomic)
+                hud.updatePending()
+                input.flushDraft()
+            }
+            failLastSend()
+            expect.equal(input.shownHint, .notSent, "failure hint before retry")
+            expect.equal(try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8), "失敗した質問", "restored Draft")
+
             // Act
             hud.answers.receive(retry, hud: hud)
             hud.answers.receive(retry, hud: hud)
@@ -550,6 +644,21 @@ extension ActingCheck {
             let lines = (try? String(contentsOfFile: inboxPath, encoding: .utf8))?.split(separator: "\n") ?? []
             expect.equal(lines.count, 2, "original and retry")
             expect.equal(lines.last?.contains("失敗した質問"), true, "same Prompt")
+            expect.equal(input.text, "", "the successful retry clears its restored text")
+            expect.equal(input.shownHint, .sent, "the failure hint is gone")
+            expect.equal(exists(mirrorDraftPath), false, "no duplicate Draft after restart")
+
+            // If the next delivery also fails, editing that restoration makes it a new Draft.
+            failLastSend()
+            expect.equal(input.shownHint, .notSent, "the second failure restored the Prompt")
+            boxText("書き直した質問")
+            input.flushDraft()
+            hud.answers.receive(["action": "retry", "id": end, "generation": generation], hud: hud)
+            let afterEdit = (try? String(contentsOfFile: inboxPath, encoding: .utf8))?.split(separator: "\n")
+            expect.equal(afterEdit?.count, 3, "retry after editing")
+            expect.equal(afterEdit?.last?.contains("失敗した質問"), true, "retry sends the original")
+            expect.equal(input.text, "書き直した質問", "kept the edit")
+            expect.equal(try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8), "書き直した質問", "saved the edit")
         }
 
         // Value: protects=the page an Answer linked; fails_when=a reused page number opens a different build;

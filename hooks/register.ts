@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { acceptPrompt, anchorAnswers, answerState, endAnswer, restoreAnswers, screenContext, stagePrompt } from './answers'
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
-import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsWhileTyping } from './commands'
+import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsForUser, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
   parseRulesList,
@@ -596,8 +596,6 @@ const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|\.config\/deskt
  */
 const SKILL_COMMAND =
   /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*(?:skills|repository)\/desktop-walkthrough(?=\/*(?:[\s'";&|)]|$))|\bStatusHUD\b|\bDW_HOME=/
-/** A Bash command that blocks until the user answers on the HUD. */
-const WAIT_COMMAND = /(^|[\s;&|(/])dw["']?\s+(wait-user|ask)\b|\$\{?DW\}?["']?\s+(wait-user|ask)\b/
 /** Tools that exist to wait: for the user, for a timer, for a background task. */
 const WAITING_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'Monitor', 'ScheduleWakeup'])
 
@@ -624,7 +622,7 @@ export function classifyTool(tool: string, input: Record<string, unknown>): Tool
   if (tool === 'Bash') {
     const command = text('command')
     // A wait in the background returns at once: the agent goes on working
-    if (input.run_in_background !== true && WAIT_COMMAND.test(command)) return 'waiting'
+    if (input.run_in_background !== true && waitsForUser(command)) return 'waiting'
     return SKILL_COMMAND.test(command.replace(MARKETPLACE_INSTALL, 'repository/desktop-walkthrough')) ? 'skill' : 'other'
   }
   const target = text('file_path') || text('path') || text('notebook_path')
@@ -1683,7 +1681,7 @@ export const register: Register = on => {
         }
         // Re-verify generation and active ownership after anchoring awaits before writing shared files
         if (S.anchoredOwnerKey !== ownerKey || !(await isSameActiveOwner($, p, ownerKey))) return
-        if (history && S.inboxAnchoredKey === ownerKey) restoreAnswers(ownerKey, history.live)
+        if (history && S.inboxAnchoredKey === ownerKey) restoreAnswers(ownerKey, S.inboxOffset, history.live)
         if (taking) {
           // Publish currently executing root tools (or remove any leftover marker from a prior session)
           await syncToolRunning($, p, ownerKey)

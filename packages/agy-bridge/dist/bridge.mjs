@@ -682,15 +682,16 @@ function simpleCommands(command) {
 * then looks at the text itself ({@link matchesCommand}).
 *
 * @param command - The command line as the agent wrote it, or the body of a here-document.
-* @param readDefaults - Use known program paths in parameter defaults for the Bridge decisions only.
+* @param scope - Bridge decisions read known program paths in parameter defaults. Only waits ignore background jobs.
 * @param isBody - True for the body of a here-document with a plain delimiter: the shell expands it like a text
 *   in double quotes in which a double quote is a character like any other, so only its substitutions hold
 *   commands.
 * @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
 * @returns The simple commands, and whether a quote was still open at the text's end.
 */
-function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
+function scanned(command, scope, isBody = false, loopDepth = 0) {
 	const result = [];
+	let listStart = 0;
 	let tokens = [];
 	let cur = "";
 	let hasToken = false;
@@ -715,6 +716,7 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 		if (group?.end !== end || group.depth !== substitutions.length) return;
 		groups.pop();
 		closedGroup = group.first;
+		listStart = group.listStart;
 		if (end === "done") loopDepth -= 1;
 	};
 	const flushToken = () => {
@@ -726,9 +728,11 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 				groups.push({
 					end: cur === "{" ? "}" : "done",
 					first: result.length,
+					listStart,
 					depth: substitutions.length,
 					...cur === "for" ? { forHeader: tokens } : {}
 				});
+				listStart = result.length;
 			}
 		}
 		tokens.push({
@@ -806,6 +810,7 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 	/** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
 	const openSubstitution = (kind, mark, resumeDouble, arithmetic = false) => {
 		substitutions.push({
+			listStart,
 			loopDepth,
 			kind,
 			mark,
@@ -821,6 +826,7 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 			curRedirect
 		});
 		if (groups.at(-1)?.forHeader === tokens) loopDepth -= 1;
+		listStart = result.length;
 		tokens = [];
 		cur = "";
 		hasToken = false;
@@ -836,6 +842,7 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 		flushCommand();
 		const frame = substitutions.pop();
 		loopDepth = frame.loopDepth;
+		listStart = frame.listStart;
 		heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length);
 		tokens = frame.tokens;
 		cur = frame.cur + frame.mark;
@@ -863,7 +870,7 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 			}
 			continue;
 		}
-		if (readDefaults && !cur && ch === "$" && command[i + 1] === "{") {
+		if (scope && !cur && ch === "$" && command[i + 1] === "{") {
 			const path = /\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^{}"'\x60\\;&|<>()]+)\}(?=["'\s;&|<>)]|$)/y;
 			path.lastIndex = i;
 			const fallback = path.exec(command)?.[1];
@@ -967,8 +974,10 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 			groups.push({
 				end: ")",
 				first: result.length,
+				listStart,
 				depth: substitutions.length
 			});
+			listStart = result.length;
 			continue;
 		}
 		if (ch === ")") {
@@ -1007,7 +1016,13 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 			});
 		}
 		if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") {
+			const endsList = ch === ";" || ch === "\n" && (hasToken || tokens.length > 0 || closedGroup !== void 0);
 			flushCommand();
+			if (scope === "foreground") {
+				if ((ch === "&" || ch === "|") && command[i + 1] === "&") i += 1;
+				else if (ch === "&") result.splice(listStart);
+				else if (endsList) listStart = result.length;
+			}
 			const due = ch === "\n" ? heredocs.filter((heredoc) => heredoc.depth === substitutions.length) : [];
 			if (due.length > 0) {
 				heredocs = heredocs.filter((heredoc) => heredoc.depth !== substitutions.length);
@@ -1024,7 +1039,7 @@ function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 						break;
 					}
 					if (!heredoc.literal) {
-						const inBody = scanned(command.slice(i + 1, body.end), readDefaults, true, loopDepth);
+						const inBody = scanned(command.slice(i + 1, body.end), scope, true, loopDepth);
 						for (const inner of inBody.commands) result.push(inner);
 						if (inBody.endsInsideAQuote) bodyEndsInsideAQuote = true;
 						for (const [from, to] of inBody.comments) comments.push([i + 1 + from, i + 1 + to]);
@@ -1379,13 +1394,17 @@ function unwrapped(cmd, depth = 0) {
 		}
 	}
 	if (at === -1) return cmd;
+	return unwrapped(commandAt(cmd, at), depth + 1);
+}
+/** Read only the program and arguments a wrapper or shell passes to a script, leaving out its own options. */
+function commandAt(cmd, at) {
 	const words = cmd.words.slice(at + 1);
-	return unwrapped({
+	return {
 		exe: cmd.words[at],
 		exeSingleQuoted: false,
 		...words.length > 0 ? { firstArg: words[0] } : {},
 		words
-	}, depth + 1);
+	};
 }
 /**
 * The text `env -S` splits into a command, and the words behind it.
@@ -1419,7 +1438,7 @@ function envSplit(words, programAt) {
 *
 * @param run - A simple command, its wrappers taken off ({@link unwrapped}).
 * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
-*   file or its input. file names the script when the shell reads a file.
+*   file or its input. fileAt points to the script when the shell reads a file.
 */
 function shellTexts(run) {
 	const program = baseName(run.exe);
@@ -1444,7 +1463,7 @@ function shellTexts(run) {
 			return {
 				texts: [],
 				readsMore: true,
-				...!readsInput && word !== "-" ? { file: word } : {}
+				...!readsInput && word !== "-" ? { fileAt: at } : {}
 			};
 		}
 		if (word === "--rcfile" || word === "--init-file") at += 1;
@@ -1468,9 +1487,10 @@ function shellTexts(run) {
 * @param command - The Bash call as the agent wrote it.
 * @param matches - The decision for a program and its actual arguments.
 * @param matchesText - The conservative text check for typing and rules. Omit for syntax-only decisions.
+* @param scope - Only a foreground job can make the agent wait for the user.
 */
-function matchesCommand(command, matches, matchesText) {
-	const outer = scanned(command, true);
+function matchesCommand(command, matches, matchesText, scope = "all") {
+	const outer = scanned(command, scope);
 	const mayFeedScript = /[<>|]/.test(command);
 	let checkWholeCall = false;
 	const visit = (line, depth, repeated = false, redirected = false) => {
@@ -1487,13 +1507,18 @@ function matchesCommand(command, matches, matchesText) {
 			if (!source && !SHELLS.has(name)) continue;
 			const shell = shellTexts(run);
 			if (source || shell.readsMore) {
-				const file = source ? run.firstArg : shell.file;
+				const at = source ? run.firstArg === "--" ? 1 : 0 : shell.fileAt;
+				const file = at === void 0 ? void 0 : run.words[at];
+				if (at !== void 0 && file && namesDw(file)) {
+					if (matches(commandAt(run, at), inLoop, discardsOutput)) return true;
+					continue;
+				}
 				if (file && !file.includes("$") && !file.startsWith("/dev/") && !mayFeedScript) {
 					if (matchesText?.(run.words.join(" "))) return true;
 				} else checkWholeCall = true;
 			}
 			if (depth >= 3) checkWholeCall = true;
-			else if (shell.texts.some((text) => visit(scanned(text, true), depth + 1, inLoop, discardsOutput))) return true;
+			else if (shell.texts.some((text) => visit(scanned(text, scope), depth + 1, inLoop, discardsOutput))) return true;
 		}
 		return false;
 	};
@@ -2424,8 +2449,8 @@ function buildFallbackLive(isBusy) {
 		} } : {}
 	};
 }
-/** Current on-disk schema version of `bridge/transcript-cache.json`. */
-var TRANSCRIPT_CACHE_VERSION = 1;
+/** Rebuild version 1 caches once so existing Rows regain their creation times for Mirror Prompt ordering. */
+var TRANSCRIPT_CACHE_VERSION = 2;
 /** Create a clean empty transcript reducer accumulator. */
 function createEmptyAccumulator() {
 	return {
@@ -2591,10 +2616,7 @@ function applyTranscriptSteps(state, steps) {
 						const errored = isToolResultError(slot.toolName, step);
 						const interrupted = isInterruptedStatus(step.status);
 						const updated = {
-							kind: "tool",
-							id: existing.id,
-							tool: existing.tool,
-							input: existing.input,
+							...existing,
 							isRunning: false,
 							isErrored: errored,
 							isInterrupted: interrupted,
@@ -2610,6 +2632,7 @@ function applyTranscriptSteps(state, steps) {
 		state.activePlanner = null;
 		const stepIdx = typeof step.step_index === "number" ? step.step_index : ordinal;
 		const parsedTs = parseOptionalTimestamp(step.created_at);
+		const timing = parsedTs === void 0 ? {} : { firstSeen: parsedTs };
 		const ts = parsedTs ?? stepIdx;
 		if (step.type === "USER_INPUT" && typeof step.content === "string") {
 			const extracted = extractUserRequest(step.content);
@@ -2626,7 +2649,8 @@ function applyTranscriptSteps(state, steps) {
 				kind: "prompt",
 				id: `prompt-${stepIdx}`,
 				text,
-				origin: extracted.origin
+				origin: extracted.origin,
+				...timing
 			});
 			state.feed.push({
 				role: "you",
@@ -2647,7 +2671,8 @@ function applyTranscriptSteps(state, steps) {
 					kind: "reply",
 					id: `reply-${stepIdx}`,
 					text,
-					isFirstOfReply: true
+					isFirstOfReply: true,
+					...timing
 				});
 				state.feed.push({
 					role: "agent",
@@ -2677,7 +2702,8 @@ function applyTranscriptSteps(state, steps) {
 						input: clipValue(unwrappedArgs),
 						isRunning: false,
 						isErrored: false,
-						isInterrupted: plannerInterrupted
+						isInterrupted: plannerInterrupted,
+						...timing
 					};
 					state.rows.push(toolRow);
 					state.feed.push({
@@ -2714,7 +2740,8 @@ function applyTranscriptSteps(state, steps) {
 						kind: "notice",
 						id: `notice-${stepIdx}`,
 						text,
-						command: null
+						command: null,
+						...timing
 					});
 					state.feed.push({
 						role: "hud",
@@ -2753,6 +2780,7 @@ function isValidClipped(value) {
 }
 function isValidCachedRow(value) {
 	if (!isPlainObject(value) || typeof value.id !== "string") return false;
+	if (value.firstSeen !== void 0 && !Number.isFinite(value.firstSeen)) return false;
 	if (value.kind === "prompt") return typeof value.text === "string" && typeof value.origin === "string";
 	if (value.kind === "reply") return typeof value.text === "string" && typeof value.isFirstOfReply === "boolean";
 	if (value.kind === "tool") {
@@ -3834,8 +3862,10 @@ function tryWriteBridgeState(p, context, state) {
 *
 * Guarantees a broken stdout pipe never drops or acknowledges a prompt, an uncommitted cursor is
 * never acknowledged, and a Mirror error never replaces a prepared delivery response with `{}`.
+*
+* @param stopAt - Last active Stop from the control batch, even if the HUD could not write stop-at.
 */
-function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq, transcriptPath, hudUp, markOtherClass, deps, now) {
+function publishInboxDelivery(p, event, stdoutObj, pending, stopAt, sid, turnId, prevSeq, transcriptPath, hudUp, markOtherClass, deps, now) {
 	if (deps.writeStdout) deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`);
 	let pressesListed = true;
 	try {
@@ -3851,7 +3881,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	} catch (err) {
 		logBridgeError(p, `${event} commitOffset`, err);
 	}
-	if (pending.typed) try {
+	if (pending.typed && (stopAt === void 0 || pending.typed.at !== void 0 && pending.typed.at > stopAt)) try {
 		liftStop(p, pending.typed.at);
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
@@ -4141,7 +4171,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const isNewTurn = payload.invocationNum === 0;
 		const activeTurnId = isNewTurn ? randomUUID() : existingTurnId ?? randomUUID();
 		const stopBeforeControl = isStopOn(p);
-		const control = processControlBatch(p, now(), activeTurnId);
+		let control = processControlBatch(p, now(), activeTurnId);
 		const pendingInbox = peekInboxPrompts(p, now);
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
 		let chatAt;
@@ -4160,14 +4190,15 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			} catch (err) {
 				logBridgeError(p, `${event} clearStop`, err);
 			}
-			processControlBatch(p, now(), activeTurnId);
+			const next = processControlBatch(p, now(), activeTurnId);
+			if (next.hadControl) control = next;
 		}
 		confirmRulesTold(p, sid);
 		if (pendingInbox) {
 			const rules = dueRules(p, sid, now(), deps, payload.transcriptPath);
 			let delivered;
 			try {
-				delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
+				delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, control.freshStop?.at, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
 			} catch (err) {
 				rules?.failed(err);
 				throw err;
@@ -4232,13 +4263,13 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const existing = readBridgeState(p);
 	const prevSeq = existing?.sessionId === sid ? existing.syncSeq : void 0;
 	const runningTurnId = existing?.sessionId === sid && existing.busy && typeof existing.turnId === "string" && existing.turnId.trim() !== "" ? existing.turnId : void 0;
-	processControlBatch(p, now(), runningTurnId);
+	const control = processControlBatch(p, now(), runningTurnId);
 	if (event === "PostInvocation") {
 		const pendingInbox = peekInboxPrompts(p, now);
 		if (pendingInbox) return publishInboxDelivery(p, event, {
 			injectSteps: [{ userMessage: formatInjectedPrompts(pendingInbox.texts) }],
 			terminationBehavior: "force_continue"
-		}, pendingInbox, sid, runningTurnId ?? randomUUID(), prevSeq, payload.transcriptPath, hudUp, false, deps, now);
+		}, pendingInbox, control.freshStop?.at, sid, runningTurnId ?? randomUUID(), prevSeq, payload.transcriptPath, hudUp, false, deps, now);
 		if (isStopOn(p)) {
 			clearToolRunning(p);
 			tryWriteBridgeState(p, event, {

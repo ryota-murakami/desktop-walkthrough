@@ -205,7 +205,7 @@ extension HUD {
             pendingBar.removeAllAnimations()
             pendingBar.removeFromSuperlayer()
         }
-        let restored = input.userText.map { inputBox.restoreUnsent($0) }
+        let restored = input.userText.map { inputBox.restoreUnsent($0, inboxEnd: input.inboxEnd) }
         let text = NavigationRule.failed(input.label, restored: restored)
         notDeliveredNotice = (text: text, at: Date())
         // The reminder the line carried never arrived: the next Prompt or answer carries it. A mark written since

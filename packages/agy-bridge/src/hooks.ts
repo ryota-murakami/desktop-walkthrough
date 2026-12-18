@@ -424,12 +424,15 @@ function tryWriteBridgeState(
  *
  * Guarantees a broken stdout pipe never drops or acknowledges a prompt, an uncommitted cursor is
  * never acknowledged, and a Mirror error never replaces a prepared delivery response with `{}`.
+ *
+ * @param stopAt - Last active Stop from the control batch, even if the HUD could not write stop-at.
  */
 function publishInboxDelivery(
   p: BridgePaths,
   event: HookEventName,
   stdoutObj: Record<string, unknown>,
   pending: PendingInboxBatch,
+  stopAt: number | undefined,
   sid: string,
   turnId: string,
   prevSeq: number | undefined,
@@ -461,7 +464,11 @@ function publishInboxDelivery(
   } catch (err) {
     logBridgeError(p, `${event} commitOffset`, err)
   }
-  if (pending.typed) {
+  // A newer or simultaneous Stop wins. liftStop also checks the switch timestamp under its lock.
+  if (
+    pending.typed &&
+    (stopAt === undefined || (pending.typed.at !== undefined && pending.typed.at > stopAt))
+  ) {
     try {
       liftStop(p, pending.typed.at)
     } catch (err) {
@@ -794,7 +801,7 @@ export function handleHookEvent(
     // Capture prior stop state BEFORE draining controls so a stop pressed after processControlBatch
     // reads controls cannot be misclassified as a stale stop from an earlier turn.
     const stopBeforeControl = isStopOn(p)
-    const control = processControlBatch(p, now(), activeTurnId)
+    let control = processControlBatch(p, now(), activeTurnId)
     // A queued Mirror Prompt keeps its own send time, even on invocation zero. It can lift
     // Stop only once stdout succeeds.
     const pendingInbox = peekInboxPrompts(p, now)
@@ -822,7 +829,8 @@ export function handleHookEvent(
         logBridgeError(p, `${event} clearStop`, err)
       }
       // Re-check control.jsonl immediately in case a new stop landed between the first read and clearing stop.
-      processControlBatch(p, now(), activeTurnId)
+      const next = processControlBatch(p, now(), activeTurnId)
+      if (next.hadControl) control = next
     }
     // A model request goes out: it carries the line that told the agent to read the rules itself, when a command
     // was answered with it (issue 101)
@@ -845,6 +853,7 @@ export function handleHookEvent(
             ],
           },
           pendingInbox,
+          control.freshStop?.at,
           sid,
           activeTurnId,
           prevSeq,
@@ -931,7 +940,7 @@ export function handleHookEvent(
       ? existing.turnId
       : undefined
   // Deterministic 4-step precedence for PostInvocation / Stop
-  processControlBatch(p, now(), runningTurnId)
+  const control = processControlBatch(p, now(), runningTurnId)
 
   if (event === 'PostInvocation') {
     const pendingInbox = peekInboxPrompts(p, now)
@@ -945,6 +954,7 @@ export function handleHookEvent(
           terminationBehavior: 'force_continue',
         },
         pendingInbox,
+        control.freshStop?.at,
         sid,
         runningTurnId ?? randomUUID(),
         prevSeq,

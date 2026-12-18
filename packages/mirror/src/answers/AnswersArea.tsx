@@ -103,17 +103,26 @@ function AnswerText({ text }: { text: string }) {
 /** A single Answer stays readable while the Transcript above it scrolls through tool calls. */
 export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
   const { answers, generation } = doc
+  const selection = [doc.show?.request, doc.prompts.at(-1)?.id].join(':')
+  const [previousSelection, setPreviousSelection] = useState(selection)
   const [chosen, setChosen] = useState(doc.show?.id)
   const [expanded, setExpanded] = useState(!!doc.show)
   const [undo, setUndo] = useState<number>()
   const [fullPrompt, setFullPrompt] = useState<number>()
   const undoButton = useRef<HTMLButtonElement>(null)
+  const summary = useRef<HTMLButtonElement>(null)
   const area = useRef<HTMLElement>(null)
   const newest = answers.at(-1)
   const current = answers.find((x) => x.id === chosen) ?? newest
   const index = current ? answers.indexOf(current) : -1
   const unread = answers.filter((x) => x.unread).length
-  const hasAnswer = !!current
+  // A new Prompt selects the newest Answer. Keep the original undo window until the walkthrough changes.
+  if (selection !== previousSelection) {
+    setPreviousSelection(selection)
+    setChosen(doc.show?.id)
+    setExpanded(!!doc.show)
+    setFullPrompt(undefined)
+  }
   const send = (action: Action, id: number, key?: string) =>
     post({ type: 'answer', generation, action, id, ...(key ? { key } : {}) })
   useEffect(() => {
@@ -121,13 +130,13 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
     undoButton.current?.focus()
     const timer = setTimeout(() => {
       if (undoButton.current?.matches(':focus')) {
-        if (hasAnswer) area.current?.focus()
+        if (area.current?.querySelector('.answer-controls')) area.current.focus()
         else post({ type: 'answer', generation, id: undo, action: 'input' })
       }
       setUndo(undefined)
     }, 6000)
     return () => clearTimeout(timer)
-  }, [undo, hasAnswer, generation])
+  }, [undo, generation])
   if (!current && undo === undefined) return null
   const show = (answer?: View) => {
     if (!answer) return
@@ -156,12 +165,19 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
         if (event.key === 'Escape') {
           event.preventDefault()
           send('input', current?.id ?? 0)
+        } else if (summary.current?.offsetHeight) {
+          // Shift+Tab from the native Input box focuses this section even when only its summary fits.
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            summary.current.click()
+          }
         } else if (event.key === 'ArrowLeft') show(answers[index - 1])
         else if (event.key === 'ArrowRight') show(answers[index + 1])
         else if (!['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) read()
       }}
     >
       <button
+        ref={summary}
         className="answer-summary"
         onKeyDown={(event) => {
           // Only activating the summary reveals an Answer. Escape still goes to the Input box.

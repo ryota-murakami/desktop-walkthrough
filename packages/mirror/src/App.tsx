@@ -52,9 +52,6 @@ export function App() {
   const transcript = useTranscript()
   const live = useLive()
   const answers = useAnswers()
-  // Reset the Answers area for a new walkthrough, a request to show it or a new Prompt.
-  const answersKey =
-    answers && [answers.generation, answers.show?.request, answers.prompts.at(-1)?.id].join(':')
   const { ref: scrollRef, follow, pin } = useStickToBottom()
   const element = useRef<HTMLDivElement | null>(null)
   const attach = useCallback(
@@ -157,7 +154,7 @@ export function App() {
           </button>
         )}
       </div>
-      {answers && <AnswersArea key={answersKey} document={answers} />}
+      {answers && <AnswersArea key={answers.generation} document={answers} />}
       <LiveArea live={live} />
       {answers?.question && <div className="question">{answers.question}</div>}
     </div>

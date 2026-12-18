@@ -28,6 +28,8 @@ private struct AnswerReceipts: Codable {
     var legacy = Set<Int>()
     var shown = [Int: [String: String]]()
     var acknowledged = 0
+    /// The Bridge can advance inbox.offset after delivery. Older receipts lack this field.
+    var startOffset: Int?
 }
 
 /// The Mirror's view of the current walkthrough. The HUD polls it even with the Mirror off.
@@ -46,6 +48,7 @@ final class Answers {
     private var failedStamp: Date?
     private var disconnected: Date?
     private var legacyBridge = false
+    private var restoredInboxOffset = 0
     private var order = 0
     private var selected: Int?
     private var lastData: Data?
@@ -99,8 +102,15 @@ final class Answers {
         {
             receipts = past
         }
-        let start = try? String(contentsOfFile: "\(bridgeDir)/inbox.offset", encoding: .utf8)
-        offset = max(0, Int(start?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0)
+        // Save the boundary even before the first Prompt. A restart must replay this generation alone.
+        dirty = receipts.startOffset == nil && stamp != nil
+        if let start = receipts.startOffset {
+            offset = max(0, start)
+        } else {
+            let start = try? String(contentsOfFile: "\(bridgeDir)/inbox.offset", encoding: .utf8)
+            offset = max(0, Int(start?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0)
+            receipts.startOffset = offset
+        }
         prompts = []
         answers = []
         failed = []
@@ -112,8 +122,8 @@ final class Answers {
         failedStamp = nil
         disconnected = nil
         legacyBridge = false
+        restoredInboxOffset = 0
         lastSound = .distantPast
-        dirty = false
         refreshDue = true
     }
 
@@ -172,8 +182,10 @@ final class Answers {
                 else { return }
             }
             let incoming = live["answers"] as? [Fields]
-            let changed =
-                !NSArray(array: answers).isEqual(to: incoming ?? []) || liveStamp == nil || legacyBridge != (incoming == nil)
+            let restored = live["restoredInboxOffset"] as? Int ?? 0
+            let changed = restored != restoredInboxOffset || liveStamp == nil || legacyBridge != (incoming == nil)
+                || !NSArray(array: answers).isEqual(to: incoming ?? [])
+            restoredInboxOffset = restored
             answers = incoming ?? []
             legacyBridge = incoming == nil
             liveStamp = stamp
@@ -212,7 +224,8 @@ final class Answers {
         readInbox()
         if !prompts.isEmpty {
             readDocuments()
-            if hud.modBusy == nil {
+            // A dead owner can leave a readable busy state for the HUD's entire grace period.
+            if hud.modBusy == nil || hud.ownerGoneSince != nil {
                 if disconnected == nil {
                     disconnected = now
                     reconsider = min(reconsider, now.addingTimeInterval(120))
@@ -257,7 +270,10 @@ final class Answers {
             let at = Date(timeIntervalSince1970: prompt.at / 1000)
             let givenUp = failed.contains(prompt.end)
             let acked = prompt.end <= receipts.acknowledged
-            if !givenUp && acked && !legacyBridge && prompt.id < (answers.first?["id"] as? Int ?? 0) { continue }
+            let missing = acked && !legacyBridge && prompt.end <= restoredInboxOffset
+            // A later Answer can follow a missed live write. Keep recovery available until eviction.
+            if !givenUp && acked && !legacyBridge && (!missing || answers.count >= 5),
+                prompt.id < (answers.first?["id"] as? Int ?? 0) { continue }
             var item: Fields = [
                 "kind": "prompt", "id": prompt.id, "text": String(prompt.text.prefix(2000)),
                 "deliveredAt": prompt.at, "sentAt": prompt.at,
@@ -267,6 +283,10 @@ final class Answers {
                 answer["state"] = "failed"
             } else if !acked {
                 answer["state"] = "sending"
+            } else if missing {
+                // A reload skipped this acknowledged line without recovering its Answer.
+                // A newer ack can still be waiting for the very next live write.
+                answer["state"] = "lost"
             } else if legacyBridge {
                 let since = receiptStamp ?? at
                 let idle = hud.modBusy == false && (mtime(statePath) ?? .distantPast) >= since
@@ -289,12 +309,13 @@ final class Answers {
         var arrivals = [Int]()
         preparing = []
         unread = []
-        // Do not advertise an Answer that the pager cannot reach.
-        let visible = views.filter { !receipts.closed.contains($0["id"] as? Int ?? -1) }.suffix(5)
-        for var view in visible {
+        // Every Prompt needs a delivery line. Only the five reachable Answers may signal or show progress.
+        let visible = Set(views.compactMap { $0["id"] as? Int }.filter { !receipts.closed.contains($0) }.suffix(5))
+        for var view in views {
             guard let id = view["id"] as? Int, let items = view["items"] as? [Fields],
                 let first = items.first, let text = first["text"] as? String
             else { continue }
+            let inPager = visible.contains(id)
             let end = view["end"] as? Fields
             let when = end?["at"] as? Double ?? .greatestFiniteMagnitude
             let sent = (first["sentAt"] as? Double ?? first["deliveredAt"] as? Double ?? 0) / 1000
@@ -315,7 +336,6 @@ final class Answers {
             }.sorted { ($0["key"] ?? "") < ($1["key"] ?? "") }
             let replies = items.contains { $0["kind"] as? String == "reply" }
             let legacy = receipts.legacy.contains(id)
-            let short = String(text.prefix(16)).replacingOccurrences(of: "\n", with: " ") + (text.count > 16 ? "…" : "")
             var state = view["state"] as? String ?? ""
             var label = ""
             if state == "failed" {
@@ -327,7 +347,7 @@ final class Answers {
                 if replies || !links.isEmpty || legacy {
                     state = "there"
                     label = legacy ? "\(hud.agentIdentity.label) が答えました（ミラーの会話にあります）" : "回答が届きました"
-                    if !receipts.read.contains(id) && !receipts.closed.contains(id) {
+                    if inPager && !receipts.read.contains(id) {
                         unread.append(id)
                         // Older unread Answers keep their place without dating a later arrival.
                         let arrived = Date(timeIntervalSince1970: when / 1000)
@@ -336,7 +356,7 @@ final class Answers {
                             arrivedSince = arrived
                         }
                     }
-                    if receipts.signalled.insert(id).inserted {
+                    if inPager && receipts.signalled.insert(id).inserted {
                         dirty = true
                         arrivals.append(id)
                     }
@@ -344,6 +364,8 @@ final class Answers {
                     state = "empty"
                     label = "文章での返事はありません"
                 }
+            } else if state == "lost" {
+                label = "回答を復元できませんでした。チャットを確認してください"
             } else if lost {
                 state = "lost"
                 label = "\(hud.agentIdentity.app) との接続が切れました。チャットを確認してください"
@@ -354,9 +376,12 @@ final class Answers {
                 state = replies ? "writing" : "preparing"
                 label = replies ? "回答を書いています…" : "回答を準備中"
                 if elapsed >= 30 { label += "（\(elapsed / 60) 分 \(elapsed % 60) 秒）" }
-                reconsider = min(reconsider, now.addingTimeInterval(1))
-                preparing.append(id)
-                if preparing.count == 1 {
+                if inPager {
+                    reconsider = min(reconsider, now.addingTimeInterval(1))
+                    preparing.append(id)
+                }
+                if inPager && preparing.count == 1 {
+                    let short = String(text.prefix(16)).replacingOccurrences(of: "\n", with: " ") + (text.count > 16 ? "…" : "")
                     progress = (replies ? "回答を書いています" : "質問の回答を準備中") + "：「\(short)」"
                     let count = items.filter { $0["kind"] as? String == "prompt" }.count
                     if count > 1 { progress += " ほか \(count - 1) 件" }
@@ -366,7 +391,7 @@ final class Answers {
             for item in items {
                 guard let prompt = item["id"] as? Int else { continue }
                 if state == "there" {
-                    delivery[prompt] = "回答済み・ミラーの回答欄"
+                    delivery[prompt] = inPager ? "回答済み・ミラーの回答欄" : "回答済み"
                     if receipts.replied.insert(prompt).inserted { dirty = true }
                 } else if ["preparing", "writing"].contains(state) {
                     delivery[prompt] = item["readAt"] == nil ? "届きました" : "既読"
@@ -374,6 +399,7 @@ final class Answers {
                     delivery[prompt] = label
                 }
             }
+            guard inPager else { continue }
             view["shown"] = links
             view["label"] = label
             view["state"] = state
@@ -452,6 +478,7 @@ final class Answers {
                 retrying.remove(id)
                 return
             }
+            hud.inputBox.didRetry(prompt.text, inboxEnd: prompt.end)
             receipts.closed.insert(id)
         case "surface":
             guard let key = message["key"] as? String, receipts.shown[id]?[key] != nil else { return }

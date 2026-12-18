@@ -499,9 +499,12 @@ func activityRuleTests(_ report: TestReport) {
         let runningOther = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "other", demonstrating: false, askOpen: false)
         let runningSkill = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "skill", demonstrating: false, askOpen: false)
         let runningWait = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "waiting", demonstrating: false, askOpen: false)
+        let reading = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "waiting", demonstrating: false, askOpen: true)
+        let answering = ActivityRule.raw(stopped: false, busy: true, toolRunning: false, toolClass: "waiting", demonstrating: false, askOpen: true, answering: true)
         let idle = ActivityRule.raw(stopped: false, busy: false, toolRunning: false, toolClass: "other", demonstrating: false, askOpen: false)
         let stopped = ActivityRule.raw(stopped: true, busy: true, toolRunning: true, toolClass: "other", demonstrating: true, askOpen: false)
         // Assert
+        expect.equal([reading, answering], [.waiting, .thinking], "the reading card stays open while Claude answers")
         expect.equal([acting, thinking, runningOther, runningSkill, runningWait, idle, stopped],
                      [.performing, .thinking, .other, .skill, .waiting, .waiting, .stopped],
                      "raw activities across running, thinking, tool classes, idle and stopped")

@@ -646,7 +646,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// narration written after it takes the line back sooner ({@link HUD.layoutNoticeLine}).
     var layoutNotice: (since: TimeInterval, statusStamp: Date?, askStamp: Date?, kind: LayoutNotice)?
     /// A failed restore leaves the bar outside Default Layout. Keep 解除 available independently
-    /// of the layout checkmark until the frame files have been restored.
+    /// of the layout checkmark until a restore or a fresh application succeeds.
     private var layoutRestorePending = false
     /// Active surface-move animation count: > 0 while a chosen layout moves the surfaces so the prompt
     /// card's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
@@ -1586,9 +1586,11 @@ extension HUD {
             self.barInDefaultLayout = true
             // Kept like a drag and a resize together: the next launch reads these
             let barSaved = self.saveBarFrame()
+            // Keep the old set through a failed write. Once saved, the next drag can replace it.
+            succeeded = surfacesSaved && barSaved
+            if succeeded { self.layoutRestorePending = false }
             self.layoutBarForHeight()
             self.writeLayoutFile()
-            succeeded = surfacesSaved && barSaved
         }
         return succeeded
     }

@@ -298,6 +298,48 @@ test('a question left waiting in the background does not count as waiting', () =
   expect(toolClass).toBe('other')
 })
 
+// Value: protects=the Status bar and the end of the current Answer
+//   fails_when=examples or background commands count as waits, or a real approval goes missing
+//   no_claim=whether the running HUD accepts the request
+test('the Status bar counts only foreground Prompt cards as waits', () => {
+  // Arrange
+  const waiting = [
+    'dw ask "Ready & willing?"',
+    'command "$DW" "wait-user" --read "Read"',
+    'true && bash scripts/dw act "Show the file"',
+    "bash -c 'dw act \"Open the editor\"'",
+    'dw ask later & dw wait-user now',
+    'dw ask now; echo ready &',
+    'dw ask "Ready?" 2>&1',
+  ]
+  const working = [
+    'dw say "Use dw ask later"',
+    "dw note --title 'try dw wait-user' note.md",
+    'printf "%s" "dw act" "Open the editor"',
+    'dw act "--end"',
+    'dw act ""',
+    'dw act too many words',
+    'bash scripts/dw say "Use dw act next"',
+    'dw say done # dw ask later',
+    'dw ask later & echo ready',
+    'dw ask later && echo ready &',
+    'bash -c "dw act demo" &',
+    "bash -c 'dw ask later &'",
+    'echo "$(dw ask later)" &',
+    'true && dw wait-user later | cat &',
+    '(dw ask later; echo done) &',
+    "cat <<'EOF'\ndw ask later\nEOF",
+  ]
+
+  // Act
+  const waits = waiting.map((command) => classifyTool('Bash', { command }))
+  const others = working.map((command) => classifyTool('Bash', { command }))
+
+  // Assert
+  expect(waits).toEqual(waiting.map(() => 'waiting'))
+  expect(others).toEqual(working.map(() => 'other'))
+})
+
 test('looking at a file outside the skill keeps the state already shown', () => {
   // Arrange
   const input = { file_path: '/tmp/screenshot.png' }
@@ -5307,6 +5349,13 @@ test('the Bridge refuses repeated GUI actions and discarded dw output before Bas
     'for r in $(dw ad snapshot -i >/dev/null); do echo "$r"; done',
     "bash -c 'while true; do dw ad mouse-click --xy 5,6; done'",
     'for x in a b; do bash -c "dw press return --in w-1"; done',
+    // Shells can run the same script as a file or source it with positional arguments.
+    'for n in 1 2; do bash scripts/dw press Return --in w-1; done',
+    'while true; do env bash -eu -o pipefail -- "$DW" "click-xy" 5,6 --in w-1; done',
+    'for n in 1 2; do source scripts/dw ad click @e1; done',
+    'for n in 1 2; do bash scripts/dw press Return --in w-1; done &',
+    'bash scripts/dw windows >/dev/null',
+    '. "$DW" say ready 2>/dev/null',
     // A direct discard on dw is enough without a loop. Keep front, trailing and joined operators.
     '2>/dev/null /a/scripts/dw say ready',
     '"$DW" press return --in w-1> /dev/null',
@@ -5342,6 +5391,10 @@ test('a single action after a loop, command examples and unrelated redirects sti
     // The shell expands the list once, before the first iteration.
     'for r in $("$DW" ad snapshot -i | grep -o "@e[0-9]*"); do echo "$r"; done',
     'while read line; do dw say "$line"; done',
+    'while read line; do bash scripts/dw say "dw press Return"; done',
+    'for x in 1 2; do bash other.sh scripts/dw press Return; done',
+    'bash -c "echo ready" scripts/dw press Return >/dev/null',
+    'bash scripts/dw windows; printf ready >/dev/null',
     'true >/dev/null && "$DW" ad snapshot --surface focused --window-id w-1',
     'dw windows; printf ready >/dev/null',
     'env DW=/repo/scripts/dw printf ok >/dev/null',
@@ -5426,6 +5479,56 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
     '/tmp/一.png',
     '[Issue #127](https://example.org/127)',
   ])
+})
+
+// Value: protects=the Answer across narration and background work until a demonstration needs approval
+//   fails_when=quoted words cut off the reply or text after approval joins the Answer
+//   no_claim=the Prompt card's display
+test('the Answer includes replies through narration and background waits and ends at dw act approval', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"Which file?"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'run', 0, ['Found it.'])
+
+  // Act
+  await $.tool.run({ tool: 'Bash', command: 'dw say "Use dw ask later"' } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw note --title "Use dw wait-user" note.md' } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw act --end' } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw ask Later', run_in_background: true } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user Later &' } as never)
+  await askModel($, 'run', 1, ['hooks/commands.ts'])
+  await $.tool.run({ tool: 'Bash', command: '"$DW" act "Show the file"' } as never)
+  await askModel($, 'run', 2, ['After approval'])
+  await h.clock.advance(200)
+
+  // Assert
+  const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
+  expect(answer.items.map((item: { text: string }) => item.text)).toEqual(['Which file?', 'Found it.', 'hooks/commands.ts'])
+  expect(answer.end.reason).toBe('wait')
+})
+
+// Value: protects=the HUD reading mirror-live.json when an emoji straddles the Prompt limit
+//   fails_when=a Prompt ends in an unmatched high surrogate or loses a complete emoji
+//   no_claim=the HUD's rendering of the text
+test('the Answers area keeps complete emoji at the 2,000 UTF-16 unit Prompt limit', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  const inbox = h.bridge + '/inbox.jsonl'
+
+  // Act
+  h.appendFile(inbox, JSON.stringify({ text: 'a'.repeat(1999) + '😀' }) + '\n')
+  h.appendFile(inbox, JSON.stringify({ text: 'with picture', typed: 'b'.repeat(1998) + '😀!' }) + '\n')
+  await h.clock.advance(300)
+
+  // Assert
+  const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
+  expect(answer.items[0].text).toBe('a'.repeat(1999))
+  expect(answer.items[1].text).toBe('b'.repeat(1998) + '😀')
 })
 
 // Value: protects=the reply stays with the last Prompt the model saw, even as another arrives (#96);
@@ -5666,6 +5769,97 @@ test('persistent live document read failures leave the inbox delivering and the 
   expect(answers[1].items.map((item: { text: string }) => item.text)).toEqual(['再開', '続き', '次の回答'])
   expect(answers[1].end.reason).toBe('turn')
   expect(h.submitted).toEqual(['再開'])
+})
+
+// Value: protects=one Answer through a reload and another delivery before the next Yield (#96);
+// fails_when=the saved Answer stays open forever or restoring it drops the running request;
+// no_claim=an engine retaining the same turn across reload
+test('a saved open Answer joins a delivery made while its live file was unreadable', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const live = h.bridge + '/mirror-live.json'
+  const inbox = h.bridge + '/inbox.jsonl'
+  const answers = () => JSON.parse(h.readFile(live) ?? '{}').answers
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'first')
+  h.appendFile(inbox, '{"text":"最初"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'first', 0, ['調べます'])
+  h.appendFile(inbox, '{"text":"理由も"}\n')
+  await h.clock.advance(300)
+  const saved = answers()[0]
+  h.readBlocker.set(async (path) => {
+    if (path === live) throw new Error('EIO: live document unreadable')
+  })
+
+  // Act. Recovery occurs after the second request started, before its reply is complete.
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  h.appendFile(inbox, '{"text":"続き"}\n')
+  await h.clock.advance(1200)
+  await h.setRunningTurn($, 'second')
+  await askModel($, 'second', 0, ['確認中です'])
+  await askModel($, 'second', 1, ['見つけました'], async () => {
+    h.readBlocker.set(undefined)
+    await h.clock.advance(1200)
+  })
+  await h.clock.advance(200)
+  const beforeEnd = answers()
+  await h.completeRunningTurn($, 'second')
+  await h.clock.advance(200)
+
+  // Assert
+  expect(saved.end).toBeUndefined()
+  expect(saved.items[2].readAt).toBeUndefined()
+  expect(beforeEnd).toHaveLength(1)
+  expect(beforeEnd[0].end).toBeUndefined()
+  expect(beforeEnd[0].id).toBe(0)
+  expect(beforeEnd[0].readAt).toBe(saved.readAt)
+  expect(beforeEnd[0].items[2].readAt).toBe(beforeEnd[0].items[3].readAt)
+  expect(beforeEnd[0].items.map((item: { text: string }) => item.text)).toEqual([
+    '最初',
+    '調べます',
+    '理由も',
+    '続き',
+    '確認中です',
+    '見つけました',
+  ])
+  expect(answers()[0].end.reason).toBe('turn')
+  expect(h.submitted).toEqual(['続き'])
+})
+
+// Value: protects=an ack saved just before a Bridge reload, before the 200 ms Mirror write (#96);
+// fails_when=the HUD has no proof the empty list already covers a delivered line;
+// no_claim=a normal delivery between the ack and its live write should end
+test('a reload reports the inbox boundary even if the first Answer missed the last live write', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const live = h.bridge + '/mirror-live.json'
+  const inbox = h.bridge + '/inbox.jsonl'
+  const line = '{"text":"最初"}\n'
+  await h.clock.advance(600)
+  h.appendFile(inbox, line)
+  await h.clock.advance(100)
+  const ack = JSON.parse(h.readFile(h.bridge + '/ack') ?? '{}')
+  const before = JSON.parse(h.readFile(live) ?? '{}')
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.clock.advance(1200)
+  const after = JSON.parse(h.readFile(live) ?? '{}')
+  h.appendFile(inbox, '{"text":"続き"}\n')
+  await h.clock.advance(400)
+  const next = JSON.parse(h.readFile(live) ?? '{}')
+
+  // Assert
+  expect(ack.offset).toBe(byteLength(line))
+  expect(before.answers).toEqual([])
+  expect(before.restoredInboxOffset).toBeUndefined()
+  expect(after.answers).toEqual([])
+  expect(after.restoredInboxOffset).toBe(byteLength(line))
+  expect(next.restoredInboxOffset).toBe(byteLength(line))
+  expect(next.answers[0].items[0].text).toBe('続き')
+  expect(next.answers[0].end).toBeUndefined()
+  expect(h.submitted).toEqual(['最初', '続き'])
 })
 
 // Value: protects=the next owner's Answers if the live file becomes readable during a handover (#128);

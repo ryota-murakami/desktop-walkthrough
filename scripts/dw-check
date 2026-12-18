@@ -704,6 +704,22 @@ else
   fail "dw say puts the line on the status bar (exit $code: $out)"
 fi
 
+# Set the locale in the subshell. A prefix on in_dw alone leaves Bash 3.2 counting in the original locale.
+say_in_c_locale() { LC_ALL=C; cmd_say "$@"; }
+# Value: protects=the Whole line warning for Japanese text in a C locale (#94);
+#   fails_when=dw counts UTF-8 bytes, warns at 70 characters or truncates the line;
+#   no_claim=the width of a particular glyph on the Status bar
+for length in 70 71; do
+  sentence=$(printf '%0*d' "$length" 0 | sed 's/0/口/g')
+  in_dw say_in_c_locale "$sentence"
+  if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/status.txt")" = "$sentence" ] &&
+    { { [ "$length" = 70 ] && [ -z "$out" ]; } || { [ "$length" = 71 ] && [[ "$out" == *"71 characters"* ]]; }; }; then
+    pass "dw say keeps $length Japanese characters and warns only above 70 in the C locale"
+  else
+    fail "dw say with $length Japanese characters in the C locale (exit $code: $out)"
+  fi
+done
+
 # The second status.txt, step and activity-narration were last written, so a refusal that touches one shows.
 # A time in the past: a rewrite in the same second still moves it.
 bar_stamp() { stat -f '%m' "$1"; cksum "$1"; }
@@ -1841,6 +1857,25 @@ act_refused term run ls
 act_refused term close
 act_refused debug attach app
 act_refused debug layout w-10 w-11
+# Value: protects=the 30-second idle limit between actions in one dw command (#93)
+#   fails_when=an approved action does not refresh the request, or a revoked one does
+#   seam=yield_to_user between two keys with a stand-in for the HUD's acknowledgment
+action_in_progress() {
+  DW_DEMONSTRATION=shown
+  demonstration_shown() { [ "$display" = shown ]; }
+  yield_to_user
+}
+for display in shown withdrawn; do
+  touch -t 202001010000.00 "$act_home/bridge/demonstration"
+  before=$(stat -f %m "$act_home/bridge/demonstration")
+  DW_HOME="$act_home" in_dw action_in_progress
+  after=$(stat -f %m "$act_home/bridge/demonstration")
+  if { [ "$display" = shown ] && [ "$code" = 0 ] && [ "$after" -gt "$before" ]; } ||
+     { [ "$display" = withdrawn ] && [ "$code" = 75 ] && [ "$after" = "$before" ]; }; then
+    pass "dw renews a demonstration between actions only with the display shown ($display)"
+  else fail "dw between actions with the display $display (exit $code): $out"; fi
+done
+rm -f "$act_home/bridge/demonstration"
 # Value: protects=issue 93, retrying a Debug browser close after dw end removed the HUD
 #   fails_when=a retry can take focus without approval or directs the agent to an absent Prompt card
 #   seam=the actual dispatcher check with both kinds of Debug browser record
@@ -1857,6 +1892,12 @@ for browser_kind in managed ide; do
   for retry in debug clear end; do
     retry_args=("$retry")
     if [ "$retry" = debug ]; then retry_args+=(end demo); fi
+    echo owner > "$retry_home/bridge/owner"
+    CLAUDE_CODE_SESSION_ID=other DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
+    if [ "$code" = 1 ] && [[ "$out" == *"owning session"*"dw start"* ]]; then
+      pass "dw ${retry_args[*]} explains which session can approve the Debug browser close ($browser_kind)"
+    else fail "dw ${retry_args[*]} from another session ($browser_kind): $code $out"; fi
+    rm -f "$retry_home/bridge/owner"
     DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
     if [ "$code" = 1 ] && [[ "$out" == *"dw start"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
       pass "dw ${retry_args[*]} explains how to approve the Debug browser close after dw end ($browser_kind)"
@@ -1984,6 +2025,26 @@ else
   fail "dw act timeout: $code $(cat "$act_home/result")"
 fi
 rm -f "$act_home/ask.json"
+
+# Value: protects=issue 93, Stop while the demonstration is still waiting for approval
+#   fails_when=Stop leaves a usable request or an unanswered Prompt card behind
+#   seam=the real dw act with the test process as the HUD; no_claim=a physical press
+# Arrange
+act_dw act "stop before approval" > "$act_home/result" 2>&1 &
+act_pid=$!
+act_id=$(act_card_id)
+# Act
+echo on > "$act_home/bridge/stop"
+wait "$act_pid"; code=$?
+# Assert
+if [ "$code" = 130 ] && [ -n "$act_id" ] && [ ! -e "$act_home/ask.json" ] &&
+   [ ! -e "$act_home/ask-waiter" ] && [ ! -e "$act_home/bridge/demonstration-pending.$act_id" ] &&
+   [ ! -e "$act_home/bridge/demonstration" ] && [ "$(cat "$act_home/bridge/stop")" = on ]; then
+  pass "Stop withdraws the pending demonstration and its Prompt card before approval"
+else
+  fail "dw act stopped while waiting: $code $(cat "$act_home/result")"
+fi
+rm -f "$act_home/bridge/stop"
 
 # Arrange
 act_dw act "read the message first" > "$act_home/result" 2>&1 &
