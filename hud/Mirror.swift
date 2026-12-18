@@ -345,12 +345,13 @@ extension HUD {
     /// Status bar lies under it in Default Layout ({@link HUD.usableFrame}); and it keeps clear of a
     /// bar left over its top ({@link LayoutRule.cleared}). Called at launch without a saved frame and
     /// by ミラー → 位置とサイズ → リセット.
-    func defaultMirrorFrame(on screen: NSScreen) -> NSRect {
+    /// @param restoringBar - The bar after leaving Default Layout, before the animation begins.
+    func defaultMirrorFrame(on screen: NSScreen, restoringBar: NSRect? = nil) -> NSRect {
         let f = screen.frame
-        let top = min(f.maxY - 33, usableFrame(of: screen).maxY)
+        let top = min(f.maxY - 33, usableFrame(of: screen, ignoringBar: restoringBar != nil).maxY)
         let w = f.width / 2, h = (top - f.minY) / 2
         return LayoutRule.cleared(NSRect(x: f.maxX - w, y: top - h, width: w, height: h),
-                                  of: panel.frame, minHeight: 220, inLayout: isInDefaultLayout)
+                                  of: restoringBar ?? panel.frame, minHeight: 220, inLayout: restoringBar == nil && isInDefaultLayout)
     }
 
     /// The frame saved by the last drag, if it still fits on a connected screen, cleared of a Default
@@ -409,23 +410,31 @@ extension HUD {
     /// Mirror took its default frame. The frame goes to `mirror-frame` only when the user's own frame is there
     /// already: a frame the HUD derives is derived again at the next launch.
     func holdMirrorLeastHeight() {
-        let least = mirrorLeastHeight
-        var r = mirror.frame
-        guard r.height < least else { return }
-        r.origin.y = r.maxY - least
-        r.size.height = least
-        if let f = (mirror.screen ?? NSScreen.main).map({ usableFrame(of: $0) }) {
-            // Not under the usable frame's lower edge: the Mirror moves up as far as it must
-            if r.minY < f.minY { r.origin.y = f.minY }
-            // A usable frame lower than the least height: the Mirror is as high as it
-            if r.height > f.height { r.size.height = f.height }
-        }
+        let visible = (mirror.screen ?? NSScreen.main).map { usableFrame(of: $0) }
+        let r = mirrorFrameHoldingLeastHeight(mirror.frame, in: visible)
+        guard r != mirror.frame else { return }
         suppressMirrorMoveSave = true
         mirror.setFrame(r, display: true)
         suppressMirrorMoveSave = false
         // Not while the first launch still owes the earlier frames their copy ({@link HUD.framesOwed}): the
         // next launch keeps the file as the user left it
         if exists(mirrorFramePath), !framesOwed { saveMirrorFrame() }
+    }
+
+    /// Compute the zoom-dependent minimum before a layout move and after a zoom change.
+    func mirrorFrameHoldingLeastHeight(_ proposed: NSRect, in visible: NSRect?) -> NSRect {
+        let least = mirrorLeastHeight
+        var r = proposed
+        guard r.height < least else { return r }
+        r.origin.y = r.maxY - least
+        r.size.height = least
+        if let f = visible {
+            // Not under the usable frame's lower edge: the Mirror moves up as far as it must
+            if r.minY < f.minY { r.origin.y = f.minY }
+            // A usable frame lower than the least height: the Mirror is as high as it
+            if r.height > f.height { r.size.height = f.height }
+        }
+        return r
     }
 
     /// Edge or corner drag: apply the dragged frame, keeping the side opposite the drag in place,

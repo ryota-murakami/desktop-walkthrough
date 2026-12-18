@@ -1397,6 +1397,7 @@ enum StatusLineRule {
     /// @param notDelivered - The line for an input that was not delivered, when there is one.
     /// @param pending - The line for an input on its way, when `pendingStatus` has one. Used only while running.
     /// @param layoutNotice - The layout's short notice, when it is showing.
+    /// @param layoutSymbol - The warning symbol when frame restoration failed.
     /// @param noteNotice - A note's notice, when it is showing.
     /// @param cardLine - The open card's `line`, when the card has one.
     /// @param statusText - The text of `status.txt`, already trimmed. Empty stays empty.
@@ -1413,6 +1414,7 @@ enum StatusLineRule {
         notDelivered: (symbol: String, sentence: String)?,
         pending: (symbol: String?, sentence: String)?,
         layoutNotice: String?,
+        layoutSymbol: String? = nil,
         noteNotice: String?,
         cardLine: String?,
         statusText: String,
@@ -1432,12 +1434,12 @@ enum StatusLineRule {
             if let notDelivered {
                 return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
             }
-            if let layoutNotice { return StatusLineChoice(symbol: nil, sentence: layoutNotice, mark: nil) }
+            if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
             return StatusLineChoice(symbol: "keyboard", sentence: typingSentence, mark: nil)
         default:
             if let pending { return StatusLineChoice(symbol: pending.symbol, sentence: pending.sentence, mark: nil) }
-            if let layoutNotice { return StatusLineChoice(symbol: nil, sentence: layoutNotice, mark: nil) }
+            if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
             if let cardLine { return StatusLineChoice(symbol: nil, sentence: cardLine, mark: nil) }
             // A sentence under two minutes is what was just said. After that the section's flow, when there is

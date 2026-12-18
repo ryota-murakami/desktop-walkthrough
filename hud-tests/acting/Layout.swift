@@ -933,7 +933,7 @@ extension ActingCheck {
     /// The frames of the four surfaces a layout moves: the bar, the Explainer, the Mirror and the Prompt card.
     var surfaceFrames: [NSRect] { [hud.panel.frame, hud.explainer.panel.frame, hud.mirror.frame, hud.askPanel.frame] }
 
-    /// W72 to W79: the item 解除（前の配置に戻す） turns Default Layout off and puts the surfaces back.
+    /// W72 to W79 and W215 to W216 cover the menu action 解除（前の配置に戻す） and its retry.
     func turningTheLayoutOff() {
         turnedOffPutsTheSurfacesBack()
         checkedItemAppliesAgain()
@@ -942,6 +942,91 @@ extension ActingCheck {
         turnedOffAfterFirstLaunch()
         draggedInWithNoSet()
         dragRestingBeforeRelease()
+        restoreDefaultSurfaces()
+    }
+
+    /// Exercise the settings menu with no saved surface geometry and then with a blocked frame file.
+    /// The acting check runs this after its earlier restore cases so their kept sets stay intact.
+    func restoreDefaultSurfaces() {
+        // Value: protects=issue 83: the default surfaces travel with the bar in a single move;
+        //   fails_when=the default frames first appear in the completion handler; no_claim=motion with Reduce motion
+        report.test("W215", "解除 moves the default Explainer, Mirror and Prompt card with the bar, with no jump at the end") { expect in
+            // Arrange
+            guard let screen = NSScreen.main else {
+                expect.isTrue(false, found: "no display", expected: "the main display")
+                return
+            }
+            for path in [layoutLastDir, layoutBeforeDir, explainFramePath, mirrorFramePath, askPositionPath] {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+            _ = hud.applyLayout(animated: false)
+            hud.explainer.reapplyDefaultFrame()
+            hud.reapplyDefaultMirrorFrame()
+            try? #"{"id":"layout-default-card","text":"確認カード"}"#.write(toFile: askPath, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(atPath: askPath) }
+            expect.equal(reach { self.hud.askPanel.isVisible }, true, "the Prompt card is visible")
+            spin(0.2)
+            let before = surfaceFrames
+            // Act
+            expect.equal(chooseInCard(Self.offItem), true, "the Layout menu has 解除")
+            var observations: [[NSRect]] = []
+            let deadline = Date().addingTimeInterval(3)
+            while hud.isMovingSurfaces && Date() < deadline {
+                observations.append(surfaceFrames)
+                spin(0.01)
+            }
+            let atEnd = surfaceFrames
+            spin(0.35)
+            let after = surfaceFrames
+            // Assert
+            expect.equal(hud.isInDefaultLayout, false, "the bar left Default Layout")
+            expect.near(Double(after[1].maxY), Double(screen.visibleFrame.maxY), within: 1, "the Explainer reaches its default upper edge")
+            expect.near(Double(after[2].maxY), Double(min(screen.frame.maxY - 33, screen.visibleFrame.maxY)), within: 1, "the Mirror reaches its default upper edge")
+            for (i, name) in ["Status bar", "Explainer", "Mirror", "Prompt card"].enumerated() {
+                let final = after[i]
+                for (edge, value) in [(atEnd[i].minX, final.minX), (atEnd[i].minY, final.minY), (atEnd[i].maxX, final.maxX), (atEnd[i].maxY, final.maxY)] {
+                    expect.near(Double(edge), Double(value), within: 2, "\(name) stayed put after 解除")
+                }
+                if !reduceMotion && !same(before[i], final) {
+                    let moved = observations.contains { !same($0[i], before[i]) && !same($0[i], final) }
+                    expect.isTrue(moved, found: "\(name) from \(before[i]) directly to \(final)", expected: "an intermediate frame while the bar moves")
+                }
+            }
+        }
+
+        // Value: protects=issue 83: a failed frame write is visible and can be retried after the bar moved;
+        //   fails_when=the HUD claims success or disables 解除; no_claim=how a disk becomes full
+        report.test("W216", "a failed 解除 names the file on the bar, announces the failure and leaves the menu ready to retry") { expect in
+            // Arrange: a directory blocks the atomic write even on a runner that can write read-only files.
+            let fm = FileManager.default
+            hud.saveBarFrame()
+            expect.equal(applyFromMenu(), true, "Default Layout applied")
+            let original = frameFiles(in: layoutLastDir)
+            try? fm.removeItem(atPath: widthPath)
+            try? fm.createDirectory(atPath: widthPath, withIntermediateDirectories: false)
+            let spokenBefore = spoken.count
+            // Act
+            expect.equal(turnOffFromMenu(), true, "the bar moved out of the layout")
+            let failure = "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます"
+            let shown = reach { self.hud.label.stringValue == failure }
+            // Assert
+            expect.isTrue(shown, found: hud.label.stringValue, expected: failure)
+            expect.equal(hud.lastSymbol, "exclamationmark.triangle.fill", "the failure symbol")
+            let heard = spoken.dropFirst(spokenBefore)
+            expect.equal(heard.filter { $0 == "前の配置に戻せませんでした" }.count, 1, "one failure announcement")
+            expect.equal(heard.contains(Self.offSpoken), false, "no success announcement")
+            hud.toggleSettings()
+            reach { self.hud.settingsCard.isOpen }
+            expect.equal(layoutOffItem?.isEnabled, true, "解除 stays enabled")
+            try? fm.removeItem(atPath: widthPath)
+            expect.equal(turnOffFromMenu(), true, "retry after the destination becomes writable")
+            expect.equal(reach { self.hud.label.stringValue == Self.offLine }, true, "successful retry")
+            expect.equal(frameFiles(in: stateDir), original, "all frame files restored")
+            hud.toggleSettings()
+            reach { self.hud.settingsCard.isOpen }
+            expect.equal(layoutOffItem?.isEnabled, false, "解除 disabled after success")
+            hud.toggleSettings()
+        }
     }
 
     private func turnedOffPutsTheSurfacesBack() {
@@ -959,7 +1044,7 @@ extension ActingCheck {
         //   seam=the HUD's own toggleSettings opens the card; the items are chosen with the menu's performActionForItem, as a
         //   click calls it; the frames saved as a drag, a resize and dw ask leave them; the check holds the voice;
         //   no_claim=the menu drawn and clicked with the real pointer, the ease-out's curve, and the other form of Reduce motion
-        // W73. Value: protects=issue 75: 解除（前の配置に戻す） can be chosen only while the bar is in Default Layout: disabled
+        // W73. Value: protects=issue 75: with no failed write pending, 解除（前の配置に戻す） follows the bar: disabled
         //   with the bar out of it, enabled once the layout is applied, disabled again once it is turned off;
         //   fails_when=the item is enabled with nothing to turn off, or stays disabled with the bar in the layout;
         //   why_new=the item is new;
@@ -1045,7 +1130,7 @@ extension ActingCheck {
         w73.equal(layoutChoice.title, "選択…", "the pull-down's title once the layout was turned off")
         hud.toggleSettings()
         reach { !self.hud.settingsCard.isOpen }
-        report.record("W73", "解除（前の配置に戻す） is enabled only while the bar is in Default Layout", w73)
+        report.record("W73", "解除（前の配置に戻す） is disabled again after a successful restore", w73)
     }
 
     private func checkedItemAppliesAgain() {

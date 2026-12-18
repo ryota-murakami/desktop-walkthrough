@@ -649,3 +649,49 @@ enum BarPointerRule {
         return heightHandles.firstIndex { $0.insetBy(dx: 0, dy: -heightHandleMargin).contains(point) }
     }
 }
+
+/// What the status line says for 4 s after Default Layout changed, and what VoiceOver hears then.
+///
+/// Why it exists: the first launch applies the layout by itself, and turning it off closes the settings
+/// card before the surfaces move; both times the user is told what happened and where to change it. Shown
+/// by {@link HUD.showLayoutNotice}, read by {@link HUD.layoutNoticeLine}.
+enum LayoutNotice {
+    /// Applied by the first launch of a HUD with layouts.
+    case applied
+    /// Turned off in the `Layout` menu.
+    case turnedOff
+    /// A frame file could not be restored. Layout remains available for another attempt.
+    case restoreFailed(file: String, more: Int)
+
+    /// Name the first failed file on the bar. The restore completion calls this after all writes.
+    static func restored(failures: [String]) -> LayoutNotice {
+        guard let file = failures.first else { return .turnedOff }
+        return .restoreFailed(file: file, more: failures.count - 1)
+    }
+
+    /// Match the warning tint the Status bar uses for delivery failures.
+    var symbol: String? {
+        if case .restoreFailed = self { return "exclamationmark.triangle.fill" }
+        return nil
+    }
+
+    /// The status line's text.
+    var line: String {
+        switch self {
+        case .applied: return "Default Layout を適用しました（設定 → Layout）"
+        case .turnedOff: return "Default Layout を解除しました（設定 → Layout）"
+        case let .restoreFailed(file, more):
+            let count = more > 0 ? " ほか \(more) 件" : ""
+            return "前の配置に戻せませんでした（\(file)\(count)）。設定 → Layout からもう一度 解除 できます"
+        }
+    }
+
+    /// What VoiceOver hears.
+    var spoken: String {
+        switch self {
+        case .applied: return "Default Layout を適用しました"
+        case .turnedOff: return "Default Layout を解除しました"
+        case .restoreFailed: return "前の配置に戻せませんでした"
+        }
+    }
+}
