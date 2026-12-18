@@ -529,7 +529,8 @@ done
 #   fails_when=a new record resumes another one, the IDE blocks launch or an old warning repeats;
 #   seam=the HUD renders when launched with a page, a slow IDE; no_claim=WebKit speed
 go_with_slow_ide() {
-  local i
+  # cmd_start checks the executable path before starting the stand-in session, even on CI.
+  local i AGENT_DESKTOP_BIN=/usr/bin/true
   # Arrange
   doctor_tools() { :; }
   hud_build() { :; }
@@ -542,7 +543,6 @@ go_with_slow_ide() {
   }
   owner_pid() { :; }
   hud_alive() { return 1; }
-  agent-desktop() { :; }
   cmd_doctor() { echo "✗ clipboard helper unavailable"; return 1; }
   cmd_windows() { echo "w-1"; }
   doctor_debug() { /bin/sleep 5; echo '• PhpStorm debugger: not reachable'; }
@@ -1240,6 +1240,8 @@ rm -rf "$bar_card"
 #   no_claim=the panel's position and click-through, checked in the acting suite
 caption_hud() {
   local ticks=0
+  # Bash 3.2 applies the caller's temporary locale to shell patterns only after this assignment.
+  local LC_ALL="${LC_ALL:-}"
   demonstration_shown() { return 0; }
   sleep() {
     ticks=$((ticks + 1))
@@ -1262,8 +1264,8 @@ echo old > "$caption_home/bridge/caption-shown"
 # A reader with the earlier status open must see the earlier text even after a Caption.
 echo "前の説明" > "$caption_home/status.txt"
 ln "$caption_home/status.txt" "$caption_home/status-reader"
-# Act
-DW_HOME="$caption_home" response=shown in_dw caption_hud --near -40.5,82,36,21 "金額で並べ替えます"
+# Act. Bash 3.2's negated bracket pattern rejected a Japanese-only sentence in this locale.
+LC_ALL=en_US.UTF-8 DW_HOME="$caption_home" response=shown in_dw caption_hud --near -40.5,82,36,21 "金額で並べ替えます"
 # Assert
 if [ "$code" = 0 ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ] \
   && [ "$(cat "$caption_home/status-reader")" = "前の説明" ] \
@@ -1284,6 +1286,17 @@ for bad in 1,2,3 1,2,-1,4 1,2,3,0 1,2,bad,4; do
     fail "dw say --near $bad ($code): $out"
   fi
 done
+# Value: protects=issue 130, a Caption needs a visible sentence even when it contains full-width spaces
+#   fails_when=accepting Japanese characters also accepts a blank Caption or clears the previous one
+#   seam=the same receipt as above; no_claim=font metrics
+LC_ALL=en_US.UTF-8 DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4 $' \t　 '
+if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] \
+  && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ] \
+  && [ "$(jq -r .text "$caption_home/bridge/caption.json")" = "金額で並べ替えます" ]; then
+  pass "dw say --near refuses a blank sentence without replacing the Caption or the Status bar"
+else
+  fail "dw say --near with only whitespace ($code): $out"
+fi
 DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4
 empty_near=$code
 DW_HOME="$caption_home" in_dw cmd_say "取り込みます"
