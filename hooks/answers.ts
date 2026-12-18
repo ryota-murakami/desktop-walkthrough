@@ -5,29 +5,69 @@ type End = NonNullable<Answer['end']>['reason']
 type AnswerRequest = { answer: Answer; lastPromptId: number }
 
 // Only the owning Session writes these. Offsets belong to one inbox generation.
+const replyLimit = 12000
 let generation: string | undefined
 let answers: Answer[] = []
+let restoredInboxOffset: number | undefined
 let submitted: Prompt | undefined
 
 /** Clear the old generation on takeover or truncation. An unanchored writer must leave the live file alone. */
 export function anchorAnswers(owner: string | undefined) {
   generation = owner
   answers = []
+  restoredInboxOffset = undefined
   submitted = undefined
 }
 
+/**
+ * On recovery, attach the unfinished history to the first delivery before the next Yield.
+ * Keep the newer object because a running request can still be writing into it.
+ */
+function resumeAnswer(open: Answer, current: Answer) {
+  // A request carrying a newer delivery also saw the earlier Prompts in this Session.
+  let remaining = open.isCut ? 0 : replyLimit
+  for (const item of open.items) {
+    if (item.kind === 'prompt') item.readAt ??= current.readAt
+    else remaining = Math.max(0, remaining - item.text.length)
+  }
+  current.id = open.id
+  current.readAt = open.readAt ?? current.readAt
+  // Enforce the same reply limit across both parts without losing subsequent Prompts.
+  const later = current.items.filter((item) => {
+    if (item.kind === 'prompt') return true
+    if (item.text.length > remaining) {
+      item.text = answerText(item.text, remaining)
+      current.isCut = true
+      remaining = 0
+    } else {
+      remaining -= item.text.length
+    }
+    return item.text.length > 0
+  })
+  current.items = [...open.items, ...later]
+  if (open.isCut) current.isCut = true
+}
+
 /** Finish a reload without dropping Prompts or the request already answering them during a read failure. */
-export function restoreAnswers(owner: string, previous?: string) {
+export function restoreAnswers(owner: string, offset: number, previous?: string) {
   // An inbox reset during the read already started a new list.
   if (generation !== undefined) return
   generation = owner
+  // The HUD can distinguish a missing saved Answer from an ack ahead of the next live write.
+  restoredInboxOffset = offset
   if (!previous) return
   try {
     const live = JSON.parse(previous) as LiveDocument
     if (live.answerOwner === owner && Array.isArray(live.answers)) {
       // A half-written document or a stale schema must never block delivery.
       const saved = live.answers.filter((answer) => Array.isArray(answer?.items) && answer.items[0]?.kind === 'prompt')
-      // Preserve the identity of a pending request's Answer so its later reply still attaches.
+      // Older replies yielded already. Only an unfinished Answer continues into the new deliveries.
+      const open = saved.at(-1)
+      const first = answers[0]
+      if (open && !open.end && first && answers.length < 5) {
+        resumeAnswer(open, first)
+        saved.pop()
+      }
       answers = [...saved, ...answers].slice(-5)
     }
   } catch {
@@ -38,7 +78,7 @@ export function restoreAnswers(owner: string, previous?: string) {
 /** Keep the live file intact until the ownership poll has read both the inbox cursor and any saved Answers. */
 export function answerState() {
   if (generation === undefined) return
-  return { answerOwner: generation, answers }
+  return { answerOwner: generation, answers, restoredInboxOffset }
 }
 
 /** Build one context line from the HUD's snapshot. Neither a card press nor a plain legacy line needs one. */
@@ -111,7 +151,7 @@ export function writeReply(request: AnswerRequest | undefined, text: string) {
   const { answer, lastPromptId } = request
   if (answer !== answers.at(-1) || answer.end || answer.isCut || !text.trim()) return
   const remaining =
-    12000 - answer.items.reduce((sum, item) => sum + (item.kind === 'reply' ? item.text.length : 0), 0)
+    replyLimit - answer.items.reduce((sum, item) => sum + (item.kind === 'reply' ? item.text.length : 0), 0)
   const kept = answerText(text, remaining)
   if (kept.length < text.length) answer.isCut = true
   if (!kept) return

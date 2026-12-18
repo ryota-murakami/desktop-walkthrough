@@ -48,6 +48,7 @@ final class Answers {
     private var failedStamp: Date?
     private var disconnected: Date?
     private var legacyBridge = false
+    private var restoredInboxOffset = 0
     private var order = 0
     private var selected: Int?
     private var lastData: Data?
@@ -121,6 +122,7 @@ final class Answers {
         failedStamp = nil
         disconnected = nil
         legacyBridge = false
+        restoredInboxOffset = 0
         lastSound = .distantPast
         refreshDue = true
     }
@@ -180,8 +182,10 @@ final class Answers {
                 else { return }
             }
             let incoming = live["answers"] as? [Fields]
-            let changed =
-                !NSArray(array: answers).isEqual(to: incoming ?? []) || liveStamp == nil || legacyBridge != (incoming == nil)
+            let restored = live["restoredInboxOffset"] as? Int ?? 0
+            let changed = restored != restoredInboxOffset || liveStamp == nil || legacyBridge != (incoming == nil)
+                || !NSArray(array: answers).isEqual(to: incoming ?? [])
+            restoredInboxOffset = restored
             answers = incoming ?? []
             legacyBridge = incoming == nil
             liveStamp = stamp
@@ -266,7 +270,10 @@ final class Answers {
             let at = Date(timeIntervalSince1970: prompt.at / 1000)
             let givenUp = failed.contains(prompt.end)
             let acked = prompt.end <= receipts.acknowledged
-            if !givenUp && acked && !legacyBridge && prompt.id < (answers.first?["id"] as? Int ?? 0) { continue }
+            let missing = acked && !legacyBridge && prompt.end <= restoredInboxOffset
+            // A later Answer can follow a missed live write. Keep recovery available until eviction.
+            if !givenUp && acked && !legacyBridge && (!missing || answers.count >= 5),
+                prompt.id < (answers.first?["id"] as? Int ?? 0) { continue }
             var item: Fields = [
                 "kind": "prompt", "id": prompt.id, "text": String(prompt.text.prefix(2000)),
                 "deliveredAt": prompt.at, "sentAt": prompt.at,
@@ -276,6 +283,10 @@ final class Answers {
                 answer["state"] = "failed"
             } else if !acked {
                 answer["state"] = "sending"
+            } else if missing {
+                // A reload skipped this acknowledged line without recovering its Answer.
+                // A newer ack can still be waiting for the very next live write.
+                answer["state"] = "lost"
             } else if legacyBridge {
                 let since = receiptStamp ?? at
                 let idle = hud.modBusy == false && (mtime(statePath) ?? .distantPast) >= since
@@ -353,6 +364,8 @@ final class Answers {
                     state = "empty"
                     label = "文章での返事はありません"
                 }
+            } else if state == "lost" {
+                label = "回答を復元できませんでした。チャットを確認してください"
             } else if lost {
                 state = "lost"
                 label = "\(hud.agentIdentity.app) との接続が切れました。チャットを確認してください"

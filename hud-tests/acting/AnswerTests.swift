@@ -390,6 +390,39 @@ extension ActingCheck {
             expect.equal((receipt()["closed"] as? [Int])?.contains(id), true, "the lost Answer closed")
             let closed = answerPage("Array.from(document.querySelectorAll('.prompt')).find(p => p.innerText.includes('まだ届いていない質問'))?.parentElement?.parentElement?.innerText")
             expect.equal(closed.contains("接続が切れました"), true, "the closed Prompt stays lost (\(closed))")
+
+            // A healthy Bridge can write an ack before its live document. Only a reload can
+            // confirm it already passed this line and could not recover the corresponding Answer.
+            try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            let line = #"{"text":"最初"}"# + "\n"
+            try? line.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? #"{"kind":"inbox","offset":18}"#.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+            try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            Session.busy(true, tools: true, turnId: "reload")
+            hud.syncModState()
+            hud.answers.refresh(hud)
+            hud.answers.refresh(hud, now: Date().addingTimeInterval(360))
+            expect.equal(hud.answers.preparing, [0], "an ack alone does not end an Answer")
+            try? #"{"v":1,"isBusy":true,"answers":[],"restoredInboxOffset":18}"#
+                .write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [], "the restored cursor passed the missing Answer")
+            expect.equal(hud.answers.unread, [], "no arrival for an unrecovered Answer")
+            let missing = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(missing.contains("回答を復元できませんでした") && missing.contains("入力欄に戻す"), true, "recovery (\(missing))")
+
+            // A later delivery is beyond the restored offset and still awaits its own live update.
+            try? (line + line).write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? #"{"kind":"inbox","offset":36}"#.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [18], "active delivery after reload")
+            let active = #"{"id":18,"items":[{"kind":"prompt","id":18,"text":"最初","deliveredAt":1}]}"#
+            try? #"{"v":1,"isBusy":true,"answers":[\#(active)],"restoredInboxOffset":18}"#
+                .write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.answers.refresh(hud)
+            expect.equal(hud.answers.preparing, [18], "the live Answer still waits for the reply")
+            let count = answerPage("document.querySelector('.answer-controls')?.innerText")
+            expect.equal(count.contains("2/2"), true, "the missing Answer stays reachable (\(count))")
         }
 
         // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
