@@ -1439,10 +1439,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A bar dragged, resized or moved by a layout: dw's file and the Layout row say where it is now. Not while
         // the surfaces move: the bar's frame is then a step of the move, and the move writes the file at its end
         if !isMovingSurfaces { writeLayoutFile() }
-        // Ordering an already visible bar can wait on the window server. While typing, raise it
-        // only if it needs to reappear or another HUD surface can cover it at the same level.
-        if draftHold != .typing || !panel.isVisible || !panel.occlusionState.contains(.visible)
-            || askPanel.isVisible || settingsCard.isOpen {
+        // Reordering the bar can block the main thread while the Mirror paints a sent Prompt.
+        // Keep a visible bar in place during typing and delivery unless a card can cover it.
+        let sendingPrompt = pendingInput?.isPrompt == true && pendingInput?.done == nil
+        let cardCoversBar = askPanel.isVisible && panel.frame.intersects(askPanel.frame)
+        if (!sendingPrompt && draftHold != .typing) || !panel.isVisible || !panel.occlusionState.contains(.visible)
+            || cardCoversBar || settingsCard.isOpen {
             panel.orderFrontRegardless()
         }
         // Out of sight while the user has hidden the HUD

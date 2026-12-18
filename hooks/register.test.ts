@@ -228,6 +228,21 @@ test('the bar says the skill is being updated while a command runs in the instal
   expect(toolClass).toBe('skill')
 })
 
+test('the Status bar recognizes a trailing slash on the installed plugin folder without treating a walkthrough as an edit', () => {
+  // Arrange
+  const root = '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1'
+
+  // Act
+  const enter = classifyTool('Bash', { command: `cd ${root}/ && pnpm verify` })
+  const enterOther = classifyTool('Bash', { command: `cd ${root}/fixtures && pwd` })
+  const run = classifyTool('Bash', { command: `${root}/scripts/dw start` })
+
+  // Assert
+  expect(enter).toBe('skill')
+  expect(enterOther).toBe('other')
+  expect(run).toBe('other')
+})
+
 test('the bar says the skill is being updated while the acting check runs by its path', () => {
   // Arrange
   const input = { command: '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-acting-check --no-screen' }

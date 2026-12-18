@@ -4560,7 +4560,8 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     // Assert
     expect(beforeTheRequest).toBe(HANDED_LINE)
     expect(request).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
-    expect(recordOf(paths)?.checkpoint).toBeUndefined()
+    // A new Walkthrough resets the warning and tries. The Session still needs CHECKPOINT 11.
+    expect(recordOf(paths)).toMatchObject({ state: 'in force', why: 'start', checkpoint: 11 })
     expect(afterTheRequest).toBeUndefined()
   })
 
@@ -4666,6 +4667,217 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     })
   })
 
+  /** Start with a Hand-over for 11 and the next compaction visible to only the first action. */
+  function afterCompaction() {
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const action = { ...owner, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } }
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps)
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    return { paths, transcriptPath, owner, action, deps }
+  }
+
+  it('keeps a pending renewal without transcriptPath after bridge.lock times out', async () => {
+    // Value: protects=the first action after compaction when the Bridge is busy
+    //   fails_when=a retry without the path runs before the Rules message; no_claim=the host hook timeout
+    // Arrange
+    const { paths, transcriptPath, owner, action, deps } = afterCompaction()
+    const holder = spawn('perl', [
+      '-MFcntl=:flock',
+      '-e',
+      '$|=1; open(my $l, "+>>", $ARGV[0]) or die $!; flock($l, LOCK_EX) or die $!; print "locked"; sleep 10;',
+      paths.lock,
+    ])
+    // Leave one second of the action's lock budget after the initial ownership check.
+    let time = deps.now()
+    const now = () => {
+      const current = time
+      time += 104_000
+      return current
+    }
+
+    // Act
+    const first = await (async () => {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          holder.stdout.once('data', () => resolve())
+          holder.once('error', reject)
+          holder.once('close', (code) => reject(new Error(`lock holder exited: ${code}`)))
+        })
+        return handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, { ...deps, now })
+      } finally {
+        holder.kill()
+      }
+    })()
+    fs.unlinkSync(transcriptPath)
+    const retry = handleHookEvent('PreToolUse', action, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+
+    // Assert
+    expect(first.stdout).toMatchObject({
+      decision: 'deny',
+      reason: expect.stringContaining('could not confirm'),
+    })
+    expect(retry.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ checkpoint: 14, why: 'compaction' })
+    expect(handleHookEvent('PreToolUse', action, paths, deps).stdout).toBeNull()
+  })
+
+  it('recovers a pending renewal without transcriptPath when both shared checkpoint writes fail', () => {
+    // Value: protects=a completed compaction across a storage failure
+    //   fails_when=recovering storage lets a pathless action use the old Hand-over; no_claim=a read-only disk
+    // Arrange
+    const { paths, transcriptPath, owner, action, deps } = afterCompaction()
+    fs.mkdirSync(paths.rulesFailed)
+    const rename = fs.renameSync
+    const writing = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === paths.rulesCheckpoint) throw new Error('cursor unavailable')
+      rename(from, to)
+    })
+
+    // Act
+    const held = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+    writing.mockRestore()
+    fs.rmdirSync(paths.rulesFailed)
+    fs.unlinkSync(transcriptPath)
+    const retry = handleHookEvent('PreToolUse', action, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+
+    // Assert
+    expect(held.stdout).toMatchObject({ decision: 'deny' })
+    expect(retry.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ checkpoint: 14 })
+    expect(handleHookEvent('PreInvocation', owner, paths, deps).stdout).toEqual({})
+  })
+
+  it('keeps a pending renewal without transcriptPath across an interrupted Hand-over to another Session', () => {
+    // Value: protects=each Session's pending compaction across a takeover
+    //   fails_when=another Session replaces the shared cursor and count; no_claim=simultaneous stdout writes
+    // Arrange
+    const { paths, transcriptPath, owner, action, deps } = afterCompaction()
+    const held = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+    const other = { conversationId: 'conv-other', transcriptPath: transcriptPath + '.other' }
+    fs.writeFileSync(
+      other.transcriptPath,
+      '{"type":"CHECKPOINT","step_index":27,"status":"DONE","source":"SYSTEM"}\n',
+    )
+
+    // Act
+    activateOwner(paths, 'conv-other', 'gen-2', deps.now(), 'none')
+    expect(() =>
+      handleHookEvent('PreInvocation', other, paths, { ...deps, writeStdout: rejectStdout }),
+    ).toThrow('should not write stdout')
+    const interrupted = recordOf(paths)
+    activateOwner(paths, 'conv-owner', 'gen-3', deps.now(), 'none')
+    fs.unlinkSync(transcriptPath)
+    const retry = handleHookEvent('PreToolUse', action, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+
+    // Assert
+    expect(held.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(interrupted).toMatchObject({ session: 'conv-owner', checkpoint: 11 })
+    expect(retry.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ session: 'conv-owner', checkpoint: 14 })
+    expect(handleHookEvent('PreToolUse', action, paths, deps).stdout).toBeNull()
+  })
+
+  it('keeps a pending renewal without transcriptPath but resets retries when watch.gen changes', () => {
+    // Value: protects=a new Walkthrough in the same Session using the earlier Bridge's failure record
+    //   fails_when=the warning or old Hand-over authorizes a new action; no_claim=a newer transcript on disk
+    // Arrange
+    const { paths, owner, action, deps } = afterCompaction()
+    fs.unlinkSync(paths.rulesCheckpoint)
+    atomicWrite(
+      paths.rulesFailed,
+      '{"session":"conv-owner","gen":"gen-1","checkpoint":14,"count":3,"reason":"EPIPE","told":true}\n',
+    )
+
+    // Act
+    atomicWrite(paths.watchGen, 'gen-2')
+    const held = handleHookEvent('PreToolUse', action, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+
+    // Assert
+    expect(held.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ session: 'conv-owner', checkpoint: 14 })
+    expect(fs.existsSync(paths.rulesFailed)).toBe(false)
+    expect(handleHookEvent('PreInvocation', owner, paths, deps).stdout).toEqual({})
+  })
+
+  it('keeps an untimed renewal in the shared cursor when the Session observation cannot be saved', () => {
+    // Value: protects=the new cursor even when the old Hand-over is readable
+    //   fails_when=the older Hand-over overrides an untimed compaction; no_claim=all storage is unavailable
+    // Arrange
+    const { paths, transcriptPath, owner, action, deps } = afterCompaction()
+    const rename = fs.renameSync
+    const writing = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to).includes('rules-checkpoint-')) throw new Error('cannot save this Session')
+      rename(from, to)
+    })
+
+    // Act
+    const first = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+    fs.unlinkSync(transcriptPath)
+    const retry = handleHookEvent('PreToolUse', action, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+    const allowed = handleHookEvent('PreToolUse', action, paths, deps)
+    writing.mockRestore()
+
+    // Assert
+    expect(first.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(readJson(paths.rulesCheckpoint)).toMatchObject({ latest: { checkpoint: 14 } })
+    expect(retry.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ checkpoint: 14 })
+    expect(allowed.stdout).toBeNull()
+  })
+
+  it('checks the Session transcript again without transcriptPath after all checkpoint writes fail', () => {
+    // Value: protects=the first retry when no store could save the observation
+    //   fails_when=restoring writes revives the old Hand-over; no_claim=a missing transcript after total write failure
+    // Arrange
+    const { paths, transcriptPath, owner, action, deps } = afterCompaction()
+    const rename = fs.renameSync
+    const unlink = fs.unlinkSync
+    const writing = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to).startsWith(path.join(paths.bridge, 'rules'))) throw new Error('read-only')
+      rename(from, to)
+    })
+    const removing = vi.spyOn(fs, 'unlinkSync').mockImplementation((file) => {
+      if (file === paths.rulesCheckpoint) throw new Error('read-only')
+      unlink(file)
+    })
+
+    // Act
+    const first = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+    writing.mockRestore()
+    removing.mockRestore()
+    const retry = handleHookEvent('PreToolUse', action, paths, deps)
+    const renewed = handleHookEvent('PreInvocation', owner, paths, deps)
+
+    // Assert
+    expect(first.stdout).toMatchObject({ decision: 'deny' })
+    expect(retry.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+    expect(renewed.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ checkpoint: 14 })
+    expect(handleHookEvent('PreInvocation', owner, paths, deps).stdout).toEqual({})
+  })
+
   it('renews the rules once for each complete system checkpoint, even in the same second', () => {
     // Value: protects=issue 122, the first request after compaction; fails_when=a partial or failed checkpoint counts, an unchanged one repeats or two in the same second coalesce; no_claim=the app displays the message
     // Arrange
@@ -4723,16 +4935,17 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     const request = () => handleHookEvent('PreInvocation', payload, paths, deps).stdout
     const previous = '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n'
     const pending = '{"type":"CHECKPOINT","step_index":24,"status":"RUNNING","source":"SYSTEM"}\n'
+    // Keep the changed status outside the cursor's last 4096 bytes.
+    const tail = '{"type":"USER_INPUT","step_index":25,"text":"' + 'a'.repeat(4096) + '"}\n'
     fs.writeFileSync(transcriptPath, previous)
     request()
 
     // Act
-    fs.appendFileSync(transcriptPath, pending)
+    fs.appendFileSync(transcriptPath, pending + tail)
     const during = request()
-    fs.writeFileSync(
-      transcriptPath,
-      previous + pending.replace('RUNNING', 'DONE') + '{"type":"USER_INPUT","step_index":25}\n',
-    )
+    const completed = pending.replace('"RUNNING"', '"DONE"   ')
+    fs.writeFileSync(transcriptPath, previous + completed + tail)
+    fs.appendFileSync(transcriptPath, '{"type":"USER_INPUT","step_index":26}\n')
     const held = handleHookEvent(
       'PreToolUse',
       { ...payload, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } },
@@ -4743,6 +4956,8 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     const next = request()
 
     // Assert
+    expect(Buffer.byteLength(tail)).toBeGreaterThan(4096)
+    expect(Buffer.byteLength(completed)).toBe(Buffer.byteLength(pending))
     expect(during).toEqual({})
     expect(held.stdout).toMatchObject({ decision: 'deny' })
     expect(renewed).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
@@ -4914,6 +5129,85 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     }
   })
 
+  it('holds an action when a same-path rewrite restores an older checkpoint before the locked read', () => {
+    // Value: protects=the checkpoint observed before taking bridge.lock (#122)
+    //   fails_when=the recheck discards 14 for the earlier 11; no_claim=ordering without timestamps
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const earlier =
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM","created_at":"2023-11-14T22:13:20Z"}\n'
+    fs.writeFileSync(transcriptPath, earlier)
+    handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps)
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM","created_at":"2023-11-14T22:13:21Z"}\n',
+    )
+    // The open descriptor still sees 14. The next open at this path sees only 11.
+    const open = fs.openSync
+    const rotate = vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
+      const fd = open(...args)
+      if (args[0] === transcriptPath) {
+        rotate.mockRestore()
+        atomicWrite(transcriptPath, earlier)
+      }
+      return fd
+    })
+    try {
+      // Act
+      const action = {
+        ...owner,
+        transcriptPath,
+        toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } },
+      }
+      const held = handleHookEvent('PreToolUse', action, paths, deps)
+      const renewal = handleHookEvent('PreInvocation', owner, paths, deps)
+      const next = handleHookEvent('PreInvocation', owner, paths, deps)
+
+      // Assert
+      expect(held.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+      expect(renewal.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+      expect(recordOf(paths)).toMatchObject({ checkpoint: 14, checkpointAt: 1_700_000_001_000 })
+      expect(next.stdout).toEqual({})
+    } finally {
+      rotate.mockRestore()
+    }
+  })
+
+  it('renews once for a lower untimed index on a new path and ignores late hooks from the old file', () => {
+    // Value: protects=compaction after transcript rotation (#122)
+    //   fails_when=the index on the first path hides the second or a delayed hook undoes it
+    //   no_claim=the order of files the Bridge has never seen
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const earlier = path.join(home, 'earlier.jsonl')
+    const current = path.join(home, 'current.jsonl')
+    const request = (transcriptPath: string) =>
+      handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps).stdout
+    fs.writeFileSync(earlier, '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n')
+    request(earlier)
+    fs.writeFileSync(current, '{"type":"CHECKPOINT","step_index":2,"status":"DONE","source":"SYSTEM"}\n')
+
+    // Act
+    const renewal = request(current)
+    const delayed = request(earlier)
+    const next = request(current)
+
+    // Assert
+    expect(renewal).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(delayed).toEqual({})
+    expect(next).toEqual({})
+    expect(recordOf(paths)).toMatchObject({ why: 'compaction', checkpoint: 2 })
+  })
+
   it('a delayed hook with a higher step index cannot replace the newer transcript after rotation', () => {
     // Value: protects=the next compaction after rotation (#122)
     //   fails_when=an older path wins by index alone; no_claim=clock skew
@@ -4989,6 +5283,57 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
       expect(next.stdout).toEqual({})
     } finally {
       saving.mockRestore()
+    }
+  })
+
+  it('keeps a successful pathless hand-over when an older readable cursor cannot be replaced or removed', () => {
+    // Value: protects=one hand-over per compaction with a stale readable cursor (#122)
+    //   fails_when=removing the retry record revives 11 after 14; no_claim=the whole folder is read-only
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock)
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const owner = { conversationId: 'conv-owner' }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const action = { ...owner, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } }
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    handleHookEvent('PreInvocation', { ...owner, transcriptPath }, paths, deps)
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"CHECKPOINT","step_index":14,"status":"DONE","source":"SYSTEM"}\n',
+    )
+    const rename = fs.renameSync
+    const unlink = fs.unlinkSync
+    const writing = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === paths.rulesCheckpoint) throw new Error('immutable cursor')
+      rename(from, to)
+    })
+    const removing = vi.spyOn(fs, 'unlinkSync').mockImplementation((file) => {
+      if (file === paths.rulesCheckpoint) throw new Error('immutable cursor')
+      unlink(file)
+    })
+    try {
+      // Act
+      const held = handleHookEvent('PreToolUse', { ...action, transcriptPath }, paths, deps)
+      const renewal = handleHookEvent('PreInvocation', owner, paths, deps)
+      const allowed = handleHookEvent('PreToolUse', action, paths, deps)
+      const next = handleHookEvent('PreInvocation', owner, paths, deps)
+
+      // Assert
+      expect(held.stdout).toEqual({ decision: 'deny', reason: HANDED_LINE })
+      expect(renewal.stdout).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+      expect(readJson(paths.rulesCheckpoint)).toMatchObject({ latest: { checkpoint: 11 } })
+      expect(allowed.stdout).toBeNull()
+      expect(next.stdout).toEqual({})
+      expect(recordOf(paths)).toMatchObject({ checkpoint: 14 })
+      expect(fs.existsSync(paths.rulesFailed)).toBe(false)
+    } finally {
+      removing.mockRestore()
+      writing.mockRestore()
     }
   })
 
