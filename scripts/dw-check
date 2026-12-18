@@ -6931,14 +6931,25 @@ rules_delivered="$code:${out%% since *}"
 printf '%s\n' '{"sessionId":"other","latest":{"checkpoint":14}}' > "$DW_HOME/bridge/rules-checkpoint.json"
 CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
 rules_foreign="$code:${out%% since *}"
+# The Bridge falls back to the failure record if the checkpoint could not be saved.
+printf '%s\n' 'active' > "$DW_HOME/bridge/watch.gen"
+printf '%s\n' '{"session":"conv-rules","gen":"active","count":1,"checkpoint":14}' > "$DW_HOME/bridge/rules-failed.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_save_failed="$code:$out"
+printf '%s\n' 'restarted' > "$DW_HOME/bridge/watch.gen"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_old_failure="$code:${out%% since *}"
+rm "$DW_HOME/bridge/rules-failed.json" "$DW_HOME/bridge/watch.gen"
 # Assert
 if [ "$rules_pending" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_save_failed" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_old_failure" = "0:rules:    in your conversation" ] \
   && [ "$rules_reused" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
   && [ "$rules_delivered" = "0:rules:    in your conversation" ] \
   && [ "$rules_foreign" = "0:rules:    in your conversation" ]; then
   pass "dw start reports a pending hand-over after compaction until this conversation has the latest checkpoint"
 else
-  fail "Antigravity rules after compaction: pending '$rules_pending' | reused '$rules_reused' | delivered '$rules_delivered' | other conversation '$rules_foreign'"
+  fail "Antigravity rules after compaction: pending '$rules_pending' | reused '$rules_reused' | delivered '$rules_delivered' | other conversation '$rules_foreign' | failed save '$rules_save_failed' | restarted '$rules_old_failure'"
 fi
 rm "$DW_HOME/bridge/rules-checkpoint.json" "$DW_HOME/bridge/rules.json"
 # End of the Antigravity rules line
