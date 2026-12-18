@@ -912,6 +912,24 @@ function isCheckpoint(step: TranscriptStep): step is TranscriptStep & { step_ind
 }
 
 /**
+ * Save a checkpoint under bridge.lock. A failed replacement must not leave an older
+ * cursor ahead of the pending hand-over when the next hook has no transcript.
+ */
+function saveCheckpoint(p: BridgePaths, cursor: CheckpointCursor): void {
+  try {
+    atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor))
+  } catch (err) {
+    logBridgeError(p, 'rules checkpoint', err)
+    // The cursor is a cache. The rules and failure records survive the rescan.
+    try {
+      fs.unlinkSync(p.rulesCheckpoint)
+    } catch {
+      // The cursor can be missing or unwritable. The pending record also covers this case.
+    }
+  }
+}
+
+/**
  * Find the latest completed compaction before an owner request or action.
  *
  * PreInvocation and a held action save their observations under bridge.lock. PreToolUse
@@ -922,6 +940,7 @@ export function latestCheckpoint(
   sessionId: string,
   transcriptPath: string | undefined,
   mode: 'peek' | 'save',
+  pending?: RulesCheckpoint,
 ): RulesCheckpoint | undefined {
   const saved = readJson<CheckpointCursor>(p.rulesCheckpoint)
   const previous =
@@ -930,7 +949,18 @@ export function latestCheckpoint(
     (saved.latest === undefined || isNonNegativeSafeInt(saved.latest?.checkpoint))
       ? saved
       : undefined
+  // A prior observation can outlive its file. A more recent saved hand-over still wins.
   let latest = previous?.latest
+  if (pending && (!latest || (pending.checkpointAt ?? Infinity) >= (latest.checkpointAt ?? 0))) {
+    if (
+      previous &&
+      mode === 'save' &&
+      (pending.checkpoint !== latest?.checkpoint || pending.checkpointAt !== latest?.checkpointAt)
+    ) {
+      saveCheckpoint(p, { ...previous, latest: pending })
+    }
+    latest = pending
+  }
   if (!transcriptPath) return latest
 
   // A replacement or truncation resets the byte offset. An in-place rewrite may keep the size.
@@ -963,8 +993,15 @@ export function latestCheckpoint(
     if (step) {
       // A delayed hook with a different, older transcript cannot undo the active conversation.
       // In the active file itself a step_index can restart at zero after rotation.
-      if (!sameSource && latest && step.step_index < latest.checkpoint) return latest
       const at = parseOptionalTimestamp(step.created_at)
+      if (!sameSource && latest) {
+        // Across paths the clock can order two checkpoints even after the index restarts.
+        const older =
+          at !== undefined && latest.checkpointAt !== undefined && at !== latest.checkpointAt
+            ? at < latest.checkpointAt
+            : step.step_index < latest.checkpoint
+        if (older) return latest
+      }
       latest = { checkpoint: step.step_index, ...(at === undefined ? {} : { checkpointAt: at }) }
     }
     if (mode === 'save') {
@@ -982,12 +1019,7 @@ export function latestCheckpoint(
         mtimeMs: current.mtimeMs,
         latest,
       }
-      try {
-        atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor))
-      } catch (err) {
-        // Use what this request read even when the next request must rescan the transcript.
-        logBridgeError(p, 'rules checkpoint', err)
-      }
+      saveCheckpoint(p, cursor)
     }
   } catch {
     // A missing or unreadable transcript does not cancel an outstanding hand-over.

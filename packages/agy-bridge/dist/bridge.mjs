@@ -2686,15 +2686,36 @@ function isCheckpoint(step) {
 	return step.type === "CHECKPOINT" && step.source === "SYSTEM" && step.status === "DONE" && isNonNegativeSafeInt(step.step_index);
 }
 /**
+* Save a checkpoint under bridge.lock. A failed replacement must not leave an older
+* cursor ahead of the pending hand-over when the next hook has no transcript.
+*/
+function saveCheckpoint(p, cursor) {
+	try {
+		atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor));
+	} catch (err) {
+		logBridgeError(p, "rules checkpoint", err);
+		try {
+			fs.unlinkSync(p.rulesCheckpoint);
+		} catch {}
+	}
+}
+/**
 * Find the latest completed compaction before an owner request or action.
 *
 * PreInvocation and a held action save their observations under bridge.lock. PreToolUse
 * first checks without a lock so an ordinary action needs no extra lock or cursor write.
 */
-function latestCheckpoint(p, sessionId, transcriptPath, mode) {
+function latestCheckpoint(p, sessionId, transcriptPath, mode, pending) {
 	const saved = readJson(p.rulesCheckpoint);
 	const previous = saved?.sessionId === sessionId && isNonNegativeSafeInt(saved.offset) && (saved.latest === void 0 || isNonNegativeSafeInt(saved.latest?.checkpoint)) ? saved : void 0;
 	let latest = previous?.latest;
+	if (pending && (!latest || (pending.checkpointAt ?? Infinity) >= (latest.checkpointAt ?? 0))) {
+		if (previous && mode === "save" && (pending.checkpoint !== latest?.checkpoint || pending.checkpointAt !== latest?.checkpointAt)) saveCheckpoint(p, {
+			...previous,
+			latest: pending
+		});
+		latest = pending;
+	}
 	if (!transcriptPath) return latest;
 	const sameSource = previous?.sourcePath === transcriptPath ? previous : void 0;
 	const offsetFor = (stat) => sameSource && sameSource.dev === stat.dev && sameSource.ino === stat.ino && (stat.size > sameSource.offset || stat.size === sameSource.offset && stat.mtimeMs === sameSource.mtimeMs) ? sameSource.offset : void 0;
@@ -2712,8 +2733,10 @@ function latestCheckpoint(p, sessionId, transcriptPath, mode) {
 		const delta = readCompleteDeltaFromFd(fd, start, current.size);
 		const step = delta.steps.findLast(isCheckpoint);
 		if (step) {
-			if (!sameSource && latest && step.step_index < latest.checkpoint) return latest;
 			const at = parseOptionalTimestamp(step.created_at);
+			if (!sameSource && latest) {
+				if (at !== void 0 && latest.checkpointAt !== void 0 && at !== latest.checkpointAt ? at < latest.checkpointAt : step.step_index < latest.checkpoint) return latest;
+			}
 			latest = {
 				checkpoint: step.step_index,
 				...at === void 0 ? {} : { checkpointAt: at }
@@ -2722,7 +2745,7 @@ function latestCheckpoint(p, sessionId, transcriptPath, mode) {
 		if (mode === "save") {
 			const lastCheckpoint = delta.steps.findLast((s) => s.type === "CHECKPOINT" && s.source === "SYSTEM");
 			const unfinished = lastCheckpoint && lastCheckpoint.status !== "DONE" && !isInterruptedStatus(lastCheckpoint.status);
-			const cursor = {
+			saveCheckpoint(p, {
 				sessionId,
 				sourcePath: transcriptPath,
 				dev: current.dev,
@@ -2732,12 +2755,7 @@ function latestCheckpoint(p, sessionId, transcriptPath, mode) {
 				...unfinished ? { pendingFrom: start } : {},
 				mtimeMs: current.mtimeMs,
 				latest
-			};
-			try {
-				atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor));
-			} catch (err) {
-				logBridgeError(p, "rules checkpoint", err);
-			}
+			});
 		}
 	} catch {
 		return latest;
@@ -2933,7 +2951,7 @@ var TYPING_WAIT_LIMIT_MS = 9e4;
 var TYPING_POLL_MS = 200;
 /** Recover a pending checkpoint from the current walkthrough if the cursor could not be saved. */
 function rulesCheckpoint(p, sid, transcriptPath, mode) {
-	return latestCheckpoint(p, sid, transcriptPath, mode) ?? failedRulesCheckpoint(p, sid);
+	return latestCheckpoint(p, sid, transcriptPath, mode, failedRulesCheckpoint(p, sid));
 }
 /**
 * Prepare the hand-over of the rules when it is due for this session (issue 101).
@@ -2981,8 +2999,8 @@ function checkPreToolRules(p, sessionId, transcriptPath, generation, timeoutSec)
 	if (rulesNeed(p, sessionId, observed) === void 0) return void 0;
 	try {
 		return withPreToolRulesLock(p, timeoutSec, () => {
-			if (!isSameOwnership(p, sessionId, generation)) return void 0;
-			return holdForRules(p, sessionId, rulesCheckpoint(p, sessionId, transcriptPath, "save"));
+			if (!isAntigravityOwner(p, sessionId)) return void 0;
+			return holdForRules(p, sessionId, readTrimmed(p.watchGen) === generation ? latestCheckpoint(p, sessionId, transcriptPath, "save", observed) : rulesCheckpoint(p, sessionId, transcriptPath, "save"));
 		});
 	} catch (err) {
 		logBridgeError(p, "PreToolUse rules", err);

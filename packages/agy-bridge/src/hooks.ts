@@ -81,7 +81,7 @@ function rulesCheckpoint(
   transcriptPath: string | undefined,
   mode: 'peek' | 'save',
 ) {
-  return latestCheckpoint(p, sid, transcriptPath, mode) ?? failedRulesCheckpoint(p, sid)
+  return latestCheckpoint(p, sid, transcriptPath, mode, failedRulesCheckpoint(p, sid))
 }
 
 /**
@@ -147,9 +147,12 @@ function checkPreToolRules(
   if (rulesNeed(p, sessionId, observed) === undefined) return undefined
   try {
     return withPreToolRulesLock(p, timeoutSec, () => {
-      // A takeover or PreInvocation may have settled the hold while we waited.
-      if (!isSameOwnership(p, sessionId, generation)) return undefined
-      const checkpoint = rulesCheckpoint(p, sessionId, transcriptPath, 'save')
+      // A takeover ends this check. The same conversation after a restart still needs its rules.
+      if (!isAntigravityOwner(p, sessionId)) return undefined
+      const checkpoint =
+        readTrimmed(p.watchGen) === generation
+          ? latestCheckpoint(p, sessionId, transcriptPath, 'save', observed)
+          : rulesCheckpoint(p, sessionId, transcriptPath, 'save')
       return holdForRules(p, sessionId, checkpoint)
     })
   } catch (err) {

@@ -6639,15 +6639,20 @@ rules_line() {
   # Match isNewCheckpoint in the Bridge. A failed renewal leaves the previous hand-over on disk.
   elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg gen "$gen" --slurpfile cursor "$cursor" --slurpfile failed "$failed" '
       $cursor[0] as $saved | $failed[0] as $failure |
-      (if $saved.sessionId == $sid and $saved.latest != null then $saved.latest
-       elif $failure.session == $sid and $failure.gen == $gen and $failure.checkpoint != null then $failure
+      (if $failure.session == $sid and $failure.gen == $gen and $failure.checkpoint != null then $failure
+       elif $saved.sessionId == $sid and $saved.latest != null then $saved.latest
        else null end) as $latest |
       .session == $sid and .state == "in force" and
       ($latest == null or
         (.checkpoint == $latest.checkpoint and
           (.checkpointAt == null or $latest.checkpointAt == null or .checkpointAt == $latest.checkpointAt)))
     ' "$BRIDGE/rules.json" >/dev/null 2>&1; then
-    echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
+    if [ "$harness" = antigravity ]; then
+      # No hook observed compactions while the walkthrough was closed.
+      echo "rules:    last hand-over at $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the next request checks for compaction"
+    else
+      echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
+    fi
   else
     echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"
   fi
