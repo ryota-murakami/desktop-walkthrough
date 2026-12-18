@@ -9170,6 +9170,13 @@ measured_windows() {
           esac
         fi
         case "$scenario" in
+          partial-browser|late-browser)
+            if [ ! -f "$scratch/browser-starting" ]; then
+              touch "$scratch/browser-starting"
+              if [ "$scenario" = partial-browser ]; then jq 'del(.data[1])' "$scratch/windows"; return 1; fi
+              echo '{"data":[]}'
+              return
+            fi ;;
           failed) return 1 ;;
           partial) cat "$scratch/windows"; return 1 ;;
           empty) return 0 ;;
@@ -9336,6 +9343,50 @@ if [ "$recovered" = "0 2" ] && [ "$code" = 1 ] && [[ "$out" == *"cannot read the
 else
   fail "dw front after a missing frame: recovered $recovered, persistent failure $code $out | $(cat "$scratch/stage-moves")"
 fi
+
+# Run the real attach and placement after the IDE starts Chrome. Both windows belong to its process.
+attach_in_measured_window() {
+  local DEBUG_HOME="$scratch/measured-browser"
+  mkdir -p "$DEBUG_HOME"
+  printf '{"fe":{"ideBrowserProfile":"test","ide":"phpstorm"}}\n' > "$DEBUG_HOME/sessions.json"
+  printf '41234\n' > "$DEBUG_HOME/DevToolsActivePort"
+  jq '.data[].pid = 1234' "$scratch/windows" > "$scratch/with-pid" && mv "$scratch/with-pid" "$scratch/windows" || return 1
+  debug_ide_browser() { [ "$scenario" = no-browser ] || printf '1234\t%s\n' "$DEBUG_HOME"; }
+  debug_run() {
+    case "$1" in
+      attach) echo 'debug attach: fe running' ;;
+      browser-record) touch "$scratch/browser-recorded" ;;
+      *) return 1 ;;
+    esac
+  }
+  debug_attach fe
+}
+
+# Value: protects=issue 104: an attach keeps the session, but reports failed Debug browser placement;
+#   fails_when=a failed inventory supplies a plausible window ID or a missing window looks like success;
+#   seam=measured_windows supplies the IDE's new Chrome only after the browser was recorded
+for inventory in failed partial empty rejected stop-failed; do
+  rm -f "$scratch/browser-recorded"
+  in_dw measured_windows "$inventory" attach_in_measured_window
+  expected=1
+  if [ "$inventory" = stop-failed ]; then expected=130; fi
+  if [ "$code" = "$expected" ] && [ -f "$scratch/browser-recorded" ] && [ ! -s "$scratch/stage-moves" ]; then
+    pass "dw debug attach keeps the browser and refuses an unverified move ($inventory)"
+  else fail "dw debug attach ($inventory, exit $code): $out | $(cat "$scratch/stage-moves")"; fi
+  rm -f "$DW_HOME/bridge/stop"
+done
+in_dw measured_windows no-browser attach_in_measured_window
+if [ "$code" = 1 ] && [[ "$out" == *"was not found"* ]] && [ ! -s "$scratch/stage-moves" ]; then
+  pass "dw debug attach also reports failed placement if Chrome never starts"
+else fail "dw debug attach with no browser (exit $code): $out"; fi
+for inventory in partial-browser late-browser; do
+  rm -f "$scratch/browser-starting"
+  in_dw measured_windows "$inventory" attach_in_measured_window
+  if [ "$code" = 0 ] && [[ "$out" == *"debug browser: w-42 pid 1234"* ]] \
+      && [ "$(jq -c '[.data[].bounds.y]' "$scratch/windows")" = '[30,60]' ]; then
+    pass "dw debug attach waits for Chrome and fits only its largest visible window ($inventory)"
+  else fail "dw debug attach ($inventory, exit $code): $out"; fi
+done
 
 # Start w-7 behind the Dock. The placement checks below pass its top and height, then the command to run.
 window_by_dock() {

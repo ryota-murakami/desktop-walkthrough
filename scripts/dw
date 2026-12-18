@@ -5259,10 +5259,12 @@ debug_usage() {
 
 # The window agent-desktop lists for process PID ("" when it has none yet). An app also lists windows that
 # are not on screen (a 500 x 500 pt one was seen first in the list, for Chrome and for PhpStorm): the largest
-# window that is on screen is the one meant; while none is, the largest of them all
+# window that is on screen is the one meant. Only status and unmeasured reads accept a hidden window.
 debug_window_of() {
-  ad list-windows 2>/dev/null | jq -r --arg pid "$1" '
-    [.data[]? | select((.pid | tostring) == $pid and .bounds.height > 100)]
+  windows_json | jq -r --arg pid "$1" --arg mode "${2:-}" '
+    [.[] | select((.pid | tostring) == $pid and (.id | type == "string" and test("^w-[0-9]+$"))
+        and (.bounds | all(.width, .height; type == "number" and isfinite and . > 0))
+        and ($mode != "visible" or .visible == true))]
     | sort_by(-(.bounds.width * .bounds.height))
     | (map(select(.visible != false))[0] // .[0]).id // empty'
 }
@@ -5307,7 +5309,7 @@ debug_browser_is_live() {
 # processes and recorded as the Debug browser, owned by the IDE, so dw debug layout, show and cookie
 # use it and dw debug end never quits it
 debug_attach() {
-  local line name profile ide found="" pid dir port url i wid
+  local line name profile ide found="" pid dir port url i wid edges
   gate; note_owner
   yield_to_user
   # Its one line names the session, wherever the name stood among the arguments
@@ -5324,7 +5326,10 @@ debug_attach() {
     sleep 0.5
   done
   if [ -z "$found" ]; then
+    yield_to_user
     echo "debug attach: the Chrome the IDE opened for this session was not found: dw debug show takes no picture of it and dw debug cookie cannot reach it" >&2
+    # Without a visible window the measured layout cannot be applied.
+    if [[ "$(layout_top "" edges)" == *" "* ]]; then return 1; fi
     return 0
   fi
   pid=${found%%$'\t'*}; dir=${found#*$'\t'}
@@ -5332,8 +5337,20 @@ debug_attach() {
   url=$(jq -r --arg name "$name" '.[$name].pageUrl // empty' "$DEBUG_HOME/sessions.json" 2>/dev/null)
   # Recorded with its session too: a cookie for this session's page goes to it, whichever Chrome is recorded last
   debug_run browser-record --pid "$pid" --port "$port" --url "${url:-about:blank}" --profile "$dir" --session "$name" || return 1
-  wid=$(debug_window_of "$pid")
   # The session and browser are already recorded, even if a slow attach outlasted approval.
+  edges=$(layout_top "" edges) || edges=""
+  if [[ "$edges" == *" "* ]]; then
+    # Chrome can publish its port before the window appears. Never fit a partial inventory.
+    for i in 1 2 3; do
+      wid=$(debug_window_of "$pid" visible) || wid=""
+      yield_to_user
+      [ -z "$wid" ] || break
+      [ "$i" = 3 ] || sleep 0.3
+    done
+    [ -n "$wid" ] || die "cannot locate the Debug browser for Default Layout (pid $pid). The session is attached."
+  else
+    wid=$(debug_window_of "$pid")
+  fi
   echo "debug browser: ${wid:-w-?} pid $pid port $port (opened by the IDE)"
   if [ -n "$wid" ]; then fit_window "$wid"; fi
 }
