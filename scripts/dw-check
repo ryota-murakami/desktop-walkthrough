@@ -10204,6 +10204,55 @@ rm -rf "$RECORDS/effort-start" "$RECORDS/effort-start-unloaded" "$DW_HOME/agent-
   "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
   "$DW_HOME/last_record" "$DW_HOME/timing"
 
+# What dw start asks about the process Claude Code names in CLAUDE_PID (4242 here): its tty, and the Terminal window
+# of that tty. Then the rest
+claude_owner() {
+  ps() { if [ "$*" = "-o tty= -p 4242" ]; then echo ttys042; else command ps "$@"; fi; }
+  window_for_tty() { [ "$1" = ttys042 ] && echo 31337; }
+  "$@"
+}
+
+# Value: protects=issue 165: dw start tells the agent whether Claude Code's bridge answers in this session (connected,
+#   loaded but not answering yet, not loaded), and keeps the session's process and its Terminal window, which the HUD
+#   and dw focus-chat read; the cases that held these lines started a walkthrough under the removed host;
+#   fails_when=the bridge line is missing or names another state than the one set up, the owner line leaves out the
+#   chat window, or owner.pid or chat_window do not hold what the stand-ins gave
+#   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins); the session's
+#   process named in CLAUDE_PID as Claude Code names it, its tty and Terminal's window given by functions
+#   (claude_owner); the bridge's bridge/state.json written
+#   by a stand-in (bridge_answers), its line in bridge/mod.log written by hand as the bridge writes it;
+#   no_claim=that a real session's bridge answers within the wait (scripts/delivery-live-check), or what Terminal
+#   answers for a tty
+# Arrange
+mkdir -p "$DW_HOME/bridge"
+rm -f "$DW_HOME/bridge/mod.log"
+# Act
+CLAUDE_CODE_SESSION_ID=sess-bridge CLAUDE_PID=4242 in_dw start_stand_ins claude_owner bridge_answers sess-bridge cmd_start --name bridge-start
+answering="$code:$(printf '%s\n' "$out" | grep '^bridge:'):$(printf '%s\n' "$out" | grep '^owner:')"
+kept_owner="$(cat "$DW_HOME/owner.pid" 2>/dev/null):$(cat "$DW_HOME/chat_window" 2>/dev/null)"
+in_dw start_stand_ins cmd_end
+printf '%s sess-bridge\n' "2026-12-19T00:00:00Z" > "$DW_HOME/bridge/mod.log"
+CLAUDE_CODE_SESSION_ID=sess-bridge CLAUDE_PID=4242 in_dw start_stand_ins claude_owner cmd_start --name bridge-start-loaded
+loaded="$code:$(printf '%s\n' "$out" | grep '^bridge:' | cut -c1-54)"
+in_dw start_stand_ins cmd_end
+rm -f "$DW_HOME/bridge/mod.log"
+CLAUDE_CODE_SESSION_ID=sess-bridge CLAUDE_PID=4242 in_dw start_stand_ins claude_owner cmd_start --name bridge-start-not-loaded
+not_loaded="$code:$(printf '%s\n' "$out" | grep '^bridge:' | cut -c1-36)"
+in_dw start_stand_ins cmd_end
+# Assert
+if [ "$answering" = "0:bridge:   connected (mirror, message box and ⏹ are live):owner:    4242 chat window w-31337 (never send input there)" ] \
+  && [ "$kept_owner" = "4242:31337" ] \
+  && [ "$loaded" = "0:bridge:   loaded in this session but not answering yet" ] \
+  && [ "$not_loaded" = "0:bridge:   not loaded in this session" ]; then
+  pass "dw start says whether the Claude Code Bridge is connected, loaded or not loaded, and keeps the session's process and Terminal window"
+else
+  fail "dw start's bridge line: answering $answering | kept $kept_owner | loaded $loaded | not loaded $not_loaded"
+fi
+rm -rf "$RECORDS/bridge-start" "$RECORDS/bridge-start-loaded" "$RECORDS/bridge-start-not-loaded" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" \
+  "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
+  "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
+  "$DW_HOME/last_record" "$DW_HOME/timing"
+
 echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 
 # Value: protects=issue 101: dw start says who gives the agent the rules of the walkthrough: the plugin with its
