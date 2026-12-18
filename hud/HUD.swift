@@ -834,19 +834,23 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // While the copies are owed (they failed), the launch writes no frame: the next try copies the earlier ones
         framesOwed = needsFirstLaunch && !framesKept
         buildStatusBar()
-        buildMirror()
-        restoreMirrorDraft()
-        buildAskPanel()
         // Every surface is placed and clamped inside the usable frame: in Default Layout, under the bar
         explainer.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         explainer.barFrame = { [unowned self] in self.panel.frame }
         explainer.barInLayout = { [unowned self] in self.isInDefaultLayout }
+        // On a warm resume, start loading the visible page while the Mirror and Prompt card are built.
+        // The saved frame needs the bar above. The first refresh below still decides visibility.
+        let loadBeforeMirror = !needsFirstLaunch && settings.isOn("explain.visible") && exists(explainIndexPath)
+        if loadBeforeMirror { explainer.attach() }
+        buildMirror()
+        restoreMirrorDraft()
+        buildAskPanel()
         notePopup.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         notePopup.barFrame = { [unowned self] in self.panel.frame }
         notePopup.barInLayout = { [unowned self] in self.isInDefaultLayout }
         codePreviews.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         keyCast.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
-        explainer.attach()
+        if !loadBeforeMirror { explainer.attach() }
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
