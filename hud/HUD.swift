@@ -579,6 +579,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var pendingInput: PendingInput?
     /// Distinguish presses even when their labels match. Card answers use the card id instead.
     var pendingPressID: UInt64 = 0
+    /// Preserve ownership of a retry after the six-second failure notice disappears.
+    var latestPress: AskNotificationRule.InputID?
     /// The inputs whose lines this HUD wrote into the Bridge's inbox, oldest first, twenty at most. When the Bridge
     /// gives a delivery up, its record names where the line ends, and this says which input that was
     /// ({@link HUD.noteFailedDeliveries}). Filled by {@link HUD.rememberSent}.
@@ -883,12 +885,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self.answers.receive(message, hud: self)
         }
         askNotifier.onAnswer = { [weak self] id, answer in
-            if id.hasPrefix("answer:"), let self { self.showAnswer(self.arrivalButton); return }
+            if id.hasPrefix("answer:") { self?.showNotifiedAnswer(id); return }
             guard let self, self.askID == id else { return }
             self.answerAsk(answer)
         }
         askNotifier.onReveal = { [weak self] id in
-            if id.hasPrefix("answer:"), let self { self.showAnswer(self.arrivalButton); return }
+            if id.hasPrefix("answer:") { self?.showNotifiedAnswer(id); return }
             guard let self, self.askID == id else { return }
             self.revealAskOnActiveSpace()
         }

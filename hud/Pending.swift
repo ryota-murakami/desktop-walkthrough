@@ -102,6 +102,7 @@ extension HUD {
                      answerID: String? = nil) {
         pendingPressID &+= 1
         let id = answerID.map(AskNotificationRule.InputID.answer) ?? .press(pendingPressID)
+        if byUser { latestPress = id }
         pendingInput = PendingInput(id: id, label: label, route: route, at: at)
         // A line of the inbox is known by where it ends: remembered for this very send a moment ago
         if route == .message, let sent = sentInputs.last(where: { $0.at == at }) {
@@ -135,6 +136,7 @@ extension HUD {
     func noteNotSent(_ label: String, answerID: String? = nil) {
         pendingPressID &+= 1
         let id = answerID.map(AskNotificationRule.InputID.answer) ?? .press(pendingPressID)
+        latestPress = id
         pendingInput = PendingInput(id: id, label: label, route: .message, at: Date(), notSent: true)
         pendingBar.removeAllAnimations()
         pendingBar.removeFromSuperlayer()
