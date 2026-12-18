@@ -1881,6 +1881,8 @@ check_demonstration() {
       # Closing a running Debug browser or Terminal can change focus. Refuse before shutdown.
       if ! debug_has_browser; then
         [ "$1" = clear ] || return 0
+        # After dw end there is no HUD to approve a close. cmd_term_close clear leaves live windows open.
+        if [ ! -e "$BRIDGE/owner" ] && ! hud_alive; then return 0; fi
         local dir term_name
         for dir in "$DW_HOME"/term/*/; do
           [ -d "$dir" ] || return 0
@@ -2876,7 +2878,7 @@ cmd_term_close() {
   fi
   term_busy && die "terminal '$term_name' is still running a command"
   if [ "${1:-}" = clear ] && [ -z "$DW_DEMONSTRATION" ]; then
-    # A busy command may have finished since check_demonstration.
+    # The walkthrough ended already or a busy command finished since check_demonstration.
     echo "terminal '$term_name' stays open. You can close it in Terminal."
     return 0
   fi
