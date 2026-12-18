@@ -5350,6 +5350,77 @@ test('a follow-up during a reply comes after every block of that reply and waits
   expect(answer().end.reason).toBe('turn')
 })
 
+// Value: protects=the place of each Mirror Prompt during a Bridge reload (#99)
+//   fails_when=a redraw dates an earlier reply after the next Prompt
+//   seam=the saved Transcript and two passes of the drawing hooks
+//   no_claim=the page's plugin echo handling
+test('a Bridge reload keeps each reply between the same Mirror Prompts across redraws', async ($, on) => {
+  // Arrange. The HUD sent the two Prompts at 10 and 30.
+  const h = await setupBridgeHarness($, on, { sessionId: 'walkthrough' })
+  const path = h.bridge + '/mirror-transcript.json'
+  const rows = [
+    { kind: 'prompt', id: 'echo-1', text: '一', origin: 'plugin', firstSeen: 12 },
+    { kind: 'reply', id: 'reply-1', text: '第一', isFirstOfReply: true, firstSeen: 20 },
+    { kind: 'prompt', id: 'echo-2', text: '二', origin: 'plugin', firstSeen: 32 },
+    { kind: 'reply', id: 'reply-2', text: '第二', isFirstOfReply: true, firstSeen: 40 },
+  ]
+  h.writeFile(path, JSON.stringify({ v: 1, sessionId: 'walkthrough', dropped: 0, rows }))
+  const origin = { kind: 'plugin', name: 'desktop-walkthrough', asUser: true } as const
+
+  // Act. The first redraw reaches the Bridge before it takes the HUD, the rest afterwards.
+  await $.ui.render({
+    surface: 'terminal', requestId: 'echo-1', component: 'UserMessage',
+    props: { text: '一', origin, isExpanded: false },
+  })
+  await $.ui.render({
+    surface: 'terminal', requestId: 'reply-1', component: 'AssistantMessage',
+    props: { text: '第一', isFirstOfReply: true },
+  })
+  await h.clock.advance(600)
+  const first = JSON.parse(h.readFile(path)!).rows
+  await $.ui.render({
+    surface: 'terminal', requestId: 'echo-2', component: 'UserMessage',
+    props: { text: '二', origin, isExpanded: false },
+  })
+  await $.ui.render({
+    surface: 'terminal', requestId: 'reply-2', component: 'AssistantMessage',
+    props: { text: '第二', isFirstOfReply: true },
+  })
+  await h.clock.advance(200)
+
+  // Assert
+  expect(first.map((row: { firstSeen: number }) => row.firstSeen)).toEqual([12, 20])
+  expect(JSON.parse(h.readFile(path)!).rows.map((row: { firstSeen: number }) => row.firstSeen)).toEqual([12, 20, 32, 40])
+})
+
+// Value: protects=Mirror Prompts sent after a tool first appeared (#99)
+//   fails_when=a folded call redrawn on its own moves a later Prompt ahead of it
+//   no_claim=the terminal's choice of when to fold
+test('a tool drawn separately again keeps its place before a later Mirror Prompt', async ($, on) => {
+  // Arrange. Another Session used the same id at a different time.
+  const h = await setupBridgeHarness($, on)
+  const path = h.bridge + '/mirror-transcript.json'
+  h.writeFile(path, JSON.stringify({ v: 1, sessionId: 'other', dropped: 0, rows: [{ id: 't', kind: 'tool', firstSeen: 1 }] }))
+  const call = { tool_use_id: 't', tool: 'Read', input: {}, isRunning: false, isErrored: false, isInterrupted: false }
+  const row = { surface: 'terminal', requestId: 't', component: 'ToolUse', props: { ...call, isExpanded: false } } as const
+  await $.ui.render(row)
+  await h.clock.advance(600)
+  const first = JSON.parse(h.readFile(path)!).rows[0].firstSeen
+
+  // Act. The call joins a group, then the terminal draws it on its own again.
+  await $.ui.render({
+    surface: 'terminal', requestId: 'group', component: 'ToolGroup',
+    props: { calls: [call], isActive: false, isExpanded: false, isCallsOnly: true },
+  })
+  await h.clock.advance(200)
+  await $.ui.render(row)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(first > 1).toBe(true)
+  expect(JSON.parse(h.readFile(path)!).rows.find((item: { id: string }) => item.id === 't').firstSeen).toBe(first)
+})
+
 // Value: protects=the same walkthrough's Answers when a reload cannot read its cursor or live file (#96);
 // fails_when=either the first forced write or a later Mirror update overwrites the saved reply before retry;
 // no_claim=recovery from a corrupt file
