@@ -32,14 +32,14 @@ final class ActingLabel: NSView {
     /// without a rim the plate's shape is gone; the reference's pill has one too.
     static let rim: (plain: CGFloat, increaseContrast: CGFloat) = (0.14, 0.6)
 
-    /// The label of the acting state: `"<Agent> using Mac"`, read as `"状態：<Agent> が Mac を操作中"`.
-    static func acting(agentLabel: String = AgentIdentity.defaultLabel) -> ActingLabel {
-        ActingLabel(words: ActingTiming.words(for: agentLabel), spokenName: ActingTiming.spokenActingName(for: agentLabel))
+    /// Build the Acting label when the HUD creates its Status bar.
+    static func acting() -> ActingLabel {
+        ActingLabel(words: ActingTiming.words, spokenName: ActingTiming.spokenActingName)
     }
 
-    /// The label of the preparing state: `"<Agent> preparing"`, read as `"状態：<Agent> が次の操作を準備中"`.
-    static func preparing(agentLabel: String = AgentIdentity.defaultLabel) -> ActingLabel {
-        ActingLabel(words: ActingTiming.preparingWords(for: agentLabel), spokenName: ActingTiming.spokenPreparingName(for: agentLabel))
+    /// Build the Preparing label for the time between Demonstrations.
+    static func preparing() -> ActingLabel {
+        ActingLabel(words: ActingTiming.preparingWords, spokenName: ActingTiming.spokenPreparingName)
     }
 
     /// The words the label draws; its dots follow them without a space.
@@ -106,8 +106,8 @@ final class ActingLabel: NSView {
     }
 
     /// Refit the plate when the Stop shortcut is enabled or disabled in Settings.
-    func showPreparing(agent: String, shortcut: String?) {
-        let next = NavigationRule.preparing(agent, shortcut)
+    func showPreparing(shortcut: String?) {
+        let next = NavigationRule.preparing(shortcut)
         guard words != next else { return }
         words = next
         layout = Self.measure(next)
@@ -221,15 +221,14 @@ final class CompactOwnershipMark: NSView {
     static let width: CGFloat = 28
     /// True with "Increase contrast": stronger rim around the pill.
     var increaseContrast = false { didSet { if oldValue != increaseContrast { needsDisplay = true } } }
-    let spokenName: String
 
-    init(agentLabel: String = AgentIdentity.defaultLabel) {
-        self.spokenName = ActingTiming.spokenActingName(for: agentLabel)
+    /// The HUD builds the mark with the Acting label so both can announce the same state.
+    init() {
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
         translatesAutoresizingMaskIntoConstraints = false
-        toolTip = "\(agentLabel) が Mac を操作中"
+        toolTip = "Claude が Mac を操作中"
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -254,5 +253,5 @@ final class CompactOwnershipMark: NSView {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityLabel() -> String? { spokenName }
+    override func accessibilityLabel() -> String? { ActingTiming.spokenActingName }
 }

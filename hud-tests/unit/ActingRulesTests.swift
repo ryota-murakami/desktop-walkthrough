@@ -321,61 +321,41 @@ func activityRuleTests(_ report: TestReport) {
                      "plate while preparing with room, on a narrow bar, under the notch; at rest; at rest on a narrow bar under the notch")
     }
 
-    // Value: protects=AgentIdentity reads DW_AGENT_LABEL and DW_AGENT_APP, trims whitespace, and preserves Claude / Claude Code defaults when unset or blank;
-    //   fails_when=unset env stops defaulting to Claude / Claude Code or Antigravity env is ignored;
-    //   no_claim=process environment propagation from scripts/dw (verified in scripts/dw-check)
-    report.test("U138", "AgentIdentity resolves Antigravity env vars and falls back to Claude / Claude Code when unset or blank") { expect in
+    report.test("U138", "the Prompt card names Claude and the delivery notice names Claude Code") { expect in
         // Arrange & Act
-        let fallback = AgentIdentity.fromEnvironment([:])
-        let blank = AgentIdentity.fromEnvironment(["DW_AGENT_LABEL": "  \n ", "DW_AGENT_APP": ""])
-        let antigravity = AgentIdentity.fromEnvironment(["DW_AGENT_LABEL": " Antigravity ", "DW_AGENT_APP": "Antigravity"])
+        let title = NavigationRule.notificationTitle
+        let delivery = NavigationRule.delivered("次へ")
         // Assert
-        expect.equal(fallback, AgentIdentity(label: "Claude", app: "Claude Code"), "unset env falls back to Claude defaults")
-        expect.equal(blank, AgentIdentity(label: "Claude", app: "Claude Code"), "blank env falls back to Claude defaults")
-        expect.equal(antigravity.label, "Antigravity", "trimmed Antigravity label")
-        expect.equal(antigravity.app, "Antigravity", "trimmed Antigravity app")
+        expect.equal(title, "Claude からの確認", "notification title")
+        expect.equal(delivery, "「次へ」が Claude Code に届きました。応答を待っています…", "delivery notice")
     }
 
-    // Value: protects=ActingTiming and ActingRule format Antigravity bar words and VoiceOver announcements without changing default Claude strings;
-    //   fails_when=Antigravity strings still say Claude or default strings stop saying Claude;
-    //   no_claim=real VoiceOver speech output
-    report.test("U139", "ActingTiming and ActingRule format Antigravity words and VoiceOver lines while preserving Claude defaults") { expect in
+    report.test("U139", "the Acting and Preparing labels name Claude visually and in VoiceOver") { expect in
         // Arrange & Act
-        let agyActing = ActingTiming.words(for: "Antigravity")
-        let agyPreparing = ActingTiming.preparingWords(for: "Antigravity")
-        let agyTakes = ActingRule.spokenLine(before: false, after: true, modeLine: "Safari を開きます", agent: "Antigravity")
-        let agyGivesBack = ActingRule.spokenLine(before: true, after: false, modeLine: nil, agent: "Antigravity")
-        let defaultTakes = ActingRule.spokenLine(before: false, after: true, modeLine: nil)
+        let acting = ActingLabel.acting()
+        let preparing = ActingLabel.preparing()
         // Assert
-        expect.equal(agyActing, "Antigravity using Mac", "Antigravity acting words")
-        expect.equal(agyPreparing, "Antigravity preparing", "Antigravity preparing words")
-        expect.equal(agyTakes, "Antigravity が Mac を操作します。Safari を開きます", "Antigravity VoiceOver takeover + mode line")
-        expect.equal(agyGivesBack, "Antigravity の操作が終わりました", "Antigravity VoiceOver hand-back line")
-        expect.equal(defaultTakes, "Claude が Mac を操作します", "default VoiceOver takeover stays Claude")
+        expect.equal(acting.words, "Claude using Mac", "Acting label")
+        expect.equal(acting.accessibilityLabel(), "状態：Claude が Mac を操作中", "Acting label in VoiceOver")
+        expect.equal(preparing.words, "Claude preparing", "Preparing label")
+        expect.equal(preparing.accessibilityLabel(), "状態：Claude が次の操作を準備中", "Preparing label in VoiceOver")
     }
 
-    // Value: protects=TrailingSlot.labelFits enforces the exact 758 vs 759 pt width boundary for the 170 pt Antigravity plate (266 pt slot);
-    //   fails_when=a bar of 758 pt shows the Antigravity plate and squeezes status under 200 pt, or 759 pt hides it;
-    //   no_claim=system font metric drift (V14 checks actual AppKit plateWidth)
-    report.test("U140", "TrailingSlot fits the 170 pt Antigravity plate at 759 pt bar width and hides it at 758 pt") { expect in
-        // Arrange: 170 pt plate -> slot = 170 + 8 + 88 = 266 pt; fixedChrome (293) + 266 + minimumStatusWidth (200) = 759 pt
-        let agyPlate = 170.0
+    report.test("U140", "a 170 pt plate fits at 759 pt bar width and hides at 758 pt") { expect in
+        // Arrange
+        let plate = 170.0
         // Act
-        let slot = TrailingSlot.width(plateWidth: agyPlate, labelFits: true)
-        let fitsAt758 = TrailingSlot.labelFits(barWidth: 758, plateWidth: agyPlate)
-        let fitsAt759 = TrailingSlot.labelFits(barWidth: 759, plateWidth: agyPlate)
+        let slot = TrailingSlot.width(plateWidth: plate, labelFits: true)
+        let fitsAt758 = TrailingSlot.labelFits(barWidth: 758, plateWidth: plate)
+        let fitsAt759 = TrailingSlot.labelFits(barWidth: 759, plateWidth: plate)
         // Assert
-        expect.equal(slot, 266.0, "slot width for 170 pt Antigravity plate")
+        expect.equal(slot, 266.0, "slot width for a 170 pt plate")
         expect.equal(fitsAt758, false, "758 pt bar cannot keep 200 pt status width")
         expect.equal(fitsAt759, true, "759 pt bar keeps exactly 200 pt status width")
     }
 
-    // Value: protects=BridgeAckRule requires a matching bridge/ack kind written strictly after the press so Antigravity feed rewrites never trigger false delivery,
-    //   and, for a message, an ack that says the Bridge has read through that message's line (issue 126);
-    //   fails_when=stale ack, mismatched kind (control vs inbox), or malformed JSON counts as delivered, or the ack of an
-    //   earlier line counts for a later one (a button pressed right after a message was said to have arrived);
-    //   no_claim=that Pending.swift asks this rule for a message on both harnesses (W177), and Claude Code's feed row of a stop
-    report.test("U141", "BridgeAckRule accepts only a newer bridge/ack whose kind matches the pending route") { expect in
+    // An ack for an earlier message or for Stop must never mark a later message as delivered.
+    report.test("U141", "only a newer inbox ack covering the pending message marks it delivered") { expect in
         // Arrange
         let pressedAt = Date(timeIntervalSinceReferenceDate: 100)
         let afterPress = Date(timeIntervalSinceReferenceDate: 101)
@@ -384,20 +364,20 @@ func activityRuleTests(_ report: TestReport) {
         let controlAck = "{\"kind\":\"control\",\"at\":101000}".data(using: .utf8)
         let corruptAck = "not-json".data(using: .utf8)
         // Act & Assert
-        expect.equal(BridgeAckRule.matches(ackData: inboxAck, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox"), true, "newer inbox ack matches message")
-        expect.equal(BridgeAckRule.matches(ackData: controlAck, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox"), false, "control ack must not satisfy message")
-        expect.equal(BridgeAckRule.matches(ackData: controlAck, ackMtime: afterPress, since: pressedAt, expectedKind: "control"), true, "newer control ack matches stop")
-        expect.equal(BridgeAckRule.matches(ackData: inboxAck, ackMtime: beforePress, since: pressedAt, expectedKind: "inbox"), false, "stale ack before press must be rejected")
-        expect.equal(BridgeAckRule.matches(ackData: corruptAck, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox"), false, "malformed ack JSON must be rejected")
+        expect.equal(BridgeAckRule.matches(ackData: inboxAck, ackMtime: afterPress, since: pressedAt), true, "newer inbox ack matches message")
+        expect.equal(BridgeAckRule.matches(ackData: controlAck, ackMtime: afterPress, since: pressedAt), false, "control ack must not satisfy message")
+        expect.equal(BridgeAckRule.matches(ackData: inboxAck, ackMtime: pressedAt, since: pressedAt), false, "an ack at the time of the press is not newer")
+        expect.equal(BridgeAckRule.matches(ackData: inboxAck, ackMtime: beforePress, since: pressedAt), false, "stale ack before press must be rejected")
+        expect.equal(BridgeAckRule.matches(ackData: corruptAck, ackMtime: afterPress, since: pressedAt), false, "malformed ack JSON must be rejected")
         // The ack of the line that ends at byte 72
         let ackThrough72 = "{\"kind\":\"inbox\",\"at\":101000,\"startOffset\":39,\"offset\":72}".data(using: .utf8)
-        expect.equal(BridgeAckRule.matches(ackData: ackThrough72, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox", through: 72), true,
+        expect.equal(BridgeAckRule.matches(ackData: ackThrough72, ackMtime: afterPress, since: pressedAt, through: 72), true,
                      "an ack that says the Bridge has read through the message's line")
-        expect.equal(BridgeAckRule.matches(ackData: ackThrough72, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox", through: 39), true,
+        expect.equal(BridgeAckRule.matches(ackData: ackThrough72, ackMtime: afterPress, since: pressedAt, through: 39), true,
                      "an ack of a later line: the Bridge has passed the message's line")
-        expect.equal(BridgeAckRule.matches(ackData: ackThrough72, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox", through: 105), false,
+        expect.equal(BridgeAckRule.matches(ackData: ackThrough72, ackMtime: afterPress, since: pressedAt, through: 105), false,
                      "the ack of an earlier line is not the message's")
-        expect.equal(BridgeAckRule.matches(ackData: inboxAck, ackMtime: afterPress, since: pressedAt, expectedKind: "inbox", through: 105), true,
+        expect.equal(BridgeAckRule.matches(ackData: inboxAck, ackMtime: afterPress, since: pressedAt, through: 105), true,
                      "an ack that names no place counts by its kind and its time")
     }
 

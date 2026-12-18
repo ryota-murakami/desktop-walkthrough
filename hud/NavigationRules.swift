@@ -47,6 +47,7 @@ struct NavigationState {
 
 /// Shared wording used by HUD refresh, the views, their checks and the generated manual.
 enum NavigationRule {
+    static let notificationTitle = "\(AgentIdentity.label) からの確認"
     static let loading = "読み込み中…"
     static let codeFailure = "コードを読み込めませんでした。上のパスを押すと GitHub で開きます"
     static let moreNote = "↓ 続きがあります"
@@ -72,7 +73,7 @@ enum NavigationRule {
     }
 
     static func sending(_ label: String) -> String { "「\(label)」を送信中…" }
-    static func delivered(_ label: String, app: String) -> String { "「\(label)」が \(app) に届きました。応答を待っています…" }
+    static func delivered(_ label: String) -> String { "「\(label)」が \(AgentIdentity.app) に届きました。応答を待っています…" }
     static func late(_ label: String) -> String { "「\(label)」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください）" }
     static func answered(_ label: String, paused: Bool) -> String {
         paused ? "⏸ 「\(short(label))」と答えました。エージェントは止まって待っています"
@@ -86,8 +87,8 @@ enum NavigationRule {
     static func draftLeft(_ shortcut: String?) -> String {
         "・ミラーに書きかけがあります" + (shortcut.map { "（\($0)）" } ?? "")
     }
-    static func preparing(_ agent: String, _ shortcut: String?) -> String {
-        ActingTiming.preparingWords(for: agent) + (shortcut.map { "（\($0) で停止）" } ?? "")
+    static func preparing(_ shortcut: String?) -> String {
+        ActingTiming.preparingWords + (shortcut.map { "（\($0) で停止）" } ?? "")
     }
 
     /// Place and next move in each state. HTML wording is checked against the running WebKit page.
@@ -111,14 +112,14 @@ enum NavigationRule {
                 .init("waitUserOpen", .words("<icon> あなたの番：<step>"), .words("（終わったらHUDの「<ok>」）")),
                 .init("answered", .words(answered("<label>", paused: false)), wait),
                 .init("paused", .words(answered("<label>", paused: true)), mirror),
-                .init("chatQuestion", .words("💬 チャットで質問しています。"), .words("<app> で答えてください")),
+                .init("chatQuestion", .words("💬 チャットで質問しています。"), .words("ターミナルで答えてください")),
                 .init("stopped", .words(stopped), .control("解除", "停止を解除")),
                 .init("stopPending", .words(stopping), .control(stopPending, resendStop)),
                 .init("typing", .words(MirrorFocusRule.typingLine(for: .typing, summon: nil)), message),
                 .init("draftWaiting", .words(MirrorFocusRule.typingLine(for: .waiting, summon: "<shortcut>")), mirror),
                 .init("draftLeft", .words(draftLeft("<shortcut>")), mirror),
                 .init("sending", .words(sending("<label>")), wait),
-                .init("delivered", .words(delivered("<label>", app: "<app>")), wait),
+                .init("delivered", .words(delivered("<label>")), wait),
                 .init("late", .words(late("<label>")), .words("チャットも確認してください")),
                 .init("notSent", .words(notSent("<label>")), .words("もう一度押してください")),
                 .init("retrying", .words(retrying("<label>")), .none("The HUD retries the saved answer")),
@@ -131,9 +132,9 @@ enum NavigationRule {
                 .init("noteClosedNotice", .words(NoteRule.oldestClosedLine(title: "<title>")), .none("The oldest Note has closed")),
                 .init("waitingIdle", .words(waitingIdle("<shortcut>")), mirror),
                 .init("preparedStep", .words(preparedStep), stop),
-                .init("performing", .words(ActingTiming.words(for: "<agent>")), stop),
+                .init("performing", .words(ActingTiming.words), stop),
                 .init("caption", .words("<sentence>"), .none("A Caption follows the Demonstration")),
-                .init("preparing", .words(preparing("<agent>", "<shortcut>")), .words("エージェントを停止")),
+                .init("preparing", .words(preparing("<shortcut>")), .words("エージェントを停止")),
                 .init("compactPreparing", .words("その他作業中"), .words("エージェントを停止")),
                 .init("other", .words("その他作業中"), wait),
                 .init("thinking", .words("考え中"), wait),
@@ -182,7 +183,7 @@ enum NavigationRule {
                 .init("feedbackPressed", .words("✓ <feedback>"), .words("次へ")),
                 .init("playground", .words("✓ Playground <time>"), .words("次へ")),
                 .init("outOfSight", .words("hand.raised"), .control("hand.raised", "確認の枠を表示／隠す")),
-                .init("notified", .words("<agent> からの確認"), .words("<ok>")),
+                .init("notified", .words(notificationTitle), .words("<ok>")),
                 .init("timedOut", .words("<question>"), .words("<ok>")),
                 .init("waiterGone", .words("<question>"), .words("<ok>")),
                 .init("answered", hidden, .none("Delivery status moves to the Status bar")),
@@ -190,7 +191,7 @@ enum NavigationRule {
             ]
         case .mirror:
             return [
-                .init("empty", .words("<agent>"), message),
+                .init("empty", .words(AgentIdentity.app), message),
                 .init("draft", .words("<draft>"), message),
                 .init("scrolledUp", .words("↓ 新しい行"), .control("↓ 新しい行", "新しい行へ移動")),
                 .init("working", .words("● 作業中"), message),
@@ -203,8 +204,8 @@ enum NavigationRule {
                 .init("there", .words("回答が届きました"), .words("回答欄")),
                 .init("emptyAnswer", .words("文章での返事はありません"), .words("入力欄に戻す")),
                 .init("stopped", .words("停止しました（返事は途中までです）"), .words("入力欄に戻す")),
-                .init("failed", .words("⚠ <app> に渡せませんでした"), .words("もう一度送る")),
-                .init("lost", .words("<app> との接続が切れました。チャットを確認してください"), .words("チャットを確認してください")),
+                .init("failed", .words("⚠ \(AgentIdentity.app) に渡せませんでした"), .words("もう一度送る")),
+                .init("lost", .words("\(AgentIdentity.app) との接続が切れました。チャットを確認してください"), .words("チャットを確認してください")),
                 .init("unread", .words("● 未読 <count>"), .words("次の回答")),
                 .init("pager", .words("<index>/<count>"), .words("前の回答／次の回答")),
                 .init("closed", .words("回答を閉じました"), .words("元に戻す")),

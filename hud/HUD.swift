@@ -160,7 +160,7 @@ let askWaiterPath = "\(stateDir)/ask-waiter"
 let feedPath = "\(bridgeDir)/feed.jsonl"
 let statePath = "\(bridgeDir)/state.json"
 /// One Prompt per line, `{"at": ms, "text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
-/// button) adds `"card": true`, which the Bridges drop while Stop is set: a press may be a stray click on a
+/// button) adds `"card": true`, which the Bridge drops while Stop is set: a press may be a stray click on a
 /// question asked before the Stop, and only a typed Prompt lifts Stop.
 let inboxPath = "\(bridgeDir)/inbox.jsonl"
 let controlPath = "\(bridgeDir)/control.jsonl"
@@ -168,7 +168,7 @@ let controlPath = "\(bridgeDir)/control.jsonl"
 let stopSwitchPath = "\(bridgeDir)/stop"
 /// Milliseconds since 1970 of the last Stop, even if its control line failed.
 let stopAtPath = "\(bridgeDir)/stop-at"
-/// Both Bridges hold this lock when a typed Prompt could lift Stop.
+/// The Bridge holds this lock when a typed Prompt could lift Stop.
 let stopLockPath = "\(bridgeDir)/stop.lock"
 /// What the newest tool call of the running turn is, by the bridge mod: "skill", "waiting" or "other".
 let toolClassPath = "\(bridgeDir)/tool-class"
@@ -188,8 +188,8 @@ func isStopOn() -> Bool {
     ((try? String(contentsOfFile: stopSwitchPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == "on"
 }
 
-/// Publish a Stop, a re-send or a resume from HUD.performStop. The control line goes first so
-/// PreInvocation can see a fresh Stop before the switch flips. The switch works even if the line fails.
+/// Publish a Stop, a re-send or a resume from HUD.performStop. The control line lets the Bridge
+/// see the press before the switch flips. The switch works even if the line fails.
 ///
 /// @param at - The same press time the HUD uses for delivery progress.
 /// @param turnId - The running turn a Stop should interrupt.
@@ -201,7 +201,7 @@ func setStop(_ on: Bool, at: Date, turnId: String? = nil) {
     var locked = false
     if fd >= 0 {
         // A stalled Bridge must not freeze AppKit. Allow a short write to finish, then publish
-        // the press directly. Both Bridges check stop-at again after changing the switch.
+        // the press directly. The Bridge checks stop-at again after changing the switch.
         let deadline = ProcessInfo.processInfo.systemUptime + 0.025
         repeat {
             locked = flock(fd, LOCK_EX | LOCK_NB) == 0
@@ -440,7 +440,6 @@ func startHUD() -> HUD {
 /// Why it exists: it is the user's window into what the agent is doing, and their controls over it.
 /// Created once at launch by {@link startHUD}; timers poll the state files.
 final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
-    let agentIdentity = AgentIdentity.current
     let settingsCard = SettingsCard()
     /// Optional menu bar extra (`NSStatusItem`), enabled via the `bar.menuBarItem` toggle.
     let menuBarItem = MenuBarItemController()
@@ -468,14 +467,14 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     lazy var stopButton = StopButton(target: self, action: #selector(toggleStop))
     /// Shown in the stop button's place while the walkthrough is not acting (see {@link Activity}).
     let stateBadge = StateBadge()
-    /// `"<Agent> using Mac"` on its plate, left of the stop button while the agent has the Mac (see ActingLabel.swift).
-    let actingLabel = ActingLabel.acting(agentLabel: AgentIdentity.current.label)
-    /// `"<Agent> preparing"` on the same plate, at the acting plate's left edge, while the agent prepares
+    /// `"Claude using Mac"` on its plate, left of the stop button while the agent has the Mac (see ActingLabel.swift).
+    let actingLabel = ActingLabel.acting()
+    /// `"Claude preparing"` on the same plate, at the acting plate's left edge, while the agent prepares
     /// the next stretch of a walkthrough and the Mac is the user's (see {@link Activity.preparing}).
-    let preparingLabel = ActingLabel.preparing(agentLabel: AgentIdentity.current.label)
+    let preparingLabel = ActingLabel.preparing()
     /// Compact blue ownership pill shown beside the stop button when the agent has the Mac but the
     /// full acting plate cannot show (narrow bar < ~734 pt or plate under display notch).
-    let compactActingMark = CompactOwnershipMark(agentLabel: AgentIdentity.current.label)
+    let compactActingMark = CompactOwnershipMark()
     /// The trailing end of the bar: the plate with the stop button, or the state badge. It has one
     /// width in every state, so nothing left of it moves when the state changes (see {@link TrailingSlot}).
     let trailingSlot = NSLayoutGuide()
@@ -660,7 +659,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     // Not .nonactivatingPanel: clicking the mirror must make the HUD the frontmost app, or dictation tools
     // (which insert into the frontmost app's focused element) cannot reach the message box
     let mirror = KeyablePanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
-    let mirrorTitle = NSTextField(labelWithString: "⠿ \(AgentIdentity.current.app)")
+    let mirrorTitle = NSTextField(labelWithString: "⠿ \(AgentIdentity.app)")
     let mirrorRoot = NSView()
     /// Material under the conversation and the mirror's colour over it (see {@link HUD.applyMirrorOpacity}).
     let mirrorMaterial = makeHUDMaterial(cornerRadius: surfaceCornerRadius)
@@ -1125,7 +1124,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     ///
     /// @param trigger - Whether the request came from the Stop/解除 button or a stop-only shortcut.
     private func performStop(trigger: StopTrigger) {
-        // Both Bridges compare the press time with the Prompt time, even after a wait for stop.lock.
+        // The Bridge compares the press time with the Prompt time, even after a wait for stop.lock.
         let sentAt = Date()
         // Refresh bridge state and delivery progress first so a just-finished turn or just-arrived
         // ack is seen before deciding between re-sending stop and resuming.

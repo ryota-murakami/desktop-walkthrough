@@ -136,7 +136,7 @@ extension ActingCheck {
             expect.equal(reach { !self.hud.preparingLabel.isHidden }, true, "preparing plate")
             expect.equal(hud.preparingLabel.words, "Claude preparing", "shortcut disabled")
             // Exercise the enabled configuration without registering a system-wide shortcut.
-            hud.preparingLabel.showPreparing(agent: "Claude", shortcut: "⌃⌥⌘S")
+            hud.preparingLabel.showPreparing(shortcut: "⌃⌥⌘S")
             expect.equal(hud.preparingLabel.words, "Claude preparing（⌃⌥⌘S で停止）", "shortcut enabled")
             hud.layoutBarForHeight()
             hud.toggleStop()

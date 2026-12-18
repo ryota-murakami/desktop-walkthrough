@@ -44,8 +44,7 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
     /// Update the status bar button's SF Symbol and tooltip when state changes.
     func update(activity: Activity, stopped: Bool, hudHidden: Bool) {
         guard let item = statusItem, let button = item.button else { return }
-        let agent = hud?.agentIdentity.label ?? AgentIdentity.defaultLabel
-        let presentation = MenuBarStateRule.presentation(activity: activity, stopped: stopped, hudHidden: hudHidden, agentLabel: agent)
+        let presentation = MenuBarStateRule.presentation(activity: activity, stopped: stopped, hudHidden: hudHidden)
         guard presentation != lastPresentation else { return }
         lastPresentation = presentation
         let image = NSImage(systemSymbolName: presentation.symbol, accessibilityDescription: presentation.accessibilityDescription)?
@@ -74,8 +73,7 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
         let presentation = MenuBarStateRule.presentation(
             activity: hud.lastActivity ?? .waiting,
             stopped: stopped,
-            hudHidden: hudHidden,
-            agentLabel: hud.agentIdentity.label
+            hudHidden: hudHidden
         )
 
         // Compact read-only status header

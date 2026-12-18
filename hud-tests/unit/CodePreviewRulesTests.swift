@@ -57,14 +57,22 @@ func codeLinkTests(_ report: TestReport) {
     report.test("U480", "only running editor buttons appear, last used first, once per editor") { expect in
         // Arrange
         let ids = ["com.microsoft.VSCode", "dev.zed.Zed", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf",
-                   "com.google.antigravity-ide", "com.jetbrains.WebStorm", "com.jetbrains.PhpStorm", "com.apple.TextEdit", "dev.zed.Zed"]
+                   "com.jetbrains.WebStorm", "com.jetbrains.PhpStorm", "com.apple.TextEdit", "dev.zed.Zed"]
         // Act
         let editors = CodeEditor.running(ids, last: "com.jetbrains.WebStorm")
         // Assert
-        expect.equal(editors.map(\.name), ["WebStorm", "VS Code", "Zed", "Cursor", "Devin Desktop", "Antigravity IDE", "PhpStorm"], "seven apps")
+        expect.equal(CodeEditor.supported.map(\.name), ["VS Code", "Zed", "Cursor", "Devin Desktop", "WebStorm", "PhpStorm"], "supported editors")
+        expect.equal(editors.map(\.name), ["WebStorm", "VS Code", "Zed", "Cursor", "Devin Desktop", "PhpStorm"], "last used first")
         expect.equal(CodeEditor.running(["com.apple.TextEdit", "dev.zed.Zed"], last: "com.microsoft.VSCode").map(\.name), ["Zed"], "quit app")
-        expect.equal(editors.map { $0.arguments(file: "/a b/試し #1.swift", line: 57) }.prefix(3).map { $0 },
-                     [["--line", "57", "/a b/試し #1.swift"], ["--goto", "/a b/試し #1.swift:57:1"], ["/a b/試し #1.swift:57:1"]], "paths stay one argument")
+        expect.equal(editors.map(\.launcher.path), [
+            "Contents/MacOS/webstorm", "Contents/Resources/app/bin/code", "Contents/MacOS/cli",
+            "Contents/Resources/app/bin/cursor", "Contents/Resources/app/bin/devin-desktop", "Contents/MacOS/phpstorm"
+        ], "launcher inside each app")
+        expect.equal(editors.map { $0.arguments(file: "/a b/試し #1.swift", line: 57) }, [
+            ["--line", "57", "/a b/試し #1.swift"], ["--goto", "/a b/試し #1.swift:57:1"],
+            ["/a b/試し #1.swift:57:1"], ["--goto", "/a b/試し #1.swift:57:1"],
+            ["--goto", "/a b/試し #1.swift:57:1"], ["--line", "57", "/a b/試し #1.swift"]
+        ], "paths stay one argument")
     }
 
     // Value: protects=opening exactly the linked rows when the local code differs;

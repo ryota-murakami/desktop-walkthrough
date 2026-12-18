@@ -484,7 +484,7 @@ extension HUD {
         askNotifiedID = askID
         let payload = AskNotificationPayload(
             askID: askID,
-            title: "\(agentIdentity.label) からの確認",
+            title: NavigationRule.notificationTitle,
             question: askLabel.stringValue,
             okLabel: askOK.label,
             noLabel: askNo.isHidden ? "" : askNo.label,
