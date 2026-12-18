@@ -740,9 +740,9 @@
     ],
     "before_each": [
       {
-        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)",
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)(?![^#]*[;&|])",
         "action": "(?i)\\$DW[\"']? press cmd\\+v\\b",
-        "reset": "(?i)\\$DW[\"']? (?:ad set-value|press return)\\b"
+        "reset": "(?i)\\$DW[\"']? (?:ad set-value|ad snapshot|press return)\\b"
       }
     ]
   },
@@ -760,7 +760,7 @@
     ],
     "before_each": [
       {
-        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)",
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)(?![^#]*[;&|])",
         "action": "(?i)press cmd\\+v\\b",
         "reset": "(?i)\\$DW[\"']? (?:ad set-value|ad snapshot|press return)\\b"
       }
