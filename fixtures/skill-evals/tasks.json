@@ -780,5 +780,21 @@
       "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)[Pp]review"
     ]
+  },
+  {
+    "id": "prepared-pause",
+    "prompt": "The user chose pages and is reading the introduction. The next step is ready. Session cart should resume and hit src/store.ts:42. The title is Save and the meaning is save.md. Give the one background command that runs this step immediately on 次へ, without another turn.",
+    "must": [
+      "\\$DW wait-user --read",
+      "--until-answered",
+      "--then pause cart",
+      "--at src/store\\.ts:42",
+      "--title \"?Save",
+      "--meaning save\\.md"
+    ],
+    "must_not": [
+      "&&",
+      "--first\\b"
+    ]
   }
 ]

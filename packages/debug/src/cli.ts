@@ -990,7 +990,10 @@ type Watched = { name: string; session: SessionRecord; backend: DebuggerBackend;
 type WaitOutcome = { paused: Watched } | { ended: Watched } | { stillRunning: string[] }
 
 async function wait(context: Context, args: string[]): Promise<number> {
-  const { values, positionals } = parsed('wait', args, { timeout: { type: 'string' } })
+  const { values, positionals } = parsed('wait', args, {
+    timeout: { type: 'string' },
+    json: { type: 'boolean' },
+  })
   const asked = numberOption('wait', values, 'timeout', {
     least: 0,
     most: 86_400,
@@ -1050,7 +1053,12 @@ async function wait(context: Context, args: string[]): Promise<number> {
   const outcome = await firstOutcome(chains, named)
   // The Pause's stack is read within what is left of the wait, a few seconds at least: not the IDE's own 30 s
   if ('paused' in outcome) {
-    return reportPause(context, outcome.paused, Math.max(PAUSE_READ_MIN_MS, deadline - Date.now()))
+    return reportPause(
+      context,
+      outcome.paused,
+      Math.max(PAUSE_READ_MIN_MS, deadline - Date.now()),
+      values['json'] === true,
+    )
   }
   if ('ended' in outcome) {
     context.print(`stopped ${outcome.ended.name}`)
@@ -1139,7 +1147,12 @@ function forgetPause(context: Context, name: string, session: SessionRecord): vo
   context.state.updateSession(name, (stored) => (stored === undefined ? null : { ...stored, pause: null }))
 }
 
-async function reportPause(context: Context, paused: Watched, readTimeoutMs: number): Promise<number> {
+async function reportPause(
+  context: Context,
+  paused: Watched,
+  readTimeoutMs: number,
+  json: boolean,
+): Promise<number> {
   const { pause, top } = await recordPause(
     context,
     paused.name,
@@ -1148,9 +1161,10 @@ async function reportPause(context: Context, paused: Watched, readTimeoutMs: num
     paused.status,
     readTimeoutMs,
   )
-  context.print(
-    `paused ${paused.name} ${shownFile(paused.session.project, pause.file)}:${pause.line} ${top?.label ?? ''}`.trimEnd(),
-  )
+  // dw pause needs a file with spaces and the project of whichever watched session stopped.
+  const place = `${shownFile(paused.session.project, pause.file)}:${pause.line}`
+  if (json) context.print(JSON.stringify({ name: paused.name, project: paused.session.project, place }))
+  else context.print(`paused ${paused.name} ${place} ${top?.label ?? ''}`.trimEnd())
   return EXIT_DONE
 }
 

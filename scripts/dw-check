@@ -13924,6 +13924,60 @@ else
   fail "dw debug wait at a Pause: first $first | again $again | after resume $code:$out"
 fi
 
+# Value: protects=issue 80: a prepared explanation names exactly one source line;
+#   fails_when=--first resumes, the wrong Pause reaches the IDE, a cut Note passes, or another session is ignored;
+#   seam=the stand-in IDE, a window list and an id-matched Note; no_claim=the actual AppKit frame
+pause_stand_ins() {
+  windows_json() {
+    jq -nc --arg project "$(basename "$debug_web")" '[{id:"w-1", app_name:"PhpStorm", title:"other"}, {id:"w-9", app_name:"PhpStorm", title:($project + " – a.ts")}]'
+  }
+  cmd_front() { echo "front $1"; }
+  cmd_note() {
+    local id="1-$$-$RANDOM"
+    mkdir -p "$EXPLAIN"
+    printf '{"id":"%s"}' "$id" >"$EXPLAIN/note.json"
+    printf '{"id":"%s","whole":%s}' "$id" "${test_whole:-true}" >"$EXPLAIN/note-shown.json"
+  }
+  cmd_pause "$@" --no-page
+}
+pause_here() {
+  DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins pause_stand_ins "$@"
+}
+# Arrange
+debug_attached
+debug_pauses
+# Act
+pause_here s --first --at a.ts:3
+missing="$code:$out"
+pause_here s --first --at a.ts:4 --title "Next" --meaning "$debug_dir/m.md"
+wrong="$code:$out"
+pause_here s --first --at a.ts:3 --title "Next" --meaning "$debug_dir/m.md"
+first_pause="$code:$out"
+test_whole=false pause_here s --first --at a.ts:3 --title "Next" --meaning "$debug_dir/m.md"
+clipped="$code:$out"
+# Assert
+if [[ "$missing" == 2:*"--title and --meaning"* ]] && [[ "$wrong" == 4:*"a.ts:3, expected a.ts:4"* ]] &&
+  [[ "$wrong" != *"front"* ]] && [[ "$first_pause" == 0:*"front w-9"*"pause 1 a.ts:3"* ]] &&
+  [[ "$clipped" == 4:*'"whole": false'* ]] && [ -z "$(debug_calls xdebug_control_session)" ]; then
+  pass "dw pause --first checks the place before showing a Note, reports a cut Note and never resumes"
+else
+  fail "dw pause: missing $missing | wrong $wrong | right $first_pause | clipped $clipped"
+fi
+# Arrange: session s can resume while a second watched session t waits at the desired line.
+debug_scene_change ide '.runConfigurations += ["Y"]'
+debug_dw attach t --ide phpstorm --project "$debug_web" --config Y
+debug_scene_change ide '.sessions["sess-2"] += {state:"paused",position:.sessions["sess-1"].position}'
+# Act
+pause_here s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
+# Assert
+if [ "$code" = 0 ] && grep -q '^t ' "$debug_home/debug/note-pause" &&
+   [ "$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME") | [.sessionId,.action]')" = '["sess-1","RESUME"]' ]; then
+  pass "dw pause resumes s once and shows the Pause reached by another watched session"
+else
+  fail "dw pause on another watched session ($code): $out"
+fi
+
+
 # Value: protects=issue 50, criterion 8: show writes a page into the record with the paused line's values on its row of
 #   the code (source: run) and a picture of the browser, a Note with the same values, and a journal line; and issue
 #   113, criterion 3: the user sees a value as it is (the Note, the page's hud-only block), and what a Handout reads

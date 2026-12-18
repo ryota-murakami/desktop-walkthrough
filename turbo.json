@@ -31,15 +31,31 @@
       "dependsOn": ["^build"],
       "env": ["NODE_ENV"],
       "outputs": ["dist/**"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hooks/secrets.ts"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hooks/commands.ts",
+        "$TURBO_ROOT$/hooks/rules.ts",
+        "$TURBO_ROOT$/hooks/rulesRecord.ts"
+      ]
     },
     "@dw/agy-bridge#typecheck": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hooks/secrets.ts"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hooks/commands.ts",
+        "$TURBO_ROOT$/hooks/rules.ts",
+        "$TURBO_ROOT$/hooks/rulesRecord.ts"
+      ]
     },
     "@dw/agy-bridge#test": {
       "dependsOn": ["build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hooks/secrets.ts", "$TURBO_ROOT$/scripts/agy-hook"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hooks/commands.ts",
+        "$TURBO_ROOT$/hooks/rules.ts",
+        "$TURBO_ROOT$/hooks/rulesRecord.ts",
+        "$TURBO_ROOT$/scripts/agy-hook"
+      ]
     },
     "@dw/debug#build": {
       "dependsOn": ["^build"],

@@ -66,6 +66,8 @@
 #                                  file opened, the selection reads back otherwise, the keyboard stays in the editor,
 #                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
+#   pause SESSION --at FILE:LINE --title TEXT --meaning FILE [--first] [--no-page]
+#                                  resume unless --first, wait for a watched Pause there, then show it in its IDE
 #   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
 #                                  run one prepared command on 次へ while this card still owns the wait
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
@@ -5404,6 +5406,9 @@ debug_show() {
     rm -rf "$scratch"; return 1
   fi
   n=$(jq -r '.n' <<< "$shown"); file=$(jq -r '.shownFile' <<< "$shown"); line=$(jq -r '.line' <<< "$shown")
+  if [ -n "${pause_expected:-}" ] && ! pause_place "$name" "$file:$line" "$pause_expected"; then
+    rm -rf "$scratch"; return 4
+  fi
   # Reading the IDE took a while: a stop pressed, or a message sent, meanwhile ends the command before a
   # picture is kept (measured against what the gate saw at the start, so that message is not passed over)
   ( yield_to_user ); part=$?
@@ -5499,7 +5504,9 @@ debug_show() {
     case "$note_now" in
       "$note_before"|"") ;;
       # Session and Note id on the first line, the place alone on the second: a file's name keeps every byte
-      *-"$$"-*) ( umask 077; printf '%s %s\n%s\n' "$name" "$note_now" "$file:$line" > "$DEBUG_HOME/note-pause" ) ;;
+      *-"$$"-*)
+        pause_note_id="$note_now"
+        ( umask 077; printf '%s %s\n%s\n' "$name" "$note_now" "$file:$line" > "$DEBUG_HOME/note-pause" ) ;;
     esac
     [ "$part" = 0 ] || [ "$status" != 0 ] || status=$part
   fi
@@ -5658,6 +5665,73 @@ debug_end() {
   if [ "$status" != 0 ] && [ -f "$DEBUG_HOME/sessions.json" ]; then return "$status"; fi
   rm -f "$DEBUG_HOME/browser-window" "$DEBUG_HOME/note-pause"
   return "$status"
+}
+
+# A prepared explanation is for one line only. Check once before moving the IDE, then again
+# when debug_show has read the current frame: the user may have resumed in the meantime.
+pause_place() {
+  [ "$2" = "$3" ] && return 0
+  printf 'dw pause %s: paused at %s, expected %s; no Note shown.\nFix: write the Note for %s, or dw pause %s --first --at … again.\n' "$1" "$2" "$3" "$2" "$1" >&2
+  return 4
+}
+
+# A frontend step may stop in another watched session. Use the paused project's IDE, and
+# check the receipt for this Note alone. The folded rows and horizontal scrolling do not count.
+cmd_pause() {
+  local name="${1:-}" at="" title="" meaning="" first="" no_page="" result paused project place wid status=0
+  local pause_note_id="" pause_expected=""
+  [ "$#" = 0 ] || shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --first) first=1; shift ;;
+      --no-page) no_page=--no-page; shift ;;
+      --at|--title|--meaning)
+        if [ "$#" -lt 2 ]; then echo "dw pause: $1 needs a value. Fix: supply it before continuing." >&2; return 2; fi
+        case "$1" in --at) at="$2" ;; --title) title="$2" ;; --meaning) meaning="$2" ;; esac
+        shift 2 ;;
+      *) echo "dw pause: unexpected argument $1. Fix: run dw for usage." >&2; return 2 ;;
+    esac
+  done
+  if [ -z "$name" ] || [ -z "$title" ] || [ -z "$meaning" ]; then
+    echo 'dw pause: --title and --meaning are needed (dw debug show needs both).' >&2
+    echo 'Fix: dw pause <session> --at <file>:<line> --title "<name>" --meaning <file>.' >&2
+    return 2
+  fi
+  if ! [[ "$at" =~ ^.+:[1-9][0-9]*$ ]] || [ ! -s "$meaning" ] || [ ! -f "$meaning" ]; then
+    echo "dw pause: invalid place ($at) or empty meaning file ($meaning). Fix: check --at <file>:<line> and --meaning <file>." >&2
+    return 2
+  fi
+  gate
+  [ -n "$first" ] || debug_resume "$name" || return $?
+  result=$(debug_wait_sliced --json) || status=$?
+  if [ "$status" = 75 ] && [[ "$result" == running\ * ]]; then
+    printf 'dw pause %s: no Pause of %s within 60 s (the IDE reports it running).\nFix: check the request was sent, then dw pause %s --first.\n' "$name" "$name" "$name" >&2
+    return 3
+  fi
+  if [ "$status" != 0 ]; then [ -z "$result" ] || echo "$result" >&2; return "$status"; fi
+  paused=$(jq -er '.name' <<<"$result") || return 1
+  place=$(jq -er '.place' <<<"$result") || return 1
+  pause_place "$paused" "$place" "$at" || return 4
+  project=$(jq -er '.project' <<<"$result") || return 1
+  wid=$(windows_json | jq -er --arg root "$(basename "$project")" '
+    [.[] | select((.app_name == "PhpStorm" or .app_name == "WebStorm") and ((.title // "") | contains($root)))]
+    | if length == 1 then .[0].id else empty end')
+  if [ -z "$wid" ]; then
+    echo "dw pause $paused: no unique IDE window for $project. Fix: check dw windows and run dw debug show $paused." >&2
+    return 4
+  fi
+  yield_to_user
+  cmd_front "$wid" || return $?
+  pause_expected="$at"
+  debug_show "$paused" --title "$title" --meaning "$meaning" ${no_page:+"$no_page"} || return $?
+  if [ -z "$pause_note_id" ] || ! jq -e --arg id "$pause_note_id" '.id == $id and (.whole | type == "boolean")' "$EXPLAIN/note-shown.json" >/dev/null 2>&1; then
+    echo "dw pause $paused: no matching Note receipt. Fix: check the HUD and run dw debug show $paused." >&2
+    return 4
+  fi
+  if ! jq -e --arg id "$pause_note_id" '.id == $id and .whole' "$EXPLAIN/note-shown.json" >/dev/null; then
+    printf 'dw pause %s: the Note is cut ("whole": false in note-shown.json).\nFix: shorten the meaning file, then dw debug show %s --title … --meaning ….\n' "$paused" "$paused" >&2
+    return 4
+  fi
 }
 
 cmd_debug() {
@@ -7083,6 +7157,7 @@ case "${1:-}" in
   click-xy) shift; cmd_click_xy "$@" ;;
   layout)   shift; cmd_layout "$@" ;;
   stage)    shift; cmd_stage "$@" ;;
+  pause)    shift; cmd_pause "$@" ;;
   debug)    shift; cmd_debug "$@" ;;
   term)   shift; cmd_term "$@" ;;
   *)        awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 2 ;;
