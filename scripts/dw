@@ -5376,10 +5376,12 @@ debug_cookie() {
 # check the measured space under the bar. Debug layout also needs a precise frame for its Note.
 place_window() {
   local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured="" limit
+  local fit_bottom="${5:-}" requested_y
   read -r x y width height <<< "$2"
   # fit_window prefers the old lower edge but allows a minimum height down to the Dock.
   # Explicit placement must stay within the requested frame (the Debug browser has a Note below).
-  limit="${5:-$((y + height))}"
+  limit="${fit_bottom:-$((y + height))}"
+  requested_y="$y"
   if [[ "$edges" == *" "* ]]; then
     measured=1
     [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock"
@@ -5392,8 +5394,18 @@ place_window() {
     yield_to_user
     if [ -n "$measured" ]; then
       ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
+      # Only fit_window can move up. Keep the requested top if the app shrank enough,
+      # otherwise align its actual lower edge with the Dock.
+      if [ -n "$fit_bottom" ] && [ "$requested_y" -gt "${edges%% *}" ]; then
+        y=$(ad list-windows 2>/dev/null | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
+          [.data[]? | select(.id == $id and .visible) | .bounds.height]
+          | select(length == 1) | .[0] | select(type == "number" and . > 0)
+          | [$y, ($bottom - . | floor)] | min') || y=""
+      fi
       [ "$(layout_top "" edges)" = "$edges" ] || die "Default Layout changed while placing $id"
       yield_to_user
+      [ -n "$y" ] || die "cannot read the frame of $id"
+      [ "$y" -ge "${edges%% *}" ] || die "no room for $id between the Status bar and the Dock"
     fi
     ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id (on another desktop? run: dw front $id)"
     # No measured frame from this HUD: keep the original stage and layout behavior.
