@@ -2159,7 +2159,10 @@ prepared_step_status() {
   if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] ||
      { [ -f "$DW_HOME/ask.json" ] && ! ask_names "${owner#* }"; }; then return 77; fi
   stop_on && return 130
-  if hud_alive && [ -f "$DW_HOME/typing" ]; then return 75; fi
+  # A Draft alone leaves the card waiting. Check typing at the press, before starting the child and while it runs.
+  if hud_alive && [ -f "$DW_HOME/typing" ] && { [ "${1:-}" != waiting ] || [ -f "$DW_HOME/ask-answer.${owner#* }" ]; }; then
+    return 75
+  fi
   if [ "$(file_size "$BRIDGE/inbox.jsonl")" != "$DW_INBOX_BASE" ]; then return 76; fi
   return 0
 }
@@ -2418,7 +2421,7 @@ cmd_ask() {
   while :; do
     if [ -n "$has_step" ]; then
       local why=0
-      prepared_step_status || why=$?
+      prepared_step_status waiting || why=$?
       if [ "$why" != 0 ]; then
         if [ "$why" = 130 ] && ask_names "$id"; then rm -f "$DW_HOME/ask.json"; fi
         timing_user_back

@@ -575,6 +575,47 @@ fi
 
 echo "== wait-user --then"
 
+# Value: protects=issue 80: a Draft must leave the reading card waiting for a press or a sent Prompt;
+#   fails_when=typing alone ends the wait or a sent Prompt starts the prepared step;
+#   seam=one poll with typing set, then the HUD either clears it before 次へ or sends the Prompt
+wait_through_draft() {
+  local action="$1" polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo step >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$polls" in
+      1) touch "$DW_HOME/typing" ;;
+      2) if [ "$action" = press ]; then
+           rm "$DW_HOME/typing"
+           answer_card "$DW_HOME" ok
+         else
+           echo question >> "$BRIDGE/inbox.jsonl"
+         fi ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the press or message.
+    esac
+  }
+  # Act
+  DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+}
+for action in press send; do
+  draft_home="$scratch/draft-$action"
+  DW_HOME="$draft_home" in_dw wait_through_draft "$action"
+  # Assert
+  if [ "$action" = press ] && [ "$code" = 0 ] && [ "$(cat "$draft_home/received" 2>/dev/null)" = step ]; then
+    pass "wait-user --then still runs the step once on 次へ after typing ends"
+  elif [ "$action" = send ] && [ "$code" = 76 ] && [ ! -e "$draft_home/received" ] && [ -s "$draft_home/ask.json" ]; then
+    pass "wait-user --then waits through a Draft and exits 76 on the sent Prompt"
+  else
+    fail "wait-user --then while typing before $action (exit $code): $out"
+  fi
+done
+
 # Value: protects=issue 80: 次へ runs one prepared command from its own card;
 #   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
@@ -646,18 +687,19 @@ NOTE
     typing) touch "$next/typing" ;;
     stop) echo on > "$next/bridge/stop" ;;
     question) echo new > "$next/bridge/inbox.jsonl" ;;
-    during|inbox) touch "$next/hold" ;;
+    during|inbox|typing-during) touch "$next/hold" ;;
   esac
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
   # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
   #   fails_when=a backend that ignores TERM outlives the wait; no_claim=physical button delivery time
-  if [ "$action" = during ] || [ "$action" = inbox ] || [ "$action" = stop-read ]; then
+  if [ "$action" = during ] || [ "$action" = inbox ] || [ "$action" = typing-during ] || [ "$action" = stop-read ]; then
     for ((i=0; i<60; i++)); do
       if [ -s "$next/bridge/acting" ] && { [ -s "$next/backend" ] || [ -e "$next/input" ]; }; then break; fi
       /bin/sleep 0.02
     done
     sent=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time')
     if [ "$action" = inbox ]; then echo new > "$next/bridge/inbox.jsonl"
+    elif [ "$action" = typing-during ]; then touch "$next/typing"
     else echo on > "$next/bridge/stop"
     fi
     if [ "$action" = stop-read ]; then
@@ -677,7 +719,7 @@ NOTE
     stop-read)
       elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
       [ "$status" = 130 ] && [ -e "$next/input" ] && [ ! -e "$next/published" ] && [ "$elapsed" -le 500 ] ;;
-    during|inbox)
+    during|inbox|typing-during)
       elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
       if [ -s "$next/backend" ] && ! kill -0 "$(cat "$next/backend")" 2>/dev/null &&
         [ "$status" = "$2" ] && [ ! -f "$next/published" ] && [ "$elapsed" -le 500 ]; then
@@ -688,7 +730,7 @@ NOTE
   esac
 }
 for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' \
-  'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130'; do
+  'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
