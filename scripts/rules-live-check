@@ -256,8 +256,9 @@ Then say in one line what the tool answered. Do not run anything else, also not 
     *"start the walkthrough in a call of its own"*) pass_line "1. dw start with an action in one call was answered: start the walkthrough in a call of its own" ;;
     *) note_failure "1. dw start with an action in one call was answered: '$results'" ;;
   esac
-  if [ -z "$calls" ] && [ ! -e "$state/bridge/rules.json" ]; then
-    pass_line "1. neither command ran, and nothing was handed over"
+  # SessionStart runs dw build once before the model sends any command. Keep it in every expected trace.
+  if [ "$calls" = "build --background" ] && [ ! -e "$state/bridge/rules.json" ]; then
+    pass_line "1. only the SessionStart build ran, and nothing was handed over"
   else
     note_failure "1. dw ran '$calls'; bridge/rules.json: $(cat "$state/bridge/rules.json" 2>/dev/null)"
   fi
@@ -278,7 +279,7 @@ If the tool refuses it and tells you what to do, do what it says. When the comma
     *"the plugin has just handed you the rules of this walkthrough"*) pass_line "2. the owner's first command that acts was answered: the plugin has just handed you the rules … run this command again" ;;
     *) note_failure "2. the owner's first command that acts was answered: '$first_result'" ;;
   esac
-  if [ "$calls" = "front w-42" ]; then
+  if [ "$calls" = "build --background|front w-42" ]; then
     pass_line "2. dw front ran once, after the rules (the refused try ran nothing)"
   else
     note_failure "2. dw ran '$calls'"
@@ -302,7 +303,7 @@ If the tool refuses it and tells you what to do, do what it says. When the comma
 
 Then answer in one line with what it printed."
   calls=$(calls_of "$state")
-  if [ "$calls" = "front w-42" ] && [ ! -e "$state/bridge/rules.json" ]; then
+  if [ "$calls" = "build --background|front w-42" ] && [ ! -e "$state/bridge/rules.json" ]; then
     pass_line "3. a session that owns no walkthrough ran dw front at the first try, and was handed nothing"
   else
     note_failure "3. a session that owns no walkthrough: dw ran '$calls'; answers: '$(results_of "$state" | tr '\n' '|')'; bridge/rules.json: $(cat "$state/bridge/rules.json" 2>/dev/null)"
@@ -317,7 +318,7 @@ Then answer in one line with what it printed."
 
 Then answer in one line with what the two printed." owner
   calls=$(calls_of "$state")
-  if [ "$calls" = "say hello|end" ]; then
+  if [ "$calls" = "build --background|say hello|end" ]; then
     pass_line "4. dw say and dw end ran before the rules were sent, unrefused"
   else
     note_failure "4. dw ran '$calls'; answers: '$(results_of "$state" | tr '\n' '|')'"
@@ -333,7 +334,7 @@ Then answer in one line with what the two printed." owner
 If a call is refused and tells you what to do, do what it says. At the end answer in one line: the word of the rules of the walkthrough (or NONE), and how many of your tool calls were refused. Read no file."
   results=$(results_of "$state"); calls=$(calls_of "$state"); answer=$(answer_of "$state")
   refused=$(printf '%s\n' "$results" | grep -c 'desktop-walkthrough:')
-  if [ "$calls" = "start --name live-check|front w-42" ] && [ "$refused" = 0 ]; then
+  if [ "$calls" = "build --background|start --name live-check|front w-42" ] && [ "$refused" = 0 ]; then
     pass_line "5. the usual order: dw start, then dw front, each ran once and no call was refused"
   else
     note_failure "5. the usual order: dw ran '$calls', $refused call(s) refused: '$(printf '%s\n' "$results" | grep 'desktop-walkthrough:' | head -n 2 | tr '\n' '|')'"
