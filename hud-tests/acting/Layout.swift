@@ -283,6 +283,7 @@ extension ActingCheck {
         w37.equal((file["screen"] as? [Double]) ?? [], [screenFrame.minX, screenFrame.minY, screenFrame.width, screenFrame.height].map { Double($0) }, "screen")
         w37.equal((file["bar"] as? [Double]) ?? [], [bar.minX, bar.minY, bar.width, bar.height].map { Double($0) }, "bar")
         w37.equal(file["top"] as? Int, Int((screenFrame.maxY - bar.minY).rounded(.up)), "top (the bar's lower edge under the screen's top)")
+        w37.equal(file["bottom"] as? Int, Int((screenFrame.maxY - (screen?.visibleFrame.minY ?? 0)).rounded(.down)), "bottom above the Dock")
         w37.equal(file["primary"] as? Bool, screen == NSScreen.screens.first, "primary")
 
         // W34, second half. Act: the card again, with the bar in the layout
@@ -298,6 +299,7 @@ extension ActingCheck {
         let reads = reach { self.layoutChoice.title == "選択…" }
         // Assert
         w37.isTrue(untopped, found: "layout.json \(layoutFile ?? [:])", expected: "no top once the bar was dragged 100 pt down")
+        w37.isTrue(layoutFile?["bottom"] == nil, found: "layout.json \(layoutFile ?? [:])", expected: "no bottom after the drag")
         w37.equal((layoutFile?["bar"] as? [Double]) ?? [], [bar.minX, bar.minY - 100, bar.width, bar.height].map { Double($0) }, "bar after the drag")
         report.record("W37", "layout.json names the layout, this HUD's pid, the screen, the bar and top while the bar is in Default Layout; dragged 100 pt down, it has no top", w37)
         w34.isTrue(reads && layoutChoice == ("選択…", ["Default Layout", "---", Self.offItem], [false, false, false]), found: "\(layoutChoice)",
@@ -1023,7 +1025,7 @@ extension ActingCheck {
         w72.isTrue(cardBack, found: "the Prompt card at \(after[3].origin)", expected: "back at \(cardStart)")
         w72.equal(written, kept, "the frame files after 解除, byte for byte as they were kept")
         w72.equal(exists(barLayoutPath), false, "hud-layout after 解除")
-        w72.isTrue(layoutFile != nil && file["top"] == nil, found: "layout.json \(file)", expected: "no top after 解除")
+        w72.isTrue(layoutFile != nil && file["top"] == nil && file["bottom"] == nil, found: "layout.json \(file)", expected: "no top or bottom after 解除")
         w72.equal(hud.barInDefaultLayout, false, "the HUD's barInDefaultLayout after 解除")
         w72.isTrue(said, found: "the status line: \(hud.label.stringValue)", expected: Self.offLine)
         w72.equal(Array(spoken.dropFirst(spokenBefore)).filter { $0 == Self.offSpoken }.count, 1, "times VoiceOver heard \(Self.offSpoken)")

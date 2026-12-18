@@ -14,6 +14,9 @@ _Avoid_: the process, the engine, the real one
 One guided tour of a piece of work, performed by a Session's agent for one user, from its start to a pause or its end.
 _Avoid_: demo, tour
 
+**Demonstration**:
+The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
+
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
 
@@ -119,6 +122,21 @@ _Avoid_: entry, message, line
 **Spinner line**:
 The line that shows, while a turn runs, that the agent works, for how long and how much it has written.
 _Avoid_: working line, status line (that is the user's own line under the Input box)
+
+**Question button**:
+質問 on a reading card. It focuses the Mirror's Input box while the card keeps waiting.
+
+**Answer**:
+A Prompt, later Prompts in the same exchange and the text the agent writes after reading them, up to the Yield.
+
+**Yield**:
+The start of a wait for the user or the end of the turn. This ends the current Answer.
+
+**Answers area**:
+The part of the Mirror between the Transcript and the Input box that keeps the last five Answers.
+
+**Whole line**:
+The complete text of a Status bar line the user opens when its sentence did not fit.
 
 **Input box**:
 The place in the Mirror where the user writes a Prompt: a text view of the HUD's own at the Mirror's foot, under the conversation, with a row that names its keys and a send button.

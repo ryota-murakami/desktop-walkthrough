@@ -1,0 +1,132 @@
+import type { AnswersDocument } from '@dw/protocol'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test } from 'vitest'
+
+import { App } from '../App'
+import { receiveAnswers, receiveTranscript, resetStore } from '../store'
+
+afterEach(() => {
+  resetStore()
+  delete window.dwMirrorPosted
+})
+
+// Value: protects=the three local sends staying in order through a redraw (#99);
+// fails_when=a tool update erases one, duplicates it or gives a background task the user's prompt;
+// no_claim=native latency (measured in the VM)
+test('three messages stay visible among tools when a session redraws a task notification', () => {
+  // Arrange
+  const tool = {
+    kind: 'tool',
+    id: 'tool',
+    firstSeen: 2,
+    tool: 'Read',
+    input: { file_path: 'a' },
+    isRunning: true,
+    isErrored: false,
+    isInterrupted: false,
+  }
+  const transcript = { v: 1, sessionId: 's', dropped: 0, rows: [tool] }
+  receiveTranscript(transcript)
+  const { container } = render(<App />)
+  // Act
+  const prompts = ['one', 'two', 'three'].map((text, id) => ({
+    id,
+    text,
+    at: id * 2 + 1,
+    delivery: '届きました',
+  }))
+  act(() => {
+    receiveAnswers({ generation: 's', prompts, answers: [] })
+  })
+  const rows = () => [...container.querySelectorAll('.prompt')].map((node) => node.textContent)
+  const before = rows()
+  act(() => {
+    receiveTranscript({
+      ...transcript,
+      rows: [
+        tool,
+        { kind: 'prompt', origin: 'task-notification', id: 'nt', text: 'Background command completed' },
+      ],
+    })
+  })
+  // Assert
+  expect(before.join(' ')).toMatch(/one.*two.*three/)
+  expect(rows()).toEqual(before)
+  expect(rows()).toHaveLength(3)
+  expect(screen.getAllByText('届きました')).toHaveLength(3)
+})
+
+const doc: AnswersDocument = {
+  generation: 's',
+  prompts: [],
+  answers: [
+    {
+      id: 4,
+      state: 'there',
+      label: '回答が届きました',
+      unread: true,
+      items: [
+        { kind: 'prompt', id: 4, text: 'この画像を Issue に登録して', deliveredAt: 2, context: 'ページ 3' },
+        {
+          kind: 'reply',
+          text: '同じ症状なので新しく作らず、[Issue #127 Status bar](https://example.org/127) に追加しました。',
+          at: 4,
+        },
+      ],
+      shown: [],
+      end: { at: 5, reason: 'turn' },
+    },
+  ],
+}
+
+// Value: protects=the explanation and working Issue link in the Answers area (#129);
+// fails_when=hover clears unread, a link is lost or a close writes the wrong Answer id;
+// no_claim=which app opens the link
+test('the duplicate Issue explanation and link remain unread until the reader acts', () => {
+  // Arrange
+  receiveAnswers(doc)
+  render(<App />)
+  const area = screen.getByRole('region', { name: '回答欄' })
+  // Act
+  fireEvent.mouseEnter(area)
+  // Assert
+  expect(within(area).getByText('● 未読 1').hidden).toBe(false)
+  expect(area.textContent).toContain('同じ症状なので新しく作らず')
+  expect(area.textContent).toContain('（ページ 3）')
+  expect(area.querySelector('time')?.dateTime).toBe('1970-01-01T00:00:00.002Z')
+  expect(within(area).getByRole('link', { name: 'Issue #127 Status bar' }).getAttribute('href')).toBe(
+    'https://example.org/127',
+  )
+  expect(window.dwMirrorPosted).toBeUndefined()
+  fireEvent.click(within(area).getByText('回答が届きました'))
+  fireEvent.click(within(area).getByRole('button', { name: 'この回答を閉じる' }))
+  fireEvent.click(within(area).getByRole('button', { name: '元に戻す' }))
+  expect(window.dwMirrorPosted).toEqual(
+    ['read', 'close', 'undo'].map((action) => ({ type: 'answer', generation: 's', id: 4, action })),
+  )
+})
+
+// Value: protects=the first local send before the Bridge publishes a Transcript (#99);
+// fails_when=the prompt only appears on a late redraw; no_claim=actual Bridge scheduling
+test('a send appears in the Transcript before the first Bridge redraw and stays there once', () => {
+  // Arrange
+  const { container } = render(<App />)
+  const prompts = [{ id: 0, at: 1, text: '/tmp/example.png', delivery: '送信中…' }]
+  // Act
+  act(() => {
+    receiveAnswers({ generation: 'new', prompts, answers: [] })
+  })
+  const local = container.querySelector('.prompt')?.textContent
+  act(() => {
+    receiveTranscript({
+      v: 1,
+      sessionId: 's',
+      dropped: 0,
+      rows: [{ kind: 'prompt', origin: 'plugin', id: 'echo', text: '[HUD] /tmp/example.png' }],
+    })
+  })
+  // Assert
+  expect(local).toContain('/tmp/example.png')
+  expect(container.querySelectorAll('.prompt')).toHaveLength(1)
+  expect(container.querySelector('.prompt')?.textContent).toEqual(local)
+})

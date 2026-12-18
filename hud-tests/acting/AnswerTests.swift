@@ -1,0 +1,221 @@
+// Real reading card, native Input box and built Mirror page. Only the Bridge is a stand-in.
+import AppKit
+import WebKit
+
+extension ActingCheck {
+    /// Inspect the rendered document in the HUD's own web view, after WebKit has painted twice.
+    private func answerPage(_ expression: String) -> String {
+        var value: String?
+        hud.mirrorPage.webView.callAsyncJavaScript(
+            "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
+            arguments: [:], in: nil, in: .page
+        ) { result in value = (try? result.get()) as? String ?? "script error" }
+        reach(within: 2) { value != nil }
+        return value ?? "timed out"
+    }
+
+    /// Drive the actual Question button and local echo. This runs last, with its own owner generation.
+    func phaseAnswers() {
+        // Value: protects=the complete text on demand (#96); fails_when=a long section hides a
+        // readable sentence or the button loses part of it; no_claim=the live display's exact width
+        report.test("W211", "the section yields to the sentence and the Whole line opens only on request") { expect in
+            let line = StatusLabel(frame: NSRect(x: 0, y: 0, width: 1480, height: 35))
+            let section = "【" + String(repeating: "章", count: 40) + "】 "
+            let sentence = String(repeating: "文", count: 70)
+            line.stringValue = section + sentence
+            expect.equal(line.laidOutSentence, "【章章章章章章章章章章…】 " + sentence, "70 characters fit")
+            expect.equal(line.sentenceWasCut, false, "no button")
+            let long = section + String(repeating: "文", count: 120)
+            line.stringValue = long
+            expect.equal(line.sentenceWasCut && line.laidOutSentence.hasSuffix("…"), true, "120 characters do not fit")
+            let previous = hud.label.stringValue
+            hud.label.stringValue = long
+            hud.updateWholeLine()
+            expect.equal(hud.wholeButton.isHidden || hud.wholeLine.isVisible, false, "closed before the press")
+            hud.wholeButton.performClick(nil)
+            expect.equal(hud.wholeLine.isVisible && !hud.wholeLine.ignoresMouseEvents, true, "open and takes clicks")
+            expect.equal(hud.wholeLabel.stringValue, long, "complete section and sentence")
+            hud.wholeButton.performClick(nil)
+            hud.label.stringValue = previous
+            hud.updateWholeLine()
+        }
+
+        let web = hud.mirrorPage
+        Session.stop(false)
+        Session.busy(true, tools: true, turnId: "questions")
+        Session.toolRunning(true)
+        for path in [
+            inboxPath, bridgeAckPath, bridgeInboxFailedPath, mirrorDraftPath, mirrorLivePath,
+            "\(bridgeDir)/inbox.offset", "\(bridgeDir)/answer-receipts.json", askPath,
+        ] {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        hud.refresh()
+        try? FileManager.default.createDirectory(atPath: mirrorPageDir, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(atPath: mirrorPagePath)
+        try? FileManager.default.copyItem(atPath: "packages/mirror/dist/index.html", toPath: mirrorPagePath)
+        try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+        let transcript =
+            #"{"v":1,"sessionId":"questions","dropped":0,"rows":[{"kind":"tool","tool":"Bash","id":"running","input":{"command":"pwd"},"isRunning":true,"isErrored":false,"isInterrupted":false}]}"#
+        try? transcript.write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+        try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+        try? "Membership".write(toFile: "\(stateDir)/step", atomically: true, encoding: .utf8)
+        let reading =
+            #"{"read":true,"text":"Membership を読んでください","id":"questions","ok":"次へ","no":"","buttons":["読んでいます","Playground"]}"#
+        try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
+        try? "\(getpid()) questions".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
+        hud.refresh()
+        settings.set("mirror.visible", 1)
+        _ = hud.updateMirrorPage()
+        let ready = reach(within: 10) { web.isReady }
+        spin(0.3)
+
+        // Value: protects=質問 and Esc during a running turn (#96); fails_when=the button wakes the session
+        // or Esc stops the turn; no_claim=an OS focus transition (the activation closure records calls)
+        report.test("W208", "質問 leaves the wait open and Esc returns from the empty Input box without stopping") { expect in
+            let before = mirrorActivations
+            let control = mtime(controlPath)
+            let button = hud.askExtras.arrangedSubviews.first as? CapsuleButton
+            let start = Date()
+            button?.performClick(nil)
+            let took = Date().timeIntervalSince(start)
+            expect.equal(button?.label ?? "", "質問", "first action")
+            expect.equal(hud.askNo.isHidden, true, "no second answer")
+            expect.equal(mirrorActivations - before, 1, "one keyboard request")
+            expect.equal(hud.inputBox.hasFirstResponder && took < 0.3, true, "Input box within 300 ms (\(took))")
+            expect.equal(hud.askAnswerLine.title, "ミラーで質問を書いています", "question state")
+            expect.equal(
+                exists(askWaiterPath) && !exists(askAnswerPath(for: "questions")) && !exists(inboxPath), true, "wait stays")
+            _ = hud.inputBox.press(.escape(isRepeat: false))
+            expect.equal(mtime(controlPath) == control, true, "no stop")
+            expect.equal(hud.inputBox.hasFirstResponder, false, "Esc released the box")
+        }
+
+        let prompts = ["並べ替えのやり方は？", "/tmp/grid.png", "この画像を Issue に登録して /tmp/gold.png"]
+        var items: [[String: Any]] = []
+        // Value: protects=in-flight local sends (#99, #128); fails_when=three Prompts need the next
+        // Bridge poll or are lost on redraw; no_claim=the real model (scripts/delivery-live-check)
+        report.test("W209", "three Prompts appear within 200 ms each while tools run and survive redraw") { expect in
+            expect.equal(ready, true, "the committed Mirror page is ready")
+            for (index, text) in prompts.enumerated() {
+                let start = Date()
+                let id = (try? Data(contentsOf: URL(fileURLWithPath: inboxPath)))?.count ?? 0
+                let sent = hud.submitPrompt(text)
+                let count = answerPage("document.querySelectorAll('.prompt').length")
+                let took = Date().timeIntervalSince(start)
+                expect.equal(sent && took <= 0.2, true, "send \(index+1) painted in \(took) s")
+                expect.equal(count, String(index + 1), "Prompt count")
+                items.append([
+                    "kind": "prompt", "id": id, "text": text, "sentAt": start.timeIntervalSince1970 * 1000,
+                    "deliveredAt": start.timeIntervalSince1970 * 1000, "readAt": start.timeIntervalSince1970 * 1000,
+                ])
+            }
+            try? transcript.replacingOccurrences(of: "pwd", with: "date").write(
+                toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+            _ = hud.updateMirrorPage()
+            let rows = answerPage("Array.from(document.querySelectorAll('.prompt'), p => p.innerText).join(' ')")
+            expect.equal(prompts.allSatisfy { rows.contains($0) }, true, "all three stay after the tool changes (\(rows))")
+        }
+        // Value: protects=one sound and a lasting link (#94, #96, #129); fails_when=answer steals focus,
+        // forces a hidden Mirror open, omits the explanation or repeats the sound; no_claim=audio playback
+        report.test("W210", "the reply stays unread while hidden and opens once with its reason, Issue title and link") {
+            expect in
+            var sounds: [String] = []
+            hud.answers.sound = { sounds.append($0) }
+            var answer: [String: Any] = ["id": 0, "items": items]
+            func writeAnswer() {
+                let live: [String: Any] = ["v": 1, "isBusy": true, "answers": [answer]]
+                try? JSONSerialization.data(withJSONObject: live).write(
+                    to: URL(fileURLWithPath: mirrorLivePath), options: .atomic)
+                hud.refresh()
+            }
+            writeAnswer()
+            expect.equal(hud.preparingButton.isHidden, false, "preparing")
+            expect.equal(hud.askAnswerLine.title.hasPrefix("質問の回答を準備中"), true, "on the card")
+            settings.set("mirror.visible", 0)
+            items.append([
+                "kind": "reply",
+                "text":
+                    "同じ症状なので [Issue #127 Status bar](https://github.com/ryota-murakami/desktop-walkthrough/issues/127) に追加しました。",
+                "at": Date().timeIntervalSince1970 * 1000,
+            ])
+            answer["items"] = items
+            writeAnswer()
+            expect.equal(sounds.isEmpty, true, "no sound until the Yield")
+            answer["end"] = ["reason": "wait", "at": Date().timeIntervalSince1970 * 1000]
+            writeAnswer()
+            spin(2)
+            expect.equal(hud.mirror.isVisible, false, "Mirror stays off")
+            expect.equal(sounds, ["answer"], "sound once")
+            expect.equal(hud.answers.unread, [0], "unread")
+            expect.equal(hud.arrivalButton.isHidden, false, "a lasting signal")
+            hud.askQuestionTapped()
+            expect.equal(hud.answers.unread, [0], "asking again leaves the reply unread")
+            _ = hud.inputBox.press(.escape(isRepeat: false))
+            let beforeReading = mirrorActivations
+            hud.arrivalButton.performClick(nil)
+            let link = answerPage("document.querySelector('.answers a')?.href")
+            expect.equal(link, "https://github.com/ryota-murakami/desktop-walkthrough/issues/127", "Issue link")
+            let body = answerPage("document.querySelector('.answers')?.innerText")
+            expect.equal(body.contains("同じ症状") && body.contains("Issue #127 Status bar"), true, "reason and title (\(body))")
+            expect.equal(mirrorActivations, beforeReading, "no keyboard activation")
+            expect.equal(hud.answers.unread.isEmpty, true, "the press read it")
+            let restarted = Answers()
+            restarted.sound = { sounds.append($0) }
+            restarted.refresh(hud)
+            expect.equal(sounds, ["answer"], "no second sound on restart")
+            expect.equal(restarted.unread.isEmpty, true, "read after restart")
+        }
+
+        // Value: protects=only a deliberate read removes an unread Answer and lost sends recover (#96);
+        // fails_when=opening 質問 clears unread or a missing ack stays in sending indefinitely;
+        // no_claim=elapsed wall-clock time (the check advances the receipt clock)
+        report.test("W212", "a missing ack takes the Prompt through the two delivery deadlines") { expect in
+            let now = Date()
+            hud.modBusy = nil
+            expect.equal(hud.submitPrompt("まだ届いていない質問"), true, "published")
+            hud.answers.refresh(hud, now: now.addingTimeInterval(10))
+            let slow = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(slow.contains("まだ届いていません"), true, "after eight seconds (\(slow))")
+            hud.answers.refresh(hud, now: now.addingTimeInterval(121))
+            let lost = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(lost.contains("接続が切れました"), true, "after two minutes (\(lost))")
+            expect.equal(hud.answers.unread, [], "no signal without delivery")
+            expect.equal(hud.answers.preparing.isEmpty, true, "no progress for a lost send")
+        }
+
+        // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
+        // erases the unread Answer or reopening repeats the signal; no_claim=Antigravity itself
+        report.test("W213", "legacy delivery waits for idle and the unread Answer survives another refresh") { expect in
+            for path in [bridgeAckPath, inboxPath, toolClassPath, mirrorLivePath] {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+            try? "legacy".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            try? #"{"v":1,"isBusy":true}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            Session.busy(true, tools: true, turnId: "legacy")
+            hud.syncModState()
+            let old = Answers()
+            var sounds = [String]()
+            old.sound = { sounds.append($0) }
+            let line = #"{"text":"古い Bridge"}"# + "\n"
+            try? line.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            let ack = "{\"kind\":\"inbox\",\"offset\":\(line.utf8.count)}"
+            try? ack.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+            old.refresh(hud)
+            expect.equal(old.preparing, [0], "waiting for idle")
+            expect.equal(sounds.isEmpty, true, "ack alone has no sound")
+            Session.busy(false)
+            hud.syncModState()
+            old.refresh(hud)
+            old.refresh(hud, now: Date().addingTimeInterval(2))
+            expect.equal(sounds, ["answer"], "one signal")
+            expect.equal(old.unread, [0], "unread until action")
+            expect.equal(old.arrival, "Claude が答えました（ミラーの会話にあります）", "fallback")
+            let restarted = Answers()
+            restarted.sound = { sounds.append($0) }
+            restarted.refresh(hud)
+            expect.equal(restarted.unread, [0], "unread after restart")
+            expect.equal(sounds, ["answer"], "no repeat")
+        }
+    }
+}

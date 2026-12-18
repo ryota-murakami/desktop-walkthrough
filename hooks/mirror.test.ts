@@ -499,3 +499,22 @@ test('an unknown word in the effort file sends a walkthrough step at medium', ()
   // Assert
   expect(sent).toEqual(['medium', 'medium', 'medium'])
 })
+
+// Value: protects=a task summary with human origin never impersonates a typed Prompt (#99);
+// fails_when=the row carries human despite task metadata; no_claim=the engine's live label
+test('a background task keeps the notification marker even when the engine reports human origin', () => {
+  // Arrange
+  const text = 'Background command "lint" completed (exit code 0)'
+  const props = { text, origin: { kind: 'human' } }
+
+  // Act
+  const task = buildRow('task', {
+    component: 'UserMessage',
+    props: { ...props, task: { status: 'completed' } },
+  } as never)
+  const typed = buildRow('typed', { component: 'UserMessage', props } as never)
+
+  // Assert
+  expect(task).toEqual({ kind: 'prompt', id: 'task', text, origin: 'task-notification', status: 'completed' })
+  expect(typed).toEqual({ kind: 'prompt', id: 'typed', text, origin: 'human' })
+})

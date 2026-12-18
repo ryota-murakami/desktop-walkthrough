@@ -170,10 +170,12 @@ let stopSwitchPath = "\(bridgeDir)/stop"
 let toolClassPath = "\(bridgeDir)/tool-class"
 /// Present while one or more tool calls of the owning session are executing (`{ count, class, startedAt }`).
 let toolRunningPath = "\(bridgeDir)/tool-running"
+/// The accepted Prompt card and the HUD's confirmation that the demonstration is visible.
+let demonstrationPath = "\(bridgeDir)/demonstration"
+let demonstrationShownPath = "\(bridgeDir)/demonstration-shown"
 /// Touched by `dw` whenever it acts on the screen (keys, clicks, windows, terminal commands)…
 let actionStampPath = "\(stateDir)/activity-action"
-/// …and whenever it narrates (say, step, explain, note). Their times against the tool call's tell
-/// whether the walkthrough itself is what is running.
+/// …and whenever it narrates (say, step, explain, note). Both can say the agent is preparing.
 let narrationStampPath = "\(stateDir)/activity-narration"
 /// Present while the person is typing in the HUD's message box: the agent's GUI steps wait
 let typingPath = "\(stateDir)/typing"
@@ -448,6 +450,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// an incoming question (`確認：…`) replaces it instead of cutting it off mid-speech.
     var pendingGiveBack: (line: String, deadline: TimeInterval)?
     var lastActivity: Activity?
+    /// Request read at the start of this refresh. Only this request may get an acknowledgment.
+    var demonstration: String?
     /// `busy` of the bridge's state file: true while a turn runs, nil without a bridge.
     var modBusy: Bool?
     /// `turnId` of the running turn in `bridge/state.json` (nil when idle, absent, blank, or without a bridge):
@@ -627,6 +631,16 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// MirrorPage.swift). It takes the place of the feed whenever the page and the Bridge's Transcript
     /// are both there.
     let mirrorPage = MirrorPage()
+    let answers = Answers()
+    let preparingButton = NSButton()
+    let arrivalButton = NSButton()
+    let answerButtons = NSStackView()
+    let wholeButton = NSButton()
+    let wholeLine = NSPanel(contentRect:.zero, styleMask:[.borderless,.nonactivatingPanel], backing:.buffered,defer:true)
+    let wholeLabel = NSTextField(wrappingLabelWithString:"")
+    var wholeHover: Date?
+    var wholePinned = false
+    let askAnswerLine = NSButton()
     /// The app the user came from when the Input box took the keyboard: it gets the keyboard back.
     var mirrorPreviousApp: NSRunningApplication?
     /// Keys of long tool entries the user expanded (like an open <details>), kept while the HUD runs.
@@ -809,11 +823,18 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         summonMirrorHotKey.onPress = { [weak self] in self?.summonMirror() }
         summonMirrorChord.onPress = { [weak self] in self?.summonMirror() }
         applySummonMirrorKey()
+        answers.sound = { [weak self] name in self?.sounds.play(name) }
+        mirrorPage.onAnswer = { [weak self] message in
+            guard let self else { return }
+            self.answers.receive(message, hud: self)
+        }
         askNotifier.onAnswer = { [weak self] id, answer in
+            if id.hasPrefix("answer:"), let self { self.showAnswer(self.arrivalButton); return }
             guard let self, self.askID == id else { return }
             self.answerAsk(answer)
         }
         askNotifier.onReveal = { [weak self] id in
+            if id.hasPrefix("answer:"), let self { self.showAnswer(self.arrivalButton); return }
             guard let self, self.askID == id else { return }
             self.revealAskOnActiveSpace()
         }
@@ -1040,6 +1061,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let action = StopControlRule.action(trigger: trigger, stopOn: isStopOn(), modBusy: modBusy, stopAcknowledged: stopAcknowledged)
         switch action {
         case .stop, .resendStop:
+            // A quick 解除 before the next refresh must not revive permission.
+            endDemonstration()
             // Append control record before flipping bridge/stop so PreInvocation sees the fresh stop
             // rather than mistaking the flag for a stale stop from an earlier turn; capture sentAt first
             // so an immediate control ack is never rejected as stale. When re-sending an unacknowledged
@@ -1270,12 +1293,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainer.refresh()
         notePopup.refresh()
         codePreviews.refresh()
+        answers.refresh(self)
+        updateAnswerButtons()
         let announcedQuestion = updateAsk()
         let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
-        let pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
+        var pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
+        if let line = answers.sentence(after: mtime(statusPath)) {
+            pending = ("text.bubble.fill", line)
+        } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
@@ -1313,6 +1341,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         } else {
             label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects())
         }
+        updateWholeLine()
         settingsButton.isActive = settingsCard.isOpen
         // Ending typing can show the new card in the same refresh. VoiceOver already heard
         // that question, but a separate takeover or a higher-priority notice still needs speech.
@@ -1337,6 +1366,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
         // Out of sight while the user has hidden the HUD
         panel.setConcealed(false)
+        confirmDemonstration()
     }
 }
 
@@ -1876,8 +1906,8 @@ extension HUD {
         // The primary display is the first screen, the one with the menu bar at the origin
         let primary = NSScreen.screens.first == screen
         let record = LayoutRule.record(name: LayoutRule.name(for: settings.value("layout.name")),
-                                       pid: Int(ProcessInfo.processInfo.processIdentifier), screen: frame, bar: bar, primary: primary,
-                                       layout: defaultBarFrame(on: screen))
+                                       pid: Int(ProcessInfo.processInfo.processIdentifier), screen: frame, visible: usableFrame(of: screen, ignoringBar: true),
+                                       bar: bar, primary: primary, layout: defaultBarFrame(on: screen))
         // Nothing it says changed: the file and the row are right
         if record == layoutWritten { return }
         var object: [String: Any] = [
@@ -1889,6 +1919,7 @@ extension HUD {
         ]
         // `top` only while the bar is in the layout: dw then starts the app windows under it
         if let top = record.top { object["top"] = top }
+        if let bottom = record.bottom { object["bottom"] = bottom }
         // Remembered only once the file holds it: a write that failed is tried again at the next refresh
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
            (try? data.write(to: URL(fileURLWithPath: layoutPath), options: .atomic)) != nil {

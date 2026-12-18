@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 
-import { actsOnAnApp, startsAWalkthrough } from '../../../hooks/commands'
+import { actionRefusal, actsOnAnApp, startsAWalkthrough } from '../../../hooks/commands'
 import { rulesOwnCallLine } from '../../../hooks/rules'
 import { classifyAntigravityTool, commandOfTool, holdsWhileTyping } from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
@@ -619,10 +619,16 @@ export function handleHookEvent(
     }
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
+    // A denied loop must not mark a tool as running. Preserve Stop and any ownership change.
+    const command = commandOfTool(toolName, args)
+    const refusal = actionRefusal(command)
+    if (!unconfirmedStop && refusal !== undefined && isSameOwnership(p, sid, initialGen)) {
+      return { stdout: { decision: 'deny', reason: refusal }, exitCode: 0 }
+    }
     // A command that acts on another app runs only once the rules of the walkthrough were handed over: the next
     // PreInvocation injects them, and the command runs when it is sent again. Whether a HUD runs or not: a
     // walkthrough whose HUD did not start needs its rules all the more
-    if (actsOnAnApp(commandOfTool(toolName, args))) {
+    if (actsOnAnApp(command)) {
       const held = holdForRules(p, sid, now())
       if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
     }

@@ -1,0 +1,138 @@
+.answers {
+  display: flex;
+  flex-direction: column;
+  margin-inline: calc(-1 * var(--mirror-inset, 10px));
+  padding: 0.4lh var(--mirror-inset, 10px);
+  border-top: 1px solid var(--subtle);
+  max-height: 45vh;
+  color: var(--inactive);
+  flex: none;
+}
+.answers[data-unread='true'],
+.answers:hover,
+.answers:focus-within,
+.answers[data-open='true'] {
+  background: rgb(18 18 18);
+}
+.answers[data-open='true'] {
+  max-height: 75vh;
+}
+.answers button {
+  border: 0;
+  background: none;
+  color: var(--suggestion);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.answers button:disabled {
+  color: var(--subtle);
+  cursor: default;
+}
+.answers button:enabled:hover {
+  background: var(--userMessageBackgroundHover);
+}
+.answers button:focus-visible {
+  outline: 2px solid var(--permission);
+  outline-offset: 1px;
+}
+.answer-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+}
+.answer-controls button {
+  min-width: 28px;
+  height: 28px;
+  font-size: 1.25em;
+}
+.answer-controls button:first-of-type {
+  margin-left: auto;
+}
+.answer-content {
+  overflow: auto;
+  color: var(--text);
+  min-height: 1lh;
+}
+.answers .answer-prompt {
+  text-align: left;
+  display: flex;
+  gap: 0.5ch;
+  color: var(--inactive);
+  max-width: 100%;
+  white-space: nowrap;
+}
+.answer-prompt > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.answers .answer-prompt[data-full='true'] > span:first-child {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.answer-text .row-margin {
+  margin-top: 0;
+}
+.answer-text[data-folded='true'] {
+  max-height: 8lh;
+  overflow: hidden;
+  mask-image: linear-gradient(black 7lh, transparent);
+}
+.answer-status {
+  overflow-wrap: anywhere;
+}
+.answer-status button {
+  margin-left: 1ch;
+}
+.answer-unread,
+.answers[data-unread='true'] [data-state='there'] {
+  color: var(--success);
+}
+.answer-status:is([data-state='failed'], [data-state='lost']) {
+  color: var(--error);
+}
+.answer-summary {
+  display: none;
+}
+.question {
+  color: var(--suggestion);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+}
+@media (max-height: 15.6em) {
+  .answers:not([data-open='true']) > :not(.answer-summary) {
+    display: none;
+  }
+  .answers:not([data-open='true']) .answer-summary {
+    display: block;
+  }
+  .answers[data-open='true'] {
+    max-height: calc(100vh - 4lh);
+  }
+  .answers[data-open='true'] .answer-controls button {
+    height: 1lh;
+  }
+}
+@media (prefers-contrast: more) {
+  .answers {
+    border-top: 2px solid var(--inactive);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .answer-text {
+    animation: answer-appear 0.2s ease-out;
+  }
+  @keyframes answer-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

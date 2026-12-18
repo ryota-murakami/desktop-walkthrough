@@ -39,6 +39,17 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     /// Modification times of the documents last handed over: each goes to the page only when it changed.
     private var transcriptStamp: Date?
     private var liveStamp: Date?
+    var onAnswer: (([String: Any]) -> Void)?
+    private var sentAnswers: Data?
+
+    /// Echo each send immediately. WebKit receives the latest document again after a reload.
+    func updateAnswers(_ data: Data) {
+        guard isReady, data != sentAnswers, let json = String(data: data, encoding: .utf8) else { return }
+        sentAnswers = data
+        webView.evaluateJavaScript("window.dwMirror?.receiveAnswers?.(\(json))") { [weak self] result, _ in
+            if result as? Bool != true, self?.sentAnswers == data { self?.sentAnswers = nil }
+        }
+    }
     /// The zoom last given to the page.
     private var zoomSent: CGFloat = 0
     /// The Session of the Transcript on file, read again when the file changes.
@@ -136,6 +147,7 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
     /// The page crashed or was reloaded: it gets everything again once it says it is ready.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        sentAnswers = nil
         transcriptStamp = nil
         liveStamp = nil
         zoomSent = 0
@@ -155,10 +167,11 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     /// @param body - Decoded message dictionary containing `"type"` and any payload fields.
     func handlePageMessage(_ body: [String: Any]) {
         guard let type = body["type"] as? String else { return }
-        // The page only shows: "ready" is all it says. A page of an older build may still post what its own
-        // Input box did; nothing listens to that any more
+        // Older pages sent Draft or keyboard actions. Accept only scoped Answer messages.
+        if type == "answer" { onAnswer?(body); return }
         guard type == "ready" else { return }
         isReady = true
+        sentAnswers = nil
         transcriptStamp = nil
         liveStamp = nil
         zoomSent = 0

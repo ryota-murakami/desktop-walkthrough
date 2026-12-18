@@ -571,28 +571,50 @@ function logBridgeError(p, context, error) {
 }
 // ../../hooks/commands.ts
 /**
-* Split a shell command into its simple commands, respecting single quotes, double quotes, backslash escapes,
-* `$(...)` and backtick command substitutions. The program of a simple command is its first word that is not a
-* `VAR=value` assignment, a redirection (`2>/dev/null cmd`, `> out cmd`) or a word the shell reads before a command
-* (`then cmd`, `do cmd`, `! cmd`, `{ cmd`).
+* Split a shell command into its simple commands, respecting single quotes, double quotes, `$'…'` strings,
+* backslash escapes, comments, `$(...)`, `<(...)` and backtick substitutions. The program of a simple command is
+* its first word that is not a `VAR=value` assignment, a redirection (`2>/dev/null cmd`, `> out cmd`) or a word
+* the shell reads before a command (`then cmd`, `do cmd`, `! cmd`, `{ cmd`).
 *
-* The body of a here-document whose delimiter is quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) is text the shell
-* passes on as it is: it holds no command and is skipped, so a file or a commit message that only names commands
-* is none.
+* A substitution is read by itself and does not end the command it stands in: the word that holds it has `$(…)`
+* in its place (what the substitution puts there is known at run time only), and the words behind it stay with
+* that command, so `dw note "$(cat a.md)" --code a.ts:3` is one `dw note` with its `--code`, and
+* `"$(git rev-parse --show-toplevel)/scripts/dw" front w-42` is the `dw` it names.
 *
-* What it does not read: the lines of a here-document with a plain delimiter are taken for commands (the shell
-* expands them, so a substitution in them does run), a substitution ends the command it stands in (the words after
-* it start another), and a program made at run time (`eval "$x"`, an alias, a function) is not followed.
+* The body of a here-document is no command line. With a quoted delimiter (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) the
+* shell passes it on as it is, and all of it is skipped. With a plain delimiter (`<<EOF`) the shell expands it:
+* only its `$(…)` and backtick substitutions are read. A file or a commit message that only names commands is
+* none, and an apostrophe in such a text, or in a comment, opens no quote.
+*
+* What it does not read: a here-document with a plain delimiter whose delimiter's line is missing is taken for
+* no here-document, so its lines are read as commands; and a program made at run time (`eval "$x"`, an alias, a
+* function, a script file) is not followed.
 *
 * @param command - The command line as the agent wrote it.
-* @returns The simple commands in the order they appear; a substitution's commands come before the rest of the
-*   command that holds it.
+* @returns The simple commands; a substitution's commands come before the command that holds it.
 *
 * @example
 * simpleCommands('cd a && "$DW" say "use dw press"')
 * // [{ exe: 'cd', … }, { exe: '$DW', firstArg: 'say', words: ['say', 'use dw press'], … }]
 */
 function simpleCommands(command) {
+	return scanned(command).commands;
+}
+/**
+* Read a command line ({@link simpleCommands}), and say whether the text ended inside a quote.
+*
+* Why the second: the shell refuses a line that ends inside a quote, so such a line either does not run, or this
+* reader took a quote where the shell takes none, and what stands behind it was not read as commands. The caller
+* then looks at the text itself ({@link matchesCommand}).
+*
+* @param command - The command line as the agent wrote it, or the body of a here-document.
+* @param isBody - True for the body of a here-document with a plain delimiter: the shell expands it like a text
+*   in double quotes in which a double quote is a character like any other, so only its substitutions hold
+*   commands.
+* @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
+* @returns The simple commands, and whether a quote was still open at the text's end.
+*/
+function scanned(command, isBody = false, loopDepth = 0) {
 	const result = [];
 	let tokens = [];
 	let cur = "";
@@ -600,31 +622,58 @@ function simpleCommands(command) {
 	let curSingleQuoted = false;
 	let curHadOther = false;
 	let curQuoted = false;
-	let curStartsPlain = false;
+	let curRedirect = false;
 	let curEndsPlain = false;
 	let inSingle = false;
-	let inDouble = false;
-	let backtickResumesDouble = false;
-	const subshellFrames = [];
-	let literalHeredocs = [];
+	let inDouble = isBody;
+	let bodyEndsInsideAQuote = false;
+	const substitutions = [];
+	let heredocs = [];
+	const comments = [];
+	const missingFrom = /* @__PURE__ */ new Map();
+	let failedLooks = 0;
+	const groups = [];
+	let closedGroup;
+	/** Match a loop or group's closer only in its own shell, never across a substitution. */
+	const closeGroup = (end) => {
+		const group = groups.at(-1);
+		if (group?.end !== end || group.depth !== substitutions.length) return;
+		groups.pop();
+		closedGroup = group.first;
+		if (end === "done") loopDepth -= 1;
+	};
 	const flushToken = () => {
 		if (!hasToken) return;
+		if (!curQuoted && /^(?:for|while|until|done|[{}])$/.test(cur) && tokens.every((word) => !word.quoted && (word.value === "time" || SHELL_KEYWORDS.has(word.value)))) {
+			if (cur === "done" || cur === "}") closeGroup(cur);
+			else {
+				if (cur !== "{") loopDepth += 1;
+				groups.push({
+					end: cur === "{" ? "}" : "done",
+					first: result.length,
+					depth: substitutions.length
+				});
+			}
+		}
 		tokens.push({
 			value: cur,
 			singleQuoted: curSingleQuoted && !curHadOther,
 			quoted: curQuoted,
-			startsPlain: curStartsPlain
+			redirect: curRedirect
 		});
 		cur = "";
 		hasToken = false;
 		curSingleQuoted = false;
 		curHadOther = false;
 		curQuoted = false;
-		curStartsPlain = false;
+		curRedirect = false;
 		curEndsPlain = false;
 	};
 	const flushCommand = () => {
 		flushToken();
+		const discardsOutput = discardsShellOutput(tokens);
+		if (closedGroup !== void 0 && discardsOutput) for (let at = closedGroup; at < result.length; at += 1) result[at].discardsOutput = true;
+		closedGroup = void 0;
 		let idx = 0;
 		while (idx < tokens.length) {
 			const tok = tokens[idx];
@@ -636,11 +685,15 @@ function simpleCommands(command) {
 				idx += 1;
 				continue;
 			}
+			if (!tok.quoted && tok.value === "function") {
+				idx += 2;
+				continue;
+			}
 			if (!tok.quoted && REDIRECTION_ALONE.test(tok.value)) {
 				idx += 2;
 				continue;
 			}
-			if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) {
+			if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) {
 				idx += 1;
 				continue;
 			}
@@ -648,6 +701,11 @@ function simpleCommands(command) {
 		}
 		const exeTok = tokens[idx];
 		if (exeTok) {
+			const top = substitutions[substitutions.length - 1];
+			if (top?.kind === "paren" && !exeTok.quoted) {
+				if (exeTok.value === "esac" && top.caseAt[top.caseAt.length - 1] === top.parenDepth) top.caseAt.pop();
+				if (exeTok.value === "case" && tokens.some((tok, at) => at > idx && !tok.quoted && tok.value === "in")) top.caseAt.push(top.parenDepth);
+			}
 			const words = [];
 			for (let at = idx + 1; at < tokens.length; at += 1) {
 				const tok = tokens[at];
@@ -655,17 +713,65 @@ function simpleCommands(command) {
 					at += 1;
 					continue;
 				}
-				if (tok.startsPlain && REDIRECTION_WITH_TARGET.test(tok.value)) continue;
+				if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) continue;
 				words.push(tok.value);
 			}
 			result.push({
 				exe: exeTok.value,
 				exeSingleQuoted: exeTok.singleQuoted,
+				...loopDepth > 0 ? { inLoop: true } : {},
+				...discardsOutput ? { discardsOutput: true } : {},
 				...words.length > 0 ? { firstArg: words[0] } : {},
 				words
 			});
 		}
 		tokens = [];
+	};
+	/** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
+	const openSubstitution = (kind, mark, resumeDouble, arithmetic = false) => {
+		substitutions.push({
+			kind,
+			mark,
+			resumeDouble,
+			parenDepth: 1,
+			arithmetic,
+			caseAt: [],
+			tokens,
+			cur,
+			curSingleQuoted,
+			curHadOther,
+			curQuoted,
+			curRedirect
+		});
+		tokens = [];
+		cur = "";
+		hasToken = false;
+		curSingleQuoted = false;
+		curHadOther = false;
+		curQuoted = false;
+		curRedirect = false;
+		curEndsPlain = false;
+		inDouble = false;
+	};
+	/** End the innermost substitution: its last command is done, and the word it stands in goes on behind it. */
+	const closeSubstitution = () => {
+		flushCommand();
+		const frame = substitutions.pop();
+		heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length);
+		tokens = frame.tokens;
+		cur = frame.cur + frame.mark;
+		curRedirect = frame.curRedirect;
+		hasToken = true;
+		curSingleQuoted = frame.curSingleQuoted;
+		curHadOther = true;
+		curQuoted = frame.curQuoted;
+		curEndsPlain = false;
+		inDouble = frame.resumeDouble;
+	};
+	/** A backtick ends the backtick substitution that is open, or begins one. */
+	const backtick = (insideDouble) => {
+		if (substitutions[substitutions.length - 1]?.kind === "backtick") closeSubstitution();
+		else openSubstitution("backtick", "$(…)", insideDouble);
 	};
 	for (let i = 0; i < command.length; i += 1) {
 		const ch = command[i];
@@ -679,12 +785,9 @@ function simpleCommands(command) {
 			continue;
 		}
 		if (inDouble) {
-			if (ch === "\"") inDouble = false;
-			else if (ch === "`") {
-				flushCommand();
-				inDouble = false;
-				backtickResumesDouble = true;
-			} else if (ch === "\\" && i + 1 < command.length) {
+			if (ch === "\"" && !(isBody && substitutions.length === 0)) inDouble = false;
+			else if (ch === "`") backtick(true);
+			else if (ch === "\\" && i + 1 < command.length) {
 				i += 1;
 				if (command[i] !== "\n") {
 					cur += command[i];
@@ -693,12 +796,7 @@ function simpleCommands(command) {
 					curEndsPlain = false;
 				}
 			} else if (ch === "$" && command[i + 1] === "(") {
-				flushCommand();
-				subshellFrames.push({
-					resumeDouble: true,
-					parenDepth: 1
-				});
-				inDouble = false;
+				openSubstitution("paren", "$(…)", true, command[i + 2] === "(");
 				i += 1;
 			} else {
 				cur += ch;
@@ -723,14 +821,7 @@ function simpleCommands(command) {
 			continue;
 		}
 		if (ch === "`") {
-			flushCommand();
-			if (backtickResumesDouble) {
-				backtickResumesDouble = false;
-				inDouble = true;
-				hasToken = true;
-				curHadOther = true;
-				curQuoted = true;
-			}
+			backtick(false);
 			continue;
 		}
 		if (ch === "\\" && i + 1 < command.length) {
@@ -743,27 +834,69 @@ function simpleCommands(command) {
 			curEndsPlain = false;
 			continue;
 		}
+		if (ch === "#" && !hasToken) {
+			const newline = command.indexOf("\n", i);
+			let end = newline === -1 ? command.length : newline;
+			if (substitutions.some((frame) => frame.kind === "backtick")) {
+				const closing = command.indexOf("`", i);
+				if (closing !== -1 && closing < end) end = closing;
+			}
+			comments.push([i, end]);
+			i = end - 1;
+			continue;
+		}
+		if (ch === "$" && command[i + 1] === "'") {
+			const string = ansiCString(command, i + 2);
+			cur += string.value;
+			hasToken = true;
+			curHadOther = true;
+			curQuoted = true;
+			curEndsPlain = false;
+			i = string.end;
+			continue;
+		}
+		if (ch === "$" && command[i + 1] === "(") {
+			openSubstitution("paren", "$(…)", false, command[i + 2] === "(");
+			i += 1;
+			continue;
+		}
 		if (ch === "(") {
-			const top = subshellFrames[subshellFrames.length - 1];
-			if (top) top.parenDepth += 1;
+			if (hasToken && curEndsPlain && /[<>]$/.test(cur)) {
+				openSubstitution("paren", "(…)", false);
+				continue;
+			}
+			if (!hasToken && command[i + 1] === "(") {
+				openSubstitution("paren", "", false, true);
+				continue;
+			}
+			const top = substitutions[substitutions.length - 1];
+			if (top?.kind === "paren") top.parenDepth += 1;
 			flushCommand();
+			groups.push({
+				end: ")",
+				first: result.length,
+				depth: substitutions.length
+			});
 			continue;
 		}
 		if (ch === ")") {
-			flushCommand();
-			const top = subshellFrames[subshellFrames.length - 1];
-			if (top) {
+			flushToken();
+			const top = substitutions[substitutions.length - 1];
+			if (top?.kind === "paren") {
+				flushCommand();
+				if (top.caseAt[top.caseAt.length - 1] === top.parenDepth) continue;
 				top.parenDepth -= 1;
-				if (top.parenDepth === 0) {
-					subshellFrames.pop();
-					inDouble = top.resumeDouble;
-				}
+				if (top.parenDepth === 0) closeSubstitution();
+				else closeGroup(")");
+				continue;
 			}
+			flushCommand();
+			closeGroup(")");
 			continue;
 		}
 		if (ch === "&" && (curEndsPlain && /[<>]$/.test(cur) || command[i + 1] === ">")) {
 			if (hasToken && !(curEndsPlain && /[<>]$/.test(cur))) flushToken();
-			if (!hasToken) curStartsPlain = true;
+			curRedirect = true;
 			cur += ch;
 			hasToken = true;
 			curHadOther = true;
@@ -774,15 +907,38 @@ function simpleCommands(command) {
 			cur += ch;
 			continue;
 		}
-		if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<" && command[i - 1] !== "<") {
-			const opened = quotedHeredoc(command, i + 2);
-			if (opened !== void 0) literalHeredocs.push(opened);
+		if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<" && command[i - 1] !== "<" && !substitutions.some((frame) => frame.arithmetic)) {
+			const opened = heredocAt(command, i + 2);
+			if (opened !== void 0) heredocs.push({
+				...opened,
+				depth: substitutions.length
+			});
 		}
 		if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") {
 			flushCommand();
-			if (ch === "\n" && literalHeredocs.length > 0) {
-				for (const heredoc of literalHeredocs) i = endOfHeredoc(command, i + 1, heredoc);
-				literalHeredocs = [];
+			const due = ch === "\n" ? heredocs.filter((heredoc) => heredoc.depth === substitutions.length) : [];
+			if (due.length > 0) {
+				heredocs = heredocs.filter((heredoc) => heredoc.depth !== substitutions.length);
+				for (const heredoc of due) {
+					const key = `${heredoc.stripTabs ? "-" : ""}${heredoc.delimiter}`;
+					const knownMissingFrom = heredoc.literal ? void 0 : missingFrom.get(key);
+					const isKnownMissing = !heredoc.literal && (knownMissingFrom !== void 0 && i + 1 >= knownMissingFrom || failedLooks >= 64);
+					const body = isKnownMissing ? void 0 : bodyOfHeredoc(command, i + 1, heredoc);
+					if (body === void 0) {
+						if (!isKnownMissing) {
+							failedLooks += 1;
+							missingFrom.set(key, i + 1);
+						}
+						break;
+					}
+					if (!heredoc.literal) {
+						const inBody = scanned(command.slice(i + 1, body.end), true, loopDepth);
+						for (const inner of inBody.commands) result.push(inner);
+						if (inBody.endsInsideAQuote) bodyEndsInsideAQuote = true;
+						for (const [from, to] of inBody.comments) comments.push([i + 1 + from, i + 1 + to]);
+					}
+					i = body.resume;
+				}
 			}
 			continue;
 		}
@@ -795,72 +951,159 @@ function simpleCommands(command) {
 			const continuesOperator = curEndsPlain && /[<>&]$/.test(cur);
 			if (!isDescriptor && !continuesOperator) flushToken();
 		}
-		if (!hasToken) curStartsPlain = true;
+		if (ch === ">" || ch === "<") curRedirect = true;
 		cur += ch;
 		hasToken = true;
 		curHadOther = true;
 		curEndsPlain = true;
 	}
-	flushCommand();
-	return result;
+	const endsInsideAQuote = bodyEndsInsideAQuote || inSingle || inDouble && !(isBody && substitutions.length === 0);
+	while (substitutions.length > 0) closeSubstitution();
+	if (!isBody) flushCommand();
+	return {
+		commands: result,
+		endsInsideAQuote,
+		comments
+	};
+}
+/** What a backslash and a letter stand for in a `$'…'` string. */
+var ANSI_C_ESCAPES = {
+	n: "\n",
+	t: "	",
+	r: "\r",
+	a: "\x07",
+	b: "\b",
+	e: "\x1B",
+	E: "\x1B",
+	f: "\f",
+	v: "\v"
+};
+/**
+* Read a `$'…'` string as the shell does: `\n` is a new line (so `bash -c $'set -e\nagent-desktop click @e1'`
+* has two commands), `\'` a quote that stays inside, `\x41`, `\101` and `\u0041` the character they name.
+*
+* @param command - The command line.
+* @param from - The index right behind `$'`.
+* @returns The string's text, and the index of the quote that closes it (the command's end when none does).
+*/
+function ansiCString(command, from) {
+	let value = "";
+	let at = from;
+	while (at < command.length && command[at] !== "'") {
+		if (command[at] !== "\\" || at + 1 >= command.length) {
+			value += command[at];
+			at += 1;
+			continue;
+		}
+		const rest = command.slice(at + 1, at + 10);
+		const coded = /^(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3}))/.exec(rest);
+		if (coded) {
+			const point = Number.parseInt(coded[1] ?? coded[2] ?? coded[3] ?? coded[4], coded[4] === void 0 ? 16 : 8);
+			value += point <= 1114111 ? String.fromCodePoint(point) : "";
+			at += 1 + coded[0].length;
+		} else if (rest[0] === "c" && rest.length > 1) at += 3;
+		else {
+			value += ANSI_C_ESCAPES[rest[0]] ?? rest[0];
+			at += 2;
+		}
+	}
+	return {
+		value,
+		end: at
+	};
 }
 /**
 * Read the delimiter of a here-document, and say whether the shell takes its body as it is.
 *
 * @param command - The command line.
 * @param from - The index right behind `<<`.
-* @returns The delimiter (quotes taken off) and whether leading tabs are stripped (`<<-`), when the delimiter is
-*   quoted in any part; undefined for a plain delimiter, whose body the shell expands.
+* @returns The delimiter (quotes taken off), whether leading tabs are stripped (`<<-`), and whether the delimiter
+*   is quoted in any part (the shell then passes the body on as it is); undefined when no delimiter follows.
 */
-function quotedHeredoc(command, from) {
+function heredocAt(command, from) {
 	let at = from;
 	const stripTabs = command[at] === "-";
 	if (stripTabs) at += 1;
 	while (command[at] === " " || command[at] === "	") at += 1;
 	let delimiter = "";
-	let isQuoted = false;
+	let literal = false;
 	while (at < command.length && !/[\s;&|()<>]/.test(command[at])) {
 		const ch = command[at];
-		if (ch === "'" || ch === "\"") {
+		if (ch === "$" && command[at + 1] === "'") {
+			const string = ansiCString(command, at + 2);
+			if (string.end === command.length) return void 0;
+			delimiter += string.value;
+			literal = true;
+			at = string.end + 1;
+		} else if (ch === "'" || ch === "\"") {
 			const close = command.indexOf(ch, at + 1);
 			if (close === -1) return void 0;
 			delimiter += command.slice(at + 1, close);
-			isQuoted = true;
+			literal = true;
 			at = close + 1;
 		} else if (ch === "\\" && at + 1 < command.length) {
 			delimiter += command[at + 1];
-			isQuoted = true;
+			literal = true;
 			at += 2;
 		} else {
 			delimiter += ch;
 			at += 1;
 		}
 	}
-	return isQuoted && delimiter !== "" ? {
+	return delimiter === "" && !literal ? void 0 : {
 		delimiter,
-		stripTabs
-	} : void 0;
+		stripTabs,
+		literal
+	};
+}
+/** True when a line ends with a backslash that joins it to the next line: an odd count of them. */
+function endsWithAJoiningBackslash(line) {
+	let count = 0;
+	for (let at = line.length - 1; at >= 0 && line[at] === "\\"; at -= 1) count += 1;
+	return count % 2 === 1;
 }
 /**
-* Find where the body of a here-document ends.
+* Find the body of a here-document.
 *
 * @param command - The command line.
 * @param from - The index of the body's first character.
-* @param heredoc - The delimiter, and whether leading tabs are stripped.
-* @returns The index of the new line that ends the delimiter's line, or of the command's end when the delimiter's
-*   line is the last or is missing: the scan goes on behind it.
+* @param heredoc - The delimiter, whether leading tabs are stripped, and whether the body is taken as it is.
+* @returns `end`: the index where the delimiter's line begins (the body's end); `resume`: the index of the new
+*   line that ends the delimiter's line, or of the command's end: the scan goes on behind it. When no line holds
+*   the delimiter: for a quoted delimiter the rest of the command is the body, as the shell takes it; for a plain
+*   one undefined, since `<<` then was most likely no here-document.
 */
-function endOfHeredoc(command, from, heredoc) {
+function bodyOfHeredoc(command, from, heredoc) {
+	/** The index of the new line that ends the line which begins at `start`, or the command's length. */
+	const endOfLine = (start) => {
+		const newline = command.indexOf("\n", start);
+		return newline === -1 ? command.length : newline;
+	};
 	let lineStart = from;
 	while (lineStart <= command.length) {
-		const newline = command.indexOf("\n", lineStart);
-		const lineEnd = newline === -1 ? command.length : newline;
-		const line = command.slice(lineStart, lineEnd);
-		if ((heredoc.stripTabs ? line.replace(/^\t+/, "") : line) === heredoc.delimiter) return lineEnd;
-		if (newline === -1) break;
-		lineStart = newline + 1;
+		let lineEnd = endOfLine(lineStart);
+		let line = command.slice(lineStart, lineEnd);
+		if (!heredoc.literal && lineEnd < command.length && endsWithAJoiningBackslash(line)) {
+			const parts = [];
+			do {
+				parts.push(line.slice(0, -1));
+				const nextEnd = endOfLine(lineEnd + 1);
+				line = command.slice(lineEnd + 1, nextEnd);
+				lineEnd = nextEnd;
+			} while (lineEnd < command.length && endsWithAJoiningBackslash(line));
+			line = parts.join("") + line;
+		}
+		if ((heredoc.stripTabs ? line.replace(/^\t+/, "") : line) === heredoc.delimiter) return {
+			end: lineStart,
+			resume: lineEnd
+		};
+		if (lineEnd >= command.length) break;
+		lineStart = lineEnd + 1;
 	}
-	return command.length;
+	return heredoc.literal ? {
+		end: command.length,
+		resume: command.length
+	} : void 0;
 }
 /** Words the shell reads before a command without their being its program. */
 var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
@@ -872,20 +1115,45 @@ var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
 	"while",
 	"until",
 	"!",
-	"{"
+	"{",
+	"coproc"
 ]);
 /** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `<<`, `<<-`, `&>`). */
 var REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<<-|<<|<>|>|<)|&>>?)$/;
 /** A redirection written in one word with its target (`2>/dev/null`, `2>&1`, `>out.txt`, `>|out.txt`, `&>log`). */
 var REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/;
+/**
+* Detect a direct stdout or stderr discard while the scanner still has the redirection words.
+* A quoted operator is text. The target itself may be quoted, joined to the operator or a separate word.
+*/
+function discardsShellOutput(tokens) {
+	return tokens.some((token, at) => {
+		if (!token.redirect || !token.value.includes(">")) return false;
+		const output = /^(?:[12]?>[>|&]?|&>>?)$/;
+		if (!token.quoted && output.test(token.value)) return tokens[at + 1]?.value === "/dev/null";
+		return token.value.endsWith("/dev/null") && output.test(token.value.slice(0, -9));
+	});
+}
+/** A word's last path component: the program's name of `/opt/homebrew/bin/agent-desktop`. */
+function baseName(word) {
+	return word.slice(word.lastIndexOf("/") + 1);
+}
+/** True when a word names `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
+function namesDw(word) {
+	return /^\$\{?DW\}?$/.test(word) || baseName(word) === "dw";
+}
+/** True when a word names `agent-desktop`: by its name or its path, also with a version (`npx agent-desktop@1.4.1`). */
+function namesAgentDesktop(word) {
+	return /^agent-desktop(?:@[A-Za-z0-9._-]+)?$/.test(baseName(word));
+}
 /** True when the program's word runs `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
 function isDwExecutable(cmd) {
-	if (!cmd.exeSingleQuoted && /^\$\{?DW\}?$/.test(cmd.exe)) return true;
-	return cmd.exe.slice(cmd.exe.lastIndexOf("/") + 1) === "dw";
+	if (cmd.exeSingleQuoted) return baseName(cmd.exe) === "dw";
+	return namesDw(cmd.exe);
 }
 /** True when the program's word runs `agent-desktop`, by its name or by its path. */
 function isAgentDesktopExecutable(cmd) {
-	return cmd.exe.slice(cmd.exe.lastIndexOf("/") + 1) === "agent-desktop";
+	return namesAgentDesktop(cmd.exe);
 }
 /**
 * The `dw` commands that wait for a user who types: those that bring a window forward, send keys or clicks, or drive
@@ -937,74 +1205,199 @@ var SHELLS = /* @__PURE__ */ new Set([
 	"bash",
 	"zsh"
 ]);
-/** A word's last path component: the program's name of `/opt/homebrew/bin/agent-desktop`. */
-function baseName(word) {
-	return word.slice(word.lastIndexOf("/") + 1);
+/** The words of a package runner that stand before the program it runs (`pnpm exec dw front`, `pnpm dlx agent-desktop`). */
+var RUNNER_WORDS = /* @__PURE__ */ new Set(["exec", "dlx"]);
+/** True when a word names a program this reader knows: `dw`, `agent-desktop`, a shell, or a wrapper. */
+function namesAKnownProgram(word) {
+	const name = baseName(word);
+	return namesDw(word) || namesAgentDesktop(word) || SHELLS.has(name) || WRAPPERS.has(name);
 }
 /**
-* The command a wrapper runs, read off the wrapper's own words: `command "$DW" front w-42` is `$DW front w-42`.
+* What a program's word looks like: a name (`printf`, `git-lfs`), a path (`/usr/bin/env`, `./run.sh`, `~/bin/x`),
+* or a variable or a substitution (`$AD`, `$(…)/bin/x`). `VAR=value`, a time (`.5s`, `10`), a brace and a format
+* are none.
+*/
+var LOOKS_LIKE_A_PROGRAM = /^(?:[A-Za-z_][A-Za-z0-9_.+-]*|(?:\.{1,2}|~)?\/.+|\$.*)$/;
+/**
+* Which of a wrapper's words is the program it runs.
 *
-* The first word that names `dw` or `agent-desktop` is the program, whatever options of the wrapper stand before
-* it; a wrapper whose words name neither is returned as it is. A quoted sentence is one word, so the name of a
-* test (`pnpm test --grep "dw start && dw front"`) is no command.
+* The words before the program are the wrapper's own: its options (`-u`), what may be an option's value (the word
+* right behind an option: `sudo -u me`), a package runner's `exec` or `dlx`, and what cannot be a program's name:
+* `VAR=value` (`env LANG=C`), a number or a time (`timeout 5`, `timeout .5s`), a brace or a word the shell reads
+* before a command (`time { …; }`, `time while …`). The first other word is the program. A word that names a
+* program this reader knows is the program also right behind an option (`sudo -E bash -c …`,
+* `caffeinate -i dw front`): no such command is passed over as an option's value.
+*
+* @param wrapper - The wrapper's name.
+* @param words - The wrapper's words.
+* @returns The index of the program's word, or -1 when the wrapper runs none of its words.
+*/
+function wrappedProgramAt(wrapper, words) {
+	let behindOption = false;
+	for (const [at, word] of words.entries()) {
+		if (namesAKnownProgram(word)) return at;
+		if (word.startsWith("-")) {
+			behindOption = !(word === "--" || word.includes("=") || wrapper === "command" || wrapper === "env" && /^-[0iv]+$/.test(word) || wrapper === "sudo" && word === "-E");
+			continue;
+		}
+		const wasBehindOption = behindOption;
+		behindOption = false;
+		if (wasBehindOption) continue;
+		if ((wrapper === "pnpm" || wrapper === "npx" || wrapper === "bunx") && RUNNER_WORDS.has(word)) continue;
+		if (SHELL_KEYWORDS.has(word) || !LOOKS_LIKE_A_PROGRAM.test(word)) continue;
+		return at;
+	}
+	return -1;
+}
+/**
+* The command a wrapper runs, read off the wrapper's own words: `command "$DW" front w-42` is `$DW front w-42`,
+* `sudo -u me env LANG=C dw front w-42` is `dw front w-42`, and `env printf '%s\n' dw front` is the `printf` it is.
+*
+* A quoted sentence is one word, so the name of a test (`pnpm test --grep "dw start && dw front"`) is no command.
 *
 * @param cmd - A simple command.
-* @returns The command the wrapper runs, or `cmd` itself.
+* @param depth - How many wrappers deep this command stands; more than five are not followed.
+* @returns The command the wrapper runs, or `cmd` itself when it is no wrapper or runs none of its words.
 */
-function unwrapped(cmd) {
-	if (!WRAPPERS.has(baseName(cmd.exe))) return cmd;
-	if (baseName(cmd.exe) === "command" && (cmd.firstArg === "-v" || cmd.firstArg === "-V")) return cmd;
-	const at = cmd.words.findIndex((word) => /^\$\{?DW\}?$/.test(word) || baseName(word) === "dw" || baseName(word) === "agent-desktop");
+function unwrapped(cmd, depth = 0) {
+	const wrapper = baseName(cmd.exe);
+	if (!WRAPPERS.has(wrapper) || depth > 5) return cmd;
+	if (wrapper === "command" && (cmd.firstArg === "-v" || cmd.firstArg === "-V")) return cmd;
+	const at = wrappedProgramAt(wrapper, cmd.words);
+	if (wrapper === "env") {
+		const split = envSplit(cmd.words, at);
+		const first = split === void 0 ? void 0 : simpleCommands(split.text)[0];
+		if (split !== void 0 && first === void 0) return cmd;
+		if (split !== void 0 && first !== void 0) {
+			const splitWords = [...first.words, ...split.rest];
+			return unwrapped({
+				exe: first.exe,
+				exeSingleQuoted: false,
+				...splitWords.length > 0 ? { firstArg: splitWords[0] } : {},
+				words: splitWords
+			}, depth + 1);
+		}
+	}
 	if (at === -1) return cmd;
 	const words = cmd.words.slice(at + 1);
-	return {
+	return unwrapped({
 		exe: cmd.words[at],
 		exeSingleQuoted: false,
 		...words.length > 0 ? { firstArg: words[0] } : {},
 		words
+	}, depth + 1);
+}
+/**
+* The text `env -S` splits into a command, and the words behind it.
+*
+* @param words - env's words.
+* @param programAt - The index of the word env would run without `-S` ({@link wrappedProgramAt}), or -1: `-S` counts
+*   only before it, among env's own options (`env agent-desktop type '-Save as draft'` has none).
+* @returns The text and the words behind it; undefined when `-S` is not among env's options.
+*/
+function envSplit(words, programAt) {
+	const ownWords = programAt === -1 ? words.length : programAt;
+	for (let at = 0; at < ownWords; at += 1) {
+		const word = words[at];
+		const joined = /^(?:-S|--split-string=)(.+)$/.exec(word);
+		if (joined) return {
+			text: joined[1],
+			rest: words.slice(at + 1)
+		};
+		if ((word === "-S" || word === "--split-string") && words[at + 1] !== void 0) return {
+			text: words[at + 1],
+			rest: words.slice(at + 2)
+		};
+	}
+}
+/**
+* What a command hands to a shell to run: the first word behind the options of `sh`, `bash` or `zsh` when `-c`
+* is among them (also among other letters of one option: `-lc`), and the words of `eval` put together.
+*
+* The options are read as the shell reads them: `-o` and `-O` take the next word. Without `-c` the shell reads a
+* file or its input, and with `-s` it may read its input besides.
+*
+* @param run - A simple command, its wrappers taken off ({@link unwrapped}).
+* @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
+*   file or its input. file names the script when the shell reads a file.
+*/
+function shellTexts(run) {
+	const program = baseName(run.exe);
+	if (program === "eval") return {
+		texts: [run.words.join(" ")],
+		readsMore: false
+	};
+	if (!SHELLS.has(program)) return {
+		texts: [],
+		readsMore: false
+	};
+	let hasCommandOption = false;
+	let readsInput = false;
+	for (let at = 0; at < run.words.length; at += 1) {
+		const word = run.words[at];
+		const isOptions = /^[-+][A-Za-z]+$/.test(word);
+		if (!isOptions && !word.startsWith("--")) {
+			if (hasCommandOption) return {
+				texts: [word],
+				readsMore: readsInput
+			};
+			return {
+				texts: [],
+				readsMore: true,
+				...!readsInput && word !== "-" ? { file: word } : {}
+			};
+		}
+		if (word === "--rcfile" || word === "--init-file") at += 1;
+		if (!isOptions) continue;
+		if (word.startsWith("-") && word.includes("c")) hasCommandOption = true;
+		if (word.startsWith("-") && word.includes("s")) readsInput = true;
+		if (/[oO]$/.test(word)) at += 1;
+	}
+	return {
+		texts: [],
+		readsMore: true
 	};
 }
 /**
-* The texts a simple command hands to a shell to run: the word behind `-c` of `sh`, `bash` or `zsh` (also behind a
-* wrapper: `nice bash -c "…"`), and the words of `eval` put together.
+* Check what the shell runs for the typing, rules and walkthrough start decisions.
 *
-* @param cmd - A simple command.
-* @returns The texts, none for a command that runs no shell on a text.
+* Read each nested command once. A script path passes only its own words to the text check. A variable can
+* name a program set elsewhere in this call, and a shell can read input or a file made by another command.
+* In those cases keep the full call available for the check, with comments removed.
+*
+* @param command - The Bash call as the agent wrote it.
+* @param matches - The decision for a program and its actual arguments.
+* @param matchesText - The conservative text check for typing and rules. Omit for syntax-only decisions.
 */
-function shellTexts(cmd) {
-	const program = baseName(cmd.exe);
-	if (program !== "eval" && !SHELLS.has(program) && !WRAPPERS.has(program)) return [];
-	const all = [cmd.exe, ...cmd.words];
-	const texts = [];
-	for (const [at, word] of all.entries()) {
-		const name = baseName(word);
-		if (name === "eval") {
-			texts.push(all.slice(at + 1).join(" "));
-			break;
+function matchesCommand(command, matches, matchesText) {
+	const outer = scanned(command);
+	const mayFeedScript = /[<>|]/.test(command);
+	let checkWholeCall = false;
+	const visit = (line, depth, repeated = false, redirected = false) => {
+		if (line.endsInsideAQuote) checkWholeCall = true;
+		for (const cmd of line.commands) {
+			const run = unwrapped(cmd);
+			const inLoop = repeated || cmd.inLoop === true;
+			const discardsOutput = redirected || cmd.discardsOutput === true;
+			if (matches(run, inLoop, discardsOutput)) return true;
+			if (isDwExecutable(run) || isAgentDesktopExecutable(run)) continue;
+			const name = baseName(run.exe);
+			if (!run.exeSingleQuoted && name.includes("$")) checkWholeCall = true;
+			const source = name === "source" || name === ".";
+			if (!source && !SHELLS.has(name)) continue;
+			const shell = shellTexts(run);
+			if (source || shell.readsMore) {
+				const file = source ? run.firstArg : shell.file;
+				if (file && !file.includes("$") && !file.startsWith("/dev/") && !mayFeedScript) {
+					if (matchesText?.(run.words.join(" "))) return true;
+				} else checkWholeCall = true;
+			}
+			if (depth >= 3) checkWholeCall = true;
+			else if (shell.texts.some((text) => visit(scanned(text), depth + 1, inLoop, discardsOutput))) return true;
 		}
-		if (!SHELLS.has(name)) continue;
-		const option = all.findIndex((candidate, index) => index > at && /^-[A-Za-z]*c[A-Za-z]*$/.test(candidate));
-		if (option !== -1 && all[option + 1] !== void 0) texts.push(all[option + 1]);
-		break;
-	}
-	return texts;
-}
-/**
-* The simple commands of a command line, each wrapper replaced by the command it runs ({@link unwrapped}), with
-* the commands of every text a shell is given to run (`bash -c "…"`, `eval "…"`) read the same way.
-*
-* @param command - The command line.
-* @param depth - How many shells deep this text stands; a text more than three deep is not read.
-* @returns The commands, a shell's own before those of its text.
-*/
-function commandsOf(command, depth = 0) {
-	const commands = [];
-	for (const cmd of simpleCommands(command)) {
-		commands.push(unwrapped(cmd));
-		if (depth >= 3) continue;
-		for (const text of shellTexts(cmd)) commands.push(...commandsOf(text, depth + 1));
-	}
-	return commands;
+		return false;
+	};
+	return visit(outer, 0) || checkWholeCall && matchesText !== void 0 && matchesText(textToLookAt(command, outer.comments));
 }
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
 var LIFECYCLE_SUBCOMMANDS = /* @__PURE__ */ new Set([
@@ -1027,36 +1420,115 @@ var NAME_END = `(?=[\\s;&|)"'\`<>]|$)`;
 *
 * Called twice below, so that the two patterns are built from one list of commands.
 *
-* @param subcommands - The `dw` commands to find (`note` with `--code` is always among them).
+* @param subcommands - The `dw` commands to find.
 * @returns The pattern.
 */
 function actingText(subcommands) {
 	const names = [...subcommands].join("|");
-	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})${NAME_END}|note["']?\\s[^;&|\\n]*--code(?:[\\s="']|$))`);
+	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:${names})${NAME_END}`);
 }
-/** Text that looks like a command that waits while the user types. */
+/** Text that looks like the beginning of a Note: `dw note` and a blank. */
+var NOTE_TEXT = new RegExp(`${DW_IN_TEXT}note["']?\\s`, "g");
+/**
+* True when the text looks like `dw note` with `--code` behind it in the same command (before the next `;`, `&`,
+* `|` or new line).
+*
+* Why it is no pattern: one pattern for both read the text again from every `dw note` to its line's end, which
+* took seconds on a long text that names the command over and over. Here the next `--code` and the next end of a
+* command are each looked for from where the last look ended, so the text is read once.
+*
+* @param text - A command's text.
+*/
+function looksLikeANoteWithCode(text) {
+	if (!text.includes("--code")) return false;
+	const code = /--code(?:[\s="']|$)/g;
+	const commandEnd = /[;&|\n]/g;
+	let codeAt = -1;
+	let endAt = -1;
+	for (const note of text.matchAll(NOTE_TEXT)) {
+		const from = note.index + note[0].length;
+		if (codeAt < from) {
+			code.lastIndex = from;
+			const found = code.exec(text);
+			if (found === null) return false;
+			codeAt = found.index;
+		}
+		if (endAt !== text.length && endAt < from) {
+			commandEnd.lastIndex = from;
+			endAt = commandEnd.exec(text)?.index ?? text.length;
+		}
+		if (codeAt < endAt) return true;
+	}
+	return false;
+}
+/** Text that looks like a command that waits while the user types (a Note with `--code` apart: {@link looksLikeANoteWithCode}). */
 var ACTING_TEXT = actingText(HELD_SUBCOMMANDS);
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
 var APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)));
+/**
+* A command line's text as the patterns for a line that cannot be read look at it: without its comments (a
+* comment that names a command is none), and with the lines a backslash joins put together (`dw \` and
+* `front w-42` on two lines are `dw front w-42`).
+*
+* @param command - The command line.
+* @param comments - The ranges the first scan identified as comments.
+*/
+function textToLookAt(command, comments) {
+	let text = "";
+	let from = 0;
+	for (const [start, end] of comments) {
+		text += command.slice(from, start);
+		from = end;
+	}
+	return (text + command.slice(from)).replace(/\\\n/g, "");
+}
+/** True when the text looks like a command the pattern names, or like a Note with `--code`. */
+function looksActing(text, pattern) {
+	return pattern.test(text) || looksLikeANoteWithCode(text);
+}
 /** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
 var STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)${NAME_END}`);
+/** cmd_note consumes one value after each of these options. Keep in sync with scripts/dw. */
+var NOTE_VALUE_OPTIONS = /* @__PURE__ */ new Set([
+	"--title",
+	"--anchor",
+	"--width",
+	"--in",
+	"--match",
+	"--step",
+	"--replace",
+	"--place",
+	"--planned",
+	"--step-key",
+	"--step-expect"
+]);
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd) {
 	if (isAgentDesktopExecutable(cmd)) return true;
 	if (!isDwExecutable(cmd)) return false;
 	if (HELD_SUBCOMMANDS.has(cmd.firstArg ?? "")) return true;
-	return cmd.firstArg === "note" && cmd.words.some((word) => word === "--code" || word.startsWith("--code="));
+	if (cmd.firstArg !== "note") return false;
+	for (let at = 1; at < cmd.words.length; at += 1) {
+		const word = cmd.words[at];
+		if (NOTE_VALUE_OPTIONS.has(word)) at += 1;
+		else if (word === "--code" || word.startsWith("--code=") || /\$\{[^}]*--code/.test(word)) return true;
+	}
+	return false;
 }
 /**
-* True when what the simple command runs is not in its words: a variable as the program, a shell that is given a
-* text (`bash -c "…"`, `eval "…"`), or a wrapper that runs such a shell (`nice bash -c "…"`).
+* Both Bridges check the owner's shell command after Stop and before dispatch. Looping a GUI action
+* or discarding dw output hides failures such as the paste that stayed in the Name Box (#136).
+*
+* @returns How to retry, or undefined when the call can proceed. Never echo command arguments.
 */
-function runsText(cmd) {
-	if (isDwExecutable(cmd)) return false;
-	if (!cmd.exeSingleQuoted && cmd.exe.startsWith("$")) return true;
-	const name = baseName(cmd.exe);
-	if (SHELLS.has(name)) return true;
-	return WRAPPERS.has(name) && cmd.words.some((word) => SHELLS.has(baseName(word)));
+function actionRefusal(command) {
+	if (!command) return void 0;
+	if (!matchesCommand(command, (cmd, inLoop, discardsOutput) => {
+		if (!isDwExecutable(cmd)) return false;
+		if (discardsOutput) return true;
+		return inLoop && (cmd.firstArg === "press" || cmd.firstArg === "click-xy" || cmd.firstArg === "ad");
+	})) return void 0;
+	return "desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.";
 }
 /**
 * True for a shell command that acts on another app, or that closes the HUD or starts it anew: only such a command
@@ -1074,11 +1546,12 @@ function runsText(cmd) {
 *   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, `start`, `resume`, `end`, `clear`, or `note` with a
 *   `--code` word
 * - True: the same behind a program that runs the program named among its words (`command "$DW" front w-42`,
-*   `sudo agent-desktop click @e1`)
-* - True: a command whose program cannot be read off its words (`$AD click`, `bash -c "…"`) and whose text names
-*   `agent-desktop` or an acting `dw` command: a click must not slip through while the user types
-* - False: every other command, also one that only names such a command inside a quoted sentence, or a file of
-*   the skill
+*   `sudo agent-desktop click @e1`), in a shell's text (`bash -c "…"`, `eval "…"`), and inside a substitution
+* - True: a command line that runs something which cannot be read off its words ({@link matchesCommand}:
+*   `$AD click`, `bash script.sh`, `… | sh`) and whose text names `agent-desktop` or an acting `dw` command: a
+*   click must not slip through while the user types
+* - False: every other command, also one that only names such a command inside a quoted sentence, in the body of
+*   a here-document, or as a word of another program (`env printf '%s\n' dw front`), or a file of the skill
 *
 * @example
 * waitsWhileTyping('$DW ad click @e1')                                  // true
@@ -1087,8 +1560,7 @@ function runsText(cmd) {
 * waitsWhileTyping('cat >> ~/.config/desktop-walkthrough/x/README.md')  // false
 */
 function waitsWhileTyping(command) {
-	if (commandsOf(command).some(actsOnAnotherApp)) return true;
-	return simpleCommands(command).some(runsText) && ACTING_TEXT.test(command);
+	return matchesCommand(command, actsOnAnotherApp, (text) => looksActing(text, ACTING_TEXT));
 }
 /**
 * True for a shell command that acts on another app: what the rules of a walkthrough must be in force for.
@@ -1109,10 +1581,7 @@ function waitsWhileTyping(command) {
 * actsOnAnApp('$DW say "次は dw press です"')   // false
 */
 function actsOnAnApp(command) {
-	const commands = commandsOf(command);
-	if (commands.some((cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd))) return true;
-	if (commands.some((cmd) => isDwExecutable(cmd) && cmd.firstArg === "note") && /--code(?:["'\s=]|$)/.test(command)) return true;
-	return simpleCommands(command).some(runsText) && APP_ACTING_TEXT.test(command);
+	return matchesCommand(command, (cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd), (text) => looksActing(text, APP_ACTING_TEXT));
 }
 /**
 * True for a shell command that begins a walkthrough: `dw start` or `dw resume` among its simple commands.
@@ -1123,8 +1592,8 @@ function actsOnAnApp(command) {
 *
 * @param command - The command's text.
 * @returns True when one of its simple commands is `dw start` or `dw resume`, also behind a program that runs the
-*   program named among its words (`command`, `env`, `xargs`), or when a shell is given a text (`bash -c "…"`)
-*   that looks like one of the two.
+*   program named among its words (`command`, `env`, `xargs`) and in a shell's text (`bash -c "…"`), or when the
+*   line runs something that cannot be read off its words and its text looks like one of the two.
 *
 * @example
 * startsAWalkthrough('$DW start --name demo && $DW front w-42')          // true
@@ -1133,8 +1602,7 @@ function actsOnAnApp(command) {
 */
 function startsAWalkthrough(command) {
 	if (!/\b(?:start|resume)\b/.test(command)) return false;
-	if (commandsOf(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"))) return true;
-	return simpleCommands(command).some(runsText) && STARTING_TEXT.test(command);
+	return matchesCommand(command, (cmd) => isDwExecutable(cmd) && (cmd.firstArg === "start" || cmd.firstArg === "resume"), (text) => STARTING_TEXT.test(text));
 }
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */
 function beginsOrEndsAWalkthrough(cmd) {
@@ -3229,7 +3697,16 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		}
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
-		if (actsOnAnApp(commandOfTool(toolName, args))) {
+		const command = commandOfTool(toolName, args);
+		const refusal = actionRefusal(command);
+		if (!unconfirmedStop && refusal !== void 0 && isSameOwnership(p, sid, initialGen)) return {
+			stdout: {
+				decision: "deny",
+				reason: refusal
+			},
+			exitCode: 0
+		};
+		if (actsOnAnApp(command)) {
 			const held = holdForRules(p, sid, now());
 			if (held !== void 0) return {
 				stdout: {

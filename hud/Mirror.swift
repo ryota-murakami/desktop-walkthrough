@@ -235,18 +235,26 @@ extension HUD {
         // The Input box (InputBox.swift): the one place to type, under the page and under the feed alike
         inputBox.zoom = { [unowned self] in self.zoom }
         inputBox.clock = { [unowned self] in self.actingClock() }
-        inputBox.isBusy = { [unowned self] in self.modBusy == true }
+        inputBox.isBusy = { [unowned self] in self.modBusy == true && self.answers.question == nil }
         inputBox.windowIsKey = { [unowned self] in self.mirrorIsKey() }
         inputBox.mirrorHeight = { [unowned self] in self.mirror.frame.height }
         inputBox.announce = { [unowned self] line in self.announce(line) }
         inputBox.onSend = { [unowned self] text in self.submitPrompt(text) }
         // Esc in an empty box stops the running turn (or re-sends an unacknowledged stop): never clears a stop
         inputBox.onInterrupt = { [unowned self] in self.requestStop() }
+        inputBox.focusAnswers = { [unowned self] in
+            guard self.mirrorPage.isReady, !self.mirrorPage.webView.isHidden else { return false }
+            self.mirror.makeFirstResponder(self.mirrorPage.webView)
+            self.mirrorPage.webView.evaluateJavaScript("document.querySelector('.answers')?.focus(); !!document.querySelector('.answers')") { [weak self] result, _ in
+                if result as? Bool != true, let self { self.mirror.makeFirstResponder(self.inputBox.textView) }
+            }
+            return true
+        }
         inputBox.onRelease = { [unowned self] in self.returnMirrorFocus() }
         inputBox.onKeyboardChange = { [unowned self] hasKeyboard in
             // Read again each time the box takes the keyboard, also at a click: switching apps in between never
             // leaves a stale app to give the keyboard back to
-            if hasKeyboard { self.mirrorPreviousApp = currentOtherApp() }
+            if hasKeyboard { self.mirrorPreviousApp = currentOtherApp() } else { self.finishQuestion() }
             // Raise or clear `typing` at once, without waiting up to 0.2 s for the polling timer
             self.updateTypingFlag(forceEditing: hasKeyboard)
         }
@@ -538,6 +546,12 @@ extension HUD {
     /// `mirror.summonKey`, default `⌃⌥⌘M`, or menu bar item). Pressing Esc in the box hands focus
     /// back to whichever app was active before summoning.
     @objc func summonMirror() {
+        if let id = answers.unread.first { answers.select(id); answers.refresh(self) }
+        showMirrorInput()
+    }
+
+    /// Open the box for typing. A question or retry leaves every unread Answer unread.
+    func showMirrorInput() {
         // Capture whichever non-HUD app is frontmost right now so repeated summons from different
         // apps always return focus to the caller (never a stale earlier app)
         let front = NSWorkspace.shared.frontmostApplication
@@ -713,6 +727,8 @@ extension HUD {
         let typing = draftHold.raisesTyping
         if typing && !exists(typingPath) {
             FileManager.default.createFile(atPath: typingPath, contents: Data())
+            // An empty Input box can give the keyboard back before the next refresh sees typing.
+            endDemonstration()
         } else if !typing && exists(typingPath) {
             // Focus can leave between refreshes. Step aside before dw can send the waiting click.
             if concealed { mirror.setConcealed(true) }
@@ -739,10 +755,16 @@ extension HUD {
         let prompt = AskNotificationRule.promptCarryingPlayground(userText, since: playgroundSince)
         // The mark the line uses up: put back when the Bridge gives the line up, so that the next try carries it
         let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
-        guard let lineEnd = appendedLineEnd(inboxPath, ["text": prompt]) else {
+        var line: [String: Any] = promptContext()
+        line["text"] = prompt
+        line["at"] = Int(sentAt.timeIntervalSince1970 * 1000)
+        if prompt != userText { line["typed"] = userText }
+        guard let lineEnd = appendedLineEnd(inboxPath, line) else {
             noteNotSent("メッセージ")
             return false
         }
+        finishQuestion()
+        answers.refresh(self)
         // Used up once the line that carries it is written
         if playgroundSince != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
         timingMark(.mirrorSent, at: sentAt)

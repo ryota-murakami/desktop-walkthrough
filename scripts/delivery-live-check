@@ -10,6 +10,7 @@
 # the session is idle, without waiting for the Bridge: it starts reading where the stand-in said (issue 105):
 #   1. a message that begins with a path ("/Users/me/Desktop/a.png …"), which asks for the path's last three letters
 #   2. an ordinary message, which asks for one word
+#   3. a question with a picture path, as sent after pasting a picture
 # Each must start a turn whose answer shows that the model read it, and the Bridge must ack each line with the
 # place where it ends (what the HUD takes for "arrived"). The conversation must hold the first behind the mark
 # "[HUD] " and the second as it was written. Nothing may be listed in bridge/inbox-failed.json.
@@ -208,6 +209,7 @@ if [ "$before_first_tick" = 1 ] && [ "$failures" = 0 ]; then
   else
     note_failure "the conversation holds no row with the message: $(conversation_texts)"
   fi
+  # Only one Prompt is sent by this mode. It can join the first turn.
   if [ -e "$state/bridge/inbox-failed.json" ]; then
     note_failure "bridge/inbox-failed.json lists a delivery that was given up: $(cut -c1-300 "$state/bridge/inbox-failed.json")"
   else
@@ -249,6 +251,27 @@ elif [ "$failures" = 0 ]; then
     note_failure "the conversation does not hold the ordinary message as it was written: $(conversation_texts)"
   fi
 
+  # Value: protects=all three replies reaching the Answers area (#128); fails_when=the conversation gets
+  # a reply but the live document does not; no_claim=the picture's contents or AppKit's drawing
+  end=$(send_from_hud "Which colour is in this image path? Answer with the colour only. /tmp/gold.png")
+  if wait_for_turns 4 180 && answer_of_turn 4 | grep -qi gold; then
+    pass_line "the session answered the question with a picture path"
+  else
+    note_failure "the picture path had no answer mentioning gold"
+  fi
+  acked_through "$end" "the picture path"
+  # The Bridge updates the Mirror asynchronously after the last model request.
+  for _ in $(seq 1 50); do
+    jq -e '.answers[2].end.reason == "turn"' "$state/bridge/mirror-live.json" >/dev/null && break
+    sleep 0.1
+  done
+  if jq -e '[.answers[] | select(.end.reason == "turn") | [.items[] | select(.kind == "reply") | .text] | join("") | ascii_downcase]
+    | length == 3 and (.[0] | contains("png")) and (.[1] | contains("indigo")) and (.[2] | contains("gold"))' \
+    "$state/bridge/mirror-live.json" >/dev/null; then
+    pass_line "all three replies reached the Mirror in the right order"
+  else
+    note_failure "the Answers area did not receive all three replies"
+  fi
   if [ -e "$state/bridge/inbox-failed.json" ]; then
     note_failure "bridge/inbox-failed.json lists a delivery that was given up: $(cut -c1-300 "$state/bridge/inbox-failed.json")"
   else
@@ -278,7 +301,7 @@ if [ "$failures" = 0 ]; then
   if [ "$before_first_tick" = 1 ]; then
     echo "delivery-live-check: the message written before the Bridge's first look arrived and was answered"
   else
-    echo "delivery-live-check: both messages arrived and were answered"
+    echo "delivery-live-check: all three messages arrived and were answered"
   fi
   exit 0
 fi

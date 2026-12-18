@@ -179,6 +179,7 @@ def sounds():
     mix(note, marimba(hz("D5"), 0.3), 0.0, 0.8)
     mix(note, marimba(hz("G5"), 0.4, tau=0.14), 0.1)
     mix(note, bell(hz("G6"), 0.7, tau=0.3), 0.1, 0.22)
+    out["answer"] = (mix(bell(hz("E6"), 0.55), bell(hz("C6"), 0.58), 0.12), -20)
     out["note"] = (reverb(note, wet=0.14), -20)
 
     done = seq(marimba, [("G4", 0.25), ("B4", 0.25), ("D5", 0.25), ("G5", 0.45)], 0.075, tau=0.12)

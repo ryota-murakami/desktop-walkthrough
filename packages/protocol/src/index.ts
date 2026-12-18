@@ -47,6 +47,7 @@ export const promptRowSchema = z.object({
   text: z.string(),
   /** Where it came from, as Claude Code names it (`composer`, `plugin`, `task-notification`, `peer`, …). */
   origin: z.string(),
+  delivery: z.string().optional(),
   /**
    * The sender's name: the agent or session of a `peer` message, the plugin of a `plugin` prompt
    * (the HUD's own prompts name the skill), shown on the dim line above the prompt.
@@ -166,7 +167,7 @@ export const logRowSchema = z.object({
 export type LogRow = z.infer<typeof logRowSchema>
 
 /** One Row of the Transcript. */
-export const rowSchema = z.discriminatedUnion('kind', [
+const rowContentSchema = z.discriminatedUnion('kind', [
   promptRowSchema,
   replyRowSchema,
   toolRowSchema,
@@ -176,6 +177,8 @@ export const rowSchema = z.discriminatedUnion('kind', [
   noticeRowSchema,
   logRowSchema,
 ])
+/** First drawing of each terminal Row lets the Mirror interleave inbox Prompts on redraw. */
+export const rowSchema = rowContentSchema.and(z.object({ firstSeen: z.number().optional() }))
 export type Row = z.infer<typeof rowSchema>
 
 /** The Transcript as the Bridge last wrote it. */
@@ -197,11 +200,36 @@ export type TranscriptDocument = z.infer<typeof transcriptDocumentSchema>
  */
 export const transcriptEnvelopeSchema = transcriptDocumentSchema.extend({ rows: z.array(z.unknown()) })
 
+/** One or more typed Prompts and the complete reply blocks written before the next Yield. */
+export const answerSchema = z.object({
+  id: z.number(),
+  items: z.array(
+    z.discriminatedUnion('kind', [
+      z.object({
+        kind: z.literal('prompt'),
+        id: z.number(),
+        text: z.string(),
+        deliveredAt: z.number(),
+        sentAt: z.number().optional(),
+        context: z.string().optional(),
+        readAt: z.number().optional(),
+      }),
+      z.object({ kind: z.literal('reply'), text: z.string(), at: z.number() }),
+    ]),
+  ),
+  readAt: z.number().optional(),
+  isCut: z.boolean().optional(),
+  end: z.object({ at: z.number(), reason: z.enum(['turn', 'wait', 'stop']) }).optional(),
+})
+export type Answer = z.infer<typeof answerSchema>
+
 /** What changes while a turn runs: what the Spinner line and the footer under the Input box are drawn from. */
 export const liveDocumentSchema = z.object({
   v: z.literal(PROTOCOL_VERSION),
   /** True while a turn of the Session runs. */
   isBusy: z.boolean(),
+  answers: z.array(answerSchema).optional(),
+  answerOwner: z.string().optional(),
   /** When the running turn began, in milliseconds since 1970. */
   startedAt: z.number().optional(),
   spinner: z
@@ -234,13 +262,33 @@ export const liveDocumentSchema = z.object({
 })
 export type LiveDocument = z.infer<typeof liveDocumentSchema>
 
-/**
- * What the page tells the HUD: that it has loaded. The page only shows the conversation; the Input box
- * is the HUD's own (`hud/InputBox.swift`), so a Prompt, an interrupt and the box's keyboard and Draft
- * never pass through the page.
- */
+/** The HUD joins delivery receipts to the Bridge's Answers even while the Mirror is off. */
+export const answersDocumentSchema = z.object({
+  generation: z.string(),
+  prompts: z.array(z.object({ id: z.number(), text: z.string(), at: z.number(), delivery: z.string() })),
+  answers: z.array(
+    answerSchema.extend({
+      label: z.string(),
+      state: z.enum(['sending', 'preparing', 'writing', 'there', 'empty', 'stopped', 'failed', 'lost']),
+      unread: z.boolean(),
+      shown: z.array(z.object({ key: z.string(), title: z.string() })),
+    }),
+  ),
+  show: z.object({ id: z.number(), request: z.number() }).optional(),
+  question: z.string().optional(),
+})
+export type AnswersDocument = z.infer<typeof answersDocumentSchema>
+
+/** The page names an Answer or a surface. The HUD alone holds the Draft and decides what to send. */
 export const pageMessageSchema = z.discriminatedUnion('type', [
   /** The page has loaded and takes documents. */
   z.object({ type: z.literal('ready') }),
+  z.object({
+    type: z.literal('answer'),
+    generation: z.string(),
+    action: z.enum(['read', 'close', 'undo', 'retry', 'restore', 'surface', 'input']),
+    id: z.number(),
+    key: z.string().optional(),
+  }),
 ])
 export type PageMessage = z.infer<typeof pageMessageSchema>

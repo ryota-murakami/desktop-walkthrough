@@ -1,6 +1,7 @@
 import type { EngineInterface, Register, RenderPropsOf, TurnStepChunk, TurnStepInput } from 'claude-code'
 
 import type { LiveDocument, Row, Text, ToolCall, TranscriptDocument } from '../packages/protocol/src/index'
+import { answerState, readPrompts, writeReply } from './answers'
 import { noteMainLoopRequest } from './rulesRecord'
 import { noteTimingReplyText, noteTimingRequest, stateHome } from './timing'
 
@@ -173,6 +174,7 @@ type Captured =
 /** The Bridge's memory of the Mirror; module variables start over on every reload. */
 const M = {
   captured: new Map<string, Captured>(),
+  firstSeen: new Map<string, number>(),
   placement: newPlacement(),
   dropped: 0,
   /** Rows whose data changed since they were last built into a Row. */
@@ -253,7 +255,8 @@ export function buildRow(id: string, captured: Captured): Row | undefined {
         kind: 'prompt',
         id,
         text: rowText(text),
-        origin: origin.kind,
+        // Engine versions can keep the human origin on a task completion. Trust task metadata, never the words.
+        origin: task ? 'task-notification' : origin.kind,
         ...(sender === undefined ? {} : { from: sender }),
         ...(status === undefined ? {} : { status }),
         ...(task?.durationMs === undefined ? {} : { durationMs: task.durationMs }),
@@ -322,6 +325,7 @@ function drop(id: string) {
     if (M.newestGroup?.id === id) M.newestGroup = undefined
   }
   M.captured.delete(id)
+  M.firstSeen.delete(id)
   M.built.delete(id)
   M.stale.delete(id)
   M.placement.order = M.placement.order.filter(row => row !== id)
@@ -377,6 +381,7 @@ function capture(id: string, captured: Captured, now = Date.now()) {
     else if (captured.props.isRunning) captured.runningSince = before?.runningSince ?? now
     else if (before?.runningSince !== undefined) captured.ranMs = now - before.runningSince
   }
+  if (!known) M.firstSeen.set(id, now)
   M.captured.set(id, captured)
   place(M.placement, id, now)
   M.stale.add(id)
@@ -593,6 +598,7 @@ export function currentRows(): Row[] {
 /** Forget every row and every run: a Session's Mirror starts empty. Called by the specs between cases. */
 export function resetMirror() {
   M.captured.clear()
+  M.firstSeen.clear()
   M.built.clear()
   M.stale.clear()
   M.placement = newPlacement()
@@ -747,14 +753,23 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
   try {
     if (M.transcriptChanged || force || !M.transcriptWritten) {
       M.transcriptChanged = false
-      const transcript: TranscriptDocument = { v: 1, sessionId, dropped: M.dropped, rows: currentRows() }
+      const transcript: TranscriptDocument = {
+        v: 1,
+        sessionId,
+        dropped: M.dropped,
+        rows: currentRows().map((row) => ({ ...row, firstSeen: M.firstSeen.get(row.id) })),
+      }
       await $.fs.write(`${bridgeDir}/mirror-transcript.json`, JSON.stringify(transcript))
       M.transcriptWritten = true
     }
-    const live = JSON.stringify({ ...M.live, ...(M.turn === undefined ? {} : { responseLength: M.finishedLength + M.arrivingLength }) })
+    const live = JSON.stringify({
+      ...M.live,
+      ...answerState(),
+      ...(M.turn === undefined ? {} : { responseLength: M.finishedLength + M.arrivingLength }),
+    })
     if (live !== M.liveWritten || force) {
-      M.liveWritten = live
       await $.fs.write(`${bridgeDir}/mirror-live.json`, live)
+      M.liveWritten = live
     }
   } finally {
     M.flushing = false
@@ -846,6 +861,9 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     if (e.agentId !== undefined || e.turnId !== M.turn || !isWatched()) return yield* next(e)
     // For dw timing: the model is asked again; what it writes from here can answer a message that waits
     noteTimingRequest()
+    const answer = readPrompts()
+    let textIndex: number | undefined
+    let text = ''
     // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough is read
     // now: a Session that lost it since the last poll (600 ms at most) sends this step at its own effort
     const setting = await readEffortSetting($)
@@ -883,7 +901,18 @@ export function registerMirror(on: On, isWatched: () => boolean) {
           gapEnd = undefined
         }
         // For dw timing: the reply's first text (timing.ts keeps the time, never the text)
-        if (chunk.kind === 'text') noteTimingReplyText($, chunk.text)
+        if (chunk.kind === 'text') {
+          noteTimingReplyText($, chunk.text)
+          // Engine metadata may sit between chunks of the same block.
+          if (answer) {
+            if (chunk.index !== textIndex) {
+              writeReply(answer, text)
+              text = ''
+              textIndex = chunk.index
+            }
+            if (text.length <= 12000) text += chunk.text
+          }
+        }
         const chars = chunkChars(chunk)
         arrived += chars
         M.arrivingLength += chars
@@ -891,6 +920,7 @@ export function registerMirror(on: On, isWatched: () => boolean) {
       }
       endThinking(gapEnd ?? Date.now())
       const response = await stream.result
+      writeReply(answer, text)
       // The response is whole: its real token count takes the place of the estimate
       M.finishedLength += response.usage ? response.usage.output_tokens * 4 : arrived
       counted = true

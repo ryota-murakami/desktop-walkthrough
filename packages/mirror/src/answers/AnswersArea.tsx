@@ -1,0 +1,229 @@
+import type { AnswersDocument, PageMessage, Row } from '@dw/protocol'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+import { post } from '../host'
+import { formatClockTime } from '../rows/duration'
+import { ReplyRow } from '../rows/ReplyRow'
+import { Columns } from '../terminal'
+import './answers.css'
+
+type View = AnswersDocument['answers'][number]
+type Action = Extract<PageMessage, { type: 'answer' }>['action']
+
+/**
+ * Merge local sends with each terminal redraw. Keep terminal order stable when
+ * two tool rows trade places. A plugin echo from an idle submit is redundant.
+ */
+export function withPrompts(rows: Row[], document?: AnswersDocument): Row[] {
+  if (!document?.prompts.length) return rows
+  const merged: Row[] = []
+  let i = 0
+  const prompts = document.prompts
+  const echoes = new Set(prompts.map((prompt) => prompt.text))
+  const insertThrough = (time: number) => {
+    while ((prompts[i]?.at ?? Number.NaN) <= time) {
+      const prompt = prompts[i++]
+      if (prompt)
+        merged.push({
+          kind: 'prompt',
+          id: 'inbox-' + prompt.id,
+          origin: 'mirror',
+          text: prompt.text,
+          delivery: prompt.delivery,
+        })
+    }
+  }
+  for (const row of rows) {
+    if (
+      row.kind === 'prompt' &&
+      row.origin === 'plugin' &&
+      echoes.has(row.text.replace(/^\[HUD\] /, '').split('\n[HUD] On screen')[0] ?? '')
+    )
+      continue
+    insertThrough(row.firstSeen ?? 0)
+    merged.push(row)
+  }
+  insertThrough(Infinity)
+  return merged
+}
+
+/** Keep the entire Markdown block intact while folding its display to eight rows. */
+function AnswerText({ text }: { text: string }) {
+  const block = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [extra, setExtra] = useState(0)
+  useLayoutEffect(() => {
+    const node = block.current
+    if (!node) return
+    const measure = () => {
+      const height = parseFloat(getComputedStyle(node).lineHeight)
+      const lines = height ? Math.round(node.scrollHeight / height) : text.split('\n').length
+      setExtra(Math.max(0, lines - 8))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [text])
+  return (
+    <>
+      <div ref={block} className="answer-text" data-folded={!expanded && extra > 0}>
+        <ReplyRow row={{ kind: 'reply', id: 'answer', text, isFirstOfReply: true }} />
+      </div>
+      {extra > 0 && !expanded && (
+        <button onClick={() => setExpanded(true)}>続きを読む（あと {extra} 行）</button>
+      )}
+    </>
+  )
+}
+
+/** A single Answer stays readable while the Transcript above it scrolls through tool calls. */
+export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
+  const { answers, generation } = doc
+  const [chosen, setChosen] = useState(doc.show?.id)
+  const [expanded, setExpanded] = useState(!!doc.show)
+  const [undo, setUndo] = useState<number>()
+  const [fullPrompt, setFullPrompt] = useState<number>()
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const area = useRef<HTMLElement>(null)
+  const newest = answers.at(-1)
+  const current = answers.find((x) => x.id === chosen) ?? newest
+  const index = current ? answers.indexOf(current) : -1
+  const unread = answers.filter((x) => x.unread).length
+  const hasAnswer = !!current
+  const send = (action: Action, id: number, key?: string) =>
+    post({ type: 'answer', generation, action, id, ...(key ? { key } : {}) })
+  useEffect(() => {
+    if (undo === undefined) return
+    undoButton.current?.focus()
+    const timer = setTimeout(() => {
+      if (undoButton.current?.matches(':focus')) {
+        if (hasAnswer) area.current?.focus()
+        else post({ type: 'answer', generation, id: undo, action: 'input' })
+      }
+      setUndo(undefined)
+    }, 6000)
+    return () => clearTimeout(timer)
+  }, [undo, hasAnswer, generation])
+  if (!current && undo === undefined) return null
+  const show = (answer?: View) => {
+    if (!answer) return
+    setChosen(answer.id)
+    if (answer.unread) send('read', answer.id)
+  }
+  const read = () => {
+    if (current?.unread) send('read', current.id)
+  }
+  const close = () => {
+    if (current) {
+      send('close', current.id)
+      setUndo(current.id)
+    }
+  }
+  const failure = current && ['failed', 'lost', 'empty', 'stopped'].includes(current.state)
+  return (
+    <section
+      ref={area}
+      className="answers"
+      aria-label="回答欄"
+      tabIndex={-1}
+      data-unread={!!unread}
+      data-open={expanded || undo !== undefined}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          send('input', current?.id ?? 0)
+        } else if (event.key === 'ArrowLeft') show(answers[index - 1])
+        else if (event.key === 'ArrowRight') show(answers[index + 1])
+        else read()
+      }}
+    >
+      <button className="answer-summary" onClick={() => setExpanded(true)}>
+        回答 {answers.length} 件（未読 {unread}）▲
+      </button>
+      {undo !== undefined && (
+        <div>
+          回答を閉じました{' '}
+          <button
+            ref={undoButton}
+            onClick={() => {
+              send('undo', undo)
+              setChosen(undo)
+              setUndo(undefined)
+            }}
+          >
+            元に戻す
+          </button>
+        </div>
+      )}
+      {current && (
+        <>
+          <div className="answer-controls">
+            <span>回答{answers.length > 1 ? ' ' + (index + 1) + '/' + answers.length : ''}</span>
+            {!!unread && <span className="answer-unread">● 未読 {unread}</span>}
+            {newest?.unread && newest !== current && <button onClick={() => show(newest)}>新しい回答</button>}
+            <button aria-label="前の回答" disabled={!index} onClick={() => show(answers[index - 1])}>
+              ‹
+            </button>
+            <button
+              aria-label="次の回答"
+              disabled={index === answers.length - 1}
+              onClick={() => show(answers[index + 1])}
+            >
+              ›
+            </button>
+            <button
+              aria-label={expanded ? '回答欄を戻す' : '回答欄を広げる'}
+              onClick={() => {
+                read()
+                setExpanded(!expanded)
+              }}
+            >
+              ⤢
+            </button>
+            {(current.end || failure) && (
+              <button aria-label="この回答を閉じる" onClick={close}>
+                ×
+              </button>
+            )}
+          </div>
+          <div key={current.id} className="answer-content" onClick={read} onWheel={read}>
+            <Columns className="transcript">
+              {current.items.map((item, i) =>
+                item.kind === 'prompt' ? (
+                  <button
+                    className="answer-prompt"
+                    data-full={item.id === fullPrompt}
+                    key={item.id}
+                    onClick={() => setFullPrompt(item.id === fullPrompt ? undefined : item.id)}
+                  >
+                    <span>❯ {item.text}</span>
+                    {item.context && <span>（{item.context}）</span>}
+                    <time dateTime={new Date(item.sentAt ?? item.deliveredAt).toISOString()}>
+                      {formatClockTime(item.sentAt ?? item.deliveredAt)}
+                    </time>
+                  </button>
+                ) : (
+                  <AnswerText text={item.text} key={'reply-' + i} />
+                ),
+              )}
+              {current.isCut && <div>…（続きはこの上の会話にあります）</div>}
+              {current.shown.map((surface) => (
+                <button key={surface.key} onClick={() => send('surface', current.id, surface.key)}>
+                  {surface.title}
+                </button>
+              ))}
+            </Columns>
+          </div>
+          <div className="answer-status" onClick={read} data-state={current.state}>
+            {current.label}
+            {current.state === 'failed' && (
+              <button onClick={() => send('retry', current.id)}>もう一度送る</button>
+            )}
+            {failure && <button onClick={() => send('restore', current.id)}>入力欄に戻す</button>}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}

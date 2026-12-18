@@ -410,6 +410,8 @@ struct LayoutRecord: Equatable {
     let primary: Bool
     /// The bar's lower edge under the screen's top, rounded up; nil while the bar is out of the layout.
     let top: Int?
+    /// The visible frame's lower edge under the screen's top, rounded down to stay above the Dock.
+    let bottom: Int?
 }
 
 extension LayoutRule {
@@ -418,12 +420,17 @@ extension LayoutRule {
     /// @param name - The layout's name (`Default Layout`).
     /// @param pid - The HUD's process.
     /// @param screen - The frame of the screen the bar is on.
+    /// @param visible - The screen's visible frame, which excludes a Dock that stays on screen.
     /// @param bar - The bar's frame.
     /// @param primary - True when that screen is the primary display.
     /// @param layout - Default Layout's frame for the bar on that screen.
     /// @returns The record, with `top` only while the bar is in the layout ({@link LayoutRule.isIn}).
-    static func record(name: String, pid: Int, screen: CGRect, bar: CGRect, primary: Bool, layout: CGRect) -> LayoutRecord {
-        LayoutRecord(name: name, pid: pid, screen: screen, bar: bar, primary: primary, top: isIn(bar, layout: layout) ? top(screen: screen, bar: bar) : nil)
+    static func record(name: String, pid: Int, screen: CGRect, visible: CGRect, bar: CGRect, primary: Bool, layout: CGRect) -> LayoutRecord {
+        let active = isIn(bar, layout: layout)
+        // agent-desktop measures both edges down from the display's top.
+        return LayoutRecord(name: name, pid: pid, screen: screen, bar: bar, primary: primary,
+                            top: active ? top(screen: screen, bar: bar) : nil,
+                            bottom: active ? Int((screen.maxY - visible.minY).rounded(.down)) : nil)
     }
 }
 
