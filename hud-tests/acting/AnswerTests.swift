@@ -361,12 +361,19 @@ extension ActingCheck {
             // Arrange. Sending calls notePending, whose refresh reads bridge/state.json again.
             Session.noBridge()
             hud.syncModState()
+            // The sixth offline send pushes the first out of the pager, without acknowledging it.
+            for number in 1...5 {
+                _ = appendLine(inboxPath, ["text": "未送信の質問\(number)", "at": Date().timeIntervalSince1970 * 1000])
+            }
+            let id = FileManager.default.contents(atPath: inboxPath)?.count ?? 0
             // Act
             expect.equal(hud.submitPrompt("まだ届いていない質問"), true, "published")
             let now = Date()
             expect.equal(hud.modBusy == nil, true, "the Bridge stays disconnected after the send refresh")
             hud.answers.refresh(hud, now: now.addingTimeInterval(10))
             // Assert
+            let oldest = answerPage("Array.from(document.querySelectorAll('.prompt')).find(p => p.innerText.includes('未送信の質問1'))?.parentElement?.parentElement?.innerText")
+            expect.equal(oldest.contains("まだ届いていません"), true, "off-pager Prompt still awaiting delivery (\(oldest))")
             let slow = answerPage("document.querySelector('.answer-status')?.innerText")
             expect.equal(slow.contains("まだ届いていません"), true, "after eight seconds (\(slow))")
             hud.answers.refresh(hud, now: now.addingTimeInterval(121))
@@ -374,6 +381,13 @@ extension ActingCheck {
             expect.equal(lost.contains("接続が切れました"), true, "after two minutes (\(lost))")
             expect.equal(hud.answers.unread, [], "no signal without delivery")
             expect.equal(hud.answers.preparing.isEmpty, true, "no progress for a lost send")
+
+            // The Transcript still needs the delivery state after closing the lost Answer.
+            hud.answers.receive(["action": "close", "id": id, "generation": receipt()["generation"] as? String ?? ""], hud: hud)
+            hud.answers.refresh(hud, now: now.addingTimeInterval(121))
+            expect.equal((receipt()["closed"] as? [Int])?.contains(id), true, "the lost Answer closed")
+            let closed = answerPage("Array.from(document.querySelectorAll('.prompt')).find(p => p.innerText.includes('まだ届いていない質問'))?.parentElement?.parentElement?.innerText")
+            expect.equal(closed.contains("接続が切れました"), true, "the closed Prompt stays lost (\(closed))")
         }
 
         // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
@@ -396,6 +410,20 @@ extension ActingCheck {
             old.refresh(hud)
             expect.equal(old.preparing, [0], "waiting for idle")
             expect.equal(sounds.isEmpty, true, "ack alone has no sound")
+            // Housekeeping saw the owner exit. The old busy state still parses.
+            let now = Date()
+            hud.ownerGoneSince = now
+            old.refresh(hud, now: now)
+            old.refresh(hud, now: now.addingTimeInterval(119))
+            expect.equal(old.preparing, [0], "before the connection deadline")
+            old.refresh(hud, now: now.addingTimeInterval(121))
+            expect.equal(old.preparing, [], "the stale busy state cannot keep the Answer preparing")
+            let lost = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(lost.contains("接続が切れました"), true, "owner exited (\(lost))")
+            expect.equal(lost.contains("入力欄に戻す"), true, "lost Answer can be restored")
+            hud.ownerGoneSince = nil
+            old.refresh(hud)
+            expect.equal(old.preparing, [0], "reconnected")
             Session.busy(false)
             hud.syncModState()
             old.refresh(hud)
@@ -403,6 +431,11 @@ extension ActingCheck {
             expect.equal(sounds, ["answer"], "one signal")
             expect.equal(old.unread, [0], "unread until action")
             expect.equal(old.arrival, "Claude が答えました（ミラーの会話にあります）", "fallback")
+            // A Bridge can advance its cursor independently of the start of this walkthrough.
+            let cursor = "\(bridgeDir)/inbox.offset"
+            defer { try? FileManager.default.removeItem(atPath: cursor) }
+            try? String(line.utf8.count).write(toFile: cursor, atomically: true, encoding: .utf8)
+            expect.equal(try? String(contentsOfFile: cursor, encoding: .utf8), String(line.utf8.count), "cursor advanced")
             let restarted = Answers()
             restarted.sound = { sounds.append($0) }
             restarted.refresh(hud)
