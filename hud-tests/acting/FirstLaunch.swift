@@ -38,6 +38,25 @@ struct FirstLaunchReport {
     let mirrorDot: Bool
 }
 
+/// Run the real dw command as soon as the new HUD starts. Keep its main loop free to show the Note.
+private func showFirstNote(in folder: String, hud: HUD) -> Bool {
+    // Scope the command to this scratch HUD. Keep the check offline using dw's plain-text fallback.
+    let command = Process()
+    command.executableURL = URL(fileURLWithPath: "scripts/dw")
+    command.arguments = ["note", "The first Note", "--title", "First"]
+    try? FileManager.default.createSymbolicLink(atPath: "\(folder)/curl", withDestinationPath: "/usr/bin/false")
+    command.environment = ["PATH": "\(folder):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")",
+                           "HOME": folder, "DW_HOME": folder, "DW_CONFIG": "\(folder)/config"]
+    let output = Pipe()
+    command.standardOutput = output
+    guard (try? command.run()) != nil else { return false }
+    guard reach(within: 10, { !command.isRunning }) else { command.terminate(); return false }
+    let message = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    let frame = hud.notePopup.panel.frame
+    let expected = "x=\(Int(floor(frame.minX))) y=\(Int(floor(frame.minY))) \(Int(frame.width))x\(Int(frame.height))"
+    return command.terminationStatus == 0 && hud.notePopup.panel.isVisible && message.contains("note: shown (First) at \(expected)")
+}
+
 /// Run as the second form of the program: one first launch of the real HUD on the folder the acting
 /// check prepared, reported to `first-launch.json` in it; then the process ends.
 ///
@@ -58,14 +77,22 @@ func runFirstLaunch(folder: String) -> Never {
             FileHandle.standardError.write(Data("first launch: the bar was not shown within 10 s (frame \(hud.panel.frame), visible \(hud.panel.isVisible))\n".utf8))
             exit(1)
         }
-        // The first refreshes: the status line, and what the launch said
-        spin(0.6)
-        let explainerShownAtLaunch = hud.explainer.panel.isVisible
         // The settings' actions the check asked for after the launch (`first-launch-then`, one a line), in their order,
         // as the card's controls call them
         let actions = ((try? String(contentsOfFile: "\(folder)/first-launch-then", encoding: .utf8)) ?? "")
             .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        for action in actions {
+        // Start dw note without waiting for WebKit. Check hidden startup on a separate launch.
+        if actions == ["dw note"], !showFirstNote(in: folder, hud: hud) { exit(1) }
+        if actions == ["hidden-note"] {
+            let loaded = reach(within: 8) {
+                (try? String(contentsOfFile: "\(folder)/hud.log", encoding: .utf8))?.contains("note page loaded") == true
+            }
+            guard loaded, !hud.notePopup.panel.isVisible, !exists(noteShownPath) else { exit(1) }
+        }
+        // The first refreshes: the status line, and what the launch said
+        spin(0.6)
+        let explainerShownAtLaunch = hud.explainer.panel.isVisible
+        for action in actions where action != "dw note" && action != "hidden-note" {
             if action == "drag-bar" {
                 let b = hud.panel.frame
                 hud.panel.setFrameOrigin(NSPoint(x: b.minX + 40, y: b.minY - 80))

@@ -236,6 +236,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let root = NoteRowsView()
     private let webView: ReadingWebView
+    /// Only the hidden navigation logs a warmup. The first real Note may supersede it at any time.
+    private var preload: WKNavigation?
     /// Modification times of `note.json` and of the kept Notes' folder when last read (nil = absent).
     private var unkeptStamp: Date?
     private var keptStamp: Date?
@@ -334,6 +336,11 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.isHidden = true
         root.addSubview(webView)
         panel.contentView = root
+        // Start WebKit while the panel is hidden. No Note or frame file belongs to this page.
+        let page = "\(explainDir)/note-preload.html"
+        if exists(page) {
+            preload = webView.loadFileURL(URL(fileURLWithPath: page), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
+        }
     }
 
     /// Background, headings and outline: follows system Light/Dark appearance, stronger yellow outline
@@ -678,6 +685,12 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// The open Note finished loading: the HUD gives it back whether it was understood (see Reading.swift).
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // A hidden page must never restore the reading state of a newly arrived Note.
+        if let preload, navigation === preload {
+            self.preload = nil
+            FileHandle.standardError.write(Data("desktop-walkthrough HUD: note page loaded\n".utf8))
+            return
+        }
         if let open = openID { onLoaded?(open) }
     }
 

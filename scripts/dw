@@ -6156,6 +6156,10 @@ OSA
 prepare_assets() {
   mkdir -p "$EXPLAIN" "$DW_HOME/mirror"
   cp "$SKILL_DIR/explainer/effects.html" "$EXPLAIN/effects.html" 2>/dev/null
+  # Warm the Note's own web view without overwriting the page of an open Note on relaunch.
+  if plain_or_absent "$EXPLAIN/note-preload.html"; then
+    sed 's/<!--DW_DATA-->/{ "id": "", "markdown": "" }/' "$SKILL_DIR/explainer/note.html" > "$EXPLAIN/note-preload.html"
+  fi
   # The page the Code preview draws a file in (refuse symlink/FIFO/directory under dw's own name)
   if plain_or_absent "$EXPLAIN/code.html"; then
     cp "$SKILL_DIR/explainer/code.html" "$EXPLAIN/code.html" 2>/dev/null

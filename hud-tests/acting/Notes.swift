@@ -414,7 +414,81 @@ extension ActingCheck {
                           expected: "a panel that is higher for four paragraphs than for one")
         }
 
+        noteStartup()
         captureNotes()
+    }
+
+    /// Exercise the Note's hidden page, immediate first command and first frame with an image.
+    func noteStartup() {
+        // Value: protects=issue 83: the warmup never opens a Note or reports it to dw;
+        //   fails_when=the HUD skips the hidden navigation or writes a fake frame; no_claim=network access
+        report.test("W218", "the HUD loads the Note page once while the panel stays hidden") { expect in
+            let folder = noteLaunchFolder("hidden-note")
+            let result = firstLaunch(in: folder, then: "hidden-note")
+            let log = (try? String(contentsOfFile: "\(folder)/hud.log", encoding: .utf8)) ?? ""
+            expect.equal(log.components(separatedBy: "note page loaded").count - 1, 1, "one hidden page load")
+            expect.equal(result != nil, true, "no visible panel or frame for the hidden page")
+        }
+
+        // Value: protects=issue 83: a real Note can replace the hidden navigation immediately;
+        //   fails_when=dw note times out or prints the wrong frame; no_claim=vendor download time
+        report.test("W219", "dw note returns the first frame immediately after each of five HUD launches") { expect in
+            for index in 1...5 {
+                let folder = noteLaunchFolder("first-note-\(index)")
+                let result = firstLaunch(in: folder, then: "dw note")
+                expect.equal(result != nil, true, "first dw note at launch \(index) printed the visible panel's frame")
+            }
+        }
+
+        // Value: protects=issue 83: an image with no declared dimensions changes the first layout;
+        //   fails_when=the HUD reports the empty image's height to dw; no_claim=an image delayed past the deadline
+        report.test("W220", "the first frame reported for a Note includes its image") { expect in
+            // Arrange: an image without a size gets its pixels after the first layout.
+            clearNotes()
+            defer { clearNotes() }
+            guard let template = try? String(contentsOfFile: "explainer/note.html", encoding: .utf8) else {
+                expect.equal(false, true, "the Note template is readable")
+                return
+            }
+            let image = """
+            <img id="delayed">
+            <script>
+              const image = document.getElementById('delayed');
+              Object.defineProperty(image, 'complete', { configurable: true, value: false });
+              setTimeout(() => {
+                delete image.complete;
+                image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="180"><rect width="100" height="180" fill="green"/></svg>');
+              }, 120);
+            </script>
+            """
+            let page = template.replacingOccurrences(of: "<!--DW_DATA-->", with: #"{"id":"picture","markdown":"A Note with an image"}"#)
+                .replacingOccurrences(of: "<script id=\"dw-data\"", with: image + "<script id=\"dw-data\"")
+            try? FileManager.default.createDirectory(atPath: explainDir, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(atPath: noteShownPath)
+            try? page.write(toFile: notePagePath, atomically: true, encoding: .utf8)
+            // Act
+            try? #"{"id":"picture","title":"Note","width":460,"seq":22}"#.write(toFile: notePath, atomically: true, encoding: .utf8)
+            let first = reach(within: 5) { exists(noteShownPath) }
+            let data = FileManager.default.contents(atPath: noteShownPath) ?? Data()
+            let shown = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            spin(1)
+            // Assert
+            let panel = hud.notePopup.panel.frame
+            expect.equal(first, true, "a report within 5 s")
+            expect.equal(shown?["id"] as? String, "picture", "the image Note")
+            expect.equal(shown?["frame"] as? [Double], [panel.minX, panel.minY, panel.width, panel.height], "the panel's frame 1 s later")
+            expect.isTrue(panel.height > 180, found: "\(panel.height)", expected: "the image and the header")
+        }
+    }
+
+    /// Prepare the empty Note page that dw stages beside the vendor files for a new HUD.
+    private func noteLaunchFolder(_ name: String) -> String {
+        let folder = firstLaunchFolder(name, appliedBefore: true, frames: [:])
+        try? FileManager.default.createDirectory(atPath: "\(folder)/explain", withIntermediateDirectories: true)
+        let page = try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)
+        try? page?.replacingOccurrences(of: "<!--DW_DATA-->", with: #"{"id":"","markdown":""}"#)
+            .write(toFile: "\(folder)/explain/note-preload.html", atomically: true, encoding: .utf8)
+        return folder
     }
 
     /// With HUD_ACTING_NOTE_CAPTURES set, capture the panel: one Note, three with the second open, and a
