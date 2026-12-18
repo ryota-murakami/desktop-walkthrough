@@ -97,7 +97,7 @@ enum LayoutRule {
     /// @param minHeight - The least height the surface keeps (the Explainer 240, the Mirror the least
     ///   height of its zoom, 220 before its Input box is laid out, the Prompt card its own height).
     /// @param inLayout - True when `bar` is a Default Layout bar: any intersecting surface is cleared
-    ///   even when the bar crosses its lower half (for example a Mirror spanning a taller second display).
+    ///   even when the bar crosses its lower half.
     ///   False for a floating bar: only clears when the bar overlaps the surface's header strip.
     /// @param headerHeight - Height of the surface's header strip for the floating-bar guard.
     /// @returns The frame unchanged when it does not intersect the bar (or, for a floating bar, when
@@ -243,31 +243,14 @@ enum LayoutRule {
         return CGRect(x: Double(layout.minX), y: Double(layout.maxY) - h, width: width ?? Double(layout.width), height: h)
     }
 
-    /// Whether the bar's frame is on one of the connected screens: its top edge lies on one screen (within
-    /// 1 pt over its top edge, for rounding) at least 24 pt above that screen's bottom edge (the bar's
-    /// height when it is thinner), and the bar overlaps that screen across.
+    /// Keep the saved Status bar reachable after a scale change.
     ///
-    /// Why it exists: the bar's saved frame is restored as it was saved, and Default Layout saves the
-    /// top strip of the screen it was chosen on. A frame saved on a display that is gone, or on one
-    /// taller than those connected now (an external display, another scaling), would leave the bar
-    /// and its stop button above, below or beside the screen, where nothing can be pressed. A bar the
-    /// user dragged partly past a side or the bottom edge stays theirs. Called by `HUD.placeStatusBar`
-    /// at launch, which shows a bar that is not on a screen in Default Layout instead.
-    ///
-    /// @param frame - The bar's frame from its saved files ({@link LayoutRule.launchFrame}).
-    /// @param screens - The frames of the connected screens.
-    /// @returns True when one screen holds the bar's top edge with min(24, bar height) pt of the bar
-    ///   above its bottom edge, and some of the bar's width lies on that screen.
-    ///
-    /// @example
-    /// ```swift
-    /// LayoutRule.isOnScreen(CGRect(x: 0, y: 1392, width: 2560, height: 24), screens: [CGRect(x: 0, y: 0, width: 1728, height: 1117)]) // false
-    /// ```
-    static func isOnScreen(_ frame: CGRect, screens: [CGRect]) -> Bool {
-        screens.contains { screen in
-            screen.minY + min(24, frame.height) <= frame.maxY && frame.maxY <= screen.maxY + 1
-                && frame.minX < screen.maxX && screen.minX < frame.maxX
-        }
+    /// HUD.placeStatusBar and screenParametersChanged restore the bar only when the display
+    /// holds its top edge (within one point of rounding) and at least 24 points of its height.
+    /// A partly visible bar that the user dragged past a side stays there.
+    static func isOnScreen(_ frame: CGRect, screen: CGRect) -> Bool {
+        screen.minY + min(24, frame.height) <= frame.maxY && frame.maxY <= screen.maxY + 1
+            && frame.minX < screen.maxX && screen.minX < frame.maxX
     }
 
     /// True when the bar's saved frame matches the frame recorded when Default Layout last placed it.
@@ -283,7 +266,7 @@ enum LayoutRule {
 
     /// How `HUD.placeStatusBar` places the Status bar at launch from its saved files.
     enum LaunchPlacement: Equatable {
-        /// Restore a user-placed bar on a connected screen as saved.
+        /// Restore a user-placed bar on the display as saved.
         case saved(CGRect)
         /// Place in Default Layout (or with a saved width/height and no saved place) and persist if allowed.
         case inLayout(CGRect)
@@ -295,13 +278,12 @@ enum LayoutRule {
     ///
     /// @param screen - The frame of the screen the bar starts on.
     /// @param layout - Default Layout's frame on that screen.
-    /// @param screens - Frames of all connected screens.
     /// @param place - Saved `hud-position`, nil when absent.
     /// @param width - Saved `hud-width`, nil when absent.
     /// @param height - Saved `hud-height`, nil when absent.
     /// @param recordedLayoutFrame - Saved `hud-layout` frame written when the bar was placed in Default Layout.
     /// @returns Whether to restore `saved`, recompute Default Layout, or fall back off-screen without writing files.
-    static func resolveLaunch(screen: CGRect, layout: CGRect, screens: [CGRect],
+    static func resolveLaunch(screen: CGRect, layout: CGRect,
                               place: CGPoint?, width: Double?, height: Double?,
                               recordedLayoutFrame: CGRect?) -> LaunchPlacement {
         let saved = launchFrame(screen: screen, layout: layout, place: place, width: width, height: height)
@@ -311,10 +293,10 @@ enum LayoutRule {
         }
         // No saved place (new install or reset): start at launchFrame if on screen, else Default Layout fallback
         if place == nil {
-            return isOnScreen(saved, screens: screens) ? .inLayout(saved) : .offScreenFallback(layout)
+            return isOnScreen(saved, screen: screen) ? .inLayout(saved) : .offScreenFallback(layout)
         }
-        // User-placed bar: restore if on a connected screen, else show in Default Layout keeping its files
-        return isOnScreen(saved, screens: screens) ? .saved(saved) : .offScreenFallback(layout)
+        // User-placed bar: restore if on the display, else show in Default Layout keeping its files
+        return isOnScreen(saved, screen: screen) ? .saved(saved) : .offScreenFallback(layout)
     }
 
     /// Result of placing a user-dragged Prompt card: its resting frame, whether it is parked off a
@@ -484,26 +466,23 @@ extension LayoutRule {
     /// surface back where it was before the layout was applied, read from the sets kept then.
     /// Called by `HUD.turnOffLayout` before anything moves.
     ///
-    /// The bar takes the first set that is whole, whose files give a frame on a connected screen (as
+    /// The bar takes the first set that is whole, whose files give a frame on the display (as
     /// a launch reads them: {@link LayoutRule.launchFrame}, {@link LayoutRule.isOnScreen}) that is not
-    /// Default Layout itself on any screen ({@link LayoutRule.isIn}); without one, the frame a HUD gave
+    /// Default Layout itself on this display ({@link LayoutRule.isIn}); without one, the frame a HUD gave
     /// it before layouts. Each other surface takes the first whole set: no file there means its default
     /// frame, and a file that cannot be read or holds a frame on no screen sends it to the next set.
     ///
     /// @param sets - The kept sets in their order: `layout-last/`, then `layout-before/`.
     /// @param screen - The frame of the screen the bar is on.
     /// @param layout - Default Layout's frame for the bar on that screen.
-    /// @param screens - The frames of the connected screens.
-    /// @param layouts - Default Layout's frame for the bar on each connected screen.
     /// @returns Where each surface goes, and which set each file is written back from.
     ///
     /// @example
     /// ```swift
-    /// LayoutRule.offPlan(sets: [], screen: CGRect(x: 0, y: 0, width: 1728, height: 1117), layout: CGRect(x: 0, y: 1069, width: 1728, height: 24),
-    ///                    screens: [CGRect(x: 0, y: 0, width: 1728, height: 1117)], layouts: [CGRect(x: 0, y: 1069, width: 1728, height: 24)])
+    /// LayoutRule.offPlan(sets: [], screen: CGRect(x: 0, y: 0, width: 1728, height: 1117), layout: CGRect(x: 0, y: 1069, width: 1728, height: 24))
     /// // bar (244, 22, 1240, 60), barSet nil, every other surface .byDefault
     /// ```
-    static func offPlan(sets: [KeptFrames], screen: CGRect, layout: CGRect, screens: [CGRect], layouts: [CGRect]) -> LayoutOffPlan {
+    static func offPlan(sets: [KeptFrames], screen: CGRect, layout: CGRect) -> LayoutOffPlan {
         // A set counts only once every copy of it was made
         let whole = sets.enumerated().filter { $0.element.whole }
         /// The numbers a file holds, read as the HUD reads its frame files; nil without the file.
@@ -518,11 +497,8 @@ extension LayoutRule {
         for (index, set) in whole {
             let place = point(set.files["hud-position"])
             let width = number(set.files["hud-width"]), height = number(set.files["hud-height"])
-            // A place takes the width a version before layouts gave it on the screen that holds it, as placeStatusBar does
-            let tentative = launchFrame(screen: screen, layout: layout, place: place, width: width, height: height)
-            let home = place == nil ? screen : (screens.first { isOnScreen(tentative, screens: [$0]) } ?? screen)
-            let frame = launchFrame(screen: home, layout: layout, place: place, width: width, height: height)
-            if isOnScreen(frame, screens: screens), !layouts.contains(where: { isIn(frame, layout: $0) }) {
+            let frame = launchFrame(screen: screen, layout: layout, place: place, width: width, height: height)
+            if isOnScreen(frame, screen: screen), !isIn(frame, layout: layout) {
                 bar = (frame, index)
                 break
             }
@@ -537,11 +513,11 @@ extension LayoutRule {
             }
             return .byDefault
         }
-        // The Explainer's and the Mirror's own test of a saved frame: a connected screen intersects it
-        let onAScreen: (CGRect) -> Bool = { frame in screens.contains { $0.intersects(frame) } }
+        // The Explainer's and the Mirror's own test of a saved frame: the display intersects it
+        let onScreen: (CGRect) -> Bool = { screen.intersects($0) }
         return LayoutOffPlan(bar: bar?.frame ?? frameBeforeLayouts(screen: screen), barSet: bar?.set,
-                             explainer: surface("explain-frame", read: rect, fits: onAScreen),
-                             mirror: surface("mirror-frame", read: rect, fits: onAScreen),
+                             explainer: surface("explain-frame", read: rect, fits: onScreen),
+                             mirror: surface("mirror-frame", read: rect, fits: onScreen),
                              // A card keeps a strip of itself on screen wherever its place is (HUD.askFrame)
                              promptCard: surface("ask-position", read: point, fits: { _ in true }))
     }

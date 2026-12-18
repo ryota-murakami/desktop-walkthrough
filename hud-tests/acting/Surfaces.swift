@@ -47,8 +47,8 @@ extension ActingCheck {
         //   no_claim=a desktop switch (no case moves between desktops)
         report.test("W123", "only the status bar and the screen border show on every desktop; the other surfaces stay on the desktop where they were shown") { expect in
             // Arrange
-            let everywhere: [(String, NSWindow)] = [("the status bar", hud.panel)]
-                + hud.performingBorders.enumerated().map { ("the border window \($0.offset)", $0.element as NSWindow) }
+            var everywhere: [(String, NSWindow)] = [("the status bar", hud.panel)]
+            if let border = hud.performingBorder { everywhere.append(("the border window", border)) }
             var staying: [(String, NSWindow)] = [("the Explainer", hud.explainer.panel), ("the Note panel", hud.notePopup.panel),
                                                  ("the Prompt card", hud.askPanel), ("the Mirror", hud.mirror), ("the Key display", hud.keyCast.panel)]
             if let card = hud.settingsCard.list?.window { staying.append(("the settings card", card)) }

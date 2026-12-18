@@ -44,7 +44,7 @@ struct HeldNote: Equatable {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = object["id"].map({ "\($0)" }), !id.isEmpty else { return nil }
         var anchor: NSRect?
-        if let v = (object["anchor"] as? [NSNumber])?.map({ CGFloat($0.doubleValue) }), v.count == 4, let primary = NSScreen.screens.first {
+        if let v = (object["anchor"] as? [NSNumber])?.map({ CGFloat($0.doubleValue) }), v.count == 4, let primary = NSScreen.main {
             // Accessibility and screenshots count from the top left; AppKit from the bottom left
             anchor = NSRect(x: v[0], y: primary.frame.height - v[1] - v[3], width: v[2], height: v[3])
         }
@@ -571,7 +571,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private func placeBesideAnchor() {
         guard let id = openID, let held = note(id) else { return }
         placementAnchor = held.anchor
-        guard let screen = held.anchor.flatMap({ a in NSScreen.screens.first { $0.frame.intersects(a) } }) ?? NSScreen.main else { return }
+        guard let screen = NSScreen.main else { return }
         let visible = usableFrame(screen)
         let height = NoteRule.panelHeight(content: Double(heights[id] ?? 0), rows: rows.count, usableHeight: Double(visible.height))
         let size = NSSize(width: held.width, height: height)

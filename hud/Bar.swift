@@ -261,23 +261,16 @@ extension HUD {
         return notch.width > 0 ? notch : nil
     }
 
-    /// Display notches of every screen the bar currently touches, in screen points.
-    ///
-    /// Why it exists: a bar spanning two displays can have its plate or controls under the second
-    /// display's notch even when `panel.screen` has none. Read by {@link HUD.notchHole},
-    /// {@link HUD.layoutBarForHeight}, {@link HUD.updateActingLabelVisibility} and
-    /// {@link HUD.updatePreparingLabelVisibility}.
+    /// Keep the controls and text clear of the display notch as the Status bar moves.
     func notchRects() -> [NSRect] {
-        let frame = panel.frame
-        let screens = frame.isEmpty ? (panel.screen.map { [$0] } ?? []) : NSScreen.screens.filter { $0.frame.intersects(frame) }
-        return screens.compactMap { Self.notchRect(on: $0) }
+        notchRect().map { [$0] } ?? []
     }
 
     /// The display notch of the bar's screen, in screen points; nil on a display without one.
     ///
     /// Kept for callers (such as W17 in hud-tests/acting) asking for the bar's primary screen notch.
     func notchRect() -> NSRect? {
-        panel.screen.flatMap { Self.notchRect(on: $0) } ?? notchRects().first
+        NSScreen.main.flatMap { Self.notchRect(on: $0) }
     }
 
     /// Part of the status text that a display notch would hide (in the label's coordinates, origin
@@ -668,14 +661,13 @@ extension HUD {
     /// a resize left them): a bar previously saved in Default Layout (`hud-layout`) recomputes Default
     /// Layout for the screen it starts on so a narrower display never clips 停止 past the right edge;
     /// a saved place alone restores as a version before layouts placed it; no saved place starts in
-    /// Default Layout ({@link LayoutRule.resolveLaunch}); and a saved frame off every connected screen
+    /// Default Layout ({@link LayoutRule.resolveLaunch}); and a saved frame outside the display
     /// shows in Default Layout while leaving its files untouched.
     ///
     /// Called once at launch by {@link HUD.buildStatusBar}, and by {@link HUD.resetBarFrame} after
     /// it removed the files: a bar with no saved frame starts in Default Layout.
     func placeStatusBar() {
-        // The screen the bar is on; at launch, before it has a frame, the main screen
-        guard !positioned, let fallback = (panel.frame.isEmpty ? nil : panel.screen) ?? NSScreen.main else { return }
+        guard !positioned, let screen = NSScreen.main else { return }
         positioned = true
         /// A number a saved file holds, nil when the file is missing or holds none.
         func number(_ path: String) -> Double? {
@@ -686,17 +678,7 @@ extension HUD {
         let place = parts.count == 2 ? CGPoint(x: parts[0], y: parts[1]) : nil
         let width = number(widthPath)
         let height = number(heightPath)
-        // Prefer the connected screen that actually holds the saved bar (e.g. Default Layout on a second display)
-        let screen: NSScreen
-        if place != nil {
-            let tentative = LayoutRule.launchFrame(screen: fallback.frame, layout: defaultBarFrame(on: fallback),
-                                                   place: place, width: width, height: height)
-            screen = NSScreen.screens.first { LayoutRule.isOnScreen(tentative, screens: [$0.frame]) } ?? fallback
-        } else {
-            screen = fallback
-        }
         let placement = LayoutRule.resolveLaunch(screen: screen.frame, layout: defaultBarFrame(on: screen),
-                                                 screens: NSScreen.screens.map(\.frame),
                                                  place: place, width: width, height: height,
                                                  recordedLayoutFrame: savedBarLayoutFrame())
         switch placement {

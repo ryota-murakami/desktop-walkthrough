@@ -272,8 +272,8 @@ extension ActingCheck {
         w59.equal(hud.stopButton.attributedTitle.string.trimmingCharacters(in: .whitespaces), "停止", "stop button title after dw action")
         w59.equal(hud.stateBadge.isHidden, true, "badge hidden after dw action")
         w59.equal(hud.borderTarget, 1, "border wanted after dw action")
-        w59.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen after dw action")
-        w59.equal(borders.map { Double($0.alphaValue) }, borders.map { _ in 1 }, "border windows' opacity after dw action")
+        w59.equal(bordersOnScreen, 1, "border windows on screen after dw action")
+        w59.equal(Double(hud.performingBorder?.alphaValue ?? -1), 1, "the border's opacity after dw action")
         w59.equal(Array(spoken[spokenBeforeTakeover...]), [ActingRule.takesLine], "lines spoken from preparing to acting")
         report.record("W59", "after Claude preparing, the next dw action brings back the border, the acting plate and 停止, and VoiceOver says the takeover", w59)
 

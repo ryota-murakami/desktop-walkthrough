@@ -859,7 +859,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// @param aboveOnly - true: only the windows in front of the panel; false: every window on screen.
     /// @returns Their window numbers.
     private func overlappingWindows(aboveOnly: Bool) -> [Int] {
-        guard panel.isVisible, let primary = NSScreen.screens.first,
+        guard panel.isVisible, let primary = NSScreen.main,
               let list = CGWindowListCopyWindowInfo([aboveOnly ? .optionOnScreenAboveWindow : .optionOnScreenOnly, .excludeDesktopElements],
                                                     aboveOnly ? CGWindowID(panel.windowNumber) : kCGNullWindowID) as? [[String: Any]]
         else { return [] }
@@ -939,14 +939,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                                   of: barFrame(), minHeight: 240, inLayout: barInLayout())
     }
 
-    /// The frame saved by the last drag, if it still fits on a connected screen, cleared of a Default
+    /// The frame saved by the last drag, if it still fits on screen, cleared of a Default
     /// Layout bar so a restored panel never starts with its header behind the bar.
     private func savedFrame() -> NSRect? {
         guard let s = try? String(contentsOfFile: explainFramePath, encoding: .utf8) else { return nil }
         let v = s.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         guard v.count == 4 else { return nil }
         let r = NSRect(x: v[0], y: v[1], width: v[2], height: v[3])
-        guard NSScreen.screens.contains(where: { $0.frame.intersects(r) }) else { return nil }
+        guard NSScreen.main?.frame.intersects(r) == true else { return nil }
         return barInLayout() ? LayoutRule.cleared(r, of: barFrame(), minHeight: 240, inLayout: true) : r
     }
 
