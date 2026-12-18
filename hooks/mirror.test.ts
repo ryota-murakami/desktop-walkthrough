@@ -607,6 +607,23 @@ test('an unknown word in the effort file sends a walkthrough step at medium', ()
   expect(sent).toEqual(['medium', 'medium', 'medium'])
 })
 
+// Value: protects=the Mirror keeps a Prompt that quotes the first line of the Rules message.
+//   fails_when=the Bridge drops a person's question because it begins with the plugin's words.
+//   no_claim=which Rows the terminal draws
+test('a question that quotes the Rules message stays in the Mirror as a human Prompt', () => {
+  // Arrange
+  const text = '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. What does this line mean?'
+
+  // Act
+  const row = buildRow('question', {
+    component: 'UserMessage',
+    props: { text, origin: { kind: 'human' } },
+  } as never)
+
+  // Assert
+  expect(row).toEqual({ kind: 'prompt', id: 'question', text, origin: 'human' })
+})
+
 // Value: protects=a task summary with human origin never impersonates a typed Prompt (#99);
 // fails_when=the row carries human despite task metadata; no_claim=the engine's live label
 test('a background task keeps the notification marker even when the engine reports human origin', () => {
