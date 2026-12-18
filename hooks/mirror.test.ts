@@ -1,4 +1,6 @@
+import type { StreamHook, TurnStepChunk } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
+import { anchorAnswers, answerState, endAnswer, stagePrompt } from './answers'
 import {
   buildRow,
   captureGroup,
@@ -10,7 +12,10 @@ import {
   currentRows,
   newPlacement,
   noteThought,
+  noteTurnComplete,
+  noteTurnStart,
   place,
+  registerMirror,
   resetMirror,
   walkthroughEffort,
 } from './mirror'
@@ -211,6 +216,76 @@ test("the spinner line counts streamed text, thinking and tool arguments, and no
 
   // Assert
   expect(chars).toEqual([4, 3, 7, 0, 0])
+})
+
+/** Feed one watched request through the Mirror hook so a test can cancel it between chunks. */
+function answeringStep(chunks: TurnStepChunk[], failure?: Error) {
+  let step!: StreamHook<'turn.step'>
+  registerMirror(((event: string, handler: typeof step) => {
+    if (event === 'turn.step') step = handler
+  }) as never, () => true)
+  anchorAnswers('session:1')
+  stagePrompt(0, 'Which file?', {})
+  noteTurnStart('turn')
+  const engine = { env: { get: async () => '/virtual' }, fs: { read: async () => '' } }
+  const input = { turnId: 'turn', index: 0, model: 'test', messageCount: 1 }
+  const next = () => ({
+    async *[Symbol.asyncIterator]() {
+      yield* chunks
+    },
+    get result() {
+      return failure ? Promise.reject(failure) : Promise.resolve({})
+    },
+  })
+  return step(engine as never, input, next as never)
+}
+
+// Value: protects=only complete reply blocks in the Answer on Stop (#96)
+//   fails_when=a tool hides the previous block or the unfinished next block joins it
+//   no_claim=the model's response to cancellation
+test('Stop keeps a complete reply before a tool call and leaves out an unfinished block', async () => {
+  // Arrange
+  const stream = answeringStep([
+    { kind: 'text', index: 0, text: 'hooks/' },
+    { kind: 'engine', ref: 1 },
+    { kind: 'text', index: 0, text: 'mirror.ts' },
+    { kind: 'tool', index: 1, id: 'read', name: 'Read' },
+    { kind: 'text', index: 2, text: 'unfinished' },
+  ])
+
+  // Act
+  let atTool: string[] | undefined
+  for await (const chunk of stream) {
+    if (chunk.kind === 'tool') atTool = answerState()?.answers[0]?.items.map((item) => item.text)
+    if (chunk.kind === 'text' && chunk.index === 2) break
+  }
+  endAnswer('stop')
+  noteTurnComplete()
+
+  // Assert
+  const answer = answerState()?.answers[0]
+  expect(atTool).toEqual(['Which file?', 'hooks/mirror.ts'])
+  expect(answer?.end?.reason).toBe('stop')
+  expect(answer?.items.map((item) => item.text)).toEqual(['Which file?', 'hooks/mirror.ts'])
+})
+
+// Value: protects=the final complete reply when the stream's result fails (#96)
+//   fails_when=the Bridge drops the reply or swallows the failure
+//   no_claim=an interrupted block with no end
+test('the Answer retains the last complete text when the step result fails', async () => {
+  // Arrange
+  const failure = new Error('missing result')
+  const stream = answeringStep([{ kind: 'text', index: 0, text: 'hooks/mirror.ts' }], failure)
+
+  // Act
+  const received = await stream.next()
+  const error = await stream.next().catch((reason: unknown) => reason)
+  noteTurnComplete()
+
+  // Assert
+  expect(received.value).toMatchObject({ kind: 'text', text: 'hooks/mirror.ts' })
+  expect(error).toBe(failure)
+  expect(answerState()?.answers[0]?.items.map((item) => item.text)).toEqual(['Which file?', 'hooks/mirror.ts'])
 })
 
 /** A tool call as the terminal hands it to its own row. */

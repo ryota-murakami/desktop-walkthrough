@@ -955,16 +955,17 @@ export function registerMirror(on: On, isWatched: () => boolean) {
           gapStart = undefined
           gapEnd = undefined
         }
+        // Save a complete block before a later tool, thought or reply can be interrupted.
+        // Opaque engine items can arrive between pieces of the same text.
+        if (text && chunk.kind !== 'engine' && (chunk.kind !== 'text' || chunk.index !== textIndex)) {
+          writeReply(request, text)
+          text = ''
+        }
         // For dw timing: the reply's first text (timing.ts keeps the time, never the text)
         if (chunk.kind === 'text') {
           noteTimingReplyText($, chunk.text)
-          // Engine metadata may sit between chunks of the same block.
           if (request) {
-            if (chunk.index !== textIndex) {
-              writeReply(request, text)
-              text = ''
-              textIndex = chunk.index
-            }
+            textIndex = chunk.index
             if (text.length <= 12000) text += chunk.text
           }
         }
@@ -974,8 +975,9 @@ export function registerMirror(on: On, isWatched: () => boolean) {
         yield chunk
       }
       endThinking(gapEnd ?? Date.now())
-      const response = await stream.result
+      // Normal stream completion closes the last block even if the result fails. Cancellation does not.
       writeReply(request, text)
+      const response = await stream.result
       // The response is whole: its real token count takes the place of the estimate
       M.finishedLength += response.usage ? response.usage.output_tokens * 4 : arrived
       counted = true
