@@ -1122,6 +1122,29 @@ if [ "$empty_near:$code" = 1:0 ] && [ ! -e "$caption_home/bridge/caption.json" ]
 else
   fail "empty Caption ($empty_near) followed by dw say ($code): $out"
 fi
+# Value: protects=issue 130, a Caption must fit beside its target, but the Whole line can open
+#   fails_when=the length check counts UTF-8 bytes, includes the step or replaces an existing Caption on failure
+#   seam=the request, receipt and Status bar files, with the HUD's first two ticks above
+#   no_claim=the panel's size on screen
+caption_limit=$(printf '%070d' 0 | sed 's/0/口/g')
+DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4 "$caption_limit"
+limit_code=$code
+cp "$caption_home/bridge/caption.json" "$caption_home/accepted.json"
+DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4 "${caption_limit}外"
+if [ "$limit_code:$code" = 0:1 ] && [[ "$out" == *"70 characters"* ]] \
+  && [ "$(cat "$caption_home/status.txt")" = "【並べ替え】 $caption_limit" ] \
+  && cmp -s "$caption_home/accepted.json" "$caption_home/bridge/caption.json"; then
+  pass "dw say --near accepts 70 Japanese characters and leaves the previous Caption in place at 71"
+else
+  fail "dw say --near at 70 and 71 characters ($limit_code:$code): $out"
+fi
+DW_HOME="$caption_home" in_dw cmd_say "${caption_limit}外"
+if [ "$code" = 0 ] && [[ "$out" == *"71 characters"* ]] \
+  && [ "$(cat "$caption_home/status.txt")" = "【並べ替え】 ${caption_limit}外" ]; then
+  pass "ordinary dw say warns at 71 characters and keeps the Whole line"
+else
+  fail "dw say at 71 characters ($code): $out"
+fi
 DW_HOME="$caption_home" response=missing in_dw caption_hud --near 1,2,3,4 "金額を確認します"
 if [ "$code" = 1 ] && [[ "$out" == *"Caption"* ]] && [ ! -e "$caption_home/bridge/caption.json" ]; then
   pass "dw say --near reports and withdraws a Caption the HUD could not show"
