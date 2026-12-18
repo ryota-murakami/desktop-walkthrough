@@ -615,7 +615,12 @@ for (const base of ['explainer', 'packages/mirror/src']) {
 JS
 }
 
-run "Navigation covers Status bar lines and web states" navigation_sources
+# node reads the sources: without it the check is skipped and said so, as the other node checks are
+if command -v node >/dev/null 2>&1; then
+  run "Navigation covers Status bar lines and web states" navigation_sources
+else
+  echo "== Navigation covers Status bar lines and web states: skipped (node is not installed)"
+fi
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 run "only this Mac: use the fixed paths in scripts/tools" fixed_tools
 run "only this Mac: one display" one_display
