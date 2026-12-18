@@ -188,6 +188,8 @@ const M = {
   liveWritten: '',
   /** The running turn of the main loop: its id, the length of its finished responses, and of the one arriving. */
   turn: undefined as string | undefined,
+  /** The running turn's id when /desktop-walkthrough started it: its steps take the walkthrough's effort before dw go. */
+  commandTurn: undefined as string | undefined,
   finishedLength: 0,
   arrivingLength: 0,
   /** When the last turn ended: a turn-duration row drawn right after it ended then. */
@@ -744,9 +746,41 @@ async function readEffortSetting($: EngineInterface): Promise<string | undefined
   }
 }
 
-/** A turn of the main loop began. Called by the Bridge's `turn.start` hook. */
-export function noteTurnStart(turnId: string) {
+/**
+ * The effort of a main-loop step while the Bridge has seen no HUD of this Session.
+ *
+ * Why it exists: the Bridge looks for a walkthrough every 600 ms and `dw go` returns sooner, so the step that writes
+ * the first page went out at the Session's own effort: 98 s of thinking at max, and 5 to 7 s for the step before it
+ * that decides to run `dw go` (issue 80, measured on this Mac on 2026-12-18).
+ * Called by the `turn.step` hook of {@link registerMirror} for a step of the running turn of the main loop.
+ *
+ * @param step - The step as the engine set it.
+ * @returns
+ * - The walkthrough's effort ({@link walkthroughEffort}) for a step of the turn /desktop-walkthrough started, and
+ *   for a step of a Session that `bridge/owner` names at this moment
+ * - The step's own effort otherwise
+ *
+ * @example
+ * // The turn of /desktop-walkthrough, before dw go: { effort: 'max' } goes out at 'medium'
+ * // An ordinary turn of a Session that owns no walkthrough: { effort: 'max' } stays 'max'
+ */
+async function effortBeforeTheHudIsSeen($: EngineInterface, step: TurnStepInput): Promise<TurnStepInput['effort']> {
+  if (M.commandTurn !== step.turnId && !(await ownsWalkthroughNow($))) return step.effort
+  return walkthroughEffort(step.effort, await readEffortSetting($))
+}
+
+/**
+ * A turn of the main loop began. Called by the Bridge's `turn.start` hook.
+ *
+ * @param turnId - The engine's id of the turn.
+ * @param isCommandTurn - True when the prompt that started the turn was /desktop-walkthrough.
+ *
+ * @example
+ * noteTurnStart('turn-1', true) // the steps of turn-1 go out at the walkthrough's effort before dw go
+ */
+export function noteTurnStart(turnId: string, isCommandTurn = false) {
   M.turn = turnId
+  M.commandTurn = isCommandTurn ? turnId : undefined
   M.finishedLength = 0
   M.arrivingLength = 0
   M.pendingThought = undefined
@@ -758,6 +792,7 @@ export function noteTurnStart(turnId: string) {
 /** The turn of the main loop ended. Called by the Bridge's `turn.complete` hook. */
 export function noteTurnComplete() {
   M.turn = undefined
+  M.commandTurn = undefined
   M.turnEndedAt = Date.now()
   M.pendingThought = undefined
   const { spinner: _spinner, startedAt: _startedAt, responseLength: _length, effort: _effort, ...rest } = M.live
@@ -928,8 +963,13 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     // For the rules of a walkthrough: the main loop sends a request (rulesRecord.ts counts them, for a
     // conversation that cannot be asked where the rules stand and for a line the model must have been sent)
     if (e.agentId === undefined) noteMainLoopRequest()
-    // A subagent's responses, and a Session nobody watches, pass untouched
-    if (e.agentId !== undefined || e.turnId !== M.turn || !isWatched()) return yield* next(e)
+    // A subagent's responses pass untouched
+    if (e.agentId !== undefined || e.turnId !== M.turn) return yield* next(e)
+    if (!isWatched()) {
+      // No HUD of this Session is seen: nothing is counted for the Mirror, and only the effort can change
+      const effort = await effortBeforeTheHudIsSeen($, e)
+      return yield* next(effort === e.effort ? e : { ...e, effort })
+    }
     // For dw timing: the model is asked again; what it writes from here can answer a message that waits
     noteTimingRequest()
     const request = readPrompts(e.turnId)

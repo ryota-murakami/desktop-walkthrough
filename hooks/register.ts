@@ -19,6 +19,7 @@ import { forgetRules, lookAgainAtRules, mainLoopRequests, readRulesState, resetR
 import {
   awaitTimingReply,
   dropTimingPrompt,
+  isSkillCommand,
   forgetTimingReply,
   noteTimingTool,
   noteTimingTurnEnd,
@@ -167,6 +168,8 @@ const S = {
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
   wasActive: false,
+  /** True from the submission of /desktop-walkthrough until the turn it starts begins. */
+  commandPromptStaged: false,
   polling: false,
   controlPolling: false,
   inboxPolling: false,
@@ -187,6 +190,7 @@ const S = {
 /** Reset in-memory session state on session start or reload. */
 function resetSessionState() {
   S.paths = undefined
+  S.commandPromptStaged = false
   S.feed = []
   S.seenMessage = undefined
   S.inboxOffset = -1
@@ -1793,7 +1797,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       S.abort = undefined
       S.runningTurn = e.turnId
-      noteTurnStart(e.turnId)
+      noteTurnStart(e.turnId, S.commandPromptStaged)
+      S.commandPromptStaged = false
       // For dw timing: the turn's lines begin (timing.ts)
       noteTimingTurnStart($)
       if (await isActive($)) {
@@ -1874,17 +1879,23 @@ export const register: Register = on => {
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
+    // The turn this prompt starts takes the walkthrough's effort from its first step (mirror.ts). Said before the
+    // prompt is handed on, for the same reason as the line above
+    const isCommand = isSkillCommand(e.command)
+    if (isCommand) S.commandPromptStaged = true
     if (ownerKey !== undefined && boundary !== undefined) S.pendingPrompts.set(boundary, ownerKey)
     try {
       const result = await next(e)
       const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
       if (dropped) dropTimingPrompt(staged)
+      if (dropped && isCommand) S.commandPromptStaged = false
       if (!dropped && ownerKey !== undefined && boundary !== undefined) {
         await liftStopIfSuperseded($, p, boundary, ownerKey, false)
       }
       return result
     } catch (err: unknown) {
       dropTimingPrompt(staged)
+      if (isCommand) S.commandPromptStaged = false
       throw err
     } finally {
       if (boundary !== undefined) S.pendingPrompts.delete(boundary)
