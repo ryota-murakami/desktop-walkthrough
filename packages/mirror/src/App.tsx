@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { AnswersArea, withPrompts } from './answers/AnswersArea'
 import { LiveArea } from './live/LiveArea'
+import { useReducedMotion } from './live/useReducedMotion'
 import { Transcript } from './rows/Transcript'
 import { useAnswers, useLive, useTranscript } from './store'
 import { isAtBottom, useStickToBottom } from './terminal'
@@ -61,15 +62,21 @@ export function App() {
     [scrollRef],
   )
   const [newRows, setNewRows] = useState(false)
+  const reducedMotion = useReducedMotion()
   const animation = useRef<number | null>(null)
+  const cancelReturn = useCallback(() => {
+    if (animation.current !== null) cancelAnimationFrame(animation.current)
+    // A Session change can interrupt the return. The next manual scroll must still clear the button.
+    animation.current = null
+  }, [])
   const previousTranscriptRef = useRef<TranscriptDocument | undefined>(undefined)
 
   // Sync scroll before paint on every Transcript or live-area commit so layout changes never race scroll events
   useLayoutEffect(() => {
     const previous = previousTranscriptRef.current
     previousTranscriptRef.current = transcript
-    if (isFreshTranscript(previous, transcript)) {
-      if (animation.current !== null) cancelAnimationFrame(animation.current)
+    if (previous !== transcript && isFreshTranscript(previous, transcript)) {
+      cancelReturn()
       setNewRows(false)
       pin()
       return
@@ -86,7 +93,7 @@ export function App() {
       const ids = new Set(previous.rows.map((row) => row.id))
       if (transcript.rows.some((row) => !ids.has(row.id))) setNewRows(true)
     }
-  }, [transcript, live, answers, follow, pin])
+  })
 
   // Rejoin the Transcript after the reader requests it. Honor Reduce motion.
   const reveal = useCallback(() => {
@@ -94,7 +101,7 @@ export function App() {
     if (!target) return
     const start = performance.now()
     const from = target.scrollTop
-    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200
+    const duration = reducedMotion ? 0 : 200
     const move = () => {
       const fraction = duration ? (performance.now() - start) / duration : 1
       if (fraction >= 1) {
@@ -106,9 +113,9 @@ export function App() {
       target.scrollTop = from + (target.scrollHeight - target.clientHeight - from) * (1 - (1 - fraction) ** 3)
       animation.current = requestAnimationFrame(move)
     }
-    if (animation.current !== null) cancelAnimationFrame(animation.current)
+    cancelReturn()
     move()
-  }, [pin])
+  }, [cancelReturn, pin, reducedMotion])
 
   useEffect(() => {
     const end = (event: KeyboardEvent) => {
@@ -119,9 +126,9 @@ export function App() {
     window.addEventListener('keydown', end)
     return () => {
       window.removeEventListener('keydown', end)
-      if (animation.current !== null) cancelAnimationFrame(animation.current)
+      cancelReturn()
     }
-  }, [newRows, reveal])
+  }, [cancelReturn, newRows, reveal])
 
   return (
     <div className="mirror">

@@ -435,3 +435,37 @@ for (const input of ['End', 'press']) {
     expect(scroll.element.scrollTop).toBe(950)
   })
 }
+
+// Value: protects=manual scrolling in a fresh Session while a previous return to new Rows was animating;
+// fails_when=the stale animation keeps the new button on screen after reaching the end;
+// seam=the clamped scroll container and Session replacement; no_claim=frame rate
+test('clears the new Rows button at the bottom after a Session interrupts the last return', () => {
+  // Arrange
+  const { container } = render(<App />)
+  const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  fireEvent.click(screen.getByRole('button', { name: '新しい行へ移動' }))
+
+  // Act
+  act(() => {
+    receiveTranscript(transcriptDoc('two', ['c']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  act(() => {
+    receiveTranscript(transcriptDoc('two', ['c', 'd']))
+  })
+  expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
+  scroll.element.scrollTop = 800
+  fireEvent.scroll(scroll.element)
+
+  // Assert
+  expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
+})
