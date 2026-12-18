@@ -1057,6 +1057,7 @@ extension HUD {
     /// Revoke permission on Stop, a new Prompt or a display change. Used before the next action
     /// can run, including when Stop and 解除 both occur between refreshes.
     func endDemonstration() {
+        caption.hide()
         demonstration = nil
         for path in [demonstrationPath, demonstrationShownPath] where exists(path) {
             try? FileManager.default.removeItem(atPath: path)
@@ -1085,10 +1086,12 @@ extension HUD {
         guard let demonstration, !hudHidden, panel.isVisible, !stopButton.isHidden,
               !actingLabel.isHidden || !compactActingMark.isHidden,
               borderTarget == 1, borderOpacity == 1, performingBorders.first?.isVisible == true else {
+            caption.hide()
             if exists(demonstrationShownPath) { try? FileManager.default.removeItem(atPath: demonstrationShownPath) }
             return
         }
         try? demonstration.write(toFile: demonstrationShownPath, atomically: true, encoding: .utf8)
+        caption.refresh(self, demonstration: demonstration)
     }
 
     /// Read the newest running tool's class for the badge. A tool class never grants control.

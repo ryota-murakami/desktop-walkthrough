@@ -452,6 +452,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastActivity: Activity?
     /// Request read at the start of this refresh. Only this request may get an acknowledgment.
     var demonstration: String?
+    let caption = Caption()
     /// `busy` of the bridge's state file: true while a turn runs, nil without a bridge.
     var modBusy: Bool?
     /// `turnId` of the running turn in `bridge/state.json` (nil when idle, absent, blank, or without a bridge):

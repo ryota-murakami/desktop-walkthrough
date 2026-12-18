@@ -37,6 +37,9 @@ Everything the skill shows on screen over the user's apps.
 The line that says what the agent is doing right now, with the buttons of the other surfaces.
 _Avoid_: toolbar
 
+**Caption**:
+One sentence in an orange frame beside a Demonstration target. A Caption takes no clicks or keys.
+
 **Explainer**:
 The panel of numbered pages that carry the reasoning.
 

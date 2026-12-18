@@ -667,6 +667,74 @@ else
 fi
 rm -rf "$bar_card"
 
+# Value: protects=issue 130, the Caption is visible at this target before the next click;
+#   fails_when=dw accepts an old receipt, loses the sentence or waits through Stop;
+#   seam=the HUD reads the request on the first sleep and writes its receipt on the second;
+#   no_claim=the panel's position and click-through, checked in the acting suite
+caption_hud() {
+  local ticks=0
+  demonstration_shown() { return 0; }
+  sleep() {
+    ticks=$((ticks + 1))
+    echo "$ticks" > "$DW_HOME/ticks"
+    case "${response:-}" in
+      stop) echo on > "$BRIDGE/stop" ;;
+      shown)
+        if [ "$ticks" = 2 ]; then
+          jq -r .id "$BRIDGE/caption.json" > "$BRIDGE/caption-shown"
+        fi ;;
+    esac
+  }
+  DW_DEMONSTRATION="test/act-1" cmd_say "$@"
+}
+# Arrange
+caption_home="$scratch/near a cell"
+mkdir -p "$caption_home/bridge"
+echo "並べ替え" > "$caption_home/step"
+echo old > "$caption_home/bridge/caption-shown"
+# Act
+DW_HOME="$caption_home" response=shown in_dw caption_hud --near -40.5,82,36,21 "金額で並べ替えます"
+# Assert
+if [ "$code" = 0 ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ] \
+  && [ "$(cat "$caption_home/ticks")" = 2 ] \
+  && jq -e --arg shown "$(cat "$caption_home/bridge/caption-shown")" \
+    '.id == $shown and .demonstration == "test/act-1" and .anchor == [-40.5,82,36,21] and .text == "金額で並べ替えます"' \
+    "$caption_home/bridge/caption.json" > /dev/null; then
+  pass "dw say --near waits for this Caption and keeps only the sentence beside the target"
+else
+  fail "dw say --near with a stale receipt ($code): $out"
+fi
+# A bad target or missing sentence must not replace the Status bar or the Caption.
+for bad in 1,2,3 1,2,-1,4 1,2,3,0 1,2,bad,4; do
+  DW_HOME="$caption_home" response=shown in_dw caption_hud --near "$bad" "次の操作です"
+  if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ]; then
+    pass "dw say --near refuses $bad before changing the line"
+  else
+    fail "dw say --near $bad ($code): $out"
+  fi
+done
+DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4
+empty_near=$code
+DW_HOME="$caption_home" in_dw cmd_say "取り込みます"
+if [ "$empty_near:$code" = 1:0 ] && [ ! -e "$caption_home/bridge/caption.json" ] \
+  && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 取り込みます' ]; then
+  pass "a Caption needs a sentence and ordinary dw say clears the previous Caption"
+else
+  fail "empty Caption ($empty_near) followed by dw say ($code): $out"
+fi
+DW_HOME="$caption_home" response=missing in_dw caption_hud --near 1,2,3,4 "金額を確認します"
+if [ "$code" = 1 ] && [[ "$out" == *"Caption"* ]] && [ ! -e "$caption_home/bridge/caption.json" ]; then
+  pass "dw say --near reports and withdraws a Caption the HUD could not show"
+else
+  fail "dw say --near without a display receipt ($code): $out"
+fi
+DW_HOME="$caption_home" response=stop in_dw caption_hud --near 1,2,3,4 "金額を確認します"
+if [ "$code" = 130 ]; then
+  pass "Stop interrupts dw say --near while it waits for the Caption"
+else
+  fail "Stop during dw say --near ($code): $out"
+fi
+
 # For a case of in_dw: a HUD runs and the user is typing a message in its Mirror (the typing flag), and dw's own gate
 # stands where in_dw puts a stand-in, so a command that goes through the gate waits here as it does for the user.
 # Then "$@"
@@ -1286,6 +1354,7 @@ act_refused() {
   fi
 }
 act_refused front w-10
+act_refused say --near 1,2,3,4 "金額を確認します"
 act_refused click-xy 40,50 --in w-10
 act_refused press return --in w-10
 act_refused code demo.php:3 --in w-10

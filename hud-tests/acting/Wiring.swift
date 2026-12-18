@@ -74,6 +74,7 @@ final class ActingCheck {
         // Last: it moves the bar to the top of the screen
         phaseLayout()
         phaseAnswers()
+        phaseCaption()
         return notChecked
     }
 
