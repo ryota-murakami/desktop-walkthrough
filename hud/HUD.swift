@@ -990,6 +990,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "ask.notify": if !settings.isOn(id), !askID.isEmpty { askNotifier.cancel(askID: askID) }
         case "stop.hotkey":
             stopHotKey.setEnabled(settings.isOn(id))
+            // A shortcut change leaves the sentence and activity intact, so refresh both hints here.
+            stopButton.setStopped(lastMode == "stopped", pending: displayedStopPending)
+            if let lastBadgeActivity { stateBadge.show(lastBadgeActivity) }
             layoutBarForHeight()
         case "hud.toggleKey": applyToggleKey()
         case "mirror.summonKey": applySummonMirrorKey()

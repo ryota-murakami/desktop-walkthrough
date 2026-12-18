@@ -55,6 +55,11 @@ extension ActingCheck {
             publish(statusPath, "古い説明")
             try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -240)], ofItemAtPath: statusPath)
             checkLine("古い説明")
+            // Simulate the previous hint without registering a system-wide shortcut in this check.
+            expect.equal(reach { !self.hud.stateBadge.isHidden && self.hud.lastBadgeActivity != nil }, true, "idle badge")
+            hud.stateBadge.toolTip = "セッションの状態：待機中（⌃⌥⌘S でいつでも止められます）"
+            hud.applySetting("stop.hotkey")
+            expect.equal(hud.stateBadge.toolTip?.contains("⌃⌥⌘S"), false, "idle hint updates without a new status")
             expect.equal(hud.label.mark, "（4 分前）", "age without a section flow")
             publish(flowPath, "注文の検索 → 保存")
             checkLine("注文の検索 → 保存")
@@ -123,6 +128,9 @@ extension ActingCheck {
             Session.act()
             expect.equal(reach { !self.hud.actingLabel.isHidden }, true, "acting plate")
             expect.equal(hud.stopButton.accessibilityLabel(), "エージェントを停止", "take the Mac back")
+            hud.stopButton.toolTip = "エージェントの処理を今すぐ止めます（⌃⌥⌘S でも止められます）"
+            hud.applySetting("stop.hotkey")
+            expect.equal(hud.stopButton.toolTip, "エージェントの処理を今すぐ止めます", "Stop hint updates during the same action")
             Session.endAct()
             Session.toolClass("other")
             expect.equal(reach { !self.hud.preparingLabel.isHidden }, true, "preparing plate")
@@ -134,6 +142,8 @@ extension ActingCheck {
             hud.toggleStop()
             checkLine("停止を送信中です。もう一度押すと再送します")
             expect.equal(hud.stopButton.accessibilityLabel(), "停止を再送", "retry")
+            hud.applySetting("stop.hotkey")
+            expect.equal(hud.stopButton.toolTip, "停止を再送", "shortcut changes keep the pending Stop action")
             expect.equal(hud.stopButton.isEnabled, true, "Stop stays available")
             Session.ack("stop")
             hud.updatePending()
