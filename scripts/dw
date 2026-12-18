@@ -1925,10 +1925,16 @@ note_opens_code() {
   return 1
 }
 
+# A failed Debug browser close leaves the records but dw end removes the HUD.
+# Both shutdown and a later retry explain where to collect the next approval.
+debug_close_retry() {
+  echo 'The Debug browser may still be open. Run dw start, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
+}
+
 # Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
 # of agent-desktop are exempt, and --headed in either position always requires the display.
 check_demonstration() {
-  local word
+  local word closing_browser=0
   case "${1:-}" in
     ask|wait-user|watch-inbox|gate|pause) end_demonstration; return ;;
     front|click-xy|press|focus-chat|code|layout|stage) ;;
@@ -1936,11 +1942,15 @@ check_demonstration() {
     note) note_opens_code "$@" || return 0 ;;
     term) case "${2:-}" in open|run|close) ;; check) end_demonstration; return ;; *) return 0 ;; esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
-      end) debug_has_browser || return 0 ;; *) return 0 ;; esac ;;
+      end) debug_has_browser || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
     clear|end)
       # Closing a running Debug browser or Terminal can change focus. Refuse before shutdown.
-      if ! debug_has_browser; then
+      if debug_has_browser; then
+        closing_browser=1
+      else
         [ "$1" = clear ] || return 0
+        # After dw end there is no HUD to approve a close. cmd_term_close clear leaves live windows open.
+        if [ ! -e "$BRIDGE/owner" ] && ! hud_alive; then return 0; fi
         local dir term_name
         for dir in "$DW_HOME"/term/*/; do
           [ -d "$dir" ] || return 0
@@ -1979,6 +1989,8 @@ check_demonstration() {
     *) return 0 ;;
   esac
   stop_gate
+  # A Debug browser close can change focus even after a failed shutdown. Keep the approval check.
+  if [ "$closing_browser" = 1 ] && [ ! -e "$BRIDGE/owner" ] && ! hud_alive; then die "$(debug_close_retry)"; fi
   DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
   demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
   touch -c "$BRIDGE/demonstration"
@@ -2170,12 +2182,33 @@ finish_prepared_step() {
   prepared_pid=""
 }
 
+# cmd_ask forwards input only for a Note or page whose source is "-". Like cmd_note and
+# cmd_explain, skip option values (including a title of "-") and use the last source.
+prepared_step_reads_stdin() {
+  local kind="$1" src=""
+  case "$kind" in note|explain) shift ;; *) return 1 ;; esac
+  while [ "$#" -gt 0 ]; do
+    case "$kind:$1" in
+      note:--local|explain:--local) shift 2 || return 1 ;;
+      explain:--title|explain:--page|explain:--record) shift ;;
+      note:--title|note:--anchor|note:--width|note:--in|note:--match|note:--step|note:--replace|\
+        note:--place|note:--planned|note:--step-key|note:--step-expect) shift ;;
+      note:--keep|note:--first|explain:--replace|explain:--back) ;;
+      explain:--progress) return 1 ;;
+      *) src="$1" ;;
+    esac
+    shift || return 1
+  done
+  [ "$src" = - ]
+}
+
 # Pass argv directly to one dw command. The parent's baseline predates even a very fast reply.
 run_prepared_step() {
   local result=0
   prepared_step_status || { prepared_step_error "$?"; return $?; }
+  # Bash gives a background job /dev/null by default. Only the cancellable child reads a supplied stream.
   DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
-    perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" &
+    perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" < "$prepared_input" &
   prepared_pid=$!
   printf '%s\n' "$prepared_pid" > "$BRIDGE/acting.$$" && mv -f "$BRIDGE/acting.$$" "$BRIDGE/acting"
   while kill -0 "$prepared_pid" 2>/dev/null; do
@@ -2191,7 +2224,7 @@ run_prepared_step() {
 # an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
 # With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
-  local next_step=() has_step="" prepared_pid="" DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
+  local next_step=() has_step="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -2223,6 +2256,14 @@ cmd_ask() {
         if [ -z "$has_step" ]; then
           printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$*" >&2
           return 2
+        fi
+        if prepared_step_reads_stdin "$@"; then
+          # A background process group must never try to read from the user's terminal.
+          if [ -t 0 ]; then
+            echo "dw wait-user: --then $1 - needs redirected input. Fix: use a pipe, a heredoc or a Markdown file." >&2
+            return 2
+          fi
+          prepared_input=/dev/stdin
         fi
         next_step=("$@"); break ;;
       # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
@@ -3066,7 +3107,7 @@ cmd_term_close() {
   fi
   term_busy && die "terminal '$term_name' is still running a command"
   if [ "${1:-}" = clear ] && [ -z "$DW_DEMONSTRATION" ]; then
-    # A busy command may have finished since check_demonstration.
+    # The walkthrough ended already or a busy command finished since check_demonstration.
     echo "terminal '$term_name' stays open. You can close it in Terminal."
     return 0
   fi
@@ -5729,6 +5770,12 @@ debug_cookie() {
 place_window() {
   local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured="" limit
   local fit_bottom="${5:-}" requested_y
+  local fit_hint="" move_hint=" (on another desktop? run: dw front $id)"
+  # Only automatic fitting passes the Dock edge. Repeating dw front would try the same fit.
+  if [ -n "$fit_bottom" ]; then
+    fit_hint=". Leave full screen or choose Layout > 解除（前の配置に戻す）, then retry."
+    move_hint="$fit_hint"
+  fi
   read -r x y width height <<< "$2"
   # fit_window prefers the old lower edge but allows a minimum height down to the Dock.
   # Explicit placement must stay within the requested frame (the Debug browser has a Note below).
@@ -5736,7 +5783,7 @@ place_window() {
   requested_y="$y"
   if [[ "$edges" == *" "* ]]; then
     measured=1
-    [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock"
+    [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock$fit_hint"
   fi
   # Shrink before moving under the bar. AppKit can refuse to shrink a window once a move
   # put its lower edge behind the Dock. A shorter window may only grow after the move.
@@ -5757,9 +5804,9 @@ place_window() {
       [ "$(layout_top "" edges)" = "$edges" ] || die "Default Layout changed while placing $id"
       yield_to_user
       [ -n "$y" ] || die "cannot read the frame of $id"
-      [ "$y" -ge "${edges%% *}" ] || die "no room for $id between the Status bar and the Dock"
+      [ "$y" -ge "${edges%% *}" ] || die "no room for $id between the Status bar and the Dock$fit_hint"
     fi
-    ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id (on another desktop? run: dw front $id)"
+    ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id$move_hint"
     # No measured frame from this HUD: keep the original stage and layout behavior.
     if [ -z "$measured" ]; then
       yield_to_user
@@ -5779,7 +5826,7 @@ place_window() {
     [ "$frame" = ok ] && return 0
     [ "$attempt" = 3 ] || sleep 0.3
   done
-  echo "$mode: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size" >&2
+  echo "$mode: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size$fit_hint" >&2
   return 1
 }
 
@@ -6883,7 +6930,12 @@ cmd_end() {
     # IDE's calls (minutes at worst), it would keep every other dw command and the HUD's hooks waiting
     hold_lock "$BRIDGE/bridge.lock" 6 || return 1
     release_lock 6
-    debug_end || { cleanup_failed=1; echo "dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again" >&2; }
+    if ! debug_end; then
+      cleanup_failed=1
+      echo "dw: dw debug end could not end everything (see above). The walkthrough will end." >&2
+      if debug_has_browser; then debug_close_retry >&2
+      else echo "Run dw debug end again." >&2; fi
+    fi
     debug_ended=1
   fi
   # Acquire bridge.lock (fd 6) before dismantling the HUD or removing ownership files so a concurrent

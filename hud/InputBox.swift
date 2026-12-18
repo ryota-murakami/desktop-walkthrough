@@ -45,12 +45,11 @@ final class InputTextView: NSTextView {
     /// Note what the box must know about the key before the input method gets it: an input method that
     /// confirms a conversion and then hands the same Return on leaves no composition behind to ask about.
     override func keyDown(with event: NSEvent) {
-        composingAtKeyDown = hasMarkedText()
-        keyEvent = event
-        // Any key but Esc ends the wait for the second Esc
+        box?.beginInput(isEscape: event.keyCode == UInt16(kVK_Escape))
         if event.keyCode == UInt16(kVK_Tab), event.modifierFlags.contains(.shift),
            !hasMarkedText(), box?.focusAnswers() == true { return }
-        if event.keyCode != UInt16(kVK_Escape) { box?.endEscWait() }
+        composingAtKeyDown = hasMarkedText()
+        keyEvent = event
         super.keyDown(with: event)
         keyEvent = nil
         composingAtKeyDown = false
@@ -58,14 +57,14 @@ final class InputTextView: NSTextView {
 
     /// A click in the box ends the wait for the second Esc.
     override func mouseDown(with event: NSEvent) {
-        box?.endEscWait()
+        box?.beginInput()
         super.mouseDown(with: event)
     }
 
     /// A key equivalent (Command-A, Command-C) is a key too: it ends the wait for the second Esc. Such a key
     /// goes to the menu and never comes through {@link keyDown}, so Esc, Command-A, Esc cleared the Draft.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, event.keyCode != UInt16(kVK_Escape) { box?.endEscWait() }
+        if window?.firstResponder === self { box?.beginInput(isEscape: event.keyCode == UInt16(kVK_Escape)) }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -243,7 +242,7 @@ final class InputSurface: HoverCursorView {
     /// into a line that left the box.
     override func mouseDown(with event: NSEvent) {
         guard let textView, isOverText(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
-        textView.box?.endEscWait()
+        textView.box?.beginInput()
         window?.makeFirstResponder(textView)
         let visible = textView.visibleRect
         let point = textView.convert(event.locationInWindow, from: nil)
@@ -425,6 +424,8 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// Stop the running turn (`HUD.requestStop`).
     var onInterrupt: () -> Void = {}
     var focusAnswers: () -> Bool = { false }
+    /// Only the latest Shift+Tab may transfer focus when WebKit answers.
+    var pendingAnswerFocus: UUID?
     /// Give the keyboard back to the app the user came from (`HUD.returnMirrorFocus`).
     var onRelease: () -> Void = {}
     /// The text view took or lost the place of first responder.
@@ -691,9 +692,10 @@ final class InputBox: NSView, NSTextViewDelegate {
         return true
     }
 
-    /// The wait for the second Esc ends without a clear (a key, a click). Called by {@link InputTextView}.
-    func endEscWait() {
-        guard rule.awaitsSecondEsc(now: clock()) else { return }
+    /// The Input box's next key or click supersedes Shift+Tab. Only Esc can finish a double Esc.
+    func beginInput(isEscape: Bool = false) {
+        pendingAnswerFocus = nil
+        guard !isEscape, rule.awaitsSecondEsc(now: clock()) else { return }
         rule.endEscWait()
         refresh()
     }
@@ -843,6 +845,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     /// {@link InputTextView.insertText} at once, ahead of the box's own look at the text, which by then may find
     /// the next composition open.
     func textSettled() {
+        pendingAnswerFocus = nil
         noteDraft(text: textView.string, isComposing: false, now: clock())
     }
 
@@ -964,6 +967,7 @@ final class InputBox: NSView, NSTextViewDelegate {
     ///
     /// @param isFirstResponder - The text view's new state, nil when only the Mirror's key state changed.
     func keyboardChanged(isFirstResponder: Bool? = nil) {
+        pendingAnswerFocus = nil
         if let isFirstResponder {
             hasFirstResponder = isFirstResponder
             onKeyboardChange(isFirstResponder)

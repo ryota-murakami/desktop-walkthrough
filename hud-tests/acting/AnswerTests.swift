@@ -1,8 +1,17 @@
 // Real reading card, native Input box and built Mirror page. Only the Bridge is a stand-in.
 import AppKit
+import Carbon.HIToolbox
 import WebKit
 
 extension ActingCheck {
+    /// Exercise the Input box's keyDown path in the Answers checks without posting a system key.
+    private func shiftTabInInputBox() {
+        guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+            windowNumber: hud.mirror.windowNumber, context: nil, characters: "\u{19}", charactersIgnoringModifiers: "\t",
+            isARepeat: false, keyCode: UInt16(kVK_Tab)) else { return }
+        hud.inputBox.textView.keyDown(with: key)
+    }
+
     /// Inspect the rendered document in the HUD's own web view, after WebKit has painted twice.
     func answerPage(_ expression: String) -> String {
         var value: String?
@@ -117,6 +126,39 @@ extension ActingCheck {
             _ = hud.inputBox.press(.escape(isRepeat: false))
             expect.equal(mtime(controlPath) == control, true, "no stop")
             expect.equal(hud.inputBox.hasFirstResponder, false, "Esc released the box")
+        }
+
+        // Value: protects=the first question before an Answer exists (#96)
+        //   fails_when=Shift+Tab blurs the box, removes its question or changes Esc into Stop
+        //   no_claim=the system dispatching the key to the Mirror
+        report.test("W259", "Shift+Tab without an Answer keeps 質問, the Draft and the keyboard in the Input box") { expect in
+            // Arrange
+            let oldKey = hud.mirrorIsKey
+            hud.mirrorIsKey = { true }
+            let box = hud.inputBox
+            defer {
+                box.textView.insertText("", replacementRange: NSRange(location: 0, length: box.text.utf16.count))
+                hud.mirror.makeFirstResponder(nil)
+                hud.mirrorIsKey = oldKey
+                hud.updateTypingFlag()
+            }
+            hud.askQuestionTapped()
+            box.textView.insertText("説明して", replacementRange: box.textView.selectedRange())
+            expect.equal(answerPage("!!document.querySelector('.answers')"), "false", "no Answers area yet")
+            expect.equal(hud.modBusy == true && exists(typingPath), true, "busy turn and active typing")
+
+            // Act
+            shiftTabInInputBox()
+            let stayed = box.hasFirstResponder && exists(typingPath)
+            _ = answerPage("document.readyState")
+
+            // Assert
+            expect.equal(stayed && box.hasFirstResponder && exists(typingPath), true, "no temporary focus loss")
+            expect.equal(box.text, "説明して", "unchanged Draft")
+            expect.equal(box.textView.placeholder, "質問を書く（Enter で送信・Esc で戻る）", "question placeholder")
+            expect.equal(hud.askAnswerLine.title, "ミラーで質問を書いています", "card still shows the question")
+            expect.equal(box.isBusy(), false, "Esc still leaves the question instead of stopping the turn")
+            expect.equal(exists(askWaiterPath) && !exists(inboxPath), true, "wait stays open without sending")
         }
 
         // Value: protects=the next reading card when chat stays in front (#96)
@@ -234,6 +276,48 @@ extension ActingCheck {
             restarted.refresh(hud)
             expect.equal(sounds, ["answer"], "no second sound on restart")
             expect.equal(restarted.unread.isEmpty, true, "read after restart")
+            // The restart probe sent its own document to this WebKit page. Restore the HUD's selection
+            // now so the next refresh won't replace the focused Answers area during Shift+Tab.
+            hud.answers.refresh(hud)
+            expect.equal(answerPage("document.querySelector('.answers')?.dataset.open"), "true", "the HUD's selected Answer is open again")
+        }
+
+        // Value: protects=keyboard access to Answers over the frontmost chat (#96)
+        //   fails_when=the focus transfer conceals the Mirror or a delayed request takes focus back
+        //   no_claim=an OS activation or global shortcut
+        report.test("W258", "Shift+Tab reaches the Answer over chat and respects a later request for the Input box") { expect in
+            // Arrange
+            let oldFront = hud.isClaudeInFront, oldKey = hud.mirrorIsKey
+            hud.isClaudeInFront = { true }
+            hud.mirrorIsKey = { true }
+            defer {
+                hud.mirror.makeFirstResponder(nil)
+                hud.mirrorIsKey = oldKey
+                hud.isClaudeInFront = oldFront
+                hud.refresh()
+            }
+            hud.summonMirror()
+            expect.equal(answerPage("!!document.querySelector('.answers')"), "true", "the reply is present")
+            expect.equal(hud.inputBox.hasFirstResponder && exists(typingPath), true, "summoned over chat")
+
+            // Act. A second summon while WebKit checks for an Answer wins.
+            shiftTabInInputBox()
+            hud.summonMirror()
+            _ = answerPage("document.readyState")
+            expect.equal(hud.inputBox.hasFirstResponder, true, "the later summon keeps the keyboard")
+            shiftTabInInputBox()
+            let moved = reach { !self.hud.inputBox.hasFirstResponder }
+            hud.refresh()
+
+            // Assert
+            expect.equal(moved && !exists(typingPath), true, "the empty Input box released the keyboard")
+            expect.equal(answerPage("document.activeElement?.matches('.answers')"), "true", "focused Answer")
+            expect.equal(hud.mirror.alphaValue > 0 && !hud.mirror.ignoresMouseEvents, true, "visible after refresh")
+            hud.isClaudeInFront = { false }
+            hud.refresh()
+            hud.isClaudeInFront = { true }
+            hud.refresh()
+            expect.equal(hud.mirror.alphaValue, 0, "returning to the chat conceals the Mirror as usual")
         }
 
         // Value: protects=delivery warnings for an unacknowledged Prompt after disconnection (#96);

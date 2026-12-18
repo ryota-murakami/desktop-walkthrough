@@ -586,6 +586,11 @@ prepared_wait() {
   cat > "$next/scripts/dw" <<'STEP'
 #!/bin/bash
 printf '%s\n' "$@" > "$DW_HOME/received"
+if [ -e "$DW_HOME/read-input" ]; then
+  # Stand in for the source read. An open pipe keeps the child here until Stop.
+  cat > "$DW_HOME/input" || exit 1
+  touch "$DW_HOME/published"
+fi
 if [ -f "$DW_HOME/hold" ]; then
   # A slow backend can ignore TERM. It must never get as far as publishing after Stop.
   trap '' TERM
@@ -607,7 +612,30 @@ STEP
   esac
   # A stub child shares scripts/tools but has no way to touch a real HUD.
   ln -s "$PWD/scripts/tools" "$next/scripts/tools"
-  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2 scripts/dw wait-user --read read --then note "one; two" >"$next/out" 2>&1 &
+  local -x DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2
+  local wait_for_press=(scripts/dw wait-user --read read --then)
+  case "$action" in
+    note-heredoc|explain-pipe|title-dash|pause-input|stop-read) touch "$next/read-input" ;;
+  esac
+  case "$action" in
+    note-heredoc)
+      "${wait_for_press[@]}" note - --title "a Note" >"$next/out" 2>&1 <<'NOTE' &
+one; two
+  $three
+NOTE
+      ;;
+    explain-pipe)
+      printf '# A page\n\n次へ' | "${wait_for_press[@]}" explain --title "a page" - >"$next/out" 2>&1 & ;;
+    title-dash)
+      "${wait_for_press[@]}" note "a Note" --title - <<<"unrelated" >"$next/out" 2>&1 & ;;
+    pause-input)
+      "${wait_for_press[@]}" pause demo <<<"unrelated" >"$next/out" 2>&1 & ;;
+    stop-read)
+      # Hold the writer open without sending text. The card must open before the first byte.
+      mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
+      "${wait_for_press[@]}" note - <"$next/pipe" 9>&- >"$next/out" 2>&1 & ;;
+    *) "${wait_for_press[@]}" note "one; two" >"$next/out" 2>&1 & ;;
+  esac
   pid=$!
   for ((i=0; i<80; i++)); do [ -s "$next/ask.json" ] && break; /bin/sleep 0.02; done
   id=$(jq -r .id "$next/ask.json" 2>/dev/null)
@@ -623,11 +651,19 @@ STEP
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
   # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
   #   fails_when=a backend that ignores TERM outlives the wait; no_claim=physical button delivery time
-  if [ "$action" = during ] || [ "$action" = inbox ]; then
-    for ((i=0; i<60; i++)); do [ -s "$next/backend" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+  if [ "$action" = during ] || [ "$action" = inbox ] || [ "$action" = stop-read ]; then
+    for ((i=0; i<60; i++)); do
+      if [ -s "$next/bridge/acting" ] && { [ -s "$next/backend" ] || [ -e "$next/input" ]; }; then break; fi
+      /bin/sleep 0.02
+    done
     sent=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time')
-    if [ "$action" = during ]; then echo on > "$next/bridge/stop"
-    else echo new > "$next/bridge/inbox.jsonl"
+    if [ "$action" = inbox ]; then echo new > "$next/bridge/inbox.jsonl"
+    else echo on > "$next/bridge/stop"
+    fi
+    if [ "$action" = stop-read ]; then
+      # Bound even a regression that reads the pipe before starting the child.
+      for ((i=0; i<30; i++)); do kill -0 "$pid" 2>/dev/null || break; /bin/sleep 0.02; done
+      exec 9>&-
     fi
   fi
   wait "$pid"; status=$?
@@ -635,6 +671,12 @@ STEP
   [ ! -f "$next/bridge/acting" ] || return 1
   case "$action" in
     accepted) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two' ] && grep -q '✅ 次へ' "$next/out" ;;
+    note-heredoc) [ "$status" = 0 ] && printf '%s\n' 'one; two' '  $three' | cmp -s - "$next/input" ;;
+    explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" ;;
+    title-dash|pause-input) [ "$status" = 0 ] && [ -f "$next/input" ] && [ ! -s "$next/input" ] ;;
+    stop-read)
+      elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
+      [ "$status" = 130 ] && [ -e "$next/input" ] && [ ! -e "$next/published" ] && [ "$elapsed" -le 500 ] ;;
     during|inbox)
       elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
       if [ -s "$next/backend" ] && ! kill -0 "$(cat "$next/backend")" 2>/dev/null &&
@@ -645,7 +687,8 @@ STEP
     *) [ "$status" = "$2" ] && [ ! -e "$next/received" ] && grep -q 'the --then step did not run' "$next/out" ;;
   esac
 }
-for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76'; do
+for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' \
+  'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
@@ -1798,6 +1841,28 @@ act_refused term run ls
 act_refused term close
 act_refused debug attach app
 act_refused debug layout w-10 w-11
+# Value: protects=issue 93, retrying a Debug browser close after dw end removed the HUD
+#   fails_when=a retry can take focus without approval or directs the agent to an absent Prompt card
+#   seam=the actual dispatcher check with both kinds of Debug browser record
+#   no_claim=the IDE's response after the user approves
+retry_home="$scratch/after-debug-end"
+mkdir -p "$retry_home/debug" "$retry_home/bridge"
+for browser_kind in managed ide; do
+  if [ "$browser_kind" = managed ]; then
+    echo '{}' > "$retry_home/debug/browser.json"
+  else
+    rm -f "$retry_home/debug/browser.json"
+    echo '{"demo":{"ideBrowserProfile":"test"}}' > "$retry_home/debug/sessions.json"
+  fi
+  for retry in debug clear end; do
+    retry_args=("$retry")
+    if [ "$retry" = debug ]; then retry_args+=(end demo); fi
+    DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
+    if [ "$code" = 1 ] && [[ "$out" == *"dw start"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
+      pass "dw ${retry_args[*]} explains how to approve the Debug browser close after dw end ($browser_kind)"
+    else fail "dw ${retry_args[*]} after dw end ($browser_kind): $code $out"; fi
+  done
+done
 act_refused ad --headed click @e2
 act_refused ad snapshot --headed
 # Waiting hands the Mac back even if the caller just got approval. Another approval cannot fix these flags.
@@ -2831,7 +2896,13 @@ clear_terminal_record() {
   fi
   start_stand_ins cmd_clear
 }
-for scenario in stale blocked finished idle; do
+# After dw end the HUD cannot collect a new approval. Keep the window and tell the owner how to close it.
+DW_HOME="$scratch/end-open" scenario=ended in_dw clear_terminal_record
+if [ "$code" = 0 ] && [ -f "$scratch/end-open/term/main/window" ] && [ ! -e "$scratch/end-open/closed" ] &&
+  [[ "$out" == *"stays open. You can close it in Terminal."* ]] && [[ "$out" != *"dw act"* ]]; then
+  pass "dw clear after dw end keeps an idle terminal open and offers a usable next step"
+else fail "dw clear after dw end with an idle terminal: $code $out"; fi
+for scenario in stale blocked finished idle unapproved; do
   # Arrange
   clear_home="$scratch/clear-$scenario"
   mkdir -p "$clear_home/term/main" "$clear_home/bridge"
@@ -2854,6 +2925,9 @@ for scenario in stale blocked finished idle; do
   elif [ "$scenario" = idle ] && [ "$code" = 0 ] && [ ! -e "$clear_home/term/main" ] &&
     [ ! -e "$clear_home/bridge/owner" ] && [ -f "$clear_home/closed" ]; then
     pass "dw clear closes an idle terminal during a demonstration and ends the walkthrough"
+  elif [ "$scenario" = unapproved ] && [ "$code" = 1 ] && [ -f "$clear_home/term/main/window" ] &&
+    [ -f "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ] && [[ "$out" == *"dw act"* ]]; then
+    pass "dw clear requires approval before closing an idle terminal in a walkthrough"
   else
     fail "dw clear ($scenario terminal, exit $code): $out"
   fi
@@ -9518,6 +9592,7 @@ measured_windows() {
         echo "$*" >> "$scratch/stage-moves"
         if [ "$scenario" = stop ]; then echo on > "$BRIDGE/stop"; fi
         if [ "$scenario" = off ]; then layout_file "" "$$" true; fi
+        if [ "$scenario:$1" = immovable:move-window ]; then return 1; fi
         if [ "$scenario" = refused ] || [ "$scenario:$1" = fixed:resize-window ]; then return 0; fi
         local b="$7"
         # A resizable window can stop at a minimum height above the requested one.
@@ -9610,6 +9685,36 @@ window_by_dock() {
   shift 2
   "$@"
 }
+
+# Value: protects=issue 104, a refused automatic fit tells the reader how to make room before retrying;
+#   fails_when=dw front recommends itself, the refusal becomes a success or dw stage loses its desktop hint;
+#   seam=measured_windows rejects the move, ignores the frame or keeps a minimum height;
+#   no_claim=which of these a full-screen app reports
+in_dw measured_windows immovable cmd_front w-42
+if [ "$code" = 1 ] && [[ "$out" == *"cannot move w-42"*"full screen"*"Layout > 解除（前の配置に戻す）"* ]] \
+    && [[ "$out" != *"dw front"* ]]; then
+  pass "dw front explains how to retry a failed move without recommending itself"
+else
+  fail "dw front when the move fails (exit $code): $out"
+fi
+in_dw measured_windows refused cmd_front w-42
+if [ "$code" = 1 ] && [[ "$out" == *"w-42 is 816x997 at 38,30"*"full screen"*"Layout > 解除（前の配置に戻す）"* ]]; then
+  pass "dw front gives the actual frame and a remedy when the app ignores placement"
+else
+  fail "dw front when the app ignores placement (exit $code): $out"
+fi
+in_dw measured_windows fixed window_by_dock 600 997 fit_window w-7
+if [ "$code" = 1 ] && [[ "$out" == *"no room for w-7"*"full screen"*"Layout > 解除（前の配置に戻す）"* ]]; then
+  pass "automatic fitting gives a remedy when the app cannot shrink enough"
+else
+  fail "automatic fit with a fixed height (exit $code): $out"
+fi
+in_dw measured_windows immovable cmd_stage w-42
+if [ "$code" = 1 ] && [ "$out" = "dw: cannot move w-42 (on another desktop? run: dw front w-42)" ]; then
+  pass "dw stage keeps the desktop hint when its move fails"
+else
+  fail "dw stage when the move fails (exit $code): $out"
+fi
 
 # Value: protects=issue 104: keep the top if the app can shrink, else move up by only the excess;
 #   fails_when=dw repeats a resize the app refused or uses its original height after a partial resize;
