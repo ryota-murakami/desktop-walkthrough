@@ -107,7 +107,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 - A wait that may outlast a foreground call lists the record's `README.md` append first, before any `$DW` line (`printf '%s\n' '<note>' >> "<record>/README.md"`), then the wait as the last command of a background task (`$DW wait-user --read "…" --until-answered`), with nothing after it. It has no time limit; the task's exit status is the answer. Read it in a call that does nothing else, then act. After a 76, `$DW wait-user --wait --until-answered`. Once it runs, end the turn.
 - Answer a question from the user in text first, in two to five sentences, before any command; a demonstration on the app comes after, when it adds something.
 - A walkthrough runs in a session of its own; on Claude Code `$DW effort` sets how hard you think during it (`medium` by default).
-- A press is acknowledged for you: the bar shows it on its way, then that it arrived, and its line completes at your first tool call. Make that first action a quick `$DW say` of what you understood, before any long preparation.
+- A press is acknowledged for you: the bar shows it on its way, then that it arrived, and its line completes at your first tool call. If the Prompt card stays open, follow the feedback rule above. Once it closes, acknowledge the press with a quick `$DW say` before any long preparation.
 
 ## Rules for acting
 
