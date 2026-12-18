@@ -41,6 +41,8 @@ export function resolvePaths(customHome?: string): BridgePaths {
     control: path.join(bridge, 'control.jsonl'),
     controlOffset: path.join(bridge, 'control.offset'),
     stop: path.join(bridge, 'stop'),
+    stopAt: path.join(bridge, 'stop-at'),
+    stopLock: path.join(bridge, 'stop.lock'),
     owner: path.join(bridge, 'owner'),
     harness: path.join(bridge, 'harness'),
     watchGen: path.join(bridge, 'watch.gen'),
@@ -161,6 +163,36 @@ export function isHudAlive(p: BridgePaths, now = Date.now()): boolean {
 /** True when `bridge/stop` is explicitly `"on"`. */
 export function isStopOn(p: BridgePaths): boolean {
   return readTrimmed(p.stop) === 'on'
+}
+
+/**
+ * Lift an earlier Stop after a typed Prompt reaches Antigravity or the idle watcher.
+ *
+ * The HUD takes stop.lock to write both files. Like hold_lock in scripts/dw, Perl locks an
+ * inherited descriptor and this process keeps it open through the last write.
+ * @param promptAt - Milliseconds since 1970. Missing times keep the older HUD's behavior.
+ * @throws If the lock or the switch is unavailable. The caller keeps the delivered Prompt's ack.
+ */
+export function liftStop(p: BridgePaths, promptAt: number | undefined): void {
+  // Nothing to lift: do not take a lock or rewrite the switch for a normal delivery.
+  if (!isStopOn(p)) return
+  const fd = fs.openSync(p.stopLock, 'a+', 0o600)
+  try {
+    execFileSync(
+      'perl',
+      ['-MFcntl=:flock', '-e', 'open(my $held, "+<&=", 3) or die $!; flock($held, LOCK_EX) or die $!;'],
+      { stdio: ['ignore', 'ignore', 'pipe', fd], timeout: 2000 },
+    )
+    if (!isStopOn(p)) return
+    // Stop wins a tie. A failed read of an existing timestamp must leave the switch on.
+    if (promptAt !== undefined && fs.existsSync(p.stopAt)) {
+      const at = Number(fs.readFileSync(p.stopAt, 'utf8'))
+      if (!Number.isFinite(at) || at >= promptAt) return
+    }
+    atomicWrite(p.stop, 'off')
+  } finally {
+    fs.closeSync(fd)
+  }
 }
 
 /** True while a live HUD holds the `typing` flag (user typing in the Mirror input box). */
