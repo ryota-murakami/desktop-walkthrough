@@ -4026,6 +4026,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
       ).stdout
 
     // Act
+    const go = answerTo('$DW go demo && $DW front Safari')
     const chained = answerTo('$DW start --name demo && $DW front Safari')
     const alone = answerTo('$DW start --name demo')
     const chainedBySubagent = fromSubagent('$DW start --name demo && $DW front Safari')
@@ -4037,6 +4038,7 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
       reason:
         'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
     }
+    expect(go).toEqual(refusal)
     expect(chained).toEqual(refusal)
     expect(alone).toBeNull()
     expect(chainedBySubagent).toEqual(refusal)

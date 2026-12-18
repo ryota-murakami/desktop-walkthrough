@@ -10,6 +10,7 @@
 #   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
 #                                  by itself: the list and the last hand-over, or with NAME the text of one file
 #   build [--background]           prepare the HUD and the Explainer libraries before the first request
+#   go NAME                        start a record or restore it and check the environment in the background
 #   start [--name NAME]            build + launch the HUD, start an agent-desktop session, report the environment;
 #                                  the walkthrough is recorded under ~/.config/desktop-walkthrough/walkthroughs/NAME
 #   resume NAME                    take up a paused walkthrough: start, keep recording into NAME, and put its pages
@@ -3651,6 +3652,7 @@ explain_code_run() {
   fi
   trap 'rm -rf "$CODE_WORK"' EXIT
   CODE_GEN=$(code_gen)
+  [ -z "${RESTORE_GEN:-}" ] || [ "$CODE_GEN" = "$RESTORE_GEN" ] || return 0
   deadline="${CODE_DEADLINE:-$(code_deadline_now)}"
   printf '%s\n' "$links" > "$CODE_WORK/links.tsv"
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
@@ -5716,6 +5718,62 @@ cmd_effort() {
   echo "effort: $(effort_setting)"
 }
 
+# A delayed doctor must not delay the first page, or report a previous walkthrough's problems.
+# The generation is checked while holding the same lock as cmd_start and cmd_end.
+go_checks() (
+  local generation="$1" tmp doctor windows ide
+  tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  ( doctor_debug() { :; }; cmd_doctor ) >"$tmp/doctor" 2>&1 & doctor=$!
+  cmd_windows >"$tmp/windows" 2>/dev/null & windows=$!
+  doctor_debug >"$tmp/ide" 2>&1 & ide=$!
+  wait "$doctor"; wait "$windows"; wait "$ide"
+  {
+    printf 'windows: %s\n' "$(awk 'END {print NR}' "$tmp/windows")"
+    grep -E 'PhpStorm|debugger|^✗' "$tmp/ide" | head -2
+    grep -E '^✗|^• permission' "$tmp/doctor" | head -4
+  } >"$tmp/report"
+  hold_lock "$BRIDGE/bridge.lock" 6 || return 1
+  [ "$(read_trimmed "$BRIDGE/watch.gen")" = "$generation" ] || return 0
+  mv -f "$tmp/report" "$DW_HOME/go-report"
+  if grep -E '^✗|^• permission' "$DW_HOME/go-report" >"$tmp/notice"; then
+    mv -f "$tmp/notice" "$DW_HOME/go-notice"
+  fi
+)
+
+# Claim a warning by rename. A concurrent command cannot show it again.
+go_notice() {
+  local claimed="$DW_HOME/.go-notice.$$" warning
+  [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null || return 0
+  while IFS= read -r warning; do
+    printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
+  done < "$claimed"
+  rm -f "$claimed"
+}
+
+# The Explainer reports a restored page just as it reports a new one. A closed panel stays
+# closed, and in that case its missing render mark must never count as a first page.
+time_restored_page() {
+  local generation="$1" build="$2" i
+  for ((i=0; i<200; i++)); do
+    [ "$(read_trimmed "$BRIDGE/watch.gen")" = "$generation" ] || return 0
+    if [ -f "$TIMING/pages/$build" ]; then timing_page_shown front "$build.json"; return 0; fi
+    sleep 0.05
+  done
+}
+
+# The only start choice the agent needs. Validate paths and build before touching a live HUD.
+cmd_go() {
+  local name="${1:-}" go=1
+  if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
+    echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
+  fi
+  doctor_tools || return 3
+  hud_build || return 3
+  vendor_present || explain_vendor
+  if [ -f "$RECORDS/$name/journal.md" ]; then cmd_resume "$name"; else cmd_start --name "$name"; fi
+}
+
 cmd_start() {
   need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
   local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
@@ -5752,6 +5810,7 @@ cmd_start() {
   fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
@@ -5769,8 +5828,10 @@ cmd_start() {
   end_ad_session
   # 6>&-: agent-desktop starts a process for the session that outlives this command. With the bridge lock's
   # descriptor it would hold the lock from then on, and no later dw end could take it
-  session=$(agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null 6>&- | jq -r '.data.session_id // empty')
-  echo "$session" > "$DW_HOME/ad_session"
+  # Session startup can run while the HUD opens. Collect its id before releasing bridge.lock.
+  local session_job
+  (agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq -r '.data.session_id // empty') >"$DW_HOME/ad_session" 6>&- &
+  session_job=$!
   harness=$(detect_harness)
   if [ "$harness" = "antigravity" ]; then
     agent_label="Antigravity"
@@ -5818,10 +5879,41 @@ cmd_start() {
   printf '%s' "$agent_label" > "$DW_HOME/agent_label"
   printf '%s' "$agent_app" > "$DW_HOME/agent_app"
   if launch_hud; then hud_started=1; fi
+  wait "$session_job" || true
+  session=$(read_trimmed "$DW_HOME/ad_session")
   # Every walkthrough is recorded; without a name the folder is named after the time it started
   record="$RECORDS/${name:-$(date +%Y-%m-%d-%H%M)}"
   record_init "$record"
   set_record_dir "$record"
+  if [ "${go:-}" = 1 ]; then
+    if [ "$hud_started" != 1 ]; then
+      release_lock 6
+      echo "dw go: the HUD did not start. Fix: see $DW_HOME/hud.log." >&2; return 3
+    fi
+    echo "hud:      running (pid $(read_trimmed "$DW_HOME/hud.pid"))"
+    echo "record:   $record"
+    if [ -z "$restore" ]; then echo "new:      no pages restored"; fi
+    echo "owner:    ${owner:-unknown} ${chat:+chat window w-$chat (never send input there)}"
+    [ -n "$session" ] || echo "session:  agent-desktop did not start. Fix: run dw doctor."
+    if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
+    if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
+      echo "rules:    bridge loaded, wait for the rules before acting"
+    else
+      rules_line "$bridge" "$sid"
+    fi
+    echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
+    go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
+    if [ -n "$restore" ]; then
+      if [ -n "${RESTORED_BUILD:-}" ]; then
+        time_restored_page "$watch_gen" "$RESTORED_BUILD" </dev/null >/dev/null 2>&1 6>&- &
+      fi
+      local RESTORE_GEN
+      RESTORE_GEN="$(code_gen)"
+      explain_restore_code </dev/null >/dev/null 2>&1 6>&- &
+    fi
+    release_lock 6
+    return 0
+  fi
   # Release bridge.lock (fd 6) only after HUD launch and record initialization complete so a concurrent
   # cmd_end cannot remove ownership or record_dir mid-startup.
   release_lock 6
@@ -5876,7 +5968,7 @@ cmd_start() {
 # current. Sets RESTORED_COUNT and RESTORED_LAST. Called by start (for resume) before the HUD launches.
 explain_restore() {
   local dir="$1" page n title step problems stand_in sections restored=""
-  RESTORED_COUNT=0; RESTORED_LAST=0
+  RESTORED_COUNT=0; RESTORED_LAST=0; RESTORED_BUILD=""
   explain_vendor
   mkdir -p "$EXPLAIN/pages"
   printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json"
@@ -5901,7 +5993,8 @@ explain_restore() {
     title=$(record_title "$dir" "$n" "$page" hud "$page" "$sections")
     step=$(record_section "$dir" "$n" "$sections")
     : > "$problems"
-    if ! explain_build "$n" "$title" "$step" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")" "$n" hud "$problems"; then
+    RESTORED_BUILD=$(/usr/bin/uuidgen)
+    if ! explain_build "$n" "$title" "$step" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")" "$n" hud "$problems" "$RESTORED_BUILD"; then
       # Named by number: the file name comes from the page's title, which is not printed unchecked
       explain_problems "page $n" "$problems" >&2
       # The page keeps its number and its place in the index with a stand-in saying what is wrong:
@@ -5909,7 +6002,7 @@ explain_restore() {
       # Headed by its number: the title (a given one may hold a marker) stays the page's title only
       printf '# 解説 %s\n\nこのページは、目印（`<!-- hud-only -->` など）の対応が崩れているため表示できません。直したページを `dw explain <file> --page %s` で表示し直します。\n' \
         "$n" "$n" > "$stand_in"
-      if ! explain_build "$n" "$title" "$step" "$stand_in" "$n"; then
+      if ! explain_build "$n" "$title" "$step" "$stand_in" "$n" hud /dev/null "$RESTORED_BUILD"; then
         # Not even the stand-in could be built: the number is listed all the same
         jq --argjson n "$n" --arg title "$title" --arg step "$step" --arg file "$(printf 'pages/%03d.html' "$n")" \
           '.pages = ([.pages[] | select(.n != $n)] + [{n: $n, title: $title, step: $step, file: $file}] | sort_by(.n)) | .current = $n' \
@@ -5972,7 +6065,7 @@ cmd_resume() {
   [ -n "$name" ] || die "usage: dw resume <record name> (dw records lists them)"
   dir="$RECORDS/$name"
   [ -f "$dir/journal.md" ] || die "no such record: $dir (dw records lists them)"
-  cmd_start --name "$name" --pages-of "$dir" || return 1
+  cmd_start --name "$name" --pages-of "$dir" || return $?
   journal_writable "$dir" && printf '\n## 再開 %s\n\n' "$(date '+%Y-%m-%d %H:%M')" >> "$dir/journal.md"
   journal "⏯ 再開：解説 ${RESTORED_COUNT} 枚をパネルに戻した（次のページは $((RESTORED_LAST + 1))）"
   echo "resumed:  $RESTORED_COUNT page(s) back in the explainer (open or closed as the user left it); the next page is $((RESTORED_LAST + 1))"
@@ -6013,6 +6106,7 @@ cmd_end() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
@@ -6658,14 +6752,23 @@ doctor_rules() {
 
 # Fail before starting a tool. Read the names from scripts/tools so the list stays in one place.
 doctor_tools() {
-  local key
+  local key paths="$SKILL_DIR/scripts/tools"
+  # The VM checks only the programs used by its test runners.
+  if [ "${DW_TOOLS:-}" = "$SKILL_DIR/scripts/test-tools" ]; then paths="$DW_TOOLS"; fi
   while IFS='=' read -r key _; do
-    case "$key" in *_BIN) need "${!key}" ;; esac
-  done < "$SKILL_DIR/scripts/tools"
+    case "$key" in
+      *_BIN)
+        if [ "$paths" = "$SKILL_DIR/scripts/test-tools" ] && [ "$key" = AGY_BIN ] && [ -z "$AGY_BIN" ]; then continue; fi
+        if [ ! -f "${!key}" ] || [ ! -x "${!key}" ]; then
+          printf 'dw: missing %s (%s in scripts/tools).\nFix: restore that executable or update scripts/tools.\n' "${!key}" "$key" >&2
+          return 3
+        fi ;;
+    esac
+  done < "$paths"
 }
 
 cmd_doctor() {
-  doctor_tools
+  doctor_tools || return 3
   local bin="$AGENT_DESKTOP_BIN" real ok=0
   real=$(readlink -f "$bin" 2>/dev/null || echo "$bin")
   # The npm launcher (a script) spawns a platform-named binary: the cursor overlay then draws
@@ -6684,7 +6787,7 @@ cmd_doctor() {
   else
     echo "• antigravity bridge not ready (needs node + pnpm build; only required for Antigravity)"
   fi
-  echo "✓ agy CLI ($(agy --version 2>/dev/null | head -n 1))"
+  [ -z "$AGY_BIN" ] || echo "✓ agy CLI ($(agy --version 2>/dev/null | head -n 1))"
   doctor_debug || ok=1
   doctor_rules || ok=1
   doctor_installs
@@ -6827,13 +6930,15 @@ trap() {
 # library, and a library must not write a mark or take the EXIT trap. The if leaves status 0 when sourced
 # (a failing test as the file's last command would fail the source under set -e)
 # Start and resume open their own log. Never start a new interval in the previous one.
-if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ]; then
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
+  go_notice
   timing_command_begin
 fi
 case "${1:-}" in
   build)    shift; cmd_build "$@" ;;
   doctor)   cmd_doctor ;;
   rules)    shift; cmd_rules "$@" ;;
+  go)       shift; cmd_go "$@" ;;
   start)    shift; cmd_start "$@" ;;
   resume)   shift; cmd_resume "$@" ;;
   record)   shift; cmd_record "$@" ;;

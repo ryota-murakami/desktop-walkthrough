@@ -362,7 +362,7 @@ export function isAgentDesktopExecutable(cmd: SimpleCommand): boolean {
 
 /**
  * The `dw` commands that wait for a user who types: those that bring a window forward, send keys or clicks, or drive
- * Terminal and the IDE, and those that close the HUD or start it anew (`start`, `resume`, `end`, `clear`), which
+ * Terminal and the IDE, and those that close the HUD or start it anew (`go`, `start`, `resume`, `end`, `clear`), which
  * would take the Mirror's Input box away with the text being typed in it.
  */
 const HELD_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -377,6 +377,7 @@ const HELD_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'keycast',
   'layout',
   'focus-chat',
+  'go',
   'start',
   'resume',
   'end',
@@ -485,7 +486,7 @@ function commandsOf(command: string, depth = 0): SimpleCommand[] {
 }
 
 /** The `dw` commands that begin or end a walkthrough: they wait for a user who types, and no rule holds them. */
-const LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set(['start', 'resume', 'end', 'clear'])
+const LIFECYCLE_SUBCOMMANDS: ReadonlySet<string> = new Set(['go', 'start', 'resume', 'end', 'clear'])
 
 /**
  * In a command that cannot be read word by word: `dw` by its name or by the manual's `$DW` / `${DW}`, up to its
@@ -517,8 +518,8 @@ const ACTING_TEXT = actingText(HELD_SUBCOMMANDS)
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */
 const APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFECYCLE_SUBCOMMANDS.has(name)))
 
-/** Text that looks like `dw start` or `dw resume`, in a command that cannot be read word by word. */
-const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:start|resume)${NAME_END}`)
+/** Text that looks like `dw go`, `dw start` or `dw resume`, in a command that cannot be read word by word. */
+const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:go|start|resume)${NAME_END}`)
 
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
 function actsOnAnotherApp(cmd: SimpleCommand): boolean {
@@ -554,7 +555,7 @@ function runsText(cmd: SimpleCommand): boolean {
  * @param command - The command's text.
  * @returns
  * - True: a simple command that runs `agent-desktop`, or `dw` with `ad`, `press`, `click-xy`, `front`, `stage`,
- *   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, `start`, `resume`, `end`, `clear`, or `note` with a
+ *   `code`, `term`, `debug`, `keycast`, `layout`, `focus-chat`, `go`, `start`, `resume`, `end`, `clear`, or `note` with a
  *   `--code` word
  * - True: the same behind a program that runs the program named among its words (`command "$DW" front w-42`,
  *   `sudo agent-desktop click @e1`)
@@ -602,14 +603,14 @@ export function actsOnAnApp(command: string): boolean {
 }
 
 /**
- * True for a shell command that begins a walkthrough: `dw start` or `dw resume` among its simple commands.
+ * True for a shell command that begins a walkthrough: `dw go`, `dw start` or `dw resume` among its simple commands.
  *
  * Why it exists: the session that runs it becomes the walkthrough's owner inside that call, so a command that acts
  * in the same call is checked before anyone owns the walkthrough. The bridges refuse the two together.
  * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
  *
  * @param command - The command's text.
- * @returns True when one of its simple commands is `dw start` or `dw resume`, also behind a program that runs the
+ * @returns True when one of its simple commands is `dw go`, `dw start` or `dw resume`, also behind a program that runs the
  *   program named among its words (`command`, `env`, `xargs`), or when a shell is given a text (`bash -c "…"`)
  *   that looks like one of the two.
  *
@@ -620,8 +621,8 @@ export function actsOnAnApp(command: string): boolean {
  */
 export function startsAWalkthrough(command: string): boolean {
   // Asked of every Bash call of every session: a command without either word is not read word by word
-  if (!/\b(?:start|resume)\b/.test(command)) return false
-  if (commandsOf(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'start' || cmd.firstArg === 'resume'))) {
+  if (!/\b(?:go|start|resume)\b/.test(command)) return false
+  if (commandsOf(command).some((cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'go' || cmd.firstArg === 'start' || cmd.firstArg === 'resume'))) {
     return true
   }
   // A program whose command is not in its words (a variable as the program, a shell whose text is not behind

@@ -19,7 +19,7 @@ Run `/desktop-walkthrough:desktop-walkthrough` with the task. Check for `bridge:
 
 ## Usage
 
-Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
+SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
 
 - **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.

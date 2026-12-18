@@ -3842,6 +3842,7 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
   h.writeFile(`${h.bridge}/owner`, 'sess-other\n')
 
   // Act
+  const go = await $.tool.call({ tool: 'Bash', command: '$DW go demo && $DW front w-42' } as never)
   const chained = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo && $DW front w-42' } as never)
   const wrapped = await $.tool.call({
     tool: 'Bash',
@@ -3856,6 +3857,7 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
   const subagentStartAlone = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo', agentId: 'agent-1' } as never)
 
   // Assert
+  expect(refusalOf(go)).toBe(refusalOf(chained))
   expect([refusalOf(chained), refusalOf(wrapped), refusalOf(fromSubagent), refusalOf(subagentStartAlone)]).toEqual([
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',

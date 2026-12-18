@@ -338,6 +338,54 @@ else
   fail "concurrent dw build or compiler error (exit $code): $out"
 fi
 
+echo "== dw go"
+
+# Value: protects=issue 80: the first page can render before the 5 s IDE check ends;
+#   fails_when=a new record resumes another one, the IDE blocks launch or an old warning repeats;
+#   seam=the HUD renders when launched with a page, a slow IDE; no_claim=WebKit speed
+go_with_slow_ide() {
+  local i
+  # Arrange
+  doctor_tools() { :; }
+  hud_build() { :; }
+  launch_hud() {
+    if [ -s "$EXPLAIN/index.json" ]; then
+      grep -q '"buildId":"[[:alnum:]-]\{1,\}"' "$EXPLAIN/pages/001.html" && touch "$DW_HOME/rendered"
+    fi
+    echo "$$" > "$DW_HOME/hud.pid"
+    return 0
+  }
+  owner_pid() { :; }
+  hud_alive() { return 1; }
+  agent-desktop() { :; }
+  cmd_doctor() { echo "✗ clipboard helper unavailable"; return 1; }
+  cmd_windows() { echo "w-1"; }
+  doctor_debug() { /bin/sleep 5; echo '• PhpStorm debugger: not reachable'; }
+  # Act
+  cmd_go demo >"$DW_HOME/first" || return 1
+  [ -s "$RECORDS/demo/journal.md" ] || return 1
+  printf '# Back\n' > "$RECORDS/demo/pages/01-Back.md"
+  printf 'question\n' > "$BRIDGE/inbox.jsonl"
+  cmd_go demo >"$DW_HOME/second" || return 1
+  # Assert
+  [ -f "$DW_HOME/rendered" ] && [ ! -e "$DW_HOME/go-report" ] &&
+    [ "$(cat "$BRIDGE/inbox.offset")" = 9 ] && grep -q '1 page' "$DW_HOME/second" || return 1
+  for ((i=0; i<140; i++)); do
+    [ ! -f "$DW_HOME/go-report" ] || break
+    /bin/sleep 0.05
+  done
+  go_notice 2>"$DW_HOME/notice"
+  go_notice 2>"$DW_HOME/again"
+  grep -q 'clipboard helper unavailable' "$DW_HOME/notice" && [ ! -s "$DW_HOME/again" ] &&
+    grep -q 'not reachable' "$DW_HOME/go-report" && grep -q 'windows: 1' "$DW_HOME/go-report"
+}
+DW_HOME="$scratch/go" DW_CONFIG="$scratch/go-records" in_dw go_with_slow_ide
+if [ "$code" = 0 ]; then
+  pass "dw go creates and restores the record before a 5 s IDE check ends, and tells the agent of a problem once"
+else
+  fail "dw go with a slow IDE (exit $code): $out"
+fi
+
 echo "== narration"
 in_dw cmd_say "準備ができました"
 if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/status.txt" 2>/dev/null)" = "準備ができました" ]; then
@@ -3099,7 +3147,7 @@ printf 'AGENT_DESKTOP_BIN="%s/no-agent-desktop"\n' "$scratch" > "$scratch/paths"
 # Act
 DW_TOOLS="$scratch/paths" PATH="$scratch/doctor-native:$PATH" in_dw cmd_doctor
 # Assert
-if [ "$code" = 1 ] && [[ "$out" == *"$scratch/no-agent-desktop"* ]] && [[ "$out" != *"native binary"* ]]; then
+if [ "$code" = 3 ] && [[ "$out" == *"$scratch/no-agent-desktop"* ]] && [[ "$out" != *"native binary"* ]]; then
   pass "dw doctor names the missing fixed path before invoking any copy on PATH"
 else
   fail "dw doctor with a missing path (exit $code): $(printf '%s' "$out" | head -2)"

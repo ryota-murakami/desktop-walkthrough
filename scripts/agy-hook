@@ -56,12 +56,12 @@ may_start_and_act() {
   local command_line
   [ "$EVENT" = "PreToolUse" ] || return 1
   case "$PAYLOAD" in
-    *[dD][wW]*start*|*[dD][wW]*resume*) ;;
+    *[dD][wW]*go*|*[dD][wW]*start*|*[dD][wW]*resume*) ;;
     *) return 1 ;;
   esac
   command_line=$(command_line_of_call) || return 1
   case "$command_line" in
-    *[dD][wW]*start*|*[dD][wW]*resume*) ;;
+    *[dD][wW]*go*|*[dD][wW]*start*|*[dD][wW]*resume*) ;;
     *) return 1 ;;
   esac
   # A start by itself acts on nothing: only a line that can hold a second command can (one after the other, in

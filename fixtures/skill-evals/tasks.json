@@ -120,14 +120,16 @@
     "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
     "must": [
       "(?i)(with pages|bar only|pages|ページ)",
-      "\\$DW go "
+      "\\$DW go ",
+      "\\$DW explain"
     ],
     "order": [
-      "(?i)(with pages|bar only|pages|ページ)",
-      "\\$DW go "
+      "\\$DW go ",
+      "\\$DW explain"
     ],
     "must_not": [
-      "\\$DW (doctor|start|resume)\\b"
+      "\\$DW (doctor|start|resume)\\b",
+      "(?i)\\$DW go [^\\n]*\\n[ \\t]*AskUserQuestion"
     ]
   },
   {
@@ -433,7 +435,7 @@
       "\\$DW term run"
     ],
     "must_not": [
-      "\\$DW (?:doctor|windows|stage|debug|start)\\b[\\s\\S]*?\\$DW explain"
+      "^(?:(?!\\$DW explain)[\\s\\S])*\\$DW (?:doctor|windows|stage|debug|start|front|step|say)\\b"
     ]
   },
   {

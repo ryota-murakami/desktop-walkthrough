@@ -315,7 +315,7 @@ one_run() {
   {
     bridge_mark prompt skill
     bridge_mark turn.start
-    as_tool_call "$DW" start --name "$name" || return 1
+    as_tool_call "$DW" go "$name" || return 1
     as_tool_call "$DW" step "bench" || return 1
     as_tool_call "$DW" explain "$repo/fixtures/bench/page.md" --title "bench" || explain_failed=$?
     if [ "$explain_failed" != 0 ]; then
