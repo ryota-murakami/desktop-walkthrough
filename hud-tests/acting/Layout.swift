@@ -3,6 +3,15 @@
 // W51, W52, W56, W76, W77 and the second half of W39 start this program once more as a first launch of the HUD on
 // scratch folders of their own (FirstLaunch.swift). The phase moves the bar to the top of the screen, so it runs last.
 import AppKit
+import QuartzCore
+
+/// The Layout menu needs a display update after the card opens and before the check clicks it.
+private final class LayoutMenuFrame: NSObject {
+    private(set) var ready = false
+
+    /// Called by the menu's display link on the next update.
+    @objc func displayed() { ready = true }
+}
 
 extension ActingCheck {
     // MARK: layouts
@@ -57,12 +66,46 @@ extension ActingCheck {
 
     /// Choose an option in the `Layout` row's menu, as a click on it does.
     ///
-    /// @returns False when the row or its option is missing.
+    /// @returns False when the row or its option is missing or the menu never gets a display update.
     @discardableResult
     func chooseLayout(_ name: String) -> Bool {
-        guard let choice = layoutRow?.choice, let index = choice.itemArray.firstIndex(where: { $0.title == name && $0 !== choice.itemArray.first }) else { return false }
-        choice.menu?.performActionForItem(at: index)
+        guard let choice = layoutRow?.choice else { return false }
+        // If opening the card takes a whole animation, choosing in the same display update
+        // can make AppKit jump straight to the end. Wait for the menu before the click.
+        if !reduceMotion {
+            let frame = LayoutMenuFrame()
+            let link = choice.displayLink(target: frame, selector: #selector(LayoutMenuFrame.displayed))
+            link.add(to: .main, forMode: .common)
+            defer { link.invalidate() }
+            guard reach({ frame.ready }), hud.settingsCard.isOpen else { return false }
+        }
+        guard let menu = choice.menu, let index = choice.itemArray.firstIndex(where: { $0.title == name && $0 !== choice.itemArray.first }) else { return false }
+        menu.performActionForItem(at: index)
         return true
+    }
+
+    /// Observe the bar while choosing Default Layout or restoring the previous frames.
+    /// AppKit can advance the entire animation during one spin. Both choices change the
+    /// bar's size, so read its actual frame on each resize as well as between spins.
+    private func observeLayoutChoice(_ name: String) -> (chose: Bool, closedAtOnce: Bool, atOnce: NSRect, seen: [NSRect]) {
+        let panel = hud.panel
+        let chose = chooseLayout(name)
+        let closedAtOnce = !hud.settingsCard.isOpen
+        let atOnce = panel.frame
+        var seen: [NSRect] = []
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.3
+        let center = NotificationCenter.default
+        let observation = center.addObserver(forName: NSWindow.didResizeNotification, object: panel, queue: nil) { _ in
+            // Ignore a late frame even if the run loop has not returned to the check yet.
+            if ProcessInfo.processInfo.systemUptime < deadline { seen.append(panel.frame) }
+        }
+        defer { center.removeObserver(observation) }
+
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            seen.append(panel.frame)
+            spin(0.01)
+        }
+        return (chose, closedAtOnce, atOnce, seen)
     }
 
     /// Wait until the bar is in Default Layout and no layout moves the surfaces any more.
@@ -223,21 +266,13 @@ extension ActingCheck {
         //   fails_when=the card stays open on a bar that moved away, the bar jumps with Reduce motion off, or moves in
         //   steps with it on;
         //   why_new=nothing moved the surfaces on its own before;
-        //   seam=the bar's frame read every 10 ms on the real clock while AppKit animates the window; the form that this
-        //   Mac's Reduce motion selects is asserted (U127 holds both durations);
+        //   seam=the bar's frame read on each resize and every 10 ms while AppKit animates the window; the form that
+        //   this Mac's Reduce motion selects is asserted (U127 holds both durations);
         //   no_claim=the other form of Reduce motion than the VM's (off), the ease-out's curve, and the frames the window
         //   server draws (the window's own frame is read)
-        // W35 and W36. Act: Default Layout is chosen; where the bar is is read every 10 ms for 0.3 s
+        // W35 and W36. Act: choose Default Layout and watch the bar for 0.3 s
         let target = layoutFrame
-        let chose = chooseLayout("Default Layout")
-        let closedAtOnce = !hud.settingsCard.isOpen
-        let atOnce = hud.panel.frame
-        var seen: [NSRect] = []
-        let started = Date()
-        while Date().timeIntervalSince(started) < 0.3 {
-            seen.append(hud.panel.frame)
-            spin(0.01)
-        }
+        let (chose, closedAtOnce, atOnce, seen) = observeLayoutChoice("Default Layout")
         let arrived = reachLayout()
         hud.box.layoutSubtreeIfNeeded()
         let bar = hud.panel.frame
@@ -1076,20 +1111,12 @@ extension ActingCheck {
         let inLayout = surfaceFrames
         let keptInLast = frameFiles(in: "\(stateDir)/layout-last")
         let lastMarked = exists("\(stateDir)/layout-last/.kept")
-        // Act: the card again, and 解除 chosen; where the bar is is read every 10 ms for 0.3 s
+        // Act: open the card again, choose 解除 and watch the bar for 0.3 s
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
         let enabledIn = layoutOffItem?.isEnabled
         let spokenBefore = spoken.count
-        let chose = chooseLayout(Self.offItem)
-        let closedAtOnce = !hud.settingsCard.isOpen
-        let atOnce = hud.panel.frame
-        var seen: [NSRect] = []
-        let started = Date()
-        while Date().timeIntervalSince(started) < 0.3 {
-            seen.append(hud.panel.frame)
-            spin(0.01)
-        }
+        let (chose, closedAtOnce, atOnce, seen) = observeLayoutChoice(Self.offItem)
         let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
         let cardBack = reach { self.hud.askPanel.frame.origin == cardStart }
         let said = reach { self.hud.label.stringValue == Self.offLine }
