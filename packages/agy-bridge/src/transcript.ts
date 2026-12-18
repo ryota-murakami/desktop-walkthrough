@@ -875,6 +875,8 @@ interface CheckpointCursor extends Pick<
   'sessionId' | 'sourcePath' | 'dev' | 'ino' | 'offset'
 > {
   mtimeMs: number
+  /** Recheck the batch with an unfinished compaction when the file next changes. */
+  pendingFrom?: number
   latest: RulesCheckpoint | undefined
 }
 
@@ -929,7 +931,12 @@ export function latestCheckpoint(
     fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
     const current = fs.fstatSync(fd)
     if (!current.isFile()) return latest
-    const delta = readCompleteDeltaFromFd(fd, offsetFor(current) ?? 0, current.size)
+    const offset = offsetFor(current) ?? 0
+    // A pending CHECKPOINT can become DONE in place while a later line is appended.
+    // Revisit that batch on change, while keeping the unchanged-file fast path above.
+    const pending = sameSource?.pendingFrom
+    const start = isNonNegativeSafeInt(pending) && pending < offset ? pending : offset
+    const delta = readCompleteDeltaFromFd(fd, start, current.size)
     const step = delta.steps.findLast(isCheckpoint)
     if (step) {
       // A delayed hook with a different, older transcript cannot undo the active conversation.
@@ -939,12 +946,16 @@ export function latestCheckpoint(
       latest = { checkpoint: step.step_index, ...(at === undefined ? {} : { checkpointAt: at }) }
     }
     if (event === 'PreInvocation') {
+      const lastCheckpoint = delta.steps.findLast((s) => s.type === 'CHECKPOINT' && s.source === 'SYSTEM')
+      const unfinished =
+        lastCheckpoint && lastCheckpoint.status !== 'DONE' && !isInterruptedStatus(lastCheckpoint.status)
       const cursor: CheckpointCursor = {
         sessionId,
         sourcePath: transcriptPath,
         dev: current.dev,
         ino: current.ino,
         offset: delta.nextOffset,
+        ...(unfinished ? { pendingFrom: start } : {}),
         mtimeMs: current.mtimeMs,
         latest,
       }

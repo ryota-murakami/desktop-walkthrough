@@ -2706,7 +2706,10 @@ function latestCheckpoint(p, sessionId, transcriptPath, event) {
 		fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
 		const current = fs.fstatSync(fd);
 		if (!current.isFile()) return latest;
-		const delta = readCompleteDeltaFromFd(fd, offsetFor(current) ?? 0, current.size);
+		const offset = offsetFor(current) ?? 0;
+		const pending = sameSource?.pendingFrom;
+		const start = isNonNegativeSafeInt(pending) && pending < offset ? pending : offset;
+		const delta = readCompleteDeltaFromFd(fd, start, current.size);
 		const step = delta.steps.findLast(isCheckpoint);
 		if (step) {
 			if (!sameSource && latest && step.step_index < latest.checkpoint) return latest;
@@ -2717,12 +2720,15 @@ function latestCheckpoint(p, sessionId, transcriptPath, event) {
 			};
 		}
 		if (event === "PreInvocation") {
+			const lastCheckpoint = delta.steps.findLast((s) => s.type === "CHECKPOINT" && s.source === "SYSTEM");
+			const unfinished = lastCheckpoint && lastCheckpoint.status !== "DONE" && !isInterruptedStatus(lastCheckpoint.status);
 			const cursor = {
 				sessionId,
 				sourcePath: transcriptPath,
 				dev: current.dev,
 				ino: current.ino,
 				offset: delta.nextOffset,
+				...unfinished ? { pendingFrom: start } : {},
 				mtimeMs: current.mtimeMs,
 				latest
 			};

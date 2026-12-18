@@ -4333,6 +4333,47 @@ describe('The hand-over of the rules of a walkthrough (issue 101)', () => {
     expect(recordOf(paths)).toMatchObject({ state: 'in force', why: 'compaction', checkpoint: 14 })
   })
 
+  it('renews once when compaction finishes in place and the transcript grows before the next request', () => {
+    // Value: protects=issue 122, a pending checkpoint in an earlier read
+    //   fails_when=the byte cursor skips a completed step before the newest line
+    //   seam=two reads of the same transcript; no_claim=when a particular CLI rewrites a step
+    // Arrange
+    const clock = 1_700_000_000_000
+    const { paths, home } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', clock, 'none')
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    const payload = { conversationId: 'conv-owner', transcriptPath }
+    const deps = { now: () => clock, rulesRoots: makeRulesRoots() }
+    const request = () => handleHookEvent('PreInvocation', payload, paths, deps).stdout
+    const previous = '{"type":"CHECKPOINT","step_index":11,"status":"DONE","source":"SYSTEM"}\n'
+    const pending = '{"type":"CHECKPOINT","step_index":24,"status":"RUNNING","source":"SYSTEM"}\n'
+    fs.writeFileSync(transcriptPath, previous)
+    request()
+
+    // Act
+    fs.appendFileSync(transcriptPath, pending)
+    const during = request()
+    fs.writeFileSync(
+      transcriptPath,
+      previous + pending.replace('RUNNING', 'DONE') + '{"type":"USER_INPUT","step_index":25}\n',
+    )
+    const held = handleHookEvent(
+      'PreToolUse',
+      { ...payload, toolCall: { name: 'run_command', args: { CommandLine: '$DW front w-42' } } },
+      paths,
+      deps,
+    )
+    const renewed = request()
+    const next = request()
+
+    // Assert
+    expect(during).toEqual({})
+    expect(held.stdout).toMatchObject({ decision: 'deny' })
+    expect(renewed).toEqual({ injectSteps: [{ userMessage: RULES_MESSAGE }] })
+    expect(recordOf(paths)).toMatchObject({ why: 'compaction', checkpoint: 24 })
+    expect(next).toEqual({})
+  })
+
   it('covers an existing checkpoint at start and renews only for a new one reusing its step index', () => {
     // Value: protects=issue 122, resuming a conversation after a rewrite; fails_when=the first request repeats a prior checkpoint or a reused index hides the next one; no_claim=created_at is always present
     // Arrange
