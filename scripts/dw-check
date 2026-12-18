@@ -10775,8 +10775,8 @@ exit 1" ] \
   && [ "$rules_file_gone" = "scripts/rules: 'hud' names references/hud.md, which is not there
 ${rules_rule}
 exit 1" ] \
-  && [ "$rules_pointer" = 'SKILL.md:5:Read `references/hud.md` first.
-SKILL.md:6:A Handout that fails → `references/handout.md`.
+  && [ "$rules_pointer" = 'SKILL.md:4:Read `references/hud.md` first.
+SKILL.md:5:A Handout that fails → `references/handout.md`.
 '"${rules_rule}"'
 exit 1' ] \
   && [ "$rules_here" = "exit 0" ]; then
