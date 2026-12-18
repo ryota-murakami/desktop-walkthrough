@@ -32,7 +32,7 @@ extension ActingCheck {
             expect.equal(accepted, true, "the text view accepted the picture")
             expect.equal(names.count, 1, "one attachment")
             expect.equal(bytes.map { Array($0.prefix(8)) }, [137, 80, 78, 71, 13, 10, 26, 10], "PNG signature")
-            expect.equal(pasted, "左\(path) 右", "the path at the caret")
+            expect.equal(pasted, "左 \(path) 右", "the path at the caret, separate from the Draft")
             expect.equal(view.string, "左右", "the Draft after one undo")
         }
 
@@ -74,6 +74,15 @@ extension ActingCheck {
             expect.equal(pasted, "\"/tmp/a b.png\" /tmp/c.txt", "paths in order")
             expect.equal(view.string, "", "after one undo")
             expect.equal(try? files.contentsOfDirectory(atPath: folder), before, "no copied files")
+
+            // A second drop at the end of a path must start a separate path.
+            boxText("/tmp/first.txt")
+            view.setSelectedRange(NSRange(location: 14, length: 0))
+            view.undoManager?.removeAllActions()
+            expect.equal(view.readSelection(from: board, type: .fileURL), true, "another drop")
+            expect.equal(view.string, "/tmp/first.txt \"/tmp/a b.png\" /tmp/c.txt", "a space between drops")
+            view.undoManager?.undo()
+            expect.equal(view.string, "/tmp/first.txt", "one undo leaves the earlier path intact")
         }
 
         // Value: protects=plain text copied with a preview; fails_when=Paste inserts a picture path
@@ -114,7 +123,7 @@ extension ActingCheck {
             let accepted = view.readSelection(from: board)
             // Assert
             expect.equal(accepted, true, "the text view accepted the file")
-            expect.equal(view.string, "左\"/tmp/a b.png\"右", "the original file at the caret")
+            expect.equal(view.string, "左 \"/tmp/a b.png\" 右", "the original file at the caret")
             expect.equal(try? files.contentsOfDirectory(atPath: folder), before, "no copied preview")
         }
 
@@ -196,7 +205,7 @@ extension ActingCheck {
             // Assert
             expect.equal(failed, ["保持", "画像を保存できませんでした"], "a failed save")
             expect.equal(retried, true, "the retry")
-            expect.equal(view.string.hasPrefix("保持\(folder)/"), true, "the path follows the text")
+            expect.equal(view.string.hasPrefix("保持 \(folder)/"), true, "the path follows the text")
             expect.equal(hud.inputBox.hintLabel.stringValue, "⇧⏎ 改行 · Esc 2 回で消去", "the hint after a retry")
         }
     }

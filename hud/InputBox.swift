@@ -84,8 +84,10 @@ final class InputTextView: NSTextView {
         }
         do {
             let text = try InputAttachments.text(from: board, type: type)
+            let selection = selectedRange()
+            let edit = AttachmentRule.insertion(text, replacing: selection, in: string)
             breakUndoCoalescing()
-            insertText(text, replacementRange: selectedRange())
+            insertText(edit, replacementRange: selection)
             breakUndoCoalescing()
             box.didReadAttachment(nil)
             return true

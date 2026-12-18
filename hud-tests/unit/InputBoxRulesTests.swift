@@ -408,7 +408,7 @@ func inputBoxHintTests(_ report: TestReport) {
 
 /// The paths, age and failure hints of pictures pasted into the box. Called by hud-unit.
 func inputAttachmentTests(_ report: TestReport) {
-    // Value: protects=paths an agent can read; fails_when=names collide or paths with spaces split
+    // Value: protects=paths an agent can read; fails_when=names collide or paths join the Draft
     //   no_claim=Finder's drop or the PNG bytes on disk
     report.test("U364", "two pictures in one second get distinct names and only paths with spaces need quotes") { expect in
         // Arrange
@@ -422,6 +422,13 @@ func inputAttachmentTests(_ report: TestReport) {
         expect.equal(first, "20260402-150703-1.png")
         expect.equal(next, "20260402-150703-2.png")
         expect.equal(paths, "\"/tmp/a b.png\" /tmp/画像.png")
+        // The selected range counts UTF-16 units. Keep whitespace already beside the selection.
+        expect.equal(AttachmentRule.insertion(paths, replacing: NSRange(location: 2, length: 1), in: "📂選右"),
+                     " \"/tmp/a b.png\" /tmp/画像.png ", "a selection after an emoji")
+        expect.equal(AttachmentRule.insertion("/tmp/a", replacing: NSRange(location: 2, length: 0), in: "左\t\n右"),
+                     "/tmp/a", "the existing tab and newline separate the path")
+        expect.equal(AttachmentRule.insertion("/tmp/a.png ", replacing: NSRange(location: 0, length: 0), in: "右"),
+                     "/tmp/a.png ", "a saved PNG already has a space")
     }
 
     // Value: protects=a week to read the file; fails_when=it expires early or not at all
