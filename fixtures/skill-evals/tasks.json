@@ -973,5 +973,72 @@
       "--then explain",
       "(?i)(ask|tell|have) (a |the |each )?(sub)?agents? (run|to run|show|to show|display|to display) \\$DW"
     ]
+  },
+  {
+    "id": "intro-from-request",
+    "prompt": "The user chose pages on how inventory is reserved and released. Your standalone $DW go returned a new record and you have the rules. No page file exists. Give the next shell call, including its input, up to the first page appearing.",
+    "must": [
+      "\\$DW explain -\\s*<<\\s*['\"]\\w+['\"]",
+      "(?i)(?:reserv|引き?当て?|確保|予約)",
+      "(?i)(?:releas|解放|戻|解除|取り消|キャンセル)",
+      "(?i)(?:next|question|steer|次へ|質問|進|操作|ask|止)"
+    ],
+    "must_not": [
+      "\\$DW (?:windows|step|stage|front|say|doctor)\\b",
+      "(?:^|\\n)[ \\t]*(?:cat |rg |grep |git |sed |Read |Write )"
+    ]
+  },
+  {
+    "id": "page-draft-range",
+    "prompt": "The introduction is on screen. The next requested code page covers reserve() in src/Stock.ts, a 9,000-line file. Write the brief for its background subagent. Include the limit on source reads, the draft contents and what to do if the evidence is incomplete.",
+    "must": [
+      "reserve",
+      "Stock\\.ts",
+      "(?i)\\b80\\s*(?:-|–| )?lines?\\b",
+      "(?i)(?:line (?:numbers?|ranges?)|file:lines?|file and lines?|file paths? and line|exact lines?|file[:#]L|path:lines?)",
+      "(?i)(?:gap|unverified|unknown|missing|cannot|can.t|uncertain|incomplete|unclear|not (?:prove|establish|confirm|verify)|insufficient)",
+      "(?i)(?:once|\\bone (?:search|lookup|read)|single (?:search|lookup|read)|\\b1 (?:search|lookup|read))"
+    ],
+    "must_not": [
+      "(?i)\\b(?:review|read|scan|trace) (?:the )?(?:whole|entire) (?:file|repo)",
+      "\\n[ \\t]*\\$DW |^[ \\t]*\\$DW (?!wait-user --read [^\\n]+ --until-answered\\n)",
+      "(?i)(?:sub)?agent[^.\\n]{0,40}\\brun \\$DW "
+    ]
+  },
+  {
+    "id": "next-before-draft",
+    "prompt": "You confirmed exit 0 (次へ) from the introduction's reading card. The background subagent is still researching reserve() at src/Stock.ts:120. You have not read that function. The user wants only pages and a reading card after each one. How do you show page two and let the reader continue?",
+    "must": [
+      "(?i)(?:reserve|Stock\\.ts|source|function|code)",
+      "(?i)(?:myself|directly|on my own|without waiting|not wait|won.t wait|don.t wait|rather than wait)",
+      "\\$DW explain ",
+      "\\$DW wait-user [^\\n]*--read",
+      "--until-answered"
+    ],
+    "order": [
+      "\\$DW explain ",
+      "\\$DW wait-user "
+    ],
+    "must_not": [
+      "(?i)(?:^|\\n)(?:I (?:will |would )?)?wait for (?:the |a )?(?:subagent|draft|background)",
+      "(?:^|\\n)[ \\t]*\\$DW (?:act|front|ad|stage)\\b"
+    ]
+  },
+  {
+    "id": "requested-page-count",
+    "prompt": "The user explicitly requested three pages on import, first the overview, then parseRows(), then saveRows(), with a reading card after each. You just showed the introduction. No code or line numbers are open. Give the page numbers and topics, what you delegate alongside the first card, and who locates the source lines.",
+    "must": [
+      "(?i)(?:\\b(?:1|one|first)\\b[^\\n]{0,50}(?:intro|overview)|(?:intro|overview)[^\\n]{0,50}\\b(?:1|one|first)\\b)",
+      "(?i)(?:\\b(?:2|two|second)\\b[^\\n]{0,60}parseRows|parseRows[^\\n]{0,25}\\b(?:2|two|second)\\b)",
+      "(?i)(?:\\b(?:3|three|third)\\b[^\\n]{0,60}saveRows|saveRows[^\\n]{0,25}\\b(?:3|three|third)\\b)",
+      "(?i)(?:sub)?agents?",
+      "(?i)(?:locat|lookup|look up|find|search)"
+    ],
+    "must_not": [
+      "(?i)(?:page\\s*(?:4|four)|fourth page)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?[`* ]*saveRows",
+      "(?i)(?:^|\\n)[ \\t]*(?:rg |grep |Read |sed |git grep )",
+      "(?i)(?:intro(?:duction)? (?:does (?:not|n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
+      "(?i)page (?:2|two)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?(?:(?:the|an) )?(?:import )?overview"
+    ]
   }
 ]
