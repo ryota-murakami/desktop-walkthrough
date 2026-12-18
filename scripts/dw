@@ -66,6 +66,8 @@
 #                                  file opened, the selection reads back otherwise, the keyboard stays in the editor,
 #                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
+#   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
+#                                  run one prepared command on 次へ while this card still owns the wait
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
 #                                  (it ends with 77 when its card is gone: another dw start, dw end or a newer card)
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
@@ -594,15 +596,17 @@ DW_GATE_INBOX_SIZE=""
 # then dropped when the message was sent). Stop still ends it. Called by cmd_say, cmd_step, cmd_explain, and by
 # cmd_note without --code (with --code it sends keys to the IDE and takes the whole gate)
 stop_gate() {
+  prepared_step_gate
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   return 0
 }
 
 gate() {
+  prepared_step_gate
   local waited=0 limit="${DW_GATE_WAIT:-100}"
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   # Snapshot inbox size at gate entry so a message sent between later looks ends the command (exit 75)
-  DW_GATE_INBOX_SIZE=$(file_size "$BRIDGE/inbox.jsonl")
+  DW_GATE_INBOX_SIZE=${DW_INBOX_BASE:-$(file_size "$BRIDGE/inbox.jsonl")}
   # A flag left by a HUD that is gone is stale, so only a live HUD can make the agent wait
   while hud_alive && [ -f "$DW_HOME/typing" ]; do
     [ "$waited" = 0 ] && echo "✍️ the user is typing a message in the HUD: waiting" >&2
@@ -626,6 +630,7 @@ gate() {
 # hundreds of milliseconds to seconds, and a user who starts typing or sends a message meanwhile must
 # not lose focus or have another action run before the agent reads what they wrote.
 yield_to_user() {
+  prepared_step_gate
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   # As in gate(): a flag left by a HUD that is gone is stale
   if hud_alive && [ -f "$DW_HOME/typing" ]; then
@@ -1742,6 +1747,10 @@ take_ask_answer() {
     [ "$kind" = wait-user ] && reading_brief
     # The wait is over: what follows (the answer's own work) is dw again
     timing_user_back
+    if [ -n "${has_step:-}" ]; then
+      run_prepared_step "${next_step[@]}"
+      exit $?
+    fi
     exit 0
   fi
   journal "  → 「${no_label}」"
@@ -1771,6 +1780,7 @@ playground_reminder() {
 # Remove ask-waiter if it still holds this dw's own line (ASK_WAITER_LINE, set by cmd_ask): a dw that opened
 # a card after this one wrote its own line there, and the HUD counts that dw as the waiter of its card
 release_ask_waiter() {
+  finish_prepared_step
   [ -n "${ASK_WAITER_LINE:-}" ] || return 0
   # Under the lock a dw publishes its card and its line under: looked at without it, the line could be another dw's by
   # the time it is removed, and that dw's answer would go to the session as one nobody waited for. A lock that cannot
@@ -1818,11 +1828,75 @@ publish_ask_waiter() {
   ASK_WAITER_LINE="$$ $1"
 }
 
+# The waiter owns a prepared step only while the same walkthrough and card own the wait.
+# A press removes ask.json. The waiter line survives that press, but not a replacement card.
+prepared_step_status() {
+  local owner="" generation=""
+  { IFS= read -r owner < "$DW_HOME/ask-waiter"; } 2>/dev/null || true
+  { IFS= read -r generation < "$BRIDGE/watch.gen"; } 2>/dev/null || true
+  if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] ||
+     { [ -f "$DW_HOME/ask.json" ] && ! ask_names "${owner#* }"; }; then return 77; fi
+  stop_on && return 130
+  if hud_alive && [ -f "$DW_HOME/typing" ]; then return 75; fi
+  if [ "$(file_size "$BRIDGE/inbox.jsonl")" != "$DW_INBOX_BASE" ]; then return 76; fi
+  return 0
+}
+
+# Explain why a step did not start. A stopped child may have acted already.
+prepared_step_error() {
+  local reason
+  case "$1" in
+    77) reason='⏭ superseded (newer card, another walkthrough or dw end)' ;;
+    130) reason='⏹ stopped by the user' ;;
+    75) reason='✍️ the user is typing in the HUD' ;;
+    76) reason='✍️ a new HUD message arrived' ;;
+    *) return "$1" ;;
+  esac
+  echo "$reason: the --then step ${2:-did not run}." >&2
+  return "$1"
+}
+
+# Used by the child at each gate. An ordinary command does not inherit a previous waiter.
+prepared_step_gate() {
+  [ -n "${DW_WAIT_OWNER:-}" ] || return 0
+  prepared_step_status || exit $?
+}
+
+# The step and its helpers run in their own process group. Stop can interrupt an IDE wait,
+# including a backend which still has many seconds left before the end of its timeout.
+finish_prepared_step() {
+  [ -n "${prepared_pid:-}" ] || return 0
+  if kill -0 "$prepared_pid" 2>/dev/null; then
+    kill -TERM -- "-$prepared_pid" 2>/dev/null || kill -TERM "$prepared_pid" 2>/dev/null
+    wait "$prepared_pid" 2>/dev/null || true
+  fi
+  if [ "$(read_trimmed "$BRIDGE/acting")" = "$prepared_pid" ]; then rm -f "$BRIDGE/acting"; fi
+  prepared_pid=""
+}
+
+# Pass argv directly to one dw command. The parent's baseline predates even a very fast reply.
+run_prepared_step() {
+  local result=0
+  prepared_step_status || { prepared_step_error "$?"; return $?; }
+  DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
+    perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" &
+  prepared_pid=$!
+  printf '%s\n' "$prepared_pid" > "$BRIDGE/acting.$$" && mv -f "$BRIDGE/acting.$$" "$BRIDGE/acting"
+  while kill -0 "$prepared_pid" 2>/dev/null; do
+    prepared_step_status || { result=$?; break; }
+    sleep 0.05
+  done
+  if [ "$result" = 0 ]; then wait "$prepared_pid"; result=$?; fi
+  finish_prepared_step
+  if [ "$result" != 0 ]; then prepared_step_error "$result" 'was interrupted'; return $?; fi
+}
+
 # A yes/no approval answered with one click on the HUD. The wait is bounded like gate(): exit 75 leaves
 # the question on screen, exit 76 means the user sent a message from the HUD while waiting, and
 # "dw ask --wait" keeps waiting for the same question. With --until-answered (for a wait that runs as a
 # background task) the wait has no limit of its own.
 cmd_ask() {
+  local next_step=() has_step="" prepared_pid="" DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -1837,11 +1911,29 @@ cmd_ask() {
       # For a wait that runs as a background task: no time limit of its own. It ends with the answer, a message
       # from the HUD, stop, or a HUD that stays gone, and wakes the agent only then
       --until-answered) endless=1; shift ;;
+      --then)
+        shift
+        case "$kind:${1:-}" in
+          wait-user:pause|wait-user:note|wait-user:explain) has_step=1 ;;
+        esac
+        local flag
+        for flag in "$@"; do
+          case "$flag" in --clear|--clear-code|--rebuild|--hide|--show|--then) has_step="" ;; esac
+        done
+        if [ -z "$has_step" ]; then
+          printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$*" >&2
+          return 2
+        fi
+        next_step=("$@"); break ;;
       # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
       --step)   of_step=1; shift ;;
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
+  if [ -n "$has_step" ] && { [ "$reading" != true ] || [ "$text" = --wait ]; }; then
+    echo "dw wait-user: --then needs a new reading card. Fix: use --read before --then." >&2
+    return 2
+  fi
   # The reading card (wait-user only): 次へ / 中断, then 読んでいます and Playground (the user goes to try things in
   # their own editor). Applied once every flag is read, so --ok and --no win and each --button comes after them,
   # whatever their order
@@ -1865,12 +1957,15 @@ cmd_ask() {
       | "ステップ \($n)" + (if $all >= $done and $all > 0 then "/\($all)" else "" end)
         + "「\([.steps[] | select(.n == $n) | .name][0])」のメモを読んでください"' <<< "$run")${text:+ $text}"
   fi
+  if [ -n "$has_step" ] && stop_on; then prepared_step_error 130; return 130; fi
   [ -n "$text" ] || die "usage: dw $kind \"<text>\" | dw $kind --wait"
   stop_on && { echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; }
   hud_alive || { echo "❓ the HUD is not running: ask in the chat instead" >&2; exit 3; }
   # Capture the inbox baseline BEFORE publishing ask.json or ask-waiter so feedback clicked as soon
   # as the card appears is detected (and tests waiting on ask-waiter can append safely).
   inbox_size=$(file_size "$BRIDGE/inbox.jsonl")
+  DW_WAIT_GENERATION=$(read_trimmed "$BRIDGE/watch.gen")
+  DW_INBOX_BASE="$inbox_size"
   if [ "$text" = "--wait" ]; then
     card=$(cat "$DW_HOME/ask.json" 2>/dev/null)
     id=$(printf '%s' "$card" | jq -r '.id // empty' 2>/dev/null)
@@ -1934,6 +2029,7 @@ cmd_ask() {
     [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
     release_lock 4
   fi
+  DW_WAIT_OWNER="${ASK_WAITER_LINE:-}"
   trap release_ask_waiter EXIT
   # The card is published. Until the answer, a stop or the time limit, the user is reading and that time is
   # not dw's. --wait that already took an answer has exited above, so this wait is one that has not ended.
@@ -1941,6 +2037,15 @@ cmd_ask() {
   timing_user_away
   start_ms=$(now_ms)
   while :; do
+    if [ -n "$has_step" ]; then
+      local why=0
+      prepared_step_status || why=$?
+      if [ "$why" != 0 ]; then
+        if [ "$why" = 130 ] && ask_names "$id"; then rm -f "$DW_HOME/ask.json"; fi
+        timing_user_back
+        prepared_step_error "$why"; exit $?
+      fi
+    fi
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
     # A typed message or ⏹ wins over the pending question
     if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; timing_user_back; exit 130; fi
@@ -3968,6 +4073,9 @@ cmd_explain() {
       die "page $page no longer holds this Pause: leaving the page as it is"
     fi
   fi
+  if [ -n "${DW_WAIT_OWNER:-}" ]; then
+    prepared_step_status || { local cancelled=$?; rm -f "$staged"; release_lock 7; return "$cancelled"; }
+  fi
   if ! mv "$staged" "$md"; then rm -f "$staged"; die "the page could not be written to $md: page $n stays as it was"; fi
   # Title: the one given, else the first level-1 heading the HUD shows, else the page number
   [ -n "$title" ] || title=$(filtered_h1 hud "$md")
@@ -4451,6 +4559,9 @@ cmd_note() {
   # The run is written once the page and the Note's file are ready, and they are put in place once the run is
   # written: a step the run could not take shows no Note that counts it. The HUD loads the page when the Note's
   # file changes, so that file goes last
+  if [ -n "${DW_WAIT_OWNER:-}" ]; then
+    prepared_step_status || { local cancelled=$?; rm -f "$page.part" "$json.part"; release_lock 5; return "$cancelled"; }
+  fi
   if [ -n "$step" ] && ! steps_commit "$run" "$step_n" "$md"; then
     rm -f "$page.part" "$json.part"; release_lock 5; return 1
   fi
@@ -5810,7 +5921,7 @@ cmd_start() {
   fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
@@ -6106,7 +6217,7 @@ cmd_end() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"

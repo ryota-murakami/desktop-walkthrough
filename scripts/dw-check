@@ -386,6 +386,68 @@ else
   fail "dw go with a slow IDE (exit $code): $out"
 fi
 
+echo "== wait-user --then"
+
+# Value: protects=issue 80: 次へ runs one prepared command from its own card;
+#   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
+#   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
+prepared_wait() {
+  local action="$1" next="$scratch/step-$1" pid i id status
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  cat > "$next/scripts/dw" <<'STEP'
+#!/bin/bash
+printf '%s\n' "$@" > "$DW_HOME/received"
+if [ -f "$DW_HOME/hold" ]; then /bin/sleep 20; fi
+STEP
+  chmod +x "$next/scripts/dw"
+  # Arrange
+  case "$action" in
+    clear|front)
+      local command=(front Safari)
+      [ "$action" != clear ] || command=(explain --clear)
+      DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
+      [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] && grep -q 'Fix:' "$next/out"
+      return ;;
+  esac
+  # A stub child shares scripts/tools but has no way to touch a real HUD.
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2 scripts/dw wait-user --read read --then note "one; two" >"$next/out" 2>&1 &
+  pid=$!
+  for ((i=0; i<80; i++)); do [ -s "$next/ask.json" ] && break; /bin/sleep 0.02; done
+  id=$(jq -r .id "$next/ask.json" 2>/dev/null)
+  # Act
+  case "$action" in
+    replaced) echo 'other card' > "$next/ask-waiter" ;;
+    new) echo second > "$next/bridge/watch.gen" ;;
+    typing) touch "$next/typing" ;;
+    stop) echo on > "$next/bridge/stop" ;;
+    question) echo new > "$next/bridge/inbox.jsonl" ;;
+    during) touch "$next/hold" ;;
+  esac
+  printf '%s ok\n' "$id" > "$next/ask-answer.$id"
+  if [ "$action" = during ]; then
+    for ((i=0; i<60; i++)); do [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+    echo on > "$next/bridge/stop"
+  fi
+  wait "$pid"; status=$?
+  # Assert
+  [ ! -f "$next/bridge/acting" ] || return 1
+  case "$action" in
+    accepted) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two' ] && grep -q '✅ 次へ' "$next/out" ;;
+    during) [ "$status" = 130 ] ;;
+    *) [ "$status" = "$2" ] && [ ! -e "$next/received" ] && grep -q 'the --then step did not run' "$next/out" ;;
+  esac
+}
+for example in 'front 2' 'clear 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130'; do
+  if prepared_wait "${example% *}" "${example#* }"; then
+    pass "wait-user --then: ${example% *} (exit ${example#* })"
+  else
+    fail "wait-user --then: $example: $(head -3 "$scratch/step-${example% *}/out")"
+  fi
+done
+
 echo "== narration"
 in_dw cmd_say "準備ができました"
 if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/status.txt" 2>/dev/null)" = "準備ができました" ]; then
@@ -3068,27 +3130,31 @@ fi
 marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
 mkdir -p "$marketplace/.claude-plugin"
 printf '{"version":"0.0.1"}\n' > "$marketplace/.claude-plugin/plugin.json"
-claude() {
-  [ "$*" = "plugin list --json" ] || return 1
+export marketplace
+cat > "$scratch/claude-list" <<'CLAUDE'
+#!/bin/bash
+  [ "$*" = "plugin list --json" ] || exit 1
   jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
     '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
       {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
         + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
-}
+CLAUDE
+chmod +x "$scratch/claude-list"
+doctor_marketplace() { CLAUDE_BIN="$scratch/claude-list"; doctor_installs; }
 
 # Act
-marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_marketplace
 installed="$out"
 # With a local marketplace, the session runs the checkout even when the cached copy is older.
 marketplace_source="$scratch/Claude Code/checkout"
 mkdir -p "$marketplace_source/.claude-plugin"
 cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
 export marketplace_source
-marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_marketplace
 live_version="$out"
 unset marketplace_source
-marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
-unset -f claude
+marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_marketplace
+unset marketplace
 
 # Assert
 if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] && [ -z "$live_version" ] && [ -z "$out" ]; then

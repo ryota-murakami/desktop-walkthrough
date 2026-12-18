@@ -902,6 +902,7 @@ var HELD_SUBCOMMANDS = /* @__PURE__ */ new Set([
 	"code",
 	"term",
 	"debug",
+	"pause",
 	"keycast",
 	"layout",
 	"focus-chat",
@@ -1035,7 +1036,7 @@ var NAME_END = `(?=[\\s;&|)"'\`<>]|$)`;
 */
 function actingText(subcommands) {
 	const names = [...subcommands].join("|");
-	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})${NAME_END}|note["']?\\s[^;&|\\n]*--code(?:[\\s="']|$))`);
+	return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})${NAME_END}|wait-user["']?\\s[^;&|\\n]*--then(?:[\\s="']|$)|note["']?\\s[^;&|\\n]*--code(?:[\\s="']|$))`);
 }
 /** Text that looks like a command that waits while the user types. */
 var ACTING_TEXT = actingText(HELD_SUBCOMMANDS);
@@ -1048,6 +1049,7 @@ function actsOnAnotherApp(cmd) {
 	if (isAgentDesktopExecutable(cmd)) return true;
 	if (!isDwExecutable(cmd)) return false;
 	if (HELD_SUBCOMMANDS.has(cmd.firstArg ?? "")) return true;
+	if (cmd.firstArg === "wait-user" && cmd.words.includes("--then")) return true;
 	return cmd.firstArg === "note" && cmd.words.some((word) => word === "--code" || word.startsWith("--code="));
 }
 /**

@@ -374,6 +374,7 @@ const HELD_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'code',
   'term',
   'debug',
+  'pause',
   'keycast',
   'layout',
   'focus-chat',
@@ -509,7 +510,7 @@ const NAME_END = `(?=[\\s;&|)"'\`<>]|$)`
  */
 function actingText(subcommands: Iterable<string>): RegExp {
   const names = [...subcommands].join('|')
-  return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})${NAME_END}|note["']?\\s[^;&|\\n]*--code(?:[\\s="']|$))`)
+  return new RegExp(`agent-desktop|${DW_IN_TEXT}(?:(?:${names})${NAME_END}|wait-user["']?\\s[^;&|\\n]*--then(?:[\\s="']|$)|note["']?\\s[^;&|\\n]*--code(?:[\\s="']|$))`)
 }
 
 /** Text that looks like a command that waits while the user types. */
@@ -526,6 +527,8 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
   if (isAgentDesktopExecutable(cmd)) return true
   if (!isDwExecutable(cmd)) return false
   if (HELD_SUBCOMMANDS.has(cmd.firstArg ?? '')) return true
+  // A prepared step can resume the debugger or select code in the IDE on the press.
+  if (cmd.firstArg === 'wait-user' && cmd.words.includes('--then')) return true
   // A Note takes no keyboard, except with --code, which marks the lines in the IDE with keys
   return cmd.firstArg === 'note' && cmd.words.some((word) => word === '--code' || word.startsWith('--code='))
 }

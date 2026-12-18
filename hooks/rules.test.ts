@@ -283,3 +283,21 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
   // Assert
   expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false])
 })
+
+// Value: protects=issue 80: rules reach the agent before a prepared step can act;
+//   fails_when=a direct or deferred Pause slips past the rules; no_claim=which Pause the debugger reaches
+test('starting a Pause or arming a prepared step needs the rules, reading alone does not', () => {
+  // Arrange
+  const commands = [
+    '$DW pause s --at src/a.ts:10',
+    '$DW wait-user --read page --then pause s --at src/a.ts:10',
+    '$DW wait-user --read page --then note chapter.md',
+    '$DW wait-user --read page',
+  ]
+
+  // Act
+  const actions = commands.map((command) => actsOnAnApp(command))
+
+  // Assert
+  expect(actions).toEqual([true, true, true, false])
+})

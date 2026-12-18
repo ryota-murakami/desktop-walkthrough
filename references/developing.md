@@ -389,6 +389,7 @@ The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 1
 | W186 | VoiceOver hears only the new question when the Prompt card opens on a handoff or as typing ends, then hears a later handoff while the same card stays open | the same |
 | W187 | a question arriving during the 0.5 s delay cancels a pending handoff. A hidden HUD speaks neither the question nor the handoff | the same |
 | W190 | when the hand button, parked strip or notification opens a replacement Prompt card between ticks, the Status bar and buttons change together and VoiceOver hears only the new question | the same |
+| W191 | a live child of `dw wait-user --then` keeps Stop on the Status bar after the turn ends, and a dead child does not | the same |
 | W180 | an input waiting on `応答を待っています…` is settled by a card published after it, and a note's notice ends when a card opens; `status.txt` is not rewritten | the same |
 | W181 | the age mark can take the next row. A sentence too long for the last row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
 | W182 | with `bar.flash` on, two sentences a second apart each flash, the same sentence does not, the age mark does not and does not fade, and the setting off adds no flash; a new sentence flashes in the neutral colour and Stop flashes red (no flash under Reduce motion) | the same |

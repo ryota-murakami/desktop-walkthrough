@@ -218,6 +218,27 @@ extension ActingCheck {
             reach { self.hud.label.stringValue == "The acting check is running" && self.hud.label.mark.isEmpty && !self.hud.askPanel.isVisible }
         }
 
+        // Value: protects=issue 80: the user can stop a prepared step after the model turn;
+        //   fails_when=the idle turn hides Stop, or a dead child keeps it on screen;
+        //   seam=this process stands for the live child; no_claim=how quickly an IDE call ends
+        report.test("W191", "Stop stays on the Status bar for a prepared step after the turn ends") { expect in
+            // Arrange
+            let acting = "\(bridgeDir)/acting"
+            defer { try? FileManager.default.removeItem(atPath: acting) }
+            Session.busy(false)
+            try? "\(getpid())\n".write(toFile: acting, atomically: true, encoding: .utf8)
+
+            // Act
+            hud.refresh()
+
+            // Assert
+            expect.equal(hud.lastActivity, .performing, "prepared step")
+            expect.equal(hud.stopButton.isHidden, false, "Stop while the step acts")
+            try? "0\n".write(toFile: acting, atomically: true, encoding: .utf8)
+            hud.refresh()
+            expect.equal(hud.lastActivity, .waiting, "ended step")
+        }
+
         // Value: protects=issue 124 and issue 132: the bar shows the open card's line and returns to the sentence
         //   in status.txt when the card is gone, and a card that takes another's place shows its own line with its
         //   own buttons; the card never writes status.txt;

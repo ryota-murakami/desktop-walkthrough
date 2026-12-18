@@ -304,10 +304,12 @@ enum ActivityRule {
     ///   - narratedSinceTool: True when `activity-narration` was written at or after `bridge/tool-class`.
     ///   - recentWithoutBridge: True when `dw` acted or narrated within the last 15 s without a bridge.
     ///   - askOpen: True when `ask.json` exists.
+    ///   - preparedStep: A child of `dw wait-user --then` is acting after the turn ended.
     static func raw(stopped: Bool, busy: Bool?, toolRunning: Bool?, toolClass: String,
                     actedSinceTool: Bool, narratedSinceTool: Bool,
-                    recentWithoutBridge: Bool, askOpen: Bool) -> Activity {
+                    recentWithoutBridge: Bool, askOpen: Bool, preparedStep: Bool = false) -> Activity {
         if stopped { return .stopped }
+        if preparedStep { return .performing }
         guard let busy else {
             return recentWithoutBridge ? .performing : (askOpen ? .waiting : .other)
         }

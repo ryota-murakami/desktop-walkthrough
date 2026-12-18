@@ -327,8 +327,8 @@ one_run() {
     # supervisor, with a limit of 90 s: a failed press ends it (TERM to the supervisor ends the whole group)
     bridge_mark tool.start waiting
     # (the supervisor itself, not the function: $! is then the supervisor, which a TERM must reach)
-    perl -e "$SUPERVISOR" 90 /bin/bash -c 'DW_ASK_WAIT=30 "$1" wait-user --read --step && "$1" note "$2" --step "second"' \
-      chain "$DW" "$repo/fixtures/bench/step-2.md" &
+    perl -e "$SUPERVISOR" 90 "$DW" wait-user --read --step --until-answered \
+      --then note "$repo/fixtures/bench/step-2.md" --step "second" &
     chain=$!
     while [ ! -f "$DW_HOME/ask.json" ] && [ "$waited" -lt 100 ]; do sleep 0.05; waited=$((waited + 1)); done
     press_next || { kill -TERM "$chain" 2> /dev/null; wait "$chain" 2> /dev/null; return 1; }

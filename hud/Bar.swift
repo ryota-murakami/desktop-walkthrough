@@ -1020,7 +1020,8 @@ extension HUD {
             actedSinceTool: since(action),
             narratedSinceTool: since(narration),
             recentWithoutBridge: recentWithoutBridge,
-            askOpen: exists(askPath)
+            askOpen: exists(askPath),
+            preparedStep: preparedStepIsActing()
         )
     }
 
