@@ -762,9 +762,12 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
       await $.fs.write(`${bridgeDir}/mirror-transcript.json`, JSON.stringify(transcript))
       M.transcriptWritten = true
     }
+    // Transcript updates can continue while the inbox and saved Answers load.
+    const state = answerState()
+    if (!state) return
     const live = JSON.stringify({
       ...M.live,
-      ...answerState(),
+      ...state,
       ...(M.turn === undefined ? {} : { responseLength: M.finishedLength + M.arrivingLength }),
     })
     if (live !== M.liveWritten || force) {
@@ -861,7 +864,7 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     if (e.agentId !== undefined || e.turnId !== M.turn || !isWatched()) return yield* next(e)
     // For dw timing: the model is asked again; what it writes from here can answer a message that waits
     noteTimingRequest()
-    const answer = readPrompts()
+    const request = readPrompts()
     let textIndex: number | undefined
     let text = ''
     // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough is read
@@ -904,9 +907,9 @@ export function registerMirror(on: On, isWatched: () => boolean) {
         if (chunk.kind === 'text') {
           noteTimingReplyText($, chunk.text)
           // Engine metadata may sit between chunks of the same block.
-          if (answer) {
+          if (request) {
             if (chunk.index !== textIndex) {
-              writeReply(answer, text)
+              writeReply(request, text)
               text = ''
               textIndex = chunk.index
             }
@@ -920,7 +923,7 @@ export function registerMirror(on: On, isWatched: () => boolean) {
       }
       endThinking(gapEnd ?? Date.now())
       const response = await stream.result
-      writeReply(answer, text)
+      writeReply(request, text)
       // The response is whole: its real token count takes the place of the estimate
       M.finishedLength += response.usage ? response.usage.output_tokens * 4 : arrived
       counted = true

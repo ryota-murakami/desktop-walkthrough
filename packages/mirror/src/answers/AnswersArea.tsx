@@ -19,7 +19,13 @@ export function withPrompts(rows: Row[], document?: AnswersDocument): Row[] {
   const merged: Row[] = []
   let i = 0
   const prompts = document.prompts
-  const echoes = new Set(prompts.map((prompt) => prompt.text))
+  // An idle submit can echo once per inbox line, even when several sends use the same words.
+  const echoes = new Map<string, number[]>()
+  for (const prompt of prompts) {
+    const times = echoes.get(prompt.text)
+    if (times) times.push(prompt.at)
+    else echoes.set(prompt.text, [prompt.at])
+  }
   const insertThrough = (time: number) => {
     while ((prompts[i]?.at ?? Number.NaN) <= time) {
       const prompt = prompts[i++]
@@ -37,9 +43,18 @@ export function withPrompts(rows: Row[], document?: AnswersDocument): Row[] {
     if (
       row.kind === 'prompt' &&
       row.origin === 'plugin' &&
-      echoes.has(row.text.replace(/^\[HUD\] /, '').split('\n[HUD] On screen')[0] ?? '')
-    )
-      continue
+      (!row.from || row.from === 'desktop-walkthrough')
+    ) {
+      // The Bridge prefixes a leading slash and appends one context line. Older Rows omit sender or time.
+      const text = row.text
+        .replace(/^\[HUD\] (?=\/)/, '')
+        .replace(/\n\[HUD\] On screen when this was written: [^\n]*$/, '')
+      const times = echoes.get(text)
+      if (times?.[0] !== undefined && times[0] <= (row.firstSeen ?? Infinity)) {
+        times.shift()
+        continue
+      }
+    }
     insertThrough(row.firstSeen ?? 0)
     merged.push(row)
   }
@@ -135,10 +150,20 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
           send('input', current?.id ?? 0)
         } else if (event.key === 'ArrowLeft') show(answers[index - 1])
         else if (event.key === 'ArrowRight') show(answers[index + 1])
-        else read()
+        else if (!['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) read()
       }}
     >
-      <button className="answer-summary" onClick={() => setExpanded(true)}>
+      <button
+        className="answer-summary"
+        onKeyDown={(event) => {
+          // Only activating the summary reveals an Answer. Escape still goes to the Input box.
+          if (event.key !== 'Escape') event.stopPropagation()
+        }}
+        onClick={() => {
+          setExpanded(true)
+          read()
+        }}
+      >
         回答 {answers.length} 件（未読 {unread}）▲
       </button>
       {undo !== undefined && (

@@ -1616,7 +1616,8 @@ export const register: Register = on => {
         const taking = !S.wasActive || S.anchoredOwnerKey !== ownerKey
         if (S.anchoredOwnerKey !== ownerKey) {
           S.anchoredOwnerKey = ownerKey
-          anchorAnswers(ownerKey)
+          // Keep the previous live file through a failed cursor or Answer read and the next retry.
+          anchorAnswers(undefined)
           // A Prompt may already have set this generation's control cursor.
           if (S.controlAnchoredKey !== ownerKey) S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
@@ -1649,6 +1650,7 @@ export const register: Register = on => {
             S.ackUnwritten = {}
             S.inboxCursorOnFile = undefined
             if (anchor.givenUp === undefined) {
+              anchorAnswers(ownerKey)
               // A new walkthrough: what the last one could not deliver is not its business, and the messages'
               // texts do not stay on file behind it
               S.inboxGivenUp = []
@@ -1656,7 +1658,7 @@ export const register: Register = on => {
             } else {
               // This Bridge was loaded again in a walkthrough that goes on: its list goes on too
               S.inboxGivenUp = anchor.givenUp
-              const live = await readTextOrNothing($, p.bridge + '/mirror-live.json')
+              const live = await readTextIfThere($, p.bridge + '/mirror-live.json')
               if (S.anchoredOwnerKey !== ownerKey) return
               anchorAnswers(ownerKey, live)
             }

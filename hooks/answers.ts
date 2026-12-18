@@ -2,14 +2,15 @@ import type { Answer, LiveDocument } from '../packages/protocol/src/index'
 
 type Prompt = Extract<Answer['items'][number], { kind: 'prompt' }>
 type End = NonNullable<Answer['end']>['reason']
+type AnswerRequest = { answer: Answer; lastPromptId: number }
 
 // Only the owning Session writes these. Offsets belong to one inbox generation.
-let generation = ''
+let generation: string | undefined
 let answers: Answer[] = []
 let submitted: Prompt | undefined
 
-/** Anchor the answers beside the inbox cursor, including a plugin reload in the same walkthrough. */
-export function anchorAnswers(owner: string, previous?: string) {
+/** The ownership poll clears memory while loading the inbox, then restores the same generation's Answers. */
+export function anchorAnswers(owner: string | undefined, previous?: string) {
   generation = owner
   answers = []
   submitted = undefined
@@ -27,8 +28,9 @@ export function anchorAnswers(owner: string, previous?: string) {
   }
 }
 
-/** The live writer publishes accepted messages only. */
+/** Keep the live file intact until the ownership poll has read both the inbox cursor and any saved Answers. */
 export function answerState() {
+  if (generation === undefined) return
   return { answerOwner: generation, answers }
 }
 
@@ -76,26 +78,34 @@ export function acceptPrompt(drop = false) {
  * Capture the last Prompt each watched main request saw. A second delivery in
  * the same millisecond cannot make a request that's already running its own.
  */
-export function readPrompts() {
+export function readPrompts(): AnswerRequest | undefined {
   acceptPrompt()
   const current = answers.at(-1)
   if (!current || current.end) return
   const now = Date.now()
   current.readAt ??= now
+  let lastPromptId = current.id
   for (const item of current.items) {
-    if (item.kind === 'prompt') item.readAt ??= now
+    if (item.kind !== 'prompt') continue
+    item.readAt ??= now
+    lastPromptId = item.id
   }
-  return current
+  return { answer: current, lastPromptId }
 }
 
-/** Add only a complete text block from the request that saw this Answer. */
-export function writeReply(answer: Answer | undefined, text: string) {
-  if (!answer || answer !== answers.at(-1) || answer.end || answer.isCut || !text.trim()) return
+/** Place each completed text block after the Prompts the watched request saw, before later deliveries. */
+export function writeReply(request: AnswerRequest | undefined, text: string) {
+  if (!request) return
+  const { answer, lastPromptId } = request
+  if (answer !== answers.at(-1) || answer.end || answer.isCut || !text.trim()) return
   const remaining =
     12000 - answer.items.reduce((sum, item) => sum + (item.kind === 'reply' ? item.text.length : 0), 0)
   const kept = text.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, '')
   if (kept.length < text.length) answer.isCut = true
-  if (kept) answer.items.push({ kind: 'reply', text: kept, at: Date.now() })
+  if (!kept) return
+  // Prompt IDs are inbox byte offsets. Two deliveries can share a timestamp.
+  const next = answer.items.findIndex(item => item.kind === 'prompt' && item.id > lastPromptId)
+  answer.items.splice(next < 0 ? answer.items.length : next, 0, { kind: 'reply', text: kept, at: Date.now() })
 }
 
 /** Signal a Yield only after the model saw every Prompt, unless Stop interrupted the turn. */

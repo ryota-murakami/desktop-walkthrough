@@ -130,3 +130,66 @@ test('a send appears in the Transcript before the first Bridge redraw and stays 
   expect(container.querySelectorAll('.prompt')).toHaveLength(1)
   expect(container.querySelector('.prompt')?.textContent).toEqual(local)
 })
+
+// Value: protects=the previous turn and other plugins when a local send repeats their words (#99);
+// fails_when=the redraw drops all matching Rows or duplicates an idle submission;
+// no_claim=the terminal's timing
+test('each local send replaces just its own plugin echo, even when the words repeat', () => {
+  // Arrange
+  const row = { kind: 'prompt', origin: 'plugin', from: 'desktop-walkthrough', text: '続けて' }
+  receiveTranscript({
+    v: 1,
+    sessionId: 's',
+    dropped: 0,
+    rows: [
+      { ...row, id: 'previous', firstSeen: 10 },
+      { ...row, id: 'other', from: 'another-plugin', firstSeen: 21 },
+      { ...row, id: 'echo', firstSeen: 22, text: '続けて\n[HUD] On screen when this was written: Grid' },
+      { ...row, id: 'card', firstSeen: 23, text: '[HUD] 続けて' },
+      { ...row, id: 'separate', firstSeen: 24 },
+      { ...row, id: 'second-echo', firstSeen: 32 },
+    ],
+  })
+  const { container } = render(<App />)
+
+  // Act
+  act(() => {
+    receiveAnswers({
+      generation: 's',
+      prompts: [
+        { id: 0, text: '続けて', at: 20, delivery: '既読' },
+        { id: 40, text: '続けて', at: 30, delivery: '届きました' },
+      ],
+      answers: [],
+    })
+  })
+
+  // Assert
+  expect(container.querySelectorAll('.prompt')).toHaveLength(6)
+  expect(container.textContent).toContain('From the desktop-walkthrough plugin❯続けて')
+  expect(container.textContent).toContain('From the another-plugin plugin❯続けて')
+  expect(container.textContent).toContain('[HUD] 続けて')
+  expect(container.textContent).not.toContain('On screen')
+  expect(container.textContent).toMatch(/既読.*届きました/)
+})
+
+// Value: protects=unread Answers while moving the keyboard past the collapsed summary (#96);
+// fails_when=Tab, Shift+Tab or a modifier alone posts a read before the Answer opens;
+// no_claim=the viewport height at which WebKit shows the summary
+test('tabbing past the summary leaves the Answer unread until the reader opens it', () => {
+  // Arrange
+  receiveAnswers(doc)
+  const { container } = render(<App />)
+  const summary = container.querySelector('.answer-summary')!
+
+  // Act
+  fireEvent.keyDown(summary, { key: 'Tab' })
+  fireEvent.keyDown(summary, { key: 'Shift' })
+  fireEvent.keyDown(summary, { key: 'Tab', shiftKey: true })
+
+  // Assert
+  expect(window.dwMirrorPosted).toBeUndefined()
+  fireEvent.click(summary)
+  expect(window.dwMirrorPosted).toEqual([{ type: 'answer', generation: 's', id: 4, action: 'read' }])
+  expect(screen.getByRole('region', { name: '回答欄' }).dataset.open).toBe('true')
+})

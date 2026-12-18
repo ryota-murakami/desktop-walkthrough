@@ -5266,6 +5266,85 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   ])
 })
 
+// Value: protects=the reply stays with the last Prompt the model saw, even as another arrives (#96);
+// fails_when=the first request's text appears under the second Prompt, or the wait ends the Answer too soon;
+// no_claim=the model's choice of words
+test('a follow-up during a reply comes after every block of that reply and waits for its own request', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const inbox = h.bridge + '/inbox.jsonl'
+  const answer = () => JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  h.appendFile(inbox, '{"text":"どの Issue ですか"}\n')
+  await h.clock.advance(100)
+
+  // Act
+  await askModel($, 'run', 0, ['#127 です。', '題は Status bar です。'], async (piece) => {
+    if (piece !== '#127 です。') return
+    h.appendFile(inbox, '{"text":"画像はどこですか"}\n')
+    await h.clock.advance(100)
+  })
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
+  await h.clock.advance(200)
+  const waiting = answer()
+  await askModel($, 'run', 1, ['コメントに添付しました。'])
+  await h.completeRunningTurn($, 'run')
+  await h.clock.advance(200)
+
+  // Assert
+  expect(waiting.end).toBeUndefined()
+  expect(answer().items.map((item: { text: string }) => item.text)).toEqual([
+    'どの Issue ですか', '#127 です。', '題は Status bar です。', '画像はどこですか', 'コメントに添付しました。',
+  ])
+  expect(waiting.items[3].readAt).toBeUndefined()
+  expect(answer().end.reason).toBe('turn')
+})
+
+// Value: protects=the same walkthrough's Answers when a reload cannot read its cursor or live file (#96);
+// fails_when=either the first forced write or a later Mirror update overwrites the saved reply before retry;
+// no_claim=recovery from a corrupt file
+test('a reload retries the inbox cursor and live document before replacing the saved Answer', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const live = h.bridge + '/mirror-live.json'
+  const answers = () => JSON.parse(h.readFile(live) ?? '{}').answers
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"どの Issue ですか"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'run', 0, ['#127 です。'])
+  await h.completeRunningTurn($, 'run')
+  await h.clock.advance(200)
+  const saved = answers()
+  const failures = [h.bridge + '/inbox.cursor.sess-15.json', live]
+  h.readBlocker.set(async (path) => {
+    if (path !== failures[0]) return
+    failures.shift()
+    throw new Error('EIO: read failed')
+  })
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.clock.advance(1000)
+  const afterCursorFailure = answers()
+  await h.clock.advance(600)
+  const afterLiveFailure = answers()
+  await h.clock.advance(600)
+  h.readBlocker.set(undefined)
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"次へ"}\n')
+  await h.clock.advance(400)
+
+  // Assert
+  expect(saved[0].items[1].text).toBe('#127 です。')
+  expect(failures).toEqual([])
+  expect(afterCursorFailure).toEqual(saved)
+  expect(afterLiveFailure).toEqual(saved)
+  expect(answers()[0]).toEqual(saved[0])
+  expect(answers()[1].items[0].text).toBe('次へ')
+  expect(h.submitted).toEqual(['次へ'])
+})
+
 // Value: protects=the idle session replying before prompt.submit resolves, the last five Answers and the reply limit;
 // fails_when=an accepted Prompt or early reply is lost, a failed attempt creates a duplicate, or text grows without limit;
 // no_claim=real session scheduling
