@@ -167,14 +167,20 @@ extension ActingCheck {
             expect.equal(restarted.unread.isEmpty, true, "read after restart")
         }
 
-        // Value: protects=only a deliberate read removes an unread Answer and lost sends recover (#96);
-        // fails_when=opening 質問 clears unread or a missing ack stays in sending indefinitely;
+        // Value: protects=delivery warnings for an unacknowledged Prompt after disconnection (#96);
+        // fails_when=the eight-second warning cancels the two-minute deadline;
+        // seam=the Bridge state file and the rendered Answers area;
         // no_claim=elapsed wall-clock time (the check advances the receipt clock)
         report.test("W212", "a missing ack takes the Prompt through the two delivery deadlines") { expect in
-            let now = Date()
-            hud.modBusy = nil
+            // Arrange. Sending calls notePending, whose refresh reads bridge/state.json again.
+            Session.noBridge()
+            hud.syncModState()
+            // Act
             expect.equal(hud.submitPrompt("まだ届いていない質問"), true, "published")
+            let now = Date()
+            expect.equal(hud.modBusy == nil, true, "the Bridge stays disconnected after the send refresh")
             hud.answers.refresh(hud, now: now.addingTimeInterval(10))
+            // Assert
             let slow = answerPage("document.querySelector('.answer-status')?.innerText")
             expect.equal(slow.contains("まだ届いていません"), true, "after eight seconds (\(slow))")
             hud.answers.refresh(hud, now: now.addingTimeInterval(121))
