@@ -2714,7 +2714,7 @@ function parseOptionalTimestamp(iso) {
 	return Number.isFinite(ms) ? ms : void 0;
 }
 /**
-* Find a chat Prompt when PreInvocation also has queued Mirror input.
+* Check for a chat Prompt before PreInvocation lifts a stamped Stop.
 *
 * Read only the last complete record. A wakeup or an injected step cannot lift Stop.
 * @returns The chat send time, or undefined when its source or time is uncertain.
@@ -4096,13 +4096,17 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const control = processControlBatch(p, now(), activeTurnId);
 		const pendingInbox = peekInboxPrompts(p, now);
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
-		let chatAt = promptAt;
-		if (priorStop && promptAt !== void 0 && pendingInbox?.typed) {
-			const at = lastChatPromptAt(payload.transcriptPath);
-			const pressed = Math.max(Number(readTrimmed(p.stopAt)), control.freshStop?.at ?? 0);
-			chatAt = at !== void 0 && pressed > 0 && at > pressed && at <= promptAt ? at : void 0;
+		let chatAt;
+		if (priorStop && promptAt !== void 0) {
+			const stamp = readTrimmed(p.stopAt);
+			if (!stamp && !control.freshStop && !pendingInbox?.typed) chatAt = promptAt;
+			else {
+				const at = lastChatPromptAt(payload.transcriptPath);
+				const pressed = Math.max(Number(stamp), control.freshStop?.at ?? 0);
+				if (at !== void 0 && pressed > 0 && at > pressed && at <= promptAt) chatAt = at;
+			}
 		}
-		if (chatAt !== void 0 && priorStop) {
+		if (chatAt !== void 0) {
 			try {
 				liftStop(p, chatAt);
 			} catch (err) {

@@ -230,7 +230,7 @@ function parseOptionalTimestamp(iso: string | undefined): number | undefined {
 }
 
 /**
- * Find a chat Prompt when PreInvocation also has queued Mirror input.
+ * Check for a chat Prompt before PreInvocation lifts a stamped Stop.
  *
  * Read only the last complete record. A wakeup or an injected step cannot lift Stop.
  * @returns The chat send time, or undefined when its source or time is uncertain.
@@ -257,7 +257,7 @@ export function lastChatPromptAt(transcriptPath: string | undefined): number | u
       fs.closeSync(fd)
     }
   } catch {
-    // A rotating or missing transcript leaves the queued Prompt's own timestamp in force.
+    // A rotating or missing transcript cannot confirm a chat Prompt.
     return undefined
   }
 }
