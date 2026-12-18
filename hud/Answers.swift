@@ -270,9 +270,9 @@ final class Answers {
             let at = Date(timeIntervalSince1970: prompt.at / 1000)
             let givenUp = failed.contains(prompt.end)
             let acked = prompt.end <= receipts.acknowledged
-            let missing = acked && !legacyBridge && prompt.end <= restoredInboxOffset
+            let missing = !legacyBridge && prompt.end <= restoredInboxOffset
             // A later Answer can follow a missed live write. Keep recovery available until eviction.
-            if !givenUp && acked && !legacyBridge && (!missing || answers.count >= 5),
+            if !givenUp && !legacyBridge && (missing ? answers.count >= 5 : acked),
                 prompt.id < (answers.first?["id"] as? Int ?? 0) { continue }
             var item: Fields = [
                 "kind": "prompt", "id": prompt.id, "text": String(prompt.text.prefix(2000)),
@@ -281,12 +281,11 @@ final class Answers {
             var answer: Fields = ["id": prompt.id]
             if givenUp {
                 answer["state"] = "failed"
+            } else if missing {
+                // The Bridge saves its cursor before the ack. A control ack can also replace it.
+                answer["state"] = "lost"
             } else if !acked {
                 answer["state"] = "sending"
-            } else if missing {
-                // A reload skipped this acknowledged line without recovering its Answer.
-                // A newer ack can still be waiting for the very next live write.
-                answer["state"] = "lost"
             } else if legacyBridge {
                 let since = receiptStamp ?? at
                 let idle = hud.modBusy == false && (mtime(statePath) ?? .distantPast) >= since
