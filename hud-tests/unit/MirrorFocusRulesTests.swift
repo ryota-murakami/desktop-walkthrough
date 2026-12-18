@@ -157,6 +157,6 @@ func mirrorDraftHoldTests(_ report: TestReport) {
         // Assert
         expect.equal(waiting, "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）", "the line while a draft waits")
         expect.equal(noShortcut, "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます", "the line while a draft waits and no shortcut summons the Mirror")
-        expect.equal(typing, "入力中のため、エージェントの画面操作は待機しています", "the line while the box has the keyboard")
+        expect.equal(typing, "入力中：Enter で送信。画面操作は待機中です", "the line while the box has the keyboard")
     }
 }

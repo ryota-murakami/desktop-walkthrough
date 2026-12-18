@@ -1532,6 +1532,12 @@ function startCodeLinks(post, valuesByAddress) {
     content.innerHTML = handout ? DOMPurify.sanitize(prepared, handoutPurify) : html;
   } else {
     const source = document.createElement('pre');
+    if (!handout) {
+      const reason = document.createElement('strong');
+      reason.style.color = '-apple-system-secondary-label';
+      reason.textContent = '表示の部品が足りないため、文のまま表示しています';
+      content.appendChild(reason);
+    }
     source.textContent = data.markdown;
     content.appendChild(source);
     errors.push(`${window.marked ? 'DOMPurify' : 'marked'} is not available: showing the Markdown source`);
@@ -1799,6 +1805,11 @@ function startCodeLinks(post, valuesByAddress) {
         const shown = document.createElement('pre');
         shown.className = 'diagram-error';
         shown.textContent = `図を描けませんでした: ${text}\n\n${holder.dataset.source}`;
+        if (!handout) {
+          const reason = document.createElement('strong');
+          reason.textContent = 'この図は描けませんでした。下は元の文です';
+          shown.replaceChildren(reason, '\n\n' + holder.dataset.source + '\n\n' + text);
+        }
         holder.replaceChildren(shown);
       }
     }

@@ -206,9 +206,12 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     /// Seconds a page is given to paint before its rows are shown anyway (its window is covered, the display sleeps).
     private static let paintWait = 0.25
     /// Seconds a page is given to post `{type: "shown"}` before the panel treats the load as failed.
-    private static let shownWait = 5.0
+    var shownWait = 5.0
 
-    private enum PageState { case none, loading, ready }
+    private let loading = NavigationLoad()
+    private var loadingNavigation: WKNavigation?
+    private var failureTimer: DispatchWorkItem?
+    var isShowingFailure: Bool { page == .failed }
 
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let root = NSView()
@@ -255,7 +258,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     /// True while this panel has an active drag whose button has not yet been seen up: a lost drag cannot
     /// be re-held by a second press elsewhere inside 0.3 s.
     var isDragHeld: Bool { isDragging && dragButtonUpSince == nil }
-    private var page = PageState.none
+    private var page = CodePreviewPageState.none
     /// Number of the content sent to the page last: the page answers with it, and an answer for an older one is dropped.
     private var requestID = 0
     /// Number of web-process terminations seen while displaying the current request.
@@ -419,6 +422,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
+        loading.install(over: webView)
         panel.contentView = root
         applyLook()
     }
@@ -451,6 +455,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     /// @param forward - True to come in front on the desktop the reader is looking at (a preview
     ///   that follows a link); false to stay where it is among the windows (a notice whose code arrived).
     func present(_ content: CodePreviewContent, at frame: NSRect, forward: Bool) {
+        failureTimer?.cancel()
+        loading.start()
         self.content = content
         // A drag in the file shown before ends with it (the page says so too, for the redraw)
         isDragging = false
@@ -539,10 +545,10 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         case .loading:
             // Sent when the page has loaded
             break
-        case .none:
+        case .none, .failed:
             page = .loading
             // Read access to the whole folder: the page loads highlight.js from `vendor/`
-            webView.loadFileURL(URL(fileURLWithPath: codePagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
+            loadingNavigation = webView.loadFileURL(URL(fileURLWithPath: codePagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         }
     }
 
@@ -554,7 +560,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             self.pageFailed()
         }
         shownWatchdog = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.shownWait, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + shownWait, execute: item)
     }
 
     /// The page has the content in its document: show the code once the page has painted it.
@@ -563,6 +569,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         shownWatchdog = nil
         let lift = { [weak self] in
             guard let self, id == self.requestID, self.content != nil, !self.isDrawn else { return }
+            guard !self.isShowingFailure else { return }
+            self.loading.end()
             self.isDrawn = true
             self.webView.alphaValue = 1
         }
@@ -575,6 +583,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
 
     /// Take the panel off the screen and empty it; it is spare from here.
     func dismiss() {
+        failureTimer?.cancel()
+        loading.end()
         content = nil
         copyable = nil
         copyBaseLabel = ""
@@ -708,15 +718,21 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === loadingNavigation, !isShowingFailure else { return }
         page = .ready
         send()
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { pageFailed() }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { pageFailed() }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if navigation === loadingNavigation { pageFailed() }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if navigation === loadingNavigation { pageFailed() }
+    }
 
     /// The page's process ended: reload up to the per-request cap, then close so a crashing file cannot loop forever.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !isShowingFailure else { return }
         page = .none
         // The page that reported the drag and selection is gone and will never report their end
         isDragging = false
@@ -733,12 +749,23 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         }
     }
 
-    /// Without its page a preview has nothing to show: it closes, and the link opens GitHub as before.
+    /// Leave the GitHub link usable for four seconds when WebKit fails or never reports shown.
     private func pageFailed() {
+        guard !isShowingFailure else { return }
         shownWatchdog?.cancel()
         shownWatchdog = nil
-        page = .none
-        if content != nil { onClose?(self) }
+        loadingNavigation = nil
+        page = .failed
+        guard content != nil else { return }
+        webView.alphaValue = 0
+        loading.end(failure: NavigationRule.codeFailure)
+        let id = requestID
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.requestID == id, self.isShowingFailure else { return }
+            self.onClose?(self)
+        }
+        failureTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
     }
 
     /// The page reports that it has drawn a file (`{type: "shown", id}`), what is selected in it, and
@@ -768,7 +795,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
                 .flatMap { webView.screenRect(ofPage: NSRect(origin: $0, size: .zero))?.origin }
             onRelease?(self, CodePreviewRelease(selected: (body["selected"] as? Bool) == true, place: place, text: body["text"] as? String))
         case "shown":
-            guard content != nil, codePreviewMessageID(body["id"]) == requestID else { return }
+            guard !isShowingFailure, content != nil, codePreviewMessageID(body["id"]) == requestID else { return }
             reveal(requestID)
         default:
             break
@@ -928,7 +955,8 @@ final class CodePreviews {
                           held: held, isCovered: isCovered) {
         case .none: break
         case let .show(link, anchor): show(link, anchor: anchor)
-        case .closeUnpinned: closeUnpinned()
+        case .closeUnpinned:
+            if unpinned?.isShowingFailure != true { closeUnpinned() }
         }
     }
 

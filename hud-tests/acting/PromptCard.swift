@@ -169,14 +169,14 @@ extension ActingCheck {
             let closedAfter = reach { !self.hud.askPanel.isVisible }
             // Assert
             expect.equal(opened, true, "the reading card came up with both answers enabled")
-            expect.equal(answerLine, "「次へ」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's line after 次へ with the inbox not writable")
+            expect.equal(answerLine, "「次へ」を送れませんでした。もう一度押してください", "the bar's line after 次へ with the inbox not writable")
             expect.equal("\(cardAfterAnswer.0) \(cardAfterAnswer.1) \(cardAfterAnswer.2)", "w92-1 true true",
                          "the card's id, the card on screen, and ask.json holding it, after 次へ with the inbox not writable")
-            expect.equal(feedbackLine, "「読んでいます」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's line after 読んでいます with the inbox not writable")
+            expect.equal(feedbackLine, "「読んでいます」を送れませんでした。もう一度押してください", "the bar's line after 読んでいます with the inbox not writable")
             expect.equal("\(feedbackAfterPress.0) \(feedbackAfterPress.1)", "読んでいます true", "the feedback button's label and state after its press with the inbox not writable")
-            expect.equal(promptLine, "「メッセージ」を送れませんでした。\(hud.agentIdentity.app) には届いていません", "the bar's pending line after a Prompt with the inbox not writable")
+            expect.equal(promptLine, "「メッセージ」を送れませんでした。もう一度押してください", "the bar's pending line after a Prompt with the inbox not writable")
             expect.equal(draftAfterSend, "この関数は何を返しますか", "the Input box after a Prompt with the inbox not writable")
-            expect.equal(heard.filter { $0.hasSuffix("には届いていません") }.count, 3, "lines VoiceOver would hear that say a press was not sent")
+            expect.equal(heard.filter { $0.hasSuffix("もう一度押してください") }.count, 3, "lines VoiceOver would hear that say a press was not sent")
             expect.equal(appendedWhileReadOnly, 0, "inbox lines added while it was not writable")
             expect.equal(appendedAfter, ["[HUD] 🙋 解説 5 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ once the inbox is writable again")
             expect.equal(closedAfter, true, "the card closed after 次へ once the inbox is writable again")
@@ -381,7 +381,7 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: bridgeInboxFailedPath)
             // Assert
             /// The bar's line for an input that did not arrive.
-            func notArrived(_ label: String) -> String { "「\(label)」を送れませんでした。\(hud.agentIdentity.app) には届いていません" }
+            func notArrived(_ label: String) -> String { "「\(label)」を送れませんでした。ミラーから伝えてください" }
             expect.equal([opened, openedSecond, takenBack], [true, true, true], "the two cards came up, and the answer was taken back into the inbox")
             expect.equal(feedbackRemembered, "読んでいます | \(feedbackLine) | \(feedbackEnd)", "what is remembered of the feedback button's press: its words, its line and the line's end")
             expect.equal(lateRemembered, "次へ | \(lateLine) | \(lateEnd)", "what is remembered of the late answer")

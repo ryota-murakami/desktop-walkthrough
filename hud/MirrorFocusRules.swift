@@ -99,7 +99,7 @@ enum MirrorFocusRule {
 /// the draft waits on its own, shown by a dot on the Mirror's button. Worked out by
 /// {@link MirrorFocusRule.draftHold}; read by `HUD.updateTypingFlag` (the `typing` file), the status
 /// line and the Mirror's button (Bar.swift).
-enum DraftHold: Equatable {
+enum DraftHold: Equatable, CaseIterable {
     /// No draft, or a Mirror the user cannot see: nothing is held back and nothing shows.
     case none
     /// The box has the keyboard: the user is typing.
@@ -183,7 +183,7 @@ extension MirrorFocusRule {
     /// @param summon - The shortcut that summons the Mirror as the settings show it (`⌃⌥⌘M`), or nil without one.
     /// @returns The waiting draft's line for {@link DraftHold.waiting}, the typing line otherwise.
     static func typingLine(for hold: DraftHold, summon: String?) -> String {
-        guard hold == .waiting else { return "入力中のため、エージェントの画面操作は待機しています" }
+        guard hold == .waiting else { return "入力中：Enter で送信。画面操作は待機中です" }
         // The way back is named only while a shortcut summons the Mirror
         return "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます" + (summon.map { "（\($0) で戻る）" } ?? "")
     }

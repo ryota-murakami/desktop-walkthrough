@@ -1635,6 +1635,11 @@ show_caption() {
   die "the HUD could not show the Caption. Check X,Y,W,H in screen points and leave room beside the target"
 }
 
+# Write narration separately from the short-lived answer to a card. Navigation tables cover each template.
+write_status() {
+  printf '%s\n' "$2" > "$DW_HOME/status.txt"
+}
+
 cmd_say() {
   # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
   stop_gate
@@ -1660,7 +1665,7 @@ cmd_say() {
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
-  if ! printf '%s\n' "$text" > "$DW_HOME/status.txt"; then
+  if ! write_status narration "$text"; then
     echo "dw: the line was not shown ($DW_HOME/status.txt could not be written)" >&2
     return 1
   fi
@@ -1928,9 +1933,19 @@ take_ask_answer() {
   [ -f "$DW_HOME/ask-answer.$id" ] || return 1
   mv -f "$DW_HOME/ask-answer.$id" "$taken" 2>/dev/null || return 1
   { IFS= read -r ans < "$taken"; } 2>/dev/null || true
-  rm -f "$taken"
   ans="${ans%$'\r'}"
-  [ "${ans%% *}" = "$id" ] || return 1
+  if [ "${ans%% *}" != "$id" ]; then rm -f "$taken"; return 1; fi
+  # A later card owns the bar. Preserve the time of the press so newer narration still wins.
+  local label="$ok_label" paused=false receipt="$BRIDGE/answered.$$"
+  if [ "${ans##* }" != ok ]; then
+    label="$no_label"
+    if [ "$reading" = true ] || [ -n "$DW_ACT_CONTEXT" ]; then paused=true; fi
+  fi
+  if [ "$(read_trimmed "$BRIDGE/status-card")" = "$id" ]; then
+    jq -n --arg id "$id" --arg label "$label" --argjson paused "$paused" '{id:$id,label:$label,paused:$paused}' > "$receipt" &&
+      touch -r "$taken" "$receipt" && mv -f "$receipt" "$BRIDGE/answered.json"
+  fi
+  rm -f "$taken" "$receipt"
   if [ "${ans##* }" = ok ]; then
     journal "  → 「${ok_label}」"; echo "✅ ${ok_label}: the user answered yes / finished"
     playground_reminder "$id"
@@ -2134,7 +2149,8 @@ cmd_ask() {
     fi
     # A Playground press of the card before is no news for this one. Removed before the card is there: once it
     # shows, a press on it writes the mark anew, and removing it then would lose that press
-    rm -f "$DW_HOME/ask-playground"
+    rm -f "$DW_HOME/ask-playground" "$BRIDGE/answered.json"
+    printf '%s' "$id" > "$BRIDGE/status-card"
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     release_lock 4
     printf '%s %s\n' "$(date +%H:%M:%S)" "$kind: $text" >> "$DW_HOME/narration.log"
@@ -2256,7 +2272,7 @@ cmd_focus_chat() {
   if [ -n "$tty" ] && [ "$tty" != "??" ]; then
     yield_to_user
     rm -f "$DW_HOME/ask.json"
-    printf '%s\n' "💬 チャットで質問しています。ターミナルで答えてください" > "$DW_HOME/status.txt"
+    write_status chatQuestion "💬 チャットで質問しています。ターミナルで答えてください"
     id=$(osascript - "/dev/$tty" <<'OSA' 2>/dev/null
 on run argv
   tell application "Terminal"
@@ -2286,7 +2302,7 @@ OSA
     [ -n "$chat" ] || chat=$(window_for_antigravity)
     yield_to_user
     rm -f "$DW_HOME/ask.json"
-    printf '%s\n' "💬 チャットで質問しています。Antigravity で答えてください" > "$DW_HOME/status.txt"
+    write_status chatQuestion "💬 チャットで質問しています。Antigravity で答えてください"
     # --headed: agent-desktop takes the focus only when it is told it may (1.4.0 refuses focus-window without it)
     if [ -n "$chat" ] && ad --headed focus-window --window-id "w-$chat" >/dev/null 2>&1; then
       echo "chat in front: Antigravity window w-$chat"
@@ -6062,6 +6078,7 @@ cmd_start() {
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
+  rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
@@ -6120,7 +6137,7 @@ cmd_start() {
   printf '%s\n' "$harness" > "$BRIDGE/harness"
   printf '%s' "$sid" > "$BRIDGE/owner"
   timing_begin "$began_ms" "$sid" "$watch_gen"
-  echo "準備中…" > "$DW_HOME/status.txt"
+  write_status starting "準備中…"
   rm -f "$DW_HOME/hud-closed-by-user"
   printf '%s' "${owner:-}" > "$DW_HOME/owner.pid"
   printf '%s' "${chat:-}" > "$DW_HOME/chat_window"

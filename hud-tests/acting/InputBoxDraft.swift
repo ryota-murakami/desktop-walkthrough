@@ -592,7 +592,8 @@ extension ActingCheck {
         window.isKey = false
         pass(2.1)
         // Assert
-        let notArrived = "「メッセージ」を送れませんでした。\(hud.agentIdentity.app) には届いていません"
+        let notArrived = "「メッセージ」を送れませんでした。入力欄に戻しました。Enter で再送"
+        let keptDraft = "「メッセージ」を送れませんでした。下書きはそのままです。履歴から再送できます"
         w177.equal(sentOnce, ["", "1 line"], "the box and the inbox after Return")
         w177.equal(afterFeedRow, "メッセージ on its way", "the Prompt's progress after the feed got a row of the conversation's own")
         w177.equal(afterEarlierAck, "メッセージ on its way", "the Prompt's progress after the Bridge acked the line before it")
@@ -600,7 +601,7 @@ extension ActingCheck {
                    "the box's text and hint, the bar's line and the progress after the Bridge gave the Prompt up")
         w177.equal(sentAgain, ["", "2 lines", "said false"], "the box, the inbox and the line of the failure after Return on the text that came back")
         w177.equal(arrived, "メッセージ arrived", "the progress once the Bridge acked the second try's line")
-        w177.equal(writtenSince, ["その後に書いた文", "⇧⏎ 改行 · Esc 2 回で消去", notArrived],
+        w177.equal(writtenSince, ["その後に書いた文", "⇧⏎ 改行 · Esc 2 回で消去", keptDraft],
                    "the box's text and hint and the bar's line when the user wrote on before the Bridge gave up")
         w177.equal(promptBeforeButton, ["ボタンの前に送った文", notArrived, "読んでいます on its way"],
                    "the box, the bar's line and the button's progress when a Prompt sent before a button's press was given up")

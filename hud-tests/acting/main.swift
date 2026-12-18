@@ -156,6 +156,10 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
     }
     // The fade's next step starts from the check's clock
     spin(0.1)
+    if flags.contains("--navigation") {
+        check.phaseNavigation()
+        endRun()
+    }
     endRun(notChecked: check.run())
 }
 NSApplication.shared.run()

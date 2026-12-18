@@ -540,7 +540,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When `bridge/inbox-failed.json` was written, as it was read last: it is read again only once it changed.
     var failedRecordSeen: Date?
     /// A delivery the Bridge gave up, for the 6 s the bar says so: the input's words, and when it was noticed.
-    var notDeliveredNotice: (label: String, at: Date)?
+    var notDeliveredNotice: (text: String, at: Date)?
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()
@@ -750,7 +750,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When the owning agent process was first seen missing (nil while it is alive).
     var ownerGoneSince: Date?
 
-    var mode: String { isStopOn() ? "stopped" : (exists(typingPath) ? "typing" : "running") }
+    var barMode: BarMode { isStopOn() ? .stopped : (exists(typingPath) ? .typing : .running) }
+    var mode: String { barMode.rawValue }
+    var stopPending: Bool {
+        pendingInput?.route == .stop && pendingInput?.delivered == nil && modBusy == true && isStopOn()
+    }
 
     override init() {
         super.init()
@@ -927,7 +931,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "bar.menuBarItem": menuBarItem.syncVisibility()
         case "bar.liquidGlass": applyBarMaterial()
         case "ask.notify": if !settings.isOn(id), !askID.isEmpty { askNotifier.cancel(askID: askID) }
-        case "stop.hotkey": stopHotKey.setEnabled(settings.isOn(id))
+        case "stop.hotkey":
+            stopHotKey.setEnabled(settings.isOn(id))
+            layoutBarForHeight()
         case "hud.toggleKey": applyToggleKey()
         case "mirror.summonKey": applySummonMirrorKey()
         case "reading.marks", "reading.dim": applyReadingOptions()
@@ -1306,13 +1312,22 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             pending = ("text.bubble.fill", line)
         } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
+        let activity = currentActivity()
+        let statusWritten = mtime(statusPath)
+        let shortcut = Shortcut(packed: settings.value("mirror.summonKey"))?.display
+        // A direct answer is a receipt, never a fresh narration or proof of an agent reaction.
+        let receipt = navigationReceipt(after: statusWritten, activity: activity, shortcut: shortcut)
+        if receipt != nil, pendingInput?.route == .answer { pending = nil }
+        let resending = stopPending
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
             layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: cardLine,
-            statusText: raw, statusWritten: mtime(statusPath), now: Date(),
-            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
+            statusText: raw, statusWritten: statusWritten, now: Date(),
+            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText(),
+            receipt: receipt, stopPending: resending)
+        let sentence = choice.sentence + (draftHold == .left ? NavigationRule.draftLeft(shortcut) : "")
         // The sentence the label shows, without the age mark, after the label's own flattening
-        let flat = choice.sentence.replacingOccurrences(of: "\n", with: "  ")
+        let flat = sentence.replacingOccurrences(of: "\n", with: "  ")
         let markText = choice.mark ?? ""
         let modeChanged = shownOnce && m != lastMode
         let sentenceChanged = shownOnce && flat != lastSentence
@@ -1323,12 +1338,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             lastSymbol = choice.symbol
             lastMode = m
             shownOnce = true
-            stopButton.setStopped(m == "stopped")
+            stopButton.setStopped(m == "stopped", pending: resending)
             let tint: NSColor = choice.symbol == "exclamationmark.triangle.fill" ? .systemOrange : .labelColor
             setStatusIcon(choice.symbol, tint: tint)
             // The mark is set first so the value-changed notification carries the sentence and the mark
             label.mark = markText
-            label.stringValue = choice.sentence
+            label.stringValue = sentence
             // The age mark appearing or counting up plays nothing, not even the fade
             if play {
                 playChangeEffect(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
@@ -1348,7 +1363,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // that question, but a separate takeover or a higher-priority notice still needs speech.
         let repeatedQuestion = announcedQuestion && m == "running" && choice.sentence == cardLine
         let modeLine = modeChanged && !repeatedQuestion ? choice.sentence : nil
-        applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
+        applyActivity(activity, modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
@@ -1368,34 +1383,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // Out of sight while the user has hidden the HUD
         panel.setConcealed(false)
         confirmDemonstration()
-    }
-}
-
-/// What the status line says for 4 s after Default Layout changed, and what VoiceOver hears then.
-///
-/// Why it exists: the first launch applies the layout by itself, and turning it off closes the settings
-/// card before the surfaces move; both times the user is told what happened and where to change it. Shown
-/// by {@link HUD.showLayoutNotice}, read by {@link HUD.layoutNoticeLine}.
-enum LayoutNotice {
-    /// Applied by the first launch of a HUD with layouts.
-    case applied
-    /// Turned off in the `Layout` menu.
-    case turnedOff
-
-    /// The status line's text.
-    var line: String {
-        switch self {
-        case .applied: return "Default Layout を適用しました（設定 → Layout）"
-        case .turnedOff: return "Default Layout を解除しました（設定 → Layout）"
-        }
-    }
-
-    /// What VoiceOver hears.
-    var spoken: String {
-        switch self {
-        case .applied: return "Default Layout を適用しました"
-        case .turnedOff: return "Default Layout を解除しました"
-        }
     }
 }
 

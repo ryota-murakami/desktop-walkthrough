@@ -63,3 +63,149 @@ In Default Layout on the primary display (the line `$DW start` prints ends with 
 During a demonstration, `$DW front`, `$DW term open`, `$DW term run`, `$DW code`, `$DW note --code` and `$DW debug attach` fit the window they show between the bar and the Dock on that display. Windows already clear of both edges keep their frames. 解除 stops this adjustment and leaves app windows where they are.
 
 The user turns Default Layout off with settings → Layout → `解除（前の配置に戻す）`: the bar, the Explainer, the Mirror and a Prompt card they placed go back where they were before the layout was applied, the bar says `Default Layout を解除しました（設定 → Layout）`, and `$DW stage` and `$DW layout` use the whole screen again.
+
+<!-- navigation: generated -->
+## Navigation
+
+Angle brackets stand for current values. Shortcut hints disappear when the shortcut is off.
+
+### Status bar
+
+| State | Place | Next move |
+| --- | --- | --- |
+| starting | 準備中… | None — The agent proceeds without a press |
+| narration | &lt;sentence> | None — The agent proceeds without a press |
+| flow | &lt;section> | None — The agent proceeds without a press |
+| aged | &lt;sentence> &lt;age> | None — The agent proceeds without a press |
+| wholeLine | &lt;sentence> | ⌄ (全文を表示) |
+| askOpen | &lt;icon> 確認待ち：&lt;question> | （HUDの &lt;ok>／&lt;no> で答えてください） |
+| waitUserOpen | &lt;icon> あなたの番：&lt;step> | （終わったらHUDの「&lt;ok>」） |
+| answered | ✅ 「&lt;label>」と答えました。エージェントが次を準備しています… | None — The agent proceeds without a press |
+| paused | ⏸ 「&lt;label>」と答えました。エージェントは止まって待っています | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| chatQuestion | 💬 チャットで質問しています。 | &lt;app> で答えてください |
+| stopped | 停止しました。ミラーの入力欄からメッセージを送ると再開します | 解除 (停止を解除) |
+| stopPending | 停止を送信中です。もう一度押すと再送します | 停止中… (停止を再送) |
+| typing | 入力中：Enter で送信。画面操作は待機中です | Enter |
+| draftWaiting | ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（&lt;shortcut> で戻る） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| draftLeft | ・ミラーに書きかけがあります（&lt;shortcut>） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| sending | 「&lt;label>」を送信中… | None — The agent proceeds without a press |
+| delivered | 「&lt;label>」が &lt;app> に届きました。応答を待っています… | None — The agent proceeds without a press |
+| late | 「&lt;label>」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください） | チャットも確認してください |
+| notSent | 「&lt;label>」を送れませんでした。もう一度押してください | もう一度押してください |
+| restored | 「&lt;label>」を送れませんでした。入力欄に戻しました。Enter で再送 | Enter |
+| keptDraft | 「&lt;label>」を送れませんでした。下書きはそのままです。履歴から再送できます | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| cardFailed | 「&lt;label>」を送れませんでした。ミラーから伝えてください | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| layoutApplied | Default Layout を適用しました（設定 → Layout） | slider.horizontal.3 (設定) |
+| layoutTurnedOff | Default Layout を解除しました（設定 → Layout） | slider.horizontal.3 (設定) |
+| noteClosedNotice | 古いメモ「&lt;title>」を閉じました | None — The oldest Note has closed |
+| waitingIdle | エージェントは待機中です。ミラーからメッセージを送れます（&lt;shortcut>） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| performing | &lt;agent> using Mac | 停止 (エージェントを停止) |
+| caption | &lt;sentence> | None — A Caption follows the Demonstration |
+| preparing | &lt;agent> preparing（&lt;shortcut> で停止） | エージェントを停止 |
+| compactPreparing | その他作業中 | エージェントを停止 |
+| other | その他作業中 | None — The agent proceeds without a press |
+| thinking | 考え中 | None — The agent proceeds without a press |
+| skillUpdating | スキル更新中 | None — The agent proceeds without a press |
+| waiting | 待機中 | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| answerPreparing | 質問の回答を準備中 | ミラーの回答欄 |
+| answerArrived | 回答が届きました | ミラーの回答欄 |
+
+### Explainer panel
+
+| State | Place | Next move |
+| --- | --- | --- |
+| none | None — No content is on screen | None — No content is on screen |
+| loading | &lt;page>/&lt;total> &lt;title> | 読み込み中… |
+| page | &lt;page>/&lt;total> &lt;title> | chevron.right (次の解説) |
+| last | &lt;page>/&lt;total> &lt;title> | chevron.left (前の解説) |
+| single | 1/1 &lt;title> | 次へ |
+| allRead | &lt;read>/&lt;total> | 次へ |
+| renderError | この図は描けませんでした。下は元の文です | chevron.right (次の解説) |
+| librariesMissing | 表示の部品が足りないため、文のまま表示しています | chevron.right (次の解説) |
+| closed | None — No content is on screen | book (解説パネルを表示／隠す) |
+| coveredByApp | None — No content is on screen | book (解説パネルを表示／隠す) |
+| cleared | None — No content is on screen | None — No content is on screen |
+| celebrate | &lt;banner> | None — The banner leaves by itself |
+
+### Note
+
+| State | Place | Next move |
+| --- | --- | --- |
+| shown | &lt;title> | 理解した |
+| stepper | ステップ &lt;current>/&lt;total> | &lt;step> |
+| stepperEarlier | ステップ &lt;step> を表示中 | 現在のステップ &lt;current> に戻る |
+| stepperSelectionElsewhere | エディタの選択はステップ &lt;selection> のまま | &lt;step> |
+| stepperFolded | ステップ &lt;current>/&lt;total> | &lt;from>〜&lt;to> を表示 (ステップ &lt;from> から &lt;to> を表示) |
+| stepperExpanded | ステップ &lt;current>/&lt;total> | たたむ |
+| folded | &lt;title> | chevron.right (メモを開く) |
+| understood | ✓ 理解 | None — The Note is already understood |
+| cut | &lt;title> | ↓ 続きがあります |
+| codeLinkUnverified | &lt;lines> 未確認 | 理解した |
+
+### Prompt card
+
+| State | Place | Next move |
+| --- | --- | --- |
+| question | &lt;question> | &lt;ok>／&lt;no> |
+| userStep | &lt;step> | &lt;ok> |
+| reading | &lt;question> | 次へ／質問 |
+| readingStep | &lt;step> | 次へ／質問 |
+| questionButton | &lt;title>への質問 | 質問を書く（Enter で送信・Esc で戻る） |
+| feedbackPressed | ✓ &lt;feedback> | 次へ |
+| playground | ✓ Playground &lt;time> | 次へ |
+| outOfSight | hand.raised | hand.raised (確認の枠を表示／隠す) |
+| notified | &lt;agent> からの確認 | &lt;ok> |
+| timedOut | &lt;question> | &lt;ok> |
+| waiterGone | &lt;question> | &lt;ok> |
+| answered | None — No content is on screen | None — Delivery status moves to the Status bar |
+| withdrawnByStop | None — No content is on screen | 解除 (停止を解除) |
+
+### Mirror
+
+| State | Place | Next move |
+| --- | --- | --- |
+| empty | &lt;agent> | Enter |
+| draft | &lt;draft> | Enter |
+| scrolledUp | ↓ 新しい行 | ↓ 新しい行 (新しい行へ移動) |
+| working | ● 作業中 | Enter |
+| waiting | ○ 待機中（メッセージ待ち） | Enter |
+| notConnected | （Mod未接続） | None — Wait for the Bridge |
+| prompt | &lt;question> | 送信中… |
+| sending | 送信中… | None — The agent proceeds without a press |
+| preparing | 回答を準備中 | None — The agent proceeds without a press |
+| writing | 回答を書いています… | None — The agent proceeds without a press |
+| there | 回答が届きました | 回答欄 |
+| emptyAnswer | 文章での返事はありません | 入力欄に戻す |
+| stopped | 停止しました（返事は途中までです） | 入力欄に戻す |
+| failed | ⚠ &lt;app> に渡せませんでした | もう一度送る |
+| lost | &lt;app> との接続が切れました。チャットを確認してください | チャットを確認してください |
+| unread | ● 未読 &lt;count> | 次の回答 |
+| pager | &lt;index>/&lt;count> | 前の回答／次の回答 |
+| closed | 回答を閉じました | 元に戻す |
+
+### Code preview
+
+| State | Place | Next move |
+| --- | --- | --- |
+| none | None — No content is on screen | None — No content is on screen |
+| loading | 読み込み中… | &lt;path> (&lt;path>、GitHub で開く) |
+| ready | &lt;path> | pin (コードをピン留め) |
+| pinned | &lt;path> | pin.fill (ピン留めを外す) |
+| notice | &lt;notice> | &lt;path> (&lt;path>、GitHub で開く) |
+| loadFailed | コードを読み込めませんでした。上のパスを押すと GitHub で開きます | &lt;path> (&lt;path>、GitHub で開く) |
+
+### Key display
+
+| State | Place | Next move |
+| --- | --- | --- |
+| showing | &lt;keys> | None — The Key display fades after 2.5 s |
+
+### Menu bar item
+
+| State | Place | Next move |
+| --- | --- | --- |
+| statusRow | 状態：&lt;activity> | None — Read-only menu heading |
+| menu | 状態：&lt;activity> | エージェントを停止 |
+| stopped | 状態：停止中 | 停止を解除 |
+| hidden | 状態：&lt;activity> | HUD を表示 |
+<!-- /navigation -->

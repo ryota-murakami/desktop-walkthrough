@@ -169,3 +169,25 @@ body {
 .live-area {
   flex: none;
 }
+
+/* Keep the return button above the Answers area as its height changes. */
+.mirror-transcript {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.new-rows {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-weight: 600;
+  color: #111;
+  background: var(--claude);
+  cursor: pointer;
+}

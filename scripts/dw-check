@@ -10204,9 +10204,9 @@ if [ "$check_code" = 2 ] && [ ! -s "$scratch/arguments/check.out" ] \
   && [ "$dw_check_code" = 2 ] && [ ! -s "$scratch/arguments/dw-check.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/dw-check.err")" = "dw-check: unknown argument: --screne (it takes --strict and -h)" ] \
   && [ "$unit_code" = 2 ] && [ ! -s "$scratch/arguments/unit.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/unit.err")" = "hud-unit: unknown argument: --screne (it takes none; -h prints this text)" ] \
+  && [ "$(head -n 1 "$scratch/arguments/unit.err")" = "hud-unit: unknown argument: --screne (it takes --write-navigation; -h prints this text)" ] \
   && [ "$acting_code" = 2 ] && [ ! -s "$scratch/arguments/acting.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --no-screen, --keep and -h)" ] \
+  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --phase navigation, --no-screen, --keep and -h)" ] \
   && [ "$preview_code" = 2 ] && [ ! -s "$scratch/arguments/preview.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/preview.err")" = "hud-preview-check: unknown argument: --screne (it takes --captures, --keep and -h)" ] \
   && [ "$preview_pointer_code" = 2 ] && [ ! -s "$scratch/arguments/preview-pointer.out" ] \
@@ -10537,7 +10537,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud/EditorState.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -10592,7 +10592,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NoteRules.swift hud/EditorState.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -11394,6 +11394,14 @@ if [ "$fast_rc" = 0 ] && [ "$t_ans_elapsed" -le 500 ]; then
   pass "dw ask returns promptly after ask-answer.<id> (${t_ans_elapsed} ms)"
 else
   fail "dw ask fast answer: rc=$fast_rc elapsed=${t_ans_elapsed}ms out=$(cat "$ask_home/fast.out") err=$(cat "$ask_home/fast.err")"
+fi
+
+# Value: protects=only the answered card can show its receipt; fails_when=the command writes narration or mislabels the choice; no_claim=HUD timing
+if jq -e --arg id "$(cat "$ask_home/bridge/status-card")" '.id == $id and .label == "続ける" and .paused == false' \
+    "$ask_home/bridge/answered.json" >/dev/null && [ ! -e "$ask_home/status.txt" ]; then
+  pass "dw ask publishes the chosen label for its own card without changing narration"
+else
+  fail "dw ask missing answer receipt or overwrote narration"
 fi
 
 # Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 after 2 s (±0.2 s) with ask.json kept;

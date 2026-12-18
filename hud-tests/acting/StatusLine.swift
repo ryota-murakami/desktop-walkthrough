@@ -21,7 +21,7 @@ extension ActingCheck {
     }
 
     /// Publish a card the way `dw ask` does, with the line the bar shows while it is open.
-    private func publishCard(id: String, text: String, ok: String, no: String, line: String) {
+    func publishCard(id: String, text: String, ok: String, no: String, line: String) {
         let object: [String: Any] = [
             "id": id, "text": text, "ok": ok, "no": no, "icon": "❓", "buttons": [String](), "line": line,
         ]

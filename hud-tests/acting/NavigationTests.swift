@@ -1,0 +1,416 @@
+import AppKit
+import WebKit
+
+extension ActingCheck {
+    /// Run eight independent checks under the usual acting time limit.
+    func phaseNavigation() {
+        hud.layoutNotice = nil
+        Session.stop(false)
+        Session.busy(false)
+        hud.refresh()
+        try? FileManager.default.createDirectory(atPath: explainDir, withIntermediateDirectories: true)
+        barNavigation()
+        explainerNavigation()
+        noteNavigation()
+        cardNavigation()
+        mirrorNavigation()
+        previewNavigation()
+        keyNavigation()
+        menuNavigation()
+    }
+
+    /// Traverse actual visible views, including labels nested under the web view's siblings.
+    private func views(_ root: NSView?) -> [NSView] {
+        guard let root, !root.isHidden else { return [] }
+        return [root] + root.subviews.flatMap { views($0) }
+    }
+
+    private func labels(_ window: NSWindow) -> [String] {
+        views(window.contentView).compactMap { ($0 as? NSTextField)?.stringValue }
+    }
+
+    /// Read the DOM after WebKit has processed a page change, in the HUD's own WKWebView.
+    private func page(_ window: NSWindow, _ expression: String) -> String {
+        guard let view = views(window.contentView).first(where: { $0 is WKWebView }) as? WKWebView else { return "no page" }
+        var answer: String?
+        view.evaluateJavaScript("String(\(expression))") { value, _ in answer = value as? String ?? "script error" }
+        reach(within: 1) { answer != nil }
+        return answer ?? "no reply"
+    }
+
+    private func publish(_ path: String, _ text: String) {
+        try? text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    /// Only an explicitly requested VM evidence run takes a capture. Keep a fixed crop even for a missing window.
+    private func evidence(_ name: String, _ window: NSWindow) {
+        guard let directory = ProcessInfo.processInfo.environment["DW_NAVIGATION_CAPTURES"] else { return }
+        spin(0.18)
+        let frame = window.frame
+        let top = (NSScreen.screens.first?.frame.maxY ?? 0) - frame.maxY
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-R\(Int(frame.minX)),\(Int(top)),\(Int(frame.width)),\(Int(frame.height))", "\(directory)/\(name).png"]
+        try? capture.run()
+        capture.waitUntilExit()
+    }
+
+    private func barNavigation() {
+        // Value: protects=the live Status bar; fails_when=an old answer or idle hint wins over new work or the next move vanishes; no_claim=Bridge latency
+        report.test("W225", "the Status bar follows narration, answers, idle turns, drafts and Stop") { expect in
+            // Arrange
+            let bar = hud.panel
+            let receipt = "\(bridgeDir)/answered.json", owner = "\(bridgeDir)/status-card", idle = "\(bridgeDir)/idle-since"
+            func checkLine(_ line: String) {
+                hud.refresh()
+                expect.equal(hud.label.stringValue, line, "Status bar")
+            }
+            // Act and Assert
+            publish(statusPath, "準備中…")
+            checkLine("準備中…")
+            publish(statusPath, "注文履歴を開きます")
+            checkLine("注文履歴を開きます")
+            publish(owner, "order")
+            publish(receipt, #"{"id":"order","label":"次へ","paused":false}"#)
+            checkLine("✅ 「次へ」と答えました。エージェントが次を準備しています…")
+            evidence("bar-answered", bar)
+            publish(receipt, #"{"id":"order","label":"中断","paused":true}"#)
+            checkLine("⏸ 「中断」と答えました。エージェントは止まって待っています")
+            publish(owner, "new")
+            checkLine("注文履歴を開きます")
+            publish(owner, "order")
+            publish(statusPath, "注文履歴を確認しました")
+            checkLine("注文履歴を確認しました")
+            spin(0.02)
+            publish(idle, "\(Int(Date().timeIntervalSince1970 * 1000))")
+            checkLine("エージェントは待機中です。ミラーからメッセージを送れます")
+            evidence("bar-waitingIdle", bar)
+            waitAsThisProcess(for: "new")
+            checkLine("注文履歴を確認しました")
+            unlink(askWaiterPath)
+            publish(statusPath, "💬 チャットで質問しています。ターミナルで答えてください")
+            checkLine("💬 チャットで質問しています。ターミナルで答えてください")
+            publish(statusPath, String(repeating: "注文", count: 80))
+            hud.refresh()
+            expect.equal(hud.wholeButton.isHidden, false, "long narration")
+            expect.equal(hud.wholeButton.accessibilityLabel(), "全文を表示", "Whole line")
+            publish(statusPath, "注文履歴")
+            hud.showLayoutNotice(.applied)
+            checkLine("Default Layout を適用しました（設定 → Layout）")
+            hud.showLayoutNotice(.turnedOff)
+            checkLine("Default Layout を解除しました（設定 → Layout）")
+            hud.layoutNotice = nil
+            let key = KeyWindowStandIn()
+            let saved = hud.mirrorIsKey
+            settings.set("mirror.visible", 1)
+            hud.mirrorIsKey = { key.isKey }
+            boxKeyboard(true, window: key)
+            boxText("注文の明細を確認")
+            reach { exists(typingPath) }
+            checkLine("入力中：Enter で送信。画面操作は待機中です")
+            evidence("bar-typing", bar)
+            boxKeyboard(false, window: key)
+            reach { self.hud.draftHold == .waiting }
+            checkLine("ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます")
+            clock.now += 31
+            reach { self.hud.draftHold == .left }
+            checkLine("注文履歴・ミラーに書きかけがあります")
+            evidence("bar-draftLeft", bar)
+            boxText("")
+            hud.mirrorIsKey = saved
+            settings.set("mirror.visible", 0)
+            reach { self.hud.draftHold == .none }
+            hud.notePending("次へ", route: .message)
+            checkLine("「次へ」を送信中…")
+            hud.pendingInput?.delivered = Date()
+            checkLine("「次へ」が Claude Code に届きました。応答を待っています…")
+            hud.notePending("次へ", route: .message, at: Date(timeIntervalSinceNow: -21))
+            checkLine("「次へ」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください）")
+            hud.noteNotSent("注文履歴の続きを確認します")
+            checkLine("「注文履歴の続きを確認しま…」を送れませんでした。もう一度押してください")
+            expect.equal(hud.label.sentenceWasCut, false, "the retry instruction fits")
+            evidence("bar-notSent", bar)
+            hud.pendingInput = nil
+            Session.busy(true)
+            Session.act()
+            expect.equal(reach { !self.hud.actingLabel.isHidden }, true, "acting plate")
+            expect.equal(hud.stopButton.accessibilityLabel(), "エージェントを停止", "take the Mac back")
+            Session.endAct()
+            Session.toolClass("other")
+            expect.equal(reach { !self.hud.preparingLabel.isHidden }, true, "preparing plate")
+            expect.equal(hud.preparingLabel.words, "Claude preparing", "shortcut disabled")
+            // Exercise the enabled configuration without registering a system-wide shortcut.
+            hud.preparingLabel.showPreparing(agent: "Claude", shortcut: "⌃⌥⌘S")
+            expect.equal(hud.preparingLabel.words, "Claude preparing（⌃⌥⌘S で停止）", "shortcut enabled")
+            evidence("bar-preparing", bar)
+            hud.layoutBarForHeight()
+            hud.toggleStop()
+            checkLine("停止を送信中です。もう一度押すと再送します")
+            expect.equal(hud.stopButton.accessibilityLabel(), "停止を再送", "retry")
+            expect.equal(hud.stopButton.isEnabled, true, "Stop stays available")
+            evidence("bar-stopPending", bar)
+            Session.ack("stop")
+            hud.updatePending()
+            checkLine("停止しました。ミラーの入力欄からメッセージを送ると再開します")
+            expect.equal(hud.stopButton.accessibilityLabel(), "停止を解除", "resume")
+            Session.busy(false)
+            Session.stop(false)
+            hud.clearPendingStop()
+            settings.set("mirror.visible", 0)
+            hud.refresh()
+        }
+    }
+
+    private func explainerNavigation() {
+        // Value: protects=number, title, next page and fallback explanations; fails_when=WebKit presents source without its reason; no_claim=real renderer availability
+        report.test("W226", "the Explainer names its page, offers navigation and explains source text") { expect in
+            // Arrange
+            let panel = hud.explainer.panel
+            let template = (try? String(contentsOfFile: "explainer/page.html", encoding: .utf8)) ?? ""
+            let folder = "\(explainDir)/pages"
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let data = #"{"n":1,"title":"注文履歴","markdown":"注文番号"}"#
+            let html = template.replacingOccurrences(of: "<!--DW_DATA-->", with: data)
+            publish("\(folder)/1.html", html)
+            let broken = "<script>window.marked={parse:()=>'<pre><code class=\"language-mermaid\">bad graph</code></pre>'}</script>"
+            publish("\(folder)/2.html", html.replacingOccurrences(of: "</head>", with: broken + "</head>"))
+            publish("\(folder)/3.html", "<!doctype html><body>保存</body>")
+            publish(explainIndexPath, #"{"current":1,"pages":[{"n":1,"title":"注文履歴","file":"pages/1.html"},{"n":2,"title":"処理の流れ","file":"pages/2.html"},{"n":3,"title":"保存","file":"pages/3.html"}]}"#)
+            settings.set("explain.visible", 1)
+            // Act and Assert
+            hud.refresh()
+            expect.equal(reach { self.labels(panel).contains("1/3") }, true, "page number")
+            expect.equal(labels(panel).contains("注文履歴"), true, "page title")
+            expect.equal(reach { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true, "raw Markdown explained")
+            evidence("explainer-librariesMissing", panel)
+            let next = views(panel.contentView).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "次の解説" }
+            expect.equal(next?.isEnabled, true, "next page")
+            next?.performClick(nil)
+            expect.equal(reach { self.page(panel, "document.body.innerText").contains("この図は描けませんでした。下は元の文です") }, true, "diagram source explained")
+            expect.equal(labels(panel).contains("2/3"), true, "second page")
+            evidence("explainer-renderError", panel)
+            hud.explainer.show(3)
+            expect.equal(labels(panel).contains("3/3"), true, "last page")
+            expect.equal(next?.isEnabled, false, "no fourth page")
+            hud.explainer.setProgress(read: 2, total: 2, animated: false)
+            expect.equal(labels(panel).contains("✓ 2/2"), true, "all read")
+            settings.set("explain.visible", 0)
+            hud.refresh()
+            expect.equal(panel.isVisible, false, "closed")
+            hud.explainer.show(0)
+            expect.equal(hud.explainer.shown, 0, "cleared")
+        }
+    }
+
+    private func noteNavigation() {
+        // Value: protects=the Note's current step, help and overflow; fails_when=folding, selecting or scrolling removes the way back; no_claim=pointer hit testing
+        report.test("W227", "the Note names its folded row, current step and remaining text") { expect in
+            // Arrange
+            settings.set("reading.marks", 1)
+            let panel = hud.notePopup.panel
+            let template = (try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)) ?? ""
+            let rows: [[String: Any]] = (1...10).map { i in
+                ["n": i, "name": "注文 \(i)", "place": "Order.swift:\(i)", "checked": false,
+                 "state": i == 10 ? "current" : "explained", "markdown": "注文 \(i) の説明"]
+            }
+            let text = (1...42).map { "注文 \($0) の明細" }.joined(separator: "\n\n")
+            let steps: [String: Any] = ["current": 10, "view": 10, "total": 10, "selection": 1, "rows": rows]
+            let object: [String: Any] = ["id": "order", "steps": steps, "markdown": text]
+            let payload = (try? JSONSerialization.data(withJSONObject: object)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            keepNote("list", seq: 1, title: "注文一覧")
+            hud.refresh()
+            keepNote("order", seq: 2, title: "注文の詳細", page: template.replacingOccurrences(of: "<!--DW_DATA-->", with: payload))
+            hud.refresh()
+            // Act and Assert
+            expect.equal(reach { self.hud.notePopup.openID == "order" && panel.isVisible }, true, "current Note")
+            let folded = hud.notePopup.headers["list"]
+            expect.equal(folded?.accessibilityLabel()?.contains("注文一覧"), true, "title")
+            expect.equal(folded?.accessibilityHelp(), "メモを開く", "folded row")
+            expect.equal(folded?.toolTip, "メモを開く", "tooltip")
+            let body = "document.body.innerText"
+            expect.equal(reach { self.page(panel, body).contains("ステップ 10/10") }, true, "current step")
+            expect.equal(page(panel, body).contains("エディタの選択はステップ 1 のまま"), true, "editor selection")
+            expect.equal(page(panel, body).contains("未確認"), true, "unchecked lines")
+            expect.equal(page(panel, body).contains("を表示"), true, "folded Stepper")
+            _ = page(panel, "document.querySelector('.gap').click()")
+            expect.equal(page(panel, body).contains("たたむ"), true, "expanded Stepper")
+            _ = page(panel, "document.querySelector('[data-step=\"2\"]').click()")
+            expect.equal(page(panel, body).contains("現在のステップ 10 に戻る"), true, "return to the current step")
+            _ = page(panel, "document.querySelector('#viewing-back').click()")
+            _ = page(panel, "window.scrollTo(0,0)")
+            expect.equal(reach { panel.accessibilityHelp() == "↓ 続きがあります" }, true, "more Note text")
+            evidence("note-cut", panel)
+            evidence("note-folded", panel)
+            _ = page(panel, "window.scrollTo(0,document.documentElement.scrollHeight)")
+            expect.equal(reach { panel.accessibilityHelp() == nil }, true, "at bottom")
+            expect.equal(page(panel, body).contains("理解した"), true, "mark understood")
+            _ = page(panel, "window.scrollTo(0,0)")
+            expect.equal(reach { panel.accessibilityHelp() == "↓ 続きがあります" }, true, "scroll back up")
+            clearNotes()
+        }
+    }
+
+    private func cardNavigation() {
+        // Value: protects=the card's own question and the choice on the bar; fails_when=a card outlives its question or a dormant waiter hides the choice; no_claim=system notification delivery
+        report.test("W228", "the Prompt card names each handover and keeps the answer controls through a timeout") { expect in
+            // Arrange
+            let question = "注文を確認しますか"
+            let line = "❓ 確認待ち：注文を確認しますか（HUDの 続ける／戻る で答えてください）"
+            publishCard(id: "order", text: question, ok: "続ける", no: "戻る", line: line)
+            waitAsThisProcess(for: "order")
+            // Act and Assert
+            hud.refresh()
+            expect.equal(hud.askLabel.stringValue, question, "question")
+            expect.equal([hud.askOK.label, hud.askNo.label], ["続ける", "戻る"], "two answers")
+            expect.equal(hud.label.stringValue, line, "bar and card agree")
+            unlink(askWaiterPath)
+            hud.refresh()
+            expect.equal(hud.askOK.isEnabled, true, "gone waiter")
+            expect.equal(hud.askButton.accessibilityLabel(), "確認の枠を表示／隠す", "bring the card back")
+            let step = "🙋 あなたの番：注文を選んでください（終わったらHUDの「完了」）"
+            publishCard(id: "step", text: "注文を選んでください", ok: "完了", no: "戻る", line: step)
+            hud.refresh()
+            expect.equal(hud.askOK.label, "完了", "the user's step")
+            expect.equal(hud.label.stringValue, step, "step and next move")
+            publish(askPath, #"{"id":"reading","read":true,"text":"注文の説明を読んでください","ok":"次へ","no":"","buttons":["読んでいます","Playground"]}"#)
+            hud.refresh()
+            let extras = hud.askExtras.arrangedSubviews.compactMap { ($0 as? CapsuleButton)?.label }
+            expect.equal(extras, ["質問", "読んでいます", "Playground"], "reading actions")
+            expect.equal(hud.askOK.label, "次へ", "reading card")
+            Session.stop(true)
+            hud.refresh()
+            expect.equal(hud.askPanel.isVisible, false, "withdrawn by Stop")
+            Session.stop(false)
+            unlink(askPath)
+            hud.refresh()
+        }
+    }
+
+    private func mirrorNavigation() {
+        // Value: protects=the latest Transcript row and the Answer controls; fails_when=an edit looks new or End and the pill fail to return; no_claim=network response time
+        report.test("W229", "the Mirror shows new Rows, delivery, Answers and the way back to the latest Row") { expect in
+            // Arrange
+            let window = hud.mirror
+            let web = hud.mirrorPage
+            let scroll = "document.querySelector('.mirror-scroll')"
+            let pill = "document.querySelector('.new-rows')"
+            func rows(_ count: Int) {
+                let list: [[String: String]] = (1...count).map {
+                    ["id": "m\($0)", "kind": "prompt", "text": "注文 \($0) を確認します", "origin": "composer"]
+                }
+                let payload: [String: Any] = ["v": 1, "sessionId": "orders", "dropped": 0, "rows": list]
+                if let data = try? JSONSerialization.data(withJSONObject: payload) {
+                    try? data.write(to: URL(fileURLWithPath: mirrorTranscriptPath), options: .atomic)
+                }
+                _ = hud.updateMirrorPage()
+            }
+            try? FileManager.default.createDirectory(atPath: mirrorPageDir, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(atPath: mirrorPagePath)
+            try? FileManager.default.copyItem(atPath: "packages/mirror/dist/index.html", toPath: mirrorPagePath)
+            publish(mirrorOwnerPath, "orders")
+            publish(mirrorLivePath, #"{"v":1,"isBusy":true,"answers":[]}"#)
+            Session.busy(true)
+            settings.set("mirror.visible", 1)
+            rows(60)
+            hud.refresh()
+            // Act and Assert
+            expect.equal(reach(within: 5) { web.isReady }, true, "Mirror ready")
+            expect.equal(hud.busyLabel.stringValue, "● 作業中", "working")
+            expect.equal(reach { self.page(window, "document.body.innerText").contains("注文 60") }, true, "latest row")
+            _ = page(window, "\(scroll).scrollTop=0")
+            spin(0.2)
+            rows(61)
+            expect.equal(reach { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "new row below")
+            expect.equal(page(window, "\(pill)?.getAttribute('aria-label')"), "新しい行へ移動", "pill label")
+            evidence("mirror-scrolledUp", window)
+            _ = page(window, "\(pill)?.click()")
+            let bottom = "\(scroll).scrollHeight - \(scroll).clientHeight - \(scroll).scrollTop < 2 && !\(pill)"
+            expect.equal(reach { self.page(window, bottom) == "true" }, true, "press returns to the end")
+            _ = page(window, "\(scroll).scrollTop=0")
+            spin(0.2)
+            rows(62)
+            expect.equal(reach { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "second arrival")
+            _ = page(window, "document.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))")
+            expect.equal(reach { self.page(window, bottom) == "true" }, true, "End returns")
+            Session.busy(false)
+            hud.refresh()
+            expect.equal(hud.busyLabel.stringValue, "○ 待機中（メッセージ待ち）", "waiting")
+            Session.noBridge()
+            hud.refresh()
+            expect.equal(hud.busyLabel.stringValue, "（Mod未接続）", "no connection")
+            settings.set("mirror.visible", 0)
+        }
+    }
+
+    private func previewNavigation() {
+        // Value: protects=the Code preview's path and timeout; fails_when=the spinner, GitHub action or replacement vanishes; no_claim=GitHub availability
+        report.test("W230", "Code preview leaves its GitHub action available on timeout and cancels closure on replacement") { expect in
+            // Arrange
+            let preview = CodePreviewPanel()
+            preview.shownWait = 1
+            let window = preview.panel
+            let frame = NSRect(x: 400, y: 330, width: 600, height: 230)
+            let link = CodeLink(owner: "acme", repo: "shop", ref: "abc1234567890", path: "src/Order.swift", lines: 1...2)
+            let code = CodePreviewContent(link: link, anchor: frame, text: "let total = 100\nprint(total)\n", open: 1...2,
+                marked: 1...2, notice: nil, note: nil, isValuesNote: false, values: [:], valueSource: nil, mayArrive: false)
+            var closed = 0
+            preview.onClose = { panel in closed += 1; panel.dismiss() }
+            publish(codePagePath, "<!doctype html><body></body>")
+            // Act and Assert
+            preview.present(code, at: frame, forward: true)
+            expect.equal(labels(window).contains("読み込み中…"), false, "no loading flash")
+            spin(0.45)
+            expect.equal(labels(window).contains("読み込み中…"), true, "slow load")
+            evidence("preview-loading", window)
+            spin(1.4)
+            expect.equal(labels(window).contains("コードを読み込めませんでした。上のパスを押すと GitHub で開きます"), true, "GitHub recovery")
+            expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "src/Order.swift、GitHub で開く" }, true, "actionable path")
+            expect.equal(closed, 0, "still readable")
+            evidence("preview-loadFailed", window)
+            publish(codePagePath, (try? String(contentsOfFile: "explainer/code.html", encoding: .utf8)) ?? "")
+            preview.present(code, at: frame, forward: true)
+            expect.equal(reach { preview.isDrawn }, true, "code painted")
+            expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "コードをピン留め" }, true, "pin")
+            preview.setPinned(true)
+            expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "ピン留めを外す" }, true, "unpin")
+            spin(4.1)
+            expect.equal(closed, 0, "old failure cannot close a replacement")
+            preview.dismiss()
+        }
+    }
+
+    private func keyNavigation() {
+        // Value: protects=the visible Key display; fails_when=keys or automatic dismissal stop; no_claim=the app receiving the key
+        report.test("W231", "the Key display shows the key combination and leaves without a press") { expect in
+            // Arrange
+            settings.set("keycast.show", 1)
+            // Act
+            publish(keyCastPath, "cmd+s\n")
+            // Assert
+            expect.equal(reach { self.labels(self.hud.keyCast.panel).contains("⌘S") }, true, "key display")
+            expect.equal(reach(within: 4) { !self.hud.keyCast.panel.isVisible }, true, "fades")
+            settings.set("keycast.show", 0)
+        }
+    }
+
+    private func menuNavigation() {
+        // Value: protects=menu status and stop action; fails_when=the menu offers a different action from the bar; no_claim=system placement
+        report.test("W232", "the menu names the current state and the available Stop or resume action") { expect in
+            // Arrange
+            Session.busy(false)
+            hud.refresh()
+            let menu = NSMenu()
+            // Act and Assert
+            hud.menuBarItem.menuNeedsUpdate(menu)
+            expect.equal(menu.items.first?.title, "状態：待機中", "heading")
+            expect.equal(menu.items.contains { $0.title == "エージェントを停止" }, true, "stop")
+            expect.equal(menu.items.contains { $0.title == "会話（ミラー）を開く" }, true, "open Mirror")
+            Session.stop(true)
+            hud.refresh()
+            hud.menuBarItem.menuNeedsUpdate(menu)
+            expect.equal(menu.items.first?.title, "状態：停止中", "stopped")
+            expect.equal(menu.items.contains { $0.title == "停止を解除" }, true, "resume")
+            Session.stop(false)
+        }
+    }
+}

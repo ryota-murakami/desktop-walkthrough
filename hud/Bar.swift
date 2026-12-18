@@ -605,6 +605,7 @@ extension HUD {
         statusIcon.symbolConfiguration = .init(pointSize: label.font.pointSize, weight: .semibold)
         // Measure the wider of the two plates so neither acting nor preparing ever overflows the slot,
         // and keep the stop button, icon buttons and status line clear of any display notch
+        preparingLabel.showPreparing(agent: agentIdentity.label, shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
         let plate = Double(max(actingLabel.plateWidth, preparingLabel.plateWidth))
         let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate,
                                           hasAskButton: !askButton.isHidden, notches: notchRects())
