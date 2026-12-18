@@ -72,16 +72,17 @@ export function App() {
   const previousTranscriptRef = useRef<TranscriptDocument | undefined>(undefined)
 
   // Sync scroll before paint on every Transcript or live-area commit so layout changes never race scroll events
+  useLayoutEffect(follow)
+
   useLayoutEffect(() => {
     const previous = previousTranscriptRef.current
     previousTranscriptRef.current = transcript
-    if (previous !== transcript && isFreshTranscript(previous, transcript)) {
+    if (isFreshTranscript(previous, transcript)) {
       cancelReturn()
       setNewRows(false)
       pin()
       return
     }
-    follow()
     // Streaming edits can grow a Row without adding one. Compare IDs even when old Rows dropped.
     if (
       previous &&
@@ -93,7 +94,7 @@ export function App() {
       const ids = new Set(previous.rows.map((row) => row.id))
       if (transcript.rows.some((row) => !ids.has(row.id))) setNewRows(true)
     }
-  })
+  }, [transcript, pin, cancelReturn])
 
   // Rejoin the Transcript after the reader requests it. Honor Reduce motion.
   const reveal = useCallback(() => {
