@@ -246,6 +246,7 @@ link_while_reading() {
 # Then "$@"
 start_stand_ins() {
   need() { :; }
+  hud_build() { :; }
   hud_alive() { return 1; }
   end_ad_session() { :; }
   agent-desktop() { return 0; }
@@ -422,6 +423,75 @@ else
   fail "concurrent dw build or compiler error (exit $code): $out"
 fi
 
+# Value: protects=issue 80: a build failure cannot start or resume a Record;
+#   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
+#   seam=the real build and launch functions with a failing compiler and a stand-in session
+start_with_failed_build() {
+  local result
+  # Arrange: the previous HUD is complete but stale, or becomes stale during preparation.
+  need() { :; }
+  doctor_tools() { :; }
+  vendor_present() { :; }
+  owner_pid() { :; }
+  window_for_tty() { :; }
+  window_for_antigravity() { :; }
+  focused_brief() { :; }
+  defaults() { :; }
+  agent-desktop() {
+    echo "$*" >> "$DW_HOME/session-calls"
+    echo '{"data":{"session_id":"test"}}'
+  }
+  swiftc() { echo 'error: bad source' >&2; return 1; }
+  prepare_assets() { touch -t 200101010101 "$HUD_BIN"; }
+  printf '%s\n' '#!/bin/bash' 'touch "$1/launched"' > "$HUD_BIN"
+  chmod +x "$HUD_BIN"
+  if [ "$1" = changed ]; then touch -t 203701010000 "$HUD_BIN"; else prepare_assets; fi
+  echo previous > "$BRIDGE/owner"
+  mkdir -p "$RECORDS/saved"
+  echo saved > "$RECORDS/saved/journal.md"
+  # Act
+  case "$1" in
+    resume) cmd_resume saved ;;
+    go) cmd_go new ;;
+    *) cmd_start --name new ;;
+  esac
+  result=$?
+  # Expose the command's own exit code. A held lock is a distinct failure.
+  if { : >&6; } 2>/dev/null; then echo "bridge lock still open"; return 1; fi
+  return "$result"
+}
+for build_case in start resume go changed; do
+  build_home="$scratch/build-$build_case"
+  DW_HOME="$build_home" DW_CONFIG="$build_home/config" in_dw start_with_failed_build "$build_case"
+  # Assert: a late failure closes the session that started in parallel. Early failures leave the old one alone.
+  if [ "$build_case" = changed ]; then
+    grep -qx 'session end' "$build_home/session-calls" && [ ! -e "$build_home/bridge/owner" ]
+  else
+    [ "$(cat "$build_home/bridge/owner")" = previous ] && [ ! -e "$build_home/session-calls" ]
+  fi
+  session_status=$?
+  if [ "$session_status" = 0 ] && [ "$code" = 3 ] && [[ "$out" == *'error: bad source'*hud-build.log*Fix:* ]] && [[ "$out" != *hud.log* ]] &&
+     [ ! -e "$build_home/launched" ] && [ ! -e "$build_home/record_dir" ] && [ ! -d "$build_home/config/walkthroughs/new" ] &&
+     [ "$(cat "$build_home/config/walkthroughs/saved/journal.md")" = saved ]; then
+    pass "$build_case: a HUD compiler error exits 3 without opening a Record"
+  else
+    fail "$build_case with a HUD compiler error (exit $code): $out"
+  fi
+done
+
+# Exercise a real build lock refusal without waiting 120 seconds.
+build_home="$scratch/build-locked"
+mkdir -p "$build_home"
+holder=$(hold_like_another_dw "$build_home/build.lock")
+DW_LOCK_WAIT=0 DW_HOME="$build_home" DW_CONFIG="$build_home/config" in_dw start_with_failed_build start
+kill "$holder" 2>/dev/null || true
+if [ "$code" = 3 ] && [[ "$out" == *"being changed by another dw"* ]] && [ ! -e "$build_home/hud-build.log" ] &&
+   [ "$(cat "$build_home/bridge/owner")" = previous ] && [ ! -e "$build_home/session-calls" ]; then
+  pass "dw start exits 3 on build.lock contention and keeps the current walkthrough"
+else
+  fail "dw start with a busy build.lock (exit $code): $out"
+fi
+
 echo "== dw go"
 
 # Value: protects=issue 80: both new and resumed Records count all of dw go under dw + HUD;
@@ -575,6 +645,47 @@ fi
 
 echo "== wait-user --then"
 
+# Value: protects=issue 80: a Draft must leave the reading card waiting for a press or a sent Prompt;
+#   fails_when=typing alone ends the wait or a sent Prompt starts the prepared step;
+#   seam=one poll with typing set, then the HUD either clears it before 次へ or sends the Prompt
+wait_through_draft() {
+  local action="$1" polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo step >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$polls" in
+      1) touch "$DW_HOME/typing" ;;
+      2) if [ "$action" = press ]; then
+           rm "$DW_HOME/typing"
+           answer_card "$DW_HOME" ok
+         else
+           echo question >> "$BRIDGE/inbox.jsonl"
+         fi ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the press or message.
+    esac
+  }
+  # Act
+  DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+}
+for action in press send; do
+  draft_home="$scratch/draft-$action"
+  DW_HOME="$draft_home" in_dw wait_through_draft "$action"
+  # Assert
+  if [ "$action" = press ] && [ "$code" = 0 ] && [ "$(cat "$draft_home/received" 2>/dev/null)" = step ]; then
+    pass "wait-user --then still runs the step once on 次へ after typing ends"
+  elif [ "$action" = send ] && [ "$code" = 76 ] && [ ! -e "$draft_home/received" ] && [ -s "$draft_home/ask.json" ]; then
+    pass "wait-user --then waits through a Draft and exits 76 on the sent Prompt"
+  else
+    fail "wait-user --then while typing before $action (exit $code): $out"
+  fi
+done
+
 # Value: protects=issue 80: 次へ runs one prepared command from its own card;
 #   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
@@ -646,18 +757,19 @@ NOTE
     typing) touch "$next/typing" ;;
     stop) echo on > "$next/bridge/stop" ;;
     question) echo new > "$next/bridge/inbox.jsonl" ;;
-    during|inbox) touch "$next/hold" ;;
+    during|inbox|typing-during) touch "$next/hold" ;;
   esac
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
   # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
   #   fails_when=a backend that ignores TERM outlives the wait; no_claim=physical button delivery time
-  if [ "$action" = during ] || [ "$action" = inbox ] || [ "$action" = stop-read ]; then
+  if [ "$action" = during ] || [ "$action" = inbox ] || [ "$action" = typing-during ] || [ "$action" = stop-read ]; then
     for ((i=0; i<60; i++)); do
       if [ -s "$next/bridge/acting" ] && { [ -s "$next/backend" ] || [ -e "$next/input" ]; }; then break; fi
       /bin/sleep 0.02
     done
     sent=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time')
     if [ "$action" = inbox ]; then echo new > "$next/bridge/inbox.jsonl"
+    elif [ "$action" = typing-during ]; then touch "$next/typing"
     else echo on > "$next/bridge/stop"
     fi
     if [ "$action" = stop-read ]; then
@@ -677,7 +789,7 @@ NOTE
     stop-read)
       elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
       [ "$status" = 130 ] && [ -e "$next/input" ] && [ ! -e "$next/published" ] && [ "$elapsed" -le 500 ] ;;
-    during|inbox)
+    during|inbox|typing-during)
       elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
       if [ -s "$next/backend" ] && ! kill -0 "$(cat "$next/backend")" 2>/dev/null &&
         [ "$status" = "$2" ] && [ ! -f "$next/published" ] && [ "$elapsed" -le 500 ]; then
@@ -688,7 +800,7 @@ NOTE
   esac
 }
 for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' \
-  'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130'; do
+  'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
@@ -7309,6 +7421,7 @@ resume_order_stand_ins() {
     owner_pid() { :; }
     window_for_tty() { :; }
     focused_brief() { :; }
+    hud_build() { :; }
     launch_hud() { echo "launch_hud" >> "$DW_CHECK_ORDER"; }
     explain_code() {
       echo "explain_code" >> "$DW_CHECK_ORDER"
@@ -10267,6 +10380,7 @@ cmd_start_looking_at_the_lock() {
   window_for_antigravity() { :; }
   focused_brief() { :; }
   prepare_assets() { :; }
+  hud_build() { :; }
   launch_hud() { return 0; }
   cmd_start --name lock-check
 }
@@ -12252,6 +12366,7 @@ out=$(
       end_ad_session() { :; }
       owner_pid() { echo 99999; }
       window_for_tty() { :; }
+      hud_build() { :; }
       launch_hud() { :; }
       focused_brief() { echo "w-27916 Antigravity"; }
       agent-desktop() {
@@ -12294,7 +12409,7 @@ out=$(
       source "$1"
       need() { :; }; hud_alive() { return 1; }; end_ad_session() { :; }
       agent-desktop() { return 0; }; owner_pid() { :; }; window_for_tty() { :; }
-      launch_hud() { :; }; focused_brief() { :; }
+      hud_build() { :; }; launch_hud() { :; }; focused_brief() { :; }
       cmd_start --name agy-noid
     ' _ "$scratch/dwlib" 2>&1
 )
@@ -12324,7 +12439,7 @@ out=$(
       source "$1"
       need() { :; }; hud_alive() { return 1; }; end_ad_session() { :; }
       agent-desktop() { return 0; }; owner_pid() { :; }; window_for_tty() { :; }
-      launch_hud() { :; }; focused_brief() { :; }; sleep() { :; }
+      hud_build() { :; }; launch_hud() { :; }; focused_brief() { :; }; sleep() { :; }
       cmd_start --name cc-smoke
     ' _ "$scratch/dwlib" 2>&1
 )
@@ -13578,7 +13693,7 @@ DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" \
     source "$1"
     need() { :; }; hud_alive() { return 1; }; end_ad_session() { :; }
     agent-desktop() { return 0; }; owner_pid() { :; }; window_for_tty() { :; }
-    launch_hud() { :; }; focused_brief() { :; }; sleep() { :; }
+    hud_build() { :; }; launch_hud() { :; }; focused_brief() { :; }; sleep() { :; }
     cmd_start --name card-files
   ' _ "$scratch/dwlib" >/dev/null 2>&1
 start_left=$(card_files_left "$card_start_home")

@@ -2159,7 +2159,10 @@ prepared_step_status() {
   if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] ||
      { [ -f "$DW_HOME/ask.json" ] && ! ask_names "${owner#* }"; }; then return 77; fi
   stop_on && return 130
-  if hud_alive && [ -f "$DW_HOME/typing" ]; then return 75; fi
+  # A Draft alone leaves the card waiting. Check typing at the press, before starting the child and while it runs.
+  if hud_alive && [ -f "$DW_HOME/typing" ] && { [ "${1:-}" != waiting ] || [ -f "$DW_HOME/ask-answer.${owner#* }" ]; }; then
+    return 75
+  fi
   if [ "$(file_size "$BRIDGE/inbox.jsonl")" != "$DW_INBOX_BASE" ]; then return 76; fi
   return 0
 }
@@ -2418,7 +2421,7 @@ cmd_ask() {
   while :; do
     if [ -n "$has_step" ]; then
       local why=0
-      prepared_step_status || why=$?
+      prepared_step_status waiting || why=$?
       if [ "$why" != 0 ]; then
         if [ "$why" = 130 ] && ask_names "$id"; then rm -f "$DW_HOME/ask.json"; fi
         timing_user_back
@@ -6650,7 +6653,7 @@ cmd_go() {
 
 cmd_start() {
   need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
-  local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0 timed_out_hud=""
+  local owner tty chat session sid i bridge="" name="" record restore="" launch_status=0 timed_out_hud=""
   local harness agent_label agent_app watch_gen now_ms began_ms old_hud
   began_ms=${go_began_ms:-$(now_ms)}
   while [ $# -gt 0 ]; do
@@ -6665,6 +6668,11 @@ cmd_start() {
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
   hold_lock "$BRIDGE/bridge.lock" 6 || return 1
+  # A failed build must leave the running walkthrough alone. dw go already checked before cmd_start.
+  if [ "${go:-}" != 1 ] && ! hud_build; then
+    release_lock 6
+    return 3
+  fi
   # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
   if ! rm -f "$DW_HOME/flow.txt"; then
     release_lock 6
@@ -6755,15 +6763,22 @@ cmd_start() {
   printf '%s' "${chat:-}" > "$DW_HOME/chat_window"
   printf '%s' "$agent_label" > "$DW_HOME/agent_label"
   printf '%s' "$agent_app" > "$DW_HOME/agent_app"
-  if launch_hud; then hud_started=1; fi
+  launch_hud || launch_status=$?
   wait "$session_job" || true
+  # The sources can change during preparation. hud_build already named the build log.
+  if [ "$launch_status" = 3 ]; then
+    end_ad_session
+    rm -f "$BRIDGE/owner" "$BRIDGE/watch.gen" "$BRIDGE/harness" "$DW_HOME/owner.pid" "$DW_HOME/record_dir"
+    release_lock 6
+    return 3
+  fi
   session=$(read_trimmed "$DW_HOME/ad_session")
   # Every walkthrough is recorded; without a name the folder is named after the time it started
   record="$RECORDS/${name:-$(date +%Y-%m-%d-%H%M)}"
   record_init "$record"
   set_record_dir "$record"
   if [ "${go:-}" = 1 ]; then
-    if [ "$hud_started" != 1 ]; then
+    if [ "$launch_status" != 0 ]; then
       release_lock 6
       echo "dw go: the HUD did not start. Fix: see $DW_HOME/hud.log." >&2; return 3
     fi
@@ -6811,7 +6826,7 @@ cmd_start() {
   fi
   echo "state:    $DW_HOME"
   echo "record:   $record (dw record <name> renames it)"
-  if [ "$hud_started" = 1 ] && hud_alive; then
+  if [ "$launch_status" = 0 ] && hud_alive; then
     echo "hud:      running (pid $(read_trimmed "$DW_HOME/hud.pid"))"
   elif [ -n "$timed_out_hud" ]; then
     echo "hud:      NOT started (pid $timed_out_hud wrote no heartbeat within 10 s): see $DW_HOME/hud.log"
