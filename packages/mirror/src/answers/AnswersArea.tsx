@@ -49,8 +49,16 @@ export function withPrompts(rows: Row[], document?: AnswersDocument): Row[] {
       const text = row.text
         .replace(/^\[HUD\] (?=\/)/, '')
         .replace(/\n\[HUD\] On screen when this was written: [^\n]*$/, '')
-      const times = echoes.get(text)
-      if (times?.[0] !== undefined && times[0] <= (row.firstSeen ?? Infinity)) {
+      // AskNotificationRule.promptCarryingPlayground appends this exact line to the first
+      // send after Playground. Prefer a literal match if the user typed the line themselves.
+      const typed = text.replace(
+        /\n↩ (?:[01]\d|2[0-3]):[0-5]\d から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。$/,
+        '',
+      )
+      const times = [echoes.get(text), echoes.get(typed)].find(
+        (sends) => sends?.[0] !== undefined && sends[0] <= (row.firstSeen ?? Infinity),
+      )
+      if (times) {
         times.shift()
         continue
       }

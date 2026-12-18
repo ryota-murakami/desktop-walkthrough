@@ -5374,6 +5374,90 @@ test('a reload retries the inbox cursor and live document before replacing the s
   expect(h.submitted).toEqual(['次へ'])
 })
 
+// Value: protects=Prompt delivery after a reload while the saved Answers stay unreadable (#128);
+// fails_when=the inbox stalls, an old line replays, or the live writer replaces the unread history;
+// no_claim=reading an Answer from a damaged file
+test('persistent live document read failures leave the inbox delivering and the saved Answer intact', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const inbox = h.bridge + '/inbox.jsonl'
+  const live = h.bridge + '/mirror-live.json'
+  const cursor = h.bridge + '/inbox.cursor.sess-15.json'
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'first')
+  h.appendFile(inbox, '{"text":"最初"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'first', 0, ['前の回答'])
+  await h.completeRunningTurn($, 'first')
+  await h.clock.advance(200)
+  const saved = h.readFile(live)
+  let failures = 0
+  h.readBlocker.set(async (path) => {
+    if (path !== live) return
+    failures++
+    throw new Error('EIO: live document unreadable')
+  })
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  h.appendFile(inbox, '{"text":"再開"}\n')
+  await h.clock.advance(2400)
+  await h.setRunningTurn($, 'second')
+  h.appendFile(inbox, '{"text":"続き"}\n')
+  await h.clock.advance(1200)
+  await askModel($, 'second', 0, ['次の回答'])
+  await h.completeRunningTurn($, 'second')
+  await h.clock.advance(800)
+
+  // Assert while every attempt still fails, with a saved cursor for both new lines.
+  expect(failures).toBeGreaterThan(2)
+  expect(h.submitted).toEqual(['再開'])
+  expect(h.appended).toHaveLength(2)
+  expect(h.appended[1]).toContain('続き')
+  expect(JSON.parse(h.readFile(cursor) ?? '{}').offset).toBe(byteLength(h.readFile(inbox) ?? ''))
+  expect(saved).toContain('前の回答')
+  expect(h.readFile(live)).toBe(saved)
+
+  // Recovery publishes both the saved Answer and the replies collected during the outage.
+  h.readBlocker.set(undefined)
+  await h.clock.advance(1200)
+  const answers = JSON.parse(h.readFile(live) ?? '{}').answers
+  expect(answers).toHaveLength(2)
+  expect(answers[0]).toEqual(JSON.parse(saved ?? '{}').answers[0])
+  expect(answers[1].items.map((item: { text: string }) => item.text)).toEqual(['再開', '続き', '次の回答'])
+  expect(answers[1].end.reason).toBe('turn')
+  expect(h.submitted).toEqual(['再開'])
+})
+
+// Value: protects=the next owner's Answers if the live file becomes readable during a handover (#128);
+// fails_when=the old Bridge enables its live writer before checking ownership after the read;
+// no_claim=a handover within a filesystem write
+test('a retry that reads another owner’s live document leaves it untouched', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const live = h.bridge + '/mirror-live.json'
+  const next = '{"v":1,"isBusy":true,"answerOwner":"next:1","answers":[]}'
+  await h.clock.advance(900)
+  h.readBlocker.set(async (path) => {
+    if (path === live) throw new Error('EIO: live document unreadable')
+  })
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"交代の前"}\n')
+  await h.clock.advance(1000)
+  h.readBlocker.set(async (path) => {
+    if (path !== live) return
+    h.writeFile(h.bridge + '/owner', 'next\n', Date.now() + 1000)
+    h.writeFile(live, next)
+  })
+  await h.clock.advance(1200)
+
+  // Assert
+  expect(h.submitted).toEqual(['交代の前'])
+  expect(h.readFile(live)).toBe(next)
+})
+
 // Value: protects=the idle session replying before prompt.submit resolves, the last five Answers and the reply limit;
 // fails_when=an accepted Prompt or early reply is lost, a failed attempt creates a duplicate, or text grows without limit;
 // no_claim=real session scheduling

@@ -173,6 +173,54 @@ test('each local send replaces just its own plugin echo, even when the words rep
   expect(container.textContent).toMatch(/既読.*届きました/)
 })
 
+// Value: protects=one Prompt in the Mirror after the first idle send following Playground (#99);
+// fails_when=the reminder or its screen context creates a second Prompt, or hides another sender's row;
+// no_claim=the native Playground button
+test('a Playground reminder on an idle submit replaces one matching plugin echo per send', () => {
+  // Arrange
+  const row = { kind: 'prompt', origin: 'plugin', from: 'desktop-walkthrough' }
+  const sent =
+    '[HUD] /tmp/example.png\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。'
+  receiveTranscript({
+    v: 1,
+    sessionId: 's',
+    dropped: 0,
+    rows: [
+      { ...row, id: 'before', text: sent.replace('14:05', '14:03'), firstSeen: 9 },
+      { ...row, id: 'other', text: sent.replace('14:05', '14:04'), from: 'another-plugin', firstSeen: 11 },
+      { ...row, id: 'first', text: sent + '\n[HUD] On screen when this was written: Grid', firstSeen: 12 },
+      { ...row, id: 'extra', text: sent.replace('14:05', '14:06'), firstSeen: 13 },
+      {
+        ...row,
+        id: 'ordinary',
+        text: '[HUD] /tmp/example.png\n↩ 14:05 から Playground に行っていました。',
+        firstSeen: 20,
+      },
+      { ...row, id: 'second', text: sent.replace('14:05', '14:07'), firstSeen: 21 },
+    ],
+  })
+  const { container } = render(<App />)
+
+  // Act
+  act(() => {
+    receiveAnswers({
+      generation: 's',
+      prompts: [
+        { id: 0, text: '/tmp/example.png', at: 10, delivery: '既読' },
+        { id: 620, text: '/tmp/example.png', at: 20, delivery: '届きました' },
+      ],
+      answers: [],
+    })
+  })
+
+  // Assert
+  expect(container.querySelectorAll('.prompt')).toHaveLength(6)
+  expect(container.textContent).toContain('From the another-plugin plugin')
+  expect(container.textContent).not.toContain('On screen')
+  expect(container.textContent?.match(/確かめ直してください/g)).toHaveLength(3)
+  expect(container.textContent).toMatch(/14:03.*既読.*14:04.*14:06.*届きました.*14:05/s)
+})
+
 // Value: protects=unread Answers while moving the keyboard past the collapsed summary (#96);
 // fails_when=Tab, Shift+Tab or a modifier alone posts a read before the Answer opens;
 // no_claim=the viewport height at which WebKit shows the summary

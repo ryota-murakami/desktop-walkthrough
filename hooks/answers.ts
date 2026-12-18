@@ -9,22 +9,29 @@ let generation: string | undefined
 let answers: Answer[] = []
 let submitted: Prompt | undefined
 
-/** The ownership poll clears memory while loading the inbox, then restores the same generation's Answers. */
-export function anchorAnswers(owner: string | undefined, previous?: string) {
+/** Clear the old generation on takeover or truncation. An unanchored writer must leave the live file alone. */
+export function anchorAnswers(owner: string | undefined) {
   generation = owner
   answers = []
   submitted = undefined
+}
+
+/** Finish a reload without dropping Prompts or the request already answering them during a read failure. */
+export function restoreAnswers(owner: string, previous?: string) {
+  // An inbox reset during the read already started a new list.
+  if (generation !== undefined) return
+  generation = owner
   if (!previous) return
   try {
     const live = JSON.parse(previous) as LiveDocument
     if (live.answerOwner === owner && Array.isArray(live.answers)) {
       // A half-written document or a stale schema must never block delivery.
-      answers = live.answers
-        .filter((answer) => Array.isArray(answer?.items) && answer.items[0]?.kind === 'prompt')
-        .slice(-5)
+      const saved = live.answers.filter((answer) => Array.isArray(answer?.items) && answer.items[0]?.kind === 'prompt')
+      // Preserve the identity of a pending request's Answer so its later reply still attaches.
+      answers = [...saved, ...answers].slice(-5)
     }
   } catch {
-    // The next successful delivery starts the list.
+    // Keep any deliveries already made during the reload.
   }
 }
 
