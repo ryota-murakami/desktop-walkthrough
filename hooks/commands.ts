@@ -529,7 +529,7 @@ function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, 
         const input = scope === 'foreground' ? (inputs.get(tokens) ?? {}) : undefined
         if (input) inputs.set(tokens, input)
         const otherDescriptor = !curQuoted && /^[1-9]\d*$/.test(cur)
-        heredocs.push({ ...opened, input, otherDescriptor, depth: substitutions.length })
+        heredocs.push({ ...opened, ...(input ? { input } : {}), otherDescriptor, depth: substitutions.length })
       }
     }
     if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
@@ -540,13 +540,15 @@ function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, 
       // && and |& join two commands. Only a lone & lets the agent keep working.
       if (scope === 'foreground') {
         // Only an actual pipe supplies the next command. A redirect can take stdout elsewhere.
+        const pipe = result.at(-1)
         if (
           ch === '|' &&
           command[i + 1] !== '|' &&
+          pipe &&
           result.length > before &&
           !previous.some((word) => word.redirect && /^(?:1?>|&>)/.test(word.value))
         ) {
-          inputs.set(tokens, { pipe: result.at(-1) })
+          inputs.set(tokens, { pipe })
         }
         if ((ch === '&' || ch === '|') && command[i + 1] === '&') i += 1
         else if (ch === '&') result.splice(listStart)

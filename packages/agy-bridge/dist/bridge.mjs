@@ -1041,7 +1041,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 				const otherDescriptor = !curQuoted && /^[1-9]\d*$/.test(cur);
 				heredocs.push({
 					...opened,
-					input,
+					...input ? { input } : {},
 					otherDescriptor,
 					depth: substitutions.length
 				});
@@ -1053,7 +1053,8 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 			const previous = tokens;
 			flushCommand();
 			if (scope === "foreground") {
-				if (ch === "|" && command[i + 1] !== "|" && result.length > before && !previous.some((word) => word.redirect && /^(?:1?>|&>)/.test(word.value))) inputs.set(tokens, { pipe: result.at(-1) });
+				const pipe = result.at(-1);
+				if (ch === "|" && command[i + 1] !== "|" && pipe && result.length > before && !previous.some((word) => word.redirect && /^(?:1?>|&>)/.test(word.value))) inputs.set(tokens, { pipe });
 				if ((ch === "&" || ch === "|") && command[i + 1] === "&") i += 1;
 				else if (ch === "&") result.splice(listStart);
 				else if (endsList) listStart = result.length;
