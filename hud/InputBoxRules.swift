@@ -421,6 +421,18 @@ enum AttachmentRule {
         paths.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
     }
 
+    /// Keep paths separate from the Draft in the single edit made by InputTextView.readSelection.
+    /// @param text - The attachment paths. A saved PNG already ends with a space.
+    /// @param selection - The UTF-16 range the paste or drop replaces.
+    static func insertion(_ text: String, replacing selection: NSRange, in draft: String) -> String {
+        guard let range = Range(selection, in: draft) else { return text }
+        let before = draft[..<range.lowerBound].last
+        let after = draft[range.upperBound...].first
+        let prefix = before?.isWhitespace == false ? " " : ""
+        let suffix = after?.isWhitespace == false && text.last?.isWhitespace == false ? " " : ""
+        return prefix + text + suffix
+    }
+
     /// A picture stays for seven days after its last use. The Draft can keep it longer.
     static func isExpired(modified: Date, now: Date) -> Bool {
         now.timeIntervalSince(modified) >= 7 * 24 * 60 * 60

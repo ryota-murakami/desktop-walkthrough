@@ -1076,6 +1076,25 @@ extension ActingCheck {
             reach { self.hud.settingsCard.isOpen }
             expect.equal(layoutOffItem?.isEnabled, false, "解除 disabled after success")
             hud.toggleSettings()
+
+            // After another failed restore, choose Default Layout instead of retrying 解除.
+            expect.equal(applyFromMenu(), true, "apply before a second blocked restore")
+            let kept = frameFiles(in: layoutLastDir)
+            try? fm.removeItem(atPath: widthPath)
+            try? fm.createDirectory(atPath: widthPath, withIntermediateDirectories: false)
+            expect.equal(turnOffFromMenu(), true, "leave the layout with a blocked width")
+            expect.equal(reach { self.hud.label.stringValue == failure }, true, "the second write failed")
+            try? fm.removeItem(atPath: widthPath)
+            expect.equal(applyFromMenu(), true, "reapply after fixing the blocked file")
+            expect.equal(frameFiles(in: layoutLastDir), kept, "reapplying keeps the original frames")
+
+            // Dragging the bar out again makes a new set of frames for the next 解除.
+            let dragged = hud.panel.frame.offsetBy(dx: 0, dy: -100)
+            hud.panel.setFrameOrigin(dragged.origin)
+            expect.equal(reach { self.layoutFile != nil && self.layoutFile?["top"] == nil }, true, "the drag left the layout")
+            expect.equal(applyFromMenu(), true, "apply after dragging")
+            expect.equal(turnOffFromMenu(), true, "restore the dragged frame")
+            expect.isTrue(same(hud.panel.frame, dragged), found: "\(hud.panel.frame)", expected: "\(dragged)")
         }
     }
 
