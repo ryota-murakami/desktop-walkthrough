@@ -12,11 +12,13 @@ extension ActingCheck {
         hud.inputBox.textView.keyDown(with: key)
     }
 
-    /// Inspect the rendered document in the HUD's own web view, after WebKit has painted twice.
+    /// Wait for two paints for visible content. WebKit pauses animation frames in a hidden web view.
     private func answerPage(_ expression: String) -> String {
         var value: String?
+        let paint = hud.mirrorPage.webView.isHidden ? "" :
+            "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));"
         hud.mirrorPage.webView.callAsyncJavaScript(
-            "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
+            "\(paint) return String(\(expression))",
             arguments: [:], in: nil, in: .page
         ) { result in value = (try? result.get()) as? String ?? "script error" }
         reach(within: 2) { value != nil }

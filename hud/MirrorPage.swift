@@ -34,7 +34,6 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private var isLoading = false
     /// Modification time of the page file that was loaded: a file with another time is loaded anew.
     private var pageStamp: Date?
-    private var pageOwner: Date?
     /// True once the loaded page said it takes documents.
     private(set) var isReady = false
     /// Modification times of the documents last handed over: each goes to the page only when it changed.
@@ -115,9 +114,9 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func refresh(zoom: CGFloat, localPromptOwner: Date?) -> Bool {
         guard exists(mirrorPagePath), let owner = mtime(mirrorOwnerPath) else { return false }
         let current = hasCurrentTranscript
-        // A new owner or a withdrawn Transcript must not show the old page with a new Prompt.
-        if owner != pageOwner || (!current && transcriptStamp != nil) {
-            pageOwner = owner
+        // Discard an old Transcript when the next Session is still waiting for its own.
+        // A matching replacement can be handed to the existing page without a navigation.
+        if !current && transcriptStamp != nil {
             isLoading = false
             transcriptStamp = nil
         }
