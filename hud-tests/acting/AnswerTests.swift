@@ -59,10 +59,43 @@ extension ActingCheck {
             hud.wholeButton.performClick(nil)
             hud.updateWholeLine(mouse: outside)
             expect.equal(hud.wholeLine.isVisible, true, "the first press keeps it open after the pointer leaves")
+            // Keep the sentence pinned while the bar narrows and then moves without resizing.
+            let saved = hud.panel.frame, savedMark = hud.label.mark, savedHole = hud.label.hole
+            defer {
+                hud.setBarFrameSilently(saved)
+                hud.layoutBarForHeight()
+                hud.label.mark = savedMark
+                hud.label.hole = savedHole
+                hud.label.stringValue = previous
+                hud.updateWholeLine()
+            }
+            guard let screen = hud.panel.screen else {
+                return expect.isTrue(false, found: "no Status bar screen", expected: "the screen for the Whole line")
+            }
+            let bar = NSRect(x: screen.frame.minX + 20, y: screen.frame.midY, width: 800, height: 35)
+            hud.setBarFrameSilently(bar)
+            hud.layoutBarForHeight()
+            hud.box.layoutSubtreeIfNeeded()
+            hud.updateWholeLine(mouse: outside)
+            expect.equal(hud.wholeLine.isVisible, true, "the Whole line stays pinned on resize")
+            expect.equal(hud.wholeLine.frame.width, 560, "the pinned Whole line follows the narrower bar")
+            hud.setBarFrameSilently(bar.offsetBy(dx: 0, dy: 40))
+            hud.updateWholeLine(mouse: outside)
+            expect.near(Double(hud.wholeLine.frame.maxY), Double(hud.panel.frame.minY - 3), within: 1, "just below the moved bar")
             hud.wholeButton.performClick(nil)
             expect.equal(hud.wholeLine.isVisible, false, "the second press closes it")
-            hud.label.stringValue = previous
-            hud.updateWholeLine()
+
+            // A sentence about 13 points too wide beside the button fits when its 26 points return.
+            hud.label.mark = ""
+            hud.label.hole = nil
+            let sample = String(repeating: "文", count: 100) as NSString
+            let glyph = sample.size(withAttributes: [.font: hud.label.font]).width / 100
+            let next = String(repeating: "文", count: Int(((hud.label.bounds.width + 13) / glyph).rounded()))
+            hud.label.stringValue = next
+            expect.equal(hud.label.sentenceWasCut, true, "the next sentence is cut beside the button")
+            hud.updateWholeLine(mouse: outside)
+            expect.equal(hud.wholeButton.isHidden, true, "the button yields to a sentence that fits")
+            expect.equal(hud.label.laidOutSentence, next, "the complete next sentence")
         }
 
         let web = hud.mirrorPage
