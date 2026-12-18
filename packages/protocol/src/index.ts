@@ -166,7 +166,7 @@ export const logRowSchema = z.object({
 export type LogRow = z.infer<typeof logRowSchema>
 
 /** One Row of the Transcript. */
-export const rowSchema = z.discriminatedUnion('kind', [
+const rowContentSchema = z.discriminatedUnion('kind', [
   promptRowSchema,
   replyRowSchema,
   toolRowSchema,
@@ -176,6 +176,8 @@ export const rowSchema = z.discriminatedUnion('kind', [
   noticeRowSchema,
   logRowSchema,
 ])
+/** First drawing of each terminal Row lets the Mirror interleave inbox Prompts on redraw. */
+export const rowSchema = rowContentSchema.and(z.object({ firstSeen: z.number().optional() }))
 export type Row = z.infer<typeof rowSchema>
 
 /** The Transcript as the Bridge last wrote it. */
@@ -197,11 +199,35 @@ export type TranscriptDocument = z.infer<typeof transcriptDocumentSchema>
  */
 export const transcriptEnvelopeSchema = transcriptDocumentSchema.extend({ rows: z.array(z.unknown()) })
 
+/** One or more typed Prompts and the complete reply blocks written before the next Yield. */
+export const answerSchema = z.object({
+  id: z.number(),
+  items: z.array(
+    z.discriminatedUnion('kind', [
+      z.object({
+        kind: z.literal('prompt'),
+        id: z.number(),
+        text: z.string(),
+        deliveredAt: z.number(),
+        sentAt: z.number().optional(),
+        readAt: z.number().optional(),
+      }),
+      z.object({ kind: z.literal('reply'), text: z.string(), at: z.number() }),
+    ]),
+  ),
+  readAt: z.number().optional(),
+  isCut: z.boolean().optional(),
+  end: z.object({ at: z.number(), reason: z.enum(['turn', 'wait', 'stop']) }).optional(),
+})
+export type Answer = z.infer<typeof answerSchema>
+
 /** What changes while a turn runs: what the Spinner line and the footer under the Input box are drawn from. */
 export const liveDocumentSchema = z.object({
   v: z.literal(PROTOCOL_VERSION),
   /** True while a turn of the Session runs. */
   isBusy: z.boolean(),
+  answers: z.array(answerSchema).optional(),
+  answerOwner: z.string().optional(),
   /** When the running turn began, in milliseconds since 1970. */
   startedAt: z.number().optional(),
   spinner: z

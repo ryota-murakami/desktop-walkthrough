@@ -4592,3 +4592,79 @@ test('Stop takes precedence over the instruction to run one GUI action at a time
   )
   expect(h.ran).toEqual([])
 })
+
+// Value: protects=the answer the user sees during a tool call (#94, #96, #99);
+// fails_when=an earlier request, a card or a later turn joins the Answer, or a wait before the last Prompt closes it;
+// no_claim=the Mirror's pixels or the model's choice of words
+test('the Answers area shows only replies to delivered Prompts, through the first wait after the last one', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  const inbox = h.bridge + '/inbox.jsonl'
+  const answers = () => JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers
+  // Act
+  await askModel($, 'run', 0, ['earlier', 'still earlier'], async (text) => {
+    if (text === 'earlier') {
+      h.appendFile(inbox, '{"text":"質問","step":"Grid","at":321}\n{"card":true,"text":"Playground"}\n')
+      await h.clock.advance(100)
+    }
+  })
+  await askModel($, 'run', 1, ['確認します'])
+  h.appendFile(inbox, '{"text":"/tmp/一.png"}\n')
+  await h.clock.advance(100)
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
+  await h.clock.advance(200)
+  const before = answers()
+  await askModel($, 'run', 2, ['[Issue #127](https://example.org/127)'])
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
+  await askModel($, 'run', 3, ['unrelated'])
+  await h.completeRunningTurn($, 'run')
+  await h.clock.advance(200)
+  // Assert
+  expect(before).toHaveLength(1)
+  expect(before[0].end).toBeUndefined()
+  expect(before[0].items[0]).toMatchObject({ kind: 'prompt', id: 0, text: '質問', sentAt: 321 })
+  expect(h.appended[0]).toContain('[HUD] On screen when this was written: Grid')
+  expect(h.appended[1]).not.toContain('On screen')
+  expect(answers()).toHaveLength(1)
+  expect(answers()[0].end.reason).toBe('wait')
+  expect(answers()[0].items.map((item: { text: string }) => item.text)).toEqual([
+    '質問',
+    '確認します',
+    '/tmp/一.png',
+    '[Issue #127](https://example.org/127)',
+  ])
+})
+
+// Value: protects=the idle session replying before prompt.submit resolves, the last five Answers and the reply limit;
+// fails_when=an accepted Prompt or early reply is lost, a failed attempt creates a duplicate, or text grows without limit;
+// no_claim=real session scheduling
+test('the idle session can reply during submission and retains the last five Answers with bounded text', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  let first = true
+  h.submitBehavior.set(async (text) => {
+    if (first) {
+      first = false
+      return true
+    }
+    await h.setRunningTurn($, text)
+    await askModel($, text, 0, [text === '6' ? '長'.repeat(13000) : 'reply ' + text])
+    await h.completeRunningTurn($, text)
+    return false
+  })
+  // Act
+  for (let i = 1; i <= 6; i++)
+    h.appendFile(h.bridge + '/inbox.jsonl', JSON.stringify({ text: String(i) }) + '\n')
+  await h.clock.advance(800)
+  // Assert
+  const answers = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers
+  expect(answers).toHaveLength(5)
+  expect(answers[0].items[0].text).toBe('2')
+  expect(answers[0].items[1].text).toBe('reply 2')
+  expect(answers[4].items[1].text).toHaveLength(12000)
+  expect(answers[4].isCut).toBe(true)
+  expect(answers[4].end.reason).toBe('turn')
+})

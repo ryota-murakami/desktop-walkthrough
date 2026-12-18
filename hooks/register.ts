@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+import { acceptPrompt, anchorAnswers, endAnswer, screenContext, stagePrompt } from './answers'
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsWhileTyping } from './commands'
 import {
@@ -491,7 +492,10 @@ async function abortRunningTurn($: EngineInterface) {
   // Share an in-flight abort. Allow retries if the engine could not end the turn.
   if (S.abort?.turnId === turnId) return S.abort.done
   const done = $.turn.abort({ turnId }).then(
-    () => true,
+    () => {
+      if (S.runningTurn === turnId) endAnswer('stop')
+      return true
+    },
     async (err: unknown) => {
       if (S.abort?.turnId === turnId) S.abort = undefined
       await appendError($, p.errors, `turn.abort(${turnId}) failed: ${String(err)}`)
@@ -1210,6 +1214,7 @@ async function pollInbox($: EngineInterface) {
     if (inbox.reset) {
       S.inboxFailedOffset = -1
       S.inboxFailures = 0
+      anchorAnswers(ownerKey)
       // The inbox starts over: the places of the lines that were given up mean nothing in it
       S.inboxGivenUp = []
     }
@@ -1250,6 +1255,7 @@ async function pollInbox($: EngineInterface) {
       await commitInboxCursor($, p, ownerKey)
       continue
     }
+    const context = screenContext(item.parsed)
     let submittedViaPrompt = false
     let droppedCard = false
     let stopBoundary: StopBoundary = { controlSize: -1, stopSeq: S.stopSeq }
@@ -1259,13 +1265,25 @@ async function pollInbox($: EngineInterface) {
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
         // Mid-turn: reaches the agent with its next request, like a message typed while it works
         const result = (await $.session.append({
-          message: { type: 'user', content: [{ type: 'text', text: `The user sent this message from the HUD while you were working:\n${text}` }] },
+          message: {
+            type: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `The user sent this message from the HUD while you were working:\n${text}${context}`,
+              },
+            ],
+          },
         })) as { deny?: string } | undefined
         if (result?.deny !== undefined) {
           throw new Error(`session.append denied: ${result.deny}`)
         }
         // For dw timing: the answer to a typed message comes with the model's next request
-        if (!isCard) awaitTimingReply()
+        if (!isCard && S.inboxAnchoredKey === ownerKey) {
+          stagePrompt(item.startOffset, text, item.parsed)
+          acceptPrompt()
+          awaitTimingReply()
+        }
       } else if (isCard && (await isStopOn($))) {
         // Stop came since the look above: the card's press is dropped here too, never submitted as a Prompt
         droppedCard = true
@@ -1277,19 +1295,25 @@ async function pollInbox($: EngineInterface) {
         if (!isCard) {
           awaitTimingReply()
           awaitsReply = true
+          stagePrompt(item.startOffset, text, item.parsed)
         }
         // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
         // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
         // carries, so the session reads it as what it is: a message from the HUD
         const prompt = text.startsWith('/') ? `[HUD] ${text}` : text
-        const result = (await $.prompt.submit({ text: prompt, asUser: true })) as { drop?: unknown } | undefined
+        const result = (await $.prompt.submit({ text: prompt + context, asUser: true })) as
+          { drop?: unknown } | undefined
         if (result?.drop !== undefined) {
           throw new Error('prompt.submit dropped')
         }
+        if (!isCard && S.inboxAnchoredKey === ownerKey) acceptPrompt()
         submittedViaPrompt = true
       }
     } catch (err: unknown) {
-      if (awaitsReply) forgetTimingReply()
+      if (awaitsReply) {
+        if (S.inboxAnchoredKey === ownerKey) acceptPrompt(true)
+        forgetTimingReply()
+      }
       // Do not touch retry/cursor state if ownership moved to a newer generation while delivery was pending
       if (S.inboxAnchoredKey !== ownerKey) return
       if (S.inboxFailedOffset === item.startOffset) {
@@ -1428,6 +1452,7 @@ export const register: Register = on => {
         const taking = !S.wasActive || S.anchoredOwnerKey !== ownerKey
         if (S.anchoredOwnerKey !== ownerKey) {
           S.anchoredOwnerKey = ownerKey
+          anchorAnswers(ownerKey)
           // A Prompt may already have set this generation's control cursor.
           if (S.controlAnchoredKey !== ownerKey) S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
@@ -1467,6 +1492,9 @@ export const register: Register = on => {
             } else {
               // This Bridge was loaded again in a walkthrough that goes on: its list goes on too
               S.inboxGivenUp = anchor.givenUp
+              const live = await readTextOrNothing($, p.bridge + '/mirror-live.json')
+              if (S.anchoredOwnerKey !== ownerKey) return
+              anchorAnswers(ownerKey, live)
             }
             S.inboxAnchoredKey = ownerKey
             await commitInboxCursor($, p, ownerKey)
@@ -1537,6 +1565,7 @@ export const register: Register = on => {
       S.queuedPrompt = undefined
       S.runningTurn = undefined
       S.runningTools = []
+      endAnswer(S.abort?.turnId === e.turnId ? 'stop' : 'turn')
       noteTurnComplete()
       noteTimingTurnEnd($)
       // The turn may finish between control polls. Save the cursor before the next turn or a reload.
@@ -1660,6 +1689,9 @@ export const register: Register = on => {
       toolClass: classifyTool(e.tool, input) ?? 'other',
       startedAt: Date.now(),
     }
+    // A scheduled wake or a background monitor leaves the agent working.
+    if (entry.toolClass === 'waiting' && (e.tool === 'Bash' || e.tool === 'AskUserQuestion'))
+      endAnswer('wait')
     S.runningTools.push(entry)
     if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)
     // For dw timing: when the call began and ended, with its class and nothing else (timing.ts)
