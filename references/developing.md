@@ -137,7 +137,7 @@ This section and the next two are the index of the cases, and their tables of id
 | W227 | Navigation in the Note | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W228 | Navigation in the Prompt card | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W229 | Navigation in the Mirror | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
-| W230 | Navigation in the Code preview | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W230 | Code preview shows a loading hint, offers GitHub on timeout and keeps a replacement open | The check observes the scheduled five-second delay and fires the watchdog after the hint appears. It reads the live controls. |
 | W231 | Navigation in the Key display | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W232 | Navigation in the menu bar item | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W | the running HUD's own objects | the line carries the value found and the value expected |

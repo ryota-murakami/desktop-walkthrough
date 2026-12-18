@@ -210,8 +210,11 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private static let buttonSide: CGFloat = 26
     /// Seconds a page is given to paint before its rows are shown anyway (its window is covered, the display sleeps).
     private static let paintWait = 0.25
-    /// Seconds a page is given to post `{type: "shown"}` before the panel treats the load as failed.
-    var shownWait = 5.0
+    /// Schedule the watchdog when a preview waits for its shown receipt. The acting check can
+    /// deliver that same timeout after observing the spinner, even on a busy main queue.
+    var scheduleShownTimeout: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
 
     private let loading = NavigationLoad()
     private var loadingNavigation: WKNavigation?
@@ -591,7 +594,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         }
     }
 
-    /// Close a wedged load if `{type: "shown"}` never arrives within {@link shownWait}.
+    /// Offer the GitHub link if the page has not sent its shown receipt within five seconds.
     private func armShownWatchdog(for id: Int) {
         shownWatchdog?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -599,7 +602,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             self.pageFailed()
         }
         shownWatchdog = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + shownWait, execute: item)
+        scheduleShownTimeout(5, item)
     }
 
     /// The page has the content in its document: show the code once the page has painted it.
