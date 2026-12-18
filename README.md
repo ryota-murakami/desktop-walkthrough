@@ -6,13 +6,22 @@ Narrated macOS desktop walkthrough plugin for Claude Code and Antigravity (Gemin
 
 ## Install
 
-On ryotamurakami's Mac, Claude Code loads this repository through a symlink ("Local Dev Linking" in [CLAUDE.md](CLAUDE.md)). Antigravity runs a copy in `~/.gemini/config/plugins/desktop-walkthrough`: install it again after a change ([references/antigravity.md](references/antigravity.md)).
+In Terminal, install the plugin and switch its marketplace to the checkout on this Mac. In an open Claude Code session, run `/reload-plugins` after installation.
+
+```sh
+claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-walkthrough
+claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
+```
+
+Run `/desktop-walkthrough:desktop-walkthrough` with the task. Check for `bridge:   connected` when the HUD starts. For live edits on this Mac, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
+
+[Link Antigravity to the same checkout](references/antigravity.md#install-in-antigravity) so the HUD and the Mirror always use the same sources.
 
 ## Usage
 
 Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
 
-- **Start**: run `/desktop-walkthrough` or ask the agent to demonstrate a workflow.
+- **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
 - **Default Layout**: applied on first launch (pins Status bar under the menu bar and clears other surfaces); apply it again or turn it off (`解除（前の配置に戻す）`: the surfaces go back where they were before) in **Settings → Layout**, or reset the bar into it in **Settings → ステータスバー**.
 - **Acting cues & HUD settings**: while acting, a glowing blue Screen border, `<Agent> using Mac` plate (compact blue mark on narrow/notched bars), and VoiceOver handoffs signal control (`<Agent> preparing` shows between stretches without border or Stop); all options live in **Settings** (`~/.local/state/desktop-walkthrough/settings.json`).

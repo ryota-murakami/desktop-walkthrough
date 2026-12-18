@@ -6591,10 +6591,8 @@ rules_line() {
   # answers too, and hands over nothing (Antigravity's bridge is started anew for every hook)
   elif [ "$harness" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
-  # The record says the conversation holds them only when a request carried the message ("in force"), and on
-  # Antigravity only for two hours (RULES_AGE_LIMIT_MS of hooks/rules.ts): after that its bridge hands them over again
-  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg harness "$harness" \
-      '.session == $sid and .state == "in force" and ($harness != "antigravity" or (now * 1000 - (.at // 0)) <= 7200000)' \
+  # Both bridges keep a hand-over until the conversation changes. Elapsed time says nothing about compaction.
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' \
       "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
@@ -6663,11 +6661,18 @@ cmd_doctor() {
 # dw doctor: Claude Code and Antigravity each run a copy of this plugin, and both copies keep their state in one
 # folder. A copy of another version is named: an older one cannot read what a newer one wrote
 doctor_installs() {
-  local own other install harness dir older
+  local own other install harness dir older claude_dir=""
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
-  for install in "Claude Code:$HOME/.claude/skills/desktop-walkthrough" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
+  # Claude Code reads a local marketplace in place, even with an older version in its cache.
+  if command -v claude >/dev/null 2>&1; then
+    claude_dir=$(claude plugin list --json 2>/dev/null | jq -r '
+      first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
+        | (.readFromFolder // .installPath) | strings) // empty' 2>/dev/null) || claude_dir=""
+  fi
+  for install in "Claude Code:$claude_dir" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
     harness=${install%%:*}
     dir=${install#*:}
+    [ -n "$dir" ] || continue
     # No copy for that harness, or one without a version: nothing to compare
     other=$(jq -r '.version // empty' "$dir/.claude-plugin/plugin.json" 2>/dev/null) || other=""
     if [ -n "$other" ] && [ "$other" != "$own" ]; then

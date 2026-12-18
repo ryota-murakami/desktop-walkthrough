@@ -6,26 +6,22 @@
 
 - **Tool names**: read `AskUserQuestion` as `ask_question`, `Bash` as `run_command`, `Read`/`Edit`/`Write` as `read_file`/`edit_file`/`write_file`.
 - **Idle HUD messages**: before ending a turn when the user may reply from the HUD Mirror (or click a timed-out prompt card), launch `$DW watch-inbox` as a background `run_command` (`WaitMsBeforeAsync: 500`). When the user submits a HUD message while idle, `watch-inbox` prints it and exits `0`, waking the session via Reactive Wakeup: re-arm it before the next idle pause.
-- **The rules**: run `$DW start` in a `run_command` of its own. At the model request that follows it, the bridge injects the rules of the walkthrough as one user message (the files `$DW rules` lists, this guide among them). A command that acts before that message is denied once: send it again. A subagent's command that acts is always denied: act from the main conversation. Antigravity reports no compaction, so the bridge injects the message again every two hours.
+- **The rules**: run `$DW start` in a `run_command` of its own. At the model request that follows it, the bridge injects the rules of the walkthrough as one user message (the files `$DW rules` lists, this guide among them). A command that acts before that message is denied once: send it again. A subagent's command that acts is always denied: act from the main conversation. After a compaction, the bridge sees a completed `CHECKPOINT` in Antigravity's transcript and injects the rules again on the next model request. Time alone never triggers another message.
 - **Bridge not loaded**: when `$DW start` prints `bridge: not loaded in this session`, ask the user to enable `desktop-walkthrough` in Plugins Manager and start a new conversation, then carry on: the status bar and settings still work, while mirror/inbox/mid-command stop do not.
 
 ## Install in Antigravity
 
-Install directly from GitHub:
-
-```sh
-agy plugin install https://github.com/ryota-murakami/desktop-walkthrough
-agy plugin enable desktop-walkthrough
-```
-
-For local development (live edits apply immediately; start a new conversation after changing `hooks.json`):
+Link Antigravity to the checkout Claude Code reads. Both use the same HUD binary and Mirror page. Wait until the walkthrough ends before changing the installation. If the plugin path already holds a directory, move it aside first. Skip the link command if the link already points to the checkout.
 
 ```sh
 mkdir -p ~/.gemini/config/plugins
 ln -s ~/repository/desktop-walkthrough ~/.gemini/config/plugins/desktop-walkthrough
-agy plugin validate ~/.gemini/config/plugins/desktop-walkthrough
+agy plugin validate ~/.gemini/config/plugins/desktop-walkthrough --json
 agy plugin enable desktop-walkthrough
+test ~/.gemini/config/plugins/desktop-walkthrough -ef ~/repository/desktop-walkthrough
 ```
+
+After a merge, update the idle checkout. Start a new conversation after changing `hooks.json`. Run `$DW start` and check for `bridge:   connected`.
 
 ## How the Antigravity bridge works
 
