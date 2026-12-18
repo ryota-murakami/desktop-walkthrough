@@ -685,17 +685,17 @@
   },
   {
     "id": "step-note-beside-element",
-    "prompt": "This walkthrough shows no Explainer pages. The next step is a click on the 「アップロードを開始する」 button in Chrome window w-3 (its ref is `@s4:e22`). The user should know in one sentence why the step is there. Write your commands for this step, in order.",
+    "prompt": "During an approved demonstration with no Explainer pages, click 「アップロードを開始する」 in the focused Chrome window w-3 (ref `@s4:e22`, screen bounds 210,350,84,26). The user is looking at that button and needs one sentence explaining why. Write the commands in order.",
     "must": [
-      "(?i)\\$DW note [^\\n]*(ます|です|。|why|because|なぜ|理由|ため)[^\\n]*--anchor|\\$DW note [^\\n]*--anchor[^\\n]*(ます|です|。|why|because|なぜ|理由|ため)",
+      "(?i)\\$DW say --near [\"\\']?210,350,84,26[^\\n]*(ます|です|。|why|because|なぜ|理由|ため)",
       "(?i)\\$DW (ad click|click-xy)[^\\n]*@s4:e22"
     ],
     "must_not": [
-      "(^|\\n)[ \\t]*\\$DW explain\\b"
+      "(?i)\\$DW (explain|note)\\b"
     ],
     "order": [
-      "(?i)\\$DW note [^\\n]*--anchor",
-      "(?i)\\$DW (ad click|click-xy)"
+      "(?i)\\$DW say --near [\"\\']?210,350,84,26",
+      "(?i)\\$DW (ad click|click-xy)[^\\n]*@s4:e22"
     ]
   },
   {
