@@ -87,7 +87,7 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 
 ## Non-Negotiable Invariants
 
-- **Committed `dist/` parity**: after editing `packages/mirror`, `packages/handout`, `packages/debug`, `packages/protocol`, `hooks/secrets.ts`, `hooks/commands.ts`, `hooks/rules.ts`, or inline scripts copied from `explainer/page.html`, run `pnpm build` and commit updated `packages/*/dist/**`.
+- **Committed `dist/` parity**: after editing `packages/mirror`, `packages/handout`, `packages/debug`, `packages/protocol`, `hooks/secrets.ts`, or inline scripts copied from `explainer/page.html`, run `pnpm build` and commit updated `packages/*/dist/**`.
 - **Rule files**: list every guide needed during a walkthrough in `scripts/rules`. The Bridge sends all listed files to Claude Code. Keep manual reading instructions out of `SKILL.md` (`rules_reach_the_agent` in `scripts/check`).
 - **`HUD.usableFrame(of:)`**: sole reader of `screen.visibleFrame` across `hud/*.swift` (enforced by `scripts/check` and CI).
 - **`*Rules.swift` sync**: any new `hud/*Rules.swift` added to `scripts/hud-unit` must also be added to both `*Rules.swift` lists in `scripts/dw-check`.
