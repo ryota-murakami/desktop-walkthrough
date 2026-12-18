@@ -406,8 +406,8 @@ export class DebugState {
   }
 
   /**
-   * Refuses a state folder a newer copy of dw wrote: its records may hold what this copy would misread
-   * or write back without. The Claude Code and the Antigravity copies share the folder.
+   * Check the format before reading or writing a Debug session. An older dw could misread
+   * a field or drop it on the next write.
    *
    * @throws {@link DebugError} `DEBUG_STATE` naming the folder's format and this copy's.
    */
@@ -424,7 +424,7 @@ export class DebugState {
     if (Number.isSafeInteger(written) && written > STATE_FORMAT) {
       throw new DebugError(
         'DEBUG_STATE',
-        `${this.dir} was written by a newer desktop-walkthrough (format ${written}, this copy reads up to ${STATE_FORMAT}): update this copy (dw doctor names the copies that differ)`,
+        `${this.dir} was written by a newer desktop-walkthrough (format ${written}, this copy reads up to ${STATE_FORMAT}): update desktop-walkthrough before opening this session`,
       )
     }
   }

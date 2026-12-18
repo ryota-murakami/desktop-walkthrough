@@ -3666,8 +3666,7 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
 //   fails_when=the wait matches every command with dw or desktop-walkthrough in its text again (the answer to a
 //   question was held back while its reader typed the next message), words inside a quoted sentence count as a
 //   command, or a command that sends keys stops waiting;
-//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check); the same rule on Antigravity
-//   (packages/agy-bridge/src/bridge.spec.ts)
+//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check)
 test('only the commands that act on another app are named as waiting while the person types', () => {
   // Arrange
   const acting = [
@@ -4685,7 +4684,7 @@ test('the feed shows a token as it is, and a tool call leaves status.txt unchang
 
 /**
  * Put a list of rule files and their texts where the Bridge reads them: `scripts/rules` of the plugin's folder,
- * one file of the plugin and one under the home folder (`/virtual` in the harness), and one for Antigravity alone.
+ * one file of the plugin and one under the home folder (`/virtual` in the harness).
  */
 function writeRuleFiles(h: TestHarness) {
   h.writePluginFile(
@@ -4693,13 +4692,11 @@ function writeRuleFiles(h: TestHarness) {
     [
       '# The rule files of a walkthrough',
       'skill        SKILL.md',
-      'antigravity  references/antigravity.md   antigravity',
       'notes        ~/.config/desktop-walkthrough/notes.md',
       '',
     ].join('\n'),
   )
   h.writePluginFile('SKILL.md', '# Desktop Walkthrough\n')
-  h.writePluginFile('references/antigravity.md', '# Antigravity\n')
   h.writeFile('/virtual/.config/desktop-walkthrough/notes.md', '# Notes\n')
 }
 
@@ -4723,8 +4720,7 @@ const RULES_HANDED_LINE =
 // Value: protects=issue 101: the rules of a walkthrough reach the agent without the agent choosing to read them.
 //   Right after the call that ran dw start, the Bridge appends one message that holds every rule file of Claude
 //   Code whole, and records the hand-over;
-//   fails_when=nothing is appended after dw start, a file is left out or cut, Antigravity's file is handed to a
-//   Claude Code session, or the record is not written;
+//   fails_when=the Bridge skips or cuts a file, appends no message after dw start or leaves no record.
 //   seam=the Bridge's own hooks: tool.call raised as the engine raises it, session.append and the files are the
 //   test's bottom hooks;
 //   no_claim=that the model follows the rules (scripts/rules-live-check asks a real model)
