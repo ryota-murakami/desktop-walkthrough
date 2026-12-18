@@ -307,7 +307,7 @@ extension ActingCheck {
 
         // Value: protects=the page an Answer linked; fails_when=a reused page number opens a different build;
         // why_new=W210 opens an Issue link only; seam=none; no_claim=concurrent publication during WebKit loading
-        report.test("W252", "the Answer opens its page but ignores the same number after dw explain --clear") { expect in
+        report.test("W252", "the Answer survives a rebuild but ignores a reused page number after dw explain --clear") { expect in
             // Arrange
             try? "pages".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
             try? (#"{"text":"図"}"# + "\n").write(toFile: inboxPath, atomically: true, encoding: .utf8)
@@ -317,6 +317,7 @@ extension ActingCheck {
             try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             let index = #"{"current":1,"pages":[{"n":1,"file":"pages/001.html"},{"n":2,"file":"pages/002.html"}]}"#
             let html = #"<script id="dw-data" type="application/json">{"n":1,"buildId":"aaaa"}</script>"#
+            try? "First".write(toFile: "\(folder)/001.md", atomically: true, encoding: .utf8)
             try? html.write(toFile: "\(folder)/001.html", atomically: true, encoding: .utf8)
             try? "other".write(toFile: "\(folder)/002.html", atomically: true, encoding: .utf8)
             try? index.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
@@ -330,6 +331,17 @@ extension ActingCheck {
             hud.explainer.show(2)
             hud.answers.receive(action, hud: hud)
             let original = hud.explainer.shown
+            // --rebuild writes new HTML without a buildId and leaves the Markdown in place.
+            try? html.replacingOccurrences(of: #","buildId":"aaaa""#, with: "")
+                .write(toFile: "\(folder)/001.html", atomically: true, encoding: .utf8)
+            try? index.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            hud.explainer.refresh()
+            hud.explainer.show(2)
+            hud.answers.receive(action, hud: hud)
+            let rebuilt = hud.explainer.shown
+            // --clear archives the previous page. Even the same text now belongs to another page.
+            try? FileManager.default.moveItem(atPath: "\(folder)/001.md", toPath: "\(folder)/original.md")
+            try? "First".write(toFile: "\(folder)/001.md", atomically: true, encoding: .utf8)
             try? #"{"current":0,"pages":[]}"#.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
             hud.explainer.refresh()
             try? html.replacingOccurrences(of: "aaaa", with: "bbbb")
@@ -340,6 +352,7 @@ extension ActingCheck {
             hud.answers.receive(action, hud: hud)
             // Assert
             expect.equal(original, 1, "original page opened")
+            expect.equal(rebuilt, 1, "the same Markdown opens after a template rebuild")
             expect.equal(hud.explainer.shown, 2, "stale press left the current page alone")
         }
 

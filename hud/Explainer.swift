@@ -792,15 +792,20 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         return (object["current"] as? NSNumber)?.intValue ?? 0
     }
 
-    /// Answers checks the published build when listing or opening a page because dw explain can reuse its number.
+    /// An Answer follows the saved Markdown through template rebuilds. A correction or a new
+    /// page after --clear publishes a different file, even when the page number stays the same.
     func answerPageKey(_ n: Int, onPress: Bool = false) -> String? {
-        // Avoid reading every linked HTML file on each update. A press always checks the file.
+        // Each new index clears the cache. A press also checks for a replacement between refreshes.
         if !onPress, let key = answerPageKeys[n] { return key }
-        guard let page = pages.first(where: { $0.n == n }),
-            let html = try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8),
-            let build = TimingRule.buildId(inPage: html)
+        guard let page = pages.first(where: { $0.n == n }) else { return nil }
+        let html = URL(fileURLWithPath: "\(explainDir)/\(page.file)")
+        let markdown = html.deletingPathExtension().appendingPathExtension("md")
+        guard FileManager.default.fileExists(atPath: html.path),
+            let attributes = try? FileManager.default.attributesOfItem(atPath: markdown.path),
+            let inode = attributes[.systemFileNumber] as? NSNumber,
+            let modified = attributes[.modificationDate] as? Date
         else { return nil }
-        let key = "page:\(n):\(build)"
+        let key = "page:\(n):\(inode)-\(modified.timeIntervalSinceReferenceDate.bitPattern)"
         answerPageKeys[n] = key
         return key
     }
