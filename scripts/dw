@@ -2121,7 +2121,7 @@ release_ask_waiter() {
   # Keep the request through the final answer check. Once dw act exits no waiter can resume it.
   if [ -n "$DW_ACT_CONTEXT" ] && [ "${1:-}" = finished ]; then
     withdraw_demonstration_card "${ASK_WAITER_LINE#* }"
-  elif [ "$(cat "$DW_HOME/ask-waiter" 2>/dev/null)" = "$ASK_WAITER_LINE" ]; then
+  elif { [ "$(< "$DW_HOME/ask-waiter")" = "$ASK_WAITER_LINE" ]; } 2>/dev/null; then
     rm -f "$DW_HOME/ask-waiter"
   fi
   release_lock 4
@@ -2178,7 +2178,10 @@ prepared_step_status() {
   if hud_alive && [ -f "$DW_HOME/typing" ] && { [ "${1:-}" != waiting ] || [ -f "$DW_HOME/ask-answer.${owner#* }" ]; }; then
     return 75
   fi
-  if [ "$(file_size "$BRIDGE/inbox.jsonl")" != "$DW_INBOX_BASE" ]; then return 76; fi
+  # At offset zero only the first byte matters. Keep file_size's treatment of a missing inbox.
+  if [ "$DW_INBOX_BASE" = 0 ]; then
+    if [ -f "$BRIDGE/inbox.jsonl" ] && [ -s "$BRIDGE/inbox.jsonl" ]; then return 76; fi
+  elif [ "$(file_size "$BRIDGE/inbox.jsonl")" != "$DW_INBOX_BASE" ]; then return 76; fi
   return 0
 }
 
@@ -2206,15 +2209,16 @@ prepared_step_gate() {
 # including a backend which still has many seconds left before the end of its timeout.
 finish_prepared_step() {
   [ -n "${prepared_pid:-}" ] || return 0
+  local acting=""
   if kill -0 "$prepared_pid" 2>/dev/null; then
-    local attempt
     kill -TERM -- "-$prepared_pid" 2>/dev/null || kill -TERM "$prepared_pid" 2>/dev/null
-    # Give the prepared command time to run its cleanup. A helper ignoring TERM must
-    # neither hold Stop beyond 500 ms nor publish a result after the card changed.
-    for attempt in 1 2 3 4; do
-      if ! kill -0 -- "-$prepared_pid" 2>/dev/null && ! kill -0 "$prepared_pid" 2>/dev/null; then break; fi
-      /bin/sleep 0.025
-    done
+    # Keep the four 25 ms cleanup checks in one process. Launching a new sleep for
+    # each check can push Stop past 500 ms under load when a helper ignores TERM.
+    perl -e '
+      for (1 .. 4) {
+        last unless kill(0, -$ARGV[0]) || kill(0, $ARGV[0]);
+        select(undef, undef, undef, 0.025);
+      }' "$prepared_pid"
     # Only this command has its own process group. It can still contain a helper
     # after its leader exits. Before setpgid the leader is the only possible child.
     if kill -0 -- "-$prepared_pid" 2>/dev/null; then
@@ -2224,7 +2228,11 @@ finish_prepared_step() {
     fi
     wait "$prepared_pid" 2>/dev/null || true
   fi
-  if [ "$(read_trimmed "$BRIDGE/acting")" = "$prepared_pid" ]; then rm -f "$BRIDGE/acting"; fi
+  # Read the whole marker without starting tr. A newer step may own it now.
+  if [ -f "$BRIDGE/acting" ] && { acting=$(< "$BRIDGE/acting"); } 2>/dev/null &&
+    [ "${acting//[$'\r\n']/}" = "$prepared_pid" ]; then
+    rm -f "$BRIDGE/acting"
+  fi
   prepared_pid=""
 }
 
