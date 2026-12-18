@@ -5413,12 +5413,47 @@ test('a tool drawn separately again keeps its place before a later Mirror Prompt
     props: { calls: [call], isActive: false, isExpanded: false, isCallsOnly: true },
   })
   await h.clock.advance(200)
+  const folded = JSON.parse(h.readFile(path)!).rows[0].firstSeen
   await $.ui.render(row)
   await h.clock.advance(200)
 
   // Assert
   expect(first > 1).toBe(true)
+  expect(folded).toBe(first)
   expect(JSON.parse(h.readFile(path)!).rows.find((item: { id: string }) => item.id === 't').firstSeen).toBe(first)
+})
+
+// Value: protects=the original Prompt order during a transient Transcript read failure (#99)
+//   fails_when=the first write erases the old times or holds the live Answers until the retry
+//   no_claim=recovery of an invalid Transcript
+test('a reload retries the saved Transcript while publishing live Answers', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const path = h.bridge + '/mirror-transcript.json'
+  const rows = [{ id: 'reply', kind: 'reply', text: '途中', isFirstOfReply: true, firstSeen: 20 }]
+  const saved = JSON.stringify({ v: 1, sessionId: 'sess-15', dropped: 0, rows })
+  h.writeFile(path, saved)
+  h.readBlocker.set(async (file) => {
+    if (file === path) throw new Error('EIO: read failed')
+  })
+
+  // Act
+  await $.ui.render({
+    surface: 'terminal', requestId: 'reply', component: 'AssistantMessage',
+    props: { text: '完了', isFirstOfReply: true },
+  })
+  await h.clock.advance(600)
+  const duringFailure = h.readFile(path)
+  const live = h.readFile(h.bridge + '/mirror-live.json')
+  h.readBlocker.set(undefined)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(duringFailure).toBe(saved)
+  expect(JSON.parse(live!).answers).toEqual([])
+  expect(JSON.parse(h.readFile(path)!).rows).toEqual([
+    { id: 'reply', kind: 'reply', text: '完了', isFirstOfReply: true, firstSeen: 20 },
+  ])
 })
 
 // Value: protects=the same walkthrough's Answers when a reload cannot read its cursor or live file (#96);

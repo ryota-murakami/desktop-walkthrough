@@ -316,7 +316,22 @@ export function buildRow(id: string, captured: Captured): Row | undefined {
   }
 }
 
-/** Forget a row. */
+/**
+ * Keep a Row's first drawing so a later redraw cannot move an inbox Prompt ahead of it.
+ * Called on capture and when the Bridge restores a Transcript after reload.
+ */
+function rememberFirstSeen(id: string, at: number) {
+  M.firstSeen.set(id, Math.min(M.firstSeen.get(id) ?? at, at))
+  // Keep up to one extra Transcript of timestamps for Rows the terminal folded or dropped.
+  if (M.firstSeen.size <= ROW_LIMIT * 2) return
+  for (const oldest of M.firstSeen.keys()) {
+    if (M.captured.has(oldest)) continue
+    M.firstSeen.delete(oldest)
+    break
+  }
+}
+
+/** Forget a row's contents. A later drawing of its id keeps the original time. */
 function drop(id: string) {
   // A run that goes takes its hold on its calls with it
   if (M.captured.get(id)?.component === 'ToolGroup') {
@@ -325,7 +340,6 @@ function drop(id: string) {
     if (M.newestGroup?.id === id) M.newestGroup = undefined
   }
   M.captured.delete(id)
-  M.firstSeen.delete(id)
   M.built.delete(id)
   M.stale.delete(id)
   M.placement.order = M.placement.order.filter(row => row !== id)
@@ -381,7 +395,7 @@ function capture(id: string, captured: Captured, now = Date.now()) {
     else if (captured.props.isRunning) captured.runningSince = before?.runningSince ?? now
     else if (before?.runningSince !== undefined) captured.ranMs = now - before.runningSince
   }
-  if (!known) M.firstSeen.set(id, now)
+  if (!known) rememberFirstSeen(id, now)
   M.captured.set(id, captured)
   place(M.placement, id, now)
   M.stale.add(id)
@@ -460,6 +474,7 @@ export function captureGroup(id: string, props: RenderPropsOf['ToolGroup']) {
   const now = Date.now()
   const known = M.captured.get(id)
   const isNew = known === undefined
+  let firstSeen = now
   let thoughtMs = known?.component === 'ToolGroup' ? known.thoughtMs : undefined
   // Where the run goes when it is new: the place of the first row it replaces
   let spot: { follower: string | undefined } | undefined
@@ -470,11 +485,13 @@ export function captureGroup(id: string, props: RenderPropsOf['ToolGroup']) {
     const earlier = M.foldedInto.get(callId)
     const twin = earlier === undefined || earlier === id ? undefined : M.captured.get(earlier)
     if (earlier !== undefined && twin?.component === 'ToolGroup') {
+      firstSeen = Math.min(firstSeen, M.firstSeen.get(earlier) ?? now)
       if (twin.thoughtMs !== undefined) thoughtMs = (thoughtMs ?? 0) + twin.thoughtMs
       spot ??= { follower: followerOf(earlier) }
       drop(earlier)
     }
     // The call's own row, drawn while its input arrived: the run shows the call now
+    firstSeen = Math.min(firstSeen, M.firstSeen.get(callId) ?? now)
     if (M.captured.get(callId)?.component === 'ToolUse') {
       spot ??= { follower: followerOf(callId) }
       drop(callId)
@@ -489,10 +506,13 @@ export function captureGroup(id: string, props: RenderPropsOf['ToolGroup']) {
     const above = at > 0 ? M.placement.order[at - 1] : undefined
     const aboveRun = above === undefined ? undefined : M.captured.get(above)
     if (above !== undefined && aboveRun?.component === 'ToolGroup' && aboveRun.props.isActive) {
+      firstSeen = Math.min(firstSeen, M.firstSeen.get(above) ?? now)
       if (aboveRun.thoughtMs !== undefined) addThought(id, aboveRun.thoughtMs)
       drop(above)
     }
     M.newestGroup = { id, at: now }
+    // The group takes the place of the call it replaced, including its place among Prompts.
+    rememberFirstSeen(id, firstSeen)
   }
   // Thinking that ended before the terminal drew the run it belongs to
   const waiting = M.pendingThought
@@ -610,6 +630,7 @@ export function resetMirror() {
   M.logCount = 0
   M.aliases.clear()
   M.transcriptChanged = true
+  M.transcriptWritten = false
 }
 
 /** Change the live state and remember that it has to be written. */
@@ -737,6 +758,35 @@ export function noteTurnComplete() {
 }
 
 /**
+ * Read this Session's first drawing times before flushMirror replaces the saved Transcript.
+ * A redraw can straddle the first write, so keep times for Rows still to come.
+ *
+ * @returns False on an I/O failure so the next flush retries without delaying live Answers.
+ */
+async function restoreFirstSeen($: EngineInterface, path: string, sessionId: string) {
+  let text: string
+  try {
+    if (!(await $.fs.exists(path))) return true
+    text = String(await $.fs.read(path))
+  } catch {
+    return false
+  }
+  try {
+    const saved = JSON.parse(text) as TranscriptDocument
+    if (saved?.v !== 1 || saved.sessionId !== sessionId || !Array.isArray(saved.rows)) return true
+    for (const row of saved.rows.slice(-ROW_LIMIT)) {
+      // Plugin log ids start over on reload. Only the terminal's Row ids survive.
+      if (row?.kind !== 'log' && typeof row?.id === 'string' && typeof row.firstSeen === 'number') {
+        rememberFirstSeen(row.id, row.firstSeen)
+      }
+    }
+  } catch {
+    // A damaged Transcript has no usable times. Replace it with the terminal's new drawing.
+  }
+  return true
+}
+
+/**
  * Write the Transcript and the live state for the HUD, each only when it changed.
  *
  * Called by the Bridge a few times a second while a HUD of this Session runs, and once with
@@ -751,7 +801,9 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
   if (M.flushing) return
   M.flushing = true
   try {
-    if (M.transcriptChanged || force || !M.transcriptWritten) {
+    const path = `${bridgeDir}/mirror-transcript.json`
+    const ready = M.transcriptWritten || await restoreFirstSeen($, path, sessionId)
+    if (ready && (M.transcriptChanged || force || !M.transcriptWritten)) {
       M.transcriptChanged = false
       const transcript: TranscriptDocument = {
         v: 1,
@@ -759,7 +811,7 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
         dropped: M.dropped,
         rows: currentRows().map((row) => ({ ...row, firstSeen: M.firstSeen.get(row.id) })),
       }
-      await $.fs.write(`${bridgeDir}/mirror-transcript.json`, JSON.stringify(transcript))
+      await $.fs.write(path, JSON.stringify(transcript))
       M.transcriptWritten = true
     }
     // Transcript updates can continue while the inbox and saved Answers load.
