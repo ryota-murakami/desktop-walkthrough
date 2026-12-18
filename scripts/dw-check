@@ -608,7 +608,8 @@ go_kept=0
 for go_case in 'kept go' 'odd go' 'kept start'; do
   DW_HOME="$scratch/go-kept" DW_CONFIG="$scratch/go-kept-config" in_dw go_pages_without_journal "${go_case% *}" "${go_case#* }"
   # Assert
-  if [ "$code" = 1 ] && [[ "$out" == *"holds pages but no journal.md"* ]] && [ ! -e "$scratch/go-kept/reached" ] &&
+  if [ "$code" = 1 ] && [[ "$out" == *"holds pages but no journal.md. Fix: put its journal.md back and run dw go ${go_case% *},"* ]] &&
+     [ ! -e "$scratch/go-kept/reached" ] &&
      [ ! -e "$scratch/go-kept/bridge/owner" ] && [ ! -e "$scratch/go-kept-config/walkthroughs/${go_case% *}/journal.md" ] &&
      [ "$(cat "$scratch/go-kept-config/walkthroughs/${go_case% *}/pages"/01-*.md)" = '# 一枚目' ]; then
     go_kept=$((go_kept + 1))
@@ -1176,11 +1177,12 @@ for step_case in 'explain stop 130' 'explain message 76' 'note stop 130' 'note m
 done
 [ "$gave_way" != 4 ] || pass "a prepared page and a prepared Note write nothing once Stop or a message came after their first look"
 
-# Value: protects=issue 80: the wait that ends a prepared page or Pause by force looks at the record afterwards
-#   (record_match_panel); a Note writes no page, so its end looks at nothing;
-#   fails_when=run_prepared_step no longer calls it, or calls it for every kind;
-#   why_new=the rows above run with no record; seam=run_prepared_step with a step that sleeps, a look that says
-#   Stop at its second call and a stand-in that counts the calls; no_claim=what record_match_panel does (records)
+# Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
+#   between the panel and the record (record_pending_page), with the explainer's lock held; a Note writes no page,
+#   so its end looks at nothing; fails_when=run_prepared_step no longer calls it, calls it for every kind, or calls
+#   it without the lock, beside a dw explain that numbers a page; why_new=the rows above run with no record;
+#   seam=run_prepared_step with a step that sleeps, a look that says Stop at its second call and a stand-in that
+#   notes each call and whether another dw could take the lock then; no_claim=what record_pending_page does (records)
 prepared_step_ended_by_force() {
   local looks=0
   # Arrange: a step that only waits, and a user who presses Stop once it runs
@@ -1191,20 +1193,24 @@ prepared_step_ended_by_force() {
   # shellcheck disable=SC2034
   SKILL_DIR="$DW_HOME/skill" prepared_input=/dev/null prepared_pid="" DW_WAIT_OWNER=x DW_WAIT_GENERATION=x DW_INBOX_BASE=0
   prepared_step_status() { looks=$((looks + 1)); [ "$looks" -lt 2 ] || return 130; }
-  record_match_panel() { echo matched >> "$DW_HOME/matched"; }
+  mkdir -p "$EXPLAIN"
+  record_pending_page() {
+    # Free for another dw: this call came without the explainer's lock
+    if ( DW_LOCK_WAIT=0 hold_lock "$EXPLAIN/.dw-lock" 9 ) 2>/dev/null; then echo unlocked >> "$DW_HOME/matched"; else echo matched >> "$DW_HOME/matched"; fi
+  }
   # Act
   run_prepared_step "$1" x.md
 }
 forced_ends=""
 for step_kind in explain pause note; do
   DW_HOME="$scratch/forced-$step_kind" in_dw prepared_step_ended_by_force "$step_kind"
-  forced_ends="$forced_ends $step_kind:$code:$(grep -c matched "$scratch/forced-$step_kind/matched" 2>/dev/null || true)"
+  forced_ends="$forced_ends $step_kind:$code:$(grep -cx matched "$scratch/forced-$step_kind/matched" 2>/dev/null || true)"
 done
 # Assert
 if [ "$forced_ends" = " explain:130:1 pause:130:1 note:130:" ]; then
-  pass "a prepared page or Pause that the wait ended by force is followed by a look at the record, a Note by none"
+  pass "a prepared page or Pause that the wait ended by force has its unsaved page saved under the explainer's lock, a Note has none"
 else
-  fail "the look at the record after a forced end: '$forced_ends' / $out"
+  fail "the save after a forced end: '$forced_ends' / $out"
 fi
 
 echo "== narration"
@@ -4182,34 +4188,322 @@ if [ "$code" = 0 ] && [ "$(cat "$dir/pages/01-一枚目.md" 2>/dev/null)" = $'# 
 else
   fail "a Record with the left-overs of an ended dw (exit $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ')"
 fi
-# Value: protects=issue 80: a prepared page that Stop ended between the panel and the record is in the record once
-#   the wait is over: a page the record lacks is saved, a corrected page takes the place of the version the record
-#   holds, and a page that is the same is left alone; fails_when=the waiter ends the step and looks no further:
-#   the reader saw a page, or its correction, that the record and every Handout never get, and dw record skips a
-#   page the record holds; why_new=dw record saves only pages the record lacks;
-#   seam=record_match_panel with a panel of three pages and a record of two; no_claim=the end of the step itself
-#   (the rows of wait-user --then)
-panel_ahead_of_the_record() {
-  local dir="$1"
-  # Arrange: page 1 as the record holds it, page 2 corrected, page 3 new
+# Value: protects=a Record's pages after a dw explain was ended between the panel and the record (Stop on a prepared
+#   page, Ctrl-C): the page of its mark is saved with its journal line, and every other page of the record stays as
+#   it is, also one that differs from the panel's copy because someone changed it (references/handout.md sends the
+#   user to the record's pages after HANDOUT_SECRET); fails_when=nothing saves that page (the reader saw a page the
+#   record and every Handout never get), or every page that differs from the panel is written over;
+#   why_new=dw record saves only pages the record lacks, and no case had a record that differs from the panel;
+#   seam=record_pending_page with the mark of page 3, a panel of three pages and a record of two;
+#   no_claim=who ended the dw explain, and the end of the step itself (the rows of wait-user --then)
+pending_page_fixture() {
+  local dir="$1" n
   mkdir -p "$EXPLAIN/pages"
   cp "$dir/pages/01-一枚目.md" "$EXPLAIN/pages/001.md"
-  printf '# 二枚目\n\n直した本文\n' > "$EXPLAIN/pages/002.md"
+  printf '# 二枚目\n\nパネルの本文\n' > "$EXPLAIN/pages/002.md"
   printf '# 三枚目\n\n本文 3\n' > "$EXPLAIN/pages/003.md"
+  for n in 1 2 3; do
+    printf '<script id="dw-data" type="application/json">\n{"n":%s,"buildId":"build-%s"}\n</script>\n' "$n" "$n" > "$EXPLAIN/pages/00$n.html"
+  done
   printf '{"current":3,"pages":[{"n":1,"title":"一枚目"},{"n":2,"title":"二枚目"},{"n":3,"title":"三枚目"}]}' > "$EXPLAIN/index.json"
   printf '%s' "$dir" > "$DW_HOME/record_dir"
-  # Act
-  record_match_panel
 }
-dir=$(two_page_record matched)
+pending_page_is_saved() {
+  # Arrange: page 2 of the record was changed by hand, page 3 was shown and never saved
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  # Act
+  record_pending_page
+}
+dir=$(two_page_record pending)
+printf '# 二枚目\n\n手で直した本文\n' > "$dir/pages/02-二枚目.md"
 first_page_before=$(stat -f '%i %m' "$dir/pages/01-一枚目.md")
-DW_HOME="$scratch/panel-ahead" in_dw panel_ahead_of_the_record "$dir"
+DW_HOME="$scratch/pending" in_dw pending_page_is_saved "$dir"
 # Assert
 if [ "$code" = 0 ] && [ "$(stat -f '%i %m' "$dir/pages/01-一枚目.md")" = "$first_page_before" ] &&
-   [ "$(cat "$dir/pages/02-二枚目.md")" = $'# 二枚目\n\n直した本文' ] && [ "$(cat "$dir/pages/03-三枚目.md" 2>/dev/null)" = $'# 三枚目\n\n本文 3' ]; then
-  pass "after a forced end the record takes the panel's new page and its corrected page, and keeps a page that is the same"
+   [ "$(cat "$dir/pages/02-二枚目.md")" = $'# 二枚目\n\n手で直した本文' ] && [ "$(cat "$dir/pages/03-三枚目.md" 2>/dev/null)" = $'# 三枚目\n\n本文 3' ] &&
+   [ "$(grep -c '解説 3「三枚目」' "$dir/journal.md")" = 1 ] && [ ! -e "$scratch/pending/explain/.recording" ]; then
+  pass "the page a dw explain was ended on is saved with its journal line, and a page of the record changed by hand stays"
 else
-  fail "the record after the panel went ahead (exit $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ')"
+  fail "the save of a pending page (exit $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ') / $(cat "$dir/pages/02-二枚目.md" 2>&1 | tr '\n' ' ')"
+fi
+# Value: protects=the record after a dw explain was ended before its page took its place in the panel, and a page
+#   of the record that was changed after the mark; fails_when=the text of a build the panel never showed is saved
+#   under the title the panel lists, or a later change of the record's page is written over;
+#   why_new=the case above has the build in place; seam=record_pending_page with a mark that names another build
+#   than the page's HTML holds, with a record's page that is newer than its mark and not the panel's text, and
+#   with a page the index does not list;
+#   no_claim=a page changed within the second of its mark (bash 3.2 compares whole seconds)
+pending_page_is_left() {
+  pending_page_fixture "$1"
+  printf '%s\n%s\n%s\n' "$2" "$3" "$1" > "$EXPLAIN/.recording"
+  # The mark is older than the record's page
+  [ -z "${4:-}" ] || touch -t 202601010000 "$EXPLAIN/.recording"
+  record_pending_page
+}
+pending_left=""
+dir=$(two_page_record pending-unbuilt)
+DW_HOME="$scratch/pending-unbuilt" in_dw pending_page_is_left "$dir" 3 build-never-shown
+[ "$code" != 0 ] || [ -e "$dir/pages/03-三枚目.md" ] || [ -e "$scratch/pending-unbuilt/explain/.recording" ] || pending_left="$pending_left unbuilt"
+dir=$(two_page_record pending-changed)
+printf '# 二枚目\n\n手で直した本文\n' > "$dir/pages/02-二枚目.md"
+DW_HOME="$scratch/pending-changed" in_dw pending_page_is_left "$dir" 2 build-2 older-mark
+[ "$code" != 0 ] || [ "$(cat "$dir/pages/02-二枚目.md")" != $'# 二枚目\n\n手で直した本文' ] || [ -e "$scratch/pending-changed/explain/.recording" ] || pending_left="$pending_left changed"
+# A page whose HTML is in place and which the index does not list was never shown either
+pending_page_is_unlisted() {
+  pending_page_fixture "$1"
+  printf '{"current":2,"pages":[{"n":1,"title":"一枚目"},{"n":2,"title":"二枚目"}]}' > "$EXPLAIN/index.json"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  record_pending_page
+}
+dir=$(two_page_record pending-unlisted)
+DW_HOME="$scratch/pending-unlisted" in_dw pending_page_is_unlisted "$dir"
+[ "$code" != 0 ] || [ -e "$dir/pages/03-三枚目.md" ] || [ -e "$scratch/pending-unlisted/explain/.recording" ] || pending_left="$pending_left unlisted"
+# Assert
+if [ "$pending_left" = " unbuilt changed unlisted" ]; then
+  pass "a mark whose build the panel does not show or list saves nothing, and a record's page changed since its mark stays"
+else
+  fail "marks that save nothing: '$pending_left' / $out"
+fi
+# Value: protects=the record when dw explain itself is ended between the panel and the record and no wait looks
+#   after it (Ctrl-C, a wait that was ended too): the next dw explain saves that page before its own;
+#   fails_when=only the wait of a prepared step saves a pending page: the page is in the panel and never in the
+#   record; why_new=the cases above call the save itself; seam=cmd_explain whose record_page ends the shell, then
+#   cmd_explain again; no_claim=a walkthrough that ends with no further page
+explain_ended_before_the_record() {
+  printf '# 途中で終わった\n\n本文\n' > "$DW_HOME/pending.md"
+  printf '# 次のページ\n\n本文\n' > "$DW_HOME/after.md"
+  ( record_page() { exit 137; }; cmd_explain "$DW_HOME/pending.md" ) > /dev/null 2>&1
+  [ -e "$EXPLAIN/.recording" ] || echo "no mark was left"
+  cmd_explain "$DW_HOME/after.md"
+}
+dir="$RECORDS/pending-explain"
+mkdir -p "$dir/pages" "$scratch/pending-explain"
+printf '# 記録：pending-explain\n' > "$dir/journal.md"
+printf '%s' "$dir" > "$scratch/pending-explain/record_dir"
+DW_HOME="$scratch/pending-explain" in_dw explain_ended_before_the_record
+# Assert
+if [[ "$out" != *"no mark was left"* ]] && [ -f "$dir/pages/01-途中で終わった.md" ] && [ -f "$dir/pages/02-次のページ.md" ] &&
+   [ "$(grep -c '解説 1「途中で終わった」' "$dir/journal.md")" = 1 ] && [ ! -e "$scratch/pending-explain/explain/.recording" ]; then
+  pass "a dw explain that was ended between the panel and the record has its page saved by the next dw explain"
+else
+  fail "dw explain ended before the record (exit $code): $out / $(ls -A "$dir/pages" 2>&1 | tr '\n' ' ')"
+fi
+# Value: protects=the journal and the mark when the save of a pending page meets a record that holds the page
+#   already, or cannot take it now: a page the record holds with the same text gets its row and no second journal
+#   line (the step was ended while the handbook was rebuilt), an earlier version of the page is replaced by the
+#   panel's (a correction that was ended reaches the record), and a save that fails leaves the mark, so the next
+#   dw explain saves the page; fails_when=the same page gets two lines of one showing, a correction never reaches
+#   the record, or one failed save loses the page for good and no command is named;
+#   why_new=the cases above save a page the record lacks; seam=record_pending_page with the mark of a page the
+#   record holds (same text; an earlier text), and with a pages folder that cannot be written, then can;
+#   no_claim=a step ended between the page's rename and its journal line (the line is then missing)
+pending_page_in_the_record() {
+  pending_page_fixture "$1"
+  case "$2" in
+    same) record_page 3 "三枚目" "$EXPLAIN/pages/003.md" "" "" "$1"; printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording" ;;
+    earlier) printf '2\nbuild-2\n%s\n' "$1" > "$EXPLAIN/.recording" ;;
+  esac
+  record_pending_page
+}
+pending_page_save_fails_once() {
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  chmod 555 "$1/pages"
+  record_pending_page 2>/dev/null
+  echo "first: mark $([ -e "$EXPLAIN/.recording" ] && echo kept || echo gone), page $([ -e "$1/pages/03-三枚目.md" ] && echo saved || echo missing)"
+  chmod 755 "$1/pages"
+  record_pending_page
+  echo "second: mark $([ -e "$EXPLAIN/.recording" ] && echo kept || echo gone), page $([ -e "$1/pages/03-三枚目.md" ] && echo saved || echo missing)"
+}
+pending_in_record=""
+dir=$(two_page_record pending-same)
+DW_HOME="$scratch/pending-same" in_dw pending_page_in_the_record "$dir" same
+[ "$code" != 0 ] || [ "$(grep -c '解説 3「三枚目」' "$dir/journal.md")" != 1 ] || ! grep -q $'^3\t' "$dir/pages/sections.tsv" || [ -e "$scratch/pending-same/explain/.recording" ] || pending_in_record="$pending_in_record same"
+dir=$(two_page_record pending-earlier)
+DW_HOME="$scratch/pending-earlier" in_dw pending_page_in_the_record "$dir" earlier
+[ "$code" != 0 ] || [ "$(cat "$dir/pages/02-二枚目.md")" != $'# 二枚目\n\nパネルの本文' ] || [ "$(grep -c '解説 2「二枚目」' "$dir/journal.md")" != 1 ] || pending_in_record="$pending_in_record earlier"
+dir=$(two_page_record pending-fails)
+DW_HOME="$scratch/pending-fails" in_dw pending_page_save_fails_once "$dir"
+chmod 755 "$dir/pages" 2>/dev/null
+[[ "$out" != *"first: mark kept, page missing"*"second: mark gone, page saved"* ]] || pending_in_record="$pending_in_record fails-once"
+# Assert
+if [ "$pending_in_record" = " same earlier fails-once" ]; then
+  pass "a pending page the record holds gets no second journal line, an earlier version is replaced, and a save that fails keeps its mark"
+else
+  fail "the save of a pending page the record holds: '$pending_in_record' / $out"
+fi
+# Value: protects=a correction that was ended inside its build (the page's HTML took its place, the index still
+#   lists the title of before): the record gets the text under the title of that build, which is what the panel
+#   shows; fails_when=the title comes from the index: the record files the new text under the title of before;
+#   why_new=the cases above have index and HTML in step; seam=record_pending_page with a page whose HTML names
+#   another title than the index; no_claim=what the HUD draws in that state
+pending_correction_before_the_index() {
+  pending_page_fixture "$1"
+  printf '# 新しい題\n\n直した本文\n' > "$EXPLAIN/pages/002.md"
+  printf '<script id="dw-data" type="application/json">\n{"n":2,"title":"新しい題","buildId":"build-new"}\n</script>\n' > "$EXPLAIN/pages/002.html"
+  printf '2\nbuild-new\n%s\n' "$1" > "$EXPLAIN/.recording"
+  record_pending_page
+}
+dir=$(two_page_record pending-title)
+DW_HOME="$scratch/pending-title" in_dw pending_correction_before_the_index "$dir"
+# Assert
+if [ "$code" = 0 ] && [ "$(cat "$dir/pages/02-新しい題.md" 2>/dev/null)" = $'# 新しい題\n\n直した本文' ] && [ ! -e "$dir/pages/02-二枚目.md" ]; then
+  pass "a correction that was ended inside its build is saved under the title of that build"
+else
+  fail "a pending correction whose index is behind (exit $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ')"
+fi
+# Value: protects=the mark across the three other commands that hold the explainer's lock: dw record, which
+#   renames the record the mark names, dw explain --rebuild, which gives every page a new build, and dw explain
+#   --clear, which empties the panel, each save the pending page first; a mark that is not whole names no page;
+#   fails_when=one of them goes on with the mark in place: the next dw explain finds a record that is gone or a
+#   build the panel no longer shows, drops the mark, and the page never reaches the record;
+#   why_new=the cases above call the save itself; seam=cmd_record, cmd_explain --rebuild and cmd_explain --clear
+#   on a panel with the mark of a page, and record_pending_page on a mark of one line;
+#   no_claim=two of these commands at once (the explainer's lock)
+mark_before() {
+  pending_page_fixture "$1"
+  case "$2" in
+    half) printf '3\n' > "$EXPLAIN/.recording"; record_pending_page; return ;;
+    record) printf '2\nbuild-2\n%s\n' "$1" > "$EXPLAIN/.recording"; cmd_record renamed-with-a-mark ;;
+    rebuild) printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"; cmd_explain --rebuild ;;
+    clear) printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"; cmd_explain --clear ;;
+  esac
+}
+marks_kept=""
+dir=$(two_page_record mark-record)
+DW_HOME="$scratch/mark-record" in_dw mark_before "$dir" record
+[ "$(cat "$RECORDS/renamed-with-a-mark/pages/02-二枚目.md" 2>/dev/null)" != $'# 二枚目\n\nパネルの本文' ] || marks_kept="$marks_kept record"
+dir=$(two_page_record mark-rebuild)
+DW_HOME="$scratch/mark-rebuild" in_dw mark_before "$dir" rebuild
+[ ! -f "$dir/pages/03-三枚目.md" ] || [ -e "$scratch/mark-rebuild/explain/.recording" ] || marks_kept="$marks_kept rebuild"
+dir=$(two_page_record mark-clear)
+DW_HOME="$scratch/mark-clear" in_dw mark_before "$dir" clear
+[ -z "$(find "$dir/pages" -path '*/cleared-*/03-三枚目.md')" ] || [ -e "$scratch/mark-clear/explain/.recording" ] || marks_kept="$marks_kept clear"
+dir=$(two_page_record mark-half)
+DW_HOME="$scratch/mark-half" in_dw mark_before "$dir" half
+[ "$code" != 0 ] || [ -e "$dir/pages/03-三枚目.md" ] || [ -e "$scratch/mark-half/explain/.recording" ] || marks_kept="$marks_kept half"
+# Assert
+if [ "$marks_kept" = " record rebuild clear half" ]; then
+  pass "dw record, dw explain --rebuild and dw explain --clear save a pending page first, and a mark that is not whole names no page"
+else
+  fail "the mark across dw record, --rebuild and --clear: '$marks_kept' / $out"
+fi
+# Value: protects=the mark's end when dw explain could not show or keep its page, and at a new walkthrough: the
+#   user was told with a retry, or the panel is another walkthrough's, so nothing is saved behind their back later;
+#   fails_when=the mark stays after a build that failed, after a save that failed with its retry named, or
+#   across dw go: a later dw explain saves a page nobody expects; why_new=no case ended dw explain on a failure
+#   and looked for the mark; seam=cmd_explain with a build that fails and with a record_page that fails, and
+#   cmd_go on a panel that holds a mark; no_claim=the messages of those failures (their own cases)
+explain_fails_with_a_mark() {
+  printf '# 一枚目\n\n本文\n' > "$DW_HOME/page.md"
+  case "$1" in
+    build) explain_build() { return 1; }; ( cmd_explain "$DW_HOME/page.md" ) > /dev/null 2>&1 ;;
+    save) record_page() { return 1; }; cmd_explain "$DW_HOME/page.md" > /dev/null 2>&1 ;;
+    go) go_checks() { :; }; doctor_tools() { :; }; vendor_present() { :; }; mkdir -p "$EXPLAIN"; printf '1\nbuild-1\n%s\n' "$RECORDS" > "$EXPLAIN/.recording"; cmd_go mark-go > /dev/null 2>&1 ;;
+  esac
+  [ ! -e "$EXPLAIN/.recording" ]
+}
+marks_gone=""
+for mark_case in build save go; do
+  mkdir -p "$RECORDS/mark-$mark_case/pages" "$scratch/mark-$mark_case"
+  printf '# 記録\n' > "$RECORDS/mark-$mark_case/journal.md"
+  printf '%s' "$RECORDS/mark-$mark_case" > "$scratch/mark-$mark_case/record_dir"
+  DW_HOME="$scratch/mark-$mark_case" DW_CONFIG="$DW_CONFIG" in_dw start_stand_ins explain_fails_with_a_mark "$mark_case"
+  [ "$code" != 0 ] || marks_gone="$marks_gone $mark_case"
+done
+# Assert
+if [ "$marks_gone" = " build save go" ]; then
+  pass "dw explain takes its mark away when its build or its save failed, and dw go takes away the mark of the walkthrough before"
+else
+  fail "the mark after a failed dw explain and across dw go: '$marks_gone'"
+fi
+# Value: protects=the end of dw wait-user after it ended a prepared page by force: with the record's lock held by
+#   another dw (dw handout) the save gives up after about 2 seconds, and the mark stays for the next dw explain;
+#   fails_when=the save waits the usual 10 seconds for the record's lock, so Stop seems to do nothing, or it drops
+#   the mark with the page unsaved; why_new=the wiring case above has a stand-in for the save;
+#   seam=run_prepared_step with a step that sleeps, Stop at the second look, the mark of a page and the record's
+#   lock held by a process of this case for 8 seconds; the time is read from a clock of this case;
+#   no_claim=the 2 seconds themselves (the case passes under 6)
+forced_end_with_the_record_locked() {
+  local looks=0 began ended holder
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  mkdir -p "$BRIDGE" "$DW_HOME/skill/scripts"
+  printf '%s\n' '#!/bin/bash' 'exec /bin/sleep 5' > "$DW_HOME/skill/scripts/dw"
+  chmod +x "$DW_HOME/skill/scripts/dw"
+  perl -MFcntl=:flock -e 'open(my $lock, "+>>", $ARGV[0]) or exit 1; flock($lock, LOCK_EX) or exit 1; open(my $held, ">", $ARGV[1]) and close $held; sleep 8' \
+    "$1/pages/.dw-lock" "$DW_HOME/lock-held" &
+  holder=$!
+  until [ -e "$DW_HOME/lock-held" ]; do kill -0 "$holder" 2>/dev/null || return 1; /bin/sleep 0.02; done
+  # Read by dw's functions sourced above
+  # shellcheck disable=SC2034
+  SKILL_DIR="$DW_HOME/skill" prepared_input=/dev/null prepared_pid="" DW_WAIT_OWNER=x DW_WAIT_GENERATION=x DW_INBOX_BASE=0
+  prepared_step_status() { looks=$((looks + 1)); [ "$looks" -lt 2 ] || return 130; }
+  began=$(now_ms)
+  run_prepared_step explain x.md 2>/dev/null
+  ended=$(now_ms)
+  kill "$holder" 2>/dev/null
+  echo "took $((ended - began)) ms, mark $([ -e "$EXPLAIN/.recording" ] && echo kept || echo gone)"
+  [ "$((ended - began))" -lt 6000 ]
+}
+dir=$(two_page_record pending-locked)
+DW_HOME="$scratch/pending-locked" in_dw forced_end_with_the_record_locked "$dir"
+# Assert
+if [ "$code" = 0 ] && [[ "$out" == *"mark kept"* ]] && [ ! -e "$dir/pages/03-三枚目.md" ]; then
+  pass "after a forced end the wait gives up on a record another dw holds within seconds, and keeps the page's mark"
+else
+  fail "a forced end with the record's lock held (exit $code): $out"
+fi
+# Value: protects=a cleared Record: a page that an ended dw had moved aside is archived with the others, so the next
+#   save brings back no page of before the clear; fails_when=dw explain --clear archives the listed pages and
+#   leaves the hidden one, which the next save puts back as a page of the cleared Record;
+#   why_new=the clear cases start from a whole Record; seam=record_clear on a Record with a page under the hidden
+#   name record_page gives one it moves aside; no_claim=the panel's side of the clear
+dir=$(two_page_record cleared-with-aside)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+mv "$dir/pages/02-二枚目.md" "$dir/pages/.02.aside.99999.0"
+in_dw record_clear
+cleared_code="$code"
+printf '# 新しい一枚目\n' > "$scratch/after-clear.md"
+in_dw record_page 1 "新しい一枚目" "$scratch/after-clear.md" "" quiet
+# Assert
+if [ "$cleared_code" = 0 ] && [ "$code" = 0 ] && [ "$(find "$dir/pages" -maxdepth 1 -name '[0-9]*-*.md' | wc -l | tr -d ' ')" = 1 ] &&
+   [ -f "$dir/pages/01-新しい一枚目.md" ] && [ -n "$(find "$dir/pages" -path '*/cleared-*/02-*.md')" ] && [ -z "$(find "$dir/pages" -maxdepth 1 -name '.*.aside.*')" ]; then
+  pass "a clear archives a page that an ended dw had moved aside, and the next save brings none back"
+else
+  fail "a clear over a page moved aside (clear $cleared_code, save $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ')"
+fi
+# Value: protects=the journal line of a page and the word that it is missing: a TERM right after the page took its
+#   place still leaves its line, and a journal that cannot take the line ends the save with 1, so dw explain names
+#   the command that records the page again; fails_when=the line is written after the renames (a Stop there loses
+#   it), or its failure is passed over; why_new=the signal cases above save quietly, which writes no line;
+#   seam=record_page with a journal_to that sends TERM to its shell after writing, and with a journal that is read-only;
+#   no_claim=a journal that is a link (journal_writable says so and the save goes on)
+journal_line_under_term() {
+  eval "real_$(declare -f journal_to)"
+  journal_to() {
+    real_journal_to "$@" || return 1
+    # The shell that runs this function, which bash 3.2 has no name for
+    kill -TERM "$(exec sh -c 'echo "$PPID"')"
+  }
+  record_page 3 "三枚目" "$scratch/third.md" ""
+}
+dir=$(two_page_record journal-term)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+in_dw journal_line_under_term
+journal_term_code="$code"
+dir_locked=$(two_page_record journal-locked)
+printf '%s' "$dir_locked" > "$DW_HOME/record_dir"
+chmod 444 "$dir_locked/journal.md"
+in_dw record_page 3 "三枚目" "$scratch/third.md" ""
+chmod 644 "$dir_locked/journal.md"
+# Assert
+if [ "$journal_term_code" = 0 ] && [ "$(grep -c '解説 3「三枚目」' "$dir/journal.md")" = 1 ] && [ -f "$dir/pages/03-三枚目.md" ] &&
+   [ "$code" = 1 ] && [ -f "$dir_locked/pages/03-三枚目.md" ]; then
+  pass "a page's journal line is written with the page, and a journal that cannot take it ends the save with 1"
+else
+  fail "the journal line of a page (under TERM: $journal_term_code, read-only journal: $code): $out"
 fi
 # A page number given zero-padded (--page 01) is page 1: a new title replaces 01-一枚目.md, never
 # leaving it beside the new file
