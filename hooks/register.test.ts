@@ -2786,6 +2786,8 @@ test('the last completed turn gives the Status bar its idle time', async ($, on)
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
   const idle = h.bridge + '/idle-since'
+  // The turn runs while the first look is taken: a Bridge that marked a running turn would be seen here
+  await h.setRunningTurn($, 'turn-1')
   const before = h.readFile(idle)
   // Act
   const start = Date.now()

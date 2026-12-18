@@ -605,7 +605,7 @@ The check programs count as migrated: `hud-tests/acting/main.swift` and `hud-tes
 | U111 to U113 | Default Layout's frame for the bar: 38 pt high under a 38 pt menu bar, 24 under a 20 pt one, 44 under a 50 pt one, across the screen it is on (`LayoutRule.defaultBarFrame`) | the same |
 | U114 to U118 | a surface moved out from under the bar's strip: untouched when the strip misses it or crosses its lower half, its top lowered to the bar's lower edge, or its least height kept under it, past the screen's lower edge if need be (`LayoutRule.cleared`) | the same |
 | U119, U120 | the area the other surfaces keep to: cut at the bar's lower edge while the bar is in the layout, the visible frame otherwise (`LayoutRule.usable`) | the same |
-| U437 | A Caption fits beside an element even on another display and never covers the target | `PopupFrame.swift` |
+| U437 | A Caption fits beside an element, also at negative coordinates, and never covers the target | `PopupFrame.swift` |
 | U448 | Every Status bar state gives a place and next move | `NavigationRules.swift` |
 | U449 | Every Explainer panel state gives a place and next move | `NavigationRules.swift` |
 | U450 | Every Note state gives a place and next move | `NavigationRules.swift` |

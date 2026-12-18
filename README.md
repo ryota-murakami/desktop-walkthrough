@@ -13,7 +13,7 @@ claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-w
 claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
 ```
 
-Run `/desktop-walkthrough:desktop-walkthrough` with the task. Check for `bridge:   connected` when the HUD starts. For live edits on this Mac, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
+Run `/desktop-walkthrough:desktop-walkthrough` with the task. For live edits on this Mac and a check that the hooks run, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
 
 ## Usage
 

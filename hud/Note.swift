@@ -153,7 +153,8 @@ final class NoteRowHeader: HoverCursorView {
         isOpen = open
         titleLabel.stringValue = NoteRule.shownTitle(note.row.title)
         toolTip = open ? nil : NavigationRule.openNote
-        titleLabel.toolTip = open ? titleLabel.stringValue : toolTip
+        // A folded row's title can be cut too: its tooltip keeps the whole title, with how to open the Note under it
+        titleLabel.toolTip = open ? titleLabel.stringValue : "\(titleLabel.stringValue)\n\(NavigationRule.openNote)"
         setAccessibilityHelp(toolTip)
         linesLabel.stringValue = note.lines.map { NoteRule.linesText($0, checked: note.linesChecked) } ?? ""
         placeLabel.stringValue = place ?? ""
