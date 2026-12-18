@@ -107,6 +107,124 @@ test('the duplicate Issue explanation and link remain unread until the reader ac
   )
 })
 
+// Value: protects=each Prompt in an interrupted Answer (#96)
+//   fails_when=the later question can only restore the first one or the page resends it
+//   no_claim=the native Input box's Draft and composition checks
+test('after Stop the reader can restore either Prompt around a completed reply', () => {
+  // Arrange
+  receiveAnswers({
+    generation: 'walkthrough',
+    prompts: [
+      { id: 0, text: 'どの Issue ですか', at: 1, delivery: '既読' },
+      { id: 68, text: 'リンクはどこですか', at: 4, delivery: '届きました' },
+    ],
+    answers: [
+      {
+        id: 0,
+        state: 'stopped',
+        label: '停止しました（返事は途中までです）',
+        unread: false,
+        items: [
+          { kind: 'prompt', id: 0, text: 'どの Issue ですか', deliveredAt: 2, readAt: 2 },
+          { kind: 'reply', text: 'Issue #127 です。', at: 3 },
+          { kind: 'prompt', id: 68, text: 'リンクはどこですか', deliveredAt: 5 },
+        ],
+        shown: [],
+        end: { at: 6, reason: 'stop' },
+      },
+    ],
+  })
+  render(<App />)
+  const area = within(screen.getByRole('region', { name: '回答欄' }))
+
+  // Act
+  const restore = area.getAllByRole('button', { name: '入力欄に戻す' })
+  expect(restore).toHaveLength(2)
+  fireEvent.click(area.getByRole('button', { name: '入力欄に戻す', description: /リンクはどこですか/ }))
+  fireEvent.click(area.getByRole('button', { name: '入力欄に戻す', description: /どの Issue ですか/ }))
+
+  // Assert
+  expect(area.getByText('停止しました（返事は途中までです）').hidden).toBe(false)
+  expect(area.queryByRole('button', { name: 'もう一度送る' })).toBeNull()
+  expect(window.dwMirrorPosted).toEqual([
+    { type: 'answer', generation: 'walkthrough', action: 'restore', id: 68 },
+    { type: 'answer', generation: 'walkthrough', action: 'restore', id: 0 },
+  ])
+})
+
+// Value: protects=repeated questions keep separate recovery actions after a missing reply (#96)
+//   fails_when=the second action restores the first offset or appears while the Bridge is working
+//   no_claim=the HUD's disconnection timer
+test('two identical Prompts can be restored separately after a lost or empty Answer', () => {
+  // Arrange
+  const answer = {
+    id: 7,
+    unread: false,
+    shown: [],
+    items: [
+      { kind: 'prompt', id: 7, text: '次は？', deliveredAt: 1 },
+      { kind: 'prompt', id: 41, text: '次は？', deliveredAt: 2 },
+    ],
+  }
+  receiveAnswers({ ...doc, answers: [{ ...answer, state: 'preparing', label: '回答を準備中' }] })
+  render(<App />)
+  expect(screen.queryByRole('button', { name: '入力欄に戻す' })).toBeNull()
+
+  // Act
+  act(() => {
+    receiveAnswers({ ...doc, answers: [{ ...answer, state: 'lost', label: '接続が切れました' }] })
+  })
+  fireEvent.click(screen.getAllByRole('button', { name: '入力欄に戻す' })[1]!)
+  act(() => {
+    receiveAnswers({
+      ...doc,
+      answers: [
+        { ...answer, state: 'empty', label: '文章での返事はありません', end: { at: 3, reason: 'turn' } },
+      ],
+    })
+  })
+  fireEvent.click(screen.getAllByRole('button', { name: '入力欄に戻す' })[0]!)
+
+  // Assert
+  expect(screen.getAllByRole('button', { name: '入力欄に戻す' })).toHaveLength(2)
+  expect(window.dwMirrorPosted).toEqual([
+    { type: 'answer', generation: 's', action: 'restore', id: 41 },
+    { type: 'answer', generation: 's', action: 'restore', id: 7 },
+  ])
+})
+
+// Value: protects=the two distinct recovery actions for a single failed Prompt (#96)
+//   fails_when=restoring a failed Prompt also retries it or the status has duplicate actions
+//   no_claim=the native retry's effect on a Draft
+test('a single failed Prompt still offers separate restore and retry actions in its status', () => {
+  // Arrange
+  receiveAnswers({
+    generation: 'walkthrough',
+    prompts: [],
+    answers: [
+      {
+        id: 44,
+        state: 'failed',
+        label: '⚠ Claude Code に渡せませんでした',
+        unread: false,
+        items: [{ kind: 'prompt', id: 44, text: 'どの Issue ですか', deliveredAt: 2 }],
+        shown: [],
+      },
+    ],
+  })
+  render(<App />)
+
+  // Act
+  fireEvent.click(screen.getByRole('button', { name: '入力欄に戻す' }))
+  fireEvent.click(screen.getByRole('button', { name: 'もう一度送る' }))
+
+  // Assert
+  expect(window.dwMirrorPosted).toEqual([
+    { type: 'answer', generation: 'walkthrough', action: 'restore', id: 44 },
+    { type: 'answer', generation: 'walkthrough', action: 'retry', id: 44 },
+  ])
+})
+
 // Value: protects=the first local send before the Bridge publishes a Transcript (#99);
 // fails_when=the prompt only appears on a late redraw; no_claim=actual Bridge scheduling
 test('a send appears in the Transcript before the first Bridge redraw and stays there once', () => {
