@@ -52,7 +52,7 @@ Numbered Markdown + Mermaid pages with reading checkmarks and inline variable va
 
 ### Code preview
 
-Hover or pin up to 4 code panels beside the Explainer with linked-line markers, copy button, and inline values.
+Hover or pin up to 4 code panels beside the Explainer or a Note, with linked-line markers, copy button, inline values, and buttons that open the local file in a running editor.
 
 ![Code preview](docs/images/code-preview.png)
 

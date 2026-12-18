@@ -19,7 +19,7 @@ struct BorderImageKey: Equatable {
 extension HUD {
     // MARK: screen border
 
-    /// Decide whether the border shows, and keep one window per screen in step with the displays.
+    /// Decide whether the border shows, and keep its one window on this Mac's display (`NSScreen.main`).
     ///
     /// Why it exists: the user switched to another app in the middle of a performed step, the agent's
     /// keys were refused or went nowhere and the step fell apart; while the agent only waits, edits

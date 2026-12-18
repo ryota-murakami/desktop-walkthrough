@@ -17,6 +17,9 @@ _Avoid_: demo, tour
 **Demonstration**:
 The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
 
+**Prepared step**:
+A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card.
+
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
 
@@ -76,7 +79,7 @@ The keys the agent sends, drawn large in a corner of the screen for a few second
 _Avoid_: keycast (that is the command and the file), key logger (it never reads the user's keyboard)
 
 **Screen border**:
-The glowing line around every screen while the agent operates the Mac.
+The glowing line around the screen while the agent operates the Mac.
 _Avoid_: frame, green line
 
 **Acting label**:
@@ -84,8 +87,11 @@ The words on the Status bar, beside the stop button, that say the agent is opera
 _Avoid_: spinner, shimmer (that is how it is drawn)
 
 **Preparing label**:
-The Acting label reads `Claude preparing` between demonstrations. The user has the Mac while Claude prepares the next step. The Screen border and Stop button are hidden.
+The Acting label reads `Claude preparing` between demonstrations, followed by the Stop shortcut while it is on (`（⌃⌥⌘S で停止）`). The user has the Mac while Claude prepares the next step. The Screen border and Stop button are hidden.
 _Avoid_: spinner, loading
+
+**Navigation**:
+What a surface shows, in each of its states, about where the user is (its Place) and what they can do next (its Next move). `references/hud.md` lists them in one table for each of eight surfaces.
 
 ### Debugging
 
@@ -164,7 +170,7 @@ A file whose text a walkthrough's agent must have: `SKILL.md`, the guides under 
 _Avoid_: reference (a guide is one kind of Rule file), doc
 
 **Rules message**:
-The one message in which a Bridge hands every Rule file to the agent, whole, right after `dw start` and again when the conversation lost it (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
+The one message in which a Bridge hands every Rule file to the agent, whole, right after `dw go`, `dw start` or `dw resume` and again when the conversation lost it (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
 _Avoid_: context injection, system prompt (it is a message of the conversation)
 
 **Hand-over**:
