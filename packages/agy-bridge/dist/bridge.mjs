@@ -706,6 +706,7 @@ function simpleCommands(command) {
 * @returns The simple commands, and whether a quote was still open at the text's end.
 */
 function scanned(command, scope, isBody = false, loopDepth = 0) {
+	const followInput = scope === "all" || scope === "foreground";
 	const result = [];
 	const inputs = /* @__PURE__ */ new Map();
 	let listStart = 0;
@@ -738,7 +739,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 	};
 	const flushToken = () => {
 		if (!hasToken) return;
-		if (!curQuoted && (/^(?:for|while|until|done|[{}])$/.test(cur) || scope === "foreground" && /^(?:if|fi|case|esac)$/.test(cur)) && tokens.every((word) => !word.quoted && (word.value === "time" || SHELL_KEYWORDS.has(word.value)))) {
+		if (!curQuoted && (/^(?:for|while|until|done|[{}])$/.test(cur) || followInput && /^(?:if|fi|case|esac)$/.test(cur)) && tokens.every((word) => !word.quoted && (word.value === "time" || SHELL_KEYWORDS.has(word.value)))) {
 			if (cur === "done" || cur === "}" || cur === "fi" || cur === "esac") closeGroup(cur);
 			else {
 				const end = cur === "{" ? "}" : cur === "if" ? "fi" : cur === "case" ? "esac" : "done";
@@ -1036,7 +1037,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 		if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<" && command[i - 1] !== "<" && !substitutions.some((frame) => frame.arithmetic)) {
 			const opened = heredocAt(command, i + 2);
 			if (opened !== void 0) {
-				const input = scope === "foreground" ? inputs.get(tokens) ?? {} : void 0;
+				const input = followInput ? inputs.get(tokens) ?? {} : void 0;
 				if (input) inputs.set(tokens, input);
 				const otherDescriptor = !curQuoted && /^[1-9]\d*$/.test(cur);
 				heredocs.push({
@@ -1052,11 +1053,13 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 			const before = result.length;
 			const previous = tokens;
 			if (ch !== "\n" || endsList) flushCommand();
-			if (scope === "foreground") {
+			if (followInput) {
 				const pipe = result.at(-1);
 				if (ch === "|" && command[i + 1] !== "|" && pipe && result.length > before && !previous.some((word) => word.redirect && /^(?:1?>|&>)/.test(word.value))) inputs.set(tokens, { pipe });
-				if ((ch === "&" || ch === "|") && command[i + 1] === "&") i += 1;
-				else if (ch === "&") result.splice(listStart);
+			}
+			if (followInput && (ch === "&" || ch === "|") && command[i + 1] === "&") i += 1;
+			else if (scope === "foreground") {
+				if (ch === "&") result.splice(listStart);
 				else if (endsList) listStart = result.length;
 			}
 			const due = ch === "\n" ? heredocs.filter((heredoc) => heredoc.depth === substitutions.length) : [];
@@ -1478,11 +1481,11 @@ function envSplit(words, programAt) {
 * file or its input, and with `-s` it may read its input besides.
 *
 * @param run - A simple command, its wrappers taken off ({@link unwrapped}).
-* @param foreground - The wait check skips scripts read only for syntax checks.
+* @param requireExecution - A wait or action requires execution. A shell with -n only checks syntax.
 * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
 *   file or its input. fileAt points to the script when the shell reads a file.
 */
-function shellTexts(run, foreground) {
+function shellTexts(run, requireExecution) {
 	const program = baseName(run.exe);
 	if (program === "eval") return {
 		texts: [run.words.join(" ")],
@@ -1510,7 +1513,7 @@ function shellTexts(run, foreground) {
 		}
 		if (word === "--rcfile" || word === "--init-file") at += 1;
 		if (!isOptions) continue;
-		if (foreground && word.startsWith("-") && word.includes("n")) return {
+		if (requireExecution && word.startsWith("-") && word.includes("n")) return {
 			texts: [],
 			readsMore: false
 		};
@@ -1523,7 +1526,7 @@ function shellTexts(run, foreground) {
 		readsMore: true
 	};
 }
-/** Recover literal script input for a foreground shell. An unrelated argument is never a script. */
+/** Recover literal script input for a shell. An unrelated argument is never a script. */
 function scriptInput(input) {
 	if (input.text !== void 0) return input.text;
 	if (!input.pipe || input.redirected) return;
@@ -1545,7 +1548,8 @@ function scriptInput(input) {
 * @param scope - Only a foreground job can make the agent wait for the user.
 */
 function matchesCommand(command, matches, matchesText, scope = "all") {
-	const outer = scanned(command, scope);
+	const scanScope = matchesText ? "fallback" : scope;
+	const outer = scanned(command, scanScope);
 	const mayFeedScript = /[<>|]/.test(command);
 	let checkWholeCall = false;
 	const visit = (line, depth, repeated = false, redirected = false) => {
@@ -1560,7 +1564,7 @@ function matchesCommand(command, matches, matchesText, scope = "all") {
 			if (!run.exeSingleQuoted && name.includes("$")) checkWholeCall = true;
 			const source = name === "source" || name === ".";
 			if (!source && !SHELLS.has(name)) continue;
-			const shell = shellTexts(run, scope === "foreground");
+			const shell = shellTexts(run, !matchesText);
 			if (source || shell.readsMore) {
 				const at = source ? run.firstArg === "--" ? 1 : 0 : shell.fileAt;
 				const file = at === void 0 ? void 0 : run.words[at];
@@ -1577,7 +1581,7 @@ function matchesCommand(command, matches, matchesText, scope = "all") {
 				} else checkWholeCall = true;
 			}
 			if (depth >= (scope === "foreground" ? 16 : 3)) checkWholeCall = true;
-			else if (shell.texts.some((text) => visit(scanned(text, scope), depth + 1, inLoop, discardsOutput))) return true;
+			else if (shell.texts.some((text) => visit(scanned(text, scanScope), depth + 1, inLoop, discardsOutput))) return true;
 		}
 		return false;
 	};
