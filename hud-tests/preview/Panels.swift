@@ -55,6 +55,7 @@ extension PreviewCheck {
         copiesFromAPageAndANote()
         litsTheBookButtonOnlyInSight()
         keepsANumberInATableOnOneLine()
+        showsCodeBesideANote()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -92,7 +93,7 @@ extension PreviewCheck {
     @discardableResult
     private func showNote(_ id: String, markdown: String) -> Bool {
         let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        let template = (try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)) ?? ""
+        let template = (try? String(contentsOfFile: "\(explainDir)/note-template.html", encoding: .utf8)) ?? ""
         try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
             .write(toFile: notePagePath, atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
@@ -104,6 +105,75 @@ extension PreviewCheck {
     private func clearNote() {
         try? FileManager.default.removeItem(atPath: notePath)
         reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+    }
+
+
+    /// W58 exercises a Note through WebKit, including switching between the two surfaces.
+    private func showsCodeBesideANote() {
+        // Value: protects=the Note reports its own hover without activating an editor, pins stay and
+        //   the unpinned preview closes with the Note;
+        //   fails_when=a page clear cancels a Note hover, a panel covers the Note or a button is lost;
+        //   why_new=earlier checks send dwPointer to the Explainer only;
+        //   seam=the real Note template, an injected pointer and the test pasteboard;
+        //   no_claim=opening apps or sending the real pointer
+        report.test("W58", "a Note's code opens beside it, with the same editor buttons as the page, and only its pin survives closing the Note") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            let key = "acme/shop@\(Fixture.commit):src/board/Board.tsx"
+            let table = "\(explainDir)/code/local.tsv"
+            try? "\(key)\t\(codeFilesDir)/0001.txt\n".write(toFile: table, atomically: true, encoding: .utf8)
+            defer {
+                try? FileManager.default.removeItem(atPath: table)
+                clearNote()
+                startOver()
+            }
+            let page = hover(Fixture.board)
+            let pageLabels = page?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let expected = CodeEditor.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier), last: lastCodeEditor)
+            expect.equal(pageLabels, expected.map { $0.name + " で開く" }, "page buttons")
+            startOver()
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let text = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
+
+            // Act
+            func restInNote(_ id: String) -> CodePreviewPanel? {
+                guard showNote(id, markdown: text) else { return nil }
+                let _ = noteAnswer("""
+                  (() => {
+                    const b = document.querySelector('#content a').getBoundingClientRect();
+                    dwPointer(b.left + 1, b.top + 1);
+                  })()
+                  """)
+                guard reach({ Fixture.board.isThe(self.previews.link?.0) }), let link = previews.link else { return nil }
+                movePointerAtOnce(to: CGPoint(x: link.1.midX, y: link.1.midY))
+                letTicksRun()
+                advance(0.31)
+                guard reach(within: 5, { self.previews.unpinned?.isDrawn == true }) else { return nil }
+                return previews.unpinned
+            }
+
+            // Assert
+            let preview = restInNote("board")
+            expect.equal(preview?.link?.lines, 289...307, "Note link")
+            guard let preview else { return }
+            expect.equal(preview.panel.frame.intersects(hud.notePopup.panel.frame), false, "beside the Note")
+            let labels = preview.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            expect.equal(labels, pageLabels, "Note editor buttons")
+            expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "foreground app")
+            _ = showPage(2)
+            expect.equal(previews.unpinned === preview, true, "after page change")
+            preview.copyButton.performClick(nil)
+            expect.equal(previews.pasteboard.string(forType: .string)?.split(separator: "\n").count, 19, "copied lines")
+            clearNote()
+            expect.equal(previews.unpinned == nil, true, "closed with Note")
+            let again = restInNote("again")
+            expect.equal(again != nil, true, "second Note")
+            if let again { press("コードをピン留め", in: again) }
+            clearNote()
+            expect.equal(previews.pinned.count, 1, "pin survives")
+            _ = showPage(1)
+        }
     }
 
     /// The window numbers the window server lists in front of a window.

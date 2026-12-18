@@ -1082,8 +1082,9 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
   if (cmd.firstArg !== 'note') return false
   for (let at = 1; at < cmd.words.length; at += 1) {
     const word = cmd.words[at]!
-    // cmd_note consumes the next word as the title, even if it equals the flag name.
-    if (NOTE_VALUE_OPTIONS.has(word)) at += 1
+    // Skip both --local values. A file name or a title can be the exact flag name.
+    if (word === '--local') at += 2
+    else if (NOTE_VALUE_OPTIONS.has(word)) at += 1
     else if (word === '--code' || word.startsWith('--code=') || /\$\{[^}]*--code/.test(word)) return true
   }
   return false

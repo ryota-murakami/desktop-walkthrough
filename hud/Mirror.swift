@@ -8,7 +8,15 @@ final class KeyablePanel: NSPanel {
 }
 
 /// The app that was frontmost before the HUD, updated whenever another app activates.
-var lastOtherApp: NSRunningApplication?
+var lastOtherApp: NSRunningApplication? {
+    didSet {
+        // A trip through the browser leaves the last editor first in a Code preview.
+        if let id = lastOtherApp?.bundleIdentifier, CodeEditor.supported.contains(where: { $0.bundleID == id }) {
+            lastCodeEditor = id
+        }
+    }
+}
+private(set) var lastCodeEditor: String?
 private var activationObserver: NSObjectProtocol?
 
 /// Start remembering which app the person was using, so the Input box can hand focus back.

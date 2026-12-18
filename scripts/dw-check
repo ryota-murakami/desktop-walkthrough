@@ -1530,6 +1530,13 @@ act_refused press return --in w-10
 act_refused code demo.php:3 --in w-10
 act_refused note "read" --in w-10 --code demo.php:3
 act_refused note "read" --step --title --code demo.php:3 --in w-10
+# Value: protects=the file in a --local pair can have the same name as a Note option;
+#   fails_when=the dispatcher reads a file as an option or skips the real option after it;
+#   no_claim=reading a linked file or opening an editor
+act_refused note "read" --local https://github.com/acme/shop/blob/main/a.ts --title --code demo.php:3 --in w-10
+act_checks note "read" --local https://github.com/acme/shop/blob/main/a.ts --code
+if [ "$code" = 0 ]; then pass "dw note can link a file named --code without asking for the Mac"
+else fail "dw note --local mistook the file name for --code: $code $out"; fi
 act_refused layout w-10 w-11
 act_refused stage w-10
 act_refused focus-chat
@@ -5107,6 +5114,100 @@ build_code_world() {
   ln -s "$cw/files" "$cw/gh-root/acme/shop/$far_commit"
 }
 
+# The HUD's stand-in for dw note: while dw note waits for the panel (its sleep), it reports a frame for every Note on
+# file, as the Note panel does once a Note is on screen (note-shown.json, kept/<id>-shown.json). Then "$@"
+hud_shows_notes() {
+  sleep() {
+    local f id
+    if [ -f "$EXPLAIN/note.json" ]; then
+      id=$(jq -r .id "$EXPLAIN/note.json")
+      printf '{"id":"%s","frame":[10,20,460,236]}' "$id" > "$EXPLAIN/note-shown.json"
+    fi
+    for f in "$EXPLAIN"/kept/*.json; do
+      case "$f" in *-shown.json) continue ;; esac
+      [ -f "$f" ] || continue
+      id=$(jq -r .id "$f")
+      printf '{"id":"%s","frame":[10,20,460,300]}' "$id" > "$EXPLAIN/kept/$id-shown.json"
+    done
+  }
+  "$@"
+}
+
+# Value: protects=issue 79, a Note and an Explainer page share their cache, a dependency can name a local file
+#   fails_when=the Note has no code link script, a missing preview is silent, a page clear loses the Note's file,
+#   or a --local choice never reaches the private cache
+#   seam=the HUD confirms the Note while real git reads a scratch clone; no_claim=the window on screen
+explain_code_cases_notes() {
+  local note_url="$C/src/a.ts#L1" note_file="$DW_HOME/explain/note.html" saved
+  # Arrange
+  fresh_state
+  mkdir -p "$app/vendor/example"
+  printf 'one\ntwo\n' > "$app/vendor/example/rule file.ts"
+  link_page "$cw/note.md" "$note_url" "$C/src/missing.ts#L2"
+  # Act
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --title "Source"
+  # Assert
+  if [ "$code" = 0 ] && [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = ok ] &&
+    grep -Fq 'function startCodeLinks(' "$note_file" && grep -Fq 'window.dwPointer' "$note_file" &&
+    [[ "$out" == *"note: shown"*'no preview'*"src/missing.ts#L2:"* ]]; then
+    pass "dw note publishes the Note before reporting a missing link and keeps the linked code"
+  else
+    fail "dw note code links (exit $code): $out"
+  fi
+  # Act: a kept answer can open the dependency's working copy in the editor.
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --keep --local "$note_url" vendor/example/rule\ file.ts
+  saved="$out"
+  dw_in "$app" cmd_explain --clear
+  # Assert
+  if [[ "$saved" == *"note: shown"* ]] && [ "$code" = 0 ] &&
+    [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = ok ] &&
+    grep -Fq "vendor/example/rule file.ts" "$DW_HOME/explain/code/local.tsv" &&
+    ! grep -Fq "vendor/example/rule file.ts" "$DW_HOME"/explain/kept/*.html; then
+    pass "the kept Note retains its preview and private dependency path after the pages are cleared"
+  else
+    fail "dw note --keep --local then dw explain --clear: $saved, $out"
+  fi
+  # Explicit cache clearing applies to Notes too.
+  dw_in "$app" cmd_explain --clear-code
+  if [ "$code" = 0 ] && [ ! -e "$DW_HOME/explain/code" ]; then
+    pass "dw explain --clear-code forgets the Note's paths and files even with a Note open"
+  else
+    fail "dw explain --clear-code with Note (exit $code): $out"
+  fi
+  # A page accepts the same working copy for any range in the file. Last pair wins.
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" "$cw/note.md" --local "$C/src/a.ts#L2" "$app/vendor/example/rule file.ts"
+  if [ "$code" = 3 ] && [ "$(lines_of "$DW_HOME/explain/code/local.tsv")" = 1 ] &&
+    grep -Fq "$app/vendor/example/rule file.ts" "$DW_HOME/explain/code/local.tsv"; then
+    pass "dw explain shares one dependency path across ranges and accepts a later correction"
+  else
+    fail "dw explain --local pairs (exit $code): $out"
+  fi
+  # Turning previews off skips reading the link and recording its dependency.
+  fresh_state
+  printf '{"explain.codePreview": 0}\n' > "$DW_HOME/settings.json"
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --local "$note_url" "$app/vendor/example/rule file.ts"
+  if [ "$code" = 0 ] && [ ! -e "$DW_HOME/explain/code" ] &&
+    [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$(lines_of "$cw/gh-calls")" = 0 ]; then
+    pass "dw note reads no code or dependency when explain.codePreview is off"
+  else
+    fail "dw note with previews off (exit $code): $out"
+  fi
+  rm -f "$DW_HOME/settings.json"
+  # Bad input must not hide a previous Note or register a directory as an editor target.
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --local "$note_url" vendor
+  if [ "$code" != 0 ] && [[ "$out" == *--local* ]]; then
+    pass "a local editor target must name a regular file"
+  else
+    fail "dw note accepted a directory as a dependency (exit $code): $out"
+  fi
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url"
+  if [ "$code" != 0 ] && [[ "$out" == *--local* ]]; then
+    pass "dw explain refuses a dependency link without a local file"
+  else
+    fail "dw explain accepted an incomplete --local pair (exit $code): $out"
+  fi
+}
+
 # The cases. The variables below are the cases' own: the groups that follow read and set them (dynamic scope)
 explain_code_cases() {
   local app="$cw/work/app" shop="$cw/work/shop" commit short entry file expected link C ws i form real result path holder dir tab=$'\t'
@@ -5123,6 +5224,7 @@ explain_code_cases() {
   short="${commit:0:7}"
   C="https://github.com/acme/shop/blob/$commit"
   mkdir -p "$cw/empty"
+  explain_code_cases_notes
   explain_code_cases_clone
   explain_code_cases_gh
   explain_code_cases_report
@@ -6508,24 +6610,6 @@ else
 fi
 
 echo "== dw note: answer Notes stay (issue 78)"
-# The HUD's stand-in for dw note: while dw note waits for the panel (its sleep), it reports a frame for every Note on
-# file, as the Note panel does once a Note is on screen (note-shown.json, kept/<id>-shown.json). Then "$@"
-hud_shows_notes() {
-  sleep() {
-    local f id
-    if [ -f "$EXPLAIN/note.json" ]; then
-      id=$(jq -r .id "$EXPLAIN/note.json")
-      printf '{"id":"%s","frame":[10,20,460,236]}' "$id" > "$EXPLAIN/note-shown.json"
-    fi
-    for f in "$EXPLAIN"/kept/*.json; do
-      case "$f" in *-shown.json) continue ;; esac
-      [ -f "$f" ] || continue
-      id=$(jq -r .id "$f")
-      printf '{"id":"%s","frame":[10,20,460,300]}' "$id" > "$EXPLAIN/kept/$id-shown.json"
-    done
-  }
-  "$@"
-}
 # The ids of the kept Notes on file, oldest first, one line
 kept_ids() { for f in "$DW_HOME"/explain/kept/*.json; do case "$f" in *-shown.json) ;; *) [ -f "$f" ] && jq -r '"\(.seq) \(.id)"' "$f" ;; esac; done | sort -n | cut -d' ' -f2 | tr '\n' ' '; }
 # A fresh explainer and record for a case of this section

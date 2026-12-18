@@ -262,7 +262,8 @@ ClearIndex(c) ==
                    loaded, reported, num, shown, myBuild, exitCode>>
 
 (* --clear: rm -f rendered.json (per-build files in rendered/ stay for
-   in-flight waiters), explain_code_clear, release_lock 7 *)
+   in-flight waiters), release_lock 7. The shared code cache survives when
+   a Note links to code. Neither cache path touches the modeled state. *)
 ClearRendered(c) ==
     /\ pc[c] = "clearRendered"
     /\ renderedLatest' = <<0, 0>>

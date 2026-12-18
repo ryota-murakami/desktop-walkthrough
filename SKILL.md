@@ -14,8 +14,6 @@ Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and
 
 ## The HUD
 
-Each surface has one job. Put each thing on the surface that fits it.
-
 | Surface | It says | You drive it with |
 | --- | --- | --- |
 | Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; the bar shows what they said last, and a stretch of other work needs a `$DW say` of its own |
@@ -49,28 +47,30 @@ Each surface has one job. Put each thing on the surface that fits it.
 
 ## Explain
 
-Explain in the flow, where the user looks, on the first of these that fits:
+Use the first that fits.
 
 1. **A step's what and why**: the Note beside what you operate (Each step, 2).
-2. **A few sentences to read before you go on** (what the section showed, what comes next): a Prompt card, `$DW wait-user --read "<the sentences>"`. The card wraps the text and its height is capped at four line-heights (`lineHeight * 4` in `hud/AskPrompt.swift`), so the rest is cut. It waits until 次へ.
-3. **What cannot be understood without reading** (hard code, a design, mathematics): a page, only when the user chose pages (Start). Choose by where the thing to read is.
+2. **A few sentences before moving on** (what the section showed, what comes next). Run `$DW wait-user --read "<the sentences>"`. The Prompt card wraps, cuts after four lines and waits for 次へ.
+3. **Hard code, design or mathematics** that needs reading. Use a page only if the user chose pages.
 
-**The reasoning is the thing to read: a page.** Write Markdown to a file (anywhere: every page is kept in the record) and run `$DW explain <file.md>`. It becomes a numbered page with tables, highlighted code, ` ```mermaid ` diagrams, `<details>` for optional depth and links that open in the browser or the IDE; the panel keeps the earlier pages, so the user can go back while you move on.
+Link each implementation and file range the reader needs in a Note. Use full commit SHAs, e.g. `` [`check()`](https://github.com/acme/shop/blob/<sha>/src/Rule.php#L10-L21) `` and `[Rule.php:57–60](…#L57-L60)`. Hover for a Code preview. Only the reader presses an editor icon. For dependencies pass `--local "<same URL>" "<file>"` per file to `$DW note` or `$DW explain`. Relative paths start in the current directory. Fix reported misses. Use `--code` to mark lines in a demonstration.
 
-- One page, one idea, written for the user's level: what it is for, why it is built this way, what would break without it. Up before the action it explains, and `$DW say` which page to read. Announce the section once, before its first page, with the `--flow` command in **Each step**. Repeating `$DW step` starts a new run. A later correction: `$DW explain <file.md> --page N`.
+**Pages.** Write Markdown anywhere and run `$DW explain <file.md>`. The record and panel keep numbered pages with tables, highlighted code, ` ```mermaid ` diagrams, optional `<details>` and links to the browser or IDE.
+
+- Explain one idea at the user’s level. Give its purpose, design and what breaks without it. Show the page before the action. Say which page with `$DW say`. Announce the section once with `--flow` before its pages. Repeating `$DW step` starts a new run. Correct with `$DW explain <file.md> --page N`.
 - A diagram for a sequence, a relation or a before/after: under it, the real screen and commit-permalink links, same numbers and colours. Fix what `$DW explain` reports, then `--replace`.
 - After a code block or a code link, a ` ```values ` block: values from a run, else tests or seeds, else domain-shaped; never `foo`/`bar`/`123`.
 - Words that only make sense on the HUD (「右の画面で」) go between `<!-- hud-only -->` and `<!-- /hud-only -->`, each marker on its own line at column 0.
 - The panel takes no keyboard focus. A new page and `$DW explain --show` put it in front, `--back` puts it behind the app's window, `--hide` closes it.
 
-**Something in the app is the thing to read (code in an editor, a row in a table): a selection and a note.**
+**A selection and a Note.** When the user reads in the app, such as code in an editor, follow these steps.
 
-1. When the user chose pages, add the long page behind the app, for when they want the depth: `$DW explain <file.md> --back`. When this step was given a long page to put on screen, do that. When they chose no pages, there is no page.
-2. Bring the app's window to the front (`$DW front <window>`).
-3. Code in a JetBrains IDE: `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` opens the file, selects the lines, moves the keyboard out of the editor and anchors the note to them. Anything else: select it, then `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"`, the selection's rectangle on screen in points from the top-left (an element's bounds, or read from a screenshot). The note shows the lines `dw` marked, never a count of yours.
+1. With pages, show the full explanation behind the app with `$DW explain <file.md> --back`. Include any supplied page. Without pages, skip this.
+2. During a demonstration, bring the app forward with `$DW front <window>`.
+3. In JetBrains IDEs, `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` opens the file, selects the lines, moves focus out of the editor and anchors the Note. Let `dw` show the lines it marked. Elsewhere, select the target and run `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"` with its bounds in points from the top left.
 4. The bar only says where to look.
 
-One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note.
+Use one selection and Note per idea. Move both as you go. A new Note or page replaces the current Note.
 
 **Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. The note then shows the steps so far above its text, the current one highlighted, and the user presses an earlier step to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
 
@@ -129,11 +129,11 @@ The exit status is the answer, of these commands and of every `dw` command that 
 
 ## Pause or finish
 
-Every walkthrough is recorded as it runs; what you add by hand is the record's `README.md`.
+`dw` records each walkthrough. You write the record’s `README.md`.
 
 **Finish.** Write in the record's README what a repeat needs: the starting state, the chapters with what each one proves, the cleanup. Remove temporary files and sample data you created, list what you left on purpose (uncommitted changes, test records), `$DW clear` (`$DW end` keeps the terminals), and summarize what was demonstrated.
 
-**Pause** (the user stops before the end: tired, out of time). The walkthrough is paused, not finished. Append `## Resume` and the resume point to the record's README (the last step done, the next page, what the environment looked like), put the user's environment back the way an ordinary working day expects it (branch, data, services) or list exactly what stays changed, remove credentials you fetched, then `$DW clear`.
+**Pause.** If the user stops early, append `## Resume` to the record’s README with the last step, next page and state of the environment. Restore their working environment (branch, data, services) or list what stays changed. Remove credentials you fetched, then run `$DW clear`.
 
 ## Handout
 

@@ -220,6 +220,104 @@ func parseCodeLink(_ href: String) -> CodeLink? {
                     lines: fragment.flatMap(codeLines(in:)))
 }
 
+// MARK: Opening the linked file on this Mac
+
+/// One supported running app. The launcher is relative to that app's bundle, so a
+/// second install on PATH cannot take a click meant for the running editor.
+struct CodeEditor {
+    enum Launcher {
+        case goto(String)
+        case zed
+        case jetBrains(String)
+
+        var path: String {
+            switch self {
+            case .goto(let command): return "Contents/Resources/app/bin/" + command
+            case .zed: return "Contents/MacOS/cli"
+            case .jetBrains(let command): return "Contents/MacOS/" + command
+            }
+        }
+    }
+
+    let name: String
+    let bundleID: String
+    let launcher: Launcher
+
+    static let supported = [
+        CodeEditor(name: "VS Code", bundleID: "com.microsoft.VSCode", launcher: .goto("code")),
+        CodeEditor(name: "Zed", bundleID: "dev.zed.Zed", launcher: .zed),
+        CodeEditor(name: "Cursor", bundleID: "com.todesktop.230313mzl4w4u92", launcher: .goto("cursor")),
+        CodeEditor(name: "Devin Desktop", bundleID: "com.exafunction.windsurf", launcher: .goto("devin-desktop")),
+        CodeEditor(name: "Antigravity IDE", bundleID: "com.google.antigravity-ide", launcher: .goto("antigravity-ide")),
+        CodeEditor(name: "WebStorm", bundleID: "com.jetbrains.WebStorm", launcher: .jetBrains("webstorm")),
+        CodeEditor(name: "PhpStorm", bundleID: "com.jetbrains.PhpStorm", launcher: .jetBrains("phpstorm")),
+    ]
+
+    /// CodePreviews takes one snapshot when the reader rests on a link.
+    static func running(_ ids: [String], last: String?) -> [CodeEditor] {
+        var editors = supported.filter { ids.contains($0.bundleID) }
+        if let index = editors.firstIndex(where: { $0.bundleID == last }) {
+            let first = editors.remove(at: index)
+            editors.insert(first, at: 0)
+        }
+        return editors
+    }
+
+    /// Called only on press. Pass the absolute path as one argument even when it contains spaces.
+    func arguments(file: String, line: Int) -> [String] {
+        switch launcher {
+        case .goto: return ["--goto", "\(file):\(line):1"]
+        case .zed: return ["\(file):\(line):1"]
+        case .jetBrains: return ["--line", String(line), file]
+        }
+    }
+}
+
+extension CodeLink {
+    /// Find the local file for the editor buttons when a preview opens and again on press.
+    /// A page may name a path inside its clone. Only dw can name a dependency elsewhere.
+    func localFile(clones: String, local: String) -> String? {
+        func lookup(_ rows: String, key: String) -> String? {
+            for row in rows.split(separator: "\n") {
+                let fields = row.split(separator: "\t", maxSplits: 1)
+                if fields.count == 2, fields[0] == key, fields[1].hasPrefix("/") { return String(fields[1]) }
+            }
+            return nil
+        }
+
+        let file: URL
+        if let dependency = lookup(local, key: key) {
+            file = URL(fileURLWithPath: dependency).resolvingSymlinksInPath()
+        } else {
+            guard let folder = lookup(clones, key: "\(owner)/\(repo)") else { return nil }
+            let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
+            file = root.appendingPathComponent(path).resolvingSymlinksInPath()
+            guard file.path.hasPrefix(root.path + "/") else { return nil }
+        }
+        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return file.path
+    }
+}
+
+/// Where a press should open the file. A nil result tells the Status bar to warn before
+/// opening at the linked line. A unique new location must match every linked row in full.
+func codeEditorLine(text: String, lines: ClosedRange<Int>?, local: String) -> Int? {
+    guard let lines else { return 1 }
+    guard lines.upperBound <= codeLineCount(text),
+          let linked = copyText(text: text, lines: lines, isNotice: false) else { return nil }
+    if copyText(text: local, lines: lines, isNotice: false) == linked { return lines.lowerBound }
+    // Delimit both ends, including the last row of a file without a trailing newline.
+    let normalized = local.replacingOccurrences(of: "\r\n", with: "\n")
+    let file = ("\n" + normalized + (normalized.hasSuffix("\n") ? "" : "\n")) as NSString
+    let target = "\n" + linked + "\n"
+    let found = file.range(of: target, options: .literal)
+    guard found.location != NSNotFound else { return nil }
+    // Advance only past the leading newline: two matches can overlap.
+    let rest = NSRange(location: found.location + 1, length: file.length - found.location - 1)
+    guard file.range(of: target, options: .literal, range: rest).location == NSNotFound else { return nil }
+    return file.substring(to: found.location).utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 }
+}
+
 /// What a preview's header says about the linked lines: "L289–307", "L12", or nothing.
 ///
 /// @param lines - The linked lines; nil when the link names none.

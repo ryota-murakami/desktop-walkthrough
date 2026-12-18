@@ -251,7 +251,12 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var hasRead = false
     /// The rows from top to bottom, and the Note that is open.
     private(set) var rows: [NoteRow] = []
-    private(set) var openID: String?
+    private(set) var openID: String? {
+        didSet { if oldValue != openID { onNoteChange?() } }
+    }
+    private(set) lazy var pointer = PagePointer(webView: webView)
+    var onNoteChange: (() -> Void)?
+    var onCodeLink: ((String?, NSRect) -> Void)?
     private(set) var headers: [String: NoteRowHeader] = [:]
     /// Height of each Note's page in points, once its page reported it.
     private var heights: [String: CGFloat] = [:]
@@ -332,6 +337,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.configuration.userContentController.add(self, name: "dw")
         // Before the first note loads: its script goes into the pages loaded after this
         _ = selection
+        _ = pointer
         if webView.responds(to: Selector(("_setDrawsBackground:"))) { webView.setValue(false, forKey: "drawsBackground") }
         webView.isHidden = true
         root.addSubview(webView)
@@ -364,6 +370,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             readNotes()
         }
         showOrHide()
+        pointer.checkPresence()
     }
 
     /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
@@ -421,7 +428,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             guard let arrival = note(id), rows.contains(where: { $0.id == id }) else { continue }
             announce(NoteRule.arrivalAnnouncement(of: arrival.row, in: rows))
             if let closed = arrival.closed {
-                notice = (NoteRule.oldestClosedLine(title: closed), clock(), mtime(statusPath), mtime(askPath))
+                showNotice(NoteRule.oldestClosedLine(title: closed))
             }
         }
     }
@@ -636,11 +643,16 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if placementAnchor != nil, open?.anchor == placementAnchor { placeBesideAnchor() } else { reframe(animated: false) }
     }
 
-    /// The status bar's line while it says that a sixth kept Note closed the oldest.
+    /// Put a closed Note or a failed editor jump on the Status bar until the next narration.
+    func showNotice(_ line: String) {
+        notice = (line, clock(), mtime(statusPath), mtime(askPath))
+    }
+
+    /// The latest editor warning or the notice that a sixth kept Note closed the oldest.
     ///
     /// Called by {@link HUD.noteNoticeLine} (Reading.swift) for the line of the running mode.
     ///
-    /// @returns `古いメモ「…」を閉じました` for 4 s on the HUD's clock; nil after that, and once a narration
+    /// @returns The notice for 4 s on the HUD's clock, nil after that and once a narration
     ///   rewrote `status.txt`.
     func noticeLine() -> String? {
         guard let notice else { return nil }
@@ -668,6 +680,13 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The page reports the height of its text (CSS pixels) whenever it changes, and what is selected in it.
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let open = openID else { return }
+        // Ignore events queued before this Note replaced the previous one.
+        if body["type"] as? String == "codeLink", "\(body["id"] ?? "")" == open {
+            let box = codeLinkPageBox(body["rect"]).flatMap {
+                webView.screenRect(ofPage: NSRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]))
+            }
+            onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero)
+        }
         if body["type"] as? String == "selection" { selection.update(text: body["text"] as? String ?? "") }
         if body["type"] as? String == "understood", "\(body["id"] ?? "")" == open { onUnderstood?(open, title) }
         guard body["type"] as? String == "size",

@@ -172,6 +172,7 @@
 <script id="dw-data" type="application/json">
 <!--DW_DATA-->
 </script>
+<!--DW_CODE_LINKS-->
 <script src="vendor/marked.js"></script>
 <script src="vendor/highlight.js"></script>
 <script>
@@ -180,8 +181,16 @@
   // The HUD listens on this channel; opened in a plain browser the note still renders
   const post = message => { try { window.webkit.messageHandlers.dw.postMessage(message); } catch (_) { /* no HUD */ } };
   const content = document.getElementById('content');
+  // The same code-link script runs on Explainer pages. The HUD drops messages
+  // from a Note that has since folded, closed or been replaced.
+  if (typeof startCodeLinks === 'function') {
+    const links = startCodeLinks(message => post({ ...message, id: data.id }));
+    window.dwPointer = (x, y) => links.at(x, y);
+    window.dwRecheckCodeLink = () => links.recheck();
+  }
   /** Put a text into the Note: the Note's own, or an earlier step's when the reader presses that step. */
   function showText(markdown) {
+    if (window.dwPointer) window.dwPointer();
     if (window.marked) {
       content.innerHTML = marked.parse(markdown, { gfm: true });
     } else {

@@ -181,6 +181,7 @@ test('a command that acts on another app is held for the rules, and one that beg
     '$DW press cmd+s --in w-42',
     '$DW ad click @e1',
     '$DW note answer.md --code src/a.ts:1-3 --in w-42',
+    '$DW note answer.md --local https://github.com/acme/shop/blob/main/a.ts --title --code a.ts:3 --in w-42',
     '$DW term run "pnpm test"',
     '$DW debug show fe --title "送信" --meaning m.md',
     '/opt/homebrew/bin/agent-desktop press Return',
@@ -245,6 +246,7 @@ test('a command that acts on another app is held for the rules, and one that beg
     '$DW note "$(cat a.md)" --keep --title "about --code"',
     // A title value can be the exact flag name. A sourced file cannot turn a separate sentence into a click.
     '$DW note "$(cat a.md)" --title "--code"',
+    '$DW note answer.md --local https://github.com/acme/shop/blob/main/a.ts --code',
     'source .envrc; $DW say "agent-desktop で確認します"',
     "env -i printf '%s\\n' dw front",
     "bash -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
