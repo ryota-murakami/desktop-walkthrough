@@ -1856,10 +1856,15 @@ cmd_act() {
   cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
 }
 
+# Cleanup calls this before asking for approval. Only a crashed HUD can return on dw act.
+approval_needs_start() {
+  { [ ! -f "$BRIDGE/owner" ] || [ -f "$DW_HOME/hud-closed-by-user" ]; } && ! hud_alive
+}
+
 # A failed Debug browser close leaves the records but dw end removes the HUD.
 # Both shutdown and a later retry explain where to collect the next approval.
 debug_close_retry() {
-  echo 'The Debug browser may still be open. Run dw start, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
+  echo 'The Debug browser may still be open. When the user requests a new walkthrough, run dw start, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
 }
 
 # Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
@@ -1900,8 +1905,8 @@ check_demonstration() {
         closing_browser=1
       else
         [ "$1" = clear ] || return 0
-        # After dw end there is no HUD to approve a close. cmd_term_close clear leaves live windows open.
-        if [ ! -e "$BRIDGE/owner" ] && ! hud_alive; then return 0; fi
+        # After dw end or a user quit there is no HUD to approve a close. Leave live windows open.
+        if approval_needs_start; then return 0; fi
         local dir term_name
         for dir in "$DW_HOME"/term/*/; do
           [ -d "$dir" ] || return 0
@@ -1941,7 +1946,10 @@ check_demonstration() {
   esac
   stop_gate
   # A Debug browser close can change focus even after a failed shutdown. Keep the approval check.
-  if [ "$closing_browser" = 1 ] && [ ! -e "$BRIDGE/owner" ] && ! hud_alive; then die "$(debug_close_retry)"; fi
+  if [ "$closing_browser" = 1 ] && approval_needs_start; then die "$(debug_close_retry)"; fi
+  if [ -f "$DW_HOME/hud-closed-by-user" ] && ! hud_alive; then
+    die 'outside a demonstration. The user quit the HUD. Continue in chat until the user requests a new walkthrough.'
+  fi
   DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
   demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
   touch -c "$BRIDGE/demonstration"

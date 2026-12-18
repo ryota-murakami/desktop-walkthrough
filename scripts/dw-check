@@ -1390,8 +1390,22 @@ for browser_kind in managed ide; do
     if [ "$code" = 1 ] && [[ "$out" == *"dw start"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
       pass "dw ${retry_args[*]} explains how to approve the Debug browser close after dw end ($browser_kind)"
     else fail "dw ${retry_args[*]} after dw end ($browser_kind): $code $out"; fi
+    # A quit from the HUD's settings keeps the Walkthrough's owner but prevents a relaunch by dw act.
+    echo owner > "$retry_home/bridge/owner"
+    : > "$retry_home/hud-closed-by-user"
+    DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
+    if [ "$code" = 1 ] && [[ "$out" == *"dw start"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
+      pass "dw ${retry_args[*]} explains how to approve the Debug browser close after quitting the HUD ($browser_kind)"
+    else fail "dw ${retry_args[*]} after quitting the HUD ($browser_kind): $code $out"; fi
+    rm -f "$retry_home/bridge/owner" "$retry_home/hud-closed-by-user"
   done
 done
+echo owner > "$retry_home/bridge/owner"
+: > "$retry_home/hud-closed-by-user"
+DW_HOME="$retry_home" in_dw check_demonstration front w-10
+if [ "$code" = 1 ] && [[ "$out" == *"Continue in chat"* ]] && [[ "$out" != *"dw act "* ]]; then
+  pass "dw front stays off the Mac and directs the agent to chat after the user quits the HUD"
+else fail "dw front after quitting the HUD: $code $out"; fi
 act_refused ad --headed click @e2
 act_refused ad snapshot --headed
 # Waiting hands the Mac back even if the caller just got approval. Another approval cannot fix these flags.
@@ -2461,13 +2475,14 @@ if [ "$code" = 0 ] && [ -f "$scratch/end-open/term/main/window" ] && [ ! -e "$sc
   [[ "$out" == *"stays open. You can close it in Terminal."* ]] && [[ "$out" != *"dw act"* ]]; then
   pass "dw clear after dw end keeps an idle terminal open and offers a usable next step"
 else fail "dw clear after dw end with an idle terminal: $code $out"; fi
-for scenario in stale blocked finished idle unapproved; do
+for scenario in stale blocked finished idle unapproved quit; do
   # Arrange
   clear_home="$scratch/clear-$scenario"
   mkdir -p "$clear_home/term/main" "$clear_home/bridge"
   echo 42 > "$clear_home/term/main/window"
   echo owner > "$clear_home/bridge/owner"
   if [ "$scenario" = stale ]; then echo on > "$clear_home/bridge/stop"; fi
+  if [ "$scenario" = quit ]; then : > "$clear_home/hud-closed-by-user"; fi
   # Act
   DW_HOME="$clear_home" in_dw clear_terminal_record
   # Assert
@@ -2487,6 +2502,10 @@ for scenario in stale blocked finished idle unapproved; do
   elif [ "$scenario" = unapproved ] && [ "$code" = 1 ] && [ -f "$clear_home/term/main/window" ] &&
     [ -f "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ] && [[ "$out" == *"dw act"* ]]; then
     pass "dw clear requires approval before closing an idle terminal in a walkthrough"
+  elif [ "$scenario" = quit ] && [ "$code" = 0 ] && [ -f "$clear_home/term/main/window" ] &&
+    [ ! -e "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ] &&
+    [[ "$out" == *"stays open. You can close it in Terminal."* ]] && [[ "$out" != *"dw act"* ]]; then
+    pass "dw clear after quitting the HUD ends the walkthrough and leaves an idle terminal open"
   else
     fail "dw clear ($scenario terminal, exit $code): $out"
   fi
