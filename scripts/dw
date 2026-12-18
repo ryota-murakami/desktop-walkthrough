@@ -6435,6 +6435,10 @@ cmd_end() {
   if [ "${1:-}" = clear ]; then
     clear_terminals || { interrupted=$?; release_lock 6; return "$interrupted"; }
   fi
+  # The last Terminal or Debug browser close can outlast its demonstration. Keep the HUD on interruption.
+  if [ -n "$DW_DEMONSTRATION" ]; then
+    ( yield_to_user ) || { interrupted=$?; release_lock 6; return "$interrupted"; }
+  fi
   journal "■ ウォークスルーを終了"
   end_demonstration
   # Into the record, while its name is still known

@@ -2654,6 +2654,54 @@ for interruption in stop typing; do
   fi
 done
 
+# Value: protects=issue 93, the user takes the Mac back during the last window close;
+#   fails_when=dw clear or dw end dismantles the HUD despite an interruption during the final call;
+#   seam=real approval check and Bridge lock, with stand-ins for Terminal, the debugger and the HUD
+interrupt_last_close() {
+  local result
+  hud_alive() { return 0; }
+  wait_hud_gone() { return 0; }
+  end_ad_session() { : > "$DW_HOME/ended"; }
+  term_exists() { return 0; }
+  term_busy() { return 1; }
+  # The last external call finishes after the user acted.
+  last_close() {
+    : > "$DW_HOME/closed"
+    case "$interruption" in
+      stop) echo on > "$BRIDGE/stop" ;;
+      typing) : > "$DW_HOME/typing" ;;
+      message) echo '{"text":"wait"}' >> "$BRIDGE/inbox.jsonl" ;;
+    esac
+  }
+  osascript() { last_close; }
+  debug_run() { last_close; }
+  # Arrange an approved request for this HUD and inbox size.
+  echo stand-in > "$DW_HOME/hud.pid"
+  echo owner > "$BRIDGE/owner"
+  echo test > "$BRIDGE/watch.gen"
+  echo "$(demonstration_context)/approved" > "$BRIDGE/demonstration"
+  cp "$BRIDGE/demonstration" "$BRIDGE/demonstration-shown"
+  check_demonstration "$1" || return $?
+  "cmd_$1"; result=$?
+  # Another command can take the Bridge lock even before this one exits.
+  ( DW_LOCK_WAIT=0 hold_lock "$BRIDGE/bridge.lock" 5 ) && : > "$DW_HOME/unlocked"
+  return "$result"
+}
+for shutdown in clear end; do
+  for interruption in stop typing message; do
+    clear_home="$scratch/last-$shutdown-$interruption"
+    mkdir -p "$clear_home/term/main" "$clear_home/debug"
+    if [ "$shutdown" = clear ]; then echo 42 > "$clear_home/term/main/window"
+    else echo '{}' > "$clear_home/debug/browser.json"; fi
+    case "$interruption" in stop) expected=130 ;; *) expected=75 ;; esac
+    CLAUDE_CODE_SESSION_ID=owner DW_HOME="$clear_home" in_dw interrupt_last_close "$shutdown"
+    if [ "$code" = "$expected" ] && [ -f "$clear_home/closed" ] && [ ! -e "$clear_home/ended" ] &&
+       [ -f "$clear_home/bridge/owner" ] && [ -f "$clear_home/hud.pid" ] && [ -f "$clear_home/unlocked" ]; then
+      pass "dw $shutdown keeps the HUD and releases the Bridge when $interruption arrives during the last close"
+    else fail "dw $shutdown with $interruption during the last close (exit $code): $out"; fi
+  done
+done
+
 # The lines of the bash file $1 where pgrep looks for a process by its exact name (-x) without -a, "<line>: <text>"
 # each. Why: macOS pgrep leaves out the processes it runs under unless -a is given, and the agent runs inside Terminal
 # or an IDE: dw term run once found no Terminal while its window answered. Comments are not calls. Run by the case below
