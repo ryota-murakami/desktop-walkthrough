@@ -1375,6 +1375,11 @@ act_refused ad snapshot --headed
 # Waiting hands the Mac back even if the caller just got approval. Another approval cannot fix these flags.
 for option in --headed --modifiers=shift; do
   : > "$act_home/bridge/demonstration"
+  act_checks ad "$option" wait 50
+  if [ "$code" = 1 ] && [ ! -e "$act_home/bridge/demonstration" ] && [[ "$out" == *"remove --headed and --modifiers"* ]]; then
+    pass "dw ad $option wait also gives the Mac back"
+  else fail "dw ad $option wait: $code $out"; fi
+  : > "$act_home/bridge/demonstration"
   act_checks ad wait 50 "$option"
   if [ "$code" = 1 ] && [ ! -e "$act_home/bridge/demonstration" ] && [[ "$out" == *"remove --headed and --modifiers"* ]]; then
     pass "dw ad wait explains how to drop $option without asking for a new demonstration"
