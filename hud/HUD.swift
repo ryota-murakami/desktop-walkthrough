@@ -752,6 +752,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     var barMode: BarMode { isStopOn() ? .stopped : (exists(typingPath) ? .typing : .running) }
     var mode: String { barMode.rawValue }
+    private var displayedStopPending = false
     var stopPending: Bool {
         pendingInput?.route == .stop && pendingInput?.delivered == nil && modBusy == true && isStopOn()
     }
@@ -1331,7 +1332,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let markText = choice.mark ?? ""
         let modeChanged = shownOnce && m != lastMode
         let sentenceChanged = shownOnce && flat != lastSentence
-        if !shownOnce || sentenceChanged || modeChanged || markText != lastMark || choice.symbol != lastSymbol {
+        if !shownOnce || sentenceChanged || modeChanged || markText != lastMark || choice.symbol != lastSymbol || displayedStopPending != resending {
+            displayedStopPending = resending
             let play = !shownOnce || sentenceChanged || modeChanged
             lastSentence = flat
             lastMark = markText

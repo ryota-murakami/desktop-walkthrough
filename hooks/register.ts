@@ -1657,12 +1657,13 @@ export const register: Register = on => {
           S.pendingPrompts.delete(queued.boundary)
         }
       }
+      const endedAt = Date.now()
       if (await isActive($)) {
-        await syncToolRunning($, await paths($))
-        await writeState($)
-        // Only a completed turn can supersede old narration with an invitation to write.
         const p = await paths($)
-        await $.fs.write(p.bridge + '/idle-since', String(Date.now())).catch(() => undefined)
+        await syncToolRunning($, p)
+        await writeState($)
+        // Narration that arrives during the file writes must still win over this idle time.
+        await $.fs.write(p.bridge + '/idle-since', String(endedAt)).catch(() => undefined)
         await syncFeed($).catch(() => undefined)
       }
       // The request that carried the rules may be the turn's last, with no command after it: the record on file,

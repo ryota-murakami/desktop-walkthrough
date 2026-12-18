@@ -375,6 +375,7 @@ extension HUD {
         }
         // No invitation during a live handover, between tools, or while the state file is absent.
         guard activity == .waiting, modBusy == false, lastToolRunning != true,
+              pendingInput == nil || pendingInput?.done != nil,
               let raw = try? String(contentsOfFile: "\(bridgeDir)/idle-since", encoding: .utf8),
               let ms = Double(raw), ms.isFinite,
               ms > max(stamp, receipt?.date ?? .distantPast).timeIntervalSince1970 * 1000 else { return receipt?.line }

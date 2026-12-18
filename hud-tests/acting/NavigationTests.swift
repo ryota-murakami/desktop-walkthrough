@@ -52,6 +52,13 @@ extension ActingCheck {
                 expect.equal(hud.label.stringValue, line, "Status bar")
             }
             // Act and Assert
+            publish(statusPath, "古い説明")
+            try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -240)], ofItemAtPath: statusPath)
+            checkLine("古い説明")
+            expect.equal(hud.label.mark, "（4 分前）", "age without a section flow")
+            publish(flowPath, "注文の検索 → 保存")
+            checkLine("注文の検索 → 保存")
+            unlink(flowPath)
             publish(statusPath, "準備中…")
             checkLine("準備中…")
             publish(statusPath, "注文履歴を開きます")
@@ -282,9 +289,9 @@ extension ActingCheck {
                 let list: [[String: String]] = (1...count).map {
                     ["id": "m\($0)", "kind": "prompt", "text": "注文 \($0) を確認します", "origin": "composer"]
                 }
-                let payload: [String: Any] = ["v": 1, "sessionId": "orders", "dropped": 0, "rows": list]
-                if let data = try? JSONSerialization.data(withJSONObject: payload) {
-                    try? data.write(to: URL(fileURLWithPath: mirrorTranscriptPath), options: .atomic)
+                // MirrorTranscriptHeader reads only the first 512 bytes. The Bridge writes the owner before Rows.
+                if let data = try? JSONSerialization.data(withJSONObject: list), let json = String(data: data, encoding: .utf8) {
+                    publish(mirrorTranscriptPath, #"{"v":1,"sessionId":"orders","dropped":0,"rows":\#(json)}"#)
                 }
                 _ = hud.updateMirrorPage()
             }
@@ -401,6 +408,13 @@ extension ActingCheck {
             expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "ピン留めを外す" }, true, "unpin")
             spin(4.1)
             expect.equal(closed, 0, "old failure cannot close a replacement")
+            let notice = CodePreviewContent(link: link, anchor: frame, text: "", open: 1...2, marked: nil,
+                notice: [CodePreviewNotice.first(status: "missing"), CodePreviewNotice.second], note: nil,
+                isValuesNote: false, values: [:], valueSource: nil, mayArrive: false)
+            preview.present(notice, at: frame, forward: true)
+            expect.equal(reach { preview.isDrawn }, true, "notice painted")
+            expect.equal(page(window, "document.body.innerText").contains("このコミットに、このファイルはありません"), true, "missing file")
+            expect.equal(page(window, "document.body.innerText").contains("リンクをクリックすると GitHub で開きます"), true, "GitHub link")
             preview.dismiss()
         }
     }
