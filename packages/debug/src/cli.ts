@@ -1891,6 +1891,8 @@ async function ideAction(context: Context, args: string[]): Promise<number> {
   const client = new McpClient({ url: jetbrainsEndpoint(ide, context.env), headers: mcpHeaders(context.env) })
   openedAtIde.push(client)
   await client.initialize()
+  // Stop or a new approval can arrive while the IDE connects.
+  requireDemonstration()
   await client.callTool('invoke_ide_action', { actionId, projectPath: project })
   context.print(`ide-action: ${actionId}`)
   return EXIT_DONE
