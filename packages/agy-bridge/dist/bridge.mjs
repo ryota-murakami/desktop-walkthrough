@@ -682,13 +682,14 @@ function simpleCommands(command) {
 * then looks at the text itself ({@link matchesCommand}).
 *
 * @param command - The command line as the agent wrote it, or the body of a here-document.
+* @param readDefaults - Use known program paths in parameter defaults for the Bridge decisions only.
 * @param isBody - True for the body of a here-document with a plain delimiter: the shell expands it like a text
 *   in double quotes in which a double quote is a character like any other, so only its substitutions hold
 *   commands.
 * @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
 * @returns The simple commands, and whether a quote was still open at the text's end.
 */
-function scanned(command, isBody = false, loopDepth = 0) {
+function scanned(command, readDefaults = false, isBody = false, loopDepth = 0) {
 	const result = [];
 	let tokens = [];
 	let cur = "";
@@ -862,6 +863,19 @@ function scanned(command, isBody = false, loopDepth = 0) {
 			}
 			continue;
 		}
+		if (readDefaults && !cur && ch === "$" && command[i + 1] === "{") {
+			const path = /\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^{}"'\x60\\;&|<>()]+)\}(?=["'\s;&|<>)]|$)/y;
+			path.lastIndex = i;
+			const fallback = path.exec(command)?.[1];
+			if (fallback && (namesDw(fallback) || namesAgentDesktop(fallback))) {
+				cur = fallback;
+				hasToken = true;
+				curHadOther = true;
+				curEndsPlain = false;
+				i = path.lastIndex - 1;
+				continue;
+			}
+		}
 		if (inDouble) {
 			if (ch === "\"" && !(isBody && substitutions.length === 0)) inDouble = false;
 			else if (ch === "`") backtick(true);
@@ -1010,7 +1024,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 						break;
 					}
 					if (!heredoc.literal) {
-						const inBody = scanned(command.slice(i + 1, body.end), true, loopDepth);
+						const inBody = scanned(command.slice(i + 1, body.end), readDefaults, true, loopDepth);
 						for (const inner of inBody.commands) result.push(inner);
 						if (inBody.endsInsideAQuote) bodyEndsInsideAQuote = true;
 						for (const [from, to] of inBody.comments) comments.push([i + 1 + from, i + 1 + to]);
@@ -1454,7 +1468,7 @@ function shellTexts(run) {
 * @param matchesText - The conservative text check for typing and rules. Omit for syntax-only decisions.
 */
 function matchesCommand(command, matches, matchesText) {
-	const outer = scanned(command);
+	const outer = scanned(command, true);
 	const mayFeedScript = /[<>|]/.test(command);
 	let checkWholeCall = false;
 	const visit = (line, depth, repeated = false, redirected = false) => {
@@ -1477,7 +1491,7 @@ function matchesCommand(command, matches, matchesText) {
 				} else checkWholeCall = true;
 			}
 			if (depth >= 3) checkWholeCall = true;
-			else if (shell.texts.some((text) => visit(scanned(text), depth + 1, inLoop, discardsOutput))) return true;
+			else if (shell.texts.some((text) => visit(scanned(text, true), depth + 1, inLoop, discardsOutput))) return true;
 		}
 		return false;
 	};
