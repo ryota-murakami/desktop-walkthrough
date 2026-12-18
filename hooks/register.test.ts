@@ -4731,6 +4731,77 @@ test("dw effort session leaves the steps of the command's turn at the session's 
   expect(sent?.effort).toBe('max')
 })
 
+// Value: protects=issue 80: an ordinary prompt keeps the Session's effort once the walkthrough's HUD is gone, though
+//   bridge/owner still names this Session: the user quit the HUD from its settings, which leaves the owner file;
+//   fails_when=a step is lowered for the owner file alone, with no HUD running;
+//   seam=the Bridge's own hooks, the owner file left in place, the heartbeat file gone and hud-closed-by-user there;
+//   no_claim=when the HUD removes its heartbeat, or how long a heartbeat that stopped still counts (HUD_STALE_MS)
+test("an ordinary prompt keeps the session's effort after the user quit the HUD, though the owner file names the session", async ($, on) => {
+  // Arrange: a walkthrough of this Session whose HUD is gone and marked as closed by the user
+  const h = await setupBridgeHarness($, on)
+  h.files.delete(`${h.home}/hud.alive`)
+  h.writeFile(`${h.home}/hud-closed-by-user`, '')
+  await h.clock.advance(1800)
+  await $.prompt.submit({ text: 'この関数を直して' } as never)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'max' })
+
+  // Assert
+  expect(sent?.effort).toBe('max')
+})
+
+// Value: protects=issue 80: every later turn keeps the Session's effort when the HUD ended with its owner process and
+//   the Session goes on under the same id, with bridge/owner still naming it;
+//   fails_when=the owner file alone lowers a step, turn after turn, until some dw end or dw go;
+//   seam=the Bridge's own hooks, the owner file left in place, no heartbeat for a minute; no_claim=none beyond protects
+test("each turn keeps the session's effort after the HUD ended with its owner, though the owner file names the session", async ($, on) => {
+  // Arrange: bridge/owner still names this Session, and no HUD has written a heartbeat for a minute
+  const h = await setupBridgeHarness($, on)
+  h.files.delete(`${h.home}/hud.alive`)
+  await h.clock.advance(60000)
+  await $.prompt.submit({ text: 'リファクタリングを続けて' } as never)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  const first = await sendStep($, { turnId: 'turn-1', effort: 'max' })
+  await h.completeRunningTurn($, 'turn-1')
+  await $.prompt.submit({ text: '次のファイルも' } as never)
+  await h.setRunningTurn($, 'turn-2')
+  const second = await sendStep($, { turnId: 'turn-2', effort: 'max' })
+
+  // Assert
+  expect([first?.effort, second?.effort]).toEqual(['max', 'max'])
+})
+
+// Value: protects=issue 80: the mark of /desktop-walkthrough belongs to the turn that command starts: when the command
+//   is typed over a running turn and starts none of its own, the next ordinary prompt's turn keeps the Session's effort;
+//   fails_when=the mark set at the command's submission waits for whichever turn starts next;
+//   seam=the Bridge's own hooks, the command submitted with the running turn's id as the engine submits a prompt typed
+//   during a turn, no owner file; no_claim=what the engine does with a slash command typed during a turn
+test("a prompt after /desktop-walkthrough clear typed over a running turn keeps the session's effort", async ($, on) => {
+  // Arrange: no walkthrough is owned, and the command is typed while turn-1 runs
+  const h = await setupBridgeHarness($, on)
+  h.files.delete(`${h.bridge}/owner`)
+  await $.prompt.submit({ text: 'この関数を直して' } as never)
+  await h.setRunningTurn($, 'turn-1')
+  await $.prompt.submit({
+    text: '/desktop-walkthrough clear',
+    command: { name: 'desktop-walkthrough', args: 'clear' },
+    turnId: 'turn-1',
+  } as never)
+  await h.completeRunningTurn($, 'turn-1')
+  await $.prompt.submit({ text: '続けて' } as never)
+  await h.setRunningTurn($, 'turn-2')
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-2', effort: 'max' })
+
+  // Assert
+  expect(sent?.effort).toBe('max')
+})
+
 // Value: protects=issue 80: a step with a numeric effort keeps its number, and a step with none reaches the model with
 //   none (a model without levels is sent no level);
 //   fails_when=the hook gives such a step the setting's level, or adds an effort field the step did not have;

@@ -678,6 +678,8 @@ const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const EFFORT_SETTINGS = ['low', 'medium', 'high', 'session'] as const
 /** The setting when that file is missing, cannot be read or holds another word. */
 const DEFAULT_EFFORT_SETTING = 'medium'
+/** A heartbeat older than this means the HUD is gone (the HUD writes its heartbeat file every second). */
+export const HUD_STALE_MS = 8000
 
 /**
  * The effort a model step of the walkthrough's agent goes out with: the session's own level, lowered to the setting.
@@ -686,7 +688,7 @@ const DEFAULT_EFFORT_SETTING = 'medium'
  * a step took 25 to 30 s; one question took 38 to 40 s at `xhigh` and 12 to 21 s at `medium`, with the prompt cache
  * kept (issue 80). The setting only lowers: it never makes a step think harder than the session asked.
  * Called by the `turn.step` hook of {@link registerMirror} for each step of the main loop while this Session owns a
- * running HUD.
+ * running HUD, and for the steps of the turn that /desktop-walkthrough started ({@link effortBeforeTheHudIsSeen}).
  *
  * @param stepEffort - The step's effort as the engine set it: a level, a number, or absent.
  * @param setting - The text of the state folder's `agent-effort` (`dw effort` writes it); undefined when the file is
@@ -731,6 +733,27 @@ async function ownsWalkthroughNow($: EngineInterface): Promise<boolean> {
 }
 
 /**
+ * True when a HUD is alive and `bridge/owner` names this Session, both read at this moment.
+ *
+ * Why it exists: the owner file outlives its HUD. A quit from the HUD's settings leaves it, and so does a HUD that
+ * ended with its owner process: the Session then works on at its own effort, and the owner file alone must lower
+ * no step (issue 80). The same reading as register.ts's `isActive`, which this file cannot import, and which the
+ * engine does not let a hook take as an argument.
+ * Called by {@link effortBeforeTheHudIsSeen} for a step the Bridge's last look did not count as watched.
+ *
+ * @returns False when the heartbeat file is missing or older than {@link HUD_STALE_MS}, or the owner is another.
+ */
+async function isActiveNow($: EngineInterface): Promise<boolean> {
+  try {
+    const { mtimeMs } = await $.fs.stat(`${await stateHome($)}/hud.alive`)
+    if (Date.now() - mtimeMs >= HUD_STALE_MS) return false
+  } catch {
+    return false
+  }
+  return ownsWalkthroughNow($)
+}
+
+/**
  * The text of the effort setting `dw effort` writes, the state folder's `agent-effort`.
  *
  * Read anew at every watched step, so a `dw effort` reaches the next step. Called by the `turn.step` hook of
@@ -757,15 +780,16 @@ async function readEffortSetting($: EngineInterface): Promise<string | undefined
  * @param step - The step as the engine set it.
  * @returns
  * - The walkthrough's effort ({@link walkthroughEffort}) for a step of the turn /desktop-walkthrough started, and
- *   for a step of a Session that `bridge/owner` names at this moment
- * - The step's own effort otherwise
+ *   for a step of a Session whose HUD is alive at this moment
+ * - The step's own effort otherwise: also for a Session that the owner file still names after its HUD is gone (the
+ *   user quit it from its settings, or it ended with its owner), which works on at its own effort
  *
  * @example
  * // The turn of /desktop-walkthrough, before dw go: { effort: 'max' } goes out at 'medium'
  * // An ordinary turn of a Session that owns no walkthrough: { effort: 'max' } stays 'max'
  */
 async function effortBeforeTheHudIsSeen($: EngineInterface, step: TurnStepInput): Promise<TurnStepInput['effort']> {
-  if (M.commandTurn !== step.turnId && !(await ownsWalkthroughNow($))) return step.effort
+  if (M.commandTurn !== step.turnId && !(await isActiveNow($))) return step.effort
   return walkthroughEffort(step.effort, await readEffortSetting($))
 }
 
@@ -889,8 +913,8 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
  * looks exactly as it would without the Bridge.
  *
  * @param on - The plugin's `on`.
- * @param isWatched - True while a HUD of this Session runs: only then are the model's responses counted, and their
- *   effort lowered.
+ * @param isWatched - True while a HUD of this Session runs, as the Bridge's last look saw it: only then are the
+ *   model's responses counted. Between `dw go` and that look, {@link isActiveNow} answers for a step's effort.
  */
 export function registerMirror(on: On, isWatched: () => boolean) {
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {

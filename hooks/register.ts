@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { acceptPrompt, anchorAnswers, answerState, endAnswer, restoreAnswers, screenContext, stagePrompt, waitForAnswer } from './answers'
-import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
+import { HUD_STALE_MS, flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsForUser, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
@@ -78,8 +78,6 @@ import {
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
  */
 const FEED_LIMIT = 300
-/** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
-const HUD_STALE_MS = 8000
 /** Maximum consecutive delivery failures for one inbox line before skipping it. */
 const MAX_INBOX_RETRIES = 5
 
@@ -168,7 +166,7 @@ const S = {
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
   wasActive: false,
-  /** True from the submission of /desktop-walkthrough until the turn it starts begins. */
+  /** True from the submission of /desktop-walkthrough until the turn it starts begins, or another prompt is submitted. */
   commandPromptStaged: false,
   polling: false,
   controlPolling: false,
@@ -1881,8 +1879,9 @@ export const register: Register = on => {
     const staged = stageTimingPrompt(Date.now(), e.command)
     // The turn this prompt starts takes the walkthrough's effort from its first step (mirror.ts). Said before the
     // prompt is handed on, for the same reason as the line above
+    // Another prompt takes a mark that a command left without starting a turn (typed over a running turn)
     const isCommand = isSkillCommand(e.command)
-    if (isCommand) S.commandPromptStaged = true
+    S.commandPromptStaged = isCommand
     if (ownerKey !== undefined && boundary !== undefined) S.pendingPrompts.set(boundary, ownerKey)
     try {
       const result = await next(e)
