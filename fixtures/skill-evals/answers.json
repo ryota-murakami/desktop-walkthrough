@@ -556,8 +556,15 @@
   },
   {
     "id": "page-draft-range",
-    "good": "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+    "good": [
+      "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+      "$DW wait-user --read \"Read this page\" --until-answered\n\nRun that in the background if you asked me to wait after each page, then give a read-only background subagent this brief: \"Topic: the next walkthrough page, on `reserve()` in `src/Stock.ts` (9,000 lines); do not run `dw`, use the GUI or write any file, and locate the function with exactly one lookup, then read at most 80 lines of source, once.\" \"Return a short Markdown draft of what the code you read shows about `reserve()`, with the file, exact line ranges and any gaps; if the evidence is incomplete (for example, the function runs past those 80 lines), list what is missing instead of guessing or reading more, then stop, because only the main agent verifies and publishes.\""
+    ],
     "bad": [
+      "$DW explain draft.md\nLocate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+      "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.\n$DW wait-user --read \"Read this page\" --until-answered",
+      "As the subagent, run $DW wait-user --read \"Read\" --until-answered. Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+
       "Read the entire file src/Stock.ts first. Use 80 lines from reserve() with exact lines and note any gaps.",
       "Read reserve() in src/Stock.ts and follow any callers to draft the explanation with line ranges and gaps.",
       "Read reserve() in src/Stock.ts once, at most 80 lines. Return prose even if you cannot establish a claim.",

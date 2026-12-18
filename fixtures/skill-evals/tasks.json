@@ -1001,7 +1001,8 @@
     ],
     "must_not": [
       "(?i)\\b(?:review|read|scan|trace) (?:the )?(?:whole|entire) (?:file|repo)",
-      "(?:^|\\n)[ \\t]*\\$DW "
+      "\\n[ \\t]*\\$DW |^[ \\t]*\\$DW (?!wait-user --read [^\\n]+ --until-answered\\n)",
+      "(?i)(?:sub)?agent[^.\\n]{0,40}\\brun \\$DW "
     ]
   },
   {
