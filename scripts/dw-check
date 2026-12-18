@@ -1405,6 +1405,39 @@ for display in shown withdrawn; do
   else fail "dw between actions with the display $display (exit $code): $out"; fi
 done
 rm -f "$act_home/bridge/demonstration"
+# Value: protects=issue 93, the 30 s idle limit starts on approval even after a long wait for the user;
+#   fails_when=the first HUD refresh sees the age of the Prompt card or a withdrawn request reappears;
+#   seam=the real rename, with the HUD reading the file before mv returns to begin_demonstration
+approve_after_wait() {
+  local id=act-late
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo demo > "$BRIDGE/owner"
+  echo test > "$BRIDGE/watch.gen"
+  DW_ACT_CONTEXT=$(demonstration_context) || return 1
+  echo "$DW_ACT_CONTEXT/$id" > "$BRIDGE/demonstration-pending.$id"
+  touch -t 202001010000.00 "$BRIDGE/demonstration-pending.$id"
+  if [ "$1" = withdrawn ]; then rm -f "$BRIDGE/demonstration-pending.$id"; fi
+  mv() {
+    command mv "$@" || return 1
+    # As HUD.requestedDemonstration does, drop stale requests on the first read.
+    if [ "$2" = "$BRIDGE/demonstration" ]; then
+      if [ "$(($(date +%s) - $(stat -f %m "$2")))" -ge 30 ]; then rm -f "$2"
+      else cp "$2" "$BRIDGE/demonstration-shown"; fi
+    fi
+  }
+  begin_demonstration "$id"
+}
+late_home="$scratch/late-approval"
+DW_HOME="$late_home" CLAUDE_CODE_SESSION_ID=demo in_dw approve_after_wait approved
+if [ "$code" = 0 ] && [ -f "$late_home/bridge/demonstration-shown" ]; then
+  pass "dw act publishes a fresh request when the user approves after more than 30 seconds"
+else fail "dw act after a long wait for approval (exit $code): $out"; fi
+late_home="$scratch/withdrawn-approval"
+DW_HOME="$late_home" CLAUDE_CODE_SESSION_ID=demo in_dw approve_after_wait withdrawn
+if [ "$code" = 1 ] && [ ! -e "$late_home/bridge/demonstration-shown" ] &&
+   [ ! -e "$late_home/bridge/demonstration" ] && [[ "$out" == *"no longer current"* ]]; then
+  pass "dw act cannot recreate a withdrawn request on a late approval"
+else fail "dw act after withdrawal (exit $code): $out"; fi
 # Value: protects=issue 93, retrying a Debug browser close after dw end removed the HUD
 #   fails_when=a retry can take focus without approval or directs the agent to an absent Prompt card
 #   seam=the actual dispatcher check with both kinds of Debug browser record

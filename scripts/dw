@@ -1816,14 +1816,13 @@ end_demonstration() {
 # Called only by the live waiter taking an affirmative answer. Wait through the border fade before
 # returning success, so even a command chained directly to dw act sees the display first.
 begin_demonstration() {
-  local i request="$DW_ACT_CONTEXT/$1"
+  local i request="$DW_ACT_CONTEXT/$1" pending="$BRIDGE/demonstration-pending.$1"
   stop_gate
-  # Rename only this card's request. Another card may have replaced it after the press.
+  # The HUD can check the 30 s limit as soon as mv publishes the request. Never recreate a withdrawn one.
   [ "$(demonstration_context)" = "$DW_ACT_CONTEXT" ] &&
-    mv "$BRIDGE/demonstration-pending.$1" "$BRIDGE/demonstration" 2>/dev/null ||
+    touch -c "$pending" && mv "$pending" "$BRIDGE/demonstration" 2>/dev/null ||
     die 'the demonstration is no longer current. Run dw act "<what to show>" for a new one'
   DW_DEMONSTRATION="$request"
-  touch -c "$BRIDGE/demonstration"
   for ((i = 0; i < 50; i++)); do
     stop_gate
     [ "$(read_trimmed "$BRIDGE/demonstration")" = "$request" ] || break
