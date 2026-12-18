@@ -1441,18 +1441,21 @@ describe('Transcript conversion, schema validity, and stale-revision protection'
     expect(parsedTranscript.rows[0]).toEqual({
       kind: 'prompt',
       id: 'prompt-0',
+      firstSeen: 1_796_724_000_000,
       text: `hi with ${secret}`,
       origin: 'composer',
     })
     expect(parsedTranscript.rows[1]).toEqual({
       kind: 'reply',
       id: 'reply-1',
+      firstSeen: 1_796_724_001_000,
       text: 'Checking two things now.',
       isFirstOfReply: true,
     })
     expect(parsedTranscript.rows[2]).toEqual({
       kind: 'tool',
       id: 'tool-1-0',
+      firstSeen: 1_796_724_001_000,
       tool: 'read_file',
       input: { Path: 'a.ts' },
       isRunning: false,
@@ -1463,6 +1466,7 @@ describe('Transcript conversion, schema validity, and stale-revision protection'
     expect(parsedTranscript.rows[3]).toEqual({
       kind: 'tool',
       id: 'tool-1-1',
+      firstSeen: 1_796_724_001_000,
       tool: 'run_command',
       input: { CommandLine: 'echo 1', WaitMsBeforeAsync: 5000 },
       isRunning: false,
@@ -3088,6 +3092,56 @@ describe('CodeRabbit review hardening regressions', () => {
 })
 
 describe('Incremental transcript conversion under bridge.lock', () => {
+  it('keeps Mirror Prompts in time order when a tool finishes after the send', () => {
+    // Value: protects=withPrompts ordering across a tool update and a cache upgrade
+    //   fails_when=a Row loses its creation time, moves to the result time or uses an untimed step index
+    //   no_claim=WebView rendering
+    // Arrange
+    const { home, paths } = makeTempHome()
+    const transcriptPath = path.join(home, 'transcript_full.jsonl')
+    activateOwner(paths, 'conv-order', 'gen-1', 100)
+    writeBridgeState(paths, { busy: true, stopped: false, sessionId: 'conv-order', at: 100 })
+    const steps = [
+      { type: 'USER_INPUT', created_at: '1970-01-01T00:00:00.100Z', content: 'Check this' },
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '1970-01-01T00:00:00.200Z',
+        content: 'Checking',
+        tool_calls: [{ name: 'read_file' }],
+      },
+    ]
+    fs.writeFileSync(transcriptPath, steps.map((step) => JSON.stringify(step)).join('\n') + '\n')
+    expect(syncTranscript(paths, 'conv-order', transcriptPath, true)).toBe(true)
+    // Version 1 recorded no Row times. An unchanged transcript still needs to recover them.
+    const old = JSON.parse(fs.readFileSync(paths.transcriptCache, 'utf8'))
+    for (const row of old.rows) delete row.firstSeen
+    fs.writeFileSync(paths.transcriptCache, JSON.stringify({ ...old, v: 1 }))
+
+    // Act
+    expect(syncTranscript(paths, 'conv-order', transcriptPath, true)).toBe(true)
+    const running = readJson<TranscriptCache>(paths.transcriptCache)
+    // A Mirror Prompt sent at 250 belongs after the call and before the notice.
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"GENERIC","created_at":"1970-01-01T00:00:00.300Z","content":"result"}\n' +
+        '{"type":"ERROR_MESSAGE","created_at":"1970-01-01T00:00:00.400Z","content":"Stopped"}\n' +
+        '{"type":"PLANNER_RESPONSE","created_at":"unknown","content":"Untimed"}\n',
+    )
+    expect(syncTranscript(paths, 'conv-order', transcriptPath, false)).toBe(true)
+    const { rows } = transcriptDocumentSchema.parse(readJson(paths.mirrorTranscript))
+
+    // Assert
+    expect(running?.rows[2]).toMatchObject({ kind: 'tool', firstSeen: 200, isRunning: true })
+    expect(rows[2]).toMatchObject({ kind: 'tool', firstSeen: 200, isRunning: false, output: 'result' })
+    expect(rows.map((row) => [row.kind, row.firstSeen])).toEqual([
+      ['prompt', 100],
+      ['reply', 200],
+      ['tool', 200],
+      ['notice', 400],
+      ['reply', undefined],
+    ])
+  })
+
   it('produces byte-identical mirror-transcript.json, mirror-live.json, and feed.jsonl across incremental appends including split PLANNER_RESPONSE -> GENERIC pairing', () => {
     // Value: protects=incremental syncTranscript matches fresh convertTranscript byte-for-byte across multi-step tool pairing, errors, task notifications, and turn boundaries; fails_when=split PLANNER_RESPONSE/GENERIC pairing, isRunning, isInterrupted, startedAt, or feed diverges from full rebuild; no_claim=StatusHUD WebView rendering
     // Arrange
@@ -3404,12 +3458,12 @@ describe('Incremental transcript conversion under bridge.lock', () => {
     // Act 3 — Corrupt JSON, wrong schema version, and invariant-violating cache all trigger clean rebuild
     fs.writeFileSync(paths.transcriptCache, '{not-valid-json', 'utf8')
     expect(syncTranscript(paths, 'conv-reset', transcriptPath, false, now + 300)).toBe(true)
-    expect(parseTranscriptCache(readJson<unknown>(paths.transcriptCache))?.v).toBe(1)
+    expect(parseTranscriptCache(readJson<unknown>(paths.transcriptCache))?.v).toBe(2)
 
     const badVersion = { ...readJson<TranscriptCache>(paths.transcriptCache), v: 99 }
     fs.writeFileSync(paths.transcriptCache, JSON.stringify(badVersion), 'utf8')
     expect(syncTranscript(paths, 'conv-reset', transcriptPath, false, now + 350)).toBe(true)
-    expect(readJson<TranscriptCache>(paths.transcriptCache)?.v).toBe(1)
+    expect(readJson<TranscriptCache>(paths.transcriptCache)?.v).toBe(2)
 
     // Invariant violation: activePlanner pointing at prompt row index 0
     const badInvariant = {
@@ -3708,8 +3762,20 @@ describe('Incremental transcript conversion under bridge.lock', () => {
       sessionId: 'conv-A',
       dropped: 0,
       rows: [
-        { kind: 'prompt', id: 'prompt-0', text: 'hello from conv-A', origin: 'composer' },
-        { kind: 'reply', id: 'reply-1', text: 'reply from conv-A', isFirstOfReply: true },
+        {
+          kind: 'prompt',
+          id: 'prompt-0',
+          text: 'hello from conv-A',
+          origin: 'composer',
+          firstSeen: 1_796_724_000_000,
+        },
+        {
+          kind: 'reply',
+          id: 'reply-1',
+          text: 'reply from conv-A',
+          isFirstOfReply: true,
+          firstSeen: 1_796_724_005_000,
+        },
       ],
     })
     const expectedFeed =
@@ -3804,10 +3870,17 @@ describe('Incremental transcript conversion under bridge.lock', () => {
       sessionId: 'conv-A',
       dropped: 0,
       rows: [
-        { kind: 'prompt', id: 'prompt-0', text: 'inspect a.ts', origin: 'composer' },
+        {
+          kind: 'prompt',
+          id: 'prompt-0',
+          text: 'inspect a.ts',
+          origin: 'composer',
+          firstSeen: 1_796_724_000_000,
+        },
         {
           kind: 'tool',
           id: 'tool-1-0',
+          firstSeen: 1_796_724_002_000,
           tool: 'read_file',
           input: { Path: '/tmp/a.ts' },
           isRunning: false,

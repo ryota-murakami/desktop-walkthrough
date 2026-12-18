@@ -2442,8 +2442,8 @@ function buildFallbackLive(isBusy) {
 		} } : {}
 	};
 }
-/** Current on-disk schema version of `bridge/transcript-cache.json`. */
-var TRANSCRIPT_CACHE_VERSION = 1;
+/** Rebuild version 1 caches once so existing Rows regain their creation times for Mirror Prompt ordering. */
+var TRANSCRIPT_CACHE_VERSION = 2;
 /** Create a clean empty transcript reducer accumulator. */
 function createEmptyAccumulator() {
 	return {
@@ -2609,10 +2609,7 @@ function applyTranscriptSteps(state, steps) {
 						const errored = isToolResultError(slot.toolName, step);
 						const interrupted = isInterruptedStatus(step.status);
 						const updated = {
-							kind: "tool",
-							id: existing.id,
-							tool: existing.tool,
-							input: existing.input,
+							...existing,
 							isRunning: false,
 							isErrored: errored,
 							isInterrupted: interrupted,
@@ -2628,6 +2625,7 @@ function applyTranscriptSteps(state, steps) {
 		state.activePlanner = null;
 		const stepIdx = typeof step.step_index === "number" ? step.step_index : ordinal;
 		const parsedTs = parseOptionalTimestamp(step.created_at);
+		const timing = parsedTs === void 0 ? {} : { firstSeen: parsedTs };
 		const ts = parsedTs ?? stepIdx;
 		if (step.type === "USER_INPUT" && typeof step.content === "string") {
 			const extracted = extractUserRequest(step.content);
@@ -2644,7 +2642,8 @@ function applyTranscriptSteps(state, steps) {
 				kind: "prompt",
 				id: `prompt-${stepIdx}`,
 				text,
-				origin: extracted.origin
+				origin: extracted.origin,
+				...timing
 			});
 			state.feed.push({
 				role: "you",
@@ -2665,7 +2664,8 @@ function applyTranscriptSteps(state, steps) {
 					kind: "reply",
 					id: `reply-${stepIdx}`,
 					text,
-					isFirstOfReply: true
+					isFirstOfReply: true,
+					...timing
 				});
 				state.feed.push({
 					role: "agent",
@@ -2695,7 +2695,8 @@ function applyTranscriptSteps(state, steps) {
 						input: clipValue(unwrappedArgs),
 						isRunning: false,
 						isErrored: false,
-						isInterrupted: plannerInterrupted
+						isInterrupted: plannerInterrupted,
+						...timing
 					};
 					state.rows.push(toolRow);
 					state.feed.push({
@@ -2732,7 +2733,8 @@ function applyTranscriptSteps(state, steps) {
 						kind: "notice",
 						id: `notice-${stepIdx}`,
 						text,
-						command: null
+						command: null,
+						...timing
 					});
 					state.feed.push({
 						role: "hud",
@@ -2771,6 +2773,7 @@ function isValidClipped(value) {
 }
 function isValidCachedRow(value) {
 	if (!isPlainObject(value) || typeof value.id !== "string") return false;
+	if (value.firstSeen !== void 0 && !Number.isFinite(value.firstSeen)) return false;
 	if (value.kind === "prompt") return typeof value.text === "string" && typeof value.origin === "string";
 	if (value.kind === "reply") return typeof value.text === "string" && typeof value.isFirstOfReply === "boolean";
 	if (value.kind === "tool") {
