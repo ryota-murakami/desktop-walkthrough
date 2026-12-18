@@ -3827,8 +3827,10 @@ function tryWriteBridgeState(p, context, state) {
 *
 * Guarantees a broken stdout pipe never drops or acknowledges a prompt, an uncommitted cursor is
 * never acknowledged, and a Mirror error never replaces a prepared delivery response with `{}`.
+*
+* @param stopAt - Last active Stop from the control batch, even if the HUD could not write stop-at.
 */
-function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq, transcriptPath, hudUp, markOtherClass, deps, now) {
+function publishInboxDelivery(p, event, stdoutObj, pending, stopAt, sid, turnId, prevSeq, transcriptPath, hudUp, markOtherClass, deps, now) {
 	if (deps.writeStdout) deps.writeStdout(`${JSON.stringify(stdoutObj)}\n`);
 	let pressesListed = true;
 	try {
@@ -3844,7 +3846,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	} catch (err) {
 		logBridgeError(p, `${event} commitOffset`, err);
 	}
-	if (pending.typed) try {
+	if (pending.typed && (stopAt === void 0 || pending.typed.at !== void 0 && pending.typed.at > stopAt)) try {
 		liftStop(p, pending.typed.at);
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
@@ -4134,7 +4136,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const isNewTurn = payload.invocationNum === 0;
 		const activeTurnId = isNewTurn ? randomUUID() : existingTurnId ?? randomUUID();
 		const stopBeforeControl = isStopOn(p);
-		const control = processControlBatch(p, now(), activeTurnId);
+		let control = processControlBatch(p, now(), activeTurnId);
 		const pendingInbox = peekInboxPrompts(p, now);
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
 		let chatAt;
@@ -4153,14 +4155,15 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			} catch (err) {
 				logBridgeError(p, `${event} clearStop`, err);
 			}
-			processControlBatch(p, now(), activeTurnId);
+			const next = processControlBatch(p, now(), activeTurnId);
+			if (next.hadControl) control = next;
 		}
 		confirmRulesTold(p, sid);
 		if (pendingInbox) {
 			const rules = dueRules(p, sid, now(), deps, payload.transcriptPath);
 			let delivered;
 			try {
-				delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
+				delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, control.freshStop?.at, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
 			} catch (err) {
 				rules?.failed(err);
 				throw err;
@@ -4225,13 +4228,13 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const existing = readBridgeState(p);
 	const prevSeq = existing?.sessionId === sid ? existing.syncSeq : void 0;
 	const runningTurnId = existing?.sessionId === sid && existing.busy && typeof existing.turnId === "string" && existing.turnId.trim() !== "" ? existing.turnId : void 0;
-	processControlBatch(p, now(), runningTurnId);
+	const control = processControlBatch(p, now(), runningTurnId);
 	if (event === "PostInvocation") {
 		const pendingInbox = peekInboxPrompts(p, now);
 		if (pendingInbox) return publishInboxDelivery(p, event, {
 			injectSteps: [{ userMessage: formatInjectedPrompts(pendingInbox.texts) }],
 			terminationBehavior: "force_continue"
-		}, pendingInbox, sid, runningTurnId ?? randomUUID(), prevSeq, payload.transcriptPath, hudUp, false, deps, now);
+		}, pendingInbox, control.freshStop?.at, sid, runningTurnId ?? randomUUID(), prevSeq, payload.transcriptPath, hudUp, false, deps, now);
 		if (isStopOn(p)) {
 			clearToolRunning(p);
 			tryWriteBridgeState(p, event, {

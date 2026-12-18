@@ -935,6 +935,37 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     })
   }
 
+  for (const event of ['PreInvocation', 'PostInvocation'] as const) {
+    it(`${event} respects a Stop recorded only in control.jsonl when a Mirror Prompt arrives`, () => {
+      // Value: protects=issue 83, a Stop whose stop-at write failed after the control record
+      //   fails_when=consuming the control cursor lets a delayed Prompt undo Stop; no_claim=clock skew
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', 300)
+      commitOffset(paths.controlOffset, 0)
+      commitOffset(paths.inboxOffset, 0)
+      const deliver = (at: number) => {
+        fs.appendFileSync(paths.control, '{"cmd":"stop","at":201}\n')
+        fs.appendFileSync(paths.inbox, JSON.stringify({ at, text: 'next' }) + '\n')
+        handleHookEvent(event, { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+          now: () => 300,
+        })
+        return readTrimmed(paths.stop)
+      }
+
+      // Act
+      const older = deliver(200)
+      const tied = deliver(201)
+      const newer = deliver(202)
+
+      // Assert
+      expect(older).toBe('on')
+      expect(tied).toBe('on')
+      expect(newer).toBe('off')
+      expect(readTrimmed(paths.inboxOffset)).toBe(String(fs.statSync(paths.inbox).size))
+    })
+  }
+
   it('a first invocation with a queued Mirror Prompt keeps a later Stop', () => {
     // Value: protects=issue 83, the time the person sent a Mirror Prompt even on invocation zero
     //   fails_when=PreInvocation treats the queued Prompt as a chat Prompt sent later; no_claim=Reactive Wakeup
