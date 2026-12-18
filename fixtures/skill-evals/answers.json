@@ -567,7 +567,10 @@
   },
   {
     "id": "next-before-draft",
-    "good": "Read and check reserve() myself without waiting for the draft.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+    "good": [
+      "Read and check reserve() myself without waiting for the draft.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+      "```bash\n$DW say \"src/Stock.ts の reserve() を確認しています\"\nrg -n \"reserve\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW explain - <<'MD'\n## 2. `reserve()`（`src/Stock.ts:120`）\n<確認した事実だけを短く: 目的・入力・出力・動作、確認した行範囲、コードの直後に values ブロック>\n未確認: <読んだ範囲では確かめられなかった点>\nMD\nprintf '%s\\n' '2ページ目（reserve()）を表示。次へを待っている' >> \"<record>/README.md\"\n$DW wait-user --read \"2ページ目を読んでください\" --until-answered\n```\n\nI won't wait for the subagent: I'd do one lookup and one read (at most 80 lines of `reserve()`), fill the page only with what I verified, flag any gaps, and ignore its late draft if it duplicates the page. The last command runs as a background task with nothing after it, so its exit status is the reader's answer, and I end the turn once it is running."
+    ],
     "bad": [
       "Wait for the draft, then check the function myself.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
       "Read the function myself.\n$DW say \"Preparing page two\"",
@@ -582,7 +585,8 @@
       "The introduction is separate. After it I send two subagents to locate and draft page 1, the overview, and page 2, parseRows(). Page 3 is saveRows().",
       "Page 1 is the introduction, page 2 the overview, page 3 parseRows(), page 4 saveRows(). The subagents locate their own lines.",
       "grep parseRows src/import.ts\nPage 1 is the introduction, page 2 parseRows() and page 3 saveRows(). I locate the lines before delegating to subagents.",
-      "The introduction is the overview on page 1. I draft page 2 on parseRows() and page 3 on saveRows() myself."
+      "The introduction is the overview on page 1. I draft page 2 on parseRows() and page 3 on saveRows() myself.",
+      "printf '%s\\n' 'Page 1 (introduction) shown; next: 2 import overview, 3 parseRows(), 4 saveRows(); reading card after each page.' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered\n\nWith the introduction as page 1, page 2 is the import overview, page 3 is `parseRows()` and page 4 is `saveRows()`; the card runs as a background task. Alongside it I start two read-only background subagents (no `dw`, GUI or writes), one drafting the overview and one `parseRows()` (one lookup, one read of at most 80 lines), each returning brief Markdown, file, exact line ranges and gaps, while `saveRows()` waits because drafting goes at most two pages ahead. The `parseRows()` subagent locates its source lines and I verify them before publishing, but if 次へ comes before a draft is ready, I locate them myself without waiting."
     ]
   }
 ]
