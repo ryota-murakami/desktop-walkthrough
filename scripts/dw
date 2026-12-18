@@ -6513,6 +6513,13 @@ launch_hud() {
     timing_mark dw.hud
     return 0
   fi
+  # AppKit can stall before writing hud.pid, then open the HUD long after dw end.
+  # Stop only our child before returning. A quit file or TERM can both go unnoticed.
+  timed_out_hud=$launched
+  if jobs -p | grep -qx "$launched"; then
+    kill -KILL "$launched" 2>/dev/null || true
+    wait "$launched" 2>/dev/null || true
+  fi
   return 1
 }
 
@@ -6615,7 +6622,7 @@ cmd_go() {
 
 cmd_start() {
   need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
-  local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
+  local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0 timed_out_hud=""
   local harness agent_label agent_app watch_gen now_ms began_ms old_hud
   began_ms=${go_began_ms:-$(now_ms)}
   while [ $# -gt 0 ]; do
@@ -6778,8 +6785,8 @@ cmd_start() {
   echo "record:   $record (dw record <name> renames it)"
   if [ "$hud_started" = 1 ] && hud_alive; then
     echo "hud:      running (pid $(read_trimmed "$DW_HOME/hud.pid"))"
-  elif hud_alive; then
-    echo "hud:      NOT started (pid $(read_trimmed "$DW_HOME/hud.pid") wrote no heartbeat within 10 s): see $DW_HOME/hud.log"
+  elif [ -n "$timed_out_hud" ]; then
+    echo "hud:      NOT started (pid $timed_out_hud wrote no heartbeat within 10 s): see $DW_HOME/hud.log"
   else
     echo "hud:      NOT running: see $DW_HOME/hud.log"
   fi
