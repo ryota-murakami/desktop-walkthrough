@@ -388,10 +388,27 @@
       if (done) showDone();
     },
   };
-  // The popup is as tall as its text: report the height now and whenever wrapping changes it
+  // dw note prints the first frame. Wait for images without dimensions to take their room before
+  // starting the observer, which also sends an initial size. Late changes still resize the panel.
   const report = () => post({ type: 'size', id: data.id, height: Math.ceil(document.body.getBoundingClientRect().height) });
-  report();
-  new ResizeObserver(report).observe(document.body);
+  const pending = new Set(Array.from(document.images).filter(image => !image.complete));
+  const deadline = pending.size ? setTimeout(startReporting, 300) : null;
+  /** A loaded or failed image no longer holds up the first frame. */
+  function settled(event) {
+    if (pending.delete(event.target) && !pending.size) startReporting();
+  }
+  /** Start after the last image, at the deadline, or immediately for text and cached images. */
+  function startReporting() {
+    clearTimeout(deadline);
+    pending.clear();
+    report();
+    new ResizeObserver(report).observe(document.body);
+  }
+  if (!pending.size) startReporting();
+  for (const image of pending) {
+    image.addEventListener('load', settled, { once: true });
+    image.addEventListener('error', settled, { once: true });
+  }
 })();
 </script>
 </body>

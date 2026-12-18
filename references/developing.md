@@ -392,6 +392,9 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | W126 | behind the tint of the bar (unless Liquid Glass holds it) and of the Mirror lies a material that blends behind the window, its state pinned to active | the same |
 | W127 | where the corner resize handle of the Explainer and of the Mirror meets the close button, and on the button's middle, a click reaches the close button; 2 pt inside the panel's corner it reaches the handle | the same |
 | W128 | no window of the HUD lies above the status bar's level but the effects layer, one above it, and the Mirror is no non-activating panel and can take the keyboard | the same |
+| W218 | the HUD loads the Note page once at launch without showing the panel or reporting a frame | the hidden page wrote a report or never loaded |
+| W219 | the first `dw note` started immediately at each of five fresh HUD launches prints the frame of the visible Note panel | an immediate Note never confirmed its frame |
+| W220 | the first frame of a Note with an image that loads after layout matches the panel one second later | a frame went to `dw` before the image took its room |
 | W129 | the first frame `note-shown.json` holds for a Note is the Note panel's frame one second later, for a Note that opens the panel and for a longer one that takes its place, both with the page `dw note` writes | `dw note` prints that frame at its first look (every 0.05 s): a frame reported before the Note was placed, or one the measure on screen then changes, would send the agent to a rectangle the Note has left (issue 80) |
 
 The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 125, 127, 131, 132, 154). U371, U372 and U373 hold the choice, the notch window and the section's flow. The acting checks read the real label and capture what the HUD tells VoiceOver.
