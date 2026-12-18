@@ -1363,6 +1363,98 @@ test('an accepted queued Prompt recovers when the first lift fails as the old tu
   expect(attempts).toBe(2)
 })
 
+// Value: protects=an accepted Prompt when completion, not a poll, makes the first off write
+//   fails_when=the next poll forgets the lift or clears a Stop pressed after the Prompt
+//   seam=real turn hooks, a failed stop write and the control clock; no_claim=persistent storage loss
+for (const newer of [false, true]) {
+  test(newer ? 'a new Stop survives a failed lift at completion' : 'the next poll retries a failed Stop lift at completion', async ($, on) => {
+    // Arrange
+    const h = await setupBridgeHarness($, on)
+    await h.setRunningTurn($, 'turn-1')
+    await h.clock.advance(600)
+    h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    await $.prompt.submit({ text: 'next' } as never)
+    let attempts = 0
+    h.writeBlocker.set(async (path, text) => {
+      if (path === `${h.bridge}/stop` && text === 'off' && ++attempts === 1) throw new Error('EIO')
+    })
+
+    // Act
+    await h.completeRunningTurn($, 'turn-1')
+    const afterCompletion = h.readFile(`${h.bridge}/stop`)
+    await h.setRunningTurn($, 'turn-2')
+    if (newer) h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-2"}\n')
+    await h.clock.advance(300)
+
+    // Assert
+    expect(afterCompletion).toBe('on')
+    expect(h.readFile(`${h.bridge}/stop`)).toBe(newer ? 'on' : 'off')
+    expect(attempts).toBe(newer ? 1 : 2)
+    expect(h.aborted).toEqual(newer ? ['turn-2'] : [])
+  })
+}
+
+// Value: protects=the next tool call after storage recovers and the previous turn has finished
+//   fails_when=the retry acts on a different owner generation or runs only on the timer
+//   seam=two failed writes then a call immediately before the next poll; no_claim=an offline HUD
+for (const replaced of [false, true]) {
+  test(replaced ? 'a Stop lift retry cannot change a replacement walkthrough' : 'a tool can retry the completed turn’s lift before the next poll', async ($, on) => {
+    // Arrange
+    const h = await setupBridgeHarness($, on, { sessionId: 'same-session' })
+    await h.setRunningTurn($, 'turn-1')
+    await h.clock.advance(600)
+    h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    await $.prompt.submit({ text: 'next' } as never)
+    let attempts = 0
+    h.writeBlocker.set(async (path, text) => {
+      if (path === `${h.bridge}/stop` && text === 'off' && ++attempts <= 2) throw new Error('EIO')
+    })
+    await h.completeRunningTurn($, 'turn-1')
+    await h.clock.advance(100)
+    if (replaced) h.writeFile(`${h.bridge}/owner`, 'same-session\n', Date.now() + 1000)
+
+    // Act
+    await h.setRunningTurn($, 'turn-2')
+    const result = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
+
+    // Assert
+    expect(attempts).toBe(replaced ? 2 : 3)
+    expect(h.readFile(`${h.bridge}/stop`)).toBe(replaced ? 'on' : 'off')
+    expect(Boolean(refusalOf(result))).toBe(replaced)
+  })
+}
+
+// Value: protects=a Stop lifted before the first heartbeat when the normal cursor write fails
+//   fails_when=a reload aborts a new turn for an older, untagged Stop or discards a later Stop
+//   seam=the session start hook resets memory after submission; no_claim=a new owner
+test('a failed control cursor write cannot replay a lifted Stop on reload', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  h.writeBlocker.set(async (path) => {
+    if (path.startsWith(`${h.bridge}/control.cursor.`)) throw new Error('EIO')
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'next' } as never)
+  h.writeBlocker.set(async () => {})
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+  const first = [...h.aborted]
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await h.clock.advance(300)
+
+  // Assert
+  expect(first).toEqual([])
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
 // Value: protects=a second accepted Prompt while the earlier lift restores a racing Stop
 //   fails_when=the first corrective write re-arms the Stop that the second Prompt already lifted
 //   seam=overlapping terminal submissions; no_claim=a separate HUD generation

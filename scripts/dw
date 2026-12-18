@@ -1596,6 +1596,8 @@ say_rejected() {
   done
   case "$line" in を*) echo 'starts with を'; return 0 ;; esac
   case "$line" in
+    # は行 names a row of the kana table. Its first character is part of the noun.
+    は行*) return 1 ;;
     に*|へ*|と*|で*|の*|が*|は*|も*)
       /usr/bin/perl -CA -Mutf8 -e 'exit($ARGV[0] =~ /\A[にへとでのがはも][\x{4E00}-\x{9FFF}\x{30A1}-\x{30FA}A-Za-z0-9\x{FF10}-\x{FF19}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}「『（("“]/ ? 0 : 1)' -- "$line" && { echo 'starts with a particle'; return 0; } ;;
   esac
@@ -1605,7 +1607,7 @@ say_rejected() {
 cmd_say() {
   # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
   stop_gate
-  local step text detail
+  local step text detail tmp=""
   # The section prefix is added after this check, so a missing value is judged on the words themselves
   if detail=$(say_rejected "$*"); then
     echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
@@ -1615,7 +1617,11 @@ cmd_say() {
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
-  if ! printf '%s\n' "$text" > "$DW_HOME/status.txt"; then
+  # The HUD reads the timestamp and the bytes through one descriptor. Publish a complete file.
+  if ! plain_or_absent "$DW_HOME/status.txt" || { [ -e "$DW_HOME/status.txt" ] && [ ! -w "$DW_HOME/status.txt" ]; } \
+    || ! tmp=$(mktemp "$DW_HOME/.status.XXXXXX") || ! printf '%s\n' "$text" > "$tmp" \
+    || ! mv -f "$tmp" "$DW_HOME/status.txt"; then
+    [ -z "$tmp" ] || rm -f "$tmp"
     echo "dw: the line was not shown ($DW_HOME/status.txt could not be written)" >&2
     return 1
   fi
@@ -1671,21 +1677,29 @@ cmd_step() {
 # Called by cmd_step with the lifecycle and Note locks held. Keep the name, run and flow together (issues 81, 131).
 # Stage the name before moving the previous flow aside. A locked file must leave the run with its section.
 write_section() {
-  local section="$1" flow="$2" dir tmp
+  local section="$1" flow="$2" dir
   if ! plain_or_absent "$DW_HOME/flow.txt"; then
     echo "dw: the section was not changed ($DW_HOME/flow.txt is not a plain file)" >&2
     return 1
   fi
   local stage
   stage=$(mktemp -d "$DW_HOME/.section.XXXXXX") || return 1
-  if ! plain_or_absent "$DW_HOME/step" || ! printf '%s' "$section" > "$stage/step"; then
-    rm -f "$stage/step"
+  if ! plain_or_absent "$DW_HOME/step" || ! printf '%s' "$section" > "$stage/step" \
+    || { [ -f "$DW_HOME/step" ] && ! cp -p "$DW_HOME/step" "$stage/previous"; }; then
+    rm -f "$stage/step" "$stage/previous"
     rmdir "$stage"
     echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2
     return 1
   fi
+  # Prepare the new flow before moving the old one. A separate dw say may follow immediately.
+  if [ -n "$flow" ] && ! printf '【%s】 %s\n' "$section" "$flow" > "$stage/new-flow"; then
+    rm -f "$stage/step" "$stage/previous" "$stage/new-flow"
+    rmdir "$stage"
+    echo "dw: the section was not changed ($DW_HOME/flow.txt could not be written)" >&2
+    return 1
+  fi
   if [ -f "$DW_HOME/flow.txt" ] && ! mv "$DW_HOME/flow.txt" "$stage/flow"; then
-    rm -f "$stage/step"
+    rm -f "$stage/step" "$stage/previous" "$stage/new-flow"
     rmdir "$stage"
     echo "dw: the section was not changed ($DW_HOME/flow.txt could not be removed)" >&2
     return 1
@@ -1693,29 +1707,40 @@ write_section() {
   if ! mv -f "$stage/step" "$DW_HOME/step"; then
     # The name could itself be locked. Put the old flow back beside it.
     if [ -f "$stage/flow" ]; then mv "$stage/flow" "$DW_HOME/flow.txt" || return 1; fi
-    rm -f "$stage/step"
+    rm -f "$stage/step" "$stage/previous" "$stage/new-flow"
     rmdir "$stage"
     echo "dw: the section was not changed ($DW_HOME/step could not be written): the run of steps is as it was" >&2
     return 1
   fi
-  rm -f "$stage/flow"
-  rmdir "$stage"
+  # Keep the previous run and heading intact until the new sentence has reached the Status bar.
+  # A HUD relaunched by dw say must not inherit either lock.
+  if ! DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- 6>&-; then
+    if [ -f "$stage/previous" ]; then
+      mv -f "$stage/previous" "$DW_HOME/step" || return 1
+    else
+      rm -f "$DW_HOME/step" || return 1
+    fi
+    if [ -f "$stage/flow" ]; then mv "$stage/flow" "$DW_HOME/flow.txt" || return 1; fi
+    rm -f "$stage/new-flow"
+    rmdir "$stage"
+    return 1
+  fi
+  rm -f "$stage/previous" "$stage/flow"
   if [ -d "$EXPLAIN/steps" ] && ! steps_clear; then
+    rm -f "$stage/new-flow"
+    rmdir "$stage"
     echo "dw: the section is \"$section\" now, but the run of steps before it could not be removed ($EXPLAIN/steps): remove that folder, or the next step is counted wrong" >&2
     return 1
   fi
   dir=$(record_dir)
   [ -n "$dir" ] && journal_writable "$dir" && printf '\n## %s\n\n' "$section" >> "$dir/journal.md"
-  # A HUD relaunched by dw say must not inherit either lock.
-  DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- 6>&- || return $?
-  [ -n "$flow" ] || return 0
-  # A concurrent dw say can already have replaced status.txt. Publish the section's own line by rename.
-  if ! tmp=$(mktemp "$DW_HOME/.flow.XXXXXX") || ! printf '【%s】 %s\n' "$section" "$flow" > "$tmp" \
-    || ! mv "$tmp" "$DW_HOME/flow.txt"; then
-    [ -z "$tmp" ] || rm -f "$tmp"
+  if [ -n "$flow" ] && ! mv "$stage/new-flow" "$DW_HOME/flow.txt"; then
+    rm -f "$stage/new-flow"
+    rmdir "$stage"
     echo "dw: the section is \"$section\" but $DW_HOME/flow.txt could not be written: after two minutes the bar will not keep it" >&2
     return 1
   fi
+  rmdir "$stage"
 }
 
 # ---- questions to the user ----------------------------------------------------------------------
@@ -3884,7 +3909,8 @@ cmd_explain() {
     if [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; then die "$taken_over"; fi
   fi
   if [ -z "$src" ] && [ -n "$request" ]; then
-    mkdir -p "$EXPLAIN"; printf '%s' "$request" > "$EXPLAIN/visibility-request"
+    mkdir -p "$EXPLAIN" || return 1
+    printf '%s' "$request" > "$EXPLAIN/visibility-request" || return 1
     [ "$request" = show ] && hidden_note "the panel"
     echo "explainer: $request"; return 0
   fi
@@ -5201,13 +5227,17 @@ debug_drop_picture() {
 # After the HUD acknowledges a Pause, debug_show closes the Explainer to show the browser beside the IDE.
 # Hold the page lock through the request so a newer page or correction keeps its own visibility.
 debug_hide_pause() {
-  local n="$1" build="$2"
-  hold_lock "$EXPLAIN/.dw-lock" 7 || return 1
+  local n="$1" build="$2" result=0
+  if ! hold_lock "$EXPLAIN/.dw-lock" 7; then
+    echo "debug show: skipped hiding the Explainer because the page lock was unavailable" >&2
+    return 1
+  fi
   if jq -e --argjson n "$n" '.current == $n' "$EXPLAIN/index.json" >/dev/null 2>&1 \
     && explain_page_matches_build "$n" "$build"; then
-    cmd_explain --hide >/dev/null
+    cmd_explain --hide >/dev/null || result=$?
   fi
   release_lock 7
+  return "$result"
 }
 
 # Show the Pause a session is at: an explainer page (the meaning, the code around the line with its
@@ -5307,7 +5337,7 @@ debug_show() {
     [ "$part" = 0 ] || status=$part
     # The Note may fail to add a step. Only this build can then lose its step list.
     if [ "$part" = 0 ] && read -r page_n page_build < "$scratch/page-number"; then
-      debug_hide_pause "$page_n" "$page_build"
+      debug_hide_pause "$page_n" "$page_build" || status=$?
     fi
   fi
   if [ -z "$no_note" ]; then
@@ -5766,7 +5796,7 @@ cmd_start() {
   fi
   # The earlier walkthrough's failed deliveries and every session's place in the inbox and control files go with it (issues 105, 140)
   rm -f "$BRIDGE/state.json" "$BRIDGE/ack" "$BRIDGE/tool-running" "$BRIDGE/transcript-cache.json" \
-    "$BRIDGE/inbox-failed.json" "$BRIDGE"/inbox.cursor.*.json "$BRIDGE"/control.cursor.*.json
+    "$BRIDGE/inbox-failed.json" "$BRIDGE"/inbox.cursor.*.json "$BRIDGE"/control.cursor.*.json "$BRIDGE"/lift.cursor.*.json
   if [ "$harness" = "antigravity" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
     now_ms=$(($(date +%s) * 1000))
     jq -nc --arg sid "$sid" --argjson at "$now_ms" '{busy:true,stopped:false,sessionId:$sid,at:$at,tools:true}' > "$BRIDGE/state.json"

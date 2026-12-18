@@ -134,6 +134,8 @@ const S = {
   pendingPrompts: new Map<StopBoundary, string>(),
   // A queued Prompt cannot retire its predecessor's Stop until that turn ends.
   queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number; lift: boolean } | undefined,
+  // Completion can be the first and only writer. A failed lift still belongs to this Prompt.
+  retryLift: undefined as { boundary: StopBoundary; ownerKey: string } | undefined,
   // A tool and the control poll can both see the same Stop before the turn ends.
   abort: undefined as { turnId: string; done: Promise<boolean> } | undefined,
   anchoredOwnerKey: undefined as string | undefined,
@@ -183,6 +185,7 @@ function resetSessionState() {
   S.controlOffset = -1
   S.pendingPrompts.clear()
   S.queuedPrompt = undefined
+  S.retryLift = undefined
   S.abort = undefined
   S.anchoredOwnerKey = undefined
   S.controlAnchoredKey = undefined
@@ -923,12 +926,23 @@ async function applyAcceptedPrompt(
     }
     return
   }
-  // A failed write leaves the queued Prompt eligible for retry by turn.complete.
+  // A reload can precede the next poll, even if the regular control cursor cannot be saved.
+  // Persist just the superseded prefix before publishing off. Never include a later press.
+  try {
+    if (through > 0) {
+      await $.fs.write(cursorPath(p, ownerKey, 'lift'), JSON.stringify({ owner: ownerKey, offset: through }))
+      if (!(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
+    }
+    await $.fs.write(p.stop, 'off')
+  } catch {
+    S.retryLift = { boundary, ownerKey }
+    return
+  }
+  if (S.retryLift?.ownerKey === ownerKey && S.retryLift.boundary.controlSize <= through) S.retryLift = undefined
   // The HUD appends before writing its flag. Check even a corrective write for
   // a later press, and never claim a Stop beyond the Prompt's captured offset.
   let flag: 'off' | 'on' = 'off'
   for (;;) {
-    await $.fs.write(p.stop, flag)
     const after = await readNewLines($, p.control, through)
       .catch(() => readNewLines($, p.control, through))
       .catch(() => undefined)
@@ -938,6 +952,7 @@ async function applyAcceptedPrompt(
     if (expected === flag) break
     if (!(await isSameOwner($, p, ownerKey))) return
     flag = expected
+    await $.fs.write(p.stop, flag)
   }
   boundary.lifted = true
   if (flag === 'on') return
@@ -968,11 +983,28 @@ export function isStaleStopCommand(
   return cmdTurnId !== runningTurn
 }
 
+/**
+ * Retry a failed lift before polling or gating the next tool. Reuse the original boundary so
+ * both a change of owner and a later Stop still win, even when the old turn has ended.
+ */
+async function retryFailedLift($: EngineInterface, p: Paths) {
+  const retry = S.retryLift
+  if (!retry) return
+  // Concurrent callers join the serialized writes. A second failed write installs a new retry.
+  await liftStopIfSuperseded($, p, retry.boundary, retry.ownerKey, true)
+  if (S.retryLift === retry) S.retryLift = undefined
+}
+
 /** Apply ⏹ stop / resume requests independently of inbox IO and pending prompt submissions. */
 async function pollControl($: EngineInterface) {
   const ownerKey = S.controlAnchoredKey
   if (ownerKey === undefined || ownerKey !== S.anchoredOwnerKey) return
   const p = await paths($)
+  if (S.retryLift) {
+    await retryFailedLift($, p)
+    // A persistent write failure cannot turn the old press into an abort of the new turn.
+    if (S.retryLift || S.controlAnchoredKey !== ownerKey) return
+  }
   const offset = S.controlOffset
   let control: ReadLinesResult
   try {
@@ -1099,7 +1131,7 @@ async function publishAck($: EngineInterface, p: Paths, kind: 'inbox' | 'control
 }
 
 /** The path of this session's cursor file for an owner generation (`<session id>:<mtime of bridge/owner>`). */
-function cursorPath(p: Paths, ownerKey: string, kind: 'inbox' | 'control'): string {
+function cursorPath(p: Paths, ownerKey: string, kind: 'inbox' | 'control' | 'lift'): string {
   return `${p.bridge}/${kind}.cursor.${ownerKey.slice(0, ownerKey.lastIndexOf(':'))}.json`
 }
 
@@ -1147,15 +1179,19 @@ async function anchorStream($: EngineInterface, p: Paths, ownerKey: string, kind
   }
   const fits = (offset: unknown): offset is number => typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
   // Read outside the try below: a cursor that is there and cannot be read is not "no cursor"
-  const saved = await readTextIfThere($, cursorPath(p, ownerKey, kind))
-  try {
-    const own = JSON.parse(saved ?? 'null') as { owner?: unknown; offset?: unknown } | null
-    if (own !== null && own.owner === ownerKey && fits(own.offset)) {
-      return { offset: own.offset, resumed: true }
+  const saved = [await readTextIfThere($, cursorPath(p, ownerKey, kind))]
+  if (kind === 'control') saved.push(await readTextIfThere($, cursorPath(p, ownerKey, 'lift')))
+  let resumed = -1
+  // The regular poll can already have advanced beyond the last lifted Stop.
+  for (const cursor of saved) {
+    try {
+      const own = JSON.parse(cursor ?? 'null') as { owner?: unknown; offset?: unknown } | null
+      if (own !== null && own.owner === ownerKey && fits(own.offset)) resumed = Math.max(resumed, own.offset)
+    } catch {
+      // An invalid cursor cannot displace a valid one.
     }
-  } catch {
-    // A cursor file that does not parse is no cursor
   }
+  if (resumed >= 0) return { offset: resumed, resumed: true }
   const start = (await readTextIfThere($, `${p.bridge}/${kind}.offset`))?.trim() ?? ''
   if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), resumed: false }
   return { offset: size, resumed: false }
@@ -1686,6 +1722,7 @@ export const register: Register = on => {
     }
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
     if (e.agentId === undefined && (await isOwner($))) {
+      if (S.retryLift) await retryFailedLift($, await paths($))
       if (await isStopOn($)) {
         await abortRunningTurn($)
         return { deny: `${$.plugin.name}: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.` }

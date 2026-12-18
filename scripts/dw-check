@@ -504,15 +504,41 @@ mv "$DW_HOME/status.txt" "$DW_HOME/saved-status"
 mkdir "$DW_HOME/status.txt"
 log_before=$(cksum "$DW_HOME/narration.log")
 printf 'old flow\n' > "$DW_HOME/flow.txt"
+mkdir -p "$DW_HOME/explain/steps"
+printf 'previous step\n' > "$DW_HOME/explain/steps/kept"
 in_dw cmd_step C --flow "unseen line" </dev/null
 if [ "$code" = 1 ] && [[ "$out" == *"status.txt could not be written"* ]] \
-  && [ "$(cksum "$DW_HOME/narration.log")" = "$log_before" ] && [ ! -e "$DW_HOME/flow.txt" ]; then
-  pass "dw step reports the failed status write without logging the line or keeping the old flow"
+  && [ "$(cksum "$DW_HOME/narration.log")" = "$log_before" ] && [ "$(cat "$DW_HOME/step")" = B ] \
+  && [ "$(cat "$DW_HOME/flow.txt")" = "old flow" ] && [ "$(cat "$DW_HOME/explain/steps/kept")" = "previous step" ]; then
+  pass "dw step reports the failed status write without changing the section, flow, Notes or log"
 else
   fail "dw step failed status write: exit $code, output <$out>"
 fi
 rmdir "$DW_HOME/status.txt"
 mv "$DW_HOME/saved-status" "$DW_HOME/status.txt"
+
+# Value: protects=the previous section when status publication fails after staging
+#   fails_when=the rejected section keeps its name or loses the old flow or Note run
+#   seam=mv refuses the status file only; no_claim=another writer replacing the same file
+status_publish_fails() {
+  mv() {
+    if [ "${!#}" = "$DW_HOME/status.txt" ]; then return 1; fi
+    command mv "$@"
+  }
+  cmd_step C --flow "unseen line"
+}
+before_publish=$(cksum "$DW_HOME/status.txt")
+in_dw status_publish_fails </dev/null
+if [ "$code" = 1 ] && [[ "$out" == *"status.txt could not be written"* ]] \
+  && [ "$(cksum "$DW_HOME/status.txt")" = "$before_publish" ] && [ "$(cksum "$DW_HOME/narration.log")" = "$log_before" ] \
+  && [ "$(cat "$DW_HOME/step")" = B ] && [ "$(cat "$DW_HOME/flow.txt")" = "old flow" ] \
+  && [ "$(cat "$DW_HOME/explain/steps/kept")" = "previous step" ]; then
+  pass "dw step restores the section and flow when the completed sentence cannot be published"
+else
+  fail "dw step publication failure: exit $code, output <$out>"
+fi
+rm -f "$DW_HOME/explain/steps/kept"
+rmdir "$DW_HOME/explain/steps" 2>/dev/null || true
 
 # Value: protects=dw step reports a failed flow write and keeps the new sentence;
 #   fails_when=the old flow survives or the caller sees success; why_new=normal writes succeed;
@@ -612,6 +638,7 @@ Safari を開きます
 では、次に進みます
 について説明します
 はじめて開きます
+は行の文字を確認します
 もちろん確認します
 もう一度開きます
 とりあえず保存します
@@ -630,6 +657,17 @@ else
   fail "a line with its value was refused or changed: ${bar_shown_miss}"
 fi
 rm -f "$DW_HOME/step"
+
+# Value: protects=a heard Japanese word beginning with a kana that also serves as a particle
+#   fails_when=dw step mistakes the name of a kana row for a missing value
+#   seam=the stored section flow; no_claim=parsing Japanese grammar
+in_dw cmd_step 文字 --flow "は行の文字を確認します"
+if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/flow.txt")" = "【文字】 は行の文字を確認します" ]; then
+  pass "dw step accepts a flow beginning with は行"
+else
+  fail "dw step は行: exit $code, output <$out>"
+fi
+rm -f "$DW_HOME/step" "$DW_HOME/flow.txt"
 
 # Value: protects=issue 124: dw ask and dw wait-user --read put the card's line in ask.json and leave status.txt
 #   byte for byte, including its time;
@@ -13944,6 +13982,34 @@ if [ "$code" = 0 ] && [ "$(cat "$debug_home/explain/visibility-request")" = hide
   pass "dw debug show hides the Explainer once its own Pause renders"
 else
   fail "dw debug show after the Pause renders (exit $code): $out | visibility $(cat "$debug_home/explain/visibility-request")"
+fi
+
+# Value: protects=dw debug show reports an unavailable page lock after rendering its Pause
+#   fails_when=the lock failure is mistaken for leaving another page alone
+#   seam=the real page lock taken between rendering and hide; no_claim=the HUD reading the request
+debug_show_while_locked() {
+  eval "$(declare -f debug_hide_pause | sed '1s/^debug_hide_pause/hide_after_render/')"
+  debug_hide_pause() {
+    local result
+    hold_lock "$EXPLAIN/.dw-lock" 8 || return 1
+    DW_LOCK_WAIT=0 hide_after_render "$@"
+    result=$?
+    release_lock 8
+    return "$result"
+  }
+  cmd_debug show s --title "停止の説明" --meaning "$debug_dir/m.md" --no-shot --no-note
+}
+# Arrange
+pause_number=$(jq '[.pages[].n] | max + 1' "$debug_home/explain/index.json")
+# Act
+DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number") \
+  DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins panel_renders debug_show_while_locked
+# Assert
+if [ "$code" = 1 ] && [[ "$out" = *"skipped hiding the Explainer"*"lock"* ]] \
+  && [ "$(cat "$debug_home/explain/visibility-request")" != hide ]; then
+  pass "dw debug show reports the busy page lock and leaves the rendered Pause visible"
+else
+  fail "dw debug show with a busy page lock after rendering (exit $code): $out"
 fi
 
 # Value: protects=the Pause's picture is taken only of a window that is on screen: for one that is not, and for a
