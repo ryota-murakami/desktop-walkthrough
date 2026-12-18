@@ -133,6 +133,8 @@ let layoutAppliedMark = "\(layoutBeforeDir)/.applied"
 let layoutLastDir = "\(stateDir)/layout-last"
 /// Present in `layout-last/` once every copy of its set was made: removed before the copies start.
 let layoutLastKeptMark = "\(layoutLastDir)/.kept"
+/// Keep 解除 available across restarts while restoring files from either kept set.
+let layoutRestorePendingPath = "\(stateDir)/layout-restore-pending"
 /// The frame files a layout moves, in the order `layout-before/` and `layout-last/` keep them.
 let layoutFrameFiles = [positionPath, widthPath, heightPath, explainFramePath, mirrorFramePath, askPositionPath]
 /// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read"]} here; the answer goes to askAnswerPath ("<id> ok|no").
@@ -646,7 +648,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var layoutNotice: (since: TimeInterval, statusStamp: Date?, askStamp: Date?, kind: LayoutNotice)?
     /// A failed restore leaves the bar outside Default Layout. Keep 解除 available independently
     /// of the layout checkmark until a restore or a fresh application succeeds.
-    private var layoutRestorePending = false
+    private var layoutRestorePending: Bool { exists(layoutRestorePendingPath) }
     /// Active surface-move animation count: > 0 while a chosen layout moves the surfaces so the prompt
     /// card's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
     private var movingSurfacesCount = 0
@@ -1558,7 +1560,9 @@ extension HUD {
             let barSaved = self.saveBarFrame()
             // Keep the old set through a failed write. Once saved, the next drag can replace it.
             succeeded = surfacesSaved && barSaved
-            if succeeded { self.layoutRestorePending = false }
+            if succeeded && self.layoutRestorePending {
+                succeeded = self.restoreFrameFile(layoutRestorePendingPath, from: nil, fallback: nil) == nil
+            }
             self.layoutBarForHeight()
             self.writeLayoutFile()
         }
@@ -1638,6 +1642,13 @@ extension HUD {
     func turnOffLayout() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         settingsCard.dismiss()
+        // A restart can interrupt any of the frame writes. Record the retry before moving anything.
+        if let failure = restoreFrameFile(layoutRestorePendingPath, from: nil, fallback: "") {
+            let notice = LayoutNotice.restored(failures: [failure])
+            showLayoutNotice(notice)
+            announce(notice.spoken)
+            return
+        }
         let sets = [layoutLastDir, layoutBeforeDir]
         let screens = NSScreen.screens
         let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen),
@@ -1669,7 +1680,10 @@ extension HUD {
             if conversation != proposed, plan.mirror.set != nil, !failures.contains("mirror-frame"), !self.saveMirrorFrame() {
                 failures.append("mirror-frame")
             }
-            self.layoutRestorePending = !failures.isEmpty
+            // A partial restore must leave the original set available on the next launch.
+            if failures.isEmpty, let failure = self.restoreFrameFile(layoutRestorePendingPath, from: nil, fallback: nil) {
+                failures.append(failure)
+            }
             self.barInDefaultLayout = false
             self.barShownForSavedFrameOffScreen = false
             self.layoutBarForHeight()
@@ -1852,7 +1866,7 @@ extension HUD {
     @discardableResult
     func applyLayoutAtFirstLaunch(framesKept: Bool) -> Bool {
         // Applied once: a settings.json that says so was written by a HUD that applied it
-        guard settings.value("layout.applied") < 0.5, framesKept else { return false }
+        guard settings.value("layout.applied") < 0.5, framesKept, !layoutRestorePending else { return false }
         // Applied by an earlier launch, whose settings.json was lost or broken since: nothing moves
         if exists(layoutAppliedMark) {
             if !settings.unparseableOnLoad { settings.set("layout.applied", 1) }

@@ -44,7 +44,7 @@ extension ActingCheck {
         hud.inputBox.textView.insertText(text, replacementRange: NSRange(location: 0, length: (hud.inputBox.text as NSString).length))
     }
 
-    /// W100, W101, W103 to W105, W115, W116, W184 and W185.
+    /// W100, W101, W103 to W105, W115, W116, W184, W185 and W288.
     func phaseMirrorDraft() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -108,6 +108,37 @@ extension ActingCheck {
         boxText("")
         w101.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil }, found: draftSeen(), expected: "no typing and no dot once the box is empty without the keyboard")
         report.record("W101", "the box with the keyboard keeps typing past 30 s, the keyboard back takes the dot away, and an empty box holds nothing", w101)
+
+        // Value: protects=the visible Draft and typing lines while the mode stays typing
+        //   fails_when=refresh repeats a line or misses a Draft that a layout notice covered
+        //   seam=the acting check holds HUD.speak and the clock; no_claim=VoiceOver playback
+        report.test("W288", "the Status bar announces each visible Draft and return to typing once, even after a layout notice") { expect in
+            // Arrange
+            boxKeyboard(true, window: window)
+            boxText("続き")
+            hud.refresh()
+            let start = spoken.count
+            // Act
+            boxKeyboard(false, window: window)
+            hud.refresh()
+            hud.refresh()
+            boxKeyboard(true, window: window)
+            hud.refresh()
+            hud.refresh()
+            hud.showLayoutNotice(.turnedOff)
+            boxKeyboard(false, window: window)
+            hud.refresh()
+            // Assert
+            expect.equal(hud.label.stringValue, LayoutNotice.turnedOff.line, "the layout notice covers the Draft")
+            expect.equal(Array(spoken.dropFirst(start)), [draftNotice, typingLine], "only the two visible changes")
+            clock.now += 5
+            hud.refresh()
+            hud.refresh()
+            expect.equal(hud.label.stringValue, draftNotice, "the Draft after the notice expires")
+            expect.equal(Array(spoken.dropFirst(start)), [draftNotice, typingLine, draftNotice], "one more Draft announcement")
+            boxText("")
+            hud.refresh()
+        }
 
         // W103. Value: protects=issue 77, finding 9 of the plan: hiding the HUD gives the box's keyboard back and lowers
         //   typing, but the draft is still in the box: shown again, it holds the agent with the notice;

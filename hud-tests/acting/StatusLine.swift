@@ -248,7 +248,7 @@ extension ActingCheck {
         }
     }
 
-    /// W180 to W183, W186 to W188, W190 and W191: the sentence on the real bar and the Prompt card's announcement.
+    /// W180 to W183, W186 to W188, W190, W191, W285 and W286 cover the Status bar and Prompt card.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -362,6 +362,57 @@ extension ActingCheck {
             expect.equal(afterNotice.mtime, seeded.mtime, "the time of status.txt after the card ended the notice")
             try? FileManager.default.removeItem(atPath: askPath)
             try? FileManager.default.removeItem(atPath: noteKeptDir)
+        }
+
+        // Value: protects=access to an abbreviated section heading even when the sentence fits
+        //   fails_when=the Whole line button disappears or takes the space that would remove it
+        //   no_claim=the size of a particular Status bar
+        report.test("W285", "the Whole line stays available for a shortened heading until the original fits without the button") { expect in
+            // Arrange
+            let line = StatusLabel(frame: NSRect(x: 0, y: 0, width: 360, height: 35))
+            let heading = "【" + String(repeating: "章", count: 40) + "】 "
+            // Act
+            line.stringValue = heading + "読みます"
+            // Assert
+            expect.equal(line.laidOutSentence, "【章章章章章章章章章章…】 読みます", "only the heading shortened")
+            expect.equal(line.needsWholeLine, true, "the original heading is available")
+            line.wholeButtonSpace = 32
+            expect.equal(line.needsWholeLine, true, "the button alone cannot make the whole heading fit")
+            line.wholeButtonSpace = 1000
+            expect.equal(line.needsWholeLine, false, "the original fits without the button")
+            line.wholeButtonSpace = 32
+            expect.equal(line.needsWholeLine, true, "the original needs the button again")
+        }
+
+        // Value: protects=the end of narration taller than the usable frame
+        //   fails_when=the panel runs off screen or the last line is unreachable
+        //   no_claim=a physical scroll gesture
+        report.test("W286", "the Whole line scrolls to the end of long narration and reopens at the beginning") { expect in
+            // Arrange
+            let prior = hud.label.stringValue
+            defer {
+                if hud.wholePinned { hud.toggleWholeLine() }
+                hud.label.stringValue = prior
+                hud.updateWholeLine()
+            }
+            let narration = String(repeating: "画面に収まらない説明です。\n", count: 200) + "最後の行"
+            hud.label.stringValue = narration
+            hud.updateWholeLine()
+            // Act
+            hud.toggleWholeLine()
+            guard let screen = hud.panel.screen, let document = hud.wholeLabel.enclosingScrollView?.documentView else {
+                return expect.isTrue(false, found: "no scrollable text", expected: "a scrollable Whole line")
+            }
+            // Assert
+            expect.equal(hud.wholeLine.isVisible, true, "open")
+            expect.equal(hud.usableFrame(of: screen).contains(hud.wholeLine.frame), true, "the panel stays on screen")
+            expect.equal(hud.wholeLabel.stringValue, narration, "all lines")
+            expect.equal(hud.wholeLabel.frame.height > document.visibleRect.height, true, "the label keeps its full height")
+            document.scroll(NSPoint(x: 0, y: document.bounds.maxY))
+            expect.equal(document.visibleRect.maxY >= hud.wholeLabel.frame.maxY, true, "the last line scrolls into view")
+            hud.toggleWholeLine()
+            hud.toggleWholeLine()
+            expect.equal(document.visibleRect.minY, 0, "the first line on reopening")
         }
 
         // Value: protects=issue 160 when the notch covers the entire sentence
