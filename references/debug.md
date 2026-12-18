@@ -1,13 +1,17 @@
 # dw debug: pause the IDE's debugger and explain each Pause
 
-`dw debug` drives PhpStorm's own debugger. At each breakpoint it shows one Pause three ways: the IDE at the paused line, the browser at that moment, and a Note with what the line does and the values it holds. Each Pause is also an Explainer page (`show` closes the panel: the browser and the IDE are what to watch). It needs Node 22 or newer; `dw doctor` says whether Node and the IDE's debugger answer.
+`dw debug` drives PhpStorm's own debugger. At each breakpoint it shows the Pause in the IDE, the browser and a Note with what the line does and the values it holds. With pages, `show` also adds an Explainer page and closes the panel so the browser and IDE stay in view. `dw debug` needs Node 22 or newer. `dw doctor` says whether Node and the IDE's debugger answer.
 
 ## The rhythm of one Pause
 
 1. `dw say` what you are about to do in the browser, then do it.
 2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again. Exit 130: the user pressed stop. Exit 75 without that line: the user is typing or sent a message. Do what the command's line says (`dw gate` waits for them), read the message if one came, then wait again.
 3. `dw front <the IDE window of the paused session>`.
-4. `dw debug show <name> --title "<what runs here>" --meaning <file.md>`. The meaning is a few sentences: what the line is for, why it runs now, what changes on screen next. Each Pause is a step of the section's run (the Note's Stepper and the page's list show the Pauses so far): type no count into the title. `--no-step` shows a Pause that is no step; showing the same Pause again rewrites its step.
+4. Show the Pause according to the user's choice at the start.
+   - **「Prompt card で補足しながら実演」** (no pages) — `dw debug show <name> --title "<what runs here>" --meaning <file.md> --no-page` keeps the Note and skips the Explainer page.
+   - **With pages** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` shows the Note and adds the page.
+
+   Explain in a few sentences what the line does, why it runs now and what changes on screen next. Each Pause is a step in the Note's Stepper. Leave the count out of the title. `--no-step` shows a Pause outside the run. Showing the same Pause again rewrites its step.
 5. `dw say` where to look, then `dw wait-user --read --step`. After `--no-step`: `dw wait-user --read "<what to read>"`.
 6. `dw debug resume <name>`, then step 2. The Note of that Pause goes with it (`--keep-note` leaves it).
 

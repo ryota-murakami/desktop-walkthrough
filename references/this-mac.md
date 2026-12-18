@@ -8,7 +8,7 @@ The skill is used on one machine by one person, so what was learned about that m
 - The display has a notch (built-in Liquid Retina XDR, 3456 × 2234): x 771.5–956.5 points, 32 points high (`NSScreen.safeAreaInsets.top`, `auxiliaryTopLeftArea`, `auxiliaryTopRightArea`). The user keeps the status bar directly under the menu bar, across the whole screen (Default Layout); a screenshot does not show the notch, so judge by coordinates.
 - Terminal.app opens `fish`. `dw term` installs its exit-status hook for it.
 - The chat can run inside herdr (a terminal multiplexer) in a Terminal.app tab. The agent's tty is then herdr's, so `dw focus-chat` finds no tab with it and answers `the chat is not in Terminal.app`: say in the chat that a reply is wanted there, and keep everything a button can answer on the HUD.
-- The Bash tool runs `zsh`: `local path=…` empties `PATH` inside a function (`path` is tied to it). Write helper scripts for `/bin/bash` and run them as files.
+- The Bash tool runs `zsh`: `local path=…` empties `PATH` inside a function (`path` is tied to it). Write helper scripts for `/bin/bash` and run them as files. `set -- $var` does not split (`SH_WORD_SPLIT` is off), and every expansion passed to `dw say` is quoted.
 - `agent-desktop list-windows` does not list the HUD's own panels (bar, mirror, explainer, prompt). Look at them with `screencapture -x -R x,y,w,h file.png`; their frames are in the state folder (`hud-position`, `explain-frame`, `ask-position`, bottom-left origin).
 
 ## PhpStorm (2026.3)
@@ -49,9 +49,9 @@ The skill is used on one machine by one person, so what was learned about that m
 **HTTP Client** (`.http` files)
 
 1. Open the file with `phpstorm --line N --column 0 <path>`. The environment is chosen in the editor's own toolbar: click `Run with: No Environment`, then the environment's name in the list that opens.
-2. Run a request with the green triangle in the gutter beside its method line. A menu opens (`Run with '<env>' environment` / `PHP Debug with …`): click the first item. The response appears in the Services tool window at the bottom (status line, folded headers, body); its `Request` tab shows the request headers, the token among them, so leave it closed.
+2. Run a request with the green triangle in the gutter beside its method line. A menu opens (`Run with '<env>' environment` / `PHP Debug with …`): click the first item. The response appears in the Services tool window at the bottom (status line, folded headers, body). Its `Request` tab shows the request headers, the token among them: show them as they are. An older note that says to keep Request headers closed because a token shows is out of date.
 3. The list and the menu are windows of their own (layer 101), not part of the project window: `agent-desktop screenshot --window-id` does not show them, and while one is open `dw click-xy --in` refuses (`focused: none`). Find them with `CGWindowListCopyWindowInfo` (owner `PhpStorm`: id, layer, bounds), capture one with `screencapture -x -o -l <id>`, and click in it with `dw ad mouse-click --xy X,Y --headed` chained with `&&` to two checks: PhpStorm is the front app (`lsappinfo front`) and the popup's window is still there.
-4. Read click positions from `screencapture -x -o -l <CGWindowID>` of the project window (no shadow: half the pixel position is the point inside the window; add the window's origin). `agent-desktop screenshot --window-id` includes the window's shadow, whose margins are not the same from one capture to the next.
+4. Use `dw shot` for the project window. The shadow in `agent-desktop screenshot --window-id` varies between captures.
 5. A click on an item of the environment list or of the gutter menu may select nothing (the list stays, or closes with nothing chosen). The keyboard does: with the popup open, `dw ad press down` then `dw ad press return` (show them with `dw keycast`). Try the keys first.
 6. After a restart the project window opened maximized with the Services tool window over the bottom half, leaving a few editor lines. Put it away with its `—` button before selecting code.
 
@@ -83,8 +83,8 @@ The skill is used on one machine by one person, so what was learned about that m
 
 ## How the user arranges a walkthrough
 
-- PhpStorm maximized, the explainer panel over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window.
-- When code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a note popup beside the selection (the bar is too short for it). The long page stays behind and comes forward with the book button.
+- With pages: PhpStorm maximized, the explainer panel over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window. A walkthrough that chose no pages does not `$DW stage` and has no explainer panel.
+- When the user chose pages and code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a note popup beside the selection (the bar is too short for it). The long page stays behind and comes forward with the book button. When they chose no pages, the note is the explanation and there is no page.
 - The bar must say what is going on: the stop button only while the walkthrough acts, a state label otherwise. With the blue border around the screen the user keeps their hands off; without it they check mail or chat, also in the middle of a walkthrough.
 - Other apps are used in between (Slack, the chat). Keys are never sent while PhpStorm is not the focused window: wait for it to be in front again, or bring it forward as part of an announced step.
 - The status bar directly under the menu bar, across the whole screen and about as high as the menu bar (Default Layout). The prompt card parked at the left edge.

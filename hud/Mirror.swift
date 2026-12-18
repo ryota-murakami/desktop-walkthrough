@@ -155,7 +155,8 @@ extension HUD {
         defer { if wasBusy != modBusy { inputBox.refresh() } }
         guard let data = FileManager.default.contents(atPath: statePath),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            busyLabel.stringValue = "（Mod未接続）"
+            // Show disconnection once, including a first launch without a Bridge.
+            if wasBusy != nil || busyLabel.stringValue.isEmpty { busyLabel.stringValue = "（Mod未接続）" }
             modBusy = nil
             modTurnId = nil
             modTurnStartedAt = nil
@@ -180,6 +181,8 @@ extension HUD {
                 modTurnStartedAt = nil
             }
         }
+        // A new turn can keep the same label. Only a change of state needs a redraw.
+        guard wasBusy != busy else { return }
         busyLabel.stringValue = busy ? "● 作業中" : "○ 待機中（メッセージ待ち）"
         busyLabel.textColor = busy ? NSColor.systemGreen : NSColor.systemYellow
     }

@@ -6,18 +6,10 @@
  * `bridge/bridge.lock`, serializing inbox/control cursor updates, stop transitions, and Mirror writes.
  */
 import { randomUUID } from 'node:crypto'
-import fs from 'node:fs'
 
 import { actsOnAnApp, startsAWalkthrough } from '../../../hooks/commands'
 import { rulesOwnCallLine, rulesRetryLine } from '../../../hooks/rules'
-import {
-  classifyAntigravityTool,
-  commandOfTool,
-  describeAntigravityTool,
-  holdsWhileTyping,
-  isGuiToolCall,
-  showsToolOnBar,
-} from './classify'
+import { classifyAntigravityTool, commandOfTool, holdsWhileTyping } from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   appendModLog,
@@ -639,7 +631,6 @@ export function handleHookEvent(
           checkTyping: false,
           writeHud: false,
           lockTimeoutSec: remainingLockTimeoutSec(),
-          checkAskAbsent: true,
         })
       } catch (err) {
         logBridgeError(p, 'PreToolUse confirmStop', err)
@@ -686,7 +677,6 @@ export function handleHookEvent(
     }
     // The stop could not be confirmed: the call passes as it did, now that the rules were asked about
     if (unconfirmedStop) return unconfirmedStop
-    const isGui = isGuiToolCall(toolName, args)
     // Only what acts on another app, or closes the HUD or starts it anew, waits for a user who types; what only
     // shows something on the HUD does not
     const holdsForTyping = holdsWhileTyping(toolName, args)
@@ -717,8 +707,6 @@ export function handleHookEvent(
       if (!isSameOwnership(p, sid, initialGen)) {
         return { stdout: null, exitCode: 0 }
       }
-      const mayShowStatus = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask))
-      const statusText = mayShowStatus ? describeAntigravityTool(toolName, args) : undefined
       const checkTyping = holdsForTyping && now() - started < TYPING_WAIT_LIMIT_MS
       let commitOutcome: PreToolCommitResult = 'committed'
       try {
@@ -734,8 +722,6 @@ export function handleHookEvent(
           lockTimeoutSec: remainingLockTimeoutSec(),
           ...(payload.toolCall?.id ? { toolCallId: payload.toolCall.id } : {}),
           ...(toolClass === undefined ? {} : { toolClass }),
-          ...(statusText === undefined ? {} : { statusText }),
-          checkAskAbsent: true,
         })
       } catch (err) {
         logBridgeError(p, 'PreToolUse commitHud', err)

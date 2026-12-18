@@ -70,15 +70,13 @@ import {
  *                                    next message's ack nor the next failure writes over one the HUD has not read.
  *                                    Removed when the session takes a new walkthrough
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
- * - `status.txt`           mod → HUD  the status line, for tools that do not narrate through `dw say`
+ * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
  */
 const FEED_LIMIT = 300
 /** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
 const HUD_STALE_MS = 8000
-/** Bash commands of the skill (`dw`, agent-desktop): they narrate through `dw say`, so the bar shows no line for them. */
-const GUI_COMMAND = /agent-desktop|desktop-walkthrough|(^|[\s;&|(])dw\s/
 /** Maximum consecutive delivery failures for one inbox line before skipping it. */
 const MAX_INBOX_RETRIES = 5
 
@@ -100,7 +98,6 @@ type Paths = {
   toolAt: string
   ack: string
   inboxFailed: string
-  inboxStart: string
   bridge: string
 }
 
@@ -133,6 +130,14 @@ const S = {
   seenMessage: undefined as string | undefined,
   inboxOffset: -1,
   controlOffset: -1,
+  // A new turn can start before its Prompt returns. Track each submission until its cursor is saved.
+  pendingPrompts: new Map<StopBoundary, string>(),
+  // A queued Prompt cannot retire its predecessor's Stop until that turn ends.
+  queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number; lift: boolean } | undefined,
+  // Completion can be the first and only writer. A failed lift still belongs to this Prompt.
+  retryLift: undefined as { boundary: StopBoundary; ownerKey: string } | undefined,
+  // A tool and the control poll can both see the same Stop before the turn ends.
+  abort: undefined as { turnId: string; done: Promise<boolean> } | undefined,
   anchoredOwnerKey: undefined as string | undefined,
   controlAnchoredKey: undefined as string | undefined,
   inboxAnchoredKey: undefined as string | undefined,
@@ -149,6 +154,7 @@ const S = {
   ackUnwritten: {} as { inbox?: string; control?: string },
   /** The text of this session's cursor file as it was written last ({@link commitInboxCursor}); undefined before. */
   inboxCursorOnFile: undefined as string | undefined,
+  controlCursorOnFile: undefined as string | undefined,
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
@@ -156,7 +162,12 @@ const S = {
   polling: false,
   controlPolling: false,
   inboxPolling: false,
-  stopSeq: 0,
+  lastStop: undefined as PolledStop | undefined,
+  // A failed cursor read must not lose 解除 before the first poll.
+  pendingResume: undefined as { ownerKey: string; boundary: StopBoundary } | undefined,
+  // Keep both writers ordered even when the session reloads during a write.
+  stopWriteChain: Promise.resolve(),
+  controlWriteChain: Promise.resolve(),
   toolSyncChain: Promise.resolve(),
   errorWriteChain: Promise.resolve(),
   /** The hand-over of the rules that is running: a second check waits for it and appends nothing again. */
@@ -172,6 +183,10 @@ function resetSessionState() {
   S.seenMessage = undefined
   S.inboxOffset = -1
   S.controlOffset = -1
+  S.pendingPrompts.clear()
+  S.queuedPrompt = undefined
+  S.retryLift = undefined
+  S.abort = undefined
   S.anchoredOwnerKey = undefined
   S.controlAnchoredKey = undefined
   S.inboxAnchoredKey = undefined
@@ -181,6 +196,7 @@ function resetSessionState() {
   S.givenUpUnwritten = false
   S.ackUnwritten = {}
   S.inboxCursorOnFile = undefined
+  S.controlCursorOnFile = undefined
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
@@ -188,7 +204,8 @@ function resetSessionState() {
   S.polling = false
   S.controlPolling = false
   S.inboxPolling = false
-  S.stopSeq = 0
+  S.lastStop = undefined
+  S.pendingResume = undefined
   S.toolSyncChain = Promise.resolve()
   S.errorWriteChain = Promise.resolve()
   S.rulesHandOver = undefined
@@ -224,7 +241,6 @@ async function paths($: EngineInterface): Promise<Paths> {
     toolAt: `${bridge}/tool-at`,
     ack: `${bridge}/ack`,
     inboxFailed: `${bridge}/inbox-failed.json`,
-    inboxStart: `${bridge}/inbox.offset`,
     bridge,
   }
   return S.paths
@@ -465,10 +481,16 @@ async function holdForRules($: EngineInterface): Promise<string | undefined> {
   return rulesFailedLine($.plugin.name, tries.reason)
 }
 
-/** End the main loop's running turn, the id taken from memory or from the state file. */
+/**
+ * End the main loop's turn once when a tool or the control poll sees Stop.
+ *
+ * @returns True after the engine accepts the abort, false on failure, undefined while idle.
+ */
 async function abortRunningTurn($: EngineInterface) {
+  // A turn that starts during either lookup never inherits this abort.
+  const target = S.runningTurn
   const p = await paths($)
-  let turnId = S.runningTurn
+  let turnId = target
   if (turnId === undefined) {
     try {
       turnId = (JSON.parse(String(await $.fs.read(p.state))) as { turnId?: string }).turnId
@@ -476,11 +498,19 @@ async function abortRunningTurn($: EngineInterface) {
       turnId = undefined
     }
   }
-  if (turnId === undefined) return
-  await $.turn.abort({ turnId }).catch(async (err: unknown) => {
-    // Recorded, not swallowed: a stop that did not stop must be diagnosable
-    await appendError($, p.errors, `turn.abort(${turnId}) failed: ${String(err)}`)
-  })
+  if (turnId === undefined || S.runningTurn !== target) return
+  // Share an in-flight abort. Allow retries if the engine could not end the turn.
+  if (S.abort?.turnId === turnId) return S.abort.done
+  const done = $.turn.abort({ turnId }).then(
+    () => true,
+    async (err: unknown) => {
+      if (S.abort?.turnId === turnId) S.abort = undefined
+      await appendError($, p.errors, `turn.abort(${turnId}) failed: ${String(err)}`)
+      return false
+    },
+  )
+  S.abort = { turnId, done }
+  return done
 }
 
 /**
@@ -534,27 +564,8 @@ function syncToolRunning($: EngineInterface, p: Paths, expectedOwnerKey?: string
   return next
 }
 
-/** Tools that only look: a line about them tells the person nothing about what is happening on screen. */
+/** Tools that only look: they leave the class of the call before them. The bar's sentence is not theirs to write. */
 const QUIET_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'ToolSearch', 'TodoWrite'])
-
-/**
- * Whether a tool call may replace the status line of the bar with its own description.
- *
- * Why it exists: the bar showed `Read: /tmp/…png` for minutes while the person was meant to answer a
- * question, because every un-narrated tool call overwrote the narration. Called by the `tool.call` hook.
- *
- * @param tool - Name of the tool being called.
- * @param isGuiCommand - True for `dw` / agent-desktop commands, which narrate through `dw say`.
- * @param questionPending - True while a `dw ask` / `dw wait-user` question is open: its line stays.
- * @returns False when the line already on the bar should stay.
- *
- * @example
- * showsToolOnBar('Read', false, false) // false: the last narration stays
- * showsToolOnBar('Bash', false, false) // true: an un-narrated command is shown
- */
-export function showsToolOnBar(tool: string, isGuiCommand: boolean, questionPending: boolean): boolean {
-  return !isGuiCommand && !questionPending && !QUIET_TOOLS.has(tool)
-}
 
 /** What a tool call is, for the state the bar shows at its trailing end. */
 export type ToolClass = 'skill' | 'waiting' | 'other'
@@ -779,32 +790,123 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
   }
 }
 
-type StopBoundary = { controlSize: number; stopSeq: number }
+type PolledStop = { ownerKey: string; endOffset: number }
+type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifted?: boolean }
 
-/** Current byte length of `control.jsonl` (0 if absent, -1 on non-ENOENT error), paired with `S.stopSeq`. */
+/**
+ * Check whether the control poll handled a newer press while a Prompt was pending.
+ * Polling an older record during stat, submission or completion cannot invalidate the Prompt.
+ */
+function polledNewerStop(boundary: StopBoundary, ownerKey: string) {
+  const last = S.lastStop
+  return last !== undefined && last !== boundary.lastStop && (last.ownerKey !== ownerKey || last.endOffset > boundary.controlSize)
+}
+
+/** Current byte length of `control.jsonl` (0 if absent, -1 on non-ENOENT error), paired with the last Stop that the poller saw. */
 async function captureStopBoundary($: EngineInterface, controlPath: string): Promise<StopBoundary> {
-  const stopSeq = S.stopSeq
+  const { lastStop, runningTurn } = S
   try {
-    return { controlSize: (await $.fs.stat(controlPath)).size, stopSeq }
+    return { controlSize: (await $.fs.stat(controlPath)).size, lastStop, runningTurn }
   } catch (err: unknown) {
-    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, stopSeq }
+    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, lastStop, runningTurn }
   }
 }
 
 /**
- * Lift `bridge/stop` only when no newer `stop` command arrived (processed or still unread in
- * `control.jsonl`) after `boundary` was captured, and the original owner generation still holds the HUD.
+ * Save the control cursor for a Prompt that lifted Stop or followed 解除. A reload must
+ * not replay a Stop that the HUD sent without a turnId before the first heartbeat.
+ *
+ * @param through - Byte offset after the last complete record the Prompt superseded.
  */
-async function liftStopIfSuperseded(
+async function commitSupersededControls($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary, through: number) {
+  if (through <= 0 || !(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
+  // A queued Prompt cannot retire the Stop until the active turn ends.
+  // Keep the furthest complete record if two submissions finish out of order.
+  if (boundary.runningTurn !== undefined && boundary.runningTurn === S.runningTurn) {
+    if (S.queuedPrompt?.ownerKey !== ownerKey || S.queuedPrompt.through < through) {
+      S.queuedPrompt = { boundary, ownerKey, through, lift: false }
+    }
+    return
+  }
+  S.controlOffset = S.controlAnchoredKey === ownerKey ? Math.max(S.controlOffset, through) : through
+  S.controlAnchoredKey = ownerKey
+  await commitCursor($, p, ownerKey, 'control')
+}
+
+/**
+ * 解除 already turned Stop off. On Prompt acceptance between control polls, skip only
+ * the presses it cancelled. A Stop after 解除 or a record completed during submission stays unread.
+ */
+async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary) {
+  if (boundary.controlSize <= 0 || polledNewerStop(boundary, ownerKey)) return
+  let through = 0
+  try {
+    // A heartbeat establishes ownership before a poll has necessarily read the presses.
+    const offset =
+      S.controlAnchoredKey === ownerKey
+        ? S.controlOffset
+        : (await anchorStream($, p, ownerKey, 'control')).offset
+    if (offset >= boundary.controlSize) return
+    const control = await readNewLines($, p.control, offset)
+    // A truncated stream no longer has the captured byte range.
+    if (control.reset || control.offset < boundary.controlSize) return
+    for (const item of control.lines) {
+      if (item.endOffset > boundary.controlSize || !item.complete) break
+      if (item.parsed?.cmd === 'resume') through = item.endOffset
+    }
+  } catch {
+    // The poll can apply the same boundary once the cursor becomes readable.
+    if (S.pendingResume?.ownerKey !== ownerKey || S.pendingResume.boundary.controlSize < boundary.controlSize) {
+      S.pendingResume = { ownerKey, boundary }
+    }
+    return
+  }
+  await commitSupersededControls($, p, ownerKey, boundary, through)
+}
+
+/**
+ * Serialize accepted Prompts and the two ways a stopped turn ends. A newer Prompt
+ * must see the final flag, including any correction for a racing button press.
+ */
+function liftStopIfSuperseded(
   $: EngineInterface,
   p: Paths,
   boundary: StopBoundary,
   ownerKey: string,
   requireLiveHud: boolean,
+  aborted = false,
 ) {
-  if (S.stopSeq !== boundary.stopSeq || boundary.controlSize < 0) return
+  S.stopWriteChain = S.stopWriteChain
+    .then(() => applyAcceptedPrompt($, p, boundary, ownerKey, requireLiveHud, aborted))
+    .catch(() => undefined)
+  return S.stopWriteChain
+}
+
+/**
+ * Lift `bridge/stop` only when no newer `stop` command arrived (processed or still unread in
+ * `control.jsonl`) after `boundary` was captured, and the original owner generation still holds the HUD.
+ *
+ * @param aborted - The engine accepted the abort for the turn preceding the queued Prompt.
+ */
+async function applyAcceptedPrompt(
+  $: EngineInterface,
+  p: Paths,
+  boundary: StopBoundary,
+  ownerKey: string,
+  requireLiveHud: boolean,
+  aborted = false,
+) {
+  if (polledNewerStop(boundary, ownerKey) || boundary.controlSize < 0) return
+  if (boundary.lifted) return
+  // 解除 can precede a newer Stop. Consume only through 解除 even in that case.
+  await consumePendingResume($, p, ownerKey, boundary)
+  if (!(await isStopOn($))) return
+  let through = boundary.controlSize
   try {
-    let newer = await readNewLines($, p.control, boundary.controlSize)
+    let newer = await readNewLines($, p.control, through)
+    // A truncated stream has a different byte range. Never advance into an incomplete Stop.
+    if (newer.reset) through = 0
+    if (through > 0 && String(await $.fs.read(p.control, { offset: through - 1, length: 1 })) !== '\n') return
     if (newer.reset && newer.offset > 0) {
       newer = await readNewLines($, p.control, 0)
     }
@@ -813,11 +915,48 @@ async function liftStopIfSuperseded(
     // If control.jsonl became unreadable while pending, keep Stop conservative rather than clearing it blindly
     return
   }
-  if (S.stopSeq !== boundary.stopSeq) return
+  if (polledNewerStop(boundary, ownerKey)) return
   const stillOwned = requireLiveHud ? await isSameActiveOwner($, p, ownerKey) : await isSameOwner($, p, ownerKey)
-  // Re-check stopSeq after the ownership await so a Stop processed during that await is never cleared
-  if (!stillOwned || S.stopSeq !== boundary.stopSeq) return
-  await $.fs.write(p.stop, 'off').catch(() => undefined)
+  // Check again after the ownership read, which can overlap the poll.
+  if (!stillOwned || polledNewerStop(boundary, ownerKey)) return
+  // Keep dw and tool.call stopped while the previous turn could still act.
+  if (!aborted && boundary.runningTurn !== undefined && S.runningTurn === boundary.runningTurn) {
+    if (S.queuedPrompt?.ownerKey !== ownerKey || S.queuedPrompt.through <= through) {
+      S.queuedPrompt = { boundary, ownerKey, through, lift: true }
+    }
+    return
+  }
+  // A reload can precede the next poll, even if the regular control cursor cannot be saved.
+  // Persist just the superseded prefix before publishing off. Never include a later press.
+  try {
+    if (through > 0) {
+      await $.fs.write(cursorPath(p, ownerKey, 'lift'), JSON.stringify({ owner: ownerKey, offset: through }))
+      if (!(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
+    }
+    await $.fs.write(p.stop, 'off')
+  } catch {
+    S.retryLift = { boundary, ownerKey }
+    return
+  }
+  if (S.retryLift?.ownerKey === ownerKey && S.retryLift.boundary.controlSize <= through) S.retryLift = undefined
+  // The HUD appends before writing its flag. Check even a corrective write for
+  // a later press, and never claim a Stop beyond the Prompt's captured offset.
+  let flag: 'off' | 'on' = 'off'
+  for (;;) {
+    const after = await readNewLines($, p.control, through)
+      .catch(() => readNewLines($, p.control, through))
+      .catch(() => undefined)
+    const last = after?.lines.filter(item => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume').at(-1)
+    const uncertain = !after || after.reset || after.lines.some(item => !item.complete)
+    const expected = uncertain || last?.parsed?.cmd === 'stop' ? 'on' : 'off'
+    if (expected === flag) break
+    if (!(await isSameOwner($, p, ownerKey))) return
+    flag = expected
+    await $.fs.write(p.stop, flag)
+  }
+  boundary.lifted = true
+  if (flag === 'on') return
+  await commitSupersededControls($, p, ownerKey, boundary, through)
   await writeState($).catch(() => undefined)
 }
 
@@ -844,20 +983,39 @@ export function isStaleStopCommand(
   return cmdTurnId !== runningTurn
 }
 
+/**
+ * Retry a failed lift before polling or gating the next tool. Reuse the original boundary so
+ * both a change of owner and a later Stop still win, even when the old turn has ended.
+ */
+async function retryFailedLift($: EngineInterface, p: Paths) {
+  const retry = S.retryLift
+  if (!retry) return
+  // Concurrent callers join the serialized writes. A second failed write installs a new retry.
+  await liftStopIfSuperseded($, p, retry.boundary, retry.ownerKey, true)
+  if (S.retryLift === retry) S.retryLift = undefined
+}
+
 /** Apply ⏹ stop / resume requests independently of inbox IO and pending prompt submissions. */
 async function pollControl($: EngineInterface) {
   const ownerKey = S.controlAnchoredKey
   if (ownerKey === undefined || ownerKey !== S.anchoredOwnerKey) return
   const p = await paths($)
+  if (S.retryLift) {
+    await retryFailedLift($, p)
+    // A persistent write failure cannot turn the old press into an abort of the new turn.
+    if (S.retryLift || S.controlAnchoredKey !== ownerKey) return
+  }
+  const offset = S.controlOffset
   let control: ReadLinesResult
   try {
-    control = await readNewLines($, p.control, S.controlOffset)
+    control = await readNewLines($, p.control, offset)
   } catch {
     return
   }
-  if (S.controlAnchoredKey !== ownerKey) return
+  if (S.controlAnchoredKey !== ownerKey || S.controlOffset !== offset) return
   if (control.lines.length === 0) {
     S.controlOffset = control.offset
+    await commitCursor($, p, ownerKey, 'control')
     return
   }
   if (!(await isSameActiveOwner($, p, ownerKey))) {
@@ -865,8 +1023,25 @@ async function pollControl($: EngineInterface) {
     return
   }
 
+  // Retry an earlier 解除 with the poll's successful read. A Stop arriving
+  // after that Prompt, or one for its still running predecessor, stays live.
+  const pending = S.pendingResume
+  if (pending?.ownerKey === ownerKey) {
+    S.pendingResume = undefined
+    const { controlSize, runningTurn } = pending.boundary
+    if (control.offset >= controlSize && (runningTurn === undefined || runningTurn !== S.runningTurn)) {
+      for (const item of control.lines) {
+        if (item.endOffset > controlSize) break
+        if (item.parsed?.cmd === 'resume') S.controlOffset = Math.max(S.controlOffset, item.endOffset)
+      }
+      await commitCursor($, p, ownerKey, 'control')
+    }
+  }
+
   for (const item of control.lines) {
     if (S.controlAnchoredKey !== ownerKey) return
+    // A Prompt can consume a pending Stop during the ownership check above.
+    if (item.endOffset <= S.controlOffset) continue
     if (!item.parsed) {
       if (item.complete) S.controlOffset = item.endOffset
       else break
@@ -875,7 +1050,19 @@ async function pollControl($: EngineInterface) {
     S.controlOffset = item.endOffset
     const c = item.parsed
     if (c.cmd === 'stop') {
+      // When next() has started a new turn, an older press cannot belong to it.
+      // Keep a Stop written during submission live, even before the Prompt returns.
+      if (
+        [...S.pendingPrompts].some(
+          ([boundary, owner]) =>
+            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize,
+        )
+      ) {
+        await commitCursor($, p, ownerKey, 'control')
+        continue
+      }
       // Only check bridge/stop when a turnId is present and differs from the running turn so matching or legacy stops add zero I/O
+      const target = S.runningTurn
       const hasTurnId = typeof c.turnId === 'string' && c.turnId.trim() !== ''
       if (hasTurnId && c.turnId !== S.runningTurn) {
         const stopOn = await isStopOn($)
@@ -885,16 +1072,27 @@ async function pollControl($: EngineInterface) {
         }
         if (!(await isSameActiveOwner($, p, ownerKey))) return
       }
-      S.stopSeq += 1
+      // A Prompt can start its own turn while the owner and flag are read.
+      if (S.controlAnchoredKey !== ownerKey) return
+      if (target !== S.runningTurn || S.controlOffset > item.endOffset) continue
+      S.lastStop = { ownerKey, endOffset: item.endOffset }
       S.runningTools = []
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
-      await abortRunningTurn($)
+      const aborted = await abortRunningTurn($)
+      if (S.controlAnchoredKey !== ownerKey) return
+      // A queued Prompt may have arrived during the abort. Recheck for newer presses before lifting.
+      const accepted = S.queuedPrompt
+      if (aborted && accepted?.lift && accepted.ownerKey === ownerKey && accepted.boundary.runningTurn === S.runningTurn) {
+        await liftStopIfSuperseded($, p, accepted.boundary, ownerKey, true, true)
+      }
+      await commitCursor($, p, ownerKey, 'control')
       await syncToolRunning($, p, ownerKey)
       if (await isSameActiveOwner($, p, ownerKey)) {
         await pushFeed($, [{ role: 'hud', text: '⏹ 停止ボタンが押されました（処理を中断）', ts: Date.now() }]).catch(() => undefined)
       }
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
+    await commitCursor($, p, ownerKey, 'control')
     await writeState($).catch(() => undefined)
     // The HUD shows the press as "on its way" until this says the session took it
     await publishAck($, p, 'control', JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }))
@@ -933,8 +1131,8 @@ async function publishAck($: EngineInterface, p: Paths, kind: 'inbox' | 'control
 }
 
 /** The path of this session's cursor file for an owner generation (`<session id>:<mtime of bridge/owner>`). */
-function inboxCursorPath(p: Paths, ownerKey: string): string {
-  return `${p.bridge}/inbox.cursor.${ownerKey.slice(0, ownerKey.lastIndexOf(':'))}.json`
+function cursorPath(p: Paths, ownerKey: string, kind: 'inbox' | 'control' | 'lift'): string {
+  return `${p.bridge}/${kind}.cursor.${ownerKey.slice(0, ownerKey.lastIndexOf(':'))}.json`
 }
 
 /** Read a file of the state folder as text; undefined when it is missing or cannot be read. */
@@ -968,55 +1166,49 @@ async function readTextIfThere($: EngineInterface, path: string): Promise<string
 }
 
 /**
- * Where the Bridge starts to read `bridge/inbox.jsonl` when it takes a walkthrough.
- *
- * Why it exists: the Bridge took the inbox at its end at its first look, up to 600 ms after the HUD came up. A
- * message the user sent before that look was skipped, and the bar said 20 s later that it had not arrived
- * (issue 105). `dw start` writes the right place before the HUD starts.
- *
- * In this order:
- * 1. This session's own cursor file, when it names this very owner generation: a Bridge that was loaded again
- *    (plugins reloaded) goes on where the one before it stopped, and hands no message over twice.
- * 2. `bridge/inbox.offset`, which `dw start` and `dw resume` write before `bridge/owner`: the end of the inbox
- *    as it was when this walkthrough began. What an earlier owner was sent lies before it.
- * 3. The inbox's end, as before: no usable offset on file.
- *
- * Called by the 600 ms tick, once for each owner generation this session takes.
- *
- * @param ownerKey - The owner generation ({@link ownerGenerationKey}).
- * @returns `offset`: the byte offset to start at. `givenUp`: for case 1, the failures the earlier Bridge listed
- *   (`bridge/inbox-failed.json` stays); undefined for a walkthrough that begins, whose list starts empty.
- * @throws When the inbox exists and its size cannot be read, or this session's cursor file exists and cannot be
- *   read: the tick tries again.
+ * Start each stream at its own saved byte position for this generation. Otherwise use the boundary that
+ * dw start published before the owner, so even inputs before the first heartbeat arrive (105, 141).
+ * Only fall back to EOF for a missing or invalid boundary. An I/O error retries on the next heartbeat.
  */
-async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string): Promise<{ offset: number; givenUp: GivenUp[] | undefined }> {
+async function anchorStream($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
   let size = 0
   try {
-    size = (await $.fs.stat(p.inbox)).size
+    size = (await $.fs.stat(p[kind])).size
   } catch (err: unknown) {
-    if (!(await isConfirmedMissing($, p.inbox, err))) throw err
+    if (!(await isConfirmedMissing($, p[kind], err))) throw err
   }
   const fits = (offset: unknown): offset is number => typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
   // Read outside the try below: a cursor that is there and cannot be read is not "no cursor"
-  const saved = await readTextIfThere($, inboxCursorPath(p, ownerKey))
-  try {
-    const own = JSON.parse(saved ?? 'null') as { owner?: unknown; offset?: unknown } | null
-    if (own !== null && own.owner === ownerKey && fits(own.offset)) {
-      let givenUp: GivenUp[] = []
-      try {
-        const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as { failed?: unknown } | null
-        if (Array.isArray(listed?.failed)) givenUp = (listed.failed as GivenUp[]).slice(-GIVEN_UP_LIMIT)
-      } catch {
-        // A list that does not parse: the next failure writes a new one
-      }
-      return { offset: own.offset, givenUp }
+  const saved = [await readTextIfThere($, cursorPath(p, ownerKey, kind))]
+  if (kind === 'control') saved.push(await readTextIfThere($, cursorPath(p, ownerKey, 'lift')))
+  let resumed = -1
+  // The regular poll can already have advanced beyond the last lifted Stop.
+  for (const cursor of saved) {
+    try {
+      const own = JSON.parse(cursor ?? 'null') as { owner?: unknown; offset?: unknown } | null
+      if (own !== null && own.owner === ownerKey && fits(own.offset)) resumed = Math.max(resumed, own.offset)
+    } catch {
+      // An invalid cursor cannot displace a valid one.
     }
-  } catch {
-    // A cursor file that does not parse is no cursor
   }
-  const start = (await readTextOrNothing($, p.inboxStart))?.trim() ?? ''
-  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), givenUp: undefined }
-  return { offset: size, givenUp: undefined }
+  if (resumed >= 0) return { offset: resumed, resumed: true }
+  const start = (await readTextIfThere($, `${p.bridge}/${kind}.offset`))?.trim() ?? ''
+  if (/^\d+$/.test(start) && fits(Number(start))) return { offset: Number(start), resumed: false }
+  return { offset: size, resumed: false }
+}
+
+/** A reload keeps the failure list that goes with the inbox cursor. */
+async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string) {
+  const { offset, resumed } = await anchorStream($, p, ownerKey, 'inbox')
+  if (!resumed) return { offset, givenUp: undefined }
+  let givenUp: GivenUp[] = []
+  try {
+    const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as { failed?: unknown } | null
+    if (Array.isArray(listed?.failed)) givenUp = (listed.failed as GivenUp[]).slice(-GIVEN_UP_LIMIT)
+  } catch {
+    // A list that does not parse: the next failure writes a new one
+  }
+  return { offset, givenUp }
 }
 
 /**
@@ -1031,12 +1223,31 @@ async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string): Prom
  * @param ownerKey - The owner generation the cursor belongs to.
  */
 async function commitInboxCursor($: EngineInterface, p: Paths, ownerKey: string): Promise<void> {
-  if (S.givenUpUnwritten) return
-  const cursor = JSON.stringify({ owner: ownerKey, offset: S.inboxOffset })
-  if (cursor === S.inboxCursorOnFile) return
+  if (!S.givenUpUnwritten) await commitCursor($, p, ownerKey, 'inbox')
+}
+
+/**
+ * Persist Prompt and heartbeat cursor updates in order. The inbox already has a single poller.
+ * A stalled first heartbeat must never overwrite a later accepted Prompt on reload.
+ */
+async function commitCursor($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
+  if (kind === 'inbox') return writeCursor($, p, ownerKey, kind)
+  S.controlWriteChain = S.controlWriteChain.then(async () => {
+    // Read the current offset only when the previous writer has finished.
+    if (S.anchoredOwnerKey !== ownerKey && S.controlAnchoredKey !== ownerKey) return
+    await writeCursor($, p, ownerKey, kind)
+  })
+  await S.controlWriteChain
+}
+
+/** Save a changed cursor for commitCursor. A failed write remains eligible for retry. */
+async function writeCursor($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
+  const key = kind === 'inbox' ? 'inboxCursorOnFile' : 'controlCursorOnFile'
+  const cursor = JSON.stringify({ owner: ownerKey, offset: kind === 'inbox' ? S.inboxOffset : S.controlOffset })
+  if (cursor === S[key]) return
   try {
-    await $.fs.write(inboxCursorPath(p, ownerKey), cursor)
-    S.inboxCursorOnFile = cursor
+    await $.fs.write(cursorPath(p, ownerKey, kind), cursor)
+    S[key] = cursor
   } catch {
     // Written at the next call
   }
@@ -1145,9 +1356,8 @@ async function pollInbox($: EngineInterface) {
       await commitInboxCursor($, p, ownerKey)
       continue
     }
-    let submittedViaPrompt = false
     let droppedCard = false
-    let stopBoundary: StopBoundary = { controlSize: -1, stopSeq: S.stopSeq }
+    let stopBoundary: StopBoundary | undefined
     // True while this delivery's typed message waits for its answer in the timing log (timing.ts)
     let awaitsReply = false
     try {
@@ -1166,7 +1376,7 @@ async function pollInbox($: EngineInterface) {
         droppedCard = true
       } else {
         // Idle (or stopped): snapshot Stop boundary before submit so a Stop pressed while pending is preserved
-        stopBoundary = await captureStopBoundary($, p.control)
+        if (!isCard) stopBoundary = await captureStopBoundary($, p.control)
         // For dw timing: armed right before the prompt goes, as the turn it starts can ask the model before
         // the submission returns; taken back below when the prompt is dropped or fails
         if (!isCard) {
@@ -1177,13 +1387,13 @@ async function pollInbox($: EngineInterface) {
         // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
         // carries, so the session reads it as what it is: a message from the HUD
         const prompt = text.startsWith('/') ? `[HUD] ${text}` : text
+        // The engine may start the typed Prompt before it returns from submit.
+        if (stopBoundary) S.pendingPrompts.set(stopBoundary, ownerKey)
         const result = (await $.prompt.submit({ text: prompt, asUser: true })) as { drop?: unknown } | undefined
-        if (result?.drop !== undefined) {
-          throw new Error('prompt.submit dropped')
-        }
-        submittedViaPrompt = true
+        if (result?.drop !== undefined) throw new Error('prompt.submit dropped')
       }
     } catch (err: unknown) {
+      if (stopBoundary) S.pendingPrompts.delete(stopBoundary)
       if (awaitsReply) forgetTimingReply()
       // Do not touch retry/cursor state if ownership moved to a newer generation while delivery was pending
       if (S.inboxAnchoredKey !== ownerKey) return
@@ -1216,27 +1426,33 @@ async function pollInbox($: EngineInterface) {
       break
     }
     // Only commit cursor for the same owner generation (never overwrite a newer generation's EOF anchor)
-    if (S.inboxAnchoredKey !== ownerKey) return
-    S.inboxOffset = item.endOffset
-    S.inboxFailedOffset = -1
-    S.inboxFailures = 0
-    if (droppedCard) {
-      // Stop came between the two looks at it: the press went nowhere, and the HUD says so
-      await noteGivenUp($, p, item, text, true)
+    // The new turn can start while saving the inbox cursor. Keep the Prompt registered
+    // through the lift and remove it on every exit, including an ownership change.
+    try {
+      if (S.inboxAnchoredKey !== ownerKey) return
+      S.inboxOffset = item.endOffset
+      S.inboxFailedOffset = -1
+      S.inboxFailures = 0
+      if (droppedCard) {
+        // Stop came between the two looks at it: the press went nowhere, and the HUD says so
+        await noteGivenUp($, p, item, text, true)
+        await commitInboxCursor($, p, ownerKey)
+        continue
+      }
+      // The session has the message: the cursor goes on file before anything else is written, so that a Bridge
+      // that is loaded again does not hand the message over a second time
       await commitInboxCursor($, p, ownerKey)
-      continue
-    }
-    // The session has the message: the cursor goes on file before anything else is written, so that a Bridge
-    // that is loaded again does not hand the message over a second time
-    await commitInboxCursor($, p, ownerKey)
-    // Discard shared-file completion effects if another session took ownership while delivery was pending
-    if (!(await isSameActiveOwner($, p, ownerKey))) {
-      await deactivateIfSameGeneration($, ownerKey)
-      return
-    }
-    // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays, whichever way it was set
-    if (submittedViaPrompt && !isCard) {
-      await liftStopIfSuperseded($, p, stopBoundary, ownerKey, true)
+      // Discard shared-file completion effects if another session took ownership while delivery was pending
+      if (!(await isSameActiveOwner($, p, ownerKey))) {
+        await deactivateIfSameGeneration($, ownerKey)
+        return
+      }
+      // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays, whichever way it was set
+      if (stopBoundary) {
+        await liftStopIfSuperseded($, p, stopBoundary, ownerKey, true)
+      }
+    } finally {
+      if (stopBoundary) S.pendingPrompts.delete(stopBoundary)
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
     await pushFeed($, [{ role: 'hud', text: `✉️ HUDから送信: ${text}`, ts: Date.now() }]).catch(() => undefined)
@@ -1323,7 +1539,8 @@ export const register: Register = on => {
         const taking = !S.wasActive || S.anchoredOwnerKey !== ownerKey
         if (S.anchoredOwnerKey !== ownerKey) {
           S.anchoredOwnerKey = ownerKey
-          S.controlAnchoredKey = undefined
+          // A Prompt may already have set this generation's control cursor.
+          if (S.controlAnchoredKey !== ownerKey) S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
           S.inboxFailedOffset = -1
           S.inboxFailures = 0
@@ -1331,9 +1548,13 @@ export const register: Register = on => {
         // Anchor control.jsonl and inbox.jsonl independently so an inbox stat failure never disables Stop polling
         if (S.controlAnchoredKey !== ownerKey) {
           try {
-            const offset = (await readNewLines($, p.control, -1)).offset
+            const { offset } = await anchorStream($, p, ownerKey, 'control')
             if (S.anchoredOwnerKey !== ownerKey) return
-            S.controlOffset = offset
+            // A Prompt accepted while loading the cursor wins over the earlier read.
+            if (S.controlAnchoredKey !== ownerKey) S.controlOffset = offset
+            S.controlCursorOnFile = undefined
+            await commitCursor($, p, ownerKey, 'control')
+            if (S.anchoredOwnerKey !== ownerKey) return
             S.controlAnchoredKey = ownerKey
           } catch {
             // Retry on the next 600 ms tick
@@ -1390,6 +1611,7 @@ export const register: Register = on => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
+      S.abort = undefined
       S.runningTurn = e.turnId
       noteTurnStart(e.turnId)
       // For dw timing: the turn's lines begin (timing.ts)
@@ -1422,10 +1644,27 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
+      const queued = S.queuedPrompt
+      S.queuedPrompt = undefined
       S.runningTurn = undefined
       S.runningTools = []
       noteTurnComplete()
       noteTimingTurnEnd($)
+      // The turn may finish between control polls. Save the cursor before the next turn or a reload.
+      if (queued && queued.boundary.runningTurn === e.turnId) {
+        // The state file can still name the completed turn. Keep its accepted Prompt
+        // visible to the poller until the matching control cursor reaches disk.
+        S.pendingPrompts.set(queued.boundary, queued.ownerKey)
+        try {
+          if (queued.lift) {
+            await liftStopIfSuperseded($, await paths($), queued.boundary, queued.ownerKey, false)
+          } else {
+            await commitSupersededControls($, await paths($), queued.ownerKey, queued.boundary, queued.through)
+          }
+        } finally {
+          S.pendingPrompts.delete(queued.boundary)
+        }
+      }
       if (await isActive($)) {
         await syncToolRunning($, await paths($))
         await writeState($)
@@ -1447,19 +1686,21 @@ export const register: Register = on => {
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
-    let result: Awaited<ReturnType<typeof next>>
+    if (ownerKey !== undefined && boundary !== undefined) S.pendingPrompts.set(boundary, ownerKey)
     try {
-      result = await next(e)
+      const result = await next(e)
+      const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
+      if (dropped) dropTimingPrompt(staged)
+      if (!dropped && ownerKey !== undefined && boundary !== undefined) {
+        await liftStopIfSuperseded($, p, boundary, ownerKey, false)
+      }
+      return result
     } catch (err: unknown) {
       dropTimingPrompt(staged)
       throw err
+    } finally {
+      if (boundary !== undefined) S.pendingPrompts.delete(boundary)
     }
-    const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
-    if (dropped) dropTimingPrompt(staged)
-    if (!dropped && ownerKey !== undefined && boundary !== undefined && (await isStopOn($))) {
-      await liftStopIfSuperseded($, p, boundary, ownerKey, false)
-    }
-    return result
   })
 
   on('tool.call', async ($, e, next) => {
@@ -1481,6 +1722,7 @@ export const register: Register = on => {
     }
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
     if (e.agentId === undefined && (await isOwner($))) {
+      if (S.retryLift) await retryFailedLift($, await paths($))
       if (await isStopOn($)) {
         await abortRunningTurn($)
         return { deny: `${$.plugin.name}: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.` }
@@ -1491,7 +1733,6 @@ export const register: Register = on => {
         const held = await holdForRules($)
         if (held !== undefined) return { deny: held }
       }
-      const isGuiCommand = GUI_COMMAND.test(command)
       const p = await paths($)
       // Write tool-at BEFORE waiting for typing so a call that started before a new HUD message
       // never clears that message's pending "応答を待っています…" bar once the wait ends
@@ -1508,14 +1749,9 @@ export const register: Register = on => {
         // Another session may have taken the walkthrough over during the wait: its bar is not this call's to write
         if (waited && !(await isOwner($))) return next(e)
       }
-      // `dw say` narrates in the person's language; only un-narrated tools get this generic line,
-      // never over an open question and never for a tool that only looks
-      // The class of this call, for the state badge of the bar
+      // The class of this call, for the state badge of the bar. The sentence on the bar is what `dw say` wrote
       const toolClass = classifyTool(e.tool, input)
       if (toolClass !== undefined && (await isHudAlive($))) await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
-      if ((await isHudAlive($)) && showsToolOnBar(e.tool, isGuiCommand, await $.fs.exists(p.ask))) {
-        await $.fs.write(p.status, describeTool(e.tool, input)).catch(() => undefined)
-      }
     }
     const result = await next(e)
     // The call that ran `dw start` or `dw resume` made this session the owner: its rules follow it at once, so the

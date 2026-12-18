@@ -44,6 +44,8 @@ let stateDir: String = CommandLine.arguments.count > 1 && !CommandLine.arguments
     : "\(NSHomeDirectory())/.local/state/desktop-walkthrough"
 let bridgeDir = "\(stateDir)/bridge"
 let statusPath = "\(stateDir)/status.txt"
+/// The section's flow, written by `dw step --flow`. It replaces an old sentence and is never marked old.
+let flowPath = "\(stateDir)/flow.txt"
 /// Present while `dw click-xy` needs the mirror out of the way.
 let mirrorSuspendPath = "\(stateDir)/mirror-suspend"
 /// `dw stage` asks for frames here: `{"bar": [x, y, width], "explain": [x, y, width, height], "mirror": [x, y, width, height]}`
@@ -375,6 +377,10 @@ func startHUD() -> HUD {
     claimStateFolder()
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+    // Launched from the shell, the HUD inherits default QoS. Give its event loop an app's main
+    // thread QoS so the Input box and the input method can exchange replies under load (issue 108).
+    // The command-line modes that never show a HUD do not enter startHUD.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
     // Follow the system's Light and Dark appearance (HIG: Dark Mode); surfaces that need to stay
     // dark (the status bar, dark TUI Mirror, Code preview) set hudDarkAppearance on their own panel.
     app.appearance = nil
@@ -554,8 +560,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let statusIcon = NSImageView()
     var statusIconWidth: NSLayoutConstraint?
     var statusIconGap: NSLayoutConstraint?
-    var lastText = ""
+    /// Read the sentence and its age as one snapshot. The acting check can replace the file before refresh returns.
+    var readStatus = { readFileSnapshot(statusPath) }
+    /// The sentence last shown, after a newline became two spaces, without the age mark.
+    var lastSentence = ""
+    var lastMark = ""
+    var lastSymbol: String?
+    /// False until the first sentence has been shown. That line fades and does not flash.
+    var shownOnce = false
     var lastMode = ""
+    /// The open card's line, with that card's id. `updateAsk` keeps it. `refresh` reads it and does not read `ask.json` again.
+    var askBarLine: (id: String, line: String, announced: Bool)?
     var positioned = false
     /// True while the bar is shown in Default Layout because its saved frame is off every screen
     /// (`placeStatusBar`) and nothing has saved it since: its files still hold that frame.
@@ -576,7 +591,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When the status line began to say what Default Layout did (applied at this first launch, or turned
     /// off), on the HUD's clock, the time `status.txt` was last written then, and which of the two: a
     /// narration written after it takes the line back sooner ({@link HUD.layoutNoticeLine}).
-    var layoutNotice: (since: TimeInterval, statusStamp: Date?, kind: LayoutNotice)?
+    var layoutNotice: (since: TimeInterval, statusStamp: Date?, askStamp: Date?, kind: LayoutNotice)?
     /// Active surface-move animation count: > 0 while a chosen layout moves the surfaces so the prompt
     /// card's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
     private var movingSurfacesCount = 0
@@ -1252,52 +1267,77 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // overwrite the frames it asks for
         if !isMovingSurfaces { applyPlaceRequest() }
         syncModState()
-        let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let m = mode
-        // The symbol before the line says what kind of line it is; the agent's own narration has none
-        let status: (symbol: String?, tint: NSColor, text: String)
-        switch m {
-        // A message that did not go is said ahead of the line that asks for a message: the user has just sent one
-        case "stopped": status = notSentStatus() ?? ("stop.circle.fill", .labelColor, "停止しました。ミラーの入力欄からメッセージを送ると再開します")
-        // What a press of the user's just did is said ahead of the typing line: a card or the settings card takes no
-        // keyboard from the Mirror's Input box, so `typing` is still on then
-        case "typing": status = notSentStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) }
-            ?? ("keyboard", .labelColor, typingStatusText())
-        // An input on its way to the session is said first; the agent's next line takes over when it reacts.
-        // At the first launch with layouts, the line says for a moment that Default Layout was applied
-        default: status = pendingStatus() ?? layoutNoticeLine().map { (nil, .labelColor, $0) } ?? noteNoticeLine().map { (nil, .labelColor, $0) } ?? (nil, .labelColor, raw)
-        }
-        let line = (status.symbol ?? "") + "\u{1F}" + status.text
-        // The first line after launch is not a change of mode
-        let modeChanged = !lastMode.isEmpty && m != lastMode
-        if line != lastText || m != lastMode {
-            lastText = line
-            lastMode = m
-            stopButton.setStopped(m == "stopped")
-            setStatusIcon(status.symbol, tint: status.tint)
-            label.stringValue = status.text
-            playChangeEffect(modeChanged: modeChanged, flashColor: m == "stopped" ? .systemRed : .systemOrange,
-                             base: barColor(stopped: m == "stopped"))
-        }
-        label.hole = notchHole()
-        settingsButton.isActive = settingsCard.isOpen
+        // The Prompt card follows the current Note or Explainer. Read its buttons and its line
+        // together before choosing the sentence for this refresh of the Status bar.
         explainer.refresh()
         notePopup.refresh()
         codePreviews.refresh()
-        // A changed mode's line is spoken there, in one sentence with a change of hands
-        applyActivity(currentActivity(), modeLine: modeChanged ? status.text : nil)
+        let announcedQuestion = updateAsk()
+        let status = readStatus()
+        let raw = status.flatMap { String(data: $0.data, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let m = mode
+        let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
+        let pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
+        let cardLine = openCardLine()
+        let choice = StatusLineRule.line(
+            mode: m, notDelivered: notDelivered, pending: pending,
+            layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: cardLine,
+            statusText: raw, statusWritten: status?.mtime, now: Date(),
+            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
+        // The sentence the label shows, without the age mark, after the label's own flattening
+        let flat = choice.sentence.replacingOccurrences(of: "\n", with: "  ")
+        let markText = choice.mark ?? ""
+        let modeChanged = shownOnce && m != lastMode
+        let sentenceChanged = shownOnce && flat != lastSentence
+        if !shownOnce || sentenceChanged || modeChanged || markText != lastMark || choice.symbol != lastSymbol {
+            let play = !shownOnce || sentenceChanged || modeChanged
+            lastSentence = flat
+            lastMark = markText
+            lastSymbol = choice.symbol
+            lastMode = m
+            shownOnce = true
+            stopButton.setStopped(m == "stopped")
+            let tint: NSColor = choice.symbol == "exclamationmark.triangle.fill" ? .systemOrange : .labelColor
+            setStatusIcon(choice.symbol, tint: tint)
+            // The mark is set first so the value-changed notification carries the sentence and the mark
+            label.mark = markText
+            label.stringValue = choice.sentence
+            // The age mark appearing or counting up plays nothing, not even the fade
+            if play {
+                playChangeEffect(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
+                                 modeColor: m == "stopped" ? .systemRed : .systemOrange,
+                                 base: barColor(stopped: m == "stopped"))
+            }
+        }
+        // A display without a notch does not ask which windows cover the band
+        if notchRects().isEmpty {
+            label.hole = nil
+        } else {
+            label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects())
+        }
+        settingsButton.isActive = settingsCard.isOpen
+        // The card can arrive while typing, several ticks before its line shows. Only the
+        // current card's spoken question is redundant. Keep independent handoff announcements.
+        let repeatedQuestion = askBarLine?.announced == true && m == "running" && choice.sentence == cardLine
+        let modeLine = modeChanged && !repeatedQuestion ? choice.sentence : nil
+        applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
         explainButton.isActive = explainer.isInSight
         mirrorButton.isActive = settings.isOn("mirror.visible") && !mirror.isOnAnotherSpace
         showDraftOnMirrorButton()
-        updateAsk()
         settingsCard.follow()
         // A bar dragged, resized or moved by a layout: dw's file and the Layout row say where it is now. Not while
         // the surfaces move: the bar's frame is then a step of the move, and the move writes the file at its end
         if !isMovingSurfaces { writeLayoutFile() }
-        panel.orderFrontRegardless()
+        // Ordering an already visible bar can wait on the window server. While typing, raise it
+        // only if it needs to reappear or another HUD surface can cover it at the same level.
+        if draftHold != .typing || !panel.isVisible || !panel.occlusionState.contains(.visible)
+            || askPanel.isVisible || settingsCard.isOpen {
+            panel.orderFrontRegardless()
+        }
         // Out of sight while the user has hidden the HUD
         panel.setConcealed(false)
     }
@@ -1803,7 +1843,7 @@ extension HUD {
     ///
     /// @param kind - Applied at the first launch, or turned off.
     func showLayoutNotice(_ kind: LayoutNotice) {
-        layoutNotice = (actingClock(), mtime(statusPath), kind)
+        layoutNotice = (actingClock(), mtime(statusPath), mtime(askPath), kind)
     }
 
     /// The status line's text while it says what Default Layout did.
@@ -1815,7 +1855,9 @@ extension HUD {
     func layoutNoticeLine() -> String? {
         guard let notice = layoutNotice else { return nil }
         // A narration replaces it sooner; the time is up otherwise
-        guard mtime(statusPath) == notice.statusStamp, actingClock() - notice.since < LayoutRule.noticeSeconds else {
+        // A narration, or a card that opens, replaces the notice. The card's time is the file's, not the HUD clock.
+        guard mtime(statusPath) == notice.statusStamp, mtime(askPath) == notice.askStamp,
+              actingClock() - notice.since < LayoutRule.noticeSeconds else {
             layoutNotice = nil
             return nil
         }

@@ -199,6 +199,7 @@ indexed_cases() {
     # call (expect.equal("L12", ...)) is no case. N0 and N1 are no cases: endRun prints them inside the text of a run
     # that checked nothing, never as an id of their own
     my %cases;
+    my ($hit, $unnamed, $gone) = (0, 0, 0);
     for my $suite (@suites) {
       my $folder = $suite->[0];
       $cases{$folder} = {};
@@ -207,11 +208,16 @@ indexed_cases() {
         my $code = <$source>;
         # A string is kept as it is, so a // inside one starts no comment; a block comment may hold another one
         $code =~ s{("(?:[^"\\\n]|\\.)*")|//[^\n]*|(/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?2))*+\*/)}{defined $1 ? $1 : ""}gse;
-        $cases{$folder}{$1} = 1 while $code =~ /\breport\.(?:test|record)\(\s*"([A-Z]\d+)"\s*,/g;
-        $cases{$folder}{$1} = 1 while $code =~ /^[ \t]*\(\s*"([A-Z]\d+)"\s*,/mg;
+        # A case may use an id from another suite, but not one used elsewhere in this suite.
+        my @ids = ($code =~ /\breport\.(?:test|record)\(\s*"([A-Z]\d+)"\s*,/g);
+        push @ids, ($code =~ /^[ \t]*\(\s*"([A-Z]\d+)"\s*,/mg);
+        for my $id (@ids) {
+          next unless $cases{$folder}{$id}++ && $id =~ /^[UVW]/;
+          print "hud-tests/$folder/: duplicate test id $id\n";
+          $hit = 1;
+        }
       }
     }
-    my ($hit, $unnamed, $gone) = (0, 0, 0);
     my (%folders_of, @indexing);
     # Each suite against the sections that index it
     for my $suite (@suites) {

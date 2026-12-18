@@ -198,9 +198,9 @@ use JSON::PP qw(decode_json encode_json);
 use Time::HiRes qw(stat time);
 binmode(STDIN, ':raw');
 my ($lock_p, $owner_p, $harness_p, $gen_p, $stop_p, $control_p, $control_off_p, $state_p,
-    $alive_p, $typing_p, $ask_p, $tool_at_p, $tool_class_p, $tool_running_p, $status_p,
+    $alive_p, $typing_p, $tool_at_p, $tool_class_p, $tool_running_p,
     $exp_owner, $exp_gen, $now_ms, $stale_ms, $use_live_clock, $check_typing,
-    $write_hud, $lock_timeout_sec, $tool_call_id, $tool_class, $has_status, $check_ask) = @ARGV;
+    $write_hud, $lock_timeout_sec, $tool_call_id, $tool_class) = @ARGV;
 sub read_trim {
   my ($f) = @_;
   open(my $fh, '<:raw', $f) or return '';
@@ -338,18 +338,12 @@ exit 43 if $hud_alive && $check_typing eq '1' && -e $typing_p;
 exit 0 unless $hud_alive;
 atomic_write($tool_at_p, $now_ms);
 atomic_write($tool_class_p, $tool_class) if $tool_class ne '';
-if ($has_status eq '1' && ($check_ask ne '1' || !-e $ask_p)) {
-  local $/;
-  my $status_bytes = <STDIN>;
-  $status_bytes = '' unless defined $status_bytes;
-  atomic_write($status_p, $status_bytes);
-}
 exit 0;
 `;
 /**
 * Revalidate ownership, generation, stop state, heartbeat age, and optional typing flag under a
-* deadline-bounded kernel `flock(2)` on `bridge.lock`, then optionally stamp `tool-at`, `tool-class`,
-* and `status.txt`.
+* deadline-bounded kernel `flock(2)` on `bridge.lock`, then optionally stamp `tool-at` and `tool-class`.
+* A tool call does not write `status.txt`.
 *
 * Returns `'stopped'` only when Stop is active for the still-owning `(owner, watch.gen)` pair,
 * `'stale_owner'` after a takeover, `'typing'` when a GUI tool must return to its bounded wait,
@@ -358,7 +352,6 @@ exit 0;
 function commitPreToolHudState(p, write) {
 	fs.mkdirSync(p.bridge, { recursive: true });
 	const writeHud = write.writeHud !== false;
-	const hasStatus = writeHud && write.statusText !== void 0;
 	const lockTimeoutSec = typeof write.lockTimeoutSec === "number" && Number.isFinite(write.lockTimeoutSec) && write.lockTimeoutSec > 0 ? Math.max(1, Math.ceil(write.lockTimeoutSec)) : 0;
 	try {
 		execFileSync("perl", [
@@ -374,11 +367,9 @@ function commitPreToolHudState(p, write) {
 			p.state,
 			p.alive,
 			p.typing,
-			p.ask,
 			p.toolAt,
 			p.toolClass,
 			p.toolRunning,
-			p.status,
 			write.expectedOwner,
 			write.expectedGen,
 			String(write.nowMs),
@@ -388,11 +379,9 @@ function commitPreToolHudState(p, write) {
 			writeHud ? "1" : "0",
 			String(lockTimeoutSec),
 			write.toolCallId ?? "",
-			write.toolClass ?? "",
-			hasStatus ? "1" : "0",
-			write.checkAskAbsent ? "1" : "0"
+			write.toolClass ?? ""
 		], {
-			input: hasStatus ? Buffer.from(write.statusText, "utf8") : Buffer.alloc(0),
+			input: Buffer.alloc(0),
 			stdio: [
 				"pipe",
 				"ignore",
@@ -1444,12 +1433,8 @@ function rulesFailedLine(plugin, reason) {
 * Antigravity tool classification and status-bar formatting, mirroring `hooks/register.ts`.
 *
 * Why it exists: the HUD decides whether the bar shows `<Agent> using Mac`, `スキル更新中`,
-* `待機中`, or `その他作業中`, and whether an un-narrated tool replaces the status line.
+* `待機中`, or `その他作業中`. A tool call does not write the bar's sentence.
 */
-/** True when a command executable token invokes `dw` or `agent-desktop`. */
-function isGuiExecutable(cmd) {
-	return isDwExecutable(cmd) || isAgentDesktopExecutable(cmd);
-}
 /** Files belonging to this skill's own source or private notes. */
 var SKILL_FILE = /(skills|plugins|repository)\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/;
 /** Shell commands that edit, build, or test this skill rather than running a walkthrough with it. */
@@ -1481,18 +1466,6 @@ function commandOfTool(tool, args) {
 	return typeof args.CommandLine === "string" ? args.CommandLine : "";
 }
 /**
-* True when a tool call runs `dw` or `agent-desktop`: such a call narrates through `dw say`, so the bar shows no
-* line of its own for it ({@link showsToolOnBar}).
-*
-* @param tool - Tool name from `PreToolUse`.
-* @param args - Tool arguments object.
-* @returns Whether the call is one of the skill's own commands.
-*/
-function isGuiToolCall(tool, args) {
-	const command = commandOfTool(tool, args);
-	return command !== "" && simpleCommands(command).some(isGuiExecutable);
-}
-/**
 * True when a tool call acts on another app, or closes the HUD or starts it anew (`dw end`, `dw clear`, `dw start`,
 * `dw resume`: the text being typed would go with its Input box): only such a call waits while the user types in
 * the HUD.
@@ -1508,19 +1481,6 @@ function isGuiToolCall(tool, args) {
 function holdsWhileTyping(tool, args) {
 	const command = commandOfTool(tool, args);
 	return command !== "" && waitsWhileTyping(command);
-}
-/**
-* Whether an Antigravity tool call may replace `status.txt` on the bar with its own description.
-*
-* Mirrors `showsToolOnBar` in `hooks/register.ts`.
-*
-* @param tool - Tool name from `PreToolUse`.
-* @param isGuiCommand - True for `dw` / `agent-desktop` calls, which narrate via `dw say`.
-* @param questionPending - True while `ask.json` is open: the question's status line stays.
-* @returns False when the existing status line should remain untouched.
-*/
-function showsToolOnBar(tool, isGuiCommand, questionPending) {
-	return !isGuiCommand && !questionPending && !QUIET_TOOLS.has(tool);
 }
 /**
 * Classify an Antigravity tool call so the HUD shows `スキル更新中`, `待機中`, or `その他作業中`.
@@ -1541,23 +1501,6 @@ function classifyAntigravityTool(tool, args) {
 	const target = text("Path") || text("Cwd") || text("ScriptPath");
 	if (target !== "" && SKILL_FILE.test(target)) return "skill";
 	return QUIET_TOOLS.has(tool) ? void 0 : "other";
-}
-/**
-* Produce a concise, readable status line describing an un-narrated Antigravity tool call.
-*
-* @param tool - Tool name from `PreToolUse`.
-* @param args - Tool arguments object.
-* @returns Multi-line or single-line description (caller masks secrets before writing `status.txt`).
-*/
-function describeAntigravityTool(tool, args) {
-	const pick = (key) => typeof args[key] === "string" ? args[key] : void 0;
-	if (tool === "run_command") {
-		const summary = pick("toolSummary");
-		const command = pick("CommandLine") ?? "";
-		return `run_command${summary ? `: ${summary}` : ""}\n$ ${command}`;
-	}
-	const detail = pick("Path") ?? pick("query") ?? pick("Role") ?? pick("Description") ?? pick("ToolName") ?? pick("Uri") ?? "";
-	return `${tool}${detail ? `: ${detail}` : ""}`;
 }
 // src/cursor.ts
 /**
@@ -3405,8 +3348,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 					useLiveClock: deps.now === void 0,
 					checkTyping: false,
 					writeHud: false,
-					lockTimeoutSec: remainingLockTimeoutSec(),
-					checkAskAbsent: true
+					lockTimeoutSec: remainingLockTimeoutSec()
 				});
 			} catch (err) {
 				logBridgeError(p, "PreToolUse confirmStop", err);
@@ -3454,7 +3396,6 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			};
 		}
 		if (unconfirmedStop) return unconfirmedStop;
-		const isGui = isGuiToolCall(toolName, args);
 		const holdsForTyping = holdsWhileTyping(toolName, args);
 		const toolClass = classifyAntigravityTool(toolName, args);
 		while (true) {
@@ -3484,7 +3425,6 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				stdout: null,
 				exitCode: 0
 			};
-			const statusText = showsToolOnBar(toolName, isGui, fs.existsSync(p.ask)) ? describeAntigravityTool(toolName, args) : void 0;
 			const checkTyping = holdsForTyping && now() - started < TYPING_WAIT_LIMIT_MS;
 			let commitOutcome = "committed";
 			try {
@@ -3497,9 +3437,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 					writeHud: true,
 					lockTimeoutSec: remainingLockTimeoutSec(),
 					...payload.toolCall?.id ? { toolCallId: payload.toolCall.id } : {},
-					...toolClass === void 0 ? {} : { toolClass },
-					...statusText === void 0 ? {} : { statusText },
-					checkAskAbsent: true
+					...toolClass === void 0 ? {} : { toolClass }
 				});
 			} catch (err) {
 				logBridgeError(p, "PreToolUse commitHud", err);

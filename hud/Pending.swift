@@ -8,7 +8,7 @@ import QuartzCore
 
 /// Read a file's contents and modification time from the same open file descriptor so an atomic
 /// rename by another writer cannot pair old bytes with a newer file's mtime.
-private func readFileSnapshot(_ path: String) -> (data: Data, mtime: Date)? {
+func readFileSnapshot(_ path: String) -> (data: Data, mtime: Date)? {
     guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
     defer { try? handle.close() }
     var st = stat()
@@ -312,7 +312,7 @@ extension HUD {
             case .stop: reacted = modBusy != true
             // The agent called a tool or narrated, or its turn ended after answering in the chat
             default:
-                reacted = written(toolAtPath) || written(statusPath) || written(actionStampPath) || written(narrationStampPath)
+                reacted = written(toolAtPath) || written(statusPath) || written(actionStampPath) || written(narrationStampPath) || written(askPath)
                     || (pending.sawBusy && modBusy == false)
                     || (modBusy == nil && now.timeIntervalSince(delivered) > 3)
             }

@@ -1,6 +1,6 @@
 # Explainer markup, hover links, and images
 
-The formatting rules for `dw explain` pages.
+The formatting rules for `dw explain` pages. A page is written for the user's level: what this piece is for, why it is built this way, and what would break without it.
 
 ## Tying diagrams to the real screen and code
 

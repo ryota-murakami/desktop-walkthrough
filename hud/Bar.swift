@@ -34,85 +34,217 @@ final class StatusLabel: NSView {
     var stringValue = "" {
         didSet {
             guard oldValue != stringValue else { return }
-            needsDisplay = true
-            // The text is drawn by hand, so assistive tools are told when it changes
+            relayout()
+            // The text is drawn by hand, so assistive tools are told when the sentence changes.
+            // The age mark is set first, so this notification already includes it. A mark that
+            // changes alone does not post.
             NSAccessibility.post(element: self, notification: .valueChanged)
         }
     }
-    var font = NSFont.systemFont(ofSize: 17, weight: .bold) { didSet { needsDisplay = true } }
+    /// `（N 分前）` drawn after the sentence, whole, in the secondary label colour. Empty draws nothing.
+    var mark = "" { didSet { if oldValue != mark { relayout() } } }
+    var font = NSFont.systemFont(ofSize: 17, weight: .bold) { didSet { relayout() } }
     /// Part of the view that must stay empty, in this view's coordinates (nil = none).
-    var hole: NSRect? { didSet { if oldValue != hole { needsDisplay = true } } }
+    var hole: NSRect? { didSet { if oldValue != hole { relayout() } } }
+    /// The sentence as last laid out, including a truncation `…` and a continuation ` ⋯`. Not the age mark.
+    private(set) var laidOutSentence = ""
+    /// The age mark the last layout kept. Empty when the mark was left out or there was none.
+    private(set) var laidOutMark = ""
 
     override var isFlipped: Bool { true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        // One paragraph: a status that carries a command on further lines flows on like prose
+    override var frame: NSRect {
+        didSet { if oldValue.size != frame.size { relayout() } }
+    }
+
+    /// One run of glyphs and where it is drawn.
+    private struct Run {
+        var text: String
+        var color: NSColor
+        var rect: NSRect
+    }
+    private var runs: [Run] = []
+    private var markRect: NSRect?
+
+    /// Lay the sentence and the mark out again. Called when the words, the mark, the hole or the size change,
+    /// and by the acting check, which reads {@link StatusLabel.laidOutSentence} without waiting for a draw.
+    ///
+    /// @param requestDisplay - False when draw is already laying out an empty run.
+    func relayout(requestDisplay: Bool = true) {
+        // An empty span may never fit a glyph. Do not schedule a redraw from draw.
+        if requestDisplay { needsDisplay = true }
         let flat = stringValue.replacingOccurrences(of: "\n", with: "  ")
-        guard !flat.isEmpty else { return }
-        // The material under the bar carries the contrast; the shadow only lifts the glyph edges
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.5)
-        shadow.shadowBlurRadius = 2
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        let text = NSAttributedString(string: flat, attributes: [
-            .font: font, .foregroundColor: NSColor.labelColor, .shadow: shadow, .paragraphStyle: style,
-        ])
+        laidOutSentence = ""
+        laidOutMark = ""
+        runs = []
+        markRect = nil
+        guard !flat.isEmpty, bounds.width > 1, bounds.height > 1 else { return }
         let lineHeight = ceil(font.ascender - font.descender + font.leading) + 2
         let maxRows = max(1, Int((bounds.height - 4) / lineHeight))
-        let typesetter = CTTypesetterCreateWithAttributedString(text)
+        let markWidth = textWidth(mark)
+        let continuation = " ⋯"
+        let continuationWidth = textWidth(continuation)
+        let ellipsis = "…"
+        let ellipsisWidth = textWidth(ellipsis)
+        let source = flat as NSString
+        // Each fit check uses a UTF-16 offset into the same sentence, including retries with more rows.
+        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: flat, attributes: [.font: font]))
 
-        /// One piece of the text and where it goes.
-        struct Piece { let range: NSRange; let rect: NSRect }
-        // Lay the text out in `rows` rows, centred vertically; nil when it needs more rows than that
+        struct Piece {
+            var text: String
+            var color: NSColor
+            var originX: CGFloat
+            var y: CGFloat
+            var width: CGFloat
+            var spanEnd: CGFloat
+            var truncated: Bool
+        }
+        /// How many UTF-16 units from `start` fit in `budget` points at a line break.
+        func fitCount(_ start: Int, _ budget: CGFloat) -> Int {
+            let rest = source.length - start
+            guard rest > 0, budget > 0 else { return 0 }
+            return min(max(CTTypesetterSuggestLineBreak(typesetter, start, Double(budget)), 0), rest)
+        }
+        // Use the same measured space for the row count and the final draw.
+        func hasRoomForMark(_ last: Piece) -> Bool {
+            StatusLineLayoutRule.fitsAgeMark(width: markWidth, remaining: last.spanEnd - (last.originX + last.width))
+        }
+        // Lay the text out in `rows` rows; nil when it needs more rows than that
         func layout(rows: Int, mustFit: Bool) -> [Piece]? {
             let top = (bounds.height - CGFloat(rows) * lineHeight) / 2
             var pieces: [Piece] = []
             var start = 0
             for row in 0..<rows {
                 let y = top + CGFloat(row) * lineHeight
-                // Where this row may hold text: all of it, or the parts beside the hole
                 var spans: [(from: CGFloat, to: CGFloat)] = [(0, bounds.width)]
+                var holeWidth: CGFloat = 0
                 if let hole, hole.minY < y + lineHeight, hole.maxY > y, hole.minX < bounds.width, hole.maxX > 0 {
+                    holeWidth = hole.width
                     let candidates: [(from: CGFloat, to: CGFloat)] = [(0, max(0, hole.minX)), (min(bounds.width, hole.maxX), bounds.width)]
                     spans = candidates.filter { $0.to - $0.from > 24 }
-                    // If the notch leaves both sides <= 24 pt on this row, keep the wider side (> 8 pt)
-                    // instead of dropping the status line completely
                     if spans.isEmpty, let best = candidates.max(by: { ($0.to - $0.from) < ($1.to - $1.from) }), best.to - best.from > 8 {
                         spans = [best]
                     }
                 }
-                for (index, span) in spans.enumerated() where start < text.length {
+                for (index, span) in spans.enumerated() {
                     let isLast = row == rows - 1 && index == spans.count - 1
                     let width = span.to - span.from
-                    let fits = min(max(CTTypesetterSuggestLineBreak(typesetter, start, Double(width)), 0), text.length - start)
-                    // The last span takes all that is left and ends in an ellipsis when it does not fit
-                    let count = isLast ? text.length - start : fits
-                    guard count > 0 else { continue }
-                    if isLast, mustFit, fits < count { return nil }
-                    pieces.append(Piece(range: NSRange(location: start, length: count),
-                                        rect: NSRect(x: span.from, y: y, width: width + (isLast ? 0 : 6), height: lineHeight)))
-                    start += count
+                    // The sentence filled a previous span. Its age may still need a row of its own.
+                    if start == source.length {
+                        guard let last = pieces.last, markWidth > 0, !hasRoomForMark(last) else { return pieces }
+                        if width >= markWidth {
+                            pieces.append(Piece(text: "", color: .labelColor, originX: span.from, y: y,
+                                                width: 0, spanEnd: span.to, truncated: false))
+                            return pieces
+                        }
+                        continue
+                    }
+                    let rest = source.length - start
+                    let fitsFull = fitCount(start, width)
+                    // Reach the next span without a continuation glyph when only the age is left.
+                    if StatusLineLayoutRule.showsContinuation(gap: holeWidth, first: index == 0,
+                                                             hasNextSpan: index + 1 < spans.count, textRemains: fitsFull < rest) {
+                        let budget = max(0, width - continuationWidth)
+                        let count = fitCount(start, budget)
+                        guard count > 0 else { continue }
+                        let shown = source.substring(with: NSRange(location: start, length: count)) + continuation
+                        pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
+                                            width: textWidth(shown), spanEnd: span.to, truncated: false))
+                        start += count
+                        continue
+                    }
+                    let budget = StatusLineLayoutRule.sentenceWidth(span: width, last: isLast, mark: markWidth)
+                    let fits = budget < width ? fitCount(start, budget) : fitsFull
+                    if isLast {
+                        if mustFit && fits < rest { return nil }
+                        if fits >= rest {
+                            let shown = source.substring(with: NSRange(location: start, length: rest))
+                            pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
+                                                width: textWidth(shown), spanEnd: span.to, truncated: false))
+                            start += rest
+                        } else {
+                            let count = fitCount(start, max(0, budget - ellipsisWidth))
+                            let body = count > 0 ? source.substring(with: NSRange(location: start, length: count)) : ""
+                            let shown = body + ellipsis
+                            pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
+                                                width: min(textWidth(shown), budget), spanEnd: span.to, truncated: true))
+                            start = source.length
+                        }
+                    } else {
+                        let count = fits
+                        guard count > 0 else { continue }
+                        let shown = source.substring(with: NSRange(location: start, length: count))
+                        pieces.append(Piece(text: shown, color: .labelColor, originX: span.from, y: y,
+                                            width: textWidth(shown), spanEnd: span.to, truncated: false))
+                        start += count
+                    }
                 }
             }
+            if mustFit, start < source.length { return nil }
+            if mustFit, markWidth > 0, let last = pieces.last, !hasRoomForMark(last) { return nil }
             return pieces
         }
-        // As few rows as hold the whole text, so a short status sits in the middle of a tall bar
         var pieces: [Piece] = []
         for rows in 1...maxRows {
             if let fitted = layout(rows: rows, mustFit: rows < maxRows) { pieces = fitted; break }
         }
+        let lineHeightUsed = lineHeight
         for piece in pieces {
-            text.attributedSubstring(from: piece.range)
-                .draw(with: piece.rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            // The continuation mark is the secondary colour; the sentence stays the label colour
+            if piece.text.hasSuffix(continuation), piece.text.count > continuation.count {
+                let body = String(piece.text.dropLast(continuation.count))
+                let bodyWidth = textWidth(body)
+                runs.append(Run(text: body, color: .labelColor,
+                                rect: NSRect(x: piece.originX, y: piece.y, width: bodyWidth + 2, height: lineHeightUsed)))
+                runs.append(Run(text: continuation, color: .secondaryLabelColor,
+                                rect: NSRect(x: piece.originX + bodyWidth, y: piece.y, width: continuationWidth + 2, height: lineHeightUsed)))
+            } else {
+                runs.append(Run(text: piece.text, color: piece.color,
+                                rect: NSRect(x: piece.originX, y: piece.y, width: piece.width + 2, height: lineHeightUsed)))
+            }
+        }
+        laidOutSentence = pieces.map(\.text).joined()
+        // The mark sits right behind the sentence. A truncated sentence already gave up the mark's width.
+        if markWidth > 0, let last = pieces.last {
+            if hasRoomForMark(last) {
+                laidOutMark = mark
+                markRect = NSRect(x: last.originX + last.width, y: last.y, width: markWidth + 2, height: lineHeightUsed)
+            }
         }
     }
 
-    // A custom view is invisible to VoiceOver unless it says what it is: the bar's main content
+    override func draw(_ dirtyRect: NSRect) {
+        if runs.isEmpty, !stringValue.isEmpty { relayout(requestDisplay: false) }
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.5)
+        shadow.shadowBlurRadius = 2
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byClipping
+        for run in runs {
+            NSAttributedString(string: run.text, attributes: [
+                .font: font, .foregroundColor: run.color, .shadow: shadow, .paragraphStyle: style,
+            ]).draw(with: run.rect, options: [.usesLineFragmentOrigin])
+        }
+        if let markRect, !laidOutMark.isEmpty {
+            NSAttributedString(string: laidOutMark, attributes: [
+                .font: font, .foregroundColor: NSColor.secondaryLabelColor, .shadow: shadow, .paragraphStyle: style,
+            ]).draw(with: markRect, options: [.usesLineFragmentOrigin])
+        }
+    }
+
+    /// The width of `text` in this label's font.
+    private func textWidth(_ text: String) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    // A custom view is invisible to VoiceOver unless it says what it is: the bar's main content.
+    // The value is the sentence followed by the mark, with nothing between them.
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityLabel() -> String? { "ステータス" }
-    override func accessibilityValue() -> Any? { stringValue }
+    override func accessibilityValue() -> Any? { stringValue + mark }
 }
 
 extension HUD {
@@ -919,7 +1051,8 @@ extension HUD {
     /// @param activity - The session's state ({@link HUD.currentActivity}).
     /// @param modeLine - The status line of a mode that changed in this refresh (stopped, typing,
     ///   running again); nil when the mode did not change.
-    func applyActivity(_ activity: Activity, modeLine: String?) {
+    /// @param announcedQuestion - True only when updateAsk spoke in this refresh.
+    func applyActivity(_ activity: Activity, modeLine: String?, announcedQuestion: Bool) {
         let changed = activity != lastActivity
         lastActivity = activity
         // Every tick: a screen that was connected or rearranged gets its border too
@@ -932,7 +1065,11 @@ extension HUD {
         if hudHidden {
             pendingGiveBack = nil
         } else if ActingRule.isGiveBack(before: lastHandoff, after: handoff, modeLine: modeLine, hudHidden: false) {
-            pendingGiveBack = (ActingRule.givesBackLine(for: agentIdentity.label), actingClock() + ActingRule.giveBackDelay)
+            // A question already tells VoiceOver the agent is waiting. An older card can stay
+            // open through another turn, whose handoff still needs its own announcement.
+            if !announcedQuestion {
+                pendingGiveBack = (ActingRule.givesBackLine(for: agentIdentity.label), actingClock() + ActingRule.giveBackDelay)
+            }
         } else if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine,
                                                    agent: agentIdentity.label, hudHidden: false) {
             // A takeover or mode change supersedes any delayed give-back still waiting
@@ -1067,17 +1204,19 @@ extension HUD {
 
     /// Show that the status line changed.
     ///
-    /// The line changes many times a minute at the edge of the user's vision, all day, so a new line
-    /// only fades in. The bar flashes once when the mode itself changes (stopped, the user typing),
-    /// and not at all while "Reduce motion" is on.
+    /// The line changes many times a minute at the edge of the user's vision, all day. A new sentence
+    /// fades in, and flashes when `bar.flash` is on. A new mode flashes in that mode's colour. The age
+    /// mark is not a change: this is not called for it. Nothing flashes while "Reduce motion" is on.
     ///
-    /// @param modeChanged - True when the mode changed, not only the text.
-    /// @param flashColor - Colour of the flash for the new mode.
+    /// @param modeChanged - True when the mode changed.
+    /// @param sentenceChanged - True when the sentence changed. False for the first line after launch.
+    /// @param modeColor - The mode's flash colour (red while stopped, orange otherwise).
     /// @param base - The bar's tint after the change.
-    func playChangeEffect(modeChanged: Bool, flashColor: NSColor, base: NSColor) {
+    func playChangeEffect(modeChanged: Bool, sentenceChanged: Bool, modeColor: NSColor, base: NSColor) {
         guard let layer = box.layer else { return }
         // Which animations play is the rule's (BarChangeEffectRule): this applies them
-        let animations = BarChangeEffectRule.animations(modeChanged: modeChanged, flashSettingOn: settings.isOn("bar.flash"),
+        let animations = BarChangeEffectRule.animations(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
+                                                        flashSettingOn: settings.isOn("bar.flash"),
                                                         reduceMotion: DisplayOptions.reduceMotion)
         // The new line and its symbol fade in
         for case let .fade(seconds) in animations {
@@ -1092,15 +1231,51 @@ extension HUD {
         if let glass = barGlass, barUsesGlass {
             updateBarGlassView(glass, cornerRadius: barCornerRadius, tintColor: barGlassTintColor(stopped: isStopOn()))
         }
-        // A changed mode flashes the tint once, from the new mode's colour back to the bar's
+        // A sentence flashes in a neutral colour. A mode flashes in the mode's colour, and wins when both changed.
+        let flashColor: NSColor
+        switch BarChangeEffectRule.flashColor(modeChanged: modeChanged) {
+        case .mode: flashColor = modeColor.withAlphaComponent(0.45)
+        case .sentence: flashColor = NSColor.labelColor.withAlphaComponent(0.28)
+        }
         for case let .flash(seconds) in animations {
             let flash = CABasicAnimation(keyPath: "backgroundColor")
-            flash.fromValue = flashColor.withAlphaComponent(0.45).resolvedCG(for: hudDarkAppearance)
+            flash.fromValue = flashColor.resolvedCG(for: hudDarkAppearance)
             flash.toValue = base.cgColor
             flash.duration = seconds
             flash.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer.add(flash, forKey: "flash")
         }
+    }
+
+    /// The rectangle a window in front of the bar adds to the hardware notch, or nil when none does.
+    ///
+    /// Why it exists: the hardware notch is not the only thing that covers the status line on this Mac.
+    /// Called by {@link HUD.refresh} once per look, and only when the bar's screen has a notch: a display
+    /// without one never asks. A nil list is no cover. Window names are not read, and Screen Recording
+    /// permission is not requested.
+    ///
+    /// @returns The cover in screen points, or nil.
+    func textCover() -> CGRect? {
+        guard let screen = panel.screen ?? NSScreen.main, let notch = Self.notchRect(on: screen) else { return nil }
+        guard let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        let hudPid = ProcessInfo.processInfo.processIdentifier
+        let barNumber = panel.windowNumber
+        var windows: [NotchBandRule.Window] = []
+        for item in listed {
+            guard let bounds = item[kCGWindowBounds as String] as? [String: Any],
+                  let x = (bounds["X"] as? NSNumber)?.doubleValue,
+                  let y = (bounds["Y"] as? NSNumber)?.doubleValue,
+                  let width = (bounds["Width"] as? NSNumber)?.doubleValue,
+                  let height = (bounds["Height"] as? NSNumber)?.doubleValue,
+                  let pid = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let number = (item[kCGWindowNumber as String] as? NSNumber)?.intValue else { continue }
+            // kCGWindowBounds is top-left of the primary screen. This bar's screen is that display.
+            let rect = CGRect(x: x, y: screen.frame.maxY - y - height, width: width, height: height)
+            windows.append(NotchBandRule.Window(pid: pid, rect: rect, isBar: number == barNumber))
+        }
+        return NotchBandRule.cover(notch: notch, screen: screen.frame, windows: windows, hudPid: hudPid)
     }
 
     /// Say a change of the bar's state to VoiceOver. Used for the changes that matter (stopped, the
