@@ -84,9 +84,19 @@ extension ActingCheck {
         return true
     }
 
+    /// Record intermediate frames even when AppKit completes the move during one spin.
+    /// The layout checks listen for both position-only moves and resizes, then stop before checking the final frames.
+    private func observeLayoutFrames(of windows: [NSWindow], record: @escaping () -> Void) -> () -> Void {
+        let center = NotificationCenter.default
+        let observations = windows.flatMap { window in
+            [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
+                center.addObserver(forName: name, object: window, queue: nil) { _ in record() }
+            }
+        }
+        return { observations.forEach { center.removeObserver($0) } }
+    }
+
     /// Observe the bar while choosing Default Layout or restoring the previous frames.
-    /// AppKit can advance the entire animation during one spin. Both choices change the
-    /// bar's size, so read its actual frame on each resize as well as between spins.
     private func observeLayoutChoice(_ name: String) -> (chose: Bool, closedAtOnce: Bool, atOnce: NSRect, seen: [NSRect]) {
         let panel = hud.panel
         let chose = chooseLayout(name)
@@ -94,12 +104,11 @@ extension ActingCheck {
         let atOnce = panel.frame
         var seen: [NSRect] = []
         let deadline = ProcessInfo.processInfo.systemUptime + 0.3
-        let center = NotificationCenter.default
-        let observation = center.addObserver(forName: NSWindow.didResizeNotification, object: panel, queue: nil) { _ in
+        let stopObserving = observeLayoutFrames(of: [panel]) {
             // Ignore a late frame even if the run loop has not returned to the check yet.
             if ProcessInfo.processInfo.systemUptime < deadline { seen.append(panel.frame) }
         }
-        defer { center.removeObserver(observation) }
+        defer { stopObserving() }
 
         while ProcessInfo.processInfo.systemUptime < deadline {
             seen.append(panel.frame)
@@ -1007,13 +1016,19 @@ extension ActingCheck {
             spin(0.2)
             let before = surfaceFrames
             // Act
-            expect.equal(chooseInCard(Self.offItem), true, "the Layout menu has 解除")
             var observations: [[NSRect]] = []
-            let deadline = Date().addingTimeInterval(3)
+            var deadline = Date.distantFuture
+            // Listen before the menu action. Ignore changes outside the animation, including the final refresh.
+            let stopObserving = observeLayoutFrames(of: [hud.panel, hud.explainer.panel, hud.mirror, hud.askPanel]) {
+                if self.hud.isMovingSurfaces && Date() < deadline { observations.append(self.surfaceFrames) }
+            }
+            expect.equal(chooseInCard(Self.offItem), true, "the Layout menu has 解除")
+            deadline = Date().addingTimeInterval(3)
             while hud.isMovingSurfaces && Date() < deadline {
                 observations.append(surfaceFrames)
                 spin(0.01)
             }
+            stopObserving()
             let atEnd = surfaceFrames
             spin(0.35)
             let after = surfaceFrames
