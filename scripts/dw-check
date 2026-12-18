@@ -586,6 +586,11 @@ prepared_wait() {
   cat > "$next/scripts/dw" <<'STEP'
 #!/bin/bash
 printf '%s\n' "$@" > "$DW_HOME/received"
+if [ -e "$DW_HOME/read-input" ]; then
+  # Stand in for the source read. An open pipe keeps the child here until Stop.
+  cat > "$DW_HOME/input" || exit 1
+  touch "$DW_HOME/published"
+fi
 if [ -f "$DW_HOME/hold" ]; then
   # A slow backend can ignore TERM. It must never get as far as publishing after Stop.
   trap '' TERM
@@ -607,7 +612,30 @@ STEP
   esac
   # A stub child shares scripts/tools but has no way to touch a real HUD.
   ln -s "$PWD/scripts/tools" "$next/scripts/tools"
-  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2 scripts/dw wait-user --read read --then note "one; two" >"$next/out" 2>&1 &
+  local -x DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2
+  local wait_for_press=(scripts/dw wait-user --read read --then)
+  case "$action" in
+    note-heredoc|explain-pipe|title-dash|pause-input|stop-read) touch "$next/read-input" ;;
+  esac
+  case "$action" in
+    note-heredoc)
+      "${wait_for_press[@]}" note - --title "a Note" >"$next/out" 2>&1 <<'NOTE' &
+one; two
+  $three
+NOTE
+      ;;
+    explain-pipe)
+      printf '# A page\n\n次へ' | "${wait_for_press[@]}" explain --title "a page" - >"$next/out" 2>&1 & ;;
+    title-dash)
+      "${wait_for_press[@]}" note "a Note" --title - <<<"unrelated" >"$next/out" 2>&1 & ;;
+    pause-input)
+      "${wait_for_press[@]}" pause demo <<<"unrelated" >"$next/out" 2>&1 & ;;
+    stop-read)
+      # Hold the writer open without sending text. The card must open before the first byte.
+      mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
+      "${wait_for_press[@]}" note - <"$next/pipe" 9>&- >"$next/out" 2>&1 & ;;
+    *) "${wait_for_press[@]}" note "one; two" >"$next/out" 2>&1 & ;;
+  esac
   pid=$!
   for ((i=0; i<80; i++)); do [ -s "$next/ask.json" ] && break; /bin/sleep 0.02; done
   id=$(jq -r .id "$next/ask.json" 2>/dev/null)
@@ -623,11 +651,19 @@ STEP
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
   # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
   #   fails_when=a backend that ignores TERM outlives the wait; no_claim=physical button delivery time
-  if [ "$action" = during ] || [ "$action" = inbox ]; then
-    for ((i=0; i<60; i++)); do [ -s "$next/backend" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+  if [ "$action" = during ] || [ "$action" = inbox ] || [ "$action" = stop-read ]; then
+    for ((i=0; i<60; i++)); do
+      if [ -s "$next/bridge/acting" ] && { [ -s "$next/backend" ] || [ -e "$next/input" ]; }; then break; fi
+      /bin/sleep 0.02
+    done
     sent=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time')
-    if [ "$action" = during ]; then echo on > "$next/bridge/stop"
-    else echo new > "$next/bridge/inbox.jsonl"
+    if [ "$action" = inbox ]; then echo new > "$next/bridge/inbox.jsonl"
+    else echo on > "$next/bridge/stop"
+    fi
+    if [ "$action" = stop-read ]; then
+      # Bound even a regression that reads the pipe before starting the child.
+      for ((i=0; i<30; i++)); do kill -0 "$pid" 2>/dev/null || break; /bin/sleep 0.02; done
+      exec 9>&-
     fi
   fi
   wait "$pid"; status=$?
@@ -635,6 +671,12 @@ STEP
   [ ! -f "$next/bridge/acting" ] || return 1
   case "$action" in
     accepted) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two' ] && grep -q '✅ 次へ' "$next/out" ;;
+    note-heredoc) [ "$status" = 0 ] && printf '%s\n' 'one; two' '  $three' | cmp -s - "$next/input" ;;
+    explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" ;;
+    title-dash|pause-input) [ "$status" = 0 ] && [ -f "$next/input" ] && [ ! -s "$next/input" ] ;;
+    stop-read)
+      elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
+      [ "$status" = 130 ] && [ -e "$next/input" ] && [ ! -e "$next/published" ] && [ "$elapsed" -le 500 ] ;;
     during|inbox)
       elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
       if [ -s "$next/backend" ] && ! kill -0 "$(cat "$next/backend")" 2>/dev/null &&
@@ -645,7 +687,8 @@ STEP
     *) [ "$status" = "$2" ] && [ ! -e "$next/received" ] && grep -q 'the --then step did not run' "$next/out" ;;
   esac
 }
-for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76'; do
+for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' \
+  'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else

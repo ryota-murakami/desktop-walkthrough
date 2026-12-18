@@ -2172,12 +2172,33 @@ finish_prepared_step() {
   prepared_pid=""
 }
 
+# cmd_ask forwards input only for a Note or page whose source is "-". Like cmd_note and
+# cmd_explain, skip option values (including a title of "-") and use the last source.
+prepared_step_reads_stdin() {
+  local kind="$1" src=""
+  case "$kind" in note|explain) shift ;; *) return 1 ;; esac
+  while [ "$#" -gt 0 ]; do
+    case "$kind:$1" in
+      note:--local|explain:--local) shift 2 || return 1 ;;
+      explain:--title|explain:--page|explain:--record) shift ;;
+      note:--title|note:--anchor|note:--width|note:--in|note:--match|note:--step|note:--replace|\
+        note:--place|note:--planned|note:--step-key|note:--step-expect) shift ;;
+      note:--keep|note:--first|explain:--replace|explain:--back) ;;
+      explain:--progress) return 1 ;;
+      *) src="$1" ;;
+    esac
+    shift || return 1
+  done
+  [ "$src" = - ]
+}
+
 # Pass argv directly to one dw command. The parent's baseline predates even a very fast reply.
 run_prepared_step() {
   local result=0
   prepared_step_status || { prepared_step_error "$?"; return $?; }
+  # Bash gives a background job /dev/null by default. Only the cancellable child reads a supplied stream.
   DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
-    perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" &
+    perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" < "$prepared_input" &
   prepared_pid=$!
   printf '%s\n' "$prepared_pid" > "$BRIDGE/acting.$$" && mv -f "$BRIDGE/acting.$$" "$BRIDGE/acting"
   while kill -0 "$prepared_pid" 2>/dev/null; do
@@ -2193,7 +2214,7 @@ run_prepared_step() {
 # an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
 # With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
-  local next_step=() has_step="" prepared_pid="" DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
+  local next_step=() has_step="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -2225,6 +2246,14 @@ cmd_ask() {
         if [ -z "$has_step" ]; then
           printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$*" >&2
           return 2
+        fi
+        if prepared_step_reads_stdin "$@"; then
+          # A background process group must never try to read from the user's terminal.
+          if [ -t 0 ]; then
+            echo "dw wait-user: --then $1 - needs redirected input. Fix: use a pipe, a heredoc or a Markdown file." >&2
+            return 2
+          fi
+          prepared_input=/dev/stdin
         fi
         next_step=("$@"); break ;;
       # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
