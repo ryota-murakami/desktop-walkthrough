@@ -6357,7 +6357,7 @@ cmd_end() {
 
 # End the walkthrough and close the terminals it opened; a terminal still running a command is left open
 cmd_clear() {
-  local d term_name
+  local d term_name close_status
   # The HUD must still show the demonstration while the final window closes.
   for d in "$DW_HOME"/term/*/; do
     [ -d "$d" ] || continue
@@ -6367,6 +6367,9 @@ cmd_clear() {
       continue
     fi
     ( cmd_term_close ) 2>&1 | sed 's/^/  /'
+    # Stop or renewed input ends the whole command. A busy terminal alone can stay open.
+    close_status=${PIPESTATUS[0]}
+    case "$close_status" in 75|130) return "$close_status" ;; esac
   done
   DW_END_CLEANUP_FAILED=0
   cmd_end >/dev/null || [ "$DW_END_CLEANUP_FAILED" = 1 ] || return 1

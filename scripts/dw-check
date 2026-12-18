@@ -2325,6 +2325,43 @@ else
   fail "dw term close of a window that is gone: Terminal not running '$not_running' | running '$running'"
 fi
 
+# Value: protects=Stop and a new message during dw clear (#91, #93)
+#   fails_when=the output filter hides the exit of dw term close and dw clear ends the walkthrough anyway
+#   seam=the real close and yield_to_user, with Terminal and HUD stand-ins
+#   no_claim=a physical key press or a real Terminal window
+clear_interrupted() {
+  DW_DEMONSTRATION=shown
+  demonstration_shown() { [ "$DW_DEMONSTRATION" = shown ]; }
+  hud_alive() { return 0; }
+  term_busy() { return 1; }
+  # The interruption happens while Terminal looks up the window, after the first gate.
+  term_exists() {
+    case "$interruption" in
+      stop) echo on > "$BRIDGE/stop" ;;
+      typing) : > "$DW_HOME/typing" ;;
+    esac
+  }
+  osascript() { : > "$DW_HOME/closed"; }
+  cmd_end() { : > "$DW_HOME/ended"; }
+  cmd_clear
+}
+for interruption in stop typing; do
+  # Arrange
+  clear_home="$scratch/clear-$interruption"
+  mkdir -p "$clear_home/term/main" "$clear_home/bridge"
+  echo 42 > "$clear_home/term/main/window"
+  case "$interruption" in stop) expected=130 ;; typing) expected=75 ;; esac
+  # Act
+  DW_HOME="$clear_home" in_dw clear_interrupted
+  # Assert
+  if [ "$code" = "$expected" ] && [ ! -e "$clear_home/ended" ] && [ ! -e "$clear_home/closed" ] &&
+    [ -f "$clear_home/term/main/window" ]; then
+    pass "dw clear leaves the walkthrough and its terminal open on $interruption (exit $expected)"
+  else
+    fail "dw clear on $interruption (exit $code): $out"
+  fi
+done
+
 # The lines of the bash file $1 where pgrep looks for a process by its exact name (-x) without -a, "<line>: <text>"
 # each. Why: macOS pgrep leaves out the processes it runs under unless -a is given, and the agent runs inside Terminal
 # or an IDE: dw term run once found no Terminal while its window answered. Comments are not calls. Run by the case below
