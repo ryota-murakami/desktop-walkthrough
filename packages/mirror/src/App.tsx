@@ -51,6 +51,9 @@ export function App() {
   const transcript = useTranscript()
   const live = useLive()
   const answers = useAnswers()
+  // Reset the Answers area for a new walkthrough, a request to show it or a new Prompt.
+  const answersKey =
+    answers && [answers.generation, answers.show?.request, answers.prompts.at(-1)?.id].join(':')
   const { ref: scrollRef, follow, pin } = useStickToBottom()
   const previousTranscriptRef = useRef<TranscriptDocument | undefined>(undefined)
 
@@ -75,12 +78,7 @@ export function App() {
           <p className="mirror-empty dim dim-inactive">Waiting for the session…</p>
         )}
       </div>
-      {answers && (
-        <AnswersArea
-          key={[answers.generation, answers.show?.request, answers.prompts.at(-1)?.id].join(':')}
-          document={answers}
-        />
-      )}
+      {answers && <AnswersArea key={answersKey} document={answers} />}
       <LiveArea live={live} />
       {answers?.question && <div className="question">{answers.question}</div>}
     </div>
