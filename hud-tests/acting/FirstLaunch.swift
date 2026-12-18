@@ -45,7 +45,9 @@ private func showFirstNote(in folder: String, hud: HUD) -> Bool {
     command.executableURL = URL(fileURLWithPath: "scripts/dw")
     command.arguments = ["note", "The first Note", "--title", "First"]
     try? FileManager.default.createSymbolicLink(atPath: "\(folder)/curl", withDestinationPath: "/usr/bin/false")
+    // The child has a fresh environment. Resolve jq from the test runner like the other dw checks.
     command.environment = ["PATH": "\(folder):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")",
+                           "DW_TOOLS": URL(fileURLWithPath: "scripts/test-tools").path,
                            "HOME": folder, "DW_HOME": folder, "DW_CONFIG": "\(folder)/config"]
     let output = Pipe()
     command.standardOutput = output
