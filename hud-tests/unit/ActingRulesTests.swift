@@ -200,9 +200,9 @@ func activityRuleTests(_ report: TestReport) {
     let actedAt = Date(timeIntervalSinceReferenceDate: 0)
 
     // Value: protects=other work 6 s after a dw action shows "Claude preparing" instead of ⚙ その他作業中;
-    //   fails_when=the bar falls back to その他作業中, or keeps saying Claude using Mac, once the hold ends;
+    //   fails_when=the bar falls back to その他作業中, or keeps saying Claude using Mac, after the demonstration ends;
     //   no_claim=that the HUD calls the rule (W29 does)
-    report.test("U71", "the bar says Claude preparing once the six-second hold after a dw action ends") { expect in
+    report.test("U71", "the bar says Claude preparing after a demonstration") { expect in
         // Arrange
         let now = actedAt.addingTimeInterval(6.0)
         // Act
@@ -212,18 +212,18 @@ func activityRuleTests(_ report: TestReport) {
         expect.equal(step.lastPerformingAt, actedAt, "the dw action is kept")
     }
 
-    // Value: protects=the hold after a dw action is as before: Claude using Mac, the border and 停止 stay for 6 s;
-    //   fails_when=the preparing state cuts the hold short, for other work or for a skill edit;
+    // Value: protects=only an explicit demonstration can keep the display on;
+    //   fails_when=the bar still shows acting for other work or a skill edit;
     //   no_claim=none beyond protects
-    report.test("U72", "the bar still says Claude using Mac within six seconds of a dw action") { expect in
+    report.test("U72", "the bar drops Claude using Mac as soon as a demonstration ends") { expect in
         // Arrange
-        let now = actedAt.addingTimeInterval(5.9)
+        let now = actedAt.addingTimeInterval(0.1)
         // Act
         let other = ActivityRule.step(raw: .other, lastPerformingAt: actedAt, now: now, bridge: true).shown
         let skill = ActivityRule.step(raw: .skill, lastPerformingAt: actedAt, now: now, bridge: true).shown
         let acting = ActivityRule.step(raw: .performing, lastPerformingAt: actedAt, now: now, bridge: true)
         // Assert
-        expect.equal([other, skill], [.performing, .performing], "other work and a skill edit 5.9 s after a dw action")
+        expect.equal([other, skill], [.preparing, .skill], "other work and a skill edit immediately after a demonstration")
         expect.equal(acting.shown, .performing, "a dw action")
         expect.equal(acting.lastPerformingAt, now, "a dw action is remembered at its own moment")
     }
@@ -473,57 +473,57 @@ func activityRuleTests(_ report: TestReport) {
     //   no_claim=file reading in HUD.swift (verified in hud-acting-check)
     report.test("U143", "ActivityRule.raw distinguishes thinking, running tools, skill edits, waiting and dw actions") { expect in
         // Arrange & Act
-        let acting = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "other", actedSinceTool: true, narratedSinceTool: false, recentWithoutBridge: false, askOpen: false)
-        let thinking = ActivityRule.raw(stopped: false, busy: true, toolRunning: false, toolClass: "other", actedSinceTool: true, narratedSinceTool: true, recentWithoutBridge: false, askOpen: false)
-        let runningOther = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "other", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: false, askOpen: false)
-        let runningSkill = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "skill", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: false, askOpen: false)
-        let runningWait = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "waiting", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: false, askOpen: false)
-        let idle = ActivityRule.raw(stopped: false, busy: false, toolRunning: false, toolClass: "other", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: false, askOpen: false)
-        let stopped = ActivityRule.raw(stopped: true, busy: true, toolRunning: true, toolClass: "other", actedSinceTool: true, narratedSinceTool: true, recentWithoutBridge: false, askOpen: false)
+        let acting = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "other", demonstrating: true, askOpen: false)
+        let thinking = ActivityRule.raw(stopped: false, busy: true, toolRunning: false, toolClass: "other", demonstrating: false, askOpen: false)
+        let runningOther = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "other", demonstrating: false, askOpen: false)
+        let runningSkill = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "skill", demonstrating: false, askOpen: false)
+        let runningWait = ActivityRule.raw(stopped: false, busy: true, toolRunning: true, toolClass: "waiting", demonstrating: false, askOpen: false)
+        let idle = ActivityRule.raw(stopped: false, busy: false, toolRunning: false, toolClass: "other", demonstrating: false, askOpen: false)
+        let stopped = ActivityRule.raw(stopped: true, busy: true, toolRunning: true, toolClass: "other", demonstrating: true, askOpen: false)
         // Assert
         expect.equal([acting, thinking, runningOther, runningSkill, runningWait, idle, stopped],
                      [.performing, .thinking, .other, .skill, .waiting, .waiting, .stopped],
                      "raw activities across running, thinking, tool classes, idle and stopped")
     }
 
-    // Value: protects=with an older Bridge (toolRunning == nil), every state matches the pre-issue-15 rule;
+    // Value: protects=with an older Bridge (toolRunning == nil), demonstrations still require approval;
     //   fails_when=an older Bridge without tools: true returns .thinking or breaks no-bridge fallback;
     //   no_claim=reading tools: true from state.json (HUD.swift / Mirror.swift)
-    report.test("U144", "ActivityRule.raw preserves legacy behavior when toolRunning is nil (older Bridge or no Bridge)") { expect in
+    report.test("U144", "ActivityRule.raw requires a demonstration to show acting when toolRunning is nil (older Bridge or no Bridge)") { expect in
         // Arrange & Act
-        let legacyNarrated = ActivityRule.raw(stopped: false, busy: true, toolRunning: nil, toolClass: "other", actedSinceTool: false, narratedSinceTool: true, recentWithoutBridge: false, askOpen: false)
-        let legacyOther = ActivityRule.raw(stopped: false, busy: true, toolRunning: nil, toolClass: "other", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: false, askOpen: false)
-        let noBridgeActed = ActivityRule.raw(stopped: false, busy: nil, toolRunning: nil, toolClass: "", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: true, askOpen: false)
-        let noBridgeAsk = ActivityRule.raw(stopped: false, busy: nil, toolRunning: nil, toolClass: "", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: false, askOpen: true)
-        let noBridgeIdle = ActivityRule.raw(stopped: false, busy: nil, toolRunning: nil, toolClass: "", actedSinceTool: false, narratedSinceTool: false, recentWithoutBridge: false, askOpen: false)
+        let legacyDemonstration = ActivityRule.raw(stopped: false, busy: true, toolRunning: nil, toolClass: "other", demonstrating: true, askOpen: false)
+        let legacyOther = ActivityRule.raw(stopped: false, busy: true, toolRunning: nil, toolClass: "other", demonstrating: false, askOpen: false)
+        let noBridgeActed = ActivityRule.raw(stopped: false, busy: nil, toolRunning: nil, toolClass: "", demonstrating: true, askOpen: false)
+        let noBridgeAsk = ActivityRule.raw(stopped: false, busy: nil, toolRunning: nil, toolClass: "", demonstrating: false, askOpen: true)
+        let noBridgeIdle = ActivityRule.raw(stopped: false, busy: nil, toolRunning: nil, toolClass: "", demonstrating: false, askOpen: false)
         // Assert
-        expect.equal([legacyNarrated, legacyOther, noBridgeActed, noBridgeAsk, noBridgeIdle],
+        expect.equal([legacyDemonstration, legacyOther, noBridgeActed, noBridgeAsk, noBridgeIdle],
                      [.performing, .other, .performing, .waiting, .other],
                      "older Bridge and no-Bridge raw states")
     }
 
-    // Value: protects=a brief dw say that began and ended between refreshes counts its 6 s hold from actedAt (performing at 1 s, preparing at 7 s);
+    // Value: protects=a brief dw say that began and ended between refreshes leaves the Mac with the user;
     //   fails_when=actedAt is ignored when raw is .thinking, or a stale actedAt from before waiting/stopped leaks into the next turn;
     //   no_claim=how long the model itself takes to respond
-    report.test("U145", "ActivityRule.step holds performing for 6 s from actedAt even when the dw say tool call already ended") { expect in
+    report.test("U145", "ActivityRule.step shows preparing after dw say, then clears preparing at a wait") { expect in
         // Arrange: dw say wrote narration at t=0 and its tool call ended before the refresh
         let sayAt = Date(timeIntervalSinceReferenceDate: 100)
         let prevWait = sayAt.addingTimeInterval(-10)
-        // Act: 1 s later (still within 6 s hold), 7 s later (past hold), and after a wait ends the stretch
+        // Act: 1 s later, 7 s later, and after a wait ends the stretch
         let at1s = ActivityRule.step(raw: .thinking, lastPerformingAt: nil, actedAt: sayAt, lastEndedAt: prevWait, now: sayAt.addingTimeInterval(1), bridge: true)
         let at7s = ActivityRule.step(raw: .thinking, lastPerformingAt: at1s.lastPerformingAt, actedAt: sayAt, lastEndedAt: at1s.lastEndedAt, now: sayAt.addingTimeInterval(7), bridge: true)
         let waited = ActivityRule.step(raw: .waiting, lastPerformingAt: at7s.lastPerformingAt, actedAt: sayAt, lastEndedAt: at7s.lastEndedAt, now: sayAt.addingTimeInterval(10), bridge: true)
         let afterWait = ActivityRule.step(raw: .thinking, lastPerformingAt: waited.lastPerformingAt, actedAt: sayAt, lastEndedAt: waited.lastEndedAt, now: sayAt.addingTimeInterval(12), bridge: true)
         // Assert
         expect.equal([at1s.shown, at7s.shown, waited.shown, afterWait.shown],
-                     [.performing, .preparing, .waiting, .thinking],
-                     "1 s after dw say -> performing, 7 s -> preparing, wait -> waiting, next turn thinking -> thinking")
+                     [.preparing, .preparing, .waiting, .thinking],
+                     "1 s after dw say -> preparing, 7 s -> preparing, wait -> waiting, next turn thinking -> thinking")
     }
 
-    // Value: protects=60 s replay at 0.25 s refreshes after a dw say with no tool call shows performing for 6 s (±0.25 s) and preparing for the rest;
-    //   fails_when=performing stays stuck for all 60 s or ends early;
+    // Value: protects=60 s replay at 0.25 s refreshes after a dw say with no tool call shows preparing throughout;
+    //   fails_when=the bar says Claude using Mac for even one tick;
     //   no_claim=how long the model itself takes to respond
-    report.test("U146", "replayed at 0.25 s refreshes, dw say then 60 s thinking shows performing for 6 s and preparing for the rest") { expect in
+    report.test("U146", "replayed at 0.25 s refreshes, dw say then 60 s thinking shows preparing throughout") { expect in
         // Arrange
         let t0 = Date(timeIntervalSinceReferenceDate: 200)
         var lastPerforming: Date? = nil
@@ -535,7 +535,7 @@ func activityRuleTests(_ report: TestReport) {
         for tick in 0..<240 {
             let elapsed = Double(tick) * 0.25
             let now = t0.addingTimeInterval(elapsed)
-            let raw = ActivityRule.raw(stopped: false, busy: true, toolRunning: false, toolClass: "other", actedSinceTool: false, narratedSinceTool: true, recentWithoutBridge: false, askOpen: false)
+            let raw = ActivityRule.raw(stopped: false, busy: true, toolRunning: false, toolClass: "other", demonstrating: false, askOpen: false)
             let step = ActivityRule.step(raw: raw, lastPerformingAt: lastPerforming, actedAt: t0, lastEndedAt: lastEnded, now: now, bridge: true)
             lastPerforming = step.lastPerformingAt
             lastEnded = step.lastEndedAt
@@ -545,10 +545,10 @@ func activityRuleTests(_ report: TestReport) {
                 if firstPreparingAt == nil { firstPreparingAt = elapsed }
             }
         }
-        // Assert: ticks 0..23 (0.00..5.75 s) are performing (24 ticks), ticks 24..239 (6.00..59.75 s) are preparing (216 ticks)
-        expect.equal(performingTicks, 24, "performing ticks during first 6 s")
-        expect.equal(preparingTicks, 216, "preparing ticks during remaining 54 s")
-        expect.near(firstPreparingAt ?? -1, 6.0, within: 0.25, "moment preparing starts")
+        // Assert
+        expect.equal(performingTicks, 0, "a narration alone never takes the Mac")
+        expect.equal(preparingTicks, 240, "preparing ticks")
+        expect.near(firstPreparingAt ?? -1, 0, within: 0.01, "moment preparing starts")
     }
 
     // Value: protects=short 1 s tool calls alternating with 1 s thinking for 20 s never flicker the badge;
@@ -631,20 +631,20 @@ func activityRuleTests(_ report: TestReport) {
                      "narrow-bar badge mapping for preparing (no tool, tool running, legacy) and non-preparing states")
     }
 
-    // Value: protects=a long-running dw action (>6 s) and an older Bridge (toolRunning == nil) keep a full 6 s hold after performing ends;
-    //   fails_when=case .performing pins lastPerformingAt to actedAt instead of now so the hold vanishes after a >6 s action;
+    // Value: protects=a long-running dw action (>6 s) and an older Bridge (toolRunning == nil) give back the Mac at the end;
+    //   fails_when=an old action revives a demonstration;
     //   no_claim=none beyond protects
-    report.test("U151", "a long dw action (>6 s) keeps its six-second hold after performing ends") { expect in
+    report.test("U151", "a long dw action (>6 s) gives back the Mac immediately at the end") { expect in
         // Arrange: dw front touched activity-action at t=0 and kept running (.performing) through t=8
         let startedAt = Date(timeIntervalSinceReferenceDate: 600)
         let prevWait = startedAt.addingTimeInterval(-10)
-        // Act: still performing at t=8, then ends at t=8.25 (.thinking), and passes 6 s hold at t=14.25
+        // Act: still performing at t=8, then ends at t=8.25 (.thinking), and still thinking at t=14.25
         let at8s = ActivityRule.step(raw: .performing, lastPerformingAt: startedAt, actedAt: startedAt, lastEndedAt: prevWait, now: startedAt.addingTimeInterval(8), bridge: true)
         let rightAfter = ActivityRule.step(raw: .thinking, lastPerformingAt: at8s.lastPerformingAt, actedAt: startedAt, lastEndedAt: at8s.lastEndedAt, now: startedAt.addingTimeInterval(8.25), bridge: true)
         let pastHold = ActivityRule.step(raw: .thinking, lastPerformingAt: rightAfter.lastPerformingAt, actedAt: startedAt, lastEndedAt: rightAfter.lastEndedAt, now: startedAt.addingTimeInterval(14.25), bridge: true)
         // Assert
-        expect.equal([at8s.shown, rightAfter.shown, pastHold.shown], [.performing, .performing, .preparing],
-                     "performing at 8 s, still performing 0.25 s after ending, preparing after 6 s hold")
+        expect.equal([at8s.shown, rightAfter.shown, pastHold.shown], [.performing, .preparing, .preparing],
+                     "performing at 8 s, preparing 0.25 s after ending and at 14.25 s")
     }
 }
 
@@ -832,13 +832,13 @@ func actingFollowupTests(_ report: TestReport) {
     //   even when no refresh observed .waiting in between;
     //   fails_when=turnChanged carries lastPerformingAt or a previous-turn actedAt into the new turn;
     //   no_claim=state.json parsing (HUD/Mirror)
-    report.test("U234", "a new turn starting within one refresh drops the previous turn's six-second acting hold") { expect in
+    report.test("U234", "a new turn starting within one refresh drops the previous turn's preparing state") { expect in
         // Arrange: previous turn acted at t=0, new turn started at t=1.0, refresh runs at t=1.2
         let oldActed = Date(timeIntervalSinceReferenceDate: 1000)
         let newTurnAt = oldActed.addingTimeInterval(1.0)
         let now = oldActed.addingTimeInterval(1.2)
-        // Act: new turn is .other or .thinking with old actedAt -> must NOT hold performing;
-        //      new turn with a fresh action at t=1.1 -> keeps performing
+        // Act: new turn is .other or .thinking with old actedAt -> cannot keep preparing;
+        //      new turn with a fresh action at t=1.1 -> shows preparing
         let newOther = ActivityRule.step(raw: .other, lastPerformingAt: oldActed, actedAt: oldActed, lastEndedAt: nil,
                                          now: now, bridge: true, turnChanged: true, turnStartedAt: newTurnAt)
         let newThinking = ActivityRule.step(raw: .thinking, lastPerformingAt: oldActed, actedAt: oldActed, lastEndedAt: nil,
@@ -849,7 +849,7 @@ func actingFollowupTests(_ report: TestReport) {
         expect.equal(newOther.shown, .other, "new turn .other drops previous turn's hold")
         expect.equal(newOther.lastPerformingAt, nil, "new turn clears prior lastPerformingAt")
         expect.equal(newThinking.shown, .thinking, "new turn .thinking drops previous turn's hold")
-        expect.equal(freshActed.shown, .performing, "new turn with action at >= turnStartedAt shows performing")
+        expect.equal(freshActed.shown, .preparing, "new turn with action at >= turnStartedAt shows preparing")
     }
 
     // Value: protects=the compact ownership mark shows beside the stop button iff the agent has the Mac,

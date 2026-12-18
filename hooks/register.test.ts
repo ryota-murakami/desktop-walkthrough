@@ -2723,6 +2723,12 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
 test('only the commands that act on another app are named as waiting while the person types', () => {
   // Arrange
   const acting = [
+    // Issue 103. A quoted here-document cannot hide the click on the next line.
+    "cat > /tmp/p.md <<'EOF'\nIt's a note\nEOF\nagent-desktop click @e1",
+    // A substitution inside the Note leaves its --code on that Note.
+    '"$DW" note "$(cat x.md)" --code a.ts:3',
+    // command runs dw with the quoted name of the action.
+    "command dw 'front' w-42",
     'agent-desktop click @e1',
     '$DW ad click @e1',
     'DW=~/.claude/skills/desktop-walkthrough/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
@@ -2767,6 +2773,10 @@ test('only the commands that act on another app are named as waiting while the p
     'echo "done: `$DW front w-42`"',
   ]
   const showing = [
+    // Issue 103. An example in a file runs no click.
+    "cat > /tmp/p.md <<'EOF'\nagent-desktop click @e1 で押します\nEOF\n$DW explain /tmp/p.md",
+    // A sentence that follows a test runner runs no agent-desktop.
+    'pnpm test; $DW say "agent-desktop で確認します"',
     '$DW say "答えを右のページに出しました"',
     '~/.claude/skills/desktop-walkthrough/scripts/dw say "次へ進みます" 2>&1 | tail -1',
     '$DW step "答えの節"',
@@ -2798,6 +2808,229 @@ test('only the commands that act on another app are named as waiting while the p
   // Assert
   expect(actingResults).toEqual(acting.map(() => true))
   expect(showingResults).toEqual(showing.map(() => false))
+})
+
+// Value: protects=issue 103: the reader takes a command line as the shell takes it where it once did not: the body
+//   of a here-document is no command line (with a plain delimiter only its substitutions run), a substitution
+//   does not end the command it stands in, a wrapper's program is the word the wrapper runs, and the text of a
+//   line is looked at only when what it runs cannot be read off its words;
+//   fails_when=an apostrophe in a here-document's body hides the click behind it, a file written through a
+//   here-document or a sentence elsewhere on the line makes a page wait (the five rows of the issue's table,
+//   and the four points its comment of 2026-12-17 left open), a Note's --code behind a substitution is not
+//   seen, `env printf '%s\n' dw front` is taken for dw, or one of the commands that did wait stops waiting
+//   (a shell that reads the body or a script, a `<<` that opens no here-document, a shell right behind a
+//   wrapper's option);
+//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check); a script file that is made
+//   and then run by its path, an alias and a function (a program made at run time is not followed)
+test('a here-document, a substitution, a wrapper and a sentence elsewhere on the line are read as the shell takes them', () => {
+  // Arrange
+  const acting = [
+    // Quoting the delimiter with $'…' cannot hide the click that follows.
+    "cat <<$'EOF'\ntext\nEOF\nagent-desktop click @e1",
+    // A step named --title cannot consume the real --code flag.
+    '$DW note a.md --step "--title" --code a.ts:3 --in w-42',
+    // A plain delimiter: an apostrophe in the body opens no quote
+    "cat > /tmp/p.md <<EOF\nIt's a note\nEOF\nagent-desktop click @e1",
+    "cat > /tmp/p.md <<-EOF\n\tIt's a note\n\tEOF\nagent-desktop click @e1",
+    // What the shell runs inside such a body are its substitutions
+    'cat <<EOF\n$(agent-desktop click @e1)\nEOF',
+    'cat <<EOF\nwindow: `$DW front w-42`\nEOF',
+    // A shell that reads the body, or the file made from it, runs it
+    'bash <<EOF\n$DW front w-42\nEOF',
+    "sh <<'EOF'\nagent-desktop click @e1\nEOF",
+    'cat > run.sh <<EOF\n$DW front w-42\nEOF\nbash run.sh',
+    // `<<` that opens no here-document: the lines behind it are commands
+    'echo $((1 << 2))\nagent-desktop click @e1',
+    // $'…': a backslash keeps the quote inside the string, so the command behind it is read
+    "printf $'It\\'s\\n'; agent-desktop click @e1",
+    // The words behind a substitution stay with the command
+    '$DW note `cat x.md` --code a.ts:3',
+    '"$DW" note --title "$(head -1 x.md)" x.md --code=a.ts:3',
+    // A program whose path begins with a substitution or a variable is read by its last part
+    '"$(git rev-parse --show-toplevel)/scripts/dw" front w-42',
+    '"$HOME/.claude/skills/desktop-walkthrough/scripts/dw" press Return --in w-42',
+    // A process substitution's command runs
+    'diff <(agent-desktop snapshot) /tmp/before.txt',
+    // Wrappers: the program is the word the wrapper runs
+    'sudo -E bash -c "dw front w-42"',
+    'sudo -u me env LANG=C dw front w-42',
+    'caffeinate -i "$DW" press Return --in w-42',
+    'timeout 5 agent-desktop wait --text OK',
+    'nice -n 5 "$DW" ad click @e1',
+    'xargs -I {} "$DW" front {}',
+    'npx -y agent-desktop@1.4.1 click @e1',
+    'pnpm dlx agent-desktop click @e1',
+    'pnpm exec dw front w-42',
+    // What runs cannot be read: the text is looked at
+    'AD=agent-desktop; "$AD" click @e1',
+    "echo 'dw front w-42' | bash",
+    'bash -c "$CMD"; echo agent-desktop',
+    'bash -c "bash -c \\"bash -c \\\\\\"bash -c \\\\\\\\\\\\\\"dw front w-42\\\\\\\\\\\\\\"\\\\\\"\\""',
+    // A text that ends inside a quote: the reader took a quote where the shell takes none, or the line does not run
+    "echo 'it never ends\nagent-desktop click @e1",
+    'echo "it never ends; $DW front w-42',
+    // The outside review of this change (each of these ran its command past the reader's first form)
+    // A wrapper's own word that cannot be a program's name is passed over: a time, a brace, a word of the shell
+    'timeout .5s agent-desktop snapshot',
+    'time { agent-desktop snapshot; }',
+    'time while ! agent-desktop wait --text OK; do sleep 1; done',
+    // $'…' is read as the shell decodes it: \n is a new line, and a command stands behind it
+    "bash -c $'set -e\\nagent-desktop click @e1'",
+    "bash -c $'\\x61gent-desktop click @e1'",
+    // A new line inside a substitution is not the end of the line whose here-document is open
+    'printf \'%s\\n\' <<EOF "$(\n  agent-desktop snapshot\n)"\nignored\nEOF',
+    // The parenthesis behind a case's pattern does not end the substitution
+    'cat <<EOF\n$(case "$OSTYPE" in darwin*) agent-desktop snapshot;; esac)\nEOF',
+    'echo "$(case "$OSTYPE" in darwin*) agent-desktop snapshot;; (linux*) true;; esac)"',
+    // `<<` in arithmetic opens no here-document, also when a later line is its "delimiter"
+    'echo "$((1 << 2))"\nagent-desktop snapshot\ncat <<\'EOF\'\n2\nEOF',
+    '((n = 1 << 2))\nagent-desktop snapshot\ncat <<\'EOF\'\n2\nEOF',
+    // An apostrophe in a comment opens no quote
+    'bash -c "# Capture Finder\'s window\nagent-desktop snapshot\n# Leave the user\'s focus alone"',
+    "# Finder's window\nagent-desktop snapshot # the user's focus",
+    // A shell's options are read as the shell reads them
+    'bash -s -- -c snapshot <<\'EOF\'\nagent-desktop "$2"\nEOF',
+    'bash -eu -o pipefail -c "dw front w-42"',
+    'bash -c -- "dw front w-42"',
+    // source runs its input in the shell at hand
+    "bash -c 'source /dev/stdin' <<'EOF'\nagent-desktop snapshot\nEOF",
+    // env -S splits a text into the command it runs
+    'env -S "agent-desktop click @e1"',
+    'env -S"$DW front w-42" extra',
+    // A function's body is read where it is written
+    'function press { agent-desktop press Return; }; press',
+    // A here-document whose delimiter's line is missing: its lines are read as what they may be
+    'cat <<EOF\nnote\nagent-desktop click @e1',
+    'cat <<EOF\nfirst\nEOF\ncat <<EOF\nsecond, never ended\nagent-desktop click @e1',
+    // A quote that is left open inside a body's substitution: the text is looked at
+    "cat <<EOF\n$(echo it's; agent-desktop click @e1)\nEOF",
+    // A # inside a word begins no comment
+    'curl -s http://localhost:3000/#top && agent-desktop click @e1',
+    // A Note's --code in a text that cannot be read
+    "echo '$DW note a.md --code a.ts:3' | sh",
+    // -s: the shell is taken to read its input, also with -c
+    "bash -s -c 'printf ready' <<'EOF'\nagent-desktop snapshot\nEOF",
+    // A word the shell reads before a command
+    'coproc agent-desktop click @e1',
+    // The second outside review of this change
+    // A case whose patterns stand on the lines behind its first
+    'echo $(case x in\n  x) agent-desktop snapshot ;;\nesac)',
+    // A comment inside a backtick substitution ends where the substitution does
+    'echo `printf ready # capture`; agent-desktop snapshot',
+    // -S counts among env's own options, not among the words of the program it runs
+    "env agent-desktop type -- @s1:e1 '-Save as draft'",
+    'env -S dw front w-42',
+    // A backslash joins two lines, also in a text that cannot be read word by word
+    'bash <<EOF\ndw \\\n  front w-42\nEOF',
+    "bash -s -c 'dw \\\n  front w-42'",
+    // Arithmetic behind a word of the shell
+    "if ((1 << 2)); then\n  agent-desktop snapshot\nfi\ncat <<'EOF'\n2\nEOF",
+    // Behind a plain delimiter a backslash joins the delimiter's own line too
+    "cat <<EOF\nlabel\nEO\\\nF\nagent-desktop snapshot\ncat <<'EXAMPLE'\nEOF\nEXAMPLE",
+    // A Note's --code far behind its name, in a text that cannot be read
+    `printf '%s\\n' "dw note '${'x'.repeat(2020)}' --code a.ts:3 --in w-42" | bash`,
+    // A flag an expansion may put there at run time
+    'ref=a.ts:3; dw note /tmp/note.md ${ref:+--code="$ref"}',
+  ]
+  const showing = [
+    // Even an empty quoted delimiter opens a literal here-document, ending at a blank line.
+    "cat <<''\nagent-desktop click @e1\n\n$DW say done",
+    // cmd_note takes the next word as a title even when the title equals the flag.
+    '$DW note "$(cat a.md)" --title "--code"',
+    // A plain delimiter: the body's lines are text
+    "cat > /tmp/p.md <<EOF\nagent-desktop click @e1 で押します\nIt's a note\ndw front w-42\nEOF\n$DW explain /tmp/p.md",
+    'git commit -m "$(cat <<EOF\nfix: dw front waits\n\nagent-desktop click is held\nEOF\n)"',
+    "cat > /tmp/p.md <<-EOF\n\tagent-desktop click @e1 で押します\n\tEOF\n$DW explain /tmp/p.md",
+    // $'…' with an escaped quote is one string
+    "printf $'It\\'s the \"dw front w-42\" line\\n'",
+    // A substitution a backslash takes out runs nothing
+    'cat <<EOF\n\\$(agent-desktop click @e1) and \\`dw front w-42\\`\nEOF',
+    // The words behind a substitution stay with the command that prints them
+    'echo "$(date) agent-desktop click @e1"',
+    'echo $(date) dw front w-42',
+    '$DW note "$(cat x.md)" --title "--code の使い方"',
+    '$DW say "$(cat line.txt)" && $DW step "次の節"',
+    // A shell whose text is read in full: a sentence elsewhere on the line is no command
+    "bash -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
+    "bash -lc 'printf ready'; printf '%s\\n' 'dw front w-42'",
+    "bash -c '$DW say \"agent-desktop で確認します\"'",
+    'eval "$DW say \\"dw press を使います\\""',
+    // A wrapper runs the first word that is no option of its own: the words behind that are the program's
+    "env printf '%s\\n' dw front",
+    'timeout 5 printf "%s\\n" dw front w-42',
+    'sudo -u me printf "%s\\n" agent-desktop',
+    'nice pnpm test --grep "agent-desktop click"',
+    // A switch that takes no value leaves printf as the program. dw and front are still its arguments.
+    "env -i printf '%s\\n' dw front",
+    "env -- printf '%s\\n' dw front",
+    "command -p printf '%s\\n' dw front",
+    "sudo -E printf '%s\\n' dw front",
+    // A file argument and the sentence in the next command are separate.
+    "bash run.sh; printf '%s\\n' 'dw front w-42'",
+    // A program whose path's last part is written out is read by it
+    '"$HOME/bin/vitest" run -t "dw front w-42"',
+    '"$(pwd)/node_modules/.bin/vitest" run -t "agent-desktop click"',
+    // The outside review of this change: a comment names a command, and its apostrophe opens no quote
+    "# No need for agent-desktop here, don't touch the UI\nprintf '%s\\n' ready",
+    'echo ok # agent-desktop click @e1',
+    // In a here-document's body a double quote and an apostrophe are characters like any other
+    'cat > n.md <<EOF\nHe said "it\'s the dw front w-42 command"\nEOF\n$DW explain n.md',
+    'env -S "printf ready" dw front',
+    // The second outside review of this change
+    // A comment is no text to look at, also on a line that runs what cannot be read
+    'source .venv/bin/activate # agent-desktop snapshot is optional',
+    // The words behind the text env splits are passed on as they are
+    "env -S 'printf %s\\n' '; agent-desktop snapshot'",
+    // A Note in a text that cannot be read, and --code in the command behind it
+    "echo 'dw note a.md; echo --code' | sh",
+    // A word in single quotes that names --code and a variable
+    "dw note 'Use `$DW` and `--code` here.'",
+    "bash -o pipefail -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
+    'echo "$(case x in a) echo one;; esac) agent-desktop click @e1"',
+  ]
+
+  // Act
+  const actingResults = acting.map((command) => waitsWhileTyping(command))
+  const showingResults = showing.map((command) => waitsWhileTyping(command))
+
+  // Assert
+  expect(actingResults).toEqual(acting.map(() => true))
+  expect(showingResults).toEqual(showing.map(() => false))
+})
+
+// Value: protects=issue 103: a command line of any length is read once, in time: the hook that asks has ten
+//   seconds, and is asked of every Bash call of every session;
+//   fails_when=a line with very many commands in a substitution overflows the stack (the commands of an inner
+//   text were spread into one call), or a long text that names `dw note` over and over is read again from each
+//   of them (the pattern for a Note's --code ran before the line was read, and took three seconds), or every
+//   here-document whose delimiter's line is missing reads the rest of the text (fifteen seconds for 40,000);
+//   no_claim=the time on another machine: the limit is three times what these lines take in this runner, and
+//   a fifth of what the slowest of the three defects took
+test('a very long command line is read without an overflow and within three seconds', () => {
+  // Arrange
+  // Each line consists of a continuation alone. Looking from every one to the end takes quadratic time.
+  const manyContinuations = 'cat <<EOF\n' + '\\\n'.repeat(20_000) + 'agent-desktop click\nEOF'
+  const manyCommands = `cat <<EOF\n$(:${';:'.repeat(125_000)})\nEOF`
+  const manyNotes = `cat <<'EOF'\n${'dw note '.repeat(25_000)}\nEOF`
+  const manyNotesUnreadable = `${'dw note '.repeat(25_000)}| sh`
+  const manyDelimiters = Array.from({ length: 20_000 }, (_, at) => `cat <<D${at}`).join('\n')
+  const manyDelimitersAndAJoinedLine = `echo a \\\n b\n${manyDelimiters}`
+
+  // Act
+  const startedAt = performance.now()
+  const results = [
+    waitsWhileTyping(manyContinuations),
+    waitsWhileTyping(manyCommands),
+    waitsWhileTyping(manyNotes),
+    waitsWhileTyping(manyNotesUnreadable),
+    waitsWhileTyping(manyDelimiters),
+    waitsWhileTyping(manyDelimitersAndAJoinedLine),
+  ]
+  const elapsed = performance.now() - startedAt
+
+  // Assert
+  expect(results).toEqual([false, false, false, false, false, false])
+  expect(elapsed).toBeLessThan(3000)
 })
 
 // Value: protects=issue 96: while the person types, a `dw say` and a file written into the record folder run at
@@ -4266,4 +4499,96 @@ test('after Stop a command that acts gets the stop line, and no rules are handed
   )
   expect(h.appended).toEqual([])
   expect(rulesRecordOf(h)).toBeUndefined()
+})
+
+// Value: protects=issue 136: read each result before another GUI action. A loop pasted into the Name Box
+//   and discarded the errors from every click after it;
+//   fails_when=the owner can run the loop, redirect dw output to /dev/null, or start an action before refusal;
+//   seam=the Bridge's tool.call hook and the commands that reached the engine;
+//   no_claim=where a paste would land (focus-before-paste asks the agent to verify that)
+test('the Bridge refuses repeated GUI actions and discarded dw output before Bash runs', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const refused = [
+    'for x in a b; do "$DW" press cmd+v --in w-1 >/dev/null 2>&1; done',
+    // Loop membership is enough, even when every stream stays visible.
+    'for x in a b; do "$DW" press cmd+v --in w-1; done',
+    'while read y; do command "$DW" click-xy "394,$y" --in w-1; done',
+    'until "$DW" ad wait 500; do echo waiting; done',
+    'time while true; do dw ad snapshot; done',
+    'for x in a b; do echo "$(env LANG=C "$DW" ad set-value @s1:e1 "$x")"; done',
+    'for a in 1 2; do for b in 3 4; do echo "$b"; done; dw press return --in w-1; done',
+    "bash -c 'while true; do dw ad mouse-click --xy 5,6; done'",
+    'for x in a b; do bash -c "dw press return --in w-1"; done',
+    // A direct discard on dw is enough without a loop. Keep front, trailing and joined operators.
+    '2>/dev/null /a/scripts/dw say ready',
+    '"$DW" press return --in w-1> /dev/null',
+    '$DW say ready &>"/dev/null"',
+    '$DW ad snapshot >> /dev/null',
+    'env LANG=C dw windows 2>| /dev/null',
+    "bash -c 'dw windows' >/dev/null",
+    // A redirect on the complete group affects the command in it.
+    '(dw windows) >/dev/null',
+    '{ dw say ready; } >/dev/null',
+    'for x in a b; do dw say "$x"; done >/dev/null',
+  ]
+  const reason =
+    'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.'
+
+  // Act
+  const answers = await Promise.all(refused.map((command) => $.tool.call({ tool: 'Bash', command } as never)))
+
+  // Assert
+  expect(h.ran).toEqual([])
+  expect(answers.map(refusalOf)).toEqual(refused.map(() => reason))
+})
+
+// Value: protects=issue 136: only the command in a loop or with its own discarded output is held;
+//   fails_when=a sentence, another command's redirection, a past loop or a different session blocks a valid call;
+//   no_claim=runtime aliases or commands in a file
+test('a single action after a loop, command examples and unrelated redirects still run', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const allowed = [
+    'for x in a b; do echo "$x"; done; dw press return --in w-1',
+    'while read line; do dw say "$line"; done',
+    'true >/dev/null && "$DW" ad snapshot --surface focused --window-id w-1',
+    'dw windows; printf ready >/dev/null',
+    'dw say "for x in a b; do dw press return >/dev/null; done"',
+    'dw say ">/dev/null"',
+    'dw say 2">/dev/null"',
+    '(printf ready) >/dev/null; dw windows',
+    '{ printf ready; } >/dev/null; dw windows',
+    'dw windows </dev/null',
+    'dw windows > /dev/null.log',
+    "cat <<'EOF'\nfor x in a b; do dw press cmd+v >/dev/null; done\nEOF\ndw say done",
+    'echo ok # for x in a b; do dw press return >/dev/null; done',
+  ]
+
+  // Act
+  const answers = await Promise.all(allowed.map((command) => $.tool.call({ tool: 'Bash', command } as never)))
+  h.writeFile(`${h.bridge}/owner`, 'another-session\n')
+  const other = await $.tool.call({ tool: 'Bash', command: 'dw windows >/dev/null' } as never)
+
+  // Assert
+  expect(answers.map(refusalOf)).toEqual(allowed.map(() => undefined))
+  expect(refusalOf(other)).toBeUndefined()
+  expect(h.ran.length).toBe(allowed.length + 1)
+})
+
+// Value: protects=issue 136: after Stop no advice may tell the agent to try the GUI action again;
+//   fails_when=the refusal for a loop overrides Stop; no_claim=an action that already ran
+test('Stop takes precedence over the instruction to run one GUI action at a time', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/stop`, 'on')
+
+  // Act
+  const result = await $.tool.call({ tool: 'Bash', command: '$DW press return --in w-1 >/dev/null' } as never)
+
+  // Assert
+  expect(refusalOf(result)).toBe(
+    'desktop-walkthrough: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.',
+  )
+  expect(h.ran).toEqual([])
 })

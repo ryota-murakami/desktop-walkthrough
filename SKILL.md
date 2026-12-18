@@ -10,7 +10,7 @@ The user watches the screen, not the chat. Every action is visible, announced be
 
 `DW` is `scripts/dw` in this plugin's folder (`~/.claude/skills/desktop-walkthrough` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
 
-Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and the idle terminals it opened), report what it printed, and stop.
+Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and the idle terminals it opened). If closing a window needs a demonstration, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying. Report the result and stop.
 
 ## The HUD
 
@@ -25,7 +25,7 @@ Each surface has one job. Put each thing on the surface that fits it.
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
 | Mirror | the conversation, and the input box the user writes to you in | nothing: the bridge fills it |
 
-- **Whose turn.** While `dw` narrates or acts, the Mac is yours (blue screen border, stop button); otherwise it is the user's. Keep walkthrough actions and checks in separate tool calls; act in tight stretches; after any user turn, begin with `$DW say` then `$DW front <window>` (if `dw press`/`dw click-xy` refuses focus twice, ask on the HUD).
+- **Whose turn.** During a demonstration the bar shows `Claude using Mac` (or the compact mark), a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
 - **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
 - **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD stays hidden and keeps running, and `dw` notes when output is out of sight: leave it hidden and mention urgent prompts in chat.
@@ -43,7 +43,7 @@ Each surface has one job. Put each thing on the surface that fits it.
 
 1. **Announce the section.** Begin each section with `$DW step "<section>" --flow "ダウンロード → 並べ替え → アップロード → 取り込み → 確かめる"`, using the whole flow of that section in Japanese. Keep it on the bar while you explain the steps beside their targets. A card temporarily covers it. For a stretch of investigation or other work, say what you are doing with `$DW say` in one line. After two minutes the bar returns to the flow. Tool calls leave the line alone. In zsh, `set -- $var` does not split words. Quote every expansion you pass to `$DW say`.
 2. **Announce the step beside what you operate**, before the action: `$DW note "<one to three sentences: what, and why>" --anchor X,Y,W,H --title "<the step, in the flow's words>"`. `X,Y,W,H` is the element's bounds, or read from a screenshot. The next Note, on the next element, replaces this one. With bar only, or with nothing beside the step, `$DW say` that step instead. Notes, bar lines and tool-call descriptions are in Japanese, one line on the bar. A tool that only reads, or any tool while a question is open, leaves the bar as it is. Say when you investigate or repair the app you are showing: no silent stretches.
-3. **Act** the way a person would: menus, shortcuts, typing, the app's own dialogs. Run agent-desktop as `$DW ad <command>`: stop applies, and it waits while the user types a message. What only shows something on the HUD (`say`, `step`, `explain`, `note` without `--code`) does not wait: an answer is shown at once.
+3. **Demonstrate.** Prepare everything first. After a reply, announce with `$DW say`. Run `$DW act "<what you will show>"` on its own. The user presses 実演を始める on the Prompt card for this demonstration only. On success, bring the target forward (`$DW front <window>`) and do the actions promptly. Leave research, writing and reading for later. Run `$DW act --end` immediately after the last action. A wait, Stop, a message or turn end also gives the Mac back. 今はしない ends the request. Never treat a late reply as permission.
 4. **Check** the result against what was expected, then say what happened and what it means (the request sent, the code that ran, the rule being taught): a Note beside the result, or one line on the bar; the rest on a page when the user chose pages.
 
 ## Explain
@@ -86,7 +86,7 @@ Reading takes longer than acting, and the user answers where they are looking: o
 | The user to read | `$DW wait-user --read "<what to read: four lines at most>"` | 次へ / 中断, and the feedback buttons 読んでいます and Playground |
 | The user to do a step themselves (log in, authorize, type a password, change DNS) | `$DW wait-user "<what to do, one line>"` (say in chat what to do first) | 完了しました / できない・中断 |
 | A yes or no | `$DW ask "<one-line question with the key facts, e.g. the price>"` | 続ける / キャンセル |
-| An answer that needs explanation or choices | `$DW focus-chat`, then ask in the chat (AskUserQuestion) | |
+| An answer that needs explanation or choices | `$DW act "チャットを手前に出します"`, `$DW focus-chat`, `$DW act --end`, then AskUserQuestion | |
 
 Both commands take your own words: `--ok "<label>"` and `--no "<label>"` rename the two answers (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button. A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open. The Prompt card covers the Status bar. Acknowledge feedback with a short `$DW note "<message>"` without `--code`. If the user is reading a Note, keep it and acknowledge in chat. Add no button for a question or for more detail: the user writes those in the mirror, the wait ends with 76, and the card stays open while you answer.
 
@@ -97,9 +97,9 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | Exit | Means | Do |
 | --- | --- | --- |
 | 0 | the first answer (続ける, 次へ, 完了しました) | go on; after a step of the user's own, check the result on screen |
-| 1 | the second answer (キャンセル, できない・中断) | `$DW focus-chat` and ask in the chat what they need. 中断 of a `--read` card is a pause: ask nothing, no `focus-chat`; say it on the bar and wait for their message. When they ask to go on, open the `--read` card again |
-| 75 | still unanswered, or the user started typing / sent a message mid-command | wait (`$DW ask --wait` / `$DW wait-user --wait` / `$DW gate`), read any message, then re-run the command (e.g. `dw front`, whose target may or may not be in front). If you end the turn on an unanswered prompt, a later click arrives as a message |
-| 76 | a HUD message was queued while the question was open (may be unconfirmed if ack timed out) | if the message reached the session, read and answer it first; otherwise check `bridge/errors.txt` or ask in chat. The question stays on the HUD — run `$DW ask --wait` / `$DW wait-user --wait` afterwards |
+| 1 | the second answer (キャンセル, できない・中断) | To ask in chat what they need, use the commands for a longer answer above. 中断 of a `--read` card is a pause: ask nothing, no `focus-chat`; say it on the bar and wait for their message. When they ask to go on, open the `--read` card again |
+| 75 | still unanswered, or the demonstration was interrupted | for a question use `$DW ask --wait` or `$DW wait-user --wait`. Read any new message. A new demonstration needs its own `$DW act` |
+| 76 | a HUD message was queued while the question was open (may be unconfirmed if ack timed out) | if the message reached the session, read and answer it first; otherwise check `bridge/errors.txt` or ask in chat. Resume an open question with `$DW ask --wait` or `$DW wait-user --wait`. A demonstration request closes. Run `$DW act` again for fresh approval |
 | 77 | the card of an `--until-answered` wait is gone (another `dw start`, `dw end`, or a newer card took its place) | do not wait for it again; go on from what the HUD shows now |
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
@@ -111,6 +111,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 
 ## Rules for acting
 
+- **Keep every GUI action inside a demonstration**, including setup, layout and cleanup. Never bypass `dw` with an IDE launcher, `open` (even `-g`), `osascript … activate` or direct `agent-desktop`. Use `$DW code <file>:<line> --in <w-ID>` to open at a line without selecting text, `$DW ad launch <app>` to start an app, `$DW front` to activate it, and `$DW ad <command>` for agent-desktop. Open URLs in the browser's address bar. For input use menus, shortcuts and the app's own dialogs.
 - **Input goes to a verified target.** Prefer addressed delivery (an element ref, a window id). Keys and coordinates go to whatever is focused, so use `$DW press <combo> --in <window>` and `$DW click-xy X,Y --in <window>`, which refuse when focus is elsewhere. `$DW press` also shows the keys on the key display, so the user sees that a shortcut did it and which one; a key sent another way is shown with `$DW keycast "<combo>"`. Before typing into a popup or dialog, confirm it is open. With an input method active, enter text by ref or clipboard. A click by ref does not move keyboard focus. Follow it with a ref action (`set-value`, `check`) or click physically. Chain a physical action to the command that proves its target is there with `&&`.
 - **Click a pixel from the window.** Run `$DW shot <w-ID>` and read the target pixel from the PNG it prints. Keep its `.json` beside it. Use `$DW click-xy --shot <png> X,Y --in <w-ID> --expect "<AX name>"` with the pixel as read. The shot has no shadow. `dw` scales each axis to window points and adds the current origin. If the name differs, `dw` reports the element and stops. Omit `--expect` only when the element has no accessible name. Take another shot after any change to the view.
 - **One visible action at a time.** A tight stretch does not batch them. Read the output before the next, text as well as the exit status. No `for` or `while` over GUI actions, no `;` between `dw` commands, and no `dw` output sent to `/dev/null`. A `&&` still only ties one physical action to the command that proves its target is there. Before **each** paste or typed key sequence, run `$DW ad snapshot --surface focused --window-id <w-ID>` and read which element has the keyboard. In a spreadsheet, check that the sheet has focus and the selected cell is the one you mean. The Name Box can show the right address while it still has the keyboard. If either check fails, send nothing.

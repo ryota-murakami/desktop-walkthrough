@@ -2,11 +2,13 @@
 
 `dw debug` drives PhpStorm's own debugger. At each breakpoint it shows the Pause in the IDE, the browser and a Note with what the line does and the values it holds. With pages, `show` also adds an Explainer page and closes the panel so the browser and IDE stay in view. `dw debug` needs Node 22 or newer. `dw doctor` says whether Node and the IDE's debugger answer.
 
+Opening and placing the Debug browser or bringing the IDE forward are demonstrations. Start with `dw act "<what to show>"`. End with `dw act --end` after the last GUI action. Ending a session that closes a Debug browser needs a demonstration too.
+
 ## The rhythm of one Pause
 
-1. `dw say` what you are about to do in the browser, then do it.
+1. `dw say` what you are about to do in the browser. Show it in a demonstration.
 2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again. Exit 130: the user pressed stop. Exit 75 without that line: the user is typing or sent a message. Do what the command's line says (`dw gate` waits for them), read the message if one came, then wait again.
-3. `dw front <the IDE window of the paused session>`.
+3. Start a demonstration for `dw front <the IDE window of the paused session>` and end it once the IDE is in front.
 4. Show the Pause according to the user's choice at the start.
    - **「Prompt card で補足しながら実演」** (no pages) — `dw debug show <name> --title "<what runs here>" --meaning <file.md> --no-page` keeps the Note and skips the Explainer page.
    - **With pages** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` shows the Note and adds the page.
@@ -19,7 +21,7 @@
 
 ## Preparing a session
 
-The project is open in the IDE (in a running IDE: `phpstorm <dir>`). A session has a name you choose (`fe`, `be`).
+The project is open in the IDE (File → Open in a demonstration). A session has a name you choose (`fe`, `be`).
 
 ### JavaScript in the browser
 

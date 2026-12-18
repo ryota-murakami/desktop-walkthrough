@@ -965,41 +965,64 @@ extension HUD {
         }
     }
 
-    /// What the session is doing right now, held steady: between two performed steps the agent often
-    /// reads or checks something for a second or two, and a stop button and a screen border that
-    /// blink off and on would say "you may use the Mac" when the next key press is a moment away.
-    /// So "acting" lasts a few seconds past its last sign, unless the agent has started to wait. Other
-    /// work after that, until a wait or a stop, is the agent preparing its next stretch.
-    ///
-    /// @returns The state for the bar's trailing end and the screen border (see {@link Activity}).
-    /// Parsed contents of `bridge/tool-running` while a new Bridge is running one or more tools.
-    private func readToolRunning() -> (className: String, startedAt: Date?)? {
-        guard exists(toolRunningPath) else { return nil }
-        let fallbackDate = mtime(toolRunningPath)
-        guard let data = FileManager.default.contents(atPath: toolRunningPath),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return ("", fallbackDate)
+    /// Revoke permission on Stop, a new Prompt or a display change. Used before the next action
+    /// can run, including when Stop and 解除 both occur between refreshes.
+    func endDemonstration() {
+        demonstration = nil
+        for path in [demonstrationPath, demonstrationShownPath] where exists(path) {
+            try? FileManager.default.removeItem(atPath: path)
         }
-        let className = (obj["class"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let startedAt: Date? = {
-            if let ms = obj["startedAt"] as? Double, ms > 0 {
-                return Date(timeIntervalSince1970: ms / 1000.0)
-            }
-            if let ms = obj["startedAt"] as? Int, ms > 0 {
-                return Date(timeIntervalSince1970: Double(ms) / 1000.0)
-            }
-            return fallbackDate
-        }()
-        return (className, startedAt ?? fallbackDate)
     }
 
+    /// Read the same walkthrough, turn and inbox position that dw act got approval for. Called by
+    /// currentActivity before laying out the bar. An abandoned demonstration expires after 30 s.
+    private func requestedDemonstration() -> String? {
+        guard let request = try? String(contentsOfFile: demonstrationPath, encoding: .utf8) else { return nil }
+        let turn = modTurnId ?? (modBusy == nil ? "none" : "busy")
+        let size = (try? FileManager.default.attributesOfItem(atPath: inboxPath)[.size] as? NSNumber)?.int64Value ?? 0
+        guard !hudHidden, settings.isOn("border.performing"), mode == "running", modBusy != false, !exists(askPath),
+              let written = mtime(demonstrationPath), -written.timeIntervalSinceNow < 30,
+              let gen = try? String(contentsOfFile: "\(bridgeDir)/watch.gen", encoding: .utf8),
+              request.hasPrefix("\(getpid())/\(gen.trimmingCharacters(in: .newlines))/\(turn)/\(size)/act-") else {
+            endDemonstration()
+            return nil
+        }
+        return request
+    }
+
+    /// Called after the bar has been laid out and ordered front. Wait through the border fade,
+    /// then renew the acknowledgment while the actual controls remain visible.
+    func confirmDemonstration() {
+        guard let demonstration, !hudHidden, panel.isVisible, !stopButton.isHidden,
+              !actingLabel.isHidden || !compactActingMark.isHidden,
+              borderTarget == 1, borderOpacity == 1, performingBorders.first?.isVisible == true else {
+            if exists(demonstrationShownPath) { try? FileManager.default.removeItem(atPath: demonstrationShownPath) }
+            return
+        }
+        try? demonstration.write(toFile: demonstrationShownPath, atomically: true, encoding: .utf8)
+    }
+
+    /// Read the newest running tool's class for the badge. A tool class never grants control.
+    private func readToolRunning() -> String? {
+        guard exists(toolRunningPath) else { return nil }
+        guard let data = FileManager.default.contents(atPath: toolRunningPath),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
+        return obj["class"] as? String ?? ""
+    }
+
+    /// Choose the bar's state on each HUD refresh. Only an approved demonstration takes the Mac.
     func currentActivity() -> Activity {
         let now = Date()
         let runningInfo = modReportsTools ? readToolRunning() : nil
         let toolRunning: Bool? = modReportsTools ? (runningInfo != nil) : nil
         lastToolRunning = toolRunning
         let actedAt = [mtime(actionStampPath), mtime(narrationStampPath)].compactMap { $0 }.max()
-        let raw = rawActivity(toolRunning: toolRunning, runningInfo: runningInfo, now: now)
+        demonstration = requestedDemonstration()
+        let fallbackClass = (try? String(contentsOfFile: toolClassPath, encoding: .utf8)) ?? ""
+        let toolClass = runningInfo?.isEmpty == false ? runningInfo ?? "" : fallbackClass
+        let raw = ActivityRule.raw(stopped: isStopOn(), busy: modBusy, toolRunning: toolRunning,
+                                   toolClass: toolClass.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   demonstrating: demonstration != nil, askOpen: exists(askPath))
         // A queued turn starting within one refresh of the previous turn's end carries a new turnId
         // even though no refresh tick saw busy == false: end the previous turn's acting hold cleanly
         let turnChanged = lastActivityTurnId != nil && modTurnId != nil && lastActivityTurnId != modTurnId
@@ -1012,34 +1035,6 @@ extension HUD {
         let settled = ActivityRule.settle(raw: step.shown, shown: lastActivity, differsSince: activityDiffersSince, now: now)
         activityDiffersSince = settled.differsSince
         return settled.shown
-    }
-
-    /// The state as the files say it this instant, from the bridge's turn state, whether a tool call
-    /// is running, the class of its newest tool call and the times `dw` last acted or narrated.
-    private func rawActivity(toolRunning: Bool?, runningInfo: (className: String, startedAt: Date?)?, now: Date) -> Activity {
-        // When a new Bridge reports a running tool, its own class and startedAt outrank stale
-        // `tool-class` values (quiet tools do not rewrite `tool-class`, and overlapping calls revert).
-        let tool = runningInfo?.startedAt ?? mtime(toolClassPath)
-        let action = mtime(actionStampPath), narration = mtime(narrationStampPath)
-        /// True when `dw` did that since the newest tool call began (without a tool class from the
-        /// bridge: within the last seconds).
-        func since(_ stamp: Date?) -> Bool {
-            guard let stamp else { return false }
-            return tool.map { stamp >= $0 } ?? (now.timeIntervalSince(stamp) < 15)
-        }
-        let recentWithoutBridge = [action, narration].compactMap { $0 }.max().map { now.timeIntervalSince($0) < 15 } ?? false
-        let fallbackClass = ((try? String(contentsOfFile: toolClassPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let toolClass = (runningInfo?.className.isEmpty == false ? runningInfo?.className : nil) ?? fallbackClass
-        return ActivityRule.raw(
-            stopped: isStopOn(),
-            busy: modBusy,
-            toolRunning: toolRunning,
-            toolClass: toolClass,
-            actedSinceTool: since(action),
-            narratedSinceTool: since(narration),
-            recentWithoutBridge: recentWithoutBridge,
-            askOpen: exists(askPath)
-        )
     }
 
     /// Show who has the Mac: the border and the acting label while the agent has it, the stop button

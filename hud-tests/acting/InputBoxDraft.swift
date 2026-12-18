@@ -1504,5 +1504,6 @@ extension ActingCheck {
         w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "3"],
                    "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (3 lines with no choice of the user's)")
         report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom and 12 pt at least, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
+        checkInputAttachments(window: window)
     }
 }

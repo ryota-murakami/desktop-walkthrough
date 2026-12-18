@@ -57,9 +57,12 @@ enum Session {
         try? FileManager.default.removeItem(atPath: statePath)
     }
 
-    /// `activity-action`: `dw` has just acted on the screen.
-    static func act() {
-        FileManager.default.createFile(atPath: actionStampPath, contents: Data())
+    /// Publish the request that dw act writes after the user approves one demonstration.
+    static func act(turnId: String? = nil) {
+        let turn = turnId ?? (exists(statePath) ? "busy" : "none")
+        let size = (try? FileManager.default.attributesOfItem(atPath: inboxPath)[.size] as? NSNumber)?.int64Value ?? 0
+        try? "acting-check".write(toFile: "\(bridgeDir)/watch.gen", atomically: true, encoding: .utf8)
+        try? "\(getpid())/acting-check/\(turn)/\(size)/act-check\n".write(toFile: demonstrationPath, atomically: true, encoding: .utf8)
     }
 
     /// `activity-narration`: `dw` has just narrated (`dw say`).
@@ -67,15 +70,9 @@ enum Session {
         FileManager.default.createFile(atPath: narrationStampPath, contents: Data())
     }
 
-    /// Backdate `activity-action` and `activity-narration` so the no-bridge recency window (15 s)
-    /// expires immediately and the check waits only for the real 6 s hold.
-    ///
-    /// @param seconds - How many seconds in the past to stamp both files (when present).
-    static func ageActivityStamps(by seconds: TimeInterval) {
-        let past = Date().addingTimeInterval(-seconds)
-        for path in [actionStampPath, narrationStampPath] where exists(path) {
-            try? FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: path)
-        }
+    /// End a demonstration as dw act --end does.
+    static func endAct() {
+        try? FileManager.default.removeItem(atPath: demonstrationPath)
     }
 
     /// `bridge/tool-running`: present while a tool call executes; removed when none runs.
