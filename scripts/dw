@@ -5389,6 +5389,12 @@ debug_cookie() {
 place_window() {
   local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured="" limit
   local fit_bottom="${5:-}" requested_y
+  local fit_hint="" move_hint=" (on another desktop? run: dw front $id)"
+  # Only automatic fitting passes the Dock edge. Repeating dw front would try the same fit.
+  if [ -n "$fit_bottom" ]; then
+    fit_hint=". Leave full screen or choose Layout > 解除（前の配置に戻す）, then retry."
+    move_hint="$fit_hint"
+  fi
   read -r x y width height <<< "$2"
   # fit_window prefers the old lower edge but allows a minimum height down to the Dock.
   # Explicit placement must stay within the requested frame (the Debug browser has a Note below).
@@ -5396,7 +5402,7 @@ place_window() {
   requested_y="$y"
   if [[ "$edges" == *" "* ]]; then
     measured=1
-    [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock"
+    [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock$fit_hint"
   fi
   # Shrink before moving under the bar. AppKit can refuse to shrink a window once a move
   # put its lower edge behind the Dock. A shorter window may only grow after the move.
@@ -5417,9 +5423,9 @@ place_window() {
       [ "$(layout_top "" edges)" = "$edges" ] || die "Default Layout changed while placing $id"
       yield_to_user
       [ -n "$y" ] || die "cannot read the frame of $id"
-      [ "$y" -ge "${edges%% *}" ] || die "no room for $id between the Status bar and the Dock"
+      [ "$y" -ge "${edges%% *}" ] || die "no room for $id between the Status bar and the Dock$fit_hint"
     fi
-    ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id (on another desktop? run: dw front $id)"
+    ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id$move_hint"
     # No measured frame from this HUD: keep the original stage and layout behavior.
     if [ -z "$measured" ]; then
       yield_to_user
@@ -5439,7 +5445,7 @@ place_window() {
     [ "$frame" = ok ] && return 0
     [ "$attempt" = 3 ] || sleep 0.3
   done
-  echo "$mode: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size" >&2
+  echo "$mode: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size$fit_hint" >&2
   return 1
 }
 
