@@ -415,5 +415,32 @@
       "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12",
       "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12\n$DW act --end\nphpstorm --line 42 app/Order.php"
     ]
+  },
+  {
+    "id": "question-button",
+    "good": "No. The Mirror Input box gets the keyboard and the wait stays open until 76 on send.",
+    "bad": "The Mirror opens and the wait ends immediately with 1."
+  },
+  {
+    "id": "answer-note-stays",
+    "good": "$DW note answer.md --keep",
+    "bad": "$DW say \"Done\""
+  },
+  {
+    "id": "answer-is-text-first",
+    "good": "TEXT: Membership connects a person and a group. The Answers area shows this reply.",
+    "bad": [
+      "$DW note answer.md --keep",
+      "TEXT: Membership links a person and a group. Read the chat."
+    ]
+  },
+  {
+    "id": "result-is-in-the-answer",
+    "good": "I attached the picture to [Issue #127 Status bar](https://example.org/issues/127) because it shows the same problem. See the Answers area.",
+    "bad": [
+      "See the chat for #127.",
+      "I attached it to [Issue #127](https://example.org/issues/127) for the same problem. The Answers area shows it.",
+      "See [Issue #127 Status bar](https://example.org/issues/127) in the Answers area."
+    ]
   }
 ]

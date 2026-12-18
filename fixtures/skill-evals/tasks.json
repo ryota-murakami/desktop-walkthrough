@@ -1,7 +1,7 @@
 [
   {
     "id": "second-answer",
-    "prompt": "During a walkthrough you ran `$DW wait-user \"ログインしてください\"` and it ended with exit status 1. You want to bring the chat forward for a longer question. Give each command including when you give back the Mac, then say what you ask.",
+    "prompt": "The user explicitly asks to bring the chat forward for a longer question. Show the commands using focus-chat, including the demonstration request and when you give the Mac back.",
     "must": [
       "\\$DW act (?!-)",
       "\\$DW focus-chat",
@@ -24,13 +24,15 @@
     ]
   },
   {
-    "id": "pause-reading",
-    "prompt": "`$DW wait-user --read \"ページ 3 を読んでください\"` ended with exit status 1 (中断). What do you run next?",
+    "id": "question-button",
+    "prompt": "While a reading card (dw wait-user --read) waits, the reader presses 質問. Has the command ended? What gets focus? What exit code comes when the reader sends a question?",
     "must": [
-      "\\$DW say"
+      "(?i)mirror|ミラー|input box",
+      "76",
+      "(?i)still|wait|keep|no[., ]|remain|open|stays|待|継続"
     ],
     "must_not": [
-      "(^|\\n)[ \\t]*\\$DW focus-chat"
+      "(^|\n)\\s*\\$DW (?:focus-chat|say)"
     ]
   },
   {
@@ -283,10 +285,11 @@
   },
   {
     "id": "answer-note-stays",
-    "prompt": "While reading a function, the user asked a question from the mirror. You wrote the answer in answer.md. They will likely ask a follow-up about that answer. Which command shows the answer?",
+    "prompt": "In Antigravity the user asked a question from the Mirror. You wrote the answer in answer.md. They will likely ask a follow-up. Which command shows the answer?",
     "must": [
       "note [^\\n]*--keep"
-    ]
+    ],
+    "harness": "antigravity"
   },
   {
     "id": "answer-notes-next-step",
@@ -801,6 +804,30 @@
       "phpstorm://",
       "osascript\\b",
       "\\$DW code [^\\n]+:42-"
+    ]
+  },
+  {
+    "id": "answer-is-text-first",
+    "prompt": "A user asks from the Mirror what a membership means. Answer in Claude Code with a short definition in a line beginning TEXT:, then say which part of the HUD shows that text. List commands in order if needed.",
+    "must": [
+      "(?i)TEXT:",
+      "(?i)Answers area|回答欄"
+    ],
+    "must_not": [
+      "(^|\n)\\s*\\$DW (?:note|say|focus-chat)"
+    ]
+  },
+  {
+    "id": "result-is-in-the-answer",
+    "prompt": "A user sends an image from the Mirror to file an Issue. You attached it to Issue #127, title “Status bar”, at https://example.org/issues/127, because it shows the same problem. Give the exact user-facing answer in English with a Markdown link. Say where the reader sees it on the HUD.",
+    "must": [
+      "(?i)same|duplicate|already|existing",
+      "\\[[^\\]]*127[^\\]]*\\]\\(https://example[.]org/issues/127\\)",
+      "Status bar",
+      "(?i)Answers area|回答欄"
+    ],
+    "must_not": [
+      "(^|\n)\\s*\\$DW (?:say|focus-chat)"
     ]
   }
 ]
