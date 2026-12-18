@@ -8825,13 +8825,19 @@ measured_windows() {
   ad() {
     case "$1" in
       list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1728,"height":1117}}]}' ;;
-      list-windows) cat "$scratch/windows" ;;
+      list-windows)
+        # Stop can arrive while the app reports the height it accepted.
+        if [ "$scenario" = stop-read ] && [ -s "$scratch/stage-moves" ]; then echo on > "$BRIDGE/stop"; fi
+        cat "$scratch/windows" ;;
       move-window|resize-window)
         echo "$*" >> "$scratch/stage-moves"
         if [ "$scenario" = stop ]; then echo on > "$BRIDGE/stop"; fi
         if [ "$scenario" = off ]; then layout_file "" "$$" true; fi
         if [ "$scenario" = refused ] || [ "$scenario:$1" = fixed:resize-window ]; then return 0; fi
-        jq --arg id "$3" --arg call "$1" --argjson a "$5" --argjson b "$7" \
+        local b="$7"
+        # A resizable window can stop at a minimum height above the requested one.
+        if [ "$scenario:$1" = minimum:resize-window ] && [ "$b" -lt 480 ]; then b=480; fi
+        jq --arg id "$3" --arg call "$1" --argjson a "$5" --argjson b "$b" \
           '(.data[] | select(.id == $id).bounds) += (if $call == "move-window" then {x:$a,y:$b} else {width:$a,height:$b} end)' \
           "$scratch/windows" > "$scratch/windows.next" && mv "$scratch/windows.next" "$scratch/windows" ;;
     esac
@@ -8910,6 +8916,49 @@ if [ "$code" = 0 ] && [ "$(jq -c '.data[0].bounds' "$scratch/windows")" = '{"x":
   pass "a window at its minimum height fits under the Status bar on the first move"
 else
   fail "a window at its minimum height (exit $code): $out | $(cat "$scratch/windows" "$scratch/stage-moves")"
+fi
+
+# Start w-7 behind the Dock. The placement checks below pass its top and height, then the command to run.
+window_by_dock() {
+  jq --argjson y "$1" --argjson h "$2" '.data[0].bounds += {y:$y,height:$h}' "$scratch/windows" > "$scratch/windows.next" \
+    && mv "$scratch/windows.next" "$scratch/windows" || return 1
+  shift 2
+  "$@"
+}
+
+# Value: protects=issue 104: keep the top if the app can shrink, else move up by only the excess;
+#   fails_when=dw repeats a resize the app refused or uses its original height after a partial resize;
+#   seam=measured_windows supplies the app's accepted height and the Dock edge
+in_dw measured_windows active window_by_dock 600 522 fit_window w-7
+resized="$code $(jq -c '.data[0].bounds' "$scratch/windows")"
+in_dw measured_windows minimum window_by_dock 600 522 fit_window w-7
+minimum="$code $(jq -c '.data[0].bounds' "$scratch/windows")"
+in_dw measured_windows fixed window_by_dock 600 522 fit_window w-7
+fixed="$code $(jq -c '.data[0].bounds' "$scratch/windows")"
+if [ "$resized" = '0 {"x":920,"y":600,"width":730,"height":427}' ] \
+    && [ "$minimum" = '0 {"x":920,"y":547,"width":730,"height":480}' ] \
+    && [ "$fixed" = '0 {"x":920,"y":505,"width":730,"height":522}' ]; then
+  pass "a window behind the Dock moves up only as far as its accepted height requires"
+else
+  fail "window behind the Dock: resized $resized, minimum $minimum, fixed $fixed | $out"
+fi
+
+# Value: protects=issue 104: automatic fitting honors Stop and refuses an impossible frame;
+#   fails_when=dw moves after Stop, covers the bar or changes an explicit Debug browser frame;
+#   seam=measured_windows substitutes the HUD, agent-desktop and the app's frame
+in_dw measured_windows stop-read window_by_dock 600 522 fit_window w-7
+stopped="$code $(wc -l < "$scratch/stage-moves" | tr -d ' ')"
+rm -f "$DW_HOME/bridge/stop"
+in_dw measured_windows fixed window_by_dock 600 997 fit_window w-7
+too_tall="$code $(jq '.data[0].bounds.y' "$scratch/windows")"
+in_dw measured_windows active window_by_dock 1027 522 fit_window w-7
+no_room="$code $(wc -l < "$scratch/stage-moves" | tr -d ' ')"
+in_dw measured_windows fixed window_by_dock 600 522 place_window w-7 "920 600 730 427" "60 1027 1728 1117" "debug layout"
+if [ "$stopped" = "130 1" ] && [ "$too_tall" = "1 600" ] && [ "$no_room" = "1 0" ] \
+    && [ "$code" = 1 ] && [ "$(jq '.data[0].bounds.y' "$scratch/windows")" = 600 ]; then
+  pass "fitting above the Dock honors Stop, refuses impossible heights and keeps explicit Debug browser frames"
+else
+  fail "window behind the Dock: Stop $stopped, too tall $too_tall, no room $no_room, Debug browser $code $out"
 fi
 rm -f "$DW_HOME/layout.json" "$DW_HOME/hud.pid" "$DW_HOME/place.json"
 
