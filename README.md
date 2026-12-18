@@ -10,6 +10,8 @@ On ryotamurakami's Mac, Claude Code loads this repository through a symlink ("Lo
 
 ## Usage
 
+Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
+
 - **Start**: run `/desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
 - **Default Layout**: applied on first launch (pins Status bar under the menu bar and clears other surfaces); apply it again or turn it off (`解除（前の配置に戻す）`: the surfaces go back where they were before) in **Settings → Layout**, or reset the bar into it in **Settings → ステータスバー**.

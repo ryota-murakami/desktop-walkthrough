@@ -50,7 +50,21 @@ bash_syntax() {
     && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check && /bin/bash -n scripts/hud-unit \
     && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check \
     && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
-    && /bin/bash -n scripts/delivery-live-check
+    && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools
+}
+
+# The three launchers use the same tools even when a GUI app strips the shell PATH.
+# Value: protects=issue 80: only this Mac; fails_when=a launcher searches PATH;
+#   no_claim=that the programs still exist (dw doctor checks each one)
+fixed_tools() {
+  local file
+  for file in scripts/dw scripts/agy-hook scripts/dw-bench; do
+    grep -q 'source ".*scripts/tools"' "$file" || { echo "$file must read scripts/tools"; return 1; }
+    if grep -nE '^[^#]*command[[:space:]]+-v([[:space:]]|$)' "$file"; then
+      echo "$file must use the paths in scripts/tools"
+      return 1
+    fi
+  done
 }
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
@@ -548,6 +562,7 @@ PY
 }
 
 run "bash syntax (/bin/bash 3.2)" bash_syntax
+run "only this Mac: use the fixed paths in scripts/tools" fixed_tools
 if command -v shellcheck >/dev/null 2>&1; then
   run "shellcheck" shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check
 else

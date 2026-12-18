@@ -41,6 +41,7 @@ import {
 import type { BridgePaths } from './types'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
+const DW_TOOLS = path.join(REPO_ROOT, 'scripts/test-tools')
 const AGY_HOOK = path.join(REPO_ROOT, 'scripts/agy-hook')
 const DW_SCRIPT = path.join(REPO_ROOT, 'scripts/dw')
 
@@ -208,7 +209,7 @@ describe("the walkthrough's timing log (issue 80)", () => {
     fs.mkdirSync(path.join(home, 'timing'))
     execFileSync('mkfifo', [ownerFile(home)])
     const toolCall = { id: 'call-1', name: 'run_command', args: { CommandLine: 'ls' } }
-    const env = { ...process.env, DW_HOME: home }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home }
     const run = (event: string) =>
       execFileSync(AGY_HOOK, [event], {
         input: JSON.stringify({ ...owner, toolCall }),
@@ -1412,7 +1413,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       `#!/bin/sh\necho called >> ${JSON.stringify(callsFile)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
       { mode: 0o755 },
     )
-    const env = { ...process.env, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
 
     // Act — 3 payloads that must all bypass Node and emit empty stdout for PreToolUse
     const payloads = [
@@ -1468,7 +1469,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       `#!/bin/sh\necho called >> ${JSON.stringify(callsFile)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
       { mode: 0o755 },
     )
-    const env = { ...process.env, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
     const nodeCalls = () =>
       fs.existsSync(callsFile)
         ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).length
@@ -1529,7 +1530,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
       `#!/bin/sh\necho called >> ${JSON.stringify(callsFile)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
       { mode: 0o755 },
     )
-    const env = { ...process.env, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
+    const env = { ...process.env, DW_TOOLS, DW_HOME: home, PATH: `${shimDir}:${process.env.PATH ?? ''}` }
     const nodeCalls = () =>
       fs.existsSync(callsFile)
         ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).length
@@ -1621,7 +1622,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
     const runWatchInbox = (): Promise<{ code: number | null; stdout: string }> =>
       new Promise((resolve, reject) => {
         const child = spawn(DW_SCRIPT, ['watch-inbox', '--timeout', '2'], {
-          env: { ...process.env, DW_HOME: home, DW_WATCH_POLL_INTERVAL: '0.05' },
+          env: { ...process.env, DW_TOOLS, DW_HOME: home, DW_WATCH_POLL_INTERVAL: '0.05' },
           stdio: ['ignore', 'pipe', 'pipe'],
         })
         let stdout = ''
@@ -1635,7 +1636,7 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
     const runPreInvocationHook = (): Promise<{ code: number | null; stdout: string }> =>
       new Promise((resolve, reject) => {
         const child = spawn(AGY_HOOK, ['PreInvocation'], {
-          env: { ...process.env, DW_HOME: home },
+          env: { ...process.env, DW_TOOLS, DW_HOME: home },
           stdio: ['pipe', 'pipe', 'pipe'],
         })
         let stdout = ''

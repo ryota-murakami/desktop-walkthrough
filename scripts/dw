@@ -128,6 +128,17 @@
 set -u
 
 SKILL_DIR="${SKILL_DIR:-${DW_SKILL_DIR:-$(cd "$(dirname "$0")/.." && pwd)}}"
+# shellcheck source=/dev/null
+source "$SKILL_DIR/scripts/tools" || exit 1
+# Keep shell calls on the same path as the checks, also when a GUI app launches dw.
+jq() { "$JQ_BIN" "$@"; }
+agent-desktop() { "$AGENT_DESKTOP_BIN" "$@"; }
+swiftc() { "$SWIFTC_BIN" "$@"; }
+python3() { "$PYTHON_BIN" "$@"; }
+pgrep() { "$PGREP_BIN" "$@"; }
+ssh() { "$SSH_BIN" "$@"; }
+agy() { "$AGY_BIN" "$@"; }
+
 DW_HOME="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
 BRIDGE="$DW_HOME/bridge"
 HUD_BIN="$DW_HOME/bin/StatusHUD"
@@ -141,7 +152,7 @@ RECORDS="$DW_CONFIG/walkthroughs"
 mkdir -p "$BRIDGE" "$DW_HOME/bin" "$DW_HOME/term"
 
 die() { echo "dw: $*" >&2; exit 1; }
-need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed"; }
+need() { [ -x "$1" ] && [ -f "$1" ] || die "missing executable: $1 (check scripts/tools)"; }
 
 # agent-desktop bound to the walkthrough session (the session is what draws the cursor overlay)
 ad() {
@@ -687,21 +698,8 @@ publish_line_end_offset() {
   [ ! -e "$2" ] && [ ! -L "$2" ]
 }
 
-# Locate Node even when invoked from a minimal GUI PATH (matches scripts/agy-hook).
-find_node() {
-  local candidate
-  if candidate=$(command -v node 2>/dev/null); then
-    printf '%s' "$candidate"
-    return 0
-  fi
-  for candidate in /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.vite-plus/bin/node" "$HOME/.volta/bin/node"; do
-    if [ -x "$candidate" ]; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
+# The debug and inbox commands both run Node from scripts/tools.
+find_node() { [ -x "$NODE_BIN" ] && printf '%s' "$NODE_BIN"; }
 
 # Execute "$@" while holding kernel flock(2) on $BRIDGE/bridge.lock with an optional lock wait
 # timeout in seconds ($1; 0 = wait indefinitely, >0 = exit 75 if the lock is not acquired in time).
@@ -2117,7 +2115,7 @@ cmd_watch_inbox() {
     fi
   fi
   [ -f "$AGY_BRIDGE_DIST" ] || die "watch-inbox: bridge bundle missing at $AGY_BRIDGE_DIST (run pnpm build)"
-  node_bin=$(find_node) || die "watch-inbox: node is required but was not found on PATH"
+  node_bin=$(find_node) || die "watch-inbox: missing executable: $NODE_BIN (check scripts/tools)"
 
   start_ts=$(date +%s)
   while true; do
@@ -3200,7 +3198,7 @@ code_git() {
   local dir="$1" limit
   shift
   limit=$(code_positive_seconds "${DW_CODE_GIT_WAIT:-5}" 5)
-  code_limited "$limit" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git -C "$dir" "$@" 2>/dev/null </dev/null
+  code_limited "$limit" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none "$GIT_BIN" -C "$dir" "$@" 2>/dev/null </dev/null
 }
 
 # Whether the clone in FOLDER was made with a filter: git records the remote that holds the rest as
@@ -3216,7 +3214,7 @@ code_ssh_host_is_github() {
   case "$host" in ''|-*|*[[:space:]]*) return 1 ;; esac
   lower=$(printf '%s' "$host" | LC_ALL=C tr 'A-Z' 'a-z')
   if [ "$lower" = github.com ] || [ "$lower" = ssh.github.com ]; then return 0; fi
-  command -v ssh >/dev/null 2>&1 || return 1
+  [ -x "$SSH_BIN" ] || return 1
   if [ -n "${DW_SSH_CONFIG:-}" ]; then
     resolved=$(ssh -F "$DW_SSH_CONFIG" -G "$host" 2>/dev/null | awk 'tolower($1) == "hostname" { print tolower($2); exit }')
   else
@@ -3378,7 +3376,7 @@ code_gh_commit_exists() {
   fi
   [ -z "${CODE_GH_STOPPED:-}" ] || return 1
   endpoint="repos/$(printf '%s' "$owner" | code_encode)/$(printf '%s' "$repo" | code_encode)/commits/$(printf '%s' "$ref" | code_encode)"
-  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com gh api "$endpoint" >/dev/null 2> "$err" </dev/null
+  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com "$GH_BIN" api "$endpoint" >/dev/null 2> "$err" </dev/null
   case $? in
     0)   printf '%s\tyes\n' "$key" >> "$CODE_WORK/gh-commits.tsv"; return 0 ;;
     124) CODE_GH_STOPPED=1; printf '%s\ttimeout\n' "$key" >> "$CODE_WORK/gh-commits.tsv"; return 2 ;;
@@ -3395,12 +3393,12 @@ code_read_gh() {
   if [ -n "${CODE_GH_STOPPED:-}" ]; then
     CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0
   fi
-  if ! command -v gh >/dev/null 2>&1; then
+  if [ ! -x "$GH_BIN" ]; then
     CODE_STATUS=unread; CODE_REASON="no local clone, and gh is not installed"; return 0
   fi
   # Every segment of the path and the ref percent-encoded: the endpoint holds nothing but what they name
   endpoint="repos/$(printf '%s' "$owner" | code_encode)/$(printf '%s' "$repo" | code_encode)/contents/$(printf '%s' "$path" | code_encode)?ref=$(printf '%s' "$ref" | code_encode)"
-  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com gh api "$endpoint" > "$out" 2> "$err" < /dev/null
+  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com "$GH_BIN" api "$endpoint" > "$out" 2> "$err" < /dev/null
   case $? in
     0) ;;
     124) CODE_GH_STOPPED=1; CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0 ;;
@@ -4547,7 +4545,7 @@ code_title_shows() {
 # start a HUD on the real one
 hud_binary() {
   if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
-    need swiftc
+    need "$SWIFTC_BIN"
     swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || return 1
   fi
   printf '%s' "$HUD_BIN"
@@ -4880,7 +4878,7 @@ debug_node() {
 # standard output, a failure as "dw: DEBUG_<CODE> …" on standard error; the status is its own
 debug_run() {
   local node
-  node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer on PATH (node --version says which one runs)" >&2; return 1; }
+  node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer at $NODE_BIN (check scripts/tools)" >&2; return 1; }
   [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the skill folder" >&2; return 1; }
   DW_DEBUG_STATE_DIR="$DEBUG_HOME" "$node" "$DEBUG_DIST" "$@"
 }
@@ -5591,9 +5589,7 @@ prepare_assets() {
   # The Mirror's page is built from packages/mirror and committed: the HUD loads this copy
   cp "$SKILL_DIR/packages/mirror/dist/index.html" "$DW_HOME/mirror/index.html" 2>/dev/null
   if [ -f "$DW_HOME/sounds/sounds.json" ] && [ ! "$SKILL_DIR/sounds/synth.py" -nt "$DW_HOME/sounds/sounds.json" ]; then return 0; fi
-  if ! command -v python3 >/dev/null 2>&1; then
-    echo "dw: note: python3 is missing: the HUD's sound effects are not rendered" >&2; return 0
-  fi
+  need "$PYTHON_BIN"
   rm -rf "$DW_HOME/sounds.part"
   if python3 -I "$SKILL_DIR/sounds/synth.py" "$DW_HOME/sounds.part" >/dev/null 2>"$DW_HOME/sounds-build.log"; then
     rm -rf "$DW_HOME/sounds"; mv "$DW_HOME/sounds.part" "$DW_HOME/sounds"
@@ -5619,7 +5615,7 @@ launch_hud() {
   prepare_assets
   # Rebuild when the binary is missing or any source is newer than it
   if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
-    need swiftc
+    need "$SWIFTC_BIN"
     swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || die "HUD build failed: $DW_HOME/hud-build.log"
   fi
   # Drop any heartbeat or place request left behind by an earlier HUD
@@ -5684,7 +5680,7 @@ cmd_effort() {
 }
 
 cmd_start() {
-  need agent-desktop; need jq
+  need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
   local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
   local harness agent_label agent_app watch_gen now_ms began_ms old_hud
   began_ms=$(now_ms)
@@ -6212,7 +6208,7 @@ handout_renderer() {
   if [ -x "$HANDOUT_BIN" ] && [ -z "$(find "$SKILL_DIR/handout" -name '*.swift' -newer "$HANDOUT_BIN" 2>/dev/null | head -1)" ]; then
     return 0
   fi
-  command -v swiftc >/dev/null 2>&1 || return 1
+  [ -x "$SWIFTC_BIN" ] || return 1
   (
     mkdir -p "$DW_HOME/locks" "$DW_HOME/bin"
     hold_lock "$DW_HOME/locks/handout-build.lock" 9 120 2>/dev/null || exit 1
@@ -6232,7 +6228,7 @@ handout_renderer() {
 
 # dw handout [<record>] [--out <path>]. In a subshell: its scratch folder goes with it, however it ends
 cmd_handout() (
-  need jq
+  need "$JQ_BIN"
   # tmp is not local: the EXIT trap that removes the scratch folder runs after an exit has left the
   # function's scope, where a local would be unset (the folder holds copies of the pages)
   local name="" out="" dir listing attempt n page copy listed duplicate title section problems result status \
@@ -6566,7 +6562,7 @@ cmd_rules() {
     fi
   done < <(rules_list)
   # The last hand-over, as a bridge recorded it (only a bridge writes the record)
-  [ ! -s "$BRIDGE/rules.json" ] || need jq
+  [ ! -s "$BRIDGE/rules.json" ] || need "$JQ_BIN"
   if [ -s "$BRIDGE/rules.json" ] && record_sid=$(jq -r '.session // empty' "$BRIDGE/rules.json" 2>/dev/null) && [ -n "$record_sid" ]; then
     sid=$(session_id)
     state=$(jq -r '.state // "?"' "$BRIDGE/rules.json")
@@ -6625,10 +6621,17 @@ doctor_rules() {
   return "$status"
 }
 
+# Fail before starting a tool. Read the names from scripts/tools so the list stays in one place.
+doctor_tools() {
+  local key
+  while IFS='=' read -r key _; do
+    case "$key" in *_BIN) need "${!key}" ;; esac
+  done < "$SKILL_DIR/scripts/tools"
+}
+
 cmd_doctor() {
-  need jq
-  local bin real ok=0
-  bin=$(command -v agent-desktop) || die "agent-desktop is not installed (npm i -g agent-desktop)"
+  doctor_tools
+  local bin="$AGENT_DESKTOP_BIN" real ok=0
   real=$(readlink -f "$bin" 2>/dev/null || echo "$bin")
   # The npm launcher (a script) spawns a platform-named binary: the cursor overlay then draws
   # nothing while reporting success, and the clipboard helper is rejected
@@ -6638,19 +6641,15 @@ cmd_doctor() {
   else echo "✓ agent-desktop native binary ($(agent-desktop version 2>/dev/null | jq -r '.data.version'))"; fi
   agent-desktop permissions 2>/dev/null | jq -r '.data | to_entries[] | "\(if .value.state == "granted" then "✓" else "•" end) permission \(.key): \(.value.state)"'
   if agent-desktop clipboard-get >/dev/null 2>&1; then echo "✓ clipboard helper"; else echo "✗ clipboard helper unavailable (same postinstall fix)"; ok=1; fi
-  if command -v swiftc >/dev/null 2>&1; then echo "✓ swiftc (the HUD and the Handout renderer can be built)"; else echo "✗ swiftc missing: install Xcode Command Line Tools"; ok=1; fi
+  echo "✓ swiftc (the HUD and the Handout renderer can be built)"
   if [ -f "$HANDOUT_DIST/builder.html" ] && [ -f "$HANDOUT_DIST/purify.js" ]; then echo "✓ handout builder (packages/handout/dist)"; else echo "✗ handout builder missing: run pnpm build in the skill folder"; ok=1; fi
-  if command -v python3 >/dev/null 2>&1; then echo "✓ python3 (sound effects can be rendered)"; else echo "• python3 missing: the HUD works, without its sound effects"; fi
+  echo "✓ python3 (sound effects can be rendered)"
   if [ -f "$AGY_BRIDGE_DIST" ] && find_node >/dev/null 2>&1; then
     echo "✓ antigravity bridge (packages/agy-bridge/dist/bridge.mjs + node)"
   else
     echo "• antigravity bridge not ready (needs node + pnpm build; only required for Antigravity)"
   fi
-  if command -v agy >/dev/null 2>&1; then
-    echo "✓ agy CLI ($(agy --version 2>/dev/null | head -n 1))"
-  else
-    echo "• agy CLI not installed (only required for Antigravity plugin validation)"
-  fi
+  echo "✓ agy CLI ($(agy --version 2>/dev/null | head -n 1))"
   doctor_debug || ok=1
   doctor_rules || ok=1
   doctor_installs

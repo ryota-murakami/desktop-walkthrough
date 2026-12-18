@@ -64,16 +64,23 @@ if [ "$session" = 1 ] && [ ! -f "${HOME:-}/.config/desktop-walkthrough/screen-ch
   not_run "session mode runs only where ${HOME:-}/.config/desktop-walkthrough/screen-checks-here exists"
 fi
 
+# shellcheck source=/dev/null
+source "$repo/scripts/tools" || exit 1
+jq() { "$JQ_BIN" "$@"; }
+pgrep() { "$PGREP_BIN" "$@"; }
+
 # The live-HUD guard, before any path is changed: the user's walkthrough is never disturbed
 real_state="${DW_HOME:-${HOME:-}/.local/state/desktop-walkthrough}"
 if [ -f "$real_state/hud.pid" ] && kill -0 "$(cat "$real_state/hud.pid" 2>/dev/null)" 2>/dev/null; then
   not_run "a walkthrough's HUD runs (pid $(cat "$real_state/hud.pid")): end it first (scripts/dw end)"
 fi
 pgrep -x StatusHUD > /dev/null 2>&1 && not_run "a StatusHUD process runs: end it first"
-for tool in jq perl swiftc agent-desktop; do command -v "$tool" > /dev/null 2>&1 || not_run "$tool is not installed"; done
+for tool in "$JQ_BIN" /usr/bin/perl "$SWIFTC_BIN" "$AGENT_DESKTOP_BIN"; do
+  [ -x "$tool" ] || not_run "missing executable: $tool"
+done
 if [ "$session" = 1 ]; then
-  command -v claude > /dev/null 2>&1 || not_run "claude is not installed"
-  command -v uuidgen > /dev/null 2>&1 || not_run "uuidgen is not installed"
+  [ -x "$CLAUDE_BIN" ] || not_run "missing executable: $CLAUDE_BIN"
+  [ -x /usr/bin/uuidgen ] || not_run "missing executable: /usr/bin/uuidgen"
 fi
 launchctl managername 2> /dev/null | grep -q Aqua || not_run "no screen session (as over ssh): the HUD draws nothing here"
 
@@ -144,7 +151,7 @@ bounded() { perl -e "$SUPERVISOR" "$@"; }
 # The bench's hand: a real click on a button of the HUD, found by its label (fixtures/bench/press.swift).
 # Session mode uses the same program to paste a question into the Input box
 if [ "$press" = click ]; then
-  bounded "$COMMAND_LIMIT_S" swiftc -O -swift-version 5 "$repo/fixtures/bench/press.swift" -o "$scratch/press" 2> "$out/press-build.log" \
+  bounded "$COMMAND_LIMIT_S" "$SWIFTC_BIN" -O -swift-version 5 "$repo/fixtures/bench/press.swift" -o "$scratch/press" 2> "$out/press-build.log" \
     || not_run "the bench's press helper did not build (see $out/press-build.log); --press file runs without it"
 fi
 
@@ -472,7 +479,7 @@ session_run() {
   : > "$run_log"
   : > "$run_stream"
   last_card=""
-  sid=$(uuidgen | tr 'A-Z' 'a-z')
+  sid=$(/usr/bin/uuidgen | tr 'A-Z' 'a-z')
   fifo="$scratch/input-$name"
   ready="$scratch/ready-$name"
   msg="$scratch/msg-$name.json"
@@ -486,7 +493,7 @@ session_run() {
   session_limit=$((first_s + read_s + later_s * 4 + 120))
   export CLAUDE_CODE_EFFORT_LEVEL="$effort"
   perl -e "$SUPERVISOR" "$session_limit" perl "$scratch/session-run.pl" "$fifo" "$run_stream" \
-    claude -p --model "$model" --setting-sources "" --plugin-dir "$repo" \
+    "$CLAUDE_BIN" -p --model "$model" --setting-sources "" --plugin-dir "$repo" \
     --permission-mode bypassPermissions --session-id "$sid" \
     --input-format stream-json --output-format stream-json --verbose \
     >> "$run_log" 2>&1 &

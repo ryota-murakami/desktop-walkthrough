@@ -135,6 +135,7 @@ export_record() {
 
 # ---- handout-check run ----
 cd "$(dirname "$0")/.." || exit 1
+export DW_TOOLS="$PWD/scripts/test-tools"
 SKILL_DIR=$(pwd)
 DW_BIN="${DW_BIN:-scripts/dw}"
 HANDOUT_CHECK_PAGE_LIMIT_MS=$(parse_check_page_limit_ms "${DW_HANDOUT_PAGE_LIMIT_MS:-}")

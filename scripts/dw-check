@@ -61,7 +61,7 @@ finish_dw_check() {
 
 # == setup
 cd "$(dirname "$0")/.." || exit 1
-export DW_SKILL_DIR="$PWD"
+export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
@@ -2983,6 +2983,8 @@ rm -rf "$DW_HOME/explain"
 # dw doctor with only its look at agent-desktop and the tools: dw debug, the copies of the plugin, the cleared pages and
 # agy say nothing here. agent-desktop is the stand-in program the case puts first on PATH. Then "$@"
 doctor_of_agent_desktop() {
+  # The other apps need not be installed to check the launcher on CI.
+  doctor_tools() { need "$AGENT_DESKTOP_BIN"; }
   doctor_debug() { :; }
   doctor_installs() { :; }
   doctor_cleared() { :; }
@@ -3017,6 +3019,20 @@ if [ "$launcher" = 1 ] && [[ "$launcher_lines" == "✗ agent-desktop is the Node
   pass "dw doctor names an agent-desktop that is the Node launcher with the command that repairs it, and fails"
 else
   fail "dw doctor and the agent-desktop launcher: exit $launcher '$launcher_lines' | native '$native_line'"
+fi
+
+# Value: protects=issue 80: a program on PATH must not replace the one named in scripts/tools;
+#   fails_when=dw doctor runs another executable or omits the missing path;
+#   seam=DW_TOOLS with a missing agent-desktop beside one on PATH; no_claim=its live permissions
+# Arrange
+printf 'AGENT_DESKTOP_BIN="%s/no-agent-desktop"\n' "$scratch" > "$scratch/paths"
+# Act
+DW_TOOLS="$scratch/paths" PATH="$scratch/doctor-native:$PATH" in_dw cmd_doctor
+# Assert
+if [ "$code" = 1 ] && [[ "$out" == *"$scratch/no-agent-desktop"* ]] && [[ "$out" != *"native binary"* ]]; then
+  pass "dw doctor names the missing fixed path before invoking any copy on PATH"
+else
+  fail "dw doctor with a missing path (exit $code): $(printf '%s' "$out" | head -2)"
 fi
 
 # Without a scratch file dw explain reads and builds nothing, and says why
