@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 // src/fs.ts
 /**
@@ -161,6 +161,34 @@ function isAntigravityOwner(p, conversationId) {
 /** True when `conversationId` still owns the Antigravity walkthrough under the same `watch.gen` generation. */
 function isSameOwnership(p, expectedOwner, expectedGen) {
 	return isAntigravityOwner(p, expectedOwner) && readTrimmed(p.watchGen) === expectedGen;
+}
+/**
+* Let checkPreToolRules recheck a pending hand-over and save its checkpoint under bridge.lock.
+*
+* Like hold_lock in scripts/dw, Perl locks an inherited descriptor. The parent keeps it open
+* only for this check, never while PreToolUse waits for typing or commits the HUD state.
+* @throws When the bounded wait for another hook or dw fails.
+*/
+function withPreToolRulesLock(p, timeoutSec, check) {
+	const fd = fs.openSync(p.lock, "a+", 384);
+	try {
+		execFileSync("perl", [
+			"-MFcntl=:flock",
+			"-e",
+			"open(my $held, \"+<&=\", 3) or die $!; flock($held, LOCK_EX) or die $!;"
+		], {
+			stdio: [
+				"ignore",
+				"ignore",
+				"pipe",
+				fd
+			],
+			timeout: timeoutSec * 1e3
+		});
+		return check();
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 var PRETOOL_COMMIT_PERL = `
 use strict;
@@ -1766,6 +1794,18 @@ function readRulesFailures(p, sessionId, checkpoint) {
 	};
 }
 /**
+* Find the checkpoint for dueRules and holdForRules even if the last cursor write failed.
+* Only the current walkthrough's failed try or held action can supply a missing observation.
+*/
+function failedRulesCheckpoint(p, sessionId) {
+	const { checkpoint, checkpointAt } = readRulesFailures(p, sessionId);
+	if (checkpoint === void 0 || !Number.isSafeInteger(checkpoint) || checkpoint < 0) return void 0;
+	return {
+		checkpoint,
+		...checkpointAt !== void 0 && Number.isFinite(checkpointAt) ? { checkpointAt } : {}
+	};
+}
+/**
 * Both the model request and an action need a hand-over covering the latest compaction.
 */
 function rulesNeed(p, sessionId, checkpoint) {
@@ -2681,6 +2721,23 @@ function readCompleteDeltaFromFd(fd, startOffset, fileSize) {
 		consumedCompleteBytes: true
 	};
 }
+/**
+* Check the end of the previous read when latestCheckpoint sees a growing file.
+*
+* A truncate and rewrite can pass the old offset before the next hook. Keep the extra read
+* bounded on appends and keep transcript text out of the cursor.
+*/
+function checkpointBoundary(fd, offset) {
+	const length = Math.min(offset, 4096);
+	const bytes = Buffer.allocUnsafe(length);
+	let read = 0;
+	while (read < length) {
+		const n = fs.readSync(fd, bytes, read, length - read, offset - length + read);
+		if (!n) throw new Error("transcript truncated while checking the checkpoint cursor");
+		read += n;
+	}
+	return createHash("sha256").update(bytes).digest("hex");
+}
 /** Only completed system compactions can invalidate a hand-over. */
 function isCheckpoint(step) {
 	return step.type === "CHECKPOINT" && step.source === "SYSTEM" && step.status === "DONE" && isNonNegativeSafeInt(step.step_index);
@@ -2688,11 +2745,10 @@ function isCheckpoint(step) {
 /**
 * Find the latest completed compaction before an owner request or action.
 *
-* PreInvocation saves the observation under bridge.lock. PreToolUse runs outside the lock,
-* so it may look ahead but must never overwrite a newer cursor. A hook with no transcript
-* can still see the checkpoint even if an earlier hand-over or Mirror write failed.
+* PreInvocation and a held action save their observations under bridge.lock. PreToolUse
+* first checks without a lock so an ordinary action needs no extra lock or cursor write.
 */
-function latestCheckpoint(p, sessionId, transcriptPath, event) {
+function latestCheckpoint(p, sessionId, transcriptPath, mode) {
 	const saved = readJson(p.rulesCheckpoint);
 	const previous = saved?.sessionId === sessionId && isNonNegativeSafeInt(saved.offset) && (saved.latest === void 0 || isNonNegativeSafeInt(saved.latest?.checkpoint)) ? saved : void 0;
 	let latest = previous?.latest;
@@ -2706,7 +2762,8 @@ function latestCheckpoint(p, sessionId, transcriptPath, event) {
 		fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
 		const current = fs.fstatSync(fd);
 		if (!current.isFile()) return latest;
-		const offset = offsetFor(current) ?? 0;
+		let offset = offsetFor(current) ?? 0;
+		if (offset > 0 && sameSource?.boundary !== checkpointBoundary(fd, offset)) offset = 0;
 		const pending = sameSource?.pendingFrom;
 		const start = isNonNegativeSafeInt(pending) && pending < offset ? pending : offset;
 		const delta = readCompleteDeltaFromFd(fd, start, current.size);
@@ -2719,7 +2776,7 @@ function latestCheckpoint(p, sessionId, transcriptPath, event) {
 				...at === void 0 ? {} : { checkpointAt: at }
 			};
 		}
-		if (event === "PreInvocation") {
+		if (mode === "save") {
 			const lastCheckpoint = delta.steps.findLast((s) => s.type === "CHECKPOINT" && s.source === "SYSTEM");
 			const unfinished = lastCheckpoint && lastCheckpoint.status !== "DONE" && !isInterruptedStatus(lastCheckpoint.status);
 			const cursor = {
@@ -2728,6 +2785,7 @@ function latestCheckpoint(p, sessionId, transcriptPath, event) {
 				dev: current.dev,
 				ino: current.ino,
 				offset: delta.nextOffset,
+				boundary: checkpointBoundary(fd, delta.nextOffset),
 				...unfinished ? { pendingFrom: start } : {},
 				mtimeMs: current.mtimeMs,
 				latest
@@ -2930,6 +2988,10 @@ function syncTranscript(p, sessionId, transcriptPath, overrideBusy, _now = Date.
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
 var TYPING_WAIT_LIMIT_MS = 9e4;
 var TYPING_POLL_MS = 200;
+/** Recover a pending checkpoint from the current walkthrough if the cursor could not be saved. */
+function rulesCheckpoint(p, sid, transcriptPath, mode) {
+	return latestCheckpoint(p, sid, transcriptPath, mode) ?? failedRulesCheckpoint(p, sid);
+}
 /**
 * Prepare the hand-over of the rules when it is due for this session (issue 101).
 *
@@ -2943,7 +3005,7 @@ var TYPING_POLL_MS = 200;
 *   could not be counted.
 */
 function dueRules(p, sid, nowMs, deps, transcriptPath) {
-	const checkpoint = latestCheckpoint(p, sid, transcriptPath, "PreInvocation");
+	const checkpoint = rulesCheckpoint(p, sid, transcriptPath, "save");
 	const why = rulesDue(p, sid, checkpoint);
 	if (why === void 0) return void 0;
 	let message;
@@ -2965,6 +3027,24 @@ function dueRules(p, sid, nowMs, deps, transcriptPath) {
 		},
 		failed: (error) => noteRulesReason(p, sid, error)
 	};
+}
+/**
+* Check for a compaction before an action. If a hand-over is due, recheck under bridge.lock
+* so the next request can recover the checkpoint even when it omits transcriptPath.
+*/
+function checkPreToolRules(p, sessionId, transcriptPath, generation, timeoutSec) {
+	const observed = rulesCheckpoint(p, sessionId, transcriptPath, "peek");
+	if (!observed) return holdForRules(p, sessionId, void 0);
+	if (rulesNeed(p, sessionId, observed) === void 0) return void 0;
+	try {
+		return withPreToolRulesLock(p, timeoutSec, () => {
+			if (!isSameOwnership(p, sessionId, generation)) return void 0;
+			return holdForRules(p, sessionId, rulesCheckpoint(p, sessionId, transcriptPath, "save"));
+		});
+	} catch (err) {
+		logBridgeError(p, "PreToolUse rules", err);
+		return rulesRetryLine("desktop-walkthrough", "the bridge could not confirm the hand-over");
+	}
 }
 /** Synchronous sleep using Atomics.wait (zero CPU spin, works cleanly in Node CLI). */
 function defaultSleepMs(ms) {
@@ -3364,7 +3444,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
 		if (actsOnAnApp(commandOfTool(toolName, args))) {
-			const held = holdForRules(p, sid, latestCheckpoint(p, sid, payload.transcriptPath, event));
+			const held = checkPreToolRules(p, sid, payload.transcriptPath, initialGen, remainingLockTimeoutSec());
 			if (held !== void 0) return {
 				stdout: {
 					decision: "deny",
