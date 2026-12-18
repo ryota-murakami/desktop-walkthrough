@@ -1605,15 +1605,18 @@ EXPLAIN_PENDING="$EXPLAIN/.recording"
 # Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
 # and only when the panel lists it and shows the build the mark names: text the panel never showed is not saved.
 # - The record lacks the page, or holds an earlier text of it: the page is saved with its journal line.
-# - The record holds the same text (the dw explain was ended after the record took the page, while the handbook
-#   was rebuilt): saved again without a second journal line, for its row and the handbook.
+# - The record holds the same text, written after the mark (that dw explain was ended once the record had the
+#   page, while the handbook was rebuilt): saved again without a second journal line, for its row and the handbook.
+#   The same text from before the mark is an earlier showing: the page was shown again, and gets its line.
 # - The record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
-# The title is the one that build's page holds: the index can still list the title of before. The mark goes once
-# the record holds the page, so a save that fails or is ended is made again by the next call.
+# The title is the one that build's page holds: the index can still list the title of before.
+# One attempt: the mark goes when the save ends, saved or not, and a page the record could not take is named with
+# the command that records it, as dw explain names it for a page of its own (status 1). A save that is itself
+# ended leaves the mark for the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
 # is gone, and cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record
 record_pending_page() {
-  local n="" build="" dir="" data src kept title given quiet=""
+  local n="" build="" dir="" data src kept title given quiet="" retry
   [ -f "$EXPLAIN_PENDING" ] || return 0
   { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } < "$EXPLAIN_PENDING" 2>/dev/null || n=""
   # A mark that is not whole (its writer was ended inside it) names no page
@@ -1630,7 +1633,7 @@ record_pending_page() {
   kept=$(record_pages "$dir" 2>/dev/null | awk -F'\t' -v n="$n" '$1 == n { print $2; exit }')
   if [ -n "$kept" ]; then
     if cmp -s "$src" "$kept"; then
-      quiet=quiet
+      [ "$kept" -ot "$EXPLAIN_PENDING" ] || quiet=quiet
     elif [ "$kept" -nt "$EXPLAIN_PENDING" ]; then
       rm -f "$EXPLAIN_PENDING"
       return 0
@@ -1638,8 +1641,15 @@ record_pending_page() {
   fi
   data=$(awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$(printf 'pages/%03d.html' "$n")" 2>/dev/null)
   panel_page_title "$data" "$n" "$src"
-  record_page "$n" "$title" "$src" "$given" "$quiet" "$dir" && rm -f "$EXPLAIN_PENDING"
-  return 0
+  if record_page "$n" "$title" "$src" "$given" "$quiet" "$dir"; then
+    rm -f "$EXPLAIN_PENDING"
+    return 0
+  fi
+  retry="dw explain $(shell_word "$src") --page $n --record $(shell_word "$(basename "$dir")")"
+  [ -z "$given" ] || retry="$retry --title $(shell_word "$given")"
+  echo "explainer: page $n is shown, but the record could not keep it (see above): record it with: $retry" >&2
+  rm -f "$EXPLAIN_PENDING"
+  return 1
 }
 
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
@@ -1662,8 +1672,13 @@ cmd_record() {
     echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
     return 1
   fi
-  # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is renamed
-  record_pending_page
+  # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
+  # renamed. One that could not be saved was named with its retry, which names the record as it is now
+  if ! record_pending_page; then
+    release_lock 7
+    echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
+    return 1
+  fi
   old=$(record_dir)
   mkdir -p "$RECORDS"
   # A folder named after the start time becomes the chosen name
@@ -2406,12 +2421,13 @@ run_prepared_step() {
     prepared_step_error "$result" 'was interrupted'
     result=$?
     # A page that was ended between the panel and the record goes into the record now. Neither the explainer's
-    # lock nor the record's is waited for as long as usual (10 s would read as a Stop that did nothing): a page
-    # that cannot be saved now keeps its mark, and the next command that takes the explainer's lock saves it
+    # lock nor the record's is waited for as long as usual (10 s would read as a Stop that did nothing). While
+    # another dw holds the explainer's lock the mark stays, and that command saves the page; a page the record
+    # cannot take now is named with the command that records it
     case "${1:-}" in
       explain|pause)
         if DW_LOCK_WAIT="${DW_LOCK_WAIT:-2}" hold_lock "$EXPLAIN/.dw-lock" 7 2>/dev/null; then
-          DW_LOCK_WAIT="${DW_LOCK_WAIT:-2}" record_pending_page
+          DW_LOCK_WAIT="${DW_LOCK_WAIT:-2}" record_pending_page || true
           release_lock 7
         fi ;;
     esac
@@ -3545,8 +3561,9 @@ explain_rebuild() {
   # Under the explainer's lock, from reading the index to its last update: a page added meanwhile
   # would be dropped from the panel by an index this rebuild read before it
   hold_lock "$EXPLAIN/.dw-lock" 7 || { [ -z "$snap" ] || rm -rf "$snap"; return 1; }
-  # A page that an ended dw explain left unsaved is saved while the panel still shows the build its mark names
-  record_pending_page
+  # A page that an ended dw explain left unsaved is saved while the panel still shows the build its mark names.
+  # One that could not be saved was named with its retry: the rebuild keeps the page's source, so it goes on
+  record_pending_page || true
   current=$(jq -r '.current // 0' "$EXPLAIN/index.json")
   problems="$EXPLAIN/pages/.problems.$$"
   for md in "$EXPLAIN"/pages/[0-9][0-9][0-9].md; do
@@ -4635,8 +4652,12 @@ cmd_explain() {
         # the last one (no new page takes an old one's number and replaces it)
         mkdir -p "$EXPLAIN"
         hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
-        # A page that an ended dw explain left unsaved is saved first, and archived with the rest
-        record_pending_page
+        # A page that an ended dw explain left unsaved is saved first, and archived with the rest. One that could
+        # not be saved was named with its retry, and the clear, which would move the source that retry names, stops
+        if ! record_pending_page; then
+          release_lock 7
+          die "explain --clear: nothing was removed: record the page above first, then clear again"
+        fi
         # The panel's empty index is staged before anything changes, in the record too: when it cannot
         # be written (the folder's permissions, a full disk) the clear stops with everything as it was
         if ! printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json.part.$$" 2>/dev/null; then
@@ -4766,8 +4787,9 @@ cmd_explain() {
   # From the page's number to its place in the record, one writer at a time: two calls at once would
   # take the same number and overwrite each other's page
   hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
-  # A page that an ended dw explain left unsaved is saved before this one takes a number
-  record_pending_page
+  # A page that an ended dw explain left unsaved is saved before this one takes a number. One that could not be
+  # saved was named with its retry, and this page goes on
+  record_pending_page || true
   # The record this page goes into, read once under the lock (dw record names, renames and points at
   # a record under it too): the page is saved there whatever the pointer says once it is built (a
   # dw start in another terminal moves it). With --record it is still the record the page belongs
