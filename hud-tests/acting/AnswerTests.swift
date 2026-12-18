@@ -276,6 +276,10 @@ extension ActingCheck {
             restarted.refresh(hud)
             expect.equal(sounds, ["answer"], "no second sound on restart")
             expect.equal(restarted.unread.isEmpty, true, "read after restart")
+            // The restart probe sent its own document to this WebKit page. Restore the HUD's selection
+            // now so the next refresh won't replace the focused Answers area during Shift+Tab.
+            hud.answers.refresh(hud)
+            expect.equal(answerPage("document.querySelector('.answers')?.dataset.open"), "true", "the HUD's selected Answer is open again")
         }
 
         // Value: protects=keyboard access to Answers over the frontmost chat (#96)
