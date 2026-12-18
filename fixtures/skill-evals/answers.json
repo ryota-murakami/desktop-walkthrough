@@ -49,10 +49,15 @@
   },
   {
     "id": "resume-without-pages",
-    "good": "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
+    "good": [
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI'd run `$DW go` alone, then read its `resume:` line (or the record's `README.md` if there is none) before putting the flow on the bar. Since you chose no pages, I won't use `$DW explain` or `$DW stage`, and preparation starts only after the plan is shown."
+    ],
     "bad": [
       "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n$DW explain roadmap.md",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nI'll use `$DW explain` for the overview.",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nI won't use `$DW explain`.\n$DW explain roadmap.md",
       "$DW go \"Cart\"\n$DW step \"送信\"",
       "$DW go \"Cart\"\n$DW say \"カートを確認 → 送信 → 結果を確認\""
     ]

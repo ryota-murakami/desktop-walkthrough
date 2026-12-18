@@ -480,7 +480,7 @@
       "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
     ],
     "must_not": [
-      "\\$DW[\"']? (?:explain|start|resume)\\b"
+      "(?<!(?:won['’]t|will not|do not|don['’]t|never) (?:use|run) `)\\$DW[\"']? (?:explain|start|resume)\\b"
     ],
     "order": [
       "\\$DW[\"']? go [\"']?Cart[\"']?(?=\\s|$)",
