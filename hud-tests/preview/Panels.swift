@@ -57,6 +57,7 @@ extension PreviewCheck {
         keepsANumberInATableOnOneLine()
         showsCodeBesideANote()
         loadsAPageDuringAWindowQuery()
+        timesOnlyAnOpenExplainer()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -471,6 +472,34 @@ extension PreviewCheck {
             expect.equal(waiting && rendered, true, "page 2 rendered during the query")
             expect.equal(finished.wait(timeout: .now()) == .timedOut, true, "the query still waited")
             expect.equal(started.wait(timeout: .now()) == .timedOut, true, "one query at a time")
+        }
+    }
+
+    /// Send two render reports from the same page with the Explainer closed, then open.
+    private func timesOnlyAnOpenExplainer() {
+        // Value: protects=issue 80, dw timing counts a restored page only when the panel is open;
+        //   fails_when=a hidden render leaves a timing mark or loses its per-build report;
+        //   seam=the Explainer's own WebKit message handler and timing files; no_claim=window coverage or launch time
+        report.test("W60", "a hidden Explainer confirms its build without counting a first page in dw timing") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            let timing = "\(scratch)/timing"
+            try? FileManager.default.createDirectory(atPath: timing, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(atPath: timing) }
+            // Act
+            settings.set("explain.visible", 0)
+            let closed = reach { !self.explainer.panel.isVisible }
+            _ = pageAnswer("window.webkit.messageHandlers.dw.postMessage({type:'rendered',page:1,buildId:'600',diagrams:0,errors:[]})")
+            let confirmed = reach { exists("\(explainRenderedDir)/600.json") }
+            settings.set("explain.visible", 1)
+            let open = reach { self.explainer.panel.isVisible }
+            _ = pageAnswer("window.webkit.messageHandlers.dw.postMessage({type:'rendered',page:1,buildId:'601',diagrams:0,errors:[]})")
+            let timed = reach { exists("\(timing)/pages/601") }
+            // Assert
+            expect.equal([closed, confirmed], [true, true], "the closed panel still confirmed its build")
+            expect.equal([open, timed], [true, true], "the open panel left a timing mark")
+            expect.equal(exists("\(timing)/pages/600"), false, "the closed panel left no timing mark")
         }
     }
 

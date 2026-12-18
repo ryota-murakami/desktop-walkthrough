@@ -6478,7 +6478,11 @@ time_restored_page() {
     # cmd_start writes one line. Read it in this shell while WebKit starts.
     { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null || return 0
     [ "$current" = "$generation" ] || return 0
-    if [ -f "$TIMING/pages/$build" ]; then timing_page_shown front "$build.json"; return 0; fi
+    # The HUD decides whether to mark the page before it confirms the build. A later visit is a different render.
+    if [ -f "$TIMING/pages/$build" ] || [ -f "$EXPLAIN/rendered/$build.json" ]; then
+      timing_page_shown front "$build.json"
+      return 0
+    fi
     sleep 0.05
   done
 }

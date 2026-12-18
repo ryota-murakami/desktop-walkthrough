@@ -520,6 +520,28 @@ else
   fail "restored page measurements: $code $out"
 fi
 
+# Value: protects=issue 80, a closed panel's render completes the watch without timing a later visit;
+#   fails_when=dw go keeps polling after the receipt and counts a second drawing of the same build;
+#   seam=a hidden receipt, then a visible render on the next poll; no_claim=WebKit visibility
+watch_closed_restored_page() {
+  # Arrange
+  mkdir -p "$TIMING/pages" "$EXPLAIN/rendered"
+  echo original > "$BRIDGE/watch.gen"
+  touch "$TIMING/pages/3.in"
+  echo '{"buildId":"3","page":1,"diagrams":1,"errors":[]}' > "$EXPLAIN/rendered/3.json"
+  sleep() { touch "$TIMING/pages/3"; }
+  # Act
+  time_restored_page original 3
+  # Assert
+  [ ! -e "$TIMING/pages/3.in" ] && [ ! -e "$TIMING/pages/3" ] && [ ! -e "$TIMING/dw.tsv" ]
+}
+DW_HOME="$scratch/restore-closed" in_dw watch_closed_restored_page
+if [ "$code" = 0 ]; then
+  pass "dw go stops timing a closed Explainer when WebKit confirms the restored page"
+else
+  fail "closed Explainer counted a later visit as the restored first page: $code $out"
+fi
+
 echo "== wait-user --then"
 
 # Value: protects=issue 80: 次へ runs one prepared command from its own card;
