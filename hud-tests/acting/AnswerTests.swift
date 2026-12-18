@@ -242,8 +242,14 @@ extension ActingCheck {
                 if index == 0 {
                     expect.equal(web.webView.isHidden, false, "the first Prompt is visible without a Transcript")
                     expect.equal(answerPage("document.body.innerText.includes('pwd')"), "false", "no older Session")
+                    // A Bridge that only publishes the feed must still be able to answer the first send.
+                    _ = appendLine(feedPath, ["role": "agent", "text": "この列を選択します", "ts": 1])
+                    hud.reloadFeed(force: false)
+                    expect.equal(hud.scroll.isHidden, false, "the Bridge replied in the feed")
+                    expect.equal(hud.textView.string.contains("この列を選択します"), true, "the reply stays readable")
                     try? transcript.write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
-                    _ = hud.updateMirrorPage()
+                    expect.equal(hud.updateMirrorPage(), true, "the matching Transcript replaces the feed")
+                    try? FileManager.default.removeItem(atPath: feedPath)
                     _ = reach(within: 10) { web.isReady }
                 }
                 items.append([
