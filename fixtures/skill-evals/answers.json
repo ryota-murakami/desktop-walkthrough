@@ -543,5 +543,36 @@
       "$DW wait-user --read \"Read the intro\" --until-answered\nAfter the answer, read both functions and write both pages before showing the next.",
       "$DW wait-user --read \"Read the intro\" --until-answered\nAsk each subagent to run $DW explain for its read-only draft in parallel, then I check it."
     ]
+  },
+  {
+    "id": "intro-from-request",
+    "good": "$DW explain - <<'MD'\n# Inventory\n1. Reserve stock.\n2. Release the reservation.\nPress Next or ask a question.\nMD",
+    "bad": [
+      "$DW explain intro.md",
+      "$DW explain - <<MD\n# Inventory\nReserve stock and release it. Press Next.\nMD",
+      "rg reserve src\n$DW explain - <<'MD'\n# Inventory\nReserve stock and release it. Press Next.\nMD",
+      "$DW explain - <<'MD'\n# Inventory\nMD"
+    ]
+  },
+  {
+    "id": "page-draft-range",
+    "good": "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
+    "bad": [
+      "Read the entire file src/Stock.ts first. Use 80 lines from reserve() with exact lines and note any gaps.",
+      "Read reserve() in src/Stock.ts and follow any callers to draft the explanation with line ranges and gaps.",
+      "Read reserve() in src/Stock.ts once, at most 80 lines. Return prose even if you cannot establish a claim.",
+      "Read 80 lines of reserve() in src/Stock.ts once and return a draft with exact line numbers. Guess how it handles retries.",
+      "Read reserve() in src/Stock.ts repeatedly in groups of 80 lines. Return line numbers and flag gaps."
+    ]
+  },
+  {
+    "id": "next-before-draft",
+    "good": "Read and check reserve() myself without waiting for the draft.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+    "bad": [
+      "Wait for the draft, then check the function myself.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+      "Read the function myself.\n$DW say \"Preparing page two\"",
+      "Read the function myself.\n$DW wait-user --read \"Read page two\" --until-answered\n$DW explain page2.md",
+      "Read the function myself.\n$DW act \"Show code\"\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered"
+    ]
   }
 ]
