@@ -3,7 +3,8 @@
 #
 # Why it exists: every command here encodes a failure seen in real runs (keys typed into the wrong
 # window, a session blocked on a slow command, a HUD nobody could dismiss). Called by the agent
-# following SKILL.md; nothing is hardcoded — window ids, shells and owners are detected at run time.
+# following SKILL.md. The programs it runs are the fixed paths of scripts/tools; window ids, shells and owners
+# are read at run time.
 #
 # Usage: dw <command> [args]
 #   doctor                         check agent-desktop install, permissions, tools
@@ -160,7 +161,7 @@ HUD_BIN="$DW_HOME/bin/StatusHUD"
 EXPLAIN="$DW_HOME/explain"
 # Records: one folder per walkthrough under the skill's own config folder. A record outlives the
 # walkthrough: its pages, a journal of what was done and a handbook to share, enough to perform it again.
-DW_CONFIG="${DW_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/desktop-walkthrough}"
+DW_CONFIG="${DW_CONFIG:-$HOME/.config/desktop-walkthrough}"
 RECORDS="$DW_CONFIG/walkthroughs"
 
 die() { echo "dw: $*" >&2; exit 1; }
@@ -6903,6 +6904,7 @@ cmd_start() {
     else
       rules_line "$bridge" "$sid"
     fi
+    ime_line
     echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
     go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
     if [ -n "$restore" ]; then
@@ -6951,10 +6953,15 @@ cmd_start() {
   if [ "$bridge" = connected ]; then
     echo "effort:   $(effort_setting) during this walkthrough (dw effort low|medium|high|session)"
   fi
+  ime_line
+  echo "focused:  $(focused_brief)"
+}
+
+# Say that an input method is active: keys sent one by one would go through it. Called by cmd_start, for dw go too
+ime_line() {
   if defaults read com.apple.HIToolbox AppleSelectedInputSources 2>/dev/null | grep -q inputmethod; then
     echo "ime:      an input method is active: enter text by ref (type / set-value) or clipboard, never key by key"
   fi
-  echo "focused:  $(focused_brief)"
 }
 
 # Put the pages of the record in DIR back into the explainer under their numbers, the newest one

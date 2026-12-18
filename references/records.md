@@ -5,10 +5,8 @@ Every walkthrough is recorded in a folder of its own under `~/.config/desktop-wa
 | Command | What it does |
 | --- | --- |
 | `$DW go "<name>"` | starts a walkthrough or resumes the named record. Run it alone first |
-| `$DW start --name <name>` | starts a walkthrough and names its record (without a name: the start time) |
 | `$DW record <name>` | names or renames the record later and takes the pages already shown; a page it cannot save now (another dw is writing the record) is named and `dw record` fails: run it again, the pages saved are skipped. While another dw is changing the panel it names and renames nothing, and says to run it again. It also fails, and says which, for a page the panel has no source for any more and for an index entry without a page number |
 | `$DW records` | lists the records |
-| `$DW resume <name>` | takes a paused walkthrough up again, in the same record |
 | `$DW handout [<name>]` | writes the record's pages as one HTML file to share, `handout.html` (SKILL.md, Handout). Without a name: the running walkthrough's record, else the last one started, resumed or named (`dw end` keeps that), else the one whose journal changed last |
 
 ## What a record holds
@@ -22,13 +20,13 @@ Every walkthrough is recorded in a folder of its own under `~/.config/desktop-wa
 | `pages/cleared-<time>/` | `dw explain --clear`: the pages shown before the clear, with their sections (a second clear within the same second gets `cleared-<time>-1/`). Every page and sections.tsv is copied and compared before anything leaves the record: a clear that cannot archive them removes nothing, in the panel either. One that cannot empty `sections.tsv` afterwards says where the pages are and leaves the panel as it was; clearing again clears the panel. dw never deletes these folders, nor the panel's own copies of the cleared pages (`explain/cleared/` in dw's state folder): `dw doctor` says how many there are | keeping them; resume, the handbook and a Handout hold only the pages shown since |
 | `handout.html` | `dw handout`: every page as one checked, self-contained file | sharing with people who did not watch |
 | `notes/NNN-title.md` | `dw note`: each note, in the order shown | showing the same notes beside the same code in a repeat |
-| `progress.json` | the HUD, as the reader marks blocks | what was marked as read on each page, the notes understood, the achievements. `dw resume` gives it back to the HUD, so the marks are there again; `dw explain --progress` prints it |
+| `progress.json` | the HUD, as the reader marks blocks | what was marked as read on each page, the notes understood, the achievements. `dw go` gives it back to the HUD when it resumes the record, so the marks are there again; `dw explain --progress` prints it |
 | `README.md` | you | starting a repeat or a resume without the old conversation |
 | `tools/`, input files | you | the helper scripts and inputs a repeat needs. Nothing secret: tokens and env files stay out |
 
 ## The README you write
 
-`dw start` creates it with a header (what the folder holds, how to repeat) that ends in a marker comment: append below the marker, never replace the file. Write it while the reasons are fresh, before finishing or pausing:
+`dw go` creates it with a header (what the folder holds, how to repeat) that ends in a marker comment: append below the marker, never replace the file. Write it while the reasons are fresh, before finishing or pausing:
 
 - the starting state (branch, data, running services) and how to get there
 - the chapters in order, with what each one proves

@@ -342,7 +342,7 @@
   },
   {
     "id": "input-method-text",
-    "prompt": "`$DW start` printed `ime:      an input method is active`. Enter the path `/Users/me/app/Http/Foo.php` into the Go to File field of PhpStorm window w-12. Which commands do you run?",
+    "prompt": "`$DW go` printed `ime:      an input method is active`. Enter the path `/Users/me/app/Http/Foo.php` into the Go to File field of PhpStorm window w-12. Which commands do you run?",
     "must": [
       "(set-value|\\btype\\b)[^\\n]*(@|<[^>\\n]*(ref|field)[^>\\n]*>)|clipboard"
     ],

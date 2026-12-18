@@ -76,6 +76,26 @@ one_display() {
   fi
 }
 
+# Value: protects=issue 80: dw go is the one start command a walkthrough's agent is given; fails_when=a rule file
+#   shows dw start or dw resume as a command to run; no_claim=the two inner commands themselves (dw go runs them)
+# ROOT: the tree to read (this repository when left out). A file under ~ is not the plugin's and is not read
+one_start_command() {
+  local root="${1:-.}" name file rest hits found=0
+  while read -r name file rest; do
+    case "$name" in ''|'#'*) continue ;; esac
+    case "$file" in '~'*) continue ;; esac
+    [ -f "$root/$file" ] || continue
+    hits=$(grep -nE '`(\$DW|dw) (start|resume)([ `]|$)' "$root/$file") || continue
+    # Each line under its file's name, as grep prints several files
+    printf '%s\n' "$hits" | sed "s|^|$file:|"
+    found=1
+  done < "$root/scripts/rules"
+  if [ "$found" = 1 ]; then
+    echo "dw go starts a walkthrough and resumes a record (issue 80): name it in place of dw start and dw resume"
+    return 1
+  fi
+}
+
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
   perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
@@ -593,6 +613,7 @@ fi
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 run "only this Mac: use the fixed paths in scripts/tools" fixed_tools
 run "only this Mac: one display" one_display
+run "only this Mac: dw go is the one start command the rule files name" one_start_command
 if command -v shellcheck >/dev/null 2>&1; then
   run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check
 else
