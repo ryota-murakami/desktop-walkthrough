@@ -1178,6 +1178,225 @@ test('the previous Stop cannot abort an Input box Prompt while the inbox cursor 
   expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
 })
 
+// Value: protects=the last HUD press while a Prompt writes the Stop flag
+//   fails_when=a delayed correction turns Stop back on after 解除
+//   seam=the two HUD commands during consecutive flag writes; no_claim=failed command appends
+test('解除 during the correction of a Stop leaves the next turn free', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  const writes: string[] = []
+  h.writeBlocker.set(async (path, text) => {
+    if (path !== `${h.bridge}/stop`) return
+    writes.push(text)
+    // The first write races Stop. Its correction races 解除.
+    if (writes.length === 1) {
+      h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+      h.writeFile(path, 'on')
+    } else if (writes.length === 2) {
+      h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"resume"}\n')
+      h.writeFile(path, 'off')
+    }
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+  await h.clock.advance(200)
+
+  // Assert
+  expect(writes.slice(0, 2)).toEqual(['off', 'on'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+})
+
+// Value: protects=ordinary Input box messages without any Stop
+//   fails_when=an unnecessary flag write or a single failed verification leaves the HUD stopped
+//   seam=control stat fails immediately after an off write; no_claim=a failed inbox read
+test('an idle Input box Prompt leaves the Stop switch untouched when no one pressed it', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  h.writeFile(`${h.bridge}/control.jsonl`, '')
+  await h.clock.advance(600)
+  const writes: string[] = []
+  let failRead = false
+  h.writeBlocker.set(async (path, text) => {
+    if (path !== `${h.bridge}/stop`) return
+    writes.push(text)
+    failRead = true
+  })
+  h.statBlocker.set(async (path) => {
+    if (failRead && path === `${h.bridge}/control.jsonl`) {
+      failRead = false
+      throw new Error('EIO')
+    }
+  })
+
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"continue"}\n')
+  await h.clock.advance(300)
+
+  // Assert
+  expect(h.submitted).toEqual(['continue'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(writes).toEqual([])
+})
+
+// Value: protects=the next turn when the first verification read fails
+//   fails_when=the Bridge invents a new Stop or misses one written during the failure
+//   seam=a single failed control stat after lifting a real Stop; no_claim=persistent disk faults
+test('a failed verification read preserves the last press during a lift', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.jsonl`, '')
+  await h.clock.advance(600)
+  let failRead = false
+  let pressAgain = false
+  h.writeBlocker.set(async (path, text) => {
+    if (path === `${h.bridge}/stop` && text === 'off') failRead = true
+  })
+  h.statBlocker.set(async (path) => {
+    if (failRead && path === `${h.bridge}/control.jsonl`) {
+      failRead = false
+      if (pressAgain) h.appendFile(path, '{"cmd":"stop"}\n')
+      throw new Error('EIO')
+    }
+  })
+
+  // Act
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await $.prompt.submit({ text: 'first' } as never)
+  const first = h.readFile(`${h.bridge}/stop`)
+  pressAgain = true
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await $.prompt.submit({ text: 'second' } as never)
+
+  // Assert
+  expect(first).toBe('off')
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
+})
+
+// Value: protects=an accepted Prompt after 解除, even before the first heartbeat
+//   fails_when=an unreadable cursor causes a cancelled Stop to reach the next turn
+//   seam=the control.offset read fails until the Prompt returns; no_claim=unreadable commands
+test('a transient cursor error after 解除 leaves the accepted Prompt running', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n{"cmd":"resume"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'off')
+  h.readBlocker.set(async (path) => {
+    if (path === `${h.bridge}/control.offset`) throw new Error('EIO')
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+  h.readBlocker.set(undefined)
+  await h.setRunningTurn($, 'turn-2')
+  await h.clock.advance(700)
+
+  // Assert
+  expect(h.aborted).toEqual([])
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  await h.clock.advance(100)
+  expect(h.aborted).toEqual(['turn-2'])
+})
+
+// Value: protects=ownership reads during delivery of an old tagged Stop
+//   fails_when=a poll which saw the stopped turn ends a different turn
+//   seam=the turn changes in the final owner check; no_claim=a lost write
+test('a delayed Stop lookup cannot abort the new turn that starts during the ownership check', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-1"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  let sawStop = false
+  let submitted = false
+  h.readBlocker.set(async (path) => {
+    if (path === `${h.bridge}/stop`) sawStop = true
+    if (path !== `${h.bridge}/owner` || !sawStop || submitted) return
+    submitted = true
+    await $.prompt.submit({ text: 'continue' } as never)
+    await h.setRunningTurn($, 'turn-2')
+  })
+
+  // Act
+  await h.clock.advance(300)
+
+  // Assert
+  expect(submitted).toBe(true)
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.aborted).toEqual([])
+})
+
+// Value: protects=lift shared by the control poll and turn.complete
+//   fails_when=the old turn ends during a failed off write and neither caller retries
+//   seam=the first write fails after the completion hook starts; no_claim=persistent disk errors
+test('an accepted queued Prompt recovers when the first lift fails as the old turn ends', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await $.prompt.submit({ text: 'next' } as never)
+  let failWrite!: () => void
+  let attempts = 0
+  h.writeBlocker.set(async (path, text) => {
+    if (path !== `${h.bridge}/stop` || text !== 'off' || ++attempts !== 1) return
+    await new Promise<void>((resolve) => { failWrite = resolve })
+    throw new Error('EIO')
+  })
+
+  // Act
+  await h.clock.advance(100)
+  const completion = h.completeRunningTurn($, 'turn-1')
+  await h.clock.advance(1)
+  failWrite()
+  await completion
+  await h.clock.advance(100)
+
+  // Assert
+  expect(h.aborted).toEqual(['turn-1'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(attempts).toBe(2)
+})
+
+// Value: protects=a second accepted Prompt while the earlier lift restores a racing Stop
+//   fails_when=the first corrective write re-arms the Stop that the second Prompt already lifted
+//   seam=overlapping terminal submissions; no_claim=a separate HUD generation
+test('an earlier Prompt cannot restore a Stop after a later Prompt accepts it', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  let pressed = false
+  let finishWrite!: () => void
+  h.writeBlocker.set(async (path, text) => {
+    if (path !== `${h.bridge}/stop`) return
+    if (!pressed && text === 'off') {
+      pressed = true
+      h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+      h.writeFile(path, 'on')
+    } else if (text === 'on') {
+      await new Promise<void>((resolve) => { finishWrite = resolve })
+    }
+  })
+
+  // Act
+  const first = $.prompt.submit({ text: 'first' } as never)
+  await h.clock.advance(1)
+  const second = $.prompt.submit({ text: 'second' } as never)
+  await h.clock.advance(1)
+  finishWrite()
+  await Promise.all([first, second])
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.aborted).toEqual([])
+})
+
 // Value: protects=the accepted Prompt across a reload once the previous turn has ended
 //   fails_when=an untagged Stop that the Prompt lifted still aborts the new turn
 //   seam=turn.complete before the next poll; no_claim=unwritable cursors
