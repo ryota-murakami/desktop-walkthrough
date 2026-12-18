@@ -629,9 +629,13 @@ yield_to_user() {
     echo "✍️ the user sent a message in the HUD, so this ends here: read their message before you go on" >&2
     exit 75
   fi
-  if [ -n "$DW_DEMONSTRATION" ] && ! demonstration_shown; then
-    echo 'dw: the demonstration ended. Run dw act "<what to show>" for a new one' >&2
-    exit 75
+  if [ -n "$DW_DEMONSTRATION" ]; then
+    if ! demonstration_shown; then
+      echo 'dw: the demonstration ended. Run dw act "<what to show>" for a new one' >&2
+      exit 75
+    fi
+    # The same command may perform several actions. Never recreate a withdrawn request.
+    touch -c "$BRIDGE/demonstration"
   fi
 }
 
@@ -1950,6 +1954,11 @@ check_demonstration() {
   if [ "$closing_browser" = 1 ] && approval_needs_start; then die "$(debug_close_retry)"; fi
   if [ -f "$DW_HOME/hud-closed-by-user" ] && ! hud_alive; then
     die 'outside a demonstration. The user quit the HUD. Continue in chat until the user requests a new walkthrough.'
+  fi
+  # Only the current owner can ask this HUD to approve a window close.
+  if { [ "$closing_browser" = 1 ] || [ "$1" = clear ]; } &&
+    [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" != "$(session_id)" ]; then
+    die 'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw start, then dw act and retry after approval.'
   fi
   DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
   demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
