@@ -480,8 +480,9 @@ for build_case in start resume go changed; do
 done
 
 # Value: protects=issue 80: dw go starts a walkthrough or nothing: a HUD that does not come up leaves no owner, no
-#   agent-desktop session and no Record; fails_when=only a compiler error is cleaned up after: the session then owns
-#   a walkthrough without a HUD, and a Record folder stands for a walkthrough that never began;
+#   agent-desktop session, no Record and no timing log; fails_when=only a compiler error is cleaned up after: the
+#   session then owns a walkthrough without a HUD, a Record folder stands for a walkthrough that never began, and
+#   every later dw command writes its marks into the log that was left;
 #   why_new=the cases above fail the build, none the launch; seam=cmd_go with a launch that fails and a stand-in for
 #   the agent-desktop session; no_claim=why a real HUD fails to come up
 go_with_failed_launch() {
@@ -511,8 +512,9 @@ launch_home="$scratch/go-launch-failed"
 DW_HOME="$launch_home" DW_CONFIG="$launch_home/config" in_dw go_with_failed_launch
 # Assert
 if [ "$code" = 3 ] && [[ "$out" == *"dw go: the HUD did not start"* ]] && grep -qx 'session end' "$launch_home/session-calls" &&
-   [ ! -e "$launch_home/bridge/owner" ] && [ ! -e "$launch_home/record_dir" ] && [ ! -d "$launch_home/config/walkthroughs/new" ]; then
-  pass "dw go whose HUD does not come up exits 3 and leaves no owner, session or Record"
+   [ ! -e "$launch_home/bridge/owner" ] && [ ! -e "$launch_home/record_dir" ] && [ ! -d "$launch_home/config/walkthroughs/new" ] &&
+   [ ! -e "$launch_home/timing" ]; then
+  pass "dw go whose HUD does not come up exits 3 and leaves no owner, session, Record or timing log"
 else
   fail "dw go with a HUD that does not come up (exit $code): $out / $(ls "$launch_home/bridge" "$launch_home/config/walkthroughs" 2>&1 | tr '\n' ' ')"
 fi
@@ -588,7 +590,8 @@ else
   fail "dw go with a refused name: $go_refusals of 5 refused, two words exit $code: $out"
 fi
 
-# Value: protects=a Record's pages: dw go starts nothing in a folder that holds pages and no journal;
+# Value: protects=a Record's pages: dw go and a start under a name start nothing in a folder that holds pages and
+#   no journal;
 #   fails_when=the missing journal alone makes the folder a new Record, and the first page written there takes the
 #   place of the page it holds, also of one no list holds (a line break in its name);
 #   why_new=every dw go case starts from an empty folder or from a whole Record;
@@ -601,20 +604,21 @@ go_pages_without_journal() {
   printf '# 一枚目\n' > "$RECORDS/kept/pages/01-一枚目.md"
   printf '# 一枚目\n' > "$RECORDS/odd/pages/01-一枚"$'\n'"目.md"
   # Act
-  cmd_go "$1"
+  if [ "$2" = start ]; then need() { :; }; cmd_start --name "$1"; else cmd_go "$1"; fi
 }
 go_kept=0
-for go_folder in kept odd; do
-  DW_HOME="$scratch/go-kept" DW_CONFIG="$scratch/go-kept-config" in_dw go_pages_without_journal "$go_folder"
+for go_case in 'kept go' 'odd go' 'kept start'; do
+  DW_HOME="$scratch/go-kept" DW_CONFIG="$scratch/go-kept-config" in_dw go_pages_without_journal "${go_case% *}" "${go_case#* }"
   # Assert
   if [ "$code" = 1 ] && [[ "$out" == *"holds pages but no journal.md"* ]] && [ ! -e "$scratch/go-kept/reached" ] &&
-     [ "$(cat "$scratch/go-kept-config/walkthroughs/$go_folder/pages"/01-*.md)" = '# 一枚目' ]; then
+     [ ! -e "$scratch/go-kept/bridge/owner" ] && [ ! -e "$scratch/go-kept-config/walkthroughs/${go_case% *}/journal.md" ] &&
+     [ "$(cat "$scratch/go-kept-config/walkthroughs/${go_case% *}/pages"/01-*.md)" = '# 一枚目' ]; then
     go_kept=$((go_kept + 1))
   else
-    fail "dw go on pages without a journal ($go_folder, exit $code): $out"
+    fail "dw ${go_case#* } on pages without a journal (${go_case% *}, exit $code): $out"
   fi
 done
-[ "$go_kept" != 2 ] || pass "dw go refuses a folder that holds pages and no journal, before any build, and leaves its page"
+[ "$go_kept" != 3 ] || pass "dw go and a start under a name refuse a folder that holds pages and no journal, before any build, and leave its page"
 
 # Value: protects=issue 80: dw timing counts a command from its dw.in to its own dw.out: the checks dw go leaves
 #   running behind it add no line; fails_when=the checks' subshell writes dw.out at its own end: a second dw.out
@@ -673,7 +677,8 @@ fi
 #   subshell of it ends first; fails_when=timing_command_end marks in any shell that holds the open flag: each
 #   subshell with an EXIT trap of its own (a build, dw handout's wait for its renderer) closes the command early;
 #   why_new=the two cases above name one subshell each; seam=dw's trap() and its marks, in a subshell in the
-#   foreground, one in the background and one that is a function's body; no_claim=which commands start a subshell
+#   foreground, one in the background, one that is a function's body and a $( ), inside whose EXIT trap bash 3.2
+#   gives BASH_SUBSHELL the level of the shell around it; no_claim=which commands start a subshell
 subshell_exit_timing() {
   in_its_own_shell() ( trap ':' EXIT )
   # Arrange: a command of a walkthrough is open, as the dispatcher marks it
@@ -684,6 +689,7 @@ subshell_exit_timing() {
   ( trap ':' EXIT ) &
   wait $!
   in_its_own_shell
+  : "$(trap ':' EXIT)"
   during=$(cut -f2 "$TIMING/dw.tsv" | tr '\n' ' ')
   timing_command_end
   printf '%s| %s' "$during" "$(cut -f2 "$TIMING/dw.tsv" | tr '\n' ' ')"
@@ -902,13 +908,14 @@ card_taken_during_a_look() {
   # Read by dw's functions sourced above
   # shellcheck disable=SC2034
   DW_WAIT_OWNER="$$ card-1" DW_WAIT_GENERATION=first DW_INBOX_BASE=0
-  # The program ends by itself after 60 s: a case that is interrupted leaves no loop running
+  # The program ends by itself after 60 s and holds no end of this case's output: a case that is interrupted
+  # leaves no loop running and no capture waiting
   perl -e '
     my ($card, $held, $ready) = @ARGV;
     alarm 60;
     open(my $mark, ">", $ready) or die "$ready: $!";
     close $mark;
-    while (1) { rename($card, $held); rename($held, $card); }' "$DW_HOME/ask.json" "$DW_HOME/.ask-pressed.json" "$ready" &
+    while (1) { rename($card, $held); rename($held, $card); }' "$DW_HOME/ask.json" "$DW_HOME/.ask-pressed.json" "$ready" >/dev/null 2>&1 &
   taker=$!
   for ((waited = 0; waited < 500; waited++)); do [ -e "$ready" ] && break; /bin/sleep 0.01; done
   if [ ! -e "$ready" ]; then kill "$taker" 2>/dev/null; echo "the program that takes the card away did not start"; return 1; fi

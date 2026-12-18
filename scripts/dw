@@ -6780,17 +6780,21 @@ time_restored_page() {
 }
 
 # The only start choice the agent needs. Validate paths and build before touching a live HUD.
+# True, with a line that says so, when the folder NAME under RECORDS holds pages and no journal.md: page 1 of a new
+# walkthrough would take the place of the page it holds, also of one no list holds (a line break in its name).
+# COMMAND is the word after dw in the line. Called by cmd_go before it builds and by cmd_start for a start under a name
+record_folder_taken() {
+  [ ! -f "$RECORDS/$1/journal.md" ] || return 1
+  [ -n "$(record_pages "$RECORDS/$1" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$1" >/dev/null || return 1
+  echo "dw $2: $RECORDS/$1 holds pages but no journal.md. Fix: put its journal.md back, or use another name." >&2
+}
+
 cmd_go() {
   local name="${1:-}" go=1 go_began_ms
   if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
     echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
   fi
-  # Page 1 of a new walkthrough would take the place of the page the folder holds, also one no list holds
-  if [ ! -f "$RECORDS/$name/journal.md" ] &&
-     { [ -n "$(record_pages "$RECORDS/$name" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$name" >/dev/null; }; then
-    echo "dw go: $RECORDS/$name holds pages but no journal.md. Fix: put its journal.md back, or use another name." >&2
-    return 1
-  fi
+  if record_folder_taken "$name" go; then return 1; fi
   # Include these checks in both start and resume. Only cmd_start can open the new timing log.
   go_began_ms=$(now_ms)
   doctor_tools || return 3
@@ -6812,6 +6816,8 @@ cmd_start() {
       *) shift ;;
     esac
   done
+  # dw go asked before it built. A start under a name is the other way into that folder
+  if [ -n "$name" ] && [ -z "$restore" ] && [ "${go:-}" != 1 ] && record_folder_taken "$name" start; then return 1; fi
   # Acquire bridge.lock (fd 6, distinct from explain/record locks on fds 7/8/9) BEFORE dismantling
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
@@ -6918,6 +6924,8 @@ cmd_start() {
   if [ "$launch_status" = 3 ] || { [ "${go:-}" = 1 ] && [ "$launch_status" != 0 ]; }; then
     end_ad_session
     rm -f "$BRIDGE/owner" "$BRIDGE/watch.gen" "$BRIDGE/harness" "$DW_HOME/owner.pid" "$DW_HOME/record_dir"
+    # The timing log this start opened is of no walkthrough. One a walkthrough before left is not this start's
+    if [ "${timing_command_open:-}" = 1 ]; then timing_command_open=0; rm -rf "$TIMING"; fi
     release_lock 6
     [ "$launch_status" = 3 ] || echo "dw go: the HUD did not start. Fix: see $DW_HOME/hud.log." >&2
     return 3
@@ -7971,10 +7979,9 @@ doctor_debug() {
 # when no walkthrough keeps a log (the timing folder is dw start's), so a dw command outside one pays nothing.
 # timing_command_open is 1 from dw.in until dw.out. timing_user_waiting is 1 while a card is on screen and the
 # user has not answered: that stretch is not dw's, and the exit trap must not write a second dw.out for it.
-# timing_command_shell is the shell that wrote dw.in: a subshell of the command that ends, with an EXIT trap of
-# its own (a build, the checks behind dw go, a code read), writes no dw.out.
+# timing_command_shell is the shell that wrote dw.in: trap() keeps the mark on that shell's EXIT trap alone.
 timing_command_end() {
-  [ "${timing_command_open:-}" = 1 ] && [ "$BASH_SUBSHELL" = "${timing_command_shell:-0}" ] || return 0
+  [ "${timing_command_open:-}" = 1 ] || return 0
   timing_command_open=0
   timing_mark dw.out
   return 0
@@ -8013,6 +8020,10 @@ trap() {
   [ "$#" -eq 0 ] && { builtin trap; return $?; }
   local active=0 saw_exit=0 arg sig others=""
   [ -n "${timing_command_open:-}${timing_user_waiting:-}" ] && active=1
+  # A subshell of the command (a build, the checks behind dw go, a code read) ends before the command does: its
+  # EXIT trap is its own. Asked here, where the trap is set: inside the EXIT trap of a $( ), bash 3.2 gives
+  # BASH_SUBSHELL the level of the shell around it
+  [ "$BASH_SUBSHELL" = "${timing_command_shell:-0}" ] || active=0
   for arg in "$@"; do
     [ "$arg" = EXIT ] && saw_exit=1
   done
