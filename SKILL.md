@@ -1,6 +1,6 @@
 ---
 name: desktop-walkthrough
-description: Guide a macOS walkthrough in Claude Code with the HUD, Mirror and Explainer.
+description: Only Work with Claude Code.
 argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 ---
 
