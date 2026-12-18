@@ -3067,7 +3067,7 @@ cmd_term_close() {
   term_busy && die "terminal '$term_name' is still running a command"
   if [ "${1:-}" = clear ] && [ -z "$DW_DEMONSTRATION" ]; then
     # A busy command may have finished since check_demonstration.
-    echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
+    echo "terminal '$term_name' stays open. You can close it in Terminal."
     return 0
   fi
   yield_to_user
@@ -6931,9 +6931,9 @@ cmd_end() {
   release_lock 6
   if [ "${1:-}" = clear ]; then
     echo "ended: HUD closed, agent-desktop session ended"
-    echo "cleared: nothing of the walkthrough is left on screen (files you edited and app windows stay as they are)"
+    echo "cleared: walkthrough panels closed. Edited files and other app windows stay as they are."
   else
-    echo "ended: HUD closed, agent-desktop session ended (terminals from 'dw term open' stay open: dw term close -n NAME)"
+    echo "ended: HUD closed, agent-desktop session ended. Windows from 'dw term open' stay open. You can close them in Terminal."
   fi
   return "$cleanup_failed"
 }
