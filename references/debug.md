@@ -17,7 +17,9 @@ Opening and placing the Debug browser or bringing the IDE forward are demonstrat
 5. `dw say` where to look, then `dw wait-user --read --step`. After `--no-step`: `dw wait-user --read "<what to read>"`.
 6. `dw debug resume <name>`, then step 2. The Note of that Pause goes with it (`--keep-note` leaves it).
 
-`dw debug status` lists the sessions; `dw debug wait <name>` waits for one. `dw debug end` (or `dw end`) ends every session, so no program stays paused; one it could not end is named, and `dw end` then exits 1.
+`dw debug status` lists the sessions. `dw debug wait <name>` waits for one. `dw debug end` and `dw end` normally end every session so no program stays paused. If a session cannot end, `dw end` names it and exits 1.
+
+If the user declines to close the Debug browser and wants to end the walkthrough, use `dw end --keep-debug` in the owning session. It leaves the browser, IDE sessions and their records intact. Check `dw debug status` and tell the user about any paused program so they can resume it in the IDE. To close the browser later, wait for a requested walkthrough and get approval with `dw act` before `dw debug end`.
 
 ## Preparing a session
 

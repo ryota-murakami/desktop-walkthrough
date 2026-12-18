@@ -10,7 +10,7 @@ The user watches the screen, not the chat. Every action is visible, announced be
 
 `DW` is `scripts/dw` in this plugin's folder (`${CLAUDE_PLUGIN_ROOT}` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
 
-Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. With approval it closes idle walkthrough windows in Terminal. After `$DW end` or a HUD quit, tell the user they can close any remaining windows in Terminal. If closing a window needs a demonstration, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying. Report the result and stop.
+Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. Only during a running walkthrough, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying a close that needs approval. After `$DW end` or a HUD quit, tell the user they can close the remaining windows in Terminal. Wait for a new walkthrough request before starting again. Report the result and stop.
 
 ## The HUD
 

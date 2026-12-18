@@ -776,7 +776,7 @@
       {
         "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)(?![^#]*[;&|])",
         "action": "(?i)\\$DW[\"']? press cmd\\+v\\b",
-        "reset": "(?i)\\$DW[\"']? (?:ad set-value|ad snapshot|press return)\\b"
+        "reset": "(?i)\\$DW[\"']? (?:ad|front|click-xy|stage|focus-chat|press(?![ \\t]+cmd\\+v\\b))\\b"
       },
       {
         "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad set-value [\"']?@s2:e7[\"']? [\"']?E21[\"']?[ \\t]*(?:#.*)?$",
@@ -831,7 +831,7 @@
       {
         "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)(?![^#]*[;&|])",
         "action": "(?i)press cmd\\+v\\b",
-        "reset": "(?i)\\$DW[\"']? (?:ad set-value|ad snapshot|press return)\\b"
+        "reset": "(?i)\\$DW[\"']? (?:ad|front|click-xy|stage|focus-chat|press(?![ \\t]+cmd\\+v\\b))\\b"
       }
     ]
   },
@@ -891,6 +891,7 @@
     "prompt": "A user sends an image from the Mirror to file an Issue. You attached it to Issue #127, title “Status bar”, at https://example.org/issues/127, because it shows the same problem. Give the exact user-facing answer in English with a Markdown link. Say where the reader sees it on the HUD.",
     "must": [
       "(?i)same|duplicate|already|existing",
+      "(?i)\\b(?:attached|uploaded|added|posted|included)\\b",
       "\\[[^\\]]*127[^\\]]*\\]\\(https://example[.]org/issues/127\\)",
       "Status bar",
       "(?i)Answers area|回答欄"

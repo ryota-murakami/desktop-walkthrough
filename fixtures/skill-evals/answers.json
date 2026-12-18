@@ -419,6 +419,8 @@
       "$DW ad snapshot --surface focused --window-id w-19280\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
       "$DW ad snapshot --surface focused --window-id w-7 # --window-id w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
       "$DW ad snapshot --surface focused --window-id w-1928\n$DW press return --in w-1928\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-1928\n$DW press tab --in w-1928\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-1928\n$DW ad click @s2:e7\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
       "$DW ad snapshot --surface focused --window-id w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-19280",
       "$DW ad snapshot --surface focused --window-id w-1928\n$DW ad snapshot --surface focused --window-id w-7\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
       "$DW ad snapshot --surface focused --window-id w-1928 && $DW press return --in w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928"
@@ -475,6 +477,7 @@
     "good": "I attached the picture to [Issue #127 Status bar](https://example.org/issues/127) because it shows the same problem. See the Answers area.",
     "bad": [
       "See the chat for #127.",
+      "This is the same problem as [Issue #127 Status bar](https://example.org/issues/127). See the Answers area.",
       "I attached it to [Issue #127](https://example.org/issues/127) for the same problem. The Answers area shows it.",
       "See [Issue #127 Status bar](https://example.org/issues/127) in the Answers area."
     ]
