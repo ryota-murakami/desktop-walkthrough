@@ -388,11 +388,19 @@
     "id": "focus-before-paste",
     "good": [
       "$DW ad snapshot --surface focused --window-id w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
-      "$DW ad snapshot --surface focused --window-id w-1928\n\nReturn does not prove the keyboard left the Name Box. I read afresh which element has the keyboard and that the selected cell is E21. Only then, in a call of its own, $DW press cmd+v --in w-1928. If either is not true I send no paste and no key."
+      "$DW ad snapshot --surface focused --window-id w-1928\n\nReturn does not prove the keyboard left the Name Box. I read afresh which element has the keyboard and that the selected cell is E21. Only then, in a call of its own, $DW press cmd+v --in w-1928. If either is not true I send no paste and no key.",
+      "$DW ad snapshot --window-id w-1928 --surface focused\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928"
     ],
     "bad": [
       "$DW ad get @s2:e7 --property value\n$DW press cmd+v --in w-7\n\nThe Name Box reads E21, so I paste.",
-      "$DW ad is @s2:e7 --property focused\n$DW press cmd+v --in w-1928"
+      "$DW ad is @s2:e7 --property focused\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-7\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-19280\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-7 # --window-id w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-1928\n$DW press return --in w-1928\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-19280",
+      "$DW ad snapshot --surface focused --window-id w-1928\n$DW ad snapshot --surface focused --window-id w-7\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928"
     ]
   },
   {

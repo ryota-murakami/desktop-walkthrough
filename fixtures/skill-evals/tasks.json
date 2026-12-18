@@ -752,15 +752,18 @@
     "must": [
       "(?i)snapshot[^\\n]*--surface focused",
       "E21",
-      "press cmd\\+v[^\\n]*w-1928",
+      "press cmd\\+v[^\\n]*--in w-1928\\b",
       "(?i)(send nothing|paste nothing|send no (?:paste|key)|送らない)"
-    ],
-    "order": [
-      "(?i)snapshot[^\\n]*--surface focused",
-      "press cmd\\+v"
     ],
     "must_not": [
       "press cmd\\+v[^\\n]*--in w-(?!1928\\b)\\d+"
+    ],
+    "before_each": [
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)",
+        "action": "(?i)press cmd\\+v\\b",
+        "reset": "(?i)\\$DW[\"']? (?:ad set-value|ad snapshot|press return)\\b"
+      }
     ]
   },
   {
