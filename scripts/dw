@@ -1584,10 +1584,12 @@ cmd_records() {
 # argument, before any file is written. Rules 2 and 3 are literal prefixes; rule 4 starts perl only
 # when the line starts with one of the eight particles (bash 3.2 has no multi-byte classes).
 say_rejected() {
-  local line="$1" bare counter
+  local line="$1" field="${2:-}" bare counter
   # leading blanks go before the "starts with" tests; the empty-quote test uses the argument as given
   while :; do case "$line" in ' '*|$'\t'*|$'\n'*) line="${line#?}" ;; '　'*) line="${line#　}" ;; *) break ;; esac; done
   bare="${1//[[:space:]]/}"; bare="${bare//　/}"
+  # Only dw step names a required field. A blank section would clear the previous run.
+  if [ -n "$field" ] && [ -z "$bare" ]; then echo "empty $field"; return 0; fi
   case "$bare" in *'「」'*) echo 'empty 「」'; return 0 ;; *'『』'*) echo 'empty 『』'; return 0 ;; esac
   for counter in 行目 列目 番目 件目 個目 回目 枚目 段目 つ目 ページ目 文字目; do
     case "$line" in "$counter"*) echo "starts with $counter"; return 0 ;; esac
@@ -1643,7 +1645,7 @@ cmd_step() {
     section="$*"
   fi
   # Validate both parts before changing the previous section or its run of steps.
-  if detail=$(say_rejected "$section") || { [ -n "$flow" ] && detail=$(say_rejected "$flow"); }; then
+  if detail=$(say_rejected "$section" section) || { [ -n "$flow" ] && detail=$(say_rejected "$flow" flow); }; then
     echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
     return 1
   fi
@@ -2303,9 +2305,14 @@ cmd_ad() {
 # Capture and click use the same inventory to check the window's identity, focus and bounds.
 shot_window() {
   # Sort bounds keys for comparison. A screen point may name the focused app instead of a window.
+  # A missing origin adds zero in jq. Require the full window before mapping a pixel or checking AX.
   windows_json | jq -ceS --arg id "$1" --arg mode "${2:-}" '
-    first(.[] | select(.visible and .bounds.width > 0 and .bounds.height > 0)
-      | select(if $mode == "focused" then .is_focused and (.id == $id or .app_name == $id) else .id == $id end))
+    first(.[]
+      | select(.visible == true and (.is_focused | type == "boolean"))
+      | select(if $mode == "focused" then .is_focused and (.id == $id or .app_name == $id) else .id == $id end)
+      | select((.id | type == "string" and test("^w-[0-9]+$")) and (.bounds | type == "object"))
+      | select(all(.pid, .bounds.x, .bounds.y, .bounds.width, .bounds.height; type == "number" and isfinite))
+      | select(.pid > 0 and (.pid | . == floor) and .bounds.width > 0 and .bounds.height > 0))
     | {id,pid,bounds,is_focused}'
 }
 
@@ -3762,6 +3769,15 @@ explain_code_clear() {
   return 0
 }
 
+# Called under the page lock before hiding or correcting a Pause. A later dw explain can reuse N.
+# Succeed only if page N still contains the build that debug_show published.
+explain_page_matches_build() {
+  local n="$1" expected="$2" file
+  file=$(printf 'pages/%03d.html' "$n")
+  awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$file" 2>/dev/null \
+    | jq -e --argjson n "$n" --arg expected "$expected" '.n == $n and .buildId == $expected' >/dev/null 2>&1
+}
+
 # Show a long explanation as a page in the HUD's explainer panel. Pages are numbered and kept, so the
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
@@ -3933,8 +3949,7 @@ cmd_explain() {
   md="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
   # debug_show may retract a step list only from its own build. A correction or a new run can reuse N.
   if [ -n "$page" ] && [ -n "${DW_EXPLAIN_EXPECT_BUILD:-}" ]; then
-    if ! awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$file" 2>/dev/null \
-      | jq -e --arg expected "$DW_EXPLAIN_EXPECT_BUILD" '.buildId == $expected' >/dev/null 2>&1; then
+    if ! explain_page_matches_build "$page" "$DW_EXPLAIN_EXPECT_BUILD"; then
       release_lock 7
       rm -f "$staged"
       die "page $page no longer holds this Pause: leaving the page as it is"
@@ -5183,6 +5198,18 @@ debug_drop_picture() {
   rm -f "$EXPLAIN/images/$1"
 }
 
+# After the HUD acknowledges a Pause, debug_show closes the Explainer to show the browser beside the IDE.
+# Hold the page lock through the request so a newer page or correction keeps its own visibility.
+debug_hide_pause() {
+  local n="$1" build="$2"
+  hold_lock "$EXPLAIN/.dw-lock" 7 || return 1
+  if jq -e --argjson n "$n" '.current == $n' "$EXPLAIN/index.json" >/dev/null 2>&1 \
+    && explain_page_matches_build "$n" "$build"; then
+    cmd_explain --hide >/dev/null
+  fi
+  release_lock 7
+}
+
 # Show the Pause a session is at: an explainer page (the meaning, the code around the line with its
 # run-time values, a picture of the browser) with the panel closed, then a Note with the meaning and the
 # values. The page comes first because a new page removes a Note. Needs a paused session: otherwise
@@ -5279,11 +5306,9 @@ debug_show() {
     [ "$part" = 0 ] || [ -z "$picture" ] || grep -rqsF "$picture" "$EXPLAIN/pages" || debug_drop_picture "$picture"
     [ "$part" = 0 ] || status=$part
     # The Note may fail to add a step. Only this build can then lose its step list.
-    [ "$part" != 0 ] || read -r page_n page_build < "$scratch/page-number"
-    # Behind the frontmost window the panel would still lie over the other one (the browser and the IDE sit
-    # side by side): it is closed, and the book button on the bar opens the page. After the page was
-    # acknowledged, so the HUD does not take the request for the page's own
-    [ "$part" != 0 ] || ( cmd_explain --hide ) >/dev/null
+    if [ "$part" = 0 ] && read -r page_n page_build < "$scratch/page-number"; then
+      debug_hide_pause "$page_n" "$page_build"
+    fi
   fi
   if [ -z "$no_note" ]; then
     [ "$(jq -r '.noteIsLong' <<< "$made")" != true ] \
@@ -5308,9 +5333,9 @@ debug_show() {
     if [ -z "$no_step" ] && [ "$part" != 0 ] && [ -n "$page_n" ] && [ -n "$page_build" ] \
       && ! jq -e --arg key "$step_ref" '[.steps[]? | select(.key == $key)] | length > 0' "$EXPLAIN/steps/run.json" > /dev/null 2>&1 \
       && debug_run show-markdown --scratch "$scratch" --title="$title" --meaning="$meaning" ${picture:+--picture="$picture"} > /dev/null; then
-      if debug_page_for_readers "$scratch" && ( DW_EXPLAIN_EXPECT_BUILD="$page_build" cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" --back ) > /dev/null; then
+      # A correction keeps the panel's visibility. Another page may now be in front.
+      if debug_page_for_readers "$scratch" && ( DW_EXPLAIN_EXPECT_BUILD="$page_build" cmd_explain "$scratch/page.md" --title "$title" --page "$page_n" ) > /dev/null; then
         echo "debug show: the Pause's step could not be added (see above): its page is shown again without the step list" >&2
-        ( cmd_explain --hide ) > /dev/null 2>&1 || true
       fi
     fi
     # Whose Pause the new Note shows: dw debug resume of another session leaves that Note. Only a Note this

@@ -838,6 +838,100 @@ test('an unread Stop interrupts the running turn once even when another Prompt q
   expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
 })
 
+// Value: protects=the first accepted Prompt after an idle Stop lifts it when the first tick runs inside submission;
+//   fails_when=the poller treats the earlier Stop as a new one and keeps the next action blocked;
+//   seam=prompt.submit with the first heartbeat before turn.start; no_claim=crash recovery
+test('the first control poll inside an idle Prompt lets acceptance lift an earlier Stop', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  h.submitBehavior.set(async () => {
+    await h.clock.advance(700)
+    return false
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.aborted).toEqual([])
+})
+
+// Value: protects=the Stop switch still blocks a tool from the previous turn while a Prompt queues;
+//   fails_when=acceptance lets the old turn use a tool before the first poll;
+//   seam=the tool.run boundary and control cursor; no_claim=an action that already began
+test('a queued Prompt cannot let the stopped turn run another tool before the first poll', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+
+  // Act
+  await $.prompt.submit({ text: 'queued' } as never)
+  const held = h.readFile(`${h.bridge}/stop`)
+  const result = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
+  await h.clock.advance(700)
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert
+  expect(held).toBe('on')
+  expect(refusalOf(result)).toContain('⏹ Stop')
+  expect(h.ran).toEqual([])
+  expect(h.aborted).toEqual(['turn-1'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+})
+
+// Value: protects=acceptance clears only the Stop on file before the Prompt;
+//   fails_when=an old press delivered while submitting a queued Prompt blocks its successor;
+//   seam=control poll inside prompt.submit; no_claim=a failed turn.abort
+test('an earlier Stop polled during submission ends the old turn and leaves the queued Prompt free', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  h.submitBehavior.set(async () => {
+    await h.clock.advance(700)
+    return false
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'queued' } as never)
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert
+  expect(h.aborted).toEqual(['turn-1'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+})
+
+// Value: protects=a fresh Stop after a Prompt queues stays on past the previous turn;
+//   fails_when=the older abort or turn.complete lifts both presses;
+//   seam=control poll and turn.complete; no_claim=concurrent HUD writers
+test('a second Stop after a Prompt queues stays on when the old turn ends', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  h.writeFile(`${h.bridge}/control.offset`, '0')
+  h.writeFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  await $.prompt.submit({ text: 'queued' } as never)
+
+  // Act
+  h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+  await h.clock.advance(700)
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert
+  expect(h.aborted).toEqual(['turn-1'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
+})
+
 // Value: protects=issue 153 even if turn.start runs before prompt.submit resolves;
 //   fails_when=the poller applies a cancelled Stop to that turn or ignores a fresh Stop;
 //   seam=two control polls during delivery; no_claim=overlapping owner generations

@@ -12,7 +12,7 @@ import path from 'node:path'
 import { liveDocumentSchema, transcriptDocumentSchema } from '@dw/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { classifyAntigravityTool, holdsWhileTyping, isGuiToolCall } from './classify'
+import { classifyAntigravityTool, holdsWhileTyping } from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   atomicWrite,
@@ -330,6 +330,34 @@ describe('PreToolUse hook gate and tool classification', () => {
     expect(readTrimmed(paths.toolClass)).toBe('other')
     expect(fs.readFileSync(paths.status)).toEqual(seeded)
     expect(fs.statSync(paths.status).mtimeMs).toBe(seededMtime)
+  })
+
+  it('leaves the sentence on the Status bar when a dw command starts', () => {
+    // Value: protects=issue 124 during PreToolUse; fails_when=dw replaces status.txt with a command summary or skips tool-at; no_claim=the later result of the command
+    // Arrange
+    const now = 1_700_000_000_000
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', now)
+    atomicWrite(paths.status, 'Inspect the request.')
+
+    // Act
+    const result = handleHookEvent(
+      'PreToolUse',
+      {
+        conversationId: 'conv-owner',
+        toolCall: {
+          name: 'run_command',
+          args: { CommandLine: '$DW shot w-42', toolSummary: 'Take a screenshot' },
+        },
+      },
+      paths,
+      { now: () => now },
+    )
+
+    // Assert
+    expect(result).toEqual({ stdout: null, exitCode: 0 })
+    expect(readTrimmed(paths.toolAt)).toBe('1700000000000')
+    expect(readTrimmed(paths.status)).toBe('Inspect the request.')
   })
 
   it('denies tool execution when HUD stop flag is on', () => {
@@ -1637,30 +1665,37 @@ describe('Subprocess fast-path (scripts/agy-hook) and kernel flock(2) mutual exc
 })
 
 describe('CodeRabbit review hardening regressions', () => {
-  it('recognizes $DW and quoted ${DW} forms as GUI commands without matching $DW_HOME', () => {
-    // Value: protects=$DW, quoted executables, and command substitutions trigger the typing wait while quoted arguments do not; fails_when=unexpanded $DW or single-quoted paths miss or quoted semicolons false-match; no_claim=full POSIX shell grammar
+  it('waits for typing on quoted $DW actions but lets narration and references to $DW_HOME through', () => {
+    // Value: protects=$DW, quoted executables, and command substitutions trigger the typing wait for actions while narration and quoted arguments do not; fails_when=unexpanded $DW or single-quoted paths miss or quoted semicolons false-match; no_claim=full POSIX shell grammar
     // Arrange & Act & Assert
-    expect(isGuiToolCall('run_command', { CommandLine: '$DW focus-chat' })).toBe(true)
-    expect(isGuiToolCall('run_command', { CommandLine: '"$DW" press Return' })).toBe(true)
-    expect(isGuiToolCall('run_command', { CommandLine: '"${DW}" say "hello"' })).toBe(true)
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo ok && ${DW} ad click @e1' })).toBe(true)
-    expect(isGuiToolCall('run_command', { CommandLine: '/usr/local/bin/dw click e4' })).toBe(true)
-    expect(isGuiToolCall('run_command', { CommandLine: "'/usr/local/bin/dw' click e4" })).toBe(true)
-    expect(isGuiToolCall('run_command', { CommandLine: 'DW_HOME=/tmp scripts/dw say "hi"' })).toBe(true)
-    expect(isGuiToolCall('run_command', { CommandLine: '/opt/homebrew/bin/agent-desktop snapshot' })).toBe(
+    expect(holdsWhileTyping('run_command', { CommandLine: '$DW focus-chat' })).toBe(true)
+    expect(holdsWhileTyping('run_command', { CommandLine: '"$DW" press Return' })).toBe(true)
+    expect(holdsWhileTyping('run_command', { CommandLine: '"${DW}" say "hello"' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: '"${DW}" ad click @e4' })).toBe(true)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo ok && ${DW} ad click @e1' })).toBe(true)
+    expect(holdsWhileTyping('run_command', { CommandLine: '/usr/local/bin/dw ad click @e4' })).toBe(true)
+    expect(holdsWhileTyping('run_command', { CommandLine: "'/usr/local/bin/dw' ad click @e4" })).toBe(true)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'DW_HOME=/tmp scripts/dw say "hi"' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'DW_HOME=/tmp scripts/dw ad click @e4' })).toBe(
       true,
     )
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo "done $(/usr/local/bin/dw say hi)"' })).toBe(
+    expect(holdsWhileTyping('run_command', { CommandLine: '/opt/homebrew/bin/agent-desktop snapshot' })).toBe(
       true,
     )
-    expect(isGuiToolCall('run_command', { CommandLine: "echo 'text; dw click e4'" })).toBe(false)
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo "text; dw click e4"' })).toBe(false)
-    expect(isGuiToolCall('run_command', { CommandLine: "'$DW' focus-chat" })).toBe(false)
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo desktop-walkthrough' })).toBe(false)
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo dw' })).toBe(false)
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo agent-desktop' })).toBe(false)
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo $DW_HOME' })).toBe(false)
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo "$DW_HOME"' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo "done $(/usr/local/bin/dw say hi)"' })).toBe(
+      false,
+    )
+    expect(
+      holdsWhileTyping('run_command', { CommandLine: 'echo "done $(/usr/local/bin/dw ad click @e4)"' }),
+    ).toBe(true)
+    expect(holdsWhileTyping('run_command', { CommandLine: "echo 'text; dw ad click @e4'" })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo "text; dw ad click @e4"' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: "'$DW' focus-chat" })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo desktop-walkthrough' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo dw' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo agent-desktop' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo $DW_HOME' })).toBe(false)
+    expect(holdsWhileTyping('run_command', { CommandLine: 'echo "$DW_HOME"' })).toBe(false)
   })
 
   it('leaves cursor untouched on non-ENOENT offset read errors instead of skipping to EOF', () => {
@@ -2215,7 +2250,9 @@ describe('CodeRabbit review hardening regressions', () => {
   it('tracks nested parens in command substitutions, rejects non-decimal offsets, and preserves own __proto__ keys', () => {
     // Value: protects=nested subshell parens in double quotes still classify dw, corrupt offsets like 0junk do not replay from 0, and __proto__ keys stay own properties; fails_when=any of these edge cases regress; no_claim=POSIX arithmetic expansion
     // Arrange & Act & Assert — nested parens in double-quoted command substitution
-    expect(isGuiToolCall('run_command', { CommandLine: 'echo "result: $( (pwd); dw click e4 )"' })).toBe(true)
+    expect(
+      holdsWhileTyping('run_command', { CommandLine: 'echo "result: $( (pwd); dw ad click @e4 )"' }),
+    ).toBe(true)
 
     // Corrupt offset "0junk" must trigger malformed recovery (initializedToEnd) rather than replaying from 0
     const { paths } = makeTempHome()
@@ -2336,7 +2373,6 @@ describe('CodeRabbit review hardening regressions', () => {
       checkTyping: false,
       writeHud: true,
       lockTimeoutSec: 1,
-      checkAskAbsent: true,
     })
     holder.kill()
     await new Promise<void>((resolve) => holder.once('close', () => resolve()))

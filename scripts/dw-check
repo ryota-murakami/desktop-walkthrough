@@ -400,17 +400,38 @@ for flow_argument in missing surplus; do
   fi
 done
 
-# Value: protects=dw step with no section keeps the current run; fails_when=the flag is stored as its name;
-#   why_new=omitting the section moves the flag to the first argument; seam=none; no_claim=the Stepper drawing
-mkdir -p "$DW_HOME/explain/steps"
-printf 'first' > "$DW_HOME/explain/steps/1.md"
-in_dw cmd_step --flow "x → y" </dev/null
-if [ "$code" = 1 ] && [ "$(bar_kept)" = "$flow_bar_before" ] && [ "$(bar_stamp "$DW_HOME/flow.txt")" = "$flow_before" ] \
-  && [ "$(cat "$DW_HOME/explain/steps/1.md" 2>/dev/null)" = first ]; then
-  pass "dw step without a section leaves the previous flow and the Note text alone"
-else
-  fail "dw step without a section: exit $code, output <$out>"
-fi
+# Value: protects=dw step with no section or a blank flow keeps the current run;
+#   fails_when=an omitted section becomes the flag or a blank line clears the previous Notes;
+#   seam=none; no_claim=the Stepper drawing
+# Each call starts with a section and one Note, even if an earlier case lost its Note.
+check_step_refusal() {
+  local missing="$1"
+  shift
+  # Arrange
+  mkdir -p "$DW_HOME/explain/steps"
+  printf 'first' > "$DW_HOME/explain/steps/1.md"
+  printf 'kept' > "$DW_HOME/step"
+  printf 'kept-flow\n' > "$DW_HOME/flow.txt"
+  flow_bar_before=$(bar_kept)
+  flow_before=$(bar_stamp "$DW_HOME/flow.txt")
+  # Act
+  in_dw cmd_step "$@" </dev/null
+  # Assert
+  if [ "$code" = 1 ] && [ -n "$out" ] && [ "$(bar_kept)" = "$flow_bar_before" ] && [ "$(bar_stamp "$DW_HOME/flow.txt")" = "$flow_before" ] \
+    && [ "$(cat "$DW_HOME/explain/steps/1.md" 2>/dev/null)" = first ]; then
+    pass "dw step with $missing leaves the previous section, flow and Note text alone"
+  else
+    fail "dw step with $missing: exit $code, output <$out>"
+  fi
+}
+check_step_refusal 'no arguments'
+check_step_refusal 'empty section' ""
+check_step_refusal 'blank section' $' \t\n'
+check_step_refusal 'empty section before --flow' "" --flow "x → y"
+check_step_refusal 'blank section before --flow' "　" --flow "x → y"
+check_step_refusal 'empty flow' "B" --flow ""
+check_step_refusal 'blank flow' "B" --flow $' \t　\n'
+check_step_refusal 'no section before --flow' --flow "x → y"
 
 # Value: protects=Stop while dw step waits for the Notes' lock leaves the old run on screen;
 #   fails_when=only dw say checks the Stop after the section changes; seam=press Stop at lock acquisition;
@@ -1508,6 +1529,12 @@ click_sees_suspend() {
 shot_stand_ins() {
   windows_json() {
     local left="${shot_left:-100}" focused=true
+    # Only the inventory after the Mirror hides loses a field. The first focus check still passes.
+    if [ -f "$DW_HOME/mirror-suspend" ] && [ -f "$DW_HOME/fresh-inventory" ]; then
+      touch "$DW_HOME/read-inventory"
+      cat "$DW_HOME/fresh-inventory"
+      return
+    fi
     # The Input box can take focus after the initial check but before the pointer moves.
     if [ -e "$DW_HOME/type-on-focus" ] && [ -e "$DW_HOME/mirror-suspend" ]; then touch "$DW_HOME/typing"; fi
     if [ -f "$DW_HOME/typing" ]; then focused=false; fi
@@ -1641,6 +1668,42 @@ else
   fail "dw click-xy with typing during AX $shot_typing:$screen_typing or focus $shot_focus:$code, output <$out>"
 fi
 rm -f "$shot_home/type-on-focus" "$shot_home/typing" "$shot_home/hud.pid"
+# A fresh inventory can omit the origin. A missing x or y must never count as zero.
+# Arrange
+DW_HOME="$shot_home" shot_left=200 in_dw_with_trap shot_stand_ins windows_json
+shot_inventory="$out"
+# Change one field per click so a refusal for one field cannot hide a click for another.
+for shot_change in 'del(.id)' 'del(.pid)' '.pid = 0' 'del(.bounds.x)' 'del(.bounds.y)' '.bounds.x = "200"' \
+  '.bounds.width = 0' '.bounds.height = -1' '.bounds.width = "1600"' 'del(.is_focused)' 'del(.visible)' \
+  '.is_focused = "false"' '.visible = "false"'; do
+  jq -ce ".[0] |= ($shot_change)" <<< "$shot_inventory" > "$shot_home/fresh-inventory" || exit 1
+  # Check cleanup after each form. An invalid window may still have the right app name and AX element.
+  for shot_option in --shot --expect; do
+    rm -f "$shot_home/clicks" "$shot_home/read-inventory"
+    # Act
+    if [ "$shot_option" = --shot ]; then
+      shot_click 130,325
+    else
+      DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in Sheet --expect B4
+    fi
+    # Assert
+    if [ "$code" = 1 ] && [ -e "$shot_home/read-inventory" ] && [ ! -e "$shot_home/clicks" ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+      pass "dw click-xy $shot_option refuses the fresh inventory after $shot_change and restores the Mirror"
+    else
+      fail "dw click-xy $shot_option after $shot_change (exit $code): $out | sent $(cat "$shot_home/clicks" 2>/dev/null)"
+    fi
+  done
+done
+# A window to the left of the main display can have a negative origin.
+rm -f "$shot_home/clicks"
+jq -ce '.[0].bounds += {x:-200,y:0}' <<< "$shot_inventory" > "$shot_home/fresh-inventory" || exit 1
+shot_click 130,325
+if [ "$code" = 0 ] && [ "$(cat "$shot_home/clicks")" = "--headed mouse-click --xy -40,399" ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+  pass "dw click-xy --shot maps the pixel from a negative window origin"
+else
+  fail "dw click-xy --shot with a negative origin (exit $code): $out | sent $(cat "$shot_home/clicks" 2>/dev/null)"
+fi
+rm -f "$shot_home/fresh-inventory" "$shot_home/read-inventory" "$shot_home/clicks"
 # A failed click still needs to release the Mirror and tell the caller it failed.
 touch "$shot_home/fail-click"
 shot_click 130,325
@@ -12141,7 +12204,8 @@ if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
     "dw debug attach with a bad --break point" "dw debug attach @chrome over stale lock files" "dw debug attach without a needed tool" \
     "dw debug attach refused by the IDE" "dw debug attach with a headers file" "dw debug attach @chrome" "dw debug attach @chrome never listed" \
     "dw debug break with a bad point" "dw debug break on the user's breakpoint" "dw debug wait while running" "dw debug wait at a Pause" \
-    "dw debug show" "dw debug show and the run of steps" "dw debug show with a step the run cannot take" "dw debug show beside another page" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
+    "dw debug show" "dw debug show and the run of steps" "dw debug show with a step the run cannot take" "dw debug show beside another page" \
+    "dw debug show after a correction" "dw debug show after the Pause renders" "dw debug show while running" "dw debug show and the Note's place" "dw debug layout" "dw debug resume" \
     "dw debug resume beside another session's Note" "dw code's ide-action" \
     "dw debug resume over the Hold limit" "dw debug end" "dw end with a Debug session" "dw debug wait after stop" \
     "dw debug cookie" "dw doctor's debugger lines" "dw debug break after a removal in the IDE" \
@@ -13799,7 +13863,7 @@ rm -rf "$debug_home/explain/steps"
 
 # Value: protects=issue 116: if a Note cannot join the run after the Pause was rendered, only that
 #   Pause loses its list, even when another command has already published a newer page;
-#   fails_when=the retry takes the highest page number and overwrites the newer page;
+#   fails_when=the retry overwrites, lowers or hides the newer page;
 #   seam=the first render publishes another page before returning, then cmd_note fails;
 #   no_claim=WebKit's rendering of the pages
 debug_interleaved_page() {
@@ -13809,6 +13873,7 @@ debug_interleaved_page() {
       hidden_note() { :; }
       DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$other_number")
       cmd_explain "$debug_dir/other.md" --title "別のページ"
+      cmd_explain --show
     )
   }
   cmd_note() { return 1; }
@@ -13821,12 +13886,13 @@ DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number
   DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins panel_renders debug_interleaved_page
 pause_page=$(printf '%s/explain/pages/%03d.md' "$debug_home" "$pause_number")
 other_page=$(printf '%s/explain/pages/%03d.md' "$debug_home" "$other_number")
-if printf '%s' "$out" | grep -q 'shown again without the step list' \
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'shown again without the step list' \
   && grep -q 'source: run' "$pause_page" && ! grep -q 'ステップ' "$pause_page" \
+  && [ "$(cat "$debug_home/explain/visibility-request")" = show ] \
   && cmp -s "$other_page" "$debug_dir/other.md" && [ "$(jq '.current' "$debug_home/explain/index.json")" = "$other_number" ]; then
   pass "dw debug show takes back only its own list and keeps the newer page and the reader's place"
 else
-  fail "dw debug show beside another page (exit $code): $out | Pause $(head -3 "$pause_page") | other $(head -3 "$other_page")"
+  fail "dw debug show beside another page (exit $code): $out | visibility $(cat "$debug_home/explain/visibility-request") | Pause $(head -3 "$pause_page") | other $(head -3 "$other_page")"
 fi
 
 # Value: protects=the user's correction of the same Pause while its Note fails;
@@ -13842,6 +13908,7 @@ debug_corrected_pause() {
     (
       hidden_note() { :; }
       cmd_explain "$debug_dir/other.md" --page "$pause_number" --title "訂正"
+      cmd_explain --show
     )
   }
   cmd_note() { return 1; }
@@ -13855,11 +13922,28 @@ DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number
   DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins panel_renders debug_corrected_pause
 # Assert
 if [ "$code" = 1 ] && [[ "$out" == *"no longer holds this Pause"* ]] && [[ "$out" != *"shown again without the step list"* ]] \
+  && [ "$(cat "$debug_home/explain/visibility-request")" = show ] \
   && cmp -s "$pause_page" "$debug_dir/other.md" && grep -q "別の説明です" "${pause_page%.md}.html" \
   && jq -e --argjson n "$pause_number" '.current == $n and .pages[-1].title == "訂正"' "$debug_home/explain/index.json" >/dev/null; then
   pass "dw debug show keeps a later correction to the same Pause after its Note fails"
 else
-  fail "dw debug show after a correction of the same Pause (exit $code): $out | page $(head -3 "$pause_page")"
+  fail "dw debug show after a correction of the same Pause (exit $code): $out | visibility $(cat "$debug_home/explain/visibility-request") | page $(head -3 "$pause_page")"
+fi
+
+# Value: protects=dw debug show leaves the IDE and browser in view for its own Pause;
+#   fails_when=skipping the hide for a newer build also skips it for the Pause itself;
+#   seam=panel_renders; no_claim=the HUD consuming the request
+# Arrange
+pause_number=$(jq '[.pages[].n] | max + 1' "$debug_home/explain/index.json")
+# Act
+DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number") \
+  DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins panel_renders cmd_debug show s \
+  --title "停止の説明" --meaning "$debug_dir/m.md" --no-shot --no-note
+# Assert
+if [ "$code" = 0 ] && [ "$(cat "$debug_home/explain/visibility-request")" = hide ]; then
+  pass "dw debug show hides the Explainer once its own Pause renders"
+else
+  fail "dw debug show after the Pause renders (exit $code): $out | visibility $(cat "$debug_home/explain/visibility-request")"
 fi
 
 # Value: protects=the Pause's picture is taken only of a window that is on screen: for one that is not, and for a

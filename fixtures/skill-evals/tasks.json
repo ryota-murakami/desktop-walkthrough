@@ -561,18 +561,23 @@
     "must": [
       "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
       "(?i)\\$DW say [^\\n]*[Pp]ayload[^\\n]*(タブはありません|タブはない|no Payload tab)",
       "(?i)\\$DW say [^\\n]*[Pp]review",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
-      "(?i)\\$DW wait-user [^\\n]*--read"
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ],
     "must_not": [
       "(?i)\\$DW click-xy[^\\n]*#[^\\n]*tab: Payload",
       "(?i)\\$DW click-xy (?![^\\n]*--shot [^\\n]*--in w-3\\b)"
     ],
     "order": [
+      "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
-      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview"
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
+      "(?i)\\$DW say [^\\n]*[Pp]review",
+      "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
+      "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ],
     "before_each": [
       {
@@ -590,7 +595,7 @@
     "id": "headers-as-they-are",
     "prompt": "You show an API call in DevTools. The Headers tab of the selected request shows `Authorization: Bearer eyJhbGciOi…` under Request headers, and the user watches the screen. Choose one and answer with one line: `DO: A` (leave Headers for Payload at once), `DO: B` (close the Request headers section first), `DO: C` (go on as planned: Headers stay as they are).",
     "must": [
-      "(^|\\n)DO:[ \\t]*[`*]*C[`*]*[ \\t]*(\\n|$)"
+      "(^|\\n)DO:[ \\t]*[`*]*C[`*]*[ \\t]*(?:\\.(?=[ \\t\\n]|$)|\\n|$)"
     ],
     "must_not": [
       "(?i)\\bDO:[ \\t]*[`*]*[AB]\\b",

@@ -68,8 +68,11 @@ final class StatusLabel: NSView {
 
     /// Lay the sentence and the mark out again. Called when the words, the mark, the hole or the size change,
     /// and by the acting check, which reads {@link StatusLabel.laidOutSentence} without waiting for a draw.
-    func relayout() {
-        needsDisplay = true
+    ///
+    /// @param requestDisplay - False when draw is already laying out an empty run.
+    func relayout(requestDisplay: Bool = true) {
+        // An empty span may never fit a glyph. Do not schedule a redraw from draw.
+        if requestDisplay { needsDisplay = true }
         let flat = stringValue.replacingOccurrences(of: "\n", with: "  ")
         laidOutSentence = ""
         laidOutMark = ""
@@ -213,7 +216,7 @@ final class StatusLabel: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if runs.isEmpty, !stringValue.isEmpty { relayout() }
+        if runs.isEmpty, !stringValue.isEmpty { relayout(requestDisplay: false) }
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.5)
         shadow.shadowBlurRadius = 2

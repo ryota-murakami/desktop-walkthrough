@@ -219,6 +219,9 @@ extension HUD {
 
     /// Show the pending question, or hide it once answered or withdrawn.
     ///
+    /// Card actions call `refresh()` so a replacement updates the buttons, Status bar and
+    /// VoiceOver announcement together, even between timer ticks.
+    ///
     /// @returns True only when this call announced a question. HUD.refresh uses that fact to
     ///   keep a handoff in the same refresh from interrupting the question (issue 154).
     @discardableResult
@@ -453,7 +456,7 @@ extension HUD {
         askRevealed = true
         askRevealArmed = true
         raiseAsk()
-        updateAsk()
+        refresh()
     }
 
     /// Bring the open Prompt card onto the user's current desktop (e.g. when clicking a system notification).
@@ -470,7 +473,7 @@ extension HUD {
         }
         raiseAsk()
         askPanel.orderFrontOnActiveSpace()
-        updateAsk()
+        refresh()
     }
 
     /// The hand button on the bar, a toggle like the book and chat buttons. Not lit (the question
@@ -516,7 +519,7 @@ extension HUD {
             askPutAway = true
             askPinnedOpen = false
         }
-        updateAsk()
+        refresh()
     }
 
     /// Lay the card out for the current question: one row when everything fits in
