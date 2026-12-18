@@ -63,6 +63,7 @@ final class Answers {
     private var arrivedSince = Date.distantPast
     private(set) var preparing = [Int]()
     private(set) var unread = [Int]()
+    private(set) var visible = Set<Int>()
     private(set) var progress = ""
     private(set) var arrival = ""
     var question: String? { didSet { refreshDue = true } }
@@ -278,8 +279,9 @@ final class Answers {
         refreshDue = false
         reconsider = .distantFuture
         var delivery = [Int: String]()
-        let known = Set(prompts.map(\.id))
-        var views = answers.filter { known.contains($0["id"] as? Int ?? -1) }
+        // A grouped Answer can outlive its first local echo. Keep the Bridge's groups
+        // within this walkthrough's complete inbox records, even after the 400-row trim.
+        var views = answers.filter { containsAnswer($0["id"] as? Int) }
         var seen = Set<Int>()
         let shown = surfaces(hud)
         let lost = disconnected.map { now.timeIntervalSince($0) >= 120 } ?? false
@@ -335,7 +337,7 @@ final class Answers {
         preparing = []
         unread = []
         // Every Prompt needs a delivery line. Only the five reachable Answers may signal or show progress.
-        let visible = Set(views.compactMap { $0["id"] as? Int }.filter { !receipts.closed.contains($0) }.suffix(5))
+        visible = Set(views.compactMap { $0["id"] as? Int }.filter { !receipts.closed.contains($0) }.suffix(5))
         for var view in views {
             guard let id = view["id"] as? Int, let items = view["items"] as? [Fields],
                 let first = items.first, let text = first["text"] as? String
@@ -444,11 +446,17 @@ final class Answers {
         if let selected { document["show"] = ["id": selected, "request": order] }
         if let question { document["question"] = question }
         lastData = try? JSONSerialization.data(withJSONObject: document, options: .sortedKeys)
-        if dirty, let data = try? JSONEncoder().encode(receipts) {
+        if dirty {
             do {
+                let data = try JSONEncoder().encode(receipts)
                 try data.write(to: URL(fileURLWithPath: path), options: .atomic)
                 dirty = false
-            } catch { refreshDue = true }
+            } catch {
+                // Publish the Answer now, but retry the receipt before announcing it even once.
+                receipts.signalled.subtract(arrivals)
+                refreshDue = true
+                return
+            }
         }
         if let id = arrivals.first {
             if now.timeIntervalSince(lastSound) >= 3 {
@@ -458,13 +466,21 @@ final class Answers {
             hud.pendingGiveBack = nil
             if !hudHidden { hud.announce("回答が届きました") }
             if hudHidden {
+                let group = list.first { $0["id"] as? Int == id }
+                let question = (group?["items"] as? [Fields])?.first?["text"] as? String ?? ""
                 hud.deliverAskNotification(
                     AskNotificationPayload(
                         askID: "answer:\(id)", title: "回答が届きました",
-                        question: String(prompts.first { $0.id == id }?.text.prefix(16) ?? ""), okLabel: "回答欄を開く", noLabel: "",
+                        question: String(question.prefix(16)), okLabel: "回答欄を開く", noLabel: "",
                         urgency: AskNotificationRule.urgency(waiterAlive: false), sound: false))
             }
         }
+    }
+
+    /// Check the inbox bounds shared by the Bridge snapshot and its actions, including undo.
+    private func containsAnswer(_ id: Int?) -> Bool {
+        guard let id, let start = receipts.startOffset else { return false }
+        return start <= id && id < offset
     }
 
     /// Only a deliberate interaction reads an Answer. Never take focus for a new reply.
@@ -487,7 +503,8 @@ final class Answers {
             if hud.mirror.isKeyWindow { hud.mirror.makeFirstResponder(hud.inputBox.textView) }
             return
         }
-        guard let prompt = prompts.first(where: { $0.id == id }) else { return }
+        let prompt = prompts.first { $0.id == id }
+        guard prompt != nil || (containsAnswer(id) && answers.contains { $0["id"] as? Int == id }) else { return }
         switch action {
         case "read": if unread.contains(id) { receipts.read.insert(id) }
         case "close":
@@ -495,10 +512,11 @@ final class Answers {
             receipts.read.insert(id)
         case "undo": receipts.closed.remove(id)
         case "restore":
+            guard let prompt else { return }
             hud.showMirrorInput()
             hud.inputBox.recallPrompt(prompt.text)
         case "retry":
-            guard failed.contains(prompt.end), retrying.insert(id).inserted else { return }
+            guard let prompt, failed.contains(prompt.end), retrying.insert(id).inserted else { return }
             if !hud.submitPrompt(prompt.text) {
                 retrying.remove(id)
                 return
@@ -570,7 +588,19 @@ extension HUD {
     @objc func showAnswer(_ sender: NSButton) {
         let showsProgress = sender === preparingButton || (sender === askAnswerLine && answers.progressIsNewer)
         let target = showsProgress ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
-        guard let id = target, !exists(mirrorSuspendPath) else { return }
+        if let target { revealAnswer(target) }
+    }
+
+    /// Both notification callbacks name a particular Answer, which may already have been read.
+    func showNotifiedAnswer(_ notification: String) {
+        guard let id = Int(notification.dropFirst("answer:".count)) else { return }
+        answers.refresh(self)
+        revealAnswer(id)
+    }
+
+    /// Show only the requested Answer. An old notification must never open another one.
+    private func revealAnswer(_ id: Int) {
+        guard answers.visible.contains(id), !exists(mirrorSuspendPath) else { return }
         inputBox.pendingAnswerFocus = nil
         if hudHidden { toggleHidden() }
         if !settings.isOn("mirror.visible") { settings.set("mirror.visible", 1) }

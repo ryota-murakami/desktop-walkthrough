@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { App } from '../App'
 import { receiveAnswers, receiveTranscript, resetStore } from '../store'
+import { withPrompts } from './AnswersArea'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -248,6 +249,36 @@ test('a send appears in the Transcript before the first Bridge redraw and stays 
   expect(local).toContain('/tmp/example.png')
   expect(container.querySelectorAll('.prompt')).toHaveLength(1)
   expect(container.querySelector('.prompt')?.textContent).toEqual(local)
+})
+
+// Value: protects=one complete local Prompt per send when the Transcript clips two identical prefixes
+// fails_when=the truncated plugin echo also appears or hides a later send; no_claim=Bridge polling
+test('a clipped Transcript echo replaces only one local send, including a path with the HUD prefix', () => {
+  // Arrange
+  const prefix = 'a'.repeat(60_000)
+  const echo = { kind: 'prompt', origin: 'plugin', text: prefix + '…' } as const
+  const document = {
+    generation: 's',
+    prompts: [
+      { id: 0, text: prefix + 'x', at: 10, delivery: '既読' },
+      { id: 1, text: prefix + 'y', at: 20, delivery: '既読' },
+      { id: 2, text: '/' + prefix, at: 30, delivery: '既読' },
+    ],
+    answers: [],
+  }
+  // Act
+  const rows = withPrompts(
+    [
+      { ...echo, id: 'first', firstSeen: 11 },
+      { ...echo, id: 'extra', firstSeen: 12 },
+      { ...echo, id: 'second', firstSeen: 21 },
+      { ...echo, id: 'path', firstSeen: 31, text: '[HUD] /' + 'a'.repeat(59_993) + '…' },
+    ],
+    document,
+  )
+  // Assert
+  expect(rows.map((row) => row.id)).toEqual(['inbox-0', 'extra', 'inbox-1', 'inbox-2'])
+  expect(rows[0]).toMatchObject({ text: prefix + 'x' })
 })
 
 // Value: protects=the previous turn and other plugins when a local send repeats their words (#99);

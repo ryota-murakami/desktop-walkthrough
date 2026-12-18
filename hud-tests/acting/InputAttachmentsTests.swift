@@ -31,6 +31,8 @@ extension ActingCheck {
             // Assert
             expect.equal(accepted, true, "the text view accepted the picture")
             expect.equal(names.count, 1, "one attachment")
+            expect.equal(try? files.attributesOfItem(atPath: folder)[.posixPermissions] as? Int, 0o700, "private attachments folder")
+            expect.equal(try? files.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o600, "private PNG")
             expect.equal(bytes.map { Array($0.prefix(8)) }, [137, 80, 78, 71, 13, 10, 26, 10], "PNG signature")
             expect.equal(pasted, "左 \(path) 右", "the path at the caret, separate from the Draft")
             expect.equal(view.string, "左右", "the Draft after one undo")
@@ -46,12 +48,14 @@ extension ActingCheck {
             let next = URL(fileURLWithPath: "\(folder)/20260402-150703-2.png")
             let earlier = Data("earlier file".utf8)
             try? earlier.write(to: first)
+            try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
             // Act
             let pasted = try? InputAttachments.text(from: board, type: .png, at: date)
             // Assert
             expect.equal(pasted, next.path + " ", "the first free filename")
             expect.equal(try? Data(contentsOf: first), earlier, "the original file")
             expect.equal(try? Data(contentsOf: next), png, "the new screenshot")
+            expect.equal(try? files.attributesOfItem(atPath: folder)[.posixPermissions] as? Int, 0o700, "existing folder is private too")
         }
 
         // Value: protects=file URLs from a paste or drop come before any picture data
