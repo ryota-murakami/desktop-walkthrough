@@ -1372,7 +1372,14 @@ act_refused debug attach app
 act_refused debug layout w-10 w-11
 act_refused ad --headed click @e2
 act_refused ad snapshot --headed
-act_refused ad wait 50 --headed
+# Waiting hands the Mac back even if the caller just got approval. Another approval cannot fix these flags.
+for option in --headed --modifiers=shift; do
+  : > "$act_home/bridge/demonstration"
+  act_checks ad wait 50 "$option"
+  if [ "$code" = 1 ] && [ ! -e "$act_home/bridge/demonstration" ] && [[ "$out" == *"remove --headed and --modifiers"* ]]; then
+    pass "dw ad wait explains how to drop $option without asking for a new demonstration"
+  else fail "dw ad wait $option: $code $out"; fi
+done
 act_refused ad click @e2
 act_refused ad batch
 act_refused ad launch Finder
@@ -2223,6 +2230,20 @@ new_terminal_with_shell() {
   "$@"
 }
 
+# A window that could not be placed is still open. Keep its busy check and exit-status hook usable.
+interrupted_terminal_layout() {
+  sleep() { :; }
+  fit_window() { exit 75; }
+  cmd_term_open /tmp
+}
+layout_home="$scratch/term-layout"
+rm -f "$scratch/term-hook"
+DW_CHECK_SHELL=zsh DW_HOME="$layout_home" in_dw new_terminal_with_shell interrupted_terminal_layout
+if [ "$code" = 75 ] && [ "$(cat "$layout_home/term/main/shell_pid" 2>/dev/null)" = 4242 ] \
+  && grep -q 'precmd_functions' "$scratch/term-hook" 2>/dev/null; then
+  pass "dw term open can check the shell even after placement yields to typing"
+else fail "dw term open lost its shell during placement: $code $out"; fi
+
 # Value: protects=a failed build is seen at once, not after a wait for a success pattern that never comes: dw term open
 #   installs a hook in fish, zsh and bash that writes each command's exit status into the terminal's status file, and
 #   dw term check, once the shell has no command running, reads that file and answers FAILED with the status (exit 1)
@@ -2324,6 +2345,20 @@ if [ "$not_running" = "0:$closed_said:pgrep -axq Terminal;:" ] \
 else
   fail "dw term close of a window that is gone: Terminal not running '$not_running' | running '$running'"
 fi
+
+# The busy terminal is the only one, so the demonstration check leaves the display off.
+clear_running_terminal() {
+  term_exists() { return 0; }
+  term_busy() { return 0; }
+  cmd_end() { :; }
+  check_demonstration clear
+  cmd_clear
+}
+mkdir -p "$scratch/clear-running/term/main"
+DW_HOME="$scratch/clear-running" in_dw clear_running_terminal
+if [ "$code" = 0 ] && [[ "$out" == *"terminal 'main' is still running a command"* ]] && [[ "$out" != *"dw term close"* ]]; then
+  pass "dw clear reports a running command without asking for a demonstration"
+else fail "dw clear with a busy terminal: $code $out"; fi
 
 # Value: protects=Stop and a new message during dw clear (#91, #93)
 #   fails_when=the output filter hides the exit of dw term close and dw clear ends the walkthrough anyway

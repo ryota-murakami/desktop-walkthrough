@@ -1887,9 +1887,18 @@ check_demonstration() {
       fi ;;
     ad)
       # Waiting for an element or event hands the Mac back, including during an active demonstration.
-      if [ "${2:-}" = wait ]; then end_demonstration; fi
+      if [ "${2:-}" = wait ]; then
+        end_demonstration
+        # A wait cannot take focus or hold keys, even with a new approval.
+        for word in "$@"; do
+          case "$word" in
+            --headed|--headed=*|--modifiers|--modifiers=*) die "dw ad wait gives the Mac back: remove --headed and --modifiers" ;;
+          esac
+        done
+        return 0
+      fi
       case "${2:-}" in
-        wait|snapshot|find|get|is|screenshot|list-windows|list-displays|list-apps|list-surfaces|clipboard-get|status|version|help|--help)
+        snapshot|find|get|is|screenshot|list-windows|list-displays|list-apps|list-surfaces|clipboard-get|status|version|help|--help)
           for word in "$@"; do case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) break ;; esac; done
           case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) ;; *) return 0 ;; esac ;;
       esac ;;
@@ -2881,7 +2890,6 @@ cmd_term_open() {
   tty=$(osascript -e "tell application \"Terminal\" to return tty of (first tab of window id $id)" 2>/dev/null)
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|[-\/])(fish|zsh|bash|sh)$/ {print $1; exit}')
   [ -n "$pid" ] || die "no shell found on $tty"
-  fit_window "w-$id"
   echo "$pid" > "$(term_dir)/shell_pid"
   shell=$(ps -o comm= -p "$pid" | sed 's/^-//; s|.*/||')
   # Record every command's exit status in a file, so success is read from the shell itself
@@ -2895,6 +2903,8 @@ cmd_term_open() {
   yield_to_user
   term_send "cd $(printf '%q' "$dir")${hook:+; $hook}; clear"
   sleep 0.8
+  # Placement can yield or fail. Keep the open window usable by dw term check in either case.
+  fit_window "w-$id"
   echo "terminal[$term_name]: w-$id $tty shell=$shell pid=$pid${hook:+ (exit-status hook installed)}"
   [ -n "$hook" ] || echo "note: unknown shell '$shell': term check can report finished/running but not the exit status"
 }
@@ -6363,7 +6373,12 @@ cmd_clear() {
     [ -d "$d" ] || continue
     term_name=$(basename "$d")
     if [ -z "$DW_DEMONSTRATION" ] && term_exists; then
-      echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
+      if term_busy; then
+        echo "terminal '$term_name' is still running a command"
+      else
+        # A command can finish between the demonstration check and this lookup.
+        echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
+      fi
       continue
     fi
     ( cmd_term_close ) 2>&1 | sed 's/^/  /'
