@@ -1925,10 +1925,16 @@ note_opens_code() {
   return 1
 }
 
+# A failed Debug browser close leaves the records but dw end removes the HUD.
+# Both shutdown and a later retry explain where to collect the next approval.
+debug_close_retry() {
+  echo 'The Debug browser may still be open. Run dw start, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
+}
+
 # Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
 # of agent-desktop are exempt, and --headed in either position always requires the display.
 check_demonstration() {
-  local word
+  local word closing_browser=0
   case "${1:-}" in
     ask|wait-user|watch-inbox|gate|pause) end_demonstration; return ;;
     front|click-xy|press|focus-chat|code|layout|stage) ;;
@@ -1936,10 +1942,12 @@ check_demonstration() {
     note) note_opens_code "$@" || return 0 ;;
     term) case "${2:-}" in open|run|close) ;; check) end_demonstration; return ;; *) return 0 ;; esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
-      end) debug_has_browser || return 0 ;; *) return 0 ;; esac ;;
+      end) debug_has_browser || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
     clear|end)
       # Closing a running Debug browser or Terminal can change focus. Refuse before shutdown.
-      if ! debug_has_browser; then
+      if debug_has_browser; then
+        closing_browser=1
+      else
         [ "$1" = clear ] || return 0
         # After dw end there is no HUD to approve a close. cmd_term_close clear leaves live windows open.
         if [ ! -e "$BRIDGE/owner" ] && ! hud_alive; then return 0; fi
@@ -1981,6 +1989,8 @@ check_demonstration() {
     *) return 0 ;;
   esac
   stop_gate
+  # A Debug browser close can change focus even after a failed shutdown. Keep the approval check.
+  if [ "$closing_browser" = 1 ] && [ ! -e "$BRIDGE/owner" ] && ! hud_alive; then die "$(debug_close_retry)"; fi
   DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
   demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
   touch -c "$BRIDGE/demonstration"
@@ -6914,7 +6924,12 @@ cmd_end() {
     # IDE's calls (minutes at worst), it would keep every other dw command and the HUD's hooks waiting
     hold_lock "$BRIDGE/bridge.lock" 6 || return 1
     release_lock 6
-    debug_end || { cleanup_failed=1; echo "dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again" >&2; }
+    if ! debug_end; then
+      cleanup_failed=1
+      echo "dw: dw debug end could not end everything (see above). The walkthrough will end." >&2
+      if debug_has_browser; then debug_close_retry >&2
+      else echo "Run dw debug end again." >&2; fi
+    fi
     debug_ended=1
   fi
   # Acquire bridge.lock (fd 6) before dismantling the HUD or removing ownership files so a concurrent

@@ -1841,6 +1841,28 @@ act_refused term run ls
 act_refused term close
 act_refused debug attach app
 act_refused debug layout w-10 w-11
+# Value: protects=issue 93, retrying a Debug browser close after dw end removed the HUD
+#   fails_when=a retry can take focus without approval or directs the agent to an absent Prompt card
+#   seam=the actual dispatcher check with both kinds of Debug browser record
+#   no_claim=the IDE's response after the user approves
+retry_home="$scratch/after-debug-end"
+mkdir -p "$retry_home/debug" "$retry_home/bridge"
+for browser_kind in managed ide; do
+  if [ "$browser_kind" = managed ]; then
+    echo '{}' > "$retry_home/debug/browser.json"
+  else
+    rm -f "$retry_home/debug/browser.json"
+    echo '{"demo":{"ideBrowserProfile":"test"}}' > "$retry_home/debug/sessions.json"
+  fi
+  for retry in debug clear end; do
+    retry_args=("$retry")
+    if [ "$retry" = debug ]; then retry_args+=(end demo); fi
+    DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
+    if [ "$code" = 1 ] && [[ "$out" == *"dw start"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
+      pass "dw ${retry_args[*]} explains how to approve the Debug browser close after dw end ($browser_kind)"
+    else fail "dw ${retry_args[*]} after dw end ($browser_kind): $code $out"; fi
+  done
+done
 act_refused ad --headed click @e2
 act_refused ad snapshot --headed
 # Waiting hands the Mac back even if the caller just got approval. Another approval cannot fix these flags.
