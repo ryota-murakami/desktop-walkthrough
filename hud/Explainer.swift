@@ -556,6 +556,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
     ]
     private var pages: [ExplainPage] = []
+    private var answerPageKeys = [Int: String]()
     /// Number of the page on screen (0 = none).
     private(set) var shown = 0
     /// `current` of the last index read: a change means `dw explain` added a page.
@@ -780,6 +781,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     ///
     /// @returns Its `current` page number (0 when there is no page).
     private func readIndex() -> Int {
+        // A new index can reuse any page number.
+        answerPageKeys.removeAll()
         guard let data = FileManager.default.contents(atPath: explainIndexPath),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             pages = []
@@ -790,6 +793,19 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             return ExplainPage(n: n, title: entry["title"] as? String ?? "", step: entry["step"] as? String ?? "", file: file)
         }
         return (object["current"] as? NSNumber)?.intValue ?? 0
+    }
+
+    /// Answers checks the published build when listing or opening a page because dw explain can reuse its number.
+    func answerPageKey(_ n: Int, onPress: Bool = false) -> String? {
+        // Avoid reading every linked HTML file on each update. A press always checks the file.
+        if !onPress, let key = answerPageKeys[n] { return key }
+        guard let page = pages.first(where: { $0.n == n }),
+            let html = try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8),
+            let build = TimingRule.buildId(inPage: html)
+        else { return nil }
+        let key = "page:\(n):\(build)"
+        answerPageKeys[n] = key
+        return key
     }
 
     /// Put page `n` on screen; an unknown number (the pages were cleared) empties the panel.

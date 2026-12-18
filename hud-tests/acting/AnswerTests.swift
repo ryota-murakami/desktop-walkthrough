@@ -266,6 +266,83 @@ extension ActingCheck {
             expect.equal(row.contains("失敗した質問") && row.contains("渡せませんでした"), true, "original Prompt and failure (\(row))")
         }
 
+        // The Mirror sends the generation published by the HUD with every Answer action.
+        func receipt() -> [String: Any] {
+            guard let data = FileManager.default.contents(atPath: "\(bridgeDir)/answer-receipts.json"),
+                let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+            return fields
+        }
+
+        // Value: protects=the Draft when restoring a failed Prompt; fails_when=restore replaces current text;
+        // why_new=W242 only closes the Answer; seam=none; no_claim=IME composition
+        report.test("W250", "入力欄に戻す fills an empty Input box and leaves a Draft intact") { expect in
+            // Arrange
+            let input = hud.inputBox.textView
+            let restore: [String: Any] = ["action": "restore", "id": 0, "generation": receipt()["generation"] as? String ?? ""]
+            hud.answers.receive(["action": "undo", "id": 0, "generation": receipt()["generation"] as? String ?? ""], hud: hud)
+            input.string = "書きかけ"
+            // Act
+            hud.answers.receive(restore, hud: hud)
+            let draft = input.string
+            input.string = ""
+            hud.answers.receive(restore, hud: hud)
+            // Assert
+            expect.equal(draft, "書きかけ", "Draft")
+            expect.equal(input.string, "失敗した質問", "empty Input box")
+        }
+
+        // Value: protects=one retry per failed Prompt; fails_when=two presses append two inbox lines;
+        // why_new=W242 never resends; seam=none; no_claim=Bridge delivery
+        report.test("W251", "two retry presses append the failed Prompt only once") { expect in
+            // Arrange
+            let retry: [String: Any] = ["action": "retry", "id": 0, "generation": receipt()["generation"] as? String ?? ""]
+            // Act
+            hud.answers.receive(retry, hud: hud)
+            hud.answers.receive(retry, hud: hud)
+            // Assert
+            let lines = (try? String(contentsOfFile: inboxPath, encoding: .utf8))?.split(separator: "\n") ?? []
+            expect.equal(lines.count, 2, "original and retry")
+            expect.equal(lines.last?.contains("失敗した質問"), true, "same Prompt")
+        }
+
+        // Value: protects=the page an Answer linked; fails_when=a reused page number opens a different build;
+        // why_new=W210 opens an Issue link only; seam=none; no_claim=concurrent publication during WebKit loading
+        report.test("W252", "the Answer opens its page but ignores the same number after dw explain --clear") { expect in
+            // Arrange
+            try? "pages".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            try? (#"{"text":"図"}"# + "\n").write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            let live = #"{"v":1,"isBusy":true,"answers":[{"id":0,"readAt":1,"items":[{"kind":"prompt","id":0,"text":"図","deliveredAt":1}]}]}"#
+            try? live.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            let folder = "\(explainDir)/pages"
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let index = #"{"current":1,"pages":[{"n":1,"file":"pages/001.html"},{"n":2,"file":"pages/002.html"}]}"#
+            let html = #"<script id="dw-data" type="application/json">{"n":1,"buildId":"aaaa"}</script>"#
+            try? html.write(toFile: "\(folder)/001.html", atomically: true, encoding: .utf8)
+            try? "other".write(toFile: "\(folder)/002.html", atomically: true, encoding: .utf8)
+            try? index.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            hud.explainer.refresh()
+            hud.explainer.show(1)
+            hud.answers.refresh(hud)
+            let shown = receipt()["shown"] as? [String: [String: String]]
+            let key = shown?["0"]?.keys.first(where: { $0.hasPrefix("page:") }) ?? ""
+            let action: [String: Any] = ["action": "surface", "id": 0, "generation": receipt()["generation"] as? String ?? "", "key": key]
+            // Act
+            hud.explainer.show(2)
+            hud.answers.receive(action, hud: hud)
+            let original = hud.explainer.shown
+            try? #"{"current":0,"pages":[]}"#.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            hud.explainer.refresh()
+            try? html.replacingOccurrences(of: "aaaa", with: "bbbb")
+                .write(toFile: "\(folder)/001.html", atomically: true, encoding: .utf8)
+            try? index.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            hud.explainer.refresh()
+            hud.explainer.show(2)
+            hud.answers.receive(action, hud: hud)
+            // Assert
+            expect.equal(original, 1, "original page opened")
+            expect.equal(hud.explainer.shown, 2, "stale press left the current page alone")
+        }
+
         // Value: protects=the Stop button when a Bridge stalls under the lock;
         //   fails_when=the HUD waits for the stalled process; no_claim=a particular lock owner
         report.test("W243", "Stop reaches the switch and the control stream while a Bridge holds stop.lock") { expect in
