@@ -7,7 +7,7 @@
  * scan sources, titles, sections ───────────────▶ HANDOUT_SECRET   (before anything renders)
  * read page.html, cut the reading marks ────────▶ HANDOUT_TEMPLATE
  * read vendor/highlight.css ────────────────────▶ HANDOUT_VENDOR
- * per page: host renders pages/NNN.html, probe measures with every <details> open
+ * per page: host renders pages/NNN.html, probe opens <details> only to measure diagrams
  *   libraries missing ──────────────────────────▶ HANDOUT_VENDOR   (once per run)
  *   diagram failed / nothing laid out ──────────▶ HANDOUT_DIAGRAM
  *   label larger than its box ──────────────────▶ HANDOUT_OVERFLOW
