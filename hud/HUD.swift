@@ -142,7 +142,7 @@ let askPath = "\(stateDir)/ask.json"
 /// removed when the press answered it, put back when it was another card ({@link AskHandover}).
 let askHeldPath = "\(stateDir)/.ask-pressed.json"
 /// The answer to one card, `"<id> ok|no"`, written by the HUD while a `dw` waits for that card. `dw` takes
-/// it by rename; the HUD takes it back by removing it once no `dw` waits for that card (`HUD.followAskAnswer`).
+/// it by rename. The HUD also claims it by rename once the waiter leaves (`HUD.followAskAnswer`).
 ///
 /// @param cardID - The id of the card answered, as `ask.json` holds it.
 /// @returns `ask-answer.<id>` in the state folder.
@@ -159,13 +159,17 @@ let askPositionPath = "\(stateDir)/ask-position"
 let askWaiterPath = "\(stateDir)/ask-waiter"
 let feedPath = "\(bridgeDir)/feed.jsonl"
 let statePath = "\(bridgeDir)/state.json"
-/// One Prompt per line, `{"text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
+/// One Prompt per line, `{"at": ms, "text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
 /// button) adds `"card": true`, which the Bridges drop while Stop is set: a press may be a stray click on a
 /// question asked before the Stop, and only a typed Prompt lifts Stop.
 let inboxPath = "\(bridgeDir)/inbox.jsonl"
 let controlPath = "\(bridgeDir)/control.jsonl"
 /// Stop switch shared with the hud-bridge mod and the agent's shell helpers: "on" / "off"
 let stopSwitchPath = "\(bridgeDir)/stop"
+/// Milliseconds since 1970 of the last Stop, even if its control line failed.
+let stopAtPath = "\(bridgeDir)/stop-at"
+/// Both Bridges hold this lock when a typed Prompt could lift Stop.
+let stopLockPath = "\(bridgeDir)/stop.lock"
 /// What the newest tool call of the running turn is, by the bridge mod: "skill", "waiting" or "other".
 let toolClassPath = "\(bridgeDir)/tool-class"
 /// Present while one or more tool calls of the owning session are executing (`{ count, class, startedAt }`).
@@ -184,8 +188,38 @@ func isStopOn() -> Bool {
     ((try? String(contentsOfFile: stopSwitchPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == "on"
 }
 
-func setStop(_ on: Bool) {
+/// Publish a Stop, a re-send or a resume from HUD.performStop. The control line goes first so
+/// PreInvocation can see a fresh Stop before the switch flips. The switch works even if the line fails.
+///
+/// @param at - The same press time the HUD uses for delivery progress.
+/// @param turnId - The running turn a Stop should interrupt.
+func setStop(_ on: Bool, at: Date, turnId: String? = nil) {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
+    let fd = open(stopLockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    defer { if fd >= 0 { close(fd) } }
+    // Keep Stop usable if the folder can hold a switch but no lock.
+    var locked = false
+    if fd >= 0 {
+        repeat { locked = flock(fd, LOCK_EX) == 0 } while !locked && errno == EINTR
+    }
+    if !locked {
+        FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(stopLockPath) could not be locked\n".utf8))
+    }
+    let stamp = Int(at.timeIntervalSince1970 * 1000)
+    var record: [String: Any] = on ? StopControlRule.stopRecord(turnId: turnId) : ["cmd": "resume"]
+    if on { record["at"] = stamp }
+    if !appendLine(controlPath, record) {
+        let command = on ? "stop" : "resume"
+        FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(controlPath) could not be written: the \(command) goes by bridge/stop alone\n".utf8))
+    }
+    // A Bridge reading an active Stop under the lock must already have its time.
+    if on {
+        do {
+            try String(stamp).write(toFile: stopAtPath, atomically: true, encoding: .utf8)
+        } catch {
+            FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(stopAtPath) could not be written: \(error)\n".utf8))
+        }
+    }
     try? (on ? "on" : "off").write(toFile: stopSwitchPath, atomically: true, encoding: .utf8)
 }
 
@@ -304,8 +338,7 @@ func appendJournal(_ text: String) -> Bool {
 /// Append one JSON object as a line to a bridge file the mod polls.
 ///
 /// @param path - `inboxPath` or `controlPath`; made (0600) when missing.
-/// @param object - The record, written with sorted keys: strings, and `"card": true` on an inbox line
-///   that comes from the Prompt card (the Bridges drop such a line while Stop is set).
+/// @param object - The record, with a time in milliseconds on a Stop or an inbox line.
 /// @returns False when the line could not be written: the caller says so, since the Bridge never sees it.
 @discardableResult
 func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
@@ -322,7 +355,10 @@ func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
 /// @returns The file's offset right behind the line; nil when the line could not be written.
 func appendedLineEnd(_ path: String, _ object: [String: Any]) -> Int? {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
-    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+    // Keep the Mirror's send time. Presses on a Prompt card reach the inbox here too.
+    var record = object
+    if path == inboxPath && record["at"] == nil { record["at"] = Int(Date().timeIntervalSince1970 * 1000) }
+    guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
           let line = String(data: data, encoding: .utf8) else { return nil }
     return SharedFile.appendedThrough(line + "\n", to: path, create: true)
 }
@@ -532,6 +568,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
+    /// Distinguish presses even when their labels match. Card answers use the card id instead.
+    var pendingPressID: UInt64 = 0
     /// The inputs whose lines this HUD wrote into the Bridge's inbox, oldest first, twenty at most. When the Bridge
     /// gives a delivery up, its record names where the line ends, and this says which input that was
     /// ({@link HUD.noteFailedDeliveries}). Filled by {@link HUD.rememberSent}.
@@ -568,6 +606,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var readStatus = { readFileSnapshot(statusPath) }
     /// The sentence last shown, after a newline became two spaces, without the age mark.
     var lastSentence = ""
+    private var lastTypingHold: DraftHold?
     var lastMark = ""
     var lastSymbol: String?
     /// False until the first sentence has been shown. That line fades and does not flash.
@@ -596,6 +635,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// off), on the HUD's clock, the time `status.txt` was last written then, and which of the two: a
     /// narration written after it takes the line back sooner ({@link HUD.layoutNoticeLine}).
     var layoutNotice: (since: TimeInterval, statusStamp: Date?, askStamp: Date?, kind: LayoutNotice)?
+    /// A failed restore leaves the bar outside Default Layout. Keep 解除 available independently
+    /// of the layout checkmark until the frame files have been restored.
+    private var layoutRestorePending = false
     /// Active surface-move animation count: > 0 while a chosen layout moves the surfaces so the prompt
     /// card's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
     private var movingSurfacesCount = 0
@@ -719,9 +761,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When a card that `dw` had replaced was last pressed (nil = the last press was on the open card):
     /// presses within one double-click interval of it are passed over ({@link AskNotificationRule.ignoresPress}).
     var askReplacedCardPressedAt: Date?
-    /// An answer written for a waiting `dw` that `dw` has not taken yet, looked at on every refresh
-    /// ({@link HUD.followAskAnswer}); nil once it was taken or taken back.
-    var askAnswerOut: AskAnswerOut?
+    /// A new card may be answered while an earlier answer still waits for a writable inbox.
+    var askAnswersOut: [AskAnswerOut] = []
     /// When the current question was first observed continuously out of sight (nil while in sight).
     var askOutOfSightSince: Date?
     /// Id of the question for which a system notification was already delivered (at most one per question).
@@ -806,6 +847,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // while the bar is in it
         settings.actions["layout.name"] = { [weak self] in self?.chooseLayout() }
         settings.actions["layout.name.off"] = { [weak self] in self?.turnOffLayout() }
+        settings.retryOff["layout.name"] = { [weak self] in self?.layoutRestorePending == true }
         settings.current["layout.name"] = { [weak self] in self?.isInDefaultLayout == true ? 0 : nil }
         NotificationCenter.default.addObserver(forName: SettingsStore.changed, object: settings, queue: .main) { [weak self] note in
             if let id = note.userInfo?["id"] as? String { self?.applySetting(id) }
@@ -1055,6 +1097,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     ///
     /// @param trigger - Whether the request came from the Stop/解除 button or a stop-only shortcut.
     private func performStop(trigger: StopTrigger) {
+        // Both Bridges compare the press time with the Prompt time, even after a wait for stop.lock.
+        let sentAt = Date()
         // Refresh bridge state and delivery progress first so a just-finished turn or just-arrived
         // ack is seen before deciding between re-sending stop and resuming.
         syncModState()
@@ -1065,24 +1109,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case .stop, .resendStop:
             // A quick 解除 before the next refresh must not revive permission.
             endDemonstration()
-            // Append control record before flipping bridge/stop so PreInvocation sees the fresh stop
-            // rather than mistaking the flag for a stale stop from an earlier turn; capture sentAt first
-            // so an immediate control ack is never rejected as stale. When re-sending an unacknowledged
-            // stop while the turn still runs, re-append with the current turnId and restart delivery tracking.
-            let sentAt = Date()
-            if !appendLine(controlPath, StopControlRule.stopRecord(turnId: modTurnId)) {
-                // bridge/stop below still stops dw at once and the agent at its next tool call; only the abort of
-                // the running turn, which the control line asks for, waits for that
-                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the stop goes by bridge/stop alone\n".data(using: .utf8)!)
-            }
-            setStop(true)
+            setStop(true, at: sentAt, turnId: modTurnId)
             notePending("停止", route: .stop, at: sentAt)
         case .resume:
-            if !appendLine(controlPath, ["cmd": "resume"]) {
-                // bridge/stop below is what lifts the stop; the control line only tells the Bridge at once
-                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the resume goes by bridge/stop alone\n".data(using: .utf8)!)
-            }
-            setStop(false)
+            setStop(false, at: sentAt)
             clearPendingStop()
         case .ignore:
             return
@@ -1275,8 +1305,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let names = result.released.map(\.name).joined(separator: ", ")
         let took = result.status == 0
         stuckReleaseFailedAt = took ? nil : now
-        let line = "desktop-walkthrough HUD: \(names) was set with no key down for \(ModifierReleaseRule.stuckSeconds) s (flags 0x\(String(flags, radix: 16))): "
-            + (took ? "released" : "its release did not take; the next try is in a minute") + "\n"
+        let line = ModifierReleaseRule.logLine(names: names, flags: flags, took: took)
         FileHandle.standardError.write(Data(line.utf8))
         // The journal says what was done: a release that did not take is in the log alone
         if took { appendJournal("⌨️ 押されたままになっていた \(names) を解除しました") }
@@ -1308,9 +1337,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             pending = ("text.bubble.fill", line)
         } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
+        let noticeLine = layoutNoticeLine()
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
-            layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: cardLine,
+            layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: noteNoticeLine(), cardLine: cardLine,
             statusText: raw, statusWritten: status?.mtime, now: Date(),
             flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
         // The sentence the label shows, without the age mark, after the label's own flattening
@@ -1349,7 +1379,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // The card can arrive while typing, several ticks before its line shows. Only the
         // current card's spoken question is redundant. Keep independent handoff announcements.
         let repeatedQuestion = askBarLine?.announced == true && m == "running" && choice.sentence == cardLine
-        let modeLine = modeChanged && !repeatedQuestion ? choice.sentence : nil
+        // A Draft can lose the keyboard without leaving typing mode. Only speak a visible typing line.
+        let visibleHold = m == "typing" && choice.symbol == "keyboard" ? draftHold : nil
+        let typingChanged = BarAnnounceRule.typingChanged(from: lastTypingHold, to: visibleHold)
+        lastTypingHold = visibleHold
+        let modeLine = (modeChanged || typingChanged) && !repeatedQuestion ? choice.sentence : nil
         applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
@@ -1370,34 +1404,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // Out of sight while the user has hidden the HUD
         panel.setConcealed(false)
         confirmDemonstration()
-    }
-}
-
-/// What the status line says for 4 s after Default Layout changed, and what VoiceOver hears then.
-///
-/// Why it exists: the first launch applies the layout by itself, and turning it off closes the settings
-/// card before the surfaces move; both times the user is told what happened and where to change it. Shown
-/// by {@link HUD.showLayoutNotice}, read by {@link HUD.layoutNoticeLine}.
-enum LayoutNotice {
-    /// Applied by the first launch of a HUD with layouts.
-    case applied
-    /// Turned off in the `Layout` menu.
-    case turnedOff
-
-    /// The status line's text.
-    var line: String {
-        switch self {
-        case .applied: return "Default Layout を適用しました（設定 → Layout）"
-        case .turnedOff: return "Default Layout を解除しました（設定 → Layout）"
-        }
-    }
-
-    /// What VoiceOver hears.
-    var spoken: String {
-        switch self {
-        case .applied: return "Default Layout を適用しました"
-        case .turnedOff: return "Default Layout を解除しました"
-        }
     }
 }
 
@@ -1543,7 +1549,7 @@ extension HUD {
     /// has frames of its own to keep: choosing the checked item again applies the layout again and keeps
     /// nothing, or the set would hold the layout's own frames. Called by the setting's action (`layout.name`).
     func chooseLayout() {
-        if !isInDefaultLayout { keepFramesBeforeChoice() }
+        if !isInDefaultLayout && !layoutRestorePending { keepFramesBeforeChoice() }
         applyLayout()
     }
 
@@ -1605,7 +1611,7 @@ extension HUD {
     /// there the files are written: the bar's three as its set kept them (a place alone stays a place
     /// alone), `hud-layout` removed, each other surface's file written back or removed, then the HUD's
     /// own state, and `layout.json` last. Called by the `Layout` menu's last item (`layout.name.off`),
-    /// which is enabled only while the bar is in the layout.
+    /// which stays enabled if a frame file needs another attempt.
     func turnOffLayout() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         settingsCard.dismiss()
@@ -1613,75 +1619,89 @@ extension HUD {
         let screens = NSScreen.screens
         let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen),
                                       screens: screens.map(\.frame), layouts: screens.map { defaultBarFrame(on: $0) })
-        var moves: [(window: NSWindow, frame: NSRect)] = [(panel, plan.bar)]
-        if case let .kept(_, frame) = plan.explainer { moves.append((explainer.panel, frame)) }
-        if case let .kept(_, frame) = plan.mirror { moves.append((mirror, frame)) }
-        // A card the user placed goes back to its place; one that follows the bar follows it there by itself
-        if case let .kept(_, origin) = plan.promptCard {
-            // Its place is the HUD's, not a drag by the user
-            askPlacedOrigin = origin
-            askUnparkedOrigin = nil
-            if askPanel.isVisible { moves.append((askPanel, NSRect(origin: origin, size: NSSize(width: ceil(askSize.width), height: ceil(askSize.height))))) }
+        // A default surface takes the space under the menu bar again. Use the final bar position
+        // for every target so no completion handler has to move a window a second time.
+        let visible = usableFrame(of: screen, ignoringBar: true)
+        let page: NSRect
+        if case let .kept(_, frame) = plan.explainer { page = frame }
+        else { page = explainer.defaultFrame(in: visible, bar: plan.bar, inLayout: false) }
+        let proposed: NSRect
+        if case let .kept(_, frame) = plan.mirror { proposed = frame }
+        else { proposed = defaultMirrorFrame(on: screen, restoringBar: plan.bar) }
+        let conversation = mirrorFrameHoldingLeastHeight(proposed, in: visible)
+        var moves: [(window: NSWindow, frame: NSRect)] = [(panel, plan.bar), (explainer.panel, page), (mirror, conversation)]
+        askUnparkedOrigin = nil
+        if case let .kept(_, origin) = plan.promptCard { askPlacedOrigin = origin }
+        else { askPlacedOrigin = nil }
+        if askPanel.isVisible {
+            let card = askFrame(restoring: (plan.bar, page, askPlacedOrigin))
+            moves.append((askPanel, card))
+            // This move belongs to the HUD. The next placement check must not save it as a drag.
+            askPlacedOrigin = card.origin
         }
         moveSurfaces(moves, animated: true) { [weak self] in
             guard let self else { return }
-            self.writeFramesBack(plan, from: sets)
+            var failures = self.writeFramesBack(plan, from: sets)
+            // A Mirror kept at a smaller zoom needs its adjusted size at the next launch too.
+            if conversation != proposed, plan.mirror.set != nil, !failures.contains("mirror-frame"), !self.saveMirrorFrame() {
+                failures.append("mirror-frame")
+            }
+            self.layoutRestorePending = !failures.isEmpty
             self.barInDefaultLayout = false
             self.barShownForSavedFrameOffScreen = false
             self.layoutBarForHeight()
-            // A surface without a saved frame takes its default frame, which reaches the menu bar again now that
-            // the bar has left the layout: worked out before the move, it would end under the bar's old strip
-            if case .byDefault = plan.explainer { self.explainer.reapplyDefaultFrame() }
-            if case .byDefault = plan.mirror { self.reapplyDefaultMirrorFrame() }
-            // A frame kept at a smaller zoom may be too low for the zoom now
-            self.holdMirrorLeastHeight()
             self.notePopup.placeAgain()
-            self.showLayoutNotice(.turnedOff)
-            self.announce(LayoutNotice.turnedOff.spoken)
+            let notice = LayoutNotice.restored(failures: failures)
+            self.showLayoutNotice(notice)
+            self.announce(notice.spoken)
             self.writeLayoutFile()
         }
     }
 
-    /// Write the frame files back as {@link LayoutRule.offPlan} decided: each from the set it names, byte
-    /// for byte, or removed for a surface at its default frame; the bar's three files from its set, or
-    /// saved from the frame a HUD gave it before layouts. `hud-layout` goes. Called by
-    /// {@link HUD.turnOffLayout} once the surfaces are there.
-    private func writeFramesBack(_ plan: LayoutOffPlan, from sets: [String]) {
-        if let set = plan.barSet {
-            for path in [positionPath, widthPath, heightPath] { restoreFrameFile(path, from: sets[set]) }
-            try? FileManager.default.removeItem(atPath: barLayoutPath)
-        } else {
-            // All three files of a bar out of the layout: saveBarFrame removes hud-layout for it
-            saveBarFrame()
-        }
-        for (path, set) in [(explainFramePath, plan.explainer.set), (mirrorFramePath, plan.mirror.set), (askPositionPath, plan.promptCard.set)] {
-            if let set {
-                restoreFrameFile(path, from: sets[set])
-            } else {
-                try? FileManager.default.removeItem(atPath: path)
-            }
-        }
-        // A card with no place follows the bar again
-        if plan.promptCard.set == nil {
-            askPlacedOrigin = nil
-            askUnparkedOrigin = nil
-        }
+    /// Restore all frame files once the windows reach their targets. Keep the saved set intact for retries.
+    ///
+    /// @returns The names of every failed write or removal in a stable order for the Status bar.
+    private func writeFramesBack(_ plan: LayoutOffPlan, from sets: [String]) -> [String] {
+        let barSource = plan.barSet.map { sets[$0] }
+        let files: [(String, String?, String?)] = [
+            (positionPath, barSource, "\(plan.bar.minX),\(plan.bar.minY)"),
+            (widthPath, barSource, "\(plan.bar.width)"),
+            (heightPath, barSource, "\(plan.bar.height)"),
+            (barLayoutPath, nil, nil),
+            (explainFramePath, plan.explainer.set.map { sets[$0] }, nil),
+            (mirrorFramePath, plan.mirror.set.map { sets[$0] }, nil),
+            (askPositionPath, plan.promptCard.set.map { sets[$0] }, nil)
+        ]
+        return files.compactMap { restoreFrameFile($0.0, from: $0.1, fallback: $0.2) }
     }
 
-    /// Put a frame file back as a kept set holds it, byte for byte, or remove it when the set has none.
+    /// Restore a file byte for byte when a kept set owns it. A missing file in that set stays missing.
     ///
-    /// @param path - The frame file in the state folder.
-    /// @param folder - The kept set.
-    private func restoreFrameFile(_ path: String, from folder: String) {
-        let copy = "\(folder)/\((path as NSString).lastPathComponent)"
-        guard let data = FileManager.default.contents(atPath: copy) else {
-            try? FileManager.default.removeItem(atPath: path)
-            return
-        }
+    /// @param fallback - The default bar value when neither kept set supplied its frame.
+    /// @returns The failed file's name so the bar can tell the owner what to fix.
+    private func restoreFrameFile(_ path: String, from folder: String?, fallback: String?) -> String? {
+        let name = (path as NSString).lastPathComponent
+        let destination = URL(fileURLWithPath: path)
         do {
-            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            let data: Data?
+            if let folder {
+                // A kept position can omit its width or height. A read error must leave the live file alone.
+                do { data = try Data(contentsOf: URL(fileURLWithPath: "\(folder)/\(name)")) }
+                catch CocoaError.fileReadNoSuchFile { data = nil }
+            } else {
+                data = fallback?.data(using: .utf8)
+            }
+            if let data {
+                try data.write(to: destination, options: .atomic)
+            } else if unlink(path) != 0 && errno != ENOENT {
+                // A frame path must never remove a directory with unrelated contents.
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return nil
         } catch {
-            FileHandle.standardError.write("desktop-walkthrough HUD: \(path) could not be written back from \(copy) (\(error.localizedDescription))\n".data(using: .utf8)!)
+            let line = "desktop-walkthrough HUD: \(path) could not be restored (\(error.localizedDescription))\n"
+            FileHandle.standardError.write(Data(line.utf8))
+            return name
         }
     }
 

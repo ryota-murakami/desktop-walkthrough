@@ -651,17 +651,23 @@ final class ActingCheck {
 
         // W70. Value: protects=issue #7: pressing Stop writes turnId from state.json into control.jsonl, and
         //   pressing Stop shortcut or button again while bridge/stop is on, the turn still runs, and nothing
-        //   acknowledged the first stop re-sends {"cmd":"stop","turnId":...} instead of resuming or ignoring;
-        //   fails_when=turnId is missing, shortcut ignores the second press, or button clears stop before ack;
+        //   acknowledged the first stop re-sends it with the same time in control.jsonl and stop-at (issue 83);
+        //   fails_when=turnId or at is missing, shortcut ignores the second press, or button clears stop before ack;
         //   no_claim=real Carbon hot key event dispatch (HUD.requestStop and HUD.toggleStop are invoked directly)
         var w70 = Expectation()
-        func readControlRecords() -> [[String: String]] {
+        func readControlRecords() -> [NSDictionary] {
             guard let text = try? String(contentsOfFile: controlPath, encoding: .utf8) else { return [] }
             return text.split(separator: "\n").compactMap { line in
                 guard let data = line.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? NSDictionary else { return nil }
                 return obj
             }
+        }
+        // Check each press before the next one replaces stop-at.
+        func expectedStop() -> NSDictionary {
+            let stamp = Int((try? String(contentsOfFile: "\(bridgeDir)/stop-at", encoding: .utf8)) ?? "") ?? -1
+            w70.equal(stamp, hud.pendingInput.map { Int($0.at.timeIntervalSince1970 * 1000) }, "stop-at matches the press")
+            return ["cmd": "stop", "turnId": "turn-w70", "at": stamp]
         }
         try? FileManager.default.removeItem(atPath: controlPath)
         try? FileManager.default.removeItem(atPath: bridgeAckPath)
@@ -672,18 +678,20 @@ final class ActingCheck {
         let activationsBeforeW70 = mirrorActivations
         hud.requestStop()
         let afterFirst = readControlRecords()
+        let first = expectedStop()
         let pendingAfterFirst = hud.pendingInput
         hud.requestStop()
         let afterShortcutResend = readControlRecords()
+        let shortcut = expectedStop()
         hud.toggleStop()
         let afterButtonResend = readControlRecords()
+        let button = expectedStop()
         let activationsAfterW70 = mirrorActivations
         // Assert
-        let expectedStop = ["cmd": "stop", "turnId": "turn-w70"]
-        w70.equal(afterFirst, [expectedStop], "first stop record in control.jsonl carries turnId")
+        w70.equal(afterFirst, [first], "first stop record in control.jsonl carries turnId and at")
         w70.equal(pendingAfterFirst?.route == .stop && pendingAfterFirst?.delivered == nil, true, "first stop is pending and unacknowledged")
-        w70.equal(afterShortcutResend, [expectedStop, expectedStop], "Stop shortcut re-sends stop with turnId while unacknowledged")
-        w70.equal(afterButtonResend, [expectedStop, expectedStop, expectedStop], "Stop button re-sends stop with turnId instead of resuming while unacknowledged")
+        w70.equal(afterShortcutResend, [first, shortcut], "Stop shortcut re-sends stop with turnId and at while unacknowledged")
+        w70.equal(afterButtonResend, [first, shortcut, button], "Stop button re-sends stop with turnId and at instead of resuming while unacknowledged")
         w70.equal(isStopOn(), true, "bridge/stop stays on across unacknowledged stop re-sends")
         w70.equal(activationsAfterW70, activationsBeforeW70 + 3, "Stop and unacknowledged re-sends each focus the Mirror")
         report.record("W70", "unacknowledged Stop shortcut and button re-send stop with turnId from state.json while the turn still runs", w70)

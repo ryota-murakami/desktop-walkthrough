@@ -1904,7 +1904,7 @@ check_demonstration() {
 # Consume an answer for open question ID from ask-answer.ID if present, exiting 0 (ok) or 1 (no).
 # READING is true for a reading card (dw wait-user --read), whose second answer is a pause.
 # Returns 1 without exiting when no matching answer is present yet.
-# The file is taken by rename: the HUD takes back an answer whose waiter looks gone by removing the file,
+# Both the HUD and dw take the answer by renaming the same file to different destinations,
 # so exactly one of the two has it, and an answer is never delivered twice
 take_ask_answer() {
   local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" taken="$DW_HOME/.ask-answer.$1.$$"
@@ -5118,12 +5118,18 @@ cmd_code() {
   code_prepare "$target" "$wid" "$match"
   # One gate for the whole command; each key gives way to the user again
   gate; note_owner; ensure_hud; mark_action
+  # Opening a line can also switch files during another dw code or dw note --code.
+  # Keep the lock in this shell so a launcher or an agent-desktop cursor cannot inherit it.
+  mkdir -p "$EXPLAIN"
+  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
   if [ -z "$match" ] && [[ "${target##*:}" != *-* ]]; then
-    code_open
+    code_open 5>&-
+    release_lock 5
     echo "opened: $CODE_FILE L$CODE_FROM"
     return 0
   fi
-  code_mark
+  code_mark 5>&-
+  release_lock 5
   echo "marked: $CODE_FILE L$CODE_FROM-$CODE_TO at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
 }
 
@@ -5919,6 +5925,10 @@ OSA
 prepare_assets() {
   mkdir -p "$EXPLAIN" "$DW_HOME/mirror"
   cp "$SKILL_DIR/explainer/effects.html" "$EXPLAIN/effects.html" 2>/dev/null
+  # Warm the Note's own web view without overwriting the page of an open Note on relaunch.
+  if plain_or_absent "$EXPLAIN/note-preload.html"; then
+    sed 's/<!--DW_DATA-->/{ "id": "", "markdown": "" }/' "$SKILL_DIR/explainer/note.html" > "$EXPLAIN/note-preload.html"
+  fi
   # The page the Code preview draws a file in (refuse symlink/FIFO/directory under dw's own name)
   if plain_or_absent "$EXPLAIN/code.html"; then
     cp "$SKILL_DIR/explainer/code.html" "$EXPLAIN/code.html" 2>/dev/null

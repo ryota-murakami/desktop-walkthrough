@@ -22,6 +22,7 @@ import {
   isHudAlive,
   isSameOwnership,
   isStopOn,
+  liftStop,
   logBridgeError,
   noteGivenUp,
   type PreToolCommitResult,
@@ -55,6 +56,8 @@ const TYPING_POLL_MS = 200
 /** Optional dependencies injected by tests or CLI (clock, sleep, stdout flush, locked PreTool HUD commit). */
 export interface HookRuntimeDeps {
   now?: () => number
+  /** When PreInvocation reached the wrapper, before any wait for bridge.lock. */
+  promptAt?: number
   sleepMs?: (ms: number) => void
   writeStdout?: (text: string) => void
   commitPreToolHudState?: (p: BridgePaths, write: PreToolHudWrite) => PreToolCommitResult
@@ -136,8 +139,8 @@ function passthrough(event: HookEventName): HookResponse {
 
 /** Outcome of Step 1 (processing unread `control.jsonl` entries in file order). */
 interface ControlBatchResult {
-  /** True when the last control entry in this batch was `stop` (not followed by `resume`). */
-  freshStop: boolean
+  /** The last Stop in this batch, unless followed by resume. Older HUDs sent no time. */
+  freshStop: { at: number | undefined } | undefined
   /** True when at least one valid control command was processed. */
   hadControl: boolean
 }
@@ -178,17 +181,17 @@ function processControlBatch(
   const batch = peekUnreadJsonl(p.control, p.controlOffset)
   if (batch.initializedToEnd) {
     commitOffset(p.controlOffset, batch.nextOffset)
-    return { freshStop: false, hadControl: false }
+    return { freshStop: undefined, hadControl: false }
   }
   if (batch.records.length === 0) {
     // Advance past complete malformed/non-object lines without emitting an ack.
     if (batch.consumedCompleteBytes) {
       commitOffset(p.controlOffset, batch.nextOffset)
     }
-    return { freshStop: false, hadControl: false }
+    return { freshStop: undefined, hadControl: false }
   }
   let stopOn = isStopOn(p)
-  let freshStop = false
+  let freshStop: ControlBatchResult['freshStop']
   let hadControl = false
   for (const record of batch.records) {
     if (record.cmd === 'stop') {
@@ -197,12 +200,12 @@ function processControlBatch(
       }
       atomicWrite(p.stop, 'on')
       stopOn = true
-      freshStop = true
+      freshStop = { at: typeof record.at === 'number' ? record.at : undefined }
       hadControl = true
     } else if (record.cmd === 'resume') {
       atomicWrite(p.stop, 'off')
       stopOn = false
-      freshStop = false
+      freshStop = undefined
       hadControl = true
     }
   }
@@ -267,8 +270,8 @@ function isStopActiveForPreTool(p: BridgePaths, runningTurn: string | undefined)
  * @param records - The unread records of `inbox.jsonl`, in order.
  * @param spans - The byte span of each record's own line, in the same order as `records`.
  * @param stopOn - True while `bridge/stop` is `"on"`.
- * @returns The trimmed texts to deliver (empty texts are left out too), whether a typed Prompt is among them
- *   (only that lifts Stop), and the card presses left out because Stop is on. A press on the card delivered
+ * @returns The trimmed texts to deliver (empty texts are left out too), the last typed Prompt's time
+ *   (only typing lifts Stop), and the card presses left out because Stop is on. A press on the card delivered
  *   while Stop was off leaves `bridge/stop` as it is, so a Stop the user presses while the delivery is on its
  *   way stays set.
  */
@@ -276,14 +279,10 @@ function deliverableTexts(
   records: readonly Record<string, unknown>[],
   spans: readonly { start: number; end: number }[],
   stopOn: boolean,
-): {
-  texts: string[]
-  typed: boolean
-  dropped: { text: string; startOffset: number; offset: number }[]
-} {
+): Omit<PendingInboxBatch, 'nextOffset'> {
   const texts: string[] = []
   const dropped: { text: string; startOffset: number; offset: number }[] = []
-  let typed = false
+  let typed: PendingInboxBatch['typed']
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index]
     if (record === undefined) continue
@@ -298,7 +297,8 @@ function deliverableTexts(
       continue
     }
     texts.push(text)
-    if (record.card !== true) typed = true
+    // An older HUD sent no time. Keep its typed Prompt distinct from a card press.
+    if (record.card !== true) typed = { at: typeof record.at === 'number' ? record.at : undefined }
   }
   return { texts, typed, dropped }
 }
@@ -307,8 +307,8 @@ function deliverableTexts(
 interface PendingInboxBatch {
   texts: string[]
   nextOffset: number
-  /** True when a typed Prompt is among the texts: only that lifts Stop ({@link deliverableTexts}). */
-  typed: boolean
+  /** The last typed Prompt in this batch, if any. A later card press cannot lift Stop. */
+  typed: { at: number | undefined } | undefined
   /** Card presses left out because Stop is on, listed before the cursor moves past them. */
   dropped: { text: string; startOffset: number; offset: number }[]
 }
@@ -425,9 +425,7 @@ function publishInboxDelivery(
   }
   if (pending.typed) {
     try {
-      // Speaking lifts a stop, matching `hooks/register.ts`. A press on the Prompt card is not speaking: a Stop set
-      // while its delivery was on the way stays
-      atomicWrite(p.stop, 'off')
+      liftStop(p, pending.typed.at)
     } catch (err) {
       logBridgeError(p, `${event} clearStop`, err)
     }
@@ -449,7 +447,7 @@ function publishInboxDelivery(
   tryWriteBridgeState(p, event, {
     busy: true,
     turnId,
-    stopped: pending.typed ? false : isStopOn(p),
+    stopped: isStopOn(p),
     sessionId: sid,
     at: now(),
     ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
@@ -500,6 +498,8 @@ export function handleHookEvent(
   deps: HookRuntimeDeps = {},
 ): HookResponse {
   const now = deps.now ?? Date.now
+  const promptAt =
+    event === 'PreInvocation' && payload.invocationNum === 0 ? (deps.promptAt ?? now()) : undefined
   const sleepMs = deps.sleepMs ?? defaultSleepMs
   const commitHud = deps.commitPreToolHudState ?? commitPreToolHudState
   const conversationId = payload.conversationId
@@ -757,14 +757,22 @@ export function handleHookEvent(
     // reads controls cannot be misclassified as a stale stop from an earlier turn.
     const stopBeforeControl = isStopOn(p)
     const control = processControlBatch(p, now(), activeTurnId)
-    // Step 2: a fresh user prompt from Antigravity chat lifts any pre-existing stop from an earlier turn.
-    if (isNewTurn && stopBeforeControl && !control.freshStop) {
-      atomicWrite(p.stop, 'off')
+    // A queued Mirror Prompt keeps its own send time, even on invocation zero. It can lift
+    // Stop only once stdout succeeds. A fresh chat Prompt uses the hook arrival time.
+    const pendingInbox = peekInboxPrompts(p, now)
+    // An unread Stop from an older HUD still wins. Only a stamped earlier press can be lifted.
+    const priorStop = control.freshStop
+      ? promptAt !== undefined && control.freshStop.at !== undefined && control.freshStop.at < promptAt
+      : stopBeforeControl
+    if (promptAt !== undefined && !pendingInbox?.typed && priorStop) {
+      try {
+        liftStop(p, promptAt)
+      } catch (err) {
+        logBridgeError(p, `${event} clearStop`, err)
+      }
       // Re-check control.jsonl immediately in case a new stop landed between the first read and clearing stop.
       processControlBatch(p, now(), activeTurnId)
     }
-    // Step 3: peek unread HUD inbox prompts (commit + ack only after stdout flushes completely).
-    const pendingInbox = peekInboxPrompts(p, now)
     // A model request goes out: it carries the line that told the agent to read the rules itself, when a command
     // was answered with it (issue 101)
     confirmRulesTold(p, sid)
@@ -960,7 +968,7 @@ export function handleHookEvent(
 /** Result of one locked `watch-claim` probe invoked by `dw watch-inbox`. */
 export interface WatchClaimResult {
   /**
-   * - `0`: message delivered to stdout, offset advanced, stop cleared, ack written.
+   * - `0`: message delivered to stdout, offset advanced, earlier Stop cleared, ack written.
    * - `2`: walkthrough ended or ownership/generation/harness changed — watcher must exit.
    * - `11`: still idle with no unread prompt, or session is currently busy — watcher keeps polling.
    * - `1`: output write failed (e.g. broken pipe) — offset was NOT advanced.
@@ -1067,9 +1075,8 @@ export function handleWatchClaim(
   // Once stdout succeeded and the offset is committed, post-commit stop/ack write failures
   // must not turn a delivered prompt into a failed-output status.
   if (typed) {
-    // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays
     try {
-      atomicWrite(p.stop, 'off')
+      liftStop(p, typed.at)
     } catch (err) {
       warnings.push(`watch-inbox: stop write failed: ${String(err)}`)
     }

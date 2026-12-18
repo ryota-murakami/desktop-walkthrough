@@ -102,6 +102,8 @@ final class AskGrip: HoverCursorView {
 /// answer (issue 71, point 1); the HUD follows the file until it is gone ({@link HUD.followAskAnswer}).
 /// Made by {@link HUD.answerAsk}.
 struct AskAnswerOut {
+    /// Only the winner of the rename can retry. A failed append keeps the claimed file on disk.
+    var claimed = false
     /// The id of the card answered.
     let cardID: String
     /// `ask-answer.<id>`.
@@ -619,17 +621,25 @@ extension HUD {
     /// slides back in while the pointer is on it. A card by the bar (never dragged) steps aside when
     /// it would cover the explainer; a card the user dropped stays where they put it, over the
     /// explainer too (a click in the page sends it behind: {@link HUD.tuckAsk}).
-    func askFrame() -> NSRect {
-        let bar = panel.frame
+    ///
+    /// @param restoring - The target geometry while 解除 moves all surfaces together. A nil origin
+    ///   means the card follows the destination bar even if the current layout saved a position.
+    func askFrame(restoring: (bar: NSRect, explainer: NSRect, origin: NSPoint?)? = nil) -> NSRect {
+        let bar = restoring?.bar ?? panel.frame
         let w = ceil(askSize.width), h = ceil(askSize.height)
         var origin = NSPoint(x: bar.midX - w / 2, y: bar.maxY + 8)
         guard let display = panel.screen ?? NSScreen.main else { return NSRect(x: origin.x.rounded(), y: origin.y.rounded(), width: w, height: h) }
         // The card keeps to the usable frame: in Default Layout it hangs under the Status bar, not over it
-        let screen = display.frame, visible = usableFrame(of: display)
+        let screen = display.frame, visible = usableFrame(of: display, ignoringBar: restoring != nil)
         if origin.y + h > visible.maxY { origin.y = bar.minY - h - 8 }
         // True when the place is the user's own: they dragged the card there
         var userPlaced = false
-        if let saved = try? String(contentsOfFile: askPositionPath, encoding: .utf8) {
+        if let restoring {
+            if let saved = restoring.origin {
+                origin = saved
+                userPlaced = true
+            }
+        } else if let saved = try? String(contentsOfFile: askPositionPath, encoding: .utf8) {
             let parts = saved.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             if parts.count == 2 {
                 origin = NSPoint(x: parts[0], y: parts[1])
@@ -692,7 +702,7 @@ extension HUD {
             askPinnedOpen = false
             // The user reads in the explainer: step aside to the nearest side that has room. Only a
             // card that follows the bar does: moving one the user just dropped would undo their drag
-            frame = LayoutRule.askStepAside(frame, reading: explainer.panel.isVisible ? explainer.panel.frame : nil,
+            frame = LayoutRule.askStepAside(frame, reading: explainer.panel.isVisible ? (restoring?.explainer ?? explainer.panel.frame) : nil,
                                             visible: visible, userPlaced: userPlaced)
         }
         // A strip must not answer by accident: the buttons work only when the whole card is shown
@@ -895,10 +905,10 @@ extension HUD {
             let path = askAnswerPath(for: cardID)
             sent = (try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)) != nil
             if sent {
-                askAnswerOut = AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
+                askAnswersOut.append(AskAnswerOut(cardID: cardID, path: path, label: label, lateMessage: lateMessage,
                                             journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
                                                                                                    route: .lateAnswer, replacedByAnotherCard: false),
-                                            carriesPlayground: playgroundSince != nil)
+                                            carriesPlayground: playgroundSince != nil))
             }
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
@@ -946,7 +956,8 @@ extension HUD {
         // Until the agent reacts, the bar shows that the press is on its way and when it arrived. Last,
         // because its refresh reads ask.json: a card dw put in place of this one shows at once. That refresh
         // also looks at the waiter once more, now that the answer is written ({@link HUD.followAskAnswer})
-        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt)
+        notePending(label, route: route == .answer ? .answer : .message, at: pressedAt,
+                    answerID: route == .answer ? cardID : nil)
     }
 
     /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`
@@ -955,33 +966,48 @@ extension HUD {
     /// Why it exists: `answerAsk` looks at the waiter before it writes. A `dw` that ends in between (killed,
     /// or out of its wait because a message arrived) never takes the answer, and the press was lost (issue
     /// 71, point 1). `dw` removes `ask-waiter` first and looks for the answer last, so a file still there
-    /// with no waiter is left for good. Only the side that removes the file has the answer: `dw` takes it
-    /// by rename, the HUD by `unlink`, so it goes out once. Called first by every {@link HUD.refresh}.
+    /// with no waiter is left for good. Both sides claim the file by rename. Only the winner sends it.
+    /// Called first by every {@link HUD.refresh}.
     func followAskAnswer() {
-        guard let out = askAnswerOut else { return }
-        switch AskNotificationRule.answerFollowUp(answerFileExists: exists(out.path), waiterAliveForCard: askWaiterAlive(for: out.cardID)) {
-        case .waiting:
-            return
-        case .taken:
-            askAnswerOut = nil
-        case .takeBack:
-            askAnswerOut = nil
-            // dw renamed it first: it has the answer
-            guard unlink(out.path) == 0 else { return }
-            let sentAt = Date()
-            // The card went at the press: all that is left to say is that the answer did not reach the agent
-            // The mark the line uses up: put back when the Bridge gives the line up
-            let usedMark = out.carriesPlayground ? (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) : nil
-            guard let lineEnd = appendedLineEnd(inboxPath, ["text": out.lateMessage, "card": true]) else {
-                noteNotSent(out.label)
-                return
+        guard !askAnswersOut.isEmpty else { return }
+        let answers = askAnswersOut
+        askAnswersOut.removeAll(keepingCapacity: true)
+        for var out in answers {
+            let claimedPath = out.path + ".pending"
+            if !out.claimed {
+                switch AskNotificationRule.answerFollowUp(answerFileExists: exists(out.path), waiterAliveForCard: askWaiterAlive(for: out.cardID)) {
+                case .waiting:
+                    askAnswersOut.append(out)
+                    continue
+                case .taken:
+                    continue
+                case .takeBack:
+                    // dw can still win its final poll between the waiter check and this rename.
+                    guard rename(out.path, claimedPath) == 0 else {
+                        if errno != ENOENT { askAnswersOut.append(out) }
+                        continue
+                    }
+                    out.claimed = true
+                }
             }
+            // A new walkthrough clears the previous walkthrough's answer files.
+            guard exists(claimedPath) else { continue }
+            let ownsLine = pendingInput?.id.belongsToAnswer(out.cardID) == true
+            let sentAt = Date()
+            // A later card may already have its own Playground mark.
+            let mark = out.carriesPlayground ? (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) : nil
+            let usedMark = mark.flatMap { AskNotificationRule.playgroundMark(contents: $0, cardID: out.cardID) == nil ? nil : $0 }
+            guard let lineEnd = appendedLineEnd(inboxPath, ["text": out.lateMessage, "card": true]) else {
+                askAnswersOut.append(out)
+                // Announce the first failure only. Repeated refreshes leave the current status alone.
+                if ownsLine && pendingInput?.notSent == false { noteNotSent(out.label, answerID: out.cardID) }
+                continue
+            }
+            unlink(claimedPath)
             rememberSent(out.label, inboxText: out.lateMessage, inboxEnd: lineEnd, playgroundMark: usedMark, at: sentAt)
             appendJournal(out.journalLine)
-            if out.carriesPlayground { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
-            // Not a press of the user's: the line of a failure that stands on the bar stays ({@link HUD.refresh}
-            // comes here first, also when it is called to show that line)
-            notePending(out.label, route: .message, at: sentAt, byUser: false)
+            if usedMark != nil { try? FileManager.default.removeItem(atPath: askPlaygroundPath) }
+            if ownsLine { notePending(out.label, route: .message, at: sentAt, byUser: false, answerID: out.cardID) }
         }
     }
 

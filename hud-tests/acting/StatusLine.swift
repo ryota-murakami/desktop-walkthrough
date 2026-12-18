@@ -325,7 +325,7 @@ extension ActingCheck {
             let seeded = statusFile()
             // The input's time is now, after status.txt was written: a file from before must not count as the agent's reaction
             let sent = Date()
-            var pending = PendingInput(label: "次へ", route: .message, at: sent)
+            var pending = PendingInput(id: .press(1), label: "次へ", route: .message, at: sent)
             pending.delivered = sent
             hud.pendingInput = pending
             let waiting = reach { self.hud.label.stringValue.contains("応答を待っています…") }

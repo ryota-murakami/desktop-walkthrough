@@ -972,6 +972,24 @@ func askWaiterTests(_ report: TestReport) {
         expect.equal(waiting, .waiting, "an answer file there, its dw waiting")
         expect.equal(left, .takeBack, "an answer file there, no dw waiting for its card")
     }
+
+    // Value: protects=issue 83, only the current answer may replace its status on the bar
+    //   fails_when=an older answer overwrites a typed Prompt or another card with the same label
+    //   seam=the input id the HUD checks before updating the bar
+    //   no_claim=the file handoff to dw
+    report.test("U443", "an older answer that settles leaves a newer Prompt's not-sent line") { expect in
+        // Arrange
+        let answer = AskNotificationRule.InputID.answer("card")
+        let prompt = AskNotificationRule.InputID.press(1)
+        // Act
+        let same = answer.belongsToAnswer("card")
+        let other = answer.belongsToAnswer("other")
+        let typed = prompt.belongsToAnswer("card")
+        // Assert
+        expect.equal(same, true, "the same card updates its line")
+        expect.equal(other, false, "a different card keeps its line")
+        expect.equal(typed, false, "a typed Prompt keeps its line")
+    }
 }
 
 /// U284 to U287: the reading card's Playground button and the reminder that follows a press on it (issue 74).

@@ -938,10 +938,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// bar where the bar lies over its top: in Default Layout ({@link HUD.usableFrame}), or left
     /// over its header by a drag ({@link LayoutRule.cleared}).
     private func defaultFrame(on screen: NSScreen) -> NSRect {
-        let v = usableFrame(screen)
-        let w = min(max(560, v.width * 0.42), v.width)
-        return LayoutRule.cleared(NSRect(x: v.maxX - w, y: v.minY, width: w, height: v.height),
-                                  of: barFrame(), minHeight: 240, inLayout: barInLayout())
+        defaultFrame(in: usableFrame(screen), bar: barFrame(), inLayout: barInLayout())
+    }
+
+    /// Use the destination strip while the HUD plans a layout change, before the bar moves.
+    func defaultFrame(in visible: NSRect, bar: NSRect, inLayout: Bool) -> NSRect {
+        let w = min(max(560, visible.width * 0.42), visible.width)
+        return LayoutRule.cleared(NSRect(x: visible.maxX - w, y: visible.minY, width: w, height: visible.height),
+                                  of: bar, minHeight: 240, inLayout: inLayout)
     }
 
     /// The frame saved by the last drag, if it still fits on a connected screen, cleared of a Default

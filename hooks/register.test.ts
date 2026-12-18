@@ -387,7 +387,12 @@ function withTimerDeadline<T>(promise: Promise<T>, ms: number, message: string):
 async function setupBridgeHarness(
   $: HarnessEngine,
   on: HarnessOn,
-  options: { preExistingToolRunning?: boolean; sessionId?: string; rules?: 'none' | 'handed' | 'in force' } = {},
+  options: {
+    preExistingToolRunning?: boolean
+    sessionId?: string
+    rules?: 'none' | 'handed' | 'in force'
+    acquireStopLock?: () => boolean
+  } = {},
 ): Promise<TestHarness> {
   const home = '/virtual/dw-home'
   const bridge = `${home}/bridge`
@@ -469,6 +474,10 @@ async function setupBridgeHarness(
   hook('turn.start', (_: unknown, e: unknown) => e)
   hook('turn.complete', (_: unknown, e: { answer?: string }) => ({ text: e.answer ?? '' }))
   hook('session.id', () => ({ value: sessionId }))
+  // The in-memory files need no OS lock. All switch reads and writes still go through the file hooks.
+  hook('process.open', () => ({ value: { token: 'stop' } }))
+  hook('process.read', () => ({ value: { stream: 'stdout', text: options.acquireStopLock?.() === false ? '' : '1' } }))
+  hook('process.close', () => ({ value: undefined }))
   // A read by name answers with the rows appended under that name, waiting ones too. A read after a row's id
   // answers with the rows stored behind it: none while the row waits, a refusal when the id names no row. Any
   // other read finds nothing
@@ -1395,6 +1404,57 @@ for (const newer of [false, true]) {
   })
 }
 
+// Value: protects=the Prompt accepted before completion while the HUD holds stop.lock
+//   fails_when=a timeout drops the lift or a retry briefly clears a newer Stop
+//   seam=the lock helper becomes ready on the second attempt; no_claim=OS scheduling
+for (const [change, name] of [
+  ['none', 'the next poll retries a Stop lock timeout at turn completion'],
+  ['owner', 'an owner change while retrying the Stop lock leaves the replacement walkthrough stopped'],
+  ['control', 'a new Stop in control.jsonl while retrying the lock never switches Stop off'],
+  ['switch', 'a newer stop-at without a control line while retrying the lock keeps Stop on'],
+] as const) {
+  test(name, async ($, on) => {
+    // Arrange
+    let attempts = 0
+    const h = await setupBridgeHarness($, on, {
+      sessionId: 'same-session',
+      acquireStopLock: () => {
+        if (++attempts === 1) return false
+        // Only the first retry races the HUD, after the normal owner and control checks.
+        if (attempts === 2) {
+          if (change === 'owner') h.writeFile(`${h.bridge}/owner`, 'same-session\n', Date.now() + 1000)
+          if (change === 'control') h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-2"}\n')
+          if (change === 'switch') h.writeFile(`${h.bridge}/stop-at`, String(Date.now() + 1))
+        }
+        return true
+      },
+    })
+    await h.setRunningTurn($, 'turn-1')
+    await h.clock.advance(600)
+    h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    await $.prompt.submit({ text: 'next' } as never)
+    const writes: string[] = []
+    h.writeBlocker.set(async (path, text) => {
+      if (path === `${h.bridge}/stop`) writes.push(text)
+    })
+
+    // Act
+    await h.completeRunningTurn($, 'turn-1')
+    const afterCompletion = h.readFile(`${h.bridge}/stop`)
+    await h.setRunningTurn($, 'turn-2')
+    await h.clock.advance(300)
+
+    // Assert
+    expect(afterCompletion).toBe('on')
+    expect(attempts).toBe(2)
+    expect(writes).toEqual(change === 'none' ? ['off'] : [])
+    expect(h.readFile(`${h.bridge}/stop`)).toBe(change === 'none' ? 'off' : 'on')
+    if (change === 'none' || change === 'owner') expect(h.aborted).toEqual([])
+    if (change === 'control') expect(h.aborted).toEqual(['turn-2'])
+  })
+}
+
 // Value: protects=the next tool call after storage recovers and the previous turn has finished
 //   fails_when=the retry acts on a different owner generation or runs only on the timer
 //   seam=two failed writes then a call immediately before the next poll; no_claim=an offline HUD
@@ -1620,6 +1680,71 @@ test('an inbox message while idle reaches prompt.submit at the next 100 ms tick 
   const ack = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as { kind?: string; offset?: number }
   expect(ack.kind).toBe('inbox')
   expect(ack.offset).toBe(expectedBytes)
+})
+
+// Value: protects=issue 83, a Stop sent without a control line during delivery of a typed Prompt
+//   fails_when=the Bridge accepts the Prompt and clears the newer Stop; no_claim=the HUD's disk write
+test('a Stop pressed after a Mirror Prompt stays on when only the switch reaches the Bridge', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"at":200,"text":"continue"}\n')
+  h.submitBehavior.set(async () => {
+    h.writeFile(`${h.bridge}/stop-at`, '201')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    return undefined
+  })
+
+  // Act
+  await h.clock.advance(100)
+  await h.clock.advance(100)
+
+  // Assert
+  expect(h.submitted).toEqual(['continue'])
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
+  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}').offset).toBe(29)
+})
+
+// Value: protects=issue 83, a typed Prompt resumes only a strictly earlier Stop
+//   fails_when=a tie clears Stop or the later Prompt cannot resume; no_claim=clock changes on this Mac
+test('a Mirror Prompt leaves a simultaneous Stop on and lifts an earlier Stop', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.writeFile(`${h.bridge}/stop-at`, '200')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"at":200,"text":"first"}\n')
+  await h.clock.advance(100)
+  const tied = h.readFile(`${h.bridge}/stop`)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"at":201,"text":"second"}\n')
+  await h.clock.advance(100)
+
+  // Assert
+  expect(tied).toBe('on')
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.submitted).toEqual(['first', 'second'])
+})
+
+// Value: protects=issue 83, the time a Claude Code Prompt reached the hook
+//   fails_when=a Stop during submission gets lifted with the earlier Stop; no_claim=the Input box
+test('a Stop pressed after a Claude Code Prompt stays on without a control line', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.writeFile(`${h.bridge}/stop-at`, '1')
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  h.submitBehavior.set(async () => {
+    h.writeFile(`${h.bridge}/stop-at`, String(Date.now() + 1))
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    return undefined
+  })
+
+  // Act
+  await $.prompt.submit({ text: 'continue' } as never)
+
+  // Assert
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
 })
 
 // Value: protects=issue 71: a press on the Prompt card that reached the inbox while Stop is set (a line marked
