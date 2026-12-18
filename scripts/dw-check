@@ -394,8 +394,10 @@ go_with_slow_ide() {
   [ -s "$RECORDS/demo/journal.md" ] || return 1
   printf '# Back\n' > "$RECORDS/demo/pages/01-Back.md"
   printf 'question\n' > "$BRIDGE/inbox.jsonl"
+  printf '\n## Resume\nPrevious step\n## Resume\n次は実行\n## Cleanup\nNot part of Resume\n' >> "$RECORDS/demo/README.md"
   cmd_go demo >"$DW_HOME/second" || return 1
   # Assert
+  grep -q '^resume:   次は実行$' "$DW_HOME/second" && ! grep -Eq 'Previous step|Not part' "$DW_HOME/second" || return 1
   [ -f "$DW_HOME/rendered" ] && [ ! -e "$DW_HOME/go-report" ] &&
     [ "$(cat "$BRIDGE/inbox.offset")" = 9 ] && grep -q '1 page' "$DW_HOME/second" || return 1
   for ((i=0; i<140; i++)); do
@@ -412,6 +414,26 @@ if [ "$code" = 0 ]; then
   pass "dw go creates and restores the record before a 5 s IDE check ends, and tells the agent of a problem once"
 else
   fail "dw go with a slow IDE (exit $code): $out"
+fi
+
+# Value: protects=issue 80: the last Resume section stays within 2000 bytes, on one line, without a partial character;
+#   fails_when=truncation cuts a Japanese character or includes a link target; no_claim=Markdown rendering
+go_resume_point() {
+  # Arrange
+  { printf '## Resume\n次\n'; perl -e 'print "あ" x 800'; } > "$DW_HOME/README.md"
+  ln -s "$DW_HOME/README.md" "$DW_HOME/link"
+  # Act
+  resume_point "$DW_HOME/README.md" > "$DW_HOME/point"
+  resume_point "$DW_HOME/link" > "$DW_HOME/linked"
+  # Assert
+  [ ! -s "$DW_HOME/linked" ] && [ "$(wc -c < "$DW_HOME/point")" -le 2000 ] &&
+    perl -e 'local $/; exit(<> eq "次 " . ("あ" x 665) ? 0 : 1)' "$DW_HOME/point"
+}
+in_dw go_resume_point
+if [ "$code" = 0 ]; then
+  pass "dw go gives a one-line Resume section within 2000 bytes, with whole characters from a plain README"
+else
+  fail "the Resume section could not be read intact (exit $code): $out"
 fi
 
 echo "== wait-user --then"

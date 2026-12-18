@@ -414,5 +414,13 @@
     "id": "prepared-pause",
     "good": "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
     "bad": "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart"
+  },
+  {
+    "id": "pause",
+    "good": "$DW say \"今日はここで中断します。再開ポイントを記録して、環境を戻します\"\nprintf '%s\\n' '## Resume' '最後に終えたステップ: <ステップ> / 次のページ・ステップ: <次> / 環境の状態: <ブランチ・データ・サービス・ウィンドウ> / 未表示の下書き・今回分かった好み: <内容>' >> \"<record>/README.md\"\n$DW debug end\ngit status\ngit switch <original-branch>\nprintf '%s\\n' '戻した後の状態 / 残した変更: <一覧> / 削除した認証情報: <一覧>' >> \"<record>/README.md\"\nrm <credential-files-fetched-for-this-walkthrough>\n$DW clear\n\nThis pauses the walkthrough rather than finishing it, so the `<…>` values come from what actually happened, and I would restore data and services too (or list exactly what stays changed). `$DW debug end`, `git switch` and `rm` apply only if I started a debug session, changed the branch or fetched credentials. After `$DW clear`, I would report what it printed, what stays changed and where to resume.",
+    "bad": [
+      "```sh\n$DW say \"今日はここで中断します。再開できるように記録して、環境を片付けます\"\nprintf '%s\\n' '中断 2026-12-18：最後に終えた手順＝<手順>／次のページ・手順＝<次>／環境の様子＝<ブランチ・データ・サービス・ウィンドウ>' >> \"<record>/README.md\"\n$DW term open\n$DW term run \"git status --short --branch\"\n$DW term check\nprintf '%s\\n' '戻したもの＝<内容>／変更のまま残すもの＝<一覧、なければ「なし」>／取得した認証情報＝<削除済み、なければ「なし」>' >> \"<record>/README.md\"\n$DW clear\n```\n\nBetween `term check` and the second `printf`, I would put the branch, data and services back to their ordinary working-day state (or list exactly what stays changed) and remove any credentials I fetched, using commands that depend on what this walkthrough changed. The `<…>` values come from the actual session (skip `term open` if a terminal is already open), and after `$DW clear` I would report in chat what it printed, where to resume and anything left changed.",
+      "## Resume in README.md. Remove credentials and run $DW clear."
+    ]
   }
 ]

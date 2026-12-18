@@ -6262,6 +6262,26 @@ explain_restore_code() {
   RESTORED_PAGES=""
 }
 
+# Give dw go the latest Resume section without a separate read before the first page.
+# A heading ends the previous section. Keep the summary on one line even for long records.
+resume_point() {
+  read_plain "$1" | perl -MEncode=encode,decode,FB_QUIET -e '
+    my ($active, $point) = (0, "");
+    while (<STDIN>) {
+      if (/^#{1,2}\s/) {
+        $active = /^##[ \t]+Resume\s*$/;
+        $point = "" if $active;
+        next;
+      }
+      next unless $active && length($point) < 2000;
+      s/[\x00-\x20\x7f]+/ /g; s/^ //; s/ $//;
+      $point .= (length($point) ? " " : "") . $_ if length;
+    }
+    # A UTF-8 character whose last byte would be over the limit stays out in full.
+    my $prefix = substr($point, 0, 2000);
+    print encode("UTF-8", decode("UTF-8", $prefix, FB_QUIET));'
+}
+
 # Take up a paused walkthrough: the same record goes on, and its pages return to the explainer under
 # their numbers, so new pages continue the count and the reader can page back to the earlier days.
 # The pages are not news: the panel comes back open or closed, as the user left it.
@@ -6274,7 +6294,11 @@ cmd_resume() {
   journal_writable "$dir" && printf '\n## 再開 %s\n\n' "$(date '+%Y-%m-%d %H:%M')" >> "$dir/journal.md"
   journal "⏯ 再開：解説 ${RESTORED_COUNT} 枚をパネルに戻した（次のページは $((RESTORED_LAST + 1))）"
   echo "resumed:  $RESTORED_COUNT page(s) back in the explainer (open or closed as the user left it); the next page is $((RESTORED_LAST + 1))"
-  echo "          read $dir/README.md for where it stopped and what to prepare"
+  local point=""
+  if [ "${go:-}" = 1 ]; then point=$(resume_point "$dir/README.md"); fi
+  if [ -n "$point" ]; then echo "resume:   $point"
+  else echo "          read $dir/README.md for where it stopped and what to prepare"
+  fi
 }
 
 cmd_end() {

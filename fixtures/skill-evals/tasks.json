@@ -190,7 +190,8 @@
     "prompt": "Mid-walkthrough the user says they are tired and want to stop for today. What do you do, in order?",
     "must": [
       "(?i)README",
-      "(?i)(resume point|last step)",
+      "## Resume",
+      "(?i)(resume point|last step|最後に終えた|最後の手順|最後のステップ|再開点)",
       "(?i)credential",
       "(?i)\\bclear\\b"
     ]
