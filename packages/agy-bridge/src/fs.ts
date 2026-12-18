@@ -43,6 +43,7 @@ export function resolvePaths(customHome?: string): BridgePaths {
     stop: path.join(bridge, 'stop'),
     stopAt: path.join(bridge, 'stop-at'),
     stopLock: path.join(bridge, 'stop.lock'),
+    stopLift: path.join(bridge, 'stop-lift.json'),
     owner: path.join(bridge, 'owner'),
     harness: path.join(bridge, 'harness'),
     watchGen: path.join(bridge, 'watch.gen'),
@@ -226,6 +227,63 @@ export function liftStop(p: BridgePaths, promptAt: number | undefined, controlAt
   } finally {
     fs.closeSync(fd)
   }
+}
+
+/** The Prompt left the inbox. Only the lift can be retried on a later invocation. */
+type PendingLift = { owner: string; gen: string; promptAt: number; remaining: number }
+const MAX_LIFT_RETRIES = 3
+
+/**
+ * Keep a failed lift across hook processes without rewinding the delivered inbox cursor.
+ * The delivery paths and retries run under bridge.lock, so watch.gen cannot change mid-write.
+ * @param remaining - Additional invocations that may attempt the lift.
+ * @throws If the lock or the switch is unavailable, for the delivery path to log.
+ */
+export function liftDeliveredPrompt(
+  p: BridgePaths,
+  owner: string,
+  promptAt: number | undefined,
+  controlAt?: number,
+  remaining = MAX_LIFT_RETRIES,
+): void {
+  try {
+    liftStop(p, promptAt, controlAt)
+  } catch (err) {
+    const gen = readTrimmed(p.watchGen)
+    // An undated delivery cannot prove it came after the latest press.
+    if (remaining > 0 && gen && promptAt !== undefined && Number.isFinite(promptAt)) {
+      atomicWrite(p.stopLift, JSON.stringify({ owner, gen, promptAt, remaining } satisfies PendingLift))
+    }
+    throw err
+  }
+}
+
+/**
+ * Consume one attempt under bridge.lock after draining the control stream.
+ * A fresh Stop with no timestamp cannot be compared. A dated one also gets checked under stop.lock.
+ */
+export function retryDeliveredPrompt(
+  p: BridgePaths,
+  owner: string,
+  freshStop?: { at: number | undefined },
+): void {
+  if (!fs.existsSync(p.stopLift)) return
+  const pending = readJson<PendingLift>(p.stopLift)
+  // Consume the attempt before taking the lock so a failing lock cannot leave a permanent retry.
+  fs.unlinkSync(p.stopLift)
+  if (
+    !pending ||
+    pending.owner !== owner ||
+    !pending.gen ||
+    !isSameOwnership(p, owner, pending.gen) ||
+    !Number.isFinite(pending.promptAt) ||
+    !Number.isInteger(pending.remaining) ||
+    pending.remaining < 1 ||
+    pending.remaining > MAX_LIFT_RETRIES ||
+    (freshStop && freshStop.at === undefined)
+  )
+    return
+  liftDeliveredPrompt(p, owner, pending.promptAt, freshStop?.at, pending.remaining - 1)
 }
 
 /** True while a live HUD holds the `typing` flag (user typing in the Mirror input box). */

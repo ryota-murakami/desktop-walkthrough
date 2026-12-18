@@ -937,6 +937,50 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
       if (event !== 'watch-claim') expect(readBridgeState(paths)?.stopped).toBe(true)
     })
 
+    it(`${event} retries a committed Prompt after stop.lock recovers without replaying it`, () => {
+      // Value: protects=the typed Prompt's Stop lift across hooks for the same walkthrough
+      //   fails_when=the ack or retry is lost, the Prompt repeats, or a newer Stop or walkthrough loses
+      //   seam=a directory at stop.lock rejects the initial open; no_claim=OS scheduling
+      for (const change of ['retry', 'tie', 'newer', 'restart', 'expired']) {
+        // Arrange
+        const { paths } = makeTempHome()
+        activateOwner(paths, 'conv-owner', 'gen-1', 300)
+        writeBridgeState(paths, { busy: false, stopped: true, sessionId: 'conv-owner', at: 300 })
+        commitOffset(paths.inboxOffset, 0)
+        commitOffset(paths.controlOffset, 0)
+        atomicWrite(paths.stopAt, '100')
+        atomicWrite(paths.stop, 'on')
+        fs.writeFileSync(paths.inbox, '{"at":200,"text":"continue"}\n')
+        fs.mkdirSync(paths.stopLock)
+        const outputs: string[] = []
+        const writeStdout = (text: string) => outputs.push(text)
+        const payload = { conversationId: 'conv-owner', invocationNum: 1 }
+        const deps = { now: () => 300, writeStdout }
+
+        // Act
+        if (event === 'watch-claim') handleWatchClaim(paths, 'conv-owner', 'gen-1', writeStdout, deps.now)
+        else handleHookEvent(event, payload, paths, deps)
+        const afterDelivery = readTrimmed(paths.stop)
+        const ack = readJson(paths.ack)
+        if (change === 'restart') atomicWrite(paths.watchGen, 'gen-2')
+        if (change === 'tie') atomicWrite(paths.stopAt, '200')
+        if (change === 'newer') fs.writeFileSync(paths.control, '{"cmd":"stop","at":201}\n')
+        if (change === 'expired') {
+          for (let i = 0; i < 3; i++) handleHookEvent('PreInvocation', payload, paths, deps)
+        }
+        fs.rmdirSync(paths.stopLock)
+        const next = handleHookEvent('PreInvocation', payload, paths, deps)
+
+        // Assert
+        expect(afterDelivery).toBe('on')
+        expect(ack).toMatchObject({ kind: 'inbox', offset: 29 })
+        expect(readTrimmed(paths.inboxOffset)).toBe('29')
+        expect(outputs.filter((text) => text.includes('continue'))).toHaveLength(1)
+        expect(readTrimmed(paths.stop)).toBe(change === 'retry' ? 'off' : 'on')
+        expect(next.stdout?.terminationBehavior === 'terminate').toBe(change !== 'retry')
+      }
+    })
+
     it(`${event} lifts a Stop before the last typed Prompt but keeps a simultaneous Stop`, () => {
       // Value: protects=issue 83, only a strictly newer typed Prompt can lift Stop
       //   fails_when=the Bridge uses the first timestamp or the time of delivery; no_claim=clock skew
@@ -1144,6 +1188,9 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     const wake = handleHookEvent('PreInvocation', { ...turn, transcriptPath }, paths, { now: () => 1400 })
     const state = readBridgeState(paths)
     const retry = handleHookEvent('PreInvocation', turn, paths, { now: () => 1500 })
+    const repeated = handleHookEvent('PreInvocation', { ...turn, lastUserInput: 'continue' }, paths, {
+      now: () => 1600,
+    })
 
     // Assert
     expect(claimed.exitCode).toBe(0)
@@ -1151,6 +1198,7 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     expect(wake.stdout).toMatchObject({ terminationBehavior: 'terminate' })
     expect(state).toMatchObject({ busy: false, stopped: true, sessionId: 'conv-owner' })
     expect(retry.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(repeated.stdout).toMatchObject({ terminationBehavior: 'terminate' })
     expect(readTrimmed(paths.stop)).toBe('on')
   })
 
@@ -3229,8 +3277,35 @@ describe('CodeRabbit review hardening regressions', () => {
 })
 
 describe('Incremental transcript conversion under bridge.lock', () => {
-  it('keeps Mirror Prompts in time order when a tool finishes after the send', () => {
-    // Value: protects=withPrompts ordering across a tool update and a cache upgrade
+  it('skips a system echo of a HUD batch while retaining identical chat text and other system text', () => {
+    // Value: protects=one copy of a local Mirror Prompt and each explicit chat Prompt
+    //   fails_when=the injected batch becomes a composer Prompt or its prefix hides ordinary chat
+    //   seam=SYSTEM_SDK USER_INPUT records; no_claim=whether a harness writes every injection
+    // Arrange
+    const text = 'The user sent this message from the HUD while you were working:\nFirst\n\nSecond'
+    const content = `<USER_REQUEST>${text}</USER_REQUEST>`
+
+    // Act
+    const { transcript, feed } = convertTranscript(
+      [
+        { type: 'USER_INPUT', source: 'SYSTEM_SDK', content },
+        { type: 'USER_INPUT', source: 'USER_EXPLICIT', content },
+        { type: 'USER_INPUT', source: 'SYSTEM_SDK', content: 'Another event' },
+      ],
+      'conv-owner',
+      false,
+    )
+
+    // Assert
+    expect(transcript.rows).toMatchObject([
+      { kind: 'prompt', id: 'prompt-1', text, origin: 'composer' },
+      { kind: 'prompt', id: 'prompt-2', text: 'Another event' },
+    ])
+    expect(feed.map((entry) => entry.text)).toEqual([text, 'Another event'])
+  })
+
+  it('keeps Row creation times and order across a tool update and a cache upgrade', () => {
+    // Value: protects=Row creation times and order across a tool update and a cache upgrade
     //   fails_when=a Row loses its creation time, moves to the result time or uses an untimed step index
     //   no_claim=WebView rendering
     // Arrange
@@ -3257,7 +3332,7 @@ describe('Incremental transcript conversion under bridge.lock', () => {
     // Act
     expect(syncTranscript(paths, 'conv-order', transcriptPath, true)).toBe(true)
     const running = readJson<TranscriptCache>(paths.transcriptCache)
-    // A Mirror Prompt sent at 250 belongs after the call and before the notice.
+    // The result arrives at 300. The tool keeps its creation time ahead of the notice.
     fs.appendFileSync(
       transcriptPath,
       '{"type":"GENERIC","created_at":"1970-01-01T00:00:00.300Z","content":"result"}\n' +

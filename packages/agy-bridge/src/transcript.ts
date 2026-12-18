@@ -21,6 +21,8 @@ import type { BridgePaths, BridgeState, FeedEntry } from './types'
 export const ROW_LIMIT = 400
 /** Maximum entries kept in `feed.jsonl` (matches `hooks/register.ts`). */
 export const FEED_LIMIT = 300
+/** The Bridge uses this exact prefix for the HUD messages it injects into an invocation. */
+export const INJECTED_PROMPT_PREFIX = 'The user sent this message from the HUD while you were working:\n'
 /** Long tool input/output clipping limits (matches `hooks/mirror.ts`). */
 const HEAD_LINES = 40
 const HEAD_CHARS = 6_000
@@ -534,6 +536,8 @@ function applyTranscriptSteps(state: TranscriptAccumulator, steps: readonly Tran
     if (step.type === 'USER_INPUT' && typeof step.content === 'string') {
       const extracted = extractUserRequest(step.content)
       if (!extracted) continue
+      // A system echo of an injected batch is already in the Mirror. Identical chat text stays visible.
+      if (step.source === 'SYSTEM_SDK' && extracted.text.startsWith(INJECTED_PROMPT_PREFIX)) continue
       // The rules the bridge handed to the agent are no message of the person's: the Mirror shows no row for
       // them (over 100,000 characters), as Claude Code's terminal shows none. A prompt of the person's that only
       // begins with the message's first words is theirs, and is shown

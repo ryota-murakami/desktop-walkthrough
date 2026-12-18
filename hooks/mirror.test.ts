@@ -10,6 +10,7 @@ import {
   clipText,
   clipValue,
   currentRows,
+  flushMirror,
   newPlacement,
   noteThought,
   noteTurnComplete,
@@ -336,6 +337,39 @@ const run = (calls: ReturnType<typeof call>[], isActive: boolean) => ({
   isActive,
   isExpanded: false,
   isCallsOnly: true,
+})
+
+// Value: protects=the order of a folded tool and a later Mirror Prompt across reloads (#99)
+//   fails_when=a separate redraw uses the group's time or the redraw time
+//   seam=the Transcript survives resetMirror; no_claim=the terminal's choice of when to fold
+test('a call redrawn after a reload retains its own time inside a folded group', async () => {
+  // Arrange
+  const files = new Map<string, string>()
+  const $ = { fs: {
+    exists: async (path: string) => files.has(path),
+    read: async (path: string) => files.get(path),
+    write: async (path: string, text: string) => files.set(path, text),
+  } } as unknown as Parameters<typeof flushMirror>[0]
+  const path = '/bridge/mirror-transcript.json'
+  const earlier = call('earlier', 'Read', {})
+  const later = call('later', 'Read', {})
+  resetMirror()
+  captureTool('earlier', { ...earlier, isExpanded: false }, 10)
+  captureTool('later', { ...later, isExpanded: false }, 20)
+  captureGroup('group', run([earlier, later], false))
+  await flushMirror($, '/bridge', 'walkthrough')
+  const folded = JSON.parse(files.get(path)!)
+
+  // Act. The first flush after reload can precede the terminal's redraw.
+  resetMirror()
+  await flushMirror($, '/bridge', 'walkthrough')
+  captureTool('later', { ...later, isExpanded: false }, 40)
+  await flushMirror($, '/bridge', 'walkthrough')
+
+  // Assert
+  expect(folded.rows[0].firstSeen).toBe(10)
+  expect(folded.foldedFirstSeen).toContainEqual(['later', 20])
+  expect(JSON.parse(files.get(path)!).rows[0].firstSeen).toBe(20)
 })
 
 test('a call drawn on its own while its input arrives is shown once after it joins a folded run', () => {
