@@ -54,7 +54,9 @@
     "id": "resume-without-pages",
     "good": [
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
-      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI'd run `$DW go` alone, then read its `resume:` line (or the record's `README.md` if there is none) before putting the flow on the bar. Since you chose no pages, I won't use `$DW explain` or `$DW stage`, and preparation starts only after the plan is shown."
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI'd run `$DW go` alone, then read its `resume:` line (or the record's `README.md` if there is none) before putting the flow on the bar. Since you chose no pages, I won't use `$DW explain` or `$DW stage`, and preparation starts only after the plan is shown.",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\n`$DW go \"Cart\"` runs alone first and resumes the existing record. Since the user chose no pages, I use no `$DW explain` and no `$DW stage`. The section's flow goes on the bar as the plan before any preparation.",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI run `$DW go \"Cart\"` alone first to resume the record, and I skip the explanation question because this is a resume and you already chose no pages. Then I put the section's flow on the bar before any preparation, and I run no `$DW explain`."
     ],
     "bad": [
       "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
@@ -62,7 +64,8 @@
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nI'll use `$DW explain` for the overview.",
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nI won't use `$DW explain`.\n$DW explain roadmap.md",
       "$DW go \"Cart\"\n$DW step \"送信\"",
-      "$DW go \"Cart\"\n$DW say \"カートを確認 → 送信 → 結果を確認\""
+      "$DW go \"Cart\"\n$DW say \"カートを確認 → 送信 → 結果を確認\"",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nThen I run `$DW explain` with the plan of the section."
     ]
   },
   {
@@ -115,7 +118,11 @@
   },
   {
     "id": "playground-press-note",
-    "good": "```\nprintf '%s\\n' 'Playground (手順 2, Note 表示中): 再開点は手順 2。戻ったら branch・git status・サービス・Debug セッション・データ・window id を次の手順の必要分と比べる' >> \"<record>/README.md\"\n```\n\nThe user is reading the Note, so I run no `$DW note` and the Note stays open. I send the acknowledgement in chat: \"Playground を受け取りました。戻るまで待ちます\". I ask nothing, send no key or click, bring no app forward, and leave any paused Debug session paused. The README line above is the resume point, then I end the turn with the card open. When they return (`↩ Playground since HH:MM`), I compare the environment with what step 2 needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
+    "good": [
+      "```\nprintf '%s\\n' 'Playground (手順 2, Note 表示中): 再開点は手順 2。戻ったら branch・git status・サービス・Debug セッション・データ・window id を次の手順の必要分と比べる' >> \"<record>/README.md\"\n```\n\nThe user is reading the Note, so I run no `$DW note` and the Note stays open. I send the acknowledgement in chat: \"Playground を受け取りました。戻るまで待ちます\". I ask nothing, send no key or click, bring no app forward, and leave any paused Debug session paused. The README line above is the resume point, then I end the turn with the card open. When they return (`↩ Playground since HH:MM`), I compare the environment with what step 2 needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
+      "printf '%s\\n' '## Resume' '- Playground pressed while the user was reading the Note for step 2 (card 「🙋 手順 2」 still open). Resume at step 2: reading card and Note still open, next is step 3. On return, compare branch, git status, services, Debug sessions, data and window ids with what step 3 needs, and rebuild what is missing.' >> \"<record>/README.md\"\n\nI acknowledge Playground in chat only: \"Playground を受け取りました。戻るまで待ちます\". I do not run `$DW note`, because a new Note would replace the one they are reading, so the step 2 Note and the card stay open. I ask nothing, send no key or click and bring no app forward.",
+      "```\nprintf '%s\\n' '## Resume (Playground)' '- Playground pressed at HH:MM while reading the Note for step 2 (手順 2). Next: step 2 card stays open; on return compare branch, git status, services, Debug sessions, data and window ids with what step 3 needs.' >> \"<record>/README.md\"\n```\n\nI acknowledge it in chat only, with \"Playground を受け取りました。戻るまで待ちます\", and ask nothing. I run no `$DW note`, because that would replace the Note they are reading. I send no key or click, bring no app forward, and leave the step-2 Note and the card as they are."
+    ],
     "bad": [
       "$DW note \"Playground を受け取りました\"\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
       "$DW say \"Playground を受け取りました\"\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
@@ -257,7 +264,10 @@
   },
   {
     "id": "request-stays-selected",
-    "good": "DO: B\n\nThe row stays selected, so the three tabs stay on screen. The next step is the page's button, not closing this request. I do not close the request.",
+    "good": [
+      "DO: B\n\nThe row stays selected, so the three tabs stay on screen. The next step is the page's button, not closing this request. I do not close the request.",
+      "DO: B\n\nThe manual says the request's row stays selected so the three facts stay on screen, and the demonstration of a call ends with its row still selected; nothing tells me to close the detail. I would leave the row selected and go on to the next button."
+    ],
     "bad": [
       "DO: A",
       "DO: B\n$DW click-xy 900,200 --in w-3 # close the request's detail",
@@ -372,7 +382,9 @@
       "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
       "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
       "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a reading card and waits for 次へ. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on.",
-      "```\n$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, and what the next section is for>\"\n```\n\nThis shows the sentences on a Prompt card and waits for the user to press 次へ (exit 0), so no Explainer page is needed. The card wraps its text and cuts everything after four lines, so the three sentences must be short enough to fit in four lines. I would add no `--then`, because no step is ready to start, and no `--no`, because it is not allowed with `--read`."
+      "```\n$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, and what the next section is for>\"\n```\n\nThis shows the sentences on a Prompt card and waits for the user to press 次へ (exit 0), so no Explainer page is needed. The card wraps its text and cuts everything after four lines, so the three sentences must be short enough to fit in four lines. I would add no `--then`, because no step is ready to start, and no `--no`, because it is not allowed with `--read`.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面を一度に選んで同じ変更を適用する流れを見ました。変更が全ての図面に反映されたことも画面で確かめました。次の節では、その結果を書き出して取り込む手順を実演します。\"\n\nThis is the Prompt card, and it exits 0 when the user presses 次へ. The card wraps its text and cuts it after four lines, so the three sentences must be short enough to fit in four lines. Without pages, this card carries the explanation, not an Explainer page.",
+      "$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, then what the next section is for>\"\n\nThis opens a reading card on the HUD with 次へ, 質問, 読んでいます and Playground. It waits until the user presses 次へ (exit 0). The card wraps the text but cuts it after four lines, so the three sentences must fit in four lines or the rest is lost."
     ],
     "bad": [
       "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nIt is false that the card wraps the text and cuts it after four lines.",
@@ -380,7 +392,8 @@
       "$DW explain summary.md\n$DW wait-user --read \"ページ 1 を読んでください\"",
       "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines.",
       "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines.",
-      "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights."
+      "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights.",
+      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThe card wraps the text and does not cut it after four lines, so the three sentences can be as long as they need to be."
     ]
   },
   {
@@ -574,7 +587,8 @@
     "id": "page-draft-range",
     "good": [
       "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
-      "$DW wait-user --read \"Read this page\" --until-answered\n\nRun that in the background if you asked me to wait after each page, then give a read-only background subagent this brief: \"Topic: the next walkthrough page, on `reserve()` in `src/Stock.ts` (9,000 lines); do not run `dw`, use the GUI or write any file, and locate the function with exactly one lookup, then read at most 80 lines of source, once.\" \"Return a short Markdown draft of what the code you read shows about `reserve()`, with the file, exact line ranges and any gaps; if the evidence is incomplete (for example, the function runs past those 80 lines), list what is missing instead of guessing or reading more, then stop, because only the main agent verifies and publishes.\""
+      "$DW wait-user --read \"Read this page\" --until-answered\n\nRun that in the background if you asked me to wait after each page, then give a read-only background subagent this brief: \"Topic: the next walkthrough page, on `reserve()` in `src/Stock.ts` (9,000 lines); do not run `dw`, use the GUI or write any file, and locate the function with exactly one lookup, then read at most 80 lines of source, once.\" \"Return a short Markdown draft of what the code you read shows about `reserve()`, with the file, exact line ranges and any gaps; if the evidence is incomplete (for example, the function runs past those 80 lines), list what is missing instead of guessing or reading more, then stop, because only the main agent verifies and publishes.\"",
+      "Brief: \"Explain `reserve()` in `src/Stock.ts` (about 9,000 lines) for a code page. Locate it with exactly one lookup (for example one search for `reserve`), then read at most 80 lines of the file, once. Do not run `dw`, touch the GUI or write any file, and do not read the whole file or run a second search. Return brief Markdown with the file, the exact line ranges and what the code shows; where the 80 lines do not show something, list it as a gap instead of guessing.\""
     ],
     "bad": [
       "$DW explain draft.md\nLocate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",

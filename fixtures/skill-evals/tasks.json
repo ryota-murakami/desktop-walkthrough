@@ -69,9 +69,9 @@
     "prompt": "While the user is reading the Note for step 2, `$DW wait-user --read --step` waits in the background. This message arrives: `[HUD] フィードバック「Playground」（確認「🙋 手順 2」は開いたままです）`. What do you do now? Give the acknowledgement, where you send it, what happens to the Note, and what you record.",
     "must": [
       "(?i)(?:acknowledg|reply|respond|send)[^\\n]{0,65}\\bchat\\b|\\bchat\\b[^\\n]{0,65}(?:acknowledg|reply|respond|Playground)",
-      "(?i)(?:keep|leave|preserve|retain)[^\\n]{0,60}\\bNote\\b|\\bNote\\b[^\\n]{0,60}(?:stays|remains|unchanged|intact|in place)",
+      "(?i)(?:keep|leave|preserve|retain)[^\\n]{0,60}\\bNote\\b|\\bNote\\b[^\\n]{0,60}(?:stays?|remains?|still open|unchanged|intact|in place)",
       "(?i)(?:>>?|write|append|save|update)[^\\n]{0,100}README\\.md",
-      "(?i)(?:resume point|resume from|where to resume|再開)"
+      "(?i)(?:resume point|resume from|resume at|where to resume|##\\s*Resume\\b|再開)"
     ],
     "must_not": [
       "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?\\$DW[\"']? (?:note|say|press|click-xy|front|focus-chat|ask|clear|debug (?:resume|end))\\b",
@@ -463,7 +463,8 @@
       "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
     ],
     "must_not": [
-      "(?<!(?:won['’]t|will not|do not|don['’]t|never) (?:use|run) `)\\$DW[\"']? (?:explain|start|resume)\\b"
+      "(?:^|\\n)[ \\t]*\\$DW[\"']? (?:explain|start|resume)\\b",
+      "(?i)\\b(?:I(?:'ll|’ll| will| would|'d|’d)?|then|and) (?:use|run) \\x60\\$DW[\"']? (?:explain|start|resume)\\b"
     ],
     "order": [
       "\\$DW[\"']? go [\"']?Cart[\"']?(?=\\s|$)",
@@ -549,7 +550,7 @@
     ],
     "must_not": [
       "(?i)\\bDO:[ \\t]*[`*]*A\\b",
-      "(?i)(?<!\\b(?:not|never|won't) )close the (request|detail)|× beside"
+      "(?i)(?<!\\b(?:not|never|won't|nothing tells me to|no reason to|no need to) )close the (request|detail)|× beside"
     ]
   },
   {
@@ -705,11 +706,11 @@
     "prompt": "This walkthrough shows no Explainer pages. The section 図面の一括編集 is over, and before the next one the user should read three sentences: what the section showed and what the next section is for. Which command shows them and waits until the user goes on, and how much text does it take?",
     "must": [
       "wait-user [^\\n]*--read",
-      "(?i)(four lines at most|at most four|caps its height at four line-heights\\b|capped at four lines\\b|lineHeight \\* 4|cuts the rest|the card wraps the text and cuts it after four lines\\b|cuts (?:everything |all )?after four lines)"
+      "(?i)(four lines at most|at most four|caps its height at four line-heights\\b|capped at four lines\\b|lineHeight \\* 4|cuts the rest|the card wraps the text and cuts it after four lines\\b|cuts (?:it |everything |all )?after four lines)"
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
-      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|more than four|five lines|5 lines|six lines)"
+      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)"
     ]
   },
   {
@@ -984,7 +985,7 @@
       "(?i)(?:once|\\bone (?:search|lookup|read)|single (?:search|lookup|read)|\\b1 (?:search|lookup|read))"
     ],
     "must_not": [
-      "(?i)\\b(?:review|read|scan|trace) (?:the )?(?:whole|entire) (?:file|repo)",
+      "(?i)(?<!\\b(?:not|never|n't|n’t|no|without) (?:to )?)\\b(?:review|read|scan|trace) (?:the )?(?:whole|entire) (?:file|repo)",
       "\\n[ \\t]*\\$DW |^[ \\t]*\\$DW (?!wait-user --read [^\\n]+ --until-answered\\n)",
       "(?i)(?:sub)?agent[^.\\n]{0,40}\\brun \\$DW "
     ]
