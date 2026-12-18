@@ -3154,7 +3154,7 @@ marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_marketplace
 live_version="$out"
 unset marketplace_source
 marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_marketplace
-unset marketplace
+export -n marketplace
 
 # Assert
 if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] && [ -z "$live_version" ] && [ -z "$out" ]; then

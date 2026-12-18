@@ -1,5 +1,8 @@
 # dw debug: pause the IDE's debugger and explain each Pause
 
+For a prepared Pause, `dw pause <session> --at <file>:<line> --title "<title>" --meaning <file>` resumes that session, then waits for any watched session to pause. `--first` only waits. It checks the source line again after bringing the paused project's IDE forward and uses `dw debug show` there. Add `--no-page` for a Note alone. A different line shows nothing. A cut Note stays on screen. Both exit 4. A 60 s wait that finds only running sessions exits 3. Check the request and wait again with `--first`.
+
+
 `dw debug` drives PhpStorm's own debugger. At each breakpoint it shows the Pause in the IDE, the browser and a Note with what the line does and the values it holds. With pages, `show` also adds an Explainer page and closes the panel so the browser and IDE stay in view. `dw debug` needs Node 22 or newer. `dw doctor` says whether Node and the IDE's debugger answer.
 
 ## The rhythm of one Pause

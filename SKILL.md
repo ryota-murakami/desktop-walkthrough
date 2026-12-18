@@ -100,11 +100,21 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | 1 | the second answer (キャンセル, できない・中断) | `$DW focus-chat` and ask in the chat what they need. 中断 of a `--read` card is a pause: ask nothing, no `focus-chat`; say it on the bar and wait for their message. When they ask to go on, open the `--read` card again |
 | 75 | still unanswered, or the user started typing / sent a message mid-command | wait (`$DW ask --wait` / `$DW wait-user --wait` / `$DW gate`), read any message, then re-run the command (e.g. `dw front`, whose target may or may not be in front). If you end the turn on an unanswered prompt, a later click arrives as a message |
 | 76 | a HUD message was queued while the question was open (may be unconfirmed if ack timed out) | if the message reached the session, read and answer it first; otherwise check `bridge/errors.txt` or ask in chat. The question stays on the HUD — run `$DW ask --wait` / `$DW wait-user --wait` afterwards |
-| 77 | the card of an `--until-answered` wait is gone (another `dw start`, `dw end`, or a newer card took its place) | do not wait for it again; go on from what the HUD shows now |
+| 77 | the card of an `--until-answered` wait is gone (another `dw go`, `dw end`, or a newer card took its place) | do not wait for it again; go on from what the HUD shows now |
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
 
 - A wait that may outlast a foreground call lists the record's `README.md` append first, before any `$DW` line (`printf '%s\n' '<note>' >> "<record>/README.md"`), then the wait as the last command of a background task (`$DW wait-user --read "…" --until-answered`), with nothing after it. It has no time limit; the task's exit status is the answer. Read it in a call that does nothing else, then act. After a 76, `$DW wait-user --wait --until-answered`. Once it runs, end the turn.
+- When the next step is ready, append `--then note …`, `--then explain …` or `--then pause …` to that one background wait. 次へ runs the step. No shell chain. Read the step's result before acting again. An interruption or a replacement card cancels it.
+- Example with pages. Each line is a separate call. Write `intro.md` from the request. While the user reads, attach the debugger, read the code, then write `save.md` for the next Pause. Run the last line in the background.
+
+```sh
+$DW go "Save a cart"
+$DW explain intro.md
+$DW wait-user --read "Read the introduction" --until-answered --then pause cart --at src/store.ts:42 --title "Save" --meaning save.md
+```
+
+Use `--first` only to wait without resuming, and `--no-page` for Notes alone. A Pause elsewhere or a Note that does not fit exits 4. Read the reported place, or shorten the meaning and show the same Pause again.
 - Answer a question from the user in text first, in two to five sentences, before any command; a demonstration on the app comes after, when it adds something.
 - A walkthrough runs in a session of its own; on Claude Code `$DW effort` sets how hard you think during it (`medium` by default).
 - A press is acknowledged for you: the bar shows it on its way, then that it arrived, and its line completes at your first tool call. Make that first action a quick `$DW say` of what you understood, before any long preparation.
