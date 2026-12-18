@@ -1230,8 +1230,11 @@ func publishWithoutRenames(_ data: Data, to target: String, writePauseMs: Int, w
     guard holds(created, size: data.count, digest: writtenDigest) else {
         return .failed("another program saved into \(target) while the Handout was written there: that save stays, and nothing was published")
     }
-    // Test only (input.json limits.writePauseMs): a pause standing in for a volume slow to answer that read
-    if writePauseMs > 0 { Thread.sleep(forTimeInterval: Double(writePauseMs) / 1000) }
+    // Test only. Tell scripts/handout-check exactly when the read succeeded and the pause starts.
+    if writePauseMs > 0 {
+        FileHandle.standardError.write(Data("handout-check: in-place read complete\n".utf8))
+        Thread.sleep(forTimeInterval: Double(writePauseMs) / 1000)
+    }
     // The run may have been stopped during that read (its time, dw gone): asked last, as before a
     // rename. A stopped run widens no permissions and reports no Handout
     guard mayPublish() else {

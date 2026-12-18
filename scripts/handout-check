@@ -58,6 +58,22 @@ wait_bounded() { # PID SECONDS
   waited_status=$?
   return 0
 }
+# The last two FAT cases need the pause after the first successful read, before publication.
+# An unchanged file size cannot tell us when the renderer checked the bytes.
+wait_for_in_place_read() { # TARGET OUTPUT_PREFIX
+  local target="$1" output="$2.out" trace="$2.err" waited=0
+  until [ -s "$target" ] || [ -s "$output" ] || [ "$waited" -ge "$RENDER_WAIT_TICKS" ]; do
+    sleep 0.05; waited=$((waited + 1))
+  done
+  [ -s "$target" ] || return 1
+  waited=0
+  while [ ! -s "$output" ] && [ "$waited" -lt 1200 ]; do
+    if grep -Fxq 'handout-check: in-place read complete' "$trace" && [ ! -s "$output" ]; then return 0; fi
+    sleep 0.1; waited=$((waited + 1))
+  done
+  printf '  (did not observe the pause after reading %s before the result)\n' "$target" >&2
+  return 1
+}
 # Run the renderer once with ARGS under a deadline of SECONDS (wait_bounded): its result line in
 # result, and harness_timeout=yes when it had to be ended, which its case reports apart from any
 # diagnostic. Used directly by the intentional short-limit cases that expect a timeout.
@@ -1311,55 +1327,40 @@ if hdiutil create -quiet -size 16m -fs MS-DOS -volname DWCHECK -layout NONE "$sc
   parent=$!
   jq --argjson pid "$parent" '. + {parentPid: $pid} | .limits.parentMs = 200 | .limits.writePauseMs = 3000' \
     "$scratch/fat-whole.json" > "$scratch/fat-whole-parent.json"
-  "$BIN" "$scratch/fat-whole-parent.json" "$DIST" > "$scratch/fat-whole.out" &
+  "$BIN" "$scratch/fat-whole-parent.json" "$DIST" > "$scratch/fat-whole.out" 2> "$scratch/fat-whole.err" &
   writer=$!
-  waited=0
-  until [ -s "$fat/whole.html" ] || [ -s "$scratch/fat-whole.out" ] || [ "$waited" -ge "$RENDER_WAIT_TICKS" ]; do
-    sleep 0.05; waited=$((waited + 1))
-  done
-  # Whole once its size has stayed the same for longer than the pause after each write (3 s): the
-  # pause after the read back (3 s to 6 s after the last write) is then under way
-  size=$(/usr/bin/stat -f '%z' "$fat/whole.html" 2>/dev/null); steady=0; waited=0
-  until [ "$steady" -ge 42 ] || [ "$waited" -ge 1200 ]; do
-    sleep 0.1; waited=$((waited + 1))
-    now=$(/usr/bin/stat -f '%z' "$fat/whole.html" 2>/dev/null)
-    if [ "$now" = "$size" ]; then steady=$((steady + 1)); else size=$now; steady=0; fi
-  done
+  read_back=no
+  if wait_for_in_place_read "$fat/whole.html" "$scratch/fat-whole"; then read_back=yes; fi
   kill "$parent"; wait "$parent" 2>/dev/null
   ended=yes; wait_bounded "$writer" 60 || ended=no
   result=$(cat "$scratch/fat-whole.out")
-  if [ "$ended" = yes ] && jq -e --arg target "$fat/whole.html" '.diagnostics[0] | .code == "HANDOUT_RENDERER"
+  if [ "$read_back" = yes ] && [ "$ended" = yes ] && jq -e --arg target "$fat/whole.html" '.diagnostics[0] | .code == "HANDOUT_RENDERER"
       and (.message | contains("the Handout written at \($target) was not published: it remains, readable by you alone (this volume cannot remove it safely): before removing it, check that the file there is that one, not one another program saved since"))' <<< "$result" >/dev/null \
     && [ -s "$fat/whole.html" ]; then
     pass "dw ending while a Handout written in place is read back: no Handout is reported, and the run says the file remains"
   else
+    cat "$scratch/fat-whole.err" >&2
     fail "dw gone once the file was whole on a FAT volume (ended by itself: $ended): $result"
   fi
   # Another program saves into the file after the run read it back, before it is reported (the pause
   # after that read): it is read once more at the end, the save stays, and nothing is called published
   handout_input "$RECORDS/direct" "$fat/reread.html" "$scratch/fat-reread-explain" "$scratch/fat-reread.json"
   jq '.limits.writePauseMs = 3000' "$scratch/fat-reread.json" > "$scratch/fat-reread-paused.json"
-  "$BIN" "$scratch/fat-reread-paused.json" "$DIST" > "$scratch/fat-reread.out" &
+  "$BIN" "$scratch/fat-reread-paused.json" "$DIST" > "$scratch/fat-reread.out" 2> "$scratch/fat-reread.err" &
   writer=$!
-  waited=0
-  until [ -s "$fat/reread.html" ] || [ -s "$scratch/fat-reread.out" ] || [ "$waited" -ge "$RENDER_WAIT_TICKS" ]; do
-    sleep 0.05; waited=$((waited + 1))
-  done
-  # Whole, and read back, once its size has stayed the same for longer than the pause after each write
-  size=$(/usr/bin/stat -f '%z' "$fat/reread.html" 2>/dev/null); steady=0; waited=0
-  until [ "$steady" -ge 42 ] || [ "$waited" -ge 1200 ]; do
-    sleep 0.1; waited=$((waited + 1))
-    now=$(/usr/bin/stat -f '%z' "$fat/reread.html" 2>/dev/null)
-    if [ "$now" = "$size" ]; then steady=$((steady + 1)); else size=$now; steady=0; fi
-  done
-  printf 'X' | dd of="$fat/reread.html" bs=1 seek=10 conv=notrunc 2>/dev/null
+  read_back=no
+  if wait_for_in_place_read "$fat/reread.html" "$scratch/fat-reread"; then
+    read_back=yes
+    printf 'X' | dd of="$fat/reread.html" bs=1 seek=10 conv=notrunc 2>/dev/null
+  fi
   ended=yes; wait_bounded "$writer" 60 || ended=no
   result=$(cat "$scratch/fat-reread.out")
-  if [ "$ended" = yes ] && jq -e --arg target "$fat/reread.html" '.ok == false
+  if [ "$read_back" = yes ] && [ "$ended" = yes ] && jq -e --arg target "$fat/reread.html" '.ok == false
       and (.diagnostics[0].message | contains("another program saved into \($target) while the Handout was written there: that save stays, and nothing was published"))' <<< "$result" >/dev/null \
     && [ "$(dd if="$fat/reread.html" bs=1 skip=10 count=1 2>/dev/null)" = X ]; then
     pass "another program saving into a Handout written in place after it was read back keeps that save, and nothing is called published"
   else
+    cat "$scratch/fat-reread.err" >&2
     fail "save into the target after the read back on a FAT volume (ended by itself: $ended): $result"
   fi
   hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat"
