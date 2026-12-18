@@ -635,19 +635,19 @@ func activityRuleTests(_ report: TestReport) {
                      "narrow-bar badge mapping for preparing (no tool, tool running, legacy) and non-preparing states")
     }
 
-    // Value: protects=a long-running dw action (>6 s) and an older Bridge (toolRunning == nil) give back the Mac at the end;
-    //   fails_when=an old action revives a demonstration;
-    //   no_claim=none beyond protects
-    report.test("U151", "a long dw action (>6 s) gives back the Mac immediately at the end") { expect in
-        // Arrange: dw front touched activity-action at t=0 and kept running (.performing) through t=8
+    // Value: protects=thinking after performing shows preparing even with an old action timestamp
+    //   fails_when=an old action revives a demonstration or the Status bar drops preparation
+    //   no_claim=when dw front ends or gives back the Mac
+    report.test("U151", "thinking after performing shows preparing at the next refresh and six seconds later") { expect in
+        // Arrange: the last action began at t=0
         let startedAt = Date(timeIntervalSinceReferenceDate: 600)
         let prevWait = startedAt.addingTimeInterval(-10)
         // Act: still performing at t=8, then ends at t=8.25 (.thinking), and still thinking at t=14.25
         let at8s = ActivityRule.step(raw: .performing, lastPerformingAt: startedAt, actedAt: startedAt, lastEndedAt: prevWait, now: startedAt.addingTimeInterval(8), bridge: true)
         let rightAfter = ActivityRule.step(raw: .thinking, lastPerformingAt: at8s.lastPerformingAt, actedAt: startedAt, lastEndedAt: at8s.lastEndedAt, now: startedAt.addingTimeInterval(8.25), bridge: true)
-        let pastHold = ActivityRule.step(raw: .thinking, lastPerformingAt: rightAfter.lastPerformingAt, actedAt: startedAt, lastEndedAt: rightAfter.lastEndedAt, now: startedAt.addingTimeInterval(14.25), bridge: true)
+        let later = ActivityRule.step(raw: .thinking, lastPerformingAt: rightAfter.lastPerformingAt, actedAt: startedAt, lastEndedAt: rightAfter.lastEndedAt, now: startedAt.addingTimeInterval(14.25), bridge: true)
         // Assert
-        expect.equal([at8s.shown, rightAfter.shown, pastHold.shown], [.performing, .preparing, .preparing],
+        expect.equal([at8s.shown, rightAfter.shown, later.shown], [.performing, .preparing, .preparing],
                      "performing at 8 s, preparing 0.25 s after ending and at 14.25 s")
     }
 }
@@ -832,11 +832,11 @@ func actingFollowupTests(_ report: TestReport) {
         expect.equal([labelHidden, prepHidden], [false, false], "acting and preparing plates hidden when HUD is hidden")
     }
 
-    // Value: protects=a queued turn starting within one refresh drops the previous turn's 6 s acting hold
+    // Value: protects=a queued turn starting within one refresh drops the previous turn's preparation
     //   even when no refresh observed .waiting in between;
     //   fails_when=turnChanged carries lastPerformingAt or a previous-turn actedAt into the new turn;
     //   no_claim=state.json parsing (HUD/Mirror)
-    report.test("U234", "a new turn starting within one refresh drops the previous turn's preparing state") { expect in
+    report.test("U234", "a queued turn drops the previous turn's preparation and can start its own") { expect in
         // Arrange: previous turn acted at t=0, new turn started at t=1.0, refresh runs at t=1.2
         let oldActed = Date(timeIntervalSinceReferenceDate: 1000)
         let newTurnAt = oldActed.addingTimeInterval(1.0)

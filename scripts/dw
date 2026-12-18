@@ -21,7 +21,8 @@
 #                                  write a record's explainer pages as one self-contained, checked HTML file to
 #                                  share (default record: the running walkthrough's, else the last one; default
 #                                  file: <record>/handout.html). A file that is not a Handout is never replaced
-#   end                            quit the HUD, end the agent-desktop session, clear flags
+#   end [--keep-debug]             quit the HUD, end the agent-desktop session, clear flags
+#                                  --keep-debug leaves the IDE sessions and Debug browser as they are, even if paused
 #   effort [low|medium|high|session]
 #                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
 #                                  each model step of the walkthrough's session at that level, never harder than the
@@ -1925,6 +1926,11 @@ check_demonstration() {
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
       end) debug_has_browser "${@:3}" || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
     clear|end)
+      # Keeping Debug sessions performs no IDE, browser or Terminal action.
+      if [ "$1" = end ] && [ "$#" -gt 1 ]; then
+        [ "$#" = 2 ] && [ "$2" = --keep-debug ] || die "usage: dw end [--keep-debug]"
+        return 0
+      fi
       # Closing a running Debug browser or Terminal can change focus. Refuse before shutdown.
       if debug_has_browser; then
         closing_browser=1
@@ -2359,7 +2365,12 @@ cmd_ask() {
     # shows, a press on it writes the mark anew, and removing it then would lose that press
     rm -f "$DW_HOME/ask-playground" "$BRIDGE/answered.json"
     printf '%s' "$id" > "$BRIDGE/status-card"
-    mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
+    if ! mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"; then
+      if [ -n "$DW_ACT_CONTEXT" ]; then withdraw_demonstration_card "$id"; fi
+      rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter" "$BRIDGE/status-card"
+      release_lock 4
+      die "the question could not be published to $DW_HOME/ask.json"
+    fi
     release_lock 4
     printf '%s %s\n' "$(date +%H:%M:%S)" "$kind: $text" >> "$DW_HOME/narration.log"
     journal "${icon} ${text}（${ok_label}／${no_label:-質問}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
@@ -2369,11 +2380,19 @@ cmd_ask() {
   # --wait does not rewrite the card's line: another dw may have opened its own card since
   if [ "$text" = "--wait" ]; then
     hold_lock "$DW_HOME/.ask-lock" 4 5 || return 1
-    [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
+    if [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" = "$id" ] && ! publish_ask_waiter "$id"; then
+      release_lock 4
+      die "the question could not be written to $DW_HOME/ask-waiter"
+    fi
     release_lock 4
   fi
   DW_WAIT_OWNER="${ASK_WAITER_LINE:-}"
   trap 'release_ask_waiter finished' EXIT
+  # A rejected command must not end an Answer. Keep evidence of a real wait even if the user replies before the next tick.
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ "${ASK_WAITER_LINE:-}" = "$$ $id" ]; then
+    { printf '%s %s %s %s' "$CLAUDE_CODE_SESSION_ID" "$$" "$id" "${endless:-0}" > "$BRIDGE/ask-started.$$" &&
+      mv -f "$BRIDGE/ask-started.$$" "$BRIDGE/ask-started"; } 2>/dev/null || rm -f "$BRIDGE/ask-started.$$"
+  fi
   # The card is published. Until the answer, a stop or the time limit, the user is reading and that time is
   # not dw's. --wait that already took an answer has exited above, so this wait is one that has not ended.
   # After the waiter is published: a lock that cannot be had is still this command's own work
@@ -2866,7 +2885,7 @@ fit_window() {
   [[ "$edges" == *" "* ]] || return 0
   read -r top bottom width height <<< "$edges"
   # Only an explicit skip means the window can stay where it is.
-  frame=$(windows_json | jq -r --arg target "$1" --arg mode "${2:-}" \
+  frame=$(windows_json all | jq -r --arg target "$1" --arg mode "${2:-}" \
     --argjson top "$top" --argjson bottom "$bottom" --argjson w "$width" --argjson h "$height" '
     [.[] | select(if $mode == "focused" then .is_focused == true and (.id == $target or .app_name == $target) else .id == $target end)]
     | if length != 1 then "missing"
@@ -2977,7 +2996,13 @@ cmd_stage() {
   # A bar in Default Layout (on this display or another) is not moved: the request carries no bar
   jq -n --argjson aw "$aw" --argjson ew "$ew" --argjson h "$h" --argjson top "$top" --argjson dock "$dock" --arg keep "$keep_bar" \
     '(if $keep == "" then {bar: [6, ($dock + 4), ($aw - 12)]} else {} end) + {explain: [$aw, $dock, $ew, ($h - $top - $dock)]}' \
-    > "$DW_HOME/place.json.part" && mv "$DW_HOME/place.json.part" "$DW_HOME/place.json"
+    > "$DW_HOME/place.json.part" || die "cannot prepare the Explainer placement"
+  # The bar can move between fitting the window and publishing the paired Explainer frame.
+  if [[ "$edges" == *" "* ]] && [ "$(layout_top "" edges)" != "$edges" ]; then
+    rm -f "$DW_HOME/place.json.part"
+    die "Default Layout changed while placing $win"
+  fi
+  mv "$DW_HOME/place.json.part" "$DW_HOME/place.json" || die "cannot publish the Explainer placement"
   echo "stage: $win ${aw}pt wide on the left | explainer ${ew}pt on the right | $bar_note"
 }
 
@@ -5589,7 +5614,7 @@ debug_attach() {
     echo "debug attach: the Chrome the IDE opened for this session was not found: dw debug show takes no picture of it and dw debug cookie cannot reach it" >&2
     # Without a visible window the measured layout cannot be applied.
     if [[ "$(layout_top "" edges)" == *" "* ]]; then
-      die "cannot place the Debug browser in Default Layout. The session is attached."
+      die "cannot place the Debug browser in Default Layout. The session is attached. No browser was recorded. Check the IDE's Chrome window, run dw debug end $name and retry the attach."
     fi
     return 0
   fi
@@ -5608,7 +5633,7 @@ debug_attach() {
       [ -z "$wid" ] || break
       [ "$i" = 3 ] || sleep 0.3
     done
-    [ -n "$wid" ] || die "cannot locate the Debug browser for Default Layout (pid $pid). The session is attached."
+    [ -n "$wid" ] || die "cannot locate the Debug browser for Default Layout (pid $pid). The session is attached. Keep it attached. Once the window appears, use dw windows and dw debug layout <browser w-ID> <ide w-ID>."
   else
     wid=$(debug_window_of "$pid")
   fi
@@ -5768,7 +5793,12 @@ place_window() {
          else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end') || frame=""
     yield_to_user
     # A busy app may be missing right after the move. Retry within the same placement budget.
-    [ "$frame" = ok ] && return 0
+    if [ "$frame" = ok ]; then
+      if [ -n "$measured" ] && [ "$(layout_top "" edges)" != "$edges" ]; then
+        die "Default Layout changed while placing $id"
+      fi
+      return 0
+    fi
     [ "$attempt" = 3 ] || sleep 0.3
   done
   if [ -z "$frame" ]; then
@@ -6858,7 +6888,9 @@ cmd_end() {
   # and the exit status (1) says that something of dw debug is still there. The count of Pauses and the Note's
   # place go here too: dw debug end <name> of the last session leaves them (its record is gone), and the next
   # walkthrough starts with neither
-  if [ -f "$DEBUG_HOME/sessions.json" ] || [ -f "$DEBUG_HOME/browser.json" ] || [ -f "$DEBUG_HOME/counter.json" ] || [ -f "$DEBUG_HOME/layout.json" ]; then
+  if [ "${1:-}" != --keep-debug ] && {
+    [ -f "$DEBUG_HOME/sessions.json" ] || [ -f "$DEBUG_HOME/browser.json" ] || [ -f "$DEBUG_HOME/counter.json" ] || [ -f "$DEBUG_HOME/layout.json" ]
+  }; then
     # Taken and let go before anything ends, so a lock another dw holds fails dw end here; held across the
     # IDE's calls (minutes at worst), it would keep every other dw command and the HUD's hooks waiting
     hold_lock "$BRIDGE/bridge.lock" 6 || return 1
@@ -6884,9 +6916,26 @@ cmd_end() {
     [ -z "$debug_ended" ] || echo "dw: dw debug end ran (see above), but the walkthrough was not ended: run dw end again" >&2
     return 1
   fi
-  # Only after shutdown owns the Bridge can clear close windows. The demonstration is still visible.
+  # The opt-out belongs to the owner who was asked about closing the Debug browser.
+  if [ "${1:-}" = --keep-debug ] && [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" != "$(session_id)" ]; then
+    release_lock 6
+    die "Run dw end --keep-debug in the owning session."
+  fi
+  # A slow Terminal must leave the Bridge free to handle Stop or a new Prompt.
   if [ "${1:-}" = clear ]; then
-    clear_terminals || { interrupted=$?; release_lock 6; return "$interrupted"; }
+    local closing_owner closing_generation
+    closing_owner=$(read_trimmed "$BRIDGE/owner")
+    closing_generation=$(read_trimmed "$BRIDGE/watch.gen")
+    release_lock 6
+    clear_terminals || return $?
+    # Another start, even in this session, owns its own HUD. Never remove its state.
+    hold_lock "$BRIDGE/bridge.lock" 6 || return 1
+    if [ "$(read_trimmed "$BRIDGE/owner")" != "$closing_owner" ] ||
+       [ "$(read_trimmed "$BRIDGE/watch.gen")" != "$closing_generation" ]; then
+      release_lock 6
+      echo "dw: the walkthrough changed while closing Terminal windows. Left the current walkthrough running." >&2
+      return 75
+    fi
   fi
   # The last Terminal or Debug browser close can outlast its demonstration. Keep the HUD on interruption.
   if [ -n "$DW_DEMONSTRATION" ]; then
@@ -6931,6 +6980,9 @@ cmd_end() {
     echo "cleared: walkthrough panels closed. Edited files and other app windows stay as they are."
   else
     echo "ended: HUD closed, agent-desktop session ended. Windows from 'dw term open' stay open. You can close them in Terminal."
+    if [ "${1:-}" = --keep-debug ]; then
+      echo "Debug sessions and browser left unchanged. A paused program can still be waiting. Check dw debug status and resume it in the IDE."
+    fi
   fi
   return "$cleanup_failed"
 }
@@ -6938,7 +6990,7 @@ cmd_end() {
 # dw clear ends the walkthrough, closing only its idle terminals before the HUD exits.
 cmd_clear() { cmd_end clear; }
 
-# Called under bridge.lock by cmd_end. Stop or typing must leave the HUD in place.
+# Called without bridge.lock by cmd_end. Stop or typing must leave the HUD in place.
 clear_terminals() {
   local d term_name close_status
   for d in "$DW_HOME"/term/*/; do
@@ -7761,7 +7813,7 @@ case "${1:-}" in
   record)   shift; cmd_record "$@" ;;
   records)  cmd_records ;;
   handout)  shift; cmd_handout "$@" ;;
-  end)      cmd_end ;;
+  end)      shift; cmd_end "$@" ;;
   effort)   shift; cmd_effort "$@" ;;
   clear)    cmd_clear ;;
   step)     shift; cmd_step "$@" ;;

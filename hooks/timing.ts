@@ -305,9 +305,9 @@ export function noteTimingTool($: EngineInterface, event: 'tool.start' | 'tool.e
 /**
  * A typed message from the HUD is with the session: its answer comes with the model's next request.
  *
- * Called by register.ts for a typed message only (a card's press asks nothing): once `session.append`
- * took it into the running turn, and right before `prompt.submit` when no turn runs (the turn it
- * starts can ask the model before that call returns). Text the model is still writing was asked for
+ * Called by register.ts for a typed message only (a card's press asks nothing), right before
+ * `session.append` or `prompt.submit`. The engine can start a request before either call returns.
+ * Text the model is still writing was asked for
  * before the message: it is not the answer ({@link noteTimingRequest}).
  */
 export function awaitTimingReply() {

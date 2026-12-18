@@ -22,9 +22,13 @@ export function withPrompts(rows: Row[], document?: AnswersDocument): Row[] {
   // An idle submit can echo once per inbox line, even when several sends use the same words.
   const echoes = new Map<string, number[]>()
   for (const prompt of prompts) {
-    const times = echoes.get(prompt.text)
+    // hooks/mirror.ts clips the plugin Row after register.ts prefixes a leading slash.
+    // Only the lookup key is clipped. Keep the complete local text and each send's time.
+    const limit = 60_000 - (prompt.text.startsWith('/') ? '[HUD] '.length : 0)
+    const key = prompt.text.length > limit ? prompt.text.slice(0, limit) + '…' : prompt.text
+    const times = echoes.get(key)
     if (times) times.push(prompt.at)
-    else echoes.set(prompt.text, [prompt.at])
+    else echoes.set(key, [prompt.at])
   }
   const insertThrough = (time: number) => {
     while ((prompts[i]?.at ?? Number.NaN) <= time) {

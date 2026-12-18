@@ -49,9 +49,11 @@ final class StatusLabel: NSView {
     /// The sentence as last laid out, including a truncation `…` and a continuation ` ⋯`. Not the age mark.
     private(set) var laidOutSentence = ""
     private(set) var sentenceWasCut = false
+    /// Includes a shortened section heading even if the sentence itself fits.
+    private var originalWasCut = false
     /// The button must not keep itself visible by taking the last few points of a sentence.
     var wholeButtonSpace: CGFloat = 0 {
-        didSet { if oldValue != wholeButtonSpace && sentenceWasCut { relayout() } }
+        didSet { if oldValue != wholeButtonSpace && originalWasCut { relayout() } }
     }
     private(set) var needsWholeLine = false
     /// The age mark the last layout kept. Empty when the mark was left out or there was none.
@@ -82,6 +84,7 @@ final class StatusLabel: NSView {
         let flat = stringValue.replacingOccurrences(of: "\n", with: "  ")
         laidOutSentence = ""
         sentenceWasCut = false
+        originalWasCut = false
         needsWholeLine = false
         laidOutMark = ""
         runs = []
@@ -192,9 +195,18 @@ final class StatusLabel: NSView {
             if mustFit, markWidth > 0, let last = pieces.last, !hasRoomForMark(last) { return nil }
             return pieces
         }
-        var pieces: [Piece] = []
-        for rows in 1...maxRows {
-            if let fitted = layout(rows: rows, mustFit: rows < maxRows, labelWidth: bounds.width) { pieces = fitted; break }
+        // Test the original heading at both widths before shortening it for display.
+        func fittedPieces(width: CGFloat) -> [Piece] {
+            for rows in 1...maxRows {
+                if let fitted = layout(rows: rows, mustFit: rows < maxRows, labelWidth: width) { return fitted }
+            }
+            return []
+        }
+        var pieces = fittedPieces(width: bounds.width)
+        originalWasCut = pieces.last?.truncated ?? true
+        needsWholeLine = originalWasCut
+        if originalWasCut && wholeButtonSpace > 0 {
+            needsWholeLine = fittedPieces(width: bounds.width + wholeButtonSpace).last?.truncated ?? true
         }
         // A long section heading yields its space to the sentence before we cut the latter.
         if pieces.last?.truncated == true, flat.first == "【", let end = flat.range(of: "】 ") {
@@ -207,12 +219,6 @@ final class StatusLabel: NSView {
             }
         }
         sentenceWasCut = pieces.last?.truncated == true || pieces.isEmpty
-        needsWholeLine = sentenceWasCut
-        if sentenceWasCut && wholeButtonSpace > 0 {
-            // Reuse the typesetter and any shortened section. Only the real width supplies drawing runs.
-            let full = layout(rows: maxRows, mustFit: false, labelWidth: bounds.width + wholeButtonSpace)
-            needsWholeLine = full?.last?.truncated ?? true
-        }
         let lineHeightUsed = lineHeight
         for piece in pieces {
             // The continuation mark is the secondary colour; the sentence stays the label colour
@@ -382,7 +388,12 @@ extension HUD {
         wholeLine.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         wholeLine.hasShadow = true
         wholeLabel.font = NSFont.systemFont(ofSize: 15)
-        wholeLine.contentView?.addSubview(wholeLabel)
+        wholeLabel.translatesAutoresizingMaskIntoConstraints = false
+        wholeLabel.maximumNumberOfLines = 0
+        // Keep the text at its wrapped height when the panel reaches the edge of the screen.
+        let wholeScroll = makeScrollable(wholeLabel, inset: 12)
+        wholeScroll.translatesAutoresizingMaskIntoConstraints = true
+        wholeLine.contentView = wholeScroll
         for button in [preparingButton, arrivalButton] {
             button.target = self
             button.action = #selector(showAnswer(_:))
@@ -933,14 +944,18 @@ extension HUD {
         wholePlacement = (bar, anchor, bounds)
         let width = min(bounds.width, min(730, max(380, bar.width * 0.7)))
         if !wholeLine.isVisible { wholeLabel.stringValue = label.stringValue }
-        let height = min(bounds.height, ceil(wholeLabel.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:width-32,height:bounds.height)).height ?? 60) + 24)
+        let textBounds = NSRect(x: 0, y: 0, width: width - 32, height: .greatestFiniteMagnitude)
+        let height = min(bounds.height, ceil(wholeLabel.cell?.cellSize(forBounds: textBounds).height ?? 60) + 24)
         let left = max(bounds.minX,min(anchor.maxX-width,bounds.maxX-width))
         let bottom = bar.minY - height - 3
         let y = bottom >= bounds.minY ? bottom : min(bar.maxY + 3,bounds.maxY-height)
         let frame = NSRect(x: left, y: y, width: width, height: height)
         if frame != wholeLine.frame { wholeLine.setFrame(frame, display: false) }
-        wholeLabel.frame = NSRect(x: 14, y: 10, width: width - 28, height: height - 20)
-        if !wholeLine.isVisible { wholeLine.orderFrontRegardless() }
+        if !wholeLine.isVisible {
+            wholeLine.orderFrontRegardless()
+            wholeLine.contentView?.layoutSubtreeIfNeeded()
+            wholeLabel.enclosingScrollView?.documentView?.scroll(.zero)
+        }
     }
 
     /// The bar's buttons that show: a height handle leaves the pointer to them.

@@ -1394,6 +1394,46 @@ test('解除 during the correction of a Stop leaves the next turn free', async (
   expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
 })
 
+// Value: protects=a new Stop whose control append and first corrective switch write both failed
+//   fails_when=an off switch loses the correction, a tool runs, or a later resume or new owner loses
+//   seam=the HUD writes stop-at while the Bridge changes the switch; no_claim=an engine crash
+for (const change of ['retry', 'resume', 'owner'] as const) {
+  test(`a Stop with only a timestamp survives a failed correction until ${change}`, async ($, on) => {
+    // Arrange
+    const h = await setupBridgeHarness($, on)
+    await h.clock.advance(600)
+    const stop = h.bridge + '/stop'
+    h.writeFile(stop, 'on')
+    let fail = true
+    let attempts = 0
+    h.writeBlocker.set(async (path, text) => {
+      if (path !== stop) return
+      if (text === 'off') {
+        h.writeFile(h.bridge + '/stop-at', String(Date.now() + 1))
+        h.writeFile(stop, 'on')
+      } else {
+        attempts++
+        if (fail) throw new Error('EIO')
+      }
+    })
+
+    // Act
+    await $.prompt.submit({ text: 'continue' } as never)
+    const overwritten = h.readFile(stop)
+    if (change === 'retry') await $.tool.call({ tool: 'Bash', command: 'date' } as never)
+    if (change === 'resume') h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"resume"}\n')
+    if (change === 'owner') h.writeFile(h.bridge + '/owner', 'sess-15\n', Date.now() + 1000)
+    fail = false
+    await h.clock.advance(300)
+
+    // Assert
+    expect(overwritten).toBe('off')
+    expect(h.ran).toEqual([])
+    expect(attempts).toBe(change === 'retry' ? 3 : 1)
+    expect(h.readFile(stop)).toBe(change === 'retry' ? 'on' : 'off')
+  })
+}
+
 // Value: protects=ordinary Input box messages without any Stop
 //   fails_when=an unnecessary flag write or a single failed verification leaves the HUD stopped
 //   seam=control stat fails immediately after an off write; no_claim=a failed inbox read
@@ -5678,6 +5718,112 @@ test('Stop takes precedence over the instruction to run one GUI action at a time
   expect(h.ran).toEqual([])
 })
 
+// Value: protects=the Mirror send time when prompt.submit re-enters before the original submission returns
+//   fails_when=an engine callback clears a later Stop, or an identical chat cannot lift it
+//   seam=explicit engine origins; no_claim=which host dispatches a nested submit
+test('a nested Mirror submission keeps the later Stop while identical new chat can lift it', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.writeFile(h.bridge + '/stop', 'on')
+  h.writeFile(h.bridge + '/stop-at', '101')
+  h.submitBehavior.set(async text => {
+    h.submitBehavior.set(undefined)
+    await $.prompt.submit({ text, origin: { kind: 'plugin', name: 'desktop-walkthrough', asUser: true } } as never)
+    return false
+  })
+
+  // Act
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"continue","at":100}\n')
+  await h.clock.advance(200)
+  const afterMirror = h.readFile(h.bridge + '/stop')
+  await $.prompt.submit({ text: 'continue', origin: { kind: 'composer' } } as never)
+
+  // Assert
+  expect(h.submitted).toEqual(['continue', 'continue', 'continue'])
+  expect(afterMirror).toBe('on')
+  expect(h.readFile(h.bridge + '/stop')).toBe('off')
+})
+
+/** Simulate the stamp scripts/dw writes on entering a wait, including background commands. */
+function enterWait(h: TestHarness) {
+  let id = 0
+  h.toolRunBehavior.set(async () => {
+    h.writeFile(h.bridge + '/ask-started', `sess-15 123 card-${++id} 0`)
+    return { result: 'ok' }
+  })
+}
+
+// Value: protects=the explanation of a rejected wait and the end of a real one (#94)
+//   fails_when=an old, foreign or background wait closes the Answer, or Bash must exit before Yield
+//   seam=the stamp written by dw; no_claim=rendering of the Prompt card
+test('a rejected dw wait-user --wait keeps the Answer open through the next foreground wait', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"Where is the card?"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'run', 0, ['Checking.'])
+  const stamp = h.bridge + '/ask-started'
+  h.writeFile(stamp, 'sess-15 12 stale 0')
+  const wait = { tool: 'Bash', command: 'dw wait-user --wait' } as never
+  const answer = () => JSON.parse(h.readFile(h.bridge + '/mirror-live.json')!).answers[0]
+
+  // Act
+  h.toolRunBehavior.set(async () => ({ deny: 'no pending question to wait for' }))
+  await $.tool.run(wait)
+  for (const other of ['other 13 foreign 0', 'sess-15 14 background 1']) {
+    h.toolRunBehavior.set(async () => {
+      h.writeFile(stamp, other)
+      return { deny: 'no pending question to wait for' }
+    })
+    await $.tool.run(wait)
+  }
+  await askModel($, 'run', 1, ['There was no card.'])
+  let during
+  h.toolRunBehavior.set(async () => {
+    h.writeFile(stamp, 'sess-15 15 card 1')
+    await h.clock.advance(400)
+    during = answer()
+    return { result: 'ok' }
+  })
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read --step "Read" --until-answered' } as never)
+
+  // Assert
+  expect(during).toMatchObject({ end: { reason: 'wait' } })
+  expect(answer().items.map((item: { text: string }) => item.text)).toEqual([
+    'Where is the card?', 'Checking.', 'There was no card.',
+  ])
+})
+
+// Value: protects=the first request that can see a mid-turn Prompt (#96)
+//   fails_when=an early reply precedes the Prompt or the rejected attempt survives
+//   seam=turn.step before session.append resolves; no_claim=engine dispatch order
+test('the Answer includes a mid-turn reply before append resolves only after acceptance', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  let attempt = 0
+  h.appendBehavior.set(async () => {
+    const index = attempt++
+    await askModel($, 'run', index, [index ? 'Accepted' : 'Rejected'])
+    return index ? undefined : 'busy'
+  })
+
+  // Act
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"Message"}\n')
+  await h.clock.advance(600)
+  await h.completeRunningTurn($, 'run')
+  await h.clock.advance(200)
+
+  // Assert
+  const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json')!).answers[0]
+  expect(answer.items.map((item: { text: string }) => item.text)).toEqual(['Message', 'Accepted'])
+  expect(answer.end.reason).toBe('turn')
+})
+
 // Value: protects=the answer the user sees during a tool call (#94, #96, #99);
 // fails_when=an earlier request, a card or a later turn joins the Answer, or a wait before the last Prompt closes it;
 // no_claim=the Mirror's pixels or the model's choice of words
@@ -5696,6 +5842,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
     }
   })
   await askModel($, 'run', 1, ['確認します'])
+  enterWait(h)
   h.appendFile(inbox, '{"text":"/tmp/一.png"}\n')
   await h.clock.advance(100)
   await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
@@ -5733,6 +5880,7 @@ test('the Answer includes replies through narration and background waits and end
   h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"Which file?"}\n')
   await h.clock.advance(100)
   await askModel($, 'run', 0, ['Found it.'])
+  enterWait(h)
 
   // Act
   await $.tool.run({ tool: 'Bash', command: 'dw say "Use dw ask later"' } as never)
@@ -5762,6 +5910,7 @@ test('the Answer ends at a foreground wait from printf after background and inac
   h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"Which file?"}\n')
   await h.clock.advance(100)
   await askModel($, 'run', 0, ['Checking.'])
+  enterWait(h)
 
   // Act
   await $.tool.run({ tool: 'Bash', command: "bash <<< 'scripts/dw ask Later' &" } as never)
@@ -5924,6 +6073,7 @@ test('a follow-up during a reply comes after every block of that reply and waits
     h.appendFile(inbox, '{"text":"画像はどこですか"}\n')
     await h.clock.advance(100)
   })
+  enterWait(h)
   await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
   await h.clock.advance(200)
   const waiting = answer()

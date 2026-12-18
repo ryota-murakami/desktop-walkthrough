@@ -45,20 +45,31 @@ enum InputAttachments {
         (try? FileManager.default.attributesOfItem(atPath: folder)[.type]) as? FileAttributeType == .typeDirectory
     }
 
-    /// Save a pasted PNG under the first free name in this second, with the default file permissions.
+    /// Save clipboard pixels privately under the first free name in this second.
     /// @throws The write error when the folder or file cannot be created.
     private static func save(_ png: Data, at date: Date) throws -> String {
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let permissions: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: permissions)
         guard hasFolder else { throw AttachmentRule.Failure.notSaved }
+        // An earlier HUD may already have created this folder with broader permissions.
+        try FileManager.default.setAttributes(permissions, ofItemAtPath: folder)
         var index = 1
         while true {
             let path = "\(folder)/\(AttachmentRule.fileName(at: date, index: index))"
-            do {
-                try png.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
-                return path
-            } catch CocoaError.fileWriteFileExists {
-                // Two pastes in the same second must not overwrite each other.
+            let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            if fd < 0 {
+                guard errno == EEXIST else { throw AttachmentRule.Failure.notSaved }
                 index += 1
+                continue
+            }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            do {
+                try handle.write(contentsOf: png)
+                try handle.close()
+                return path
+            } catch {
+                unlink(path)
+                throw error
             }
         }
     }

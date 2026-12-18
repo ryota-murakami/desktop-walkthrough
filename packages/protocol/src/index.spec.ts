@@ -85,8 +85,9 @@ test('the Mirror accepts every tool Row of its gallery', () => {
   expect(failures).toEqual([])
 })
 
-// Value: protects=issue 98: the page's one message to the HUD is `ready`; fails_when=the schema takes a Prompt, an interrupt,
-//   a focus or a draft from the page again; no_claim=what the HUD's side accepts (hud/MirrorPage.swift)
+// Value: protects=issue 98: the HUD owns the Input box even when the page sends Answer actions.
+//   fails_when=the schema takes a Prompt, an interrupt, focus or a Draft directly from the page.
+//   no_claim=what the HUD's side accepts (hud/MirrorPage.swift)
 test('the page tells the HUD that it is ready and nothing about an Input box', () => {
   // Arrange
   const messages = [

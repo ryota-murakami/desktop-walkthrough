@@ -119,7 +119,6 @@ struct AskAnswerOut: Codable {
     /// A restart between the inbox write and unlink must not send the same press twice.
     var claimID = UUID().uuidString
     var checkInbox = false
-    var retrySave = false
     var walkthrough = AskAnswerOut.currentWalkthrough()
     var inboxStart: UInt64 = 0
     private static let attribute = "io.laststance.desktop-walkthrough.ask-answer"
@@ -132,33 +131,32 @@ struct AskAnswerOut: Codable {
         return gen + "\n" + owner
     }
 
-    /// Attach the late message before the rename. The waiter still reads exactly "<id> ok|no".
-    /// Only a winning rename leaves a .pending file, which dw start and dw end already remove.
-    mutating func saveForRestart() {
-        guard walkthrough != nil, !cardID.hasPrefix("act-") else { return }
+    /// Stage both the waiter's plain line and the recovery data before publishing either.
+    /// Only the live waiter may approve a demonstration. A press without a walkthrough cannot be replayed.
+    mutating func stage(_ answer: String, at file: String) -> Bool {
+        guard (try? "\(cardID) \(answer)".write(toFile: file, atomically: true, encoding: .utf8)) != nil else { return false }
+        guard walkthrough != nil, !cardID.hasPrefix("act-") else { return true }
         // The inbox spans walkthroughs. A restart need only read lines written since this claim.
         var info = stat()
         if lstat(inboxPath, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG { inboxStart = UInt64(info.st_size) }
-        guard let data = try? JSONEncoder().encode(self) else { return }
-        let file = claimed ? path + ".pending" : path
-        retrySave = data.withUnsafeBytes { setxattr(file, Self.attribute, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) } != 0
+        guard let data = try? JSONEncoder().encode(self) else { return false }
+        return data.withUnsafeBytes { setxattr(file, Self.attribute, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) } == 0
     }
 
-    /// At the first refresh recover only this walkthrough's claims, never live answers or approvals.
+    /// Recover this walkthrough's unanswered files and claims. Only a .pending file has won the rename.
     static func recovered() -> [AskAnswerOut] {
         guard let current = currentWalkthrough(), let names = try? FileManager.default.contentsOfDirectory(atPath: stateDir) else { return [] }
         return names.sorted().compactMap { name in
-            guard name.hasPrefix("ask-answer."), name.hasSuffix(".pending") else { return nil }
+            guard name.hasPrefix("ask-answer.") else { return nil }
             let path = "\(stateDir)/\(name)"
             let size = getxattr(path, attribute, nil, 0, 0, XATTR_NOFOLLOW)
             guard size > 0 else { return nil }
             var data = Data(count: size)
             guard data.withUnsafeMutableBytes({ getxattr(path, attribute, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }) == size,
                   var out = try? JSONDecoder().decode(Self.self, from: data), out.walkthrough == current,
-                  out.path + ".pending" == path, !out.cardID.hasPrefix("act-") else { return nil }
-            out.claimed = true
-            out.checkInbox = true
-            out.retrySave = false
+                  !out.cardID.hasPrefix("act-"), out.path == path || out.path + ".pending" == path else { return nil }
+            out.claimed = out.path != path
+            out.checkInbox = out.claimed
             return out
         }
     }
@@ -174,10 +172,16 @@ struct AskAnswerOut: Codable {
         do {
             if inboxStart <= UInt64(info.st_size) { try file.seek(toOffset: inboxStart) }
             let data = try file.readToEnd() ?? Data()
-            return data.split(separator: 10).contains { line in
+            // The Bridge reads only complete lines. A short write can leave all but the final LF.
+            func matches(_ line: Data) -> Bool {
                 guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
                 return entry["claimID"] as? String == claimID
             }
+            let end = data.lastIndex(of: 10).map { $0 + 1 } ?? data.startIndex
+            if data[..<end].split(separator: 10).contains(where: matches) { return true }
+            guard end < data.endIndex, matches(data[end...]) else { return false }
+            // SharedFile prefixes a missing LF. Appending another copy here would deliver twice.
+            return SharedFile.append("", to: inboxPath, create: false) ? true : nil
         } catch { return nil }
     }
 }
@@ -967,22 +971,11 @@ extension HUD {
         let sent: Bool
         switch route {
         case .answer:
-            // Only a live dw act taking this answer can release the Input box. Keep the Draft and
-            // let a new focus change raise typing immediately, even before the next refresh.
-            if answer == "ok", cardID.hasPrefix("act-") {
-                mirror.makeFirstResponder(nil)
-                draftClock = DraftClock(leftAt: actingClock())
-                updateTypingFlag()
-            }
-            // Named by the card, and written whole (atomically), so dw's rename takes all of it or none
-            let path = askAnswerPath(for: cardID)
-            sent = (try? "\(cardID) \(answer)".write(toFile: path, atomically: true, encoding: .utf8)) != nil
-            if sent {
-                askAnswersOut.append(AskAnswerOut(cardID: cardID, label: label, lateMessage: lateMessage,
-                                            journalLine: AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
-                                                                                                   route: .lateAnswer, replacedByAnotherCard: false),
-                                            playground: playground))
-            }
+            let line = AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
+                                                                route: .lateAnswer, replacedByAnotherCard: false)
+            var out = AskAnswerOut(cardID: cardID, label: label, lateMessage: lateMessage, journalLine: line, playground: playground)
+            sent = publishAnswer(answer, out: &out)
+            if sent { askAnswersOut.append(out) }
         case .lateAnswer, .lateAnswerToReplacedCard:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
@@ -1033,6 +1026,25 @@ extension HUD {
                     answerID: route == .answer ? cardID : nil)
     }
 
+    /// Publish a complete answer for the waiter. Only an approval releases typing, just before
+    /// the waiter can see it. Restore the Input box if the final rename fails.
+    private func publishAnswer(_ answer: String, out: inout AskAnswerOut) -> Bool {
+        let staged = "\(stateDir)/.ask-answer-\(out.claimID)"
+        defer { unlink(staged) }
+        guard out.stage(answer, at: staged) else { return false }
+        guard answer == "ok", out.cardID.hasPrefix("act-") else { return rename(staged, out.path) == 0 }
+        let responder = mirror.firstResponder
+        let previous = draftClock
+        guard mirror.makeFirstResponder(nil) else { return false }
+        draftClock = DraftClock(leftAt: actingClock())
+        updateTypingFlag()
+        if !exists(typingPath), rename(staged, out.path) == 0 { return true }
+        mirror.makeFirstResponder(responder)
+        draftClock = previous
+        updateTypingFlag()
+        return false
+    }
+
     /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`
     /// waits for that card any more.
     ///
@@ -1056,7 +1068,6 @@ extension HUD {
                     continue
                 case .takeBack:
                     // dw can still win its final poll between the waiter check and this rename.
-                    out.saveForRestart()
                     guard rename(out.path, claimedPath) == 0 else {
                         if errno != ENOENT { askAnswersOut.append(out) }
                         continue
@@ -1066,7 +1077,7 @@ extension HUD {
             }
             // A new walkthrough clears the previous walkthrough's answer files.
             guard exists(claimedPath), out.walkthrough == AskAnswerOut.currentWalkthrough() else { continue }
-            let ownsLine = pendingInput?.id.belongsToAnswer(out.cardID) == true
+            let ownsLine = latestPress?.belongsToAnswer(out.cardID) == true
             let sentAt = Date()
             // A later card may already have its own Playground mark.
             let mark = out.playground == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
@@ -1086,8 +1097,8 @@ extension HUD {
             let since = usedMark == nil ? nil : out.playground.map { AskNotificationRule.clock($0) }
             let text = AskNotificationRule.promptCarryingPlayground(out.lateMessage, since: since)
             guard let lineEnd = appendedLineEnd(inboxPath, ["text": text, "card": true, "claimID": out.claimID]) else {
-                // A full disk may have prevented both writes. Keep the in-memory retry too.
-                if out.retrySave { out.saveForRestart() }
+                // A short write may already have published all but the newline.
+                out.checkInbox = true
                 askAnswersOut.append(out)
                 // Announce the first failure only. Repeated refreshes leave the current status alone.
                 if ownsLine && pendingInput?.notSent == false { noteNotSent(out.label, answerID: out.cardID) }

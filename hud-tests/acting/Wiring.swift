@@ -358,10 +358,9 @@ final class ActingCheck {
         report.record("W6", "the live label draws the band across in 1.2 seconds, rests, and starts again at 2.2 seconds (no band with Reduce motion)", w6)
 
         // Written by the coverage audit of /gstack-ship.
-        // Value: protects=hiding the HUD while the agent acts takes the screen border away at once and showing it
-        //   again brings the border back in full at once, and the label is not drawn while hidden;
-        //   fails_when=the border fades when the HUD is hidden or shown (the change of hudHidden no longer reaches the
-        //   fade's length), or the fast timer keeps asking a hidden label for frames;
+        // Value: protects=hiding the HUD removes the border at once and stops drawing the label.
+        //   Showing the HUD leaves the border off and approval absent until a new demonstration.
+        //   fails_when=the border fades out, the hidden label draws, or unhiding restores the border or approval;
         //   why_new=U17 and U18 hold the two rules as plain functions; nothing hid the running HUD;
         //   seam=none;
         //   no_claim=the shortcut's keys (the scratch HUD registers none) and what the window server shows

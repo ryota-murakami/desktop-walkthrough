@@ -310,11 +310,80 @@ extension ActingCheck {
         /// Leave a press as answerAsk does just as its waiter ends, then fail the first append.
         func leaveAnswer(_ id: String) {
             try? files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
-            try? "\(id) ok".write(toFile: askAnswerPath(for: id), atomically: true, encoding: .utf8)
             try? "\(id) 1765781100".write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
-            hud.askAnswersOut.append(AskAnswerOut(cardID: id, label: "次へ", lateMessage: "answer \(id)", journalLine: "次へ",
-                                                  playground: Date(timeIntervalSince1970: 1765781100)))
+            var out = AskAnswerOut(cardID: id, label: "次へ", lateMessage: "answer \(id)", journalLine: "次へ",
+                                   playground: Date(timeIntervalSince1970: 1765781100))
+            guard out.stage("ok", at: askAnswerPath(for: id)) else { return }
+            hud.askAnswersOut.append(out)
             hud.followAskAnswer()
+        }
+
+        // Value: protects=the press between publication and the waiter's rename
+        //   fails_when=a restart loses an unclaimed press or sends while its waiter still lives
+        //   seam=the actual answer file and a replacement HUD queue; no_claim=dw's polling interval
+        report.test("W290", "a restart still lets dw take a live answer and recovers one the waiter leaves") { expect in
+            let before = inboxTexts().count
+            for id in ["taken", "left"] {
+                // Arrange
+                waitAsThisProcess(for: id)
+                try? #"{"id":"\#(id)","text":"進む？","ok":"次へ","no":"止める"}"#.write(toFile: askPath, atomically: true, encoding: .utf8)
+                hud.refresh()
+                hud.askOKTapped()
+                // Act
+                hud.askAnswersOut = AskAnswerOut.recovered()
+                hud.followAskAnswer()
+                expect.equal(hud.askAnswersOut.map(\.cardID), [id], "the recovered press waits for its own dw")
+                expect.equal(answerFile(id), "\(id) ok", "dw still reads the original format")
+                if id == "taken" { unlink(askAnswerPath(for: id)) }
+                unlink(askWaiterPath)
+                hud.followAskAnswer()
+                hud.followAskAnswer()
+            }
+            // Assert
+            expect.equal(inboxTexts().count - before, 1, "one message for the press dw left")
+            expect.equal(answerFiles(), [], "both files were claimed")
+        }
+
+        // Value: protects=the final LF on a late answer after a short write
+        //   fails_when=a restart drops the claim or appends the same JSON twice
+        //   seam=the inbox ends just after the closing brace; no_claim=a real disk running out of space
+        report.test("W291", "a restart completes a matching inbox fragment with exactly one newline") { expect in
+            // Arrange
+            leaveAnswer("w291")
+            let restored = AskAnswerOut.recovered()
+            let claim = restored.first?.claimID ?? ""
+            let prefix = (try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? ""
+            let fragment = prefix + #"{"text":"one press","claimID":"\#(claim)"}"#
+            try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath)
+            try? fragment.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            // Act
+            hud.askAnswersOut = restored
+            hud.followAskAnswer()
+            hud.followAskAnswer()
+            // Assert
+            expect.equal(claim.isEmpty, false, "recovered the right claim")
+            expect.equal(try? String(contentsOfFile: inboxPath, encoding: .utf8), fragment + "\n", "one complete line")
+            expect.equal(answerFiles(), [], "the claim is gone")
+        }
+
+        // Value: protects=the receipt after a long failed retry with no newer press
+        //   fails_when=expiry erases ownership of the retry; seam=age the notice; no_claim=the Bridge's ack
+        report.test("W292", "a late answer shows progress after its failure notice has expired") { expect in
+            // Arrange
+            hud.notePending("次へ", route: .answer, answerID: "w292")
+            leaveAnswer("w292")
+            expect.equal(hud.pendingInput?.notSent, true, "the first failed attempt is visible")
+            hud.pendingInput = PendingInput(id: .answer("w292"), label: "次へ", route: .message,
+                                            at: Date().addingTimeInterval(-7), notSent: true)
+            // Act
+            hud.updatePending()
+            expect.equal(hud.pendingInput == nil, true, "the notice expired")
+            try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath)
+            hud.followAskAnswer()
+            // Assert
+            expect.equal(pendingRoute(), "message", "following the retry")
+            expect.equal(hud.pendingInput?.notSent, false, "the new receipt follows delivery")
+            expect.equal(hud.pendingInput?.inboxEnd != nil, true, "receipt names the appended line")
         }
 
         // Value: protects=issue 83, the only copy of a press after its dw ends and the HUD restarts

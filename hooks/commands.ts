@@ -41,7 +41,7 @@ interface Substitution {
   /** Nesting in the surrounding command, restored after the substitution. */
   loopDepth: number
   kind: 'paren' | 'backtick'
-  /** What stands for the substitution in the word that holds it: `$(…)`, or `(…)` behind the `<` or `>` of `<(…)`. */
+  /** Placeholder in the enclosing word, including the operator for `$(…)`, `<(…)` and `>(…)`. */
   mark: string
   /** True when the substitution stands inside double quotes (or a here-document's body): they go on behind it. */
   resumeDouble: boolean
@@ -52,6 +52,7 @@ interface Substitution {
   /** For each `case` that is open inside it, the count of open parentheses it stands at: a `)` there ends a pattern. */
   caseAt: number[]
   tokens: Word[]
+  keywordPosition: boolean
   cur: string
   curSingleQuoted: boolean
   curHadOther: boolean
@@ -147,6 +148,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
   // A trailing & backgrounds the entire list joined by pipelines, && or ||.
   let listStart = 0
   let tokens: Word[] = []
+  let keywordPosition = true
   let cur = ''
   let hasToken = false
   let curSingleQuoted = false
@@ -184,7 +186,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
     if (
       !curQuoted &&
       (/^(?:for|while|until|done|[{}])$/.test(cur) || (followInput && /^(?:if|fi|case|esac)$/.test(cur))) &&
-      tokens.every((word) => !word.quoted && (word.value === 'time' || SHELL_KEYWORDS.has(word.value)))
+      keywordPosition
     ) {
       if (cur === 'done' || cur === '}' || cur === 'fi' || cur === 'esac') closeGroup(cur)
       else {
@@ -200,6 +202,8 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
         listStart = result.length
       }
     }
+    // Track the prefix once. Nested groups can put thousands of openers before the first program.
+    keywordPosition = keywordPosition && !curQuoted && (cur === 'time' || SHELL_KEYWORDS.has(cur))
     tokens.push({
       value: cur,
       singleQuoted: curSingleQuoted && !curHadOther,
@@ -301,6 +305,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
       })
     }
     tokens = []
+    keywordPosition = true
   }
 
   /** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
@@ -315,6 +320,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
       arithmetic,
       caseAt: [],
       tokens,
+      keywordPosition,
       cur,
       curSingleQuoted,
       curHadOther,
@@ -325,6 +331,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
     if (groups.at(-1)?.forHeader === tokens) loopDepth -= 1
     listStart = result.length
     tokens = []
+    keywordPosition = true
     cur = ''
     hasToken = false
     curSingleQuoted = false
@@ -344,6 +351,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
     // A here-document that was opened inside it and never got its body goes with it
     heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length)
     tokens = frame.tokens
+    keywordPosition = frame.keywordPosition
     cur = frame.cur + frame.mark
     curRedirect = frame.curRedirect
     hasToken = true
@@ -476,12 +484,13 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
       i += 1
       continue
     }
+    // The generated path is an argument unless a separate redirect consumes it.
+    if ((ch === '<' || ch === '>') && command[i + 1] === '(') {
+      openSubstitution('paren', ch + '(…)', false)
+      i += 1
+      continue
+    }
     if (ch === '(') {
-      // `<(…)`, `>(…)`: a process substitution is read like `$(…)`, and stays in its word
-      if (hasToken && curEndsPlain && /[<>]$/.test(cur)) {
-        openSubstitution('paren', '(…)', false)
-        continue
-      }
       // `((x << 2))`, `if ((x << 2)); then`: arithmetic, in which `<<` opens no here-document
       if (!hasToken && command[i + 1] === '(') {
         openSubstitution('paren', '', false, true)
@@ -787,12 +796,29 @@ const REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/
  * A quoted operator is text. The target itself may be quoted, joined to the operator or a separate word.
  */
 function discardsShellOutput(tokens: Word[]): boolean {
-  return tokens.some((token, at) => {
-    if (!token.redirect || !token.value.includes('>')) return false
-    const output = /^(?:[12]?>[>|&]?|&>>?)$/
-    if (!token.quoted && output.test(token.value)) return tokens[at + 1]?.value === '/dev/null'
-    return token.value.endsWith('/dev/null') && output.test(token.value.slice(0, -'/dev/null'.length))
-  })
+  // A copied descriptor keeps its destination even if a later redirect changes the original.
+  const discarded = new Set<number>()
+  for (let at = 0; at < tokens.length; at += 1) {
+    const token = tokens[at]!
+    if (!token.redirect) continue
+    const redirect = /^(\d*)(>>|>\||>&|>|<&|&>>?)/.exec(token.value)
+    if (!redirect) continue
+    const [, descriptor, operator] = redirect
+    const target = !token.quoted && token.value === redirect[0] ? tokens[++at]?.value : token.value.slice(redirect[0].length)
+    if (!target) continue
+    const copy = (operator === '>&' || operator === '<&') && /^\d+-?$/.test(target)
+    const source = copy ? Number.parseInt(target, 10) : undefined
+    const drops = source === undefined ? target === '/dev/null' : discarded.has(source)
+    // Bash's &>, &>> and >&file write both streams. >&2 duplicates stderr onto stdout.
+    const both = operator === '&>' || operator === '&>>' || (operator === '>&' && !descriptor && !copy && target !== '-')
+    const fd = descriptor ? Number(descriptor) : operator === '<&' ? 0 : 1
+    for (const output of both ? [1, 2] : [fd]) {
+      if (drops) discarded.add(output)
+      else discarded.delete(output)
+    }
+    if (source !== undefined && target.endsWith('-')) discarded.delete(source)
+  }
+  return discarded.has(1) || discarded.has(2)
 }
 
 /** A word's last path component: the program's name of `/opt/homebrew/bin/agent-desktop`. */
