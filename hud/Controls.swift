@@ -398,9 +398,10 @@ final class StopButton: NSButton {
 
     /// Switch between "stop" (red) and "clear the stop" (outlined) looks.
     func setStopped(_ value: Bool, pending: Bool = false) {
-        stopped = value
+        // A pending Stop sends Stop again. Show 解除 only after the Bridge acknowledges it.
+        stopped = value && !pending
         let text = pending ? NavigationRule.stopPending : (value ? "解除" : "停止")
-        let symbol = value ? "arrow.uturn.backward" : "stop.fill"
+        let symbol = stopped ? "arrow.uturn.backward" : "stop.fill"
         let label = pending ? NavigationRule.resendStop : (value ? "停止を解除" : "エージェントを停止")
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .bold))
