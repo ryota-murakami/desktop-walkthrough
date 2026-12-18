@@ -43,6 +43,7 @@ import {
   RUN_CONFIG_WAIT_MS,
   SESSION_START_TIMEOUT_MS,
 } from './constants'
+import { requireDemonstration } from './demonstration'
 import {
   McpBrokenConnectionError,
   McpClient,
@@ -151,6 +152,8 @@ export class JetBrainsBackend implements DebuggerBackend {
     // What runs under this name before the start is someone else's (the user's own run, another
     // session of dw's): only a session that is new afterwards can be the one this call started
     const before = (await this.liveSessions(config)).map((session) => session.sessionId)
+    // Polling for the run configuration and listing live sessions can outlast approval.
+    requireDemonstration()
     let answer: Record<string, unknown> = {}
     let brokenConnection: McpBrokenConnectionError | null = null
     try {

@@ -5249,7 +5249,10 @@ debug_run() {
   local node
   node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer on PATH (node --version says which one runs)" >&2; return 1; }
   [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the skill folder" >&2; return 1; }
-  DW_DEBUG_STATE_DIR="$DEBUG_HOME" "$node" "$DEBUG_DIST" "$@"
+  # The dispatcher binds every debugger call to this request, even if no browser existed yet.
+  # A direct call from the plumbing checks has no dispatcher or live HUD.
+  if [ "${DW_DISPATCHED:-}" = 1 ]; then local -x DW_DEBUG_DEMONSTRATION="$DW_DEMONSTRATION"; fi
+  DW_DEBUG_STATE_DIR="$DEBUG_HOME" DW_HOME="$DW_HOME" "$node" "$DEBUG_DIST" "$@"
 }
 
 # The subcommands, as the usage header of this file lists them
@@ -5311,7 +5314,7 @@ debug_attach() {
   gate; note_owner
   yield_to_user
   # Its one line names the session, wherever the name stood among the arguments
-  line=$(debug_run attach "$@") || return 1
+  line=$(debug_run attach "$@") || return $?
   printf '%s\n' "$line"
   name=$(printf '%s\n' "$line" | sed -n 's/^debug attach: \([^ ]*\) .*/\1/p')
   profile=$(jq -r --arg name "$name" '.[$name].ideBrowserProfile // empty' "$DEBUG_HOME/sessions.json" 2>/dev/null)
@@ -5962,7 +5965,8 @@ debug_end() {
   # The Debug browser is the Chrome an IDE opened: it closes with the IDE's session. One the IDE left open
   # after its session stopped is closed by the Node side (closeLeftoverIdeBrowser); nothing is signalled here
   if [ -n "$DW_DEMONSTRATION" ]; then yield_to_user; fi
-  debug_run end ${name:+"$name"} ${forget_record:+--forget} || status=1
+  debug_run end ${name:+"$name"} ${forget_record:+--forget} || status=$?
+  case "$status" in 75|130) return "$status" ;; esac
   [ -z "$name" ] || return "$status"
   # A session that could not be ended keeps its record, and what belongs to its Pause stays with it
   if [ "$status" != 0 ] && [ -f "$DEBUG_HOME/sessions.json" ]; then return "$status"; fi
@@ -6427,7 +6431,10 @@ cmd_end() {
     # IDE's calls (minutes at worst), it would keep every other dw command and the HUD's hooks waiting
     hold_lock "$BRIDGE/bridge.lock" 6 || return 1
     release_lock 6
-    if ! debug_end; then
+    # A new approval is needed after an interruption. Leave the HUD available for it.
+    debug_end || {
+      interrupted=$?
+      case "$interrupted" in 75|130) return "$interrupted" ;; esac
       cleanup_failed=1
       if debug_has_browser; then
         echo "dw: dw debug end could not end everything (see above). The walkthrough will end." >&2
@@ -6435,7 +6442,7 @@ cmd_end() {
       else
         echo "dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again" >&2
       fi
-    fi
+    }
     debug_ended=1
   fi
   # Acquire bridge.lock (fd 6) before dismantling the HUD or removing ownership files so a concurrent
@@ -7299,6 +7306,19 @@ trap() {
   fi
 }
 
+# Internal recheck for the Node debugger after an IDE or Chrome wait. Never adopt a newer request.
+# Run outside the timing log: this is part of the command already in progress.
+if [ "${1:-}" = --check-demonstration ]; then
+  DW_DEMONSTRATION="${DW_DEBUG_DEMONSTRATION:-}"
+  if [ -z "$DW_DEMONSTRATION" ]; then
+    stop_gate
+    echo 'dw: outside a demonstration. Run dw act "<what to show>" first' >&2
+    exit 75
+  fi
+  yield_to_user
+  exit $?
+fi
+
 # Only when this file is the program: scripts/dw-check sources everything above the dispatcher as a
 # library, and a library must not write a mark or take the EXIT trap. The if leaves status 0 when sourced
 # (a failing test as the file's last command would fail the source under set -e)
@@ -7310,6 +7330,7 @@ case "${1:-}" in
   act) shift; cmd_act "$@"; exit $? ;;
   *) check_demonstration "$@" || exit $? ;;
 esac
+DW_DISPATCHED=1
 case "${1:-}" in
   doctor)   cmd_doctor ;;
   rules)    shift; cmd_rules "$@" ;;
