@@ -103,3 +103,28 @@ test('the duplicate Issue explanation and link remain unread until the reader ac
     ['read', 'close', 'undo'].map((action) => ({ type: 'answer', generation: 's', id: 4, action })),
   )
 })
+
+// Value: protects=the first local send before the Bridge publishes a Transcript (#99);
+// fails_when=the prompt only appears on a late redraw; no_claim=actual Bridge scheduling
+test('a send appears in the Transcript before the first Bridge redraw and stays there once', () => {
+  // Arrange
+  const { container } = render(<App />)
+  const prompts = [{ id: 0, at: 1, text: '/tmp/example.png', delivery: '送信中…' }]
+  // Act
+  act(() => {
+    receiveAnswers({ generation: 'new', prompts, answers: [] })
+  })
+  const local = container.querySelector('.prompt')?.textContent
+  act(() => {
+    receiveTranscript({
+      v: 1,
+      sessionId: 's',
+      dropped: 0,
+      rows: [{ kind: 'prompt', origin: 'plugin', id: 'echo', text: '[HUD] /tmp/example.png' }],
+    })
+  })
+  // Assert
+  expect(local).toContain('/tmp/example.png')
+  expect(container.querySelectorAll('.prompt')).toHaveLength(1)
+  expect(container.querySelector('.prompt')?.textContent).toEqual(local)
+})

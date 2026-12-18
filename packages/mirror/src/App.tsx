@@ -69,8 +69,8 @@ export function App() {
     <div className="mirror">
       <div ref={scrollRef} className="mirror-scroll">
         {/* The first child is what grows; the scroll hook watches it */}
-        {transcript ? (
-          <Transcript key={transcript.sessionId} rows={withPrompts(transcript.rows, answers)} />
+        {transcript || answers?.prompts.length ? (
+          <Transcript key={transcript?.sessionId} rows={withPrompts(transcript?.rows ?? [], answers)} />
         ) : (
           <p className="mirror-empty dim dim-inactive">Waiting for the session…</p>
         )}

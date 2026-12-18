@@ -89,7 +89,7 @@ export function clipValue(value: unknown, depth = 0): unknown {
   // Deeper than any tool's result goes: left out rather than walked forever
   if (depth >= 8) return undefined
   if (Array.isArray(value)) {
-    const kept: unknown[] = value.slice(0, LIST_ITEMS).map(item => clipValue(item, depth + 1))
+    const kept: unknown[] = value.slice(0, LIST_ITEMS).map((item) => clipValue(item, depth + 1))
     if (value.length > LIST_ITEMS) kept.push({ __dwMore: value.length - LIST_ITEMS })
     return kept
   }
@@ -139,7 +139,7 @@ export function place(placement: Placement, id: string, now: number) {
     const first = placement.leading[0]
     if (first !== undefined && placement.order.indexOf(first) > at) {
       const moved = new Set(placement.leading)
-      placement.order = placement.order.filter(row => !moved.has(row))
+      placement.order = placement.order.filter((row) => !moved.has(row))
       placement.order.splice(placement.order.indexOf(id), 0, ...placement.leading)
     }
     placement.leading = []
@@ -148,7 +148,8 @@ export function place(placement: Placement, id: string, now: number) {
     if (anchor !== -1 && placement.passCount >= REDRAW_ROWS - 1) {
       // In a redraw: right after the row the pass drew just before it
       placement.order.splice(anchor + 1, 0, id)
-      if (placement.lastId !== undefined && placement.leading.includes(placement.lastId)) placement.leading.push(id)
+      if (placement.lastId !== undefined && placement.leading.includes(placement.lastId))
+        placement.leading.push(id)
     } else {
       placement.order.push(id)
       // Still before any row we held: if such a row follows in this pass, these go before it
@@ -164,11 +165,22 @@ export function place(placement: Placement, id: string, now: number) {
 type Captured =
   | { component: 'UserMessage'; props: RenderPropsOf['UserMessage'] }
   | { component: 'AssistantMessage'; props: RenderPropsOf['AssistantMessage'] }
-  | { component: 'ToolUse'; props: RenderPropsOf['ToolUse']; result?: RenderPropsOf['ToolResult']; runningSince?: number; ranMs?: number }
+  | {
+      component: 'ToolUse'
+      props: RenderPropsOf['ToolUse']
+      result?: RenderPropsOf['ToolResult']
+      runningSince?: number
+      ranMs?: number
+    }
   | { component: 'ToolGroup'; props: RenderPropsOf['ToolGroup']; thoughtMs?: number }
   | { component: 'Log'; plugin: string; text: string }
   | { component: 'CommandOutput'; props: RenderPropsOf['CommandOutput'] }
-  | { component: 'TurnDuration'; props: RenderPropsOf['TurnDuration']; finishedAt?: number; stillRunning?: string }
+  | {
+      component: 'TurnDuration'
+      props: RenderPropsOf['TurnDuration']
+      finishedAt?: number
+      stillRunning?: string
+    }
   | { component: 'InfoNotice'; props: RenderPropsOf['InfoNotice'] }
 
 /** The Bridge's memory of the Mirror; module variables start over on every reload. */
@@ -249,13 +261,15 @@ export function buildRow(id: string, captured: Captured): Row | undefined {
   switch (captured.component) {
     case 'UserMessage': {
       const { text, origin, from, task } = captured.props
-      const sender = from?.name ?? ('name' in origin && typeof origin.name === 'string' ? origin.name : undefined)
+      const sender =
+        from?.name ?? ('name' in origin && typeof origin.name === 'string' ? origin.name : undefined)
       const status = taskStatus(task?.status)
       return {
         kind: 'prompt',
         id,
         text: rowText(text),
-        origin: origin.kind,
+        // Engine versions can keep the human origin on a task completion. Trust task metadata, never the words.
+        origin: task ? 'task-notification' : origin.kind,
         ...(sender === undefined ? {} : { from: sender }),
         ...(status === undefined ? {} : { status }),
         ...(task?.durationMs === undefined ? {} : { durationMs: task.durationMs }),
@@ -263,7 +277,13 @@ export function buildRow(id: string, captured: Captured): Row | undefined {
     }
     case 'AssistantMessage': {
       const { text, isFirstOfReply, isSummary } = captured.props
-      return { kind: 'reply', id, text: rowText(text), isFirstOfReply, ...(isSummary ? { isSummary: true } : {}) }
+      return {
+        kind: 'reply',
+        id,
+        text: rowText(text),
+        isFirstOfReply,
+        ...(isSummary ? { isSummary: true } : {}),
+      }
     }
     case 'ToolUse': {
       const { props, result, ranMs } = captured
@@ -327,7 +347,7 @@ function drop(id: string) {
   M.firstSeen.delete(id)
   M.built.delete(id)
   M.stale.delete(id)
-  M.placement.order = M.placement.order.filter(row => row !== id)
+  M.placement.order = M.placement.order.filter((row) => row !== id)
 }
 
 /**
@@ -345,7 +365,11 @@ function dropEarlierDrawing(props: RenderPropsOf['UserMessage']) {
     if (id === undefined || earlier === undefined) continue
     // The line that closed the turn before: the same words above it are another prompt
     if (earlier.component === 'TurnDuration') return
-    if (earlier.component === 'UserMessage' && earlier.props.text === props.text && earlier.props.origin.kind === props.origin.kind) {
+    if (
+      earlier.component === 'UserMessage' &&
+      earlier.props.text === props.text &&
+      earlier.props.origin.kind === props.origin.kind
+    ) {
       drop(id)
       return
     }
@@ -368,7 +392,11 @@ function capture(id: string, captured: Captured, now = Date.now()) {
     const finishedAt = before ? before.finishedAt : isFresh ? M.turnEndedAt : undefined
     if (finishedAt !== undefined) captured.finishedAt = finishedAt
     // What still runs in the background when the turn closes: the count that opens the hint line
-    const stillRunning = before ? before.stillRunning : isFresh ? (M.live.hint ?? '').split(' · ').find(item => /^\d+ /.test(item)) : undefined
+    const stillRunning = before
+      ? before.stillRunning
+      : isFresh
+        ? (M.live.hint ?? '').split(' · ').find((item) => /^\d+ /.test(item))
+        : undefined
     if (stillRunning !== undefined) captured.stillRunning = stillRunning
   }
   if (captured.component === 'ToolUse') {
@@ -396,7 +424,7 @@ function capture(id: string, captured: Captured, now = Date.now()) {
 
 /** Put a row where another stood: right before the row that followed that one, or last. */
 function moveBefore(id: string, follower: string | undefined) {
-  const order = M.placement.order.filter(row => row !== id)
+  const order = M.placement.order.filter((row) => row !== id)
   const at = follower === undefined ? -1 : order.indexOf(follower)
   if (at === -1) order.push(id)
   else order.splice(at, 0, id)
@@ -430,10 +458,15 @@ function addThought(id: string, ms: number) {
  * @param endedAt - When it ended, in milliseconds since 1970.
  */
 export function noteThought(ms: number, endedAt: number) {
-  if (M.liveGroup !== undefined && M.captured.get(M.liveGroup)?.component === 'ToolGroup') return addThought(M.liveGroup, ms)
+  if (M.liveGroup !== undefined && M.captured.get(M.liveGroup)?.component === 'ToolGroup')
+    return addThought(M.liveGroup, ms)
   // The run the terminal opened for this block may have been drawn already
   const newest = M.newestGroup
-  if (newest !== undefined && newest.at >= endedAt - THOUGHT_SLACK_MS && M.captured.get(newest.id)?.component === 'ToolGroup') {
+  if (
+    newest !== undefined &&
+    newest.at >= endedAt - THOUGHT_SLACK_MS &&
+    M.captured.get(newest.id)?.component === 'ToolGroup'
+  ) {
     return addThought(newest.id, ms)
   }
   const waiting = M.pendingThought
@@ -588,7 +621,7 @@ export function currentRows(): Row[] {
     else M.built.set(id, row)
   }
   M.stale.clear()
-  return M.placement.order.flatMap(id => {
+  return M.placement.order.flatMap((id) => {
     const row = M.built.get(id)
     return row === undefined ? [] : [row]
   })
@@ -618,7 +651,8 @@ function setLive(change: Partial<LiveDocument>) {
 
 /** Note the Session's permission mode from the input of a classic hook, which always carries it. */
 function hearMode(e: { permission_mode?: string }) {
-  if (typeof e.permission_mode === 'string' && e.permission_mode !== M.live.permissionMode) setLive({ permissionMode: e.permission_mode })
+  if (typeof e.permission_mode === 'string' && e.permission_mode !== M.live.permissionMode)
+    setLive({ permissionMode: e.permission_mode })
 }
 
 /**
@@ -670,10 +704,13 @@ const DEFAULT_EFFORT_SETTING = 'medium'
  * walkthroughEffort('xhigh', 'session\n') // 'xhigh'
  * walkthroughEffort('low', 'high\n')      // 'low'
  */
-export function walkthroughEffort(stepEffort: TurnStepInput['effort'], setting: string | undefined): TurnStepInput['effort'] {
+export function walkthroughEffort(
+  stepEffort: TurnStepInput['effort'],
+  setting: string | undefined,
+): TurnStepInput['effort'] {
   const word = setting?.trim()
   // A word dw effort does not write counts as no setting at all
-  const chosen = EFFORT_SETTINGS.find(known => known === word) ?? DEFAULT_EFFORT_SETTING
+  const chosen = EFFORT_SETTINGS.find((known) => known === word) ?? DEFAULT_EFFORT_SETTING
   // session: the step keeps the session's own effort; a step without a level has none to lower
   if (chosen === 'session' || typeof stepEffort !== 'string') return stepEffort
   return EFFORT_LEVELS.indexOf(stepEffort) > EFFORT_LEVELS.indexOf(chosen) ? chosen : stepEffort
@@ -731,7 +768,13 @@ export function noteTurnComplete() {
   M.turn = undefined
   M.turnEndedAt = Date.now()
   M.pendingThought = undefined
-  const { spinner: _spinner, startedAt: _startedAt, responseLength: _length, effort: _effort, ...rest } = M.live
+  const {
+    spinner: _spinner,
+    startedAt: _startedAt,
+    responseLength: _length,
+    effort: _effort,
+    ...rest
+  } = M.live
   M.live = { ...rest, isBusy: false }
 }
 
@@ -825,7 +868,9 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     return next(e)
   })
   on('ui.render', { component: 'Spinner' }, ($, e, next) => {
-    setLive({ spinner: { word: e.props.message ?? e.props.word, suffix: e.props.suffix, mode: e.props.mode } })
+    setLive({
+      spinner: { word: e.props.message ?? e.props.word, suffix: e.props.suffix, mode: e.props.mode },
+    })
     return next(e)
   })
   on('ui.render', { component: 'PromptHint' }, ($, e, next) => {
