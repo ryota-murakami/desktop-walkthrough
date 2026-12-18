@@ -276,12 +276,21 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
         if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) continue
         words.push(tok.value)
       }
-      const input = inputs.get(tokens)
-      if (input) {
-        input.at = result.length
-        // The last stdin redirect overrides the pipeline and any earlier here-document.
-        const stdin = tokens.findLast((word) => word.redirect && /^0?</.test(word.value))
-        input.redirected = !!stdin && !/^0?<<(?!<)/.test(stdin.value)
+      let input = inputs.get(tokens)
+      if (followInput) {
+        // The last stdin redirect overrides a pipeline or earlier here-document.
+        const at = tokens.findLastIndex((word) => word.redirect && /^0?</.test(word.value))
+        const stdin = tokens[at]
+        if (stdin && /^0?<<</.test(stdin.value)) {
+          // A here string is one word. A quoted empty word can sit right against the operator.
+          input ??= {}
+          const separate = !stdin.quoted && REDIRECTION_ALONE.test(stdin.value)
+          input.text = separate ? (tokens[at + 1]?.value ?? '') : stdin.value.replace(/^0?<<</, '')
+        }
+        if (input) {
+          input.at = result.length
+          input.redirected = !!stdin && !/^0?<<(?!<)/.test(stdin.value)
+        }
       }
       result.push({
         ...(input ? { input } : {}),
@@ -392,6 +401,8 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
         i += 1
         // A backslash before a newline joins the two lines: the shell drops both
         if (command[i] !== '\n') {
+          // Double quotes preserve escapes such as \n for printf to read.
+          if (followInput && !/["$`\\]/.test(command[i]!)) cur += '\\'
           cur += command[i]!
           hasToken = true
           curHadOther = true
@@ -1032,6 +1043,14 @@ function scriptInput(input: ShellInput): string | undefined {
   const source = unwrapped(input.pipe)
   const name = baseName(source.exe)
   if (name === 'echo') return source.words.slice(source.firstArg === '-n' ? 1 : 0).join(' ')
+  if (name === 'printf') {
+    const [format, ...values] = source.firstArg === '--' ? source.words.slice(1) : source.words
+    // A single %s repeats for every argument. Only a newline in the format separates commands.
+    if (format === '%s') return values.join('')
+    if (format === '%s\\n' || format === '%s\n') return values.join('\n') + '\n'
+    // A literal format ignores extra arguments. Skip options like -v and other conversions.
+    if (format && !format.startsWith('-') && !/%|\\[^n]/.test(format)) return format.replaceAll('\\n', '\n')
+  }
   if (name === 'cat' && source.words.length === 0) return input.pipe.input?.text
 }
 

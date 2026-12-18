@@ -131,7 +131,7 @@ var DemonstrationInterrupted = class extends Error {
 	}
 };
 /**
-* Check the original dw act request immediately before a launch or a Debug browser close.
+* Check the original dw act request before moving IDE focus, launching or closing a Debug browser.
 * The IDE may have waited for a reply since the dispatcher's last check. Ask dw to run its own
 * yield_to_user again so a new approval in the same turn cannot replace the original one.
 *
@@ -4650,6 +4650,7 @@ async function ideAction(context, args) {
 	});
 	openedAtIde.push(client);
 	await client.initialize();
+	requireDemonstration();
 	await client.callTool("invoke_ide_action", {
 		actionId,
 		projectPath: project

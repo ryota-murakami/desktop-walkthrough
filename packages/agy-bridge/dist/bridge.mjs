@@ -815,11 +815,19 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 				if (tok.redirect && REDIRECTION_WITH_TARGET.test(tok.value)) continue;
 				words.push(tok.value);
 			}
-			const input = inputs.get(tokens);
-			if (input) {
-				input.at = result.length;
-				const stdin = tokens.findLast((word) => word.redirect && /^0?</.test(word.value));
-				input.redirected = !!stdin && !/^0?<<(?!<)/.test(stdin.value);
+			let input = inputs.get(tokens);
+			if (followInput) {
+				const at = tokens.findLastIndex((word) => word.redirect && /^0?</.test(word.value));
+				const stdin = tokens[at];
+				if (stdin && /^0?<<</.test(stdin.value)) {
+					input ??= {};
+					const separate = !stdin.quoted && REDIRECTION_ALONE.test(stdin.value);
+					input.text = separate ? tokens[at + 1]?.value ?? "" : stdin.value.replace(/^0?<<</, "");
+				}
+				if (input) {
+					input.at = result.length;
+					input.redirected = !!stdin && !/^0?<<(?!<)/.test(stdin.value);
+				}
 			}
 			result.push({
 				...input ? { input } : {},
@@ -915,6 +923,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 			else if (ch === "\\" && i + 1 < command.length) {
 				i += 1;
 				if (command[i] !== "\n") {
+					if (followInput && !/["$`\\]/.test(command[i])) cur += "\\";
 					cur += command[i];
 					hasToken = true;
 					curHadOther = true;
@@ -1535,6 +1544,12 @@ function scriptInput(input) {
 	const source = unwrapped(input.pipe);
 	const name = baseName(source.exe);
 	if (name === "echo") return source.words.slice(source.firstArg === "-n" ? 1 : 0).join(" ");
+	if (name === "printf") {
+		const [format, ...values] = source.firstArg === "--" ? source.words.slice(1) : source.words;
+		if (format === "%s") return values.join("");
+		if (format === "%s\\n" || format === "%s\n") return values.join("\n") + "\n";
+		if (format && !format.startsWith("-") && !/%|\\[^n]/.test(format)) return format.replaceAll("\\n", "\n");
+	}
 	if (name === "cat" && source.words.length === 0) return input.pipe.input?.text;
 }
 /**

@@ -5432,16 +5432,26 @@ code_band() {
 # Move the keyboard out of the editor: the IDE's own ActivateProjectToolWindow over its MCP server (PhpStorm
 # and WebStorm), else the focus of the Project tool window's tree set through accessibility (StatusHUD
 # --focus-project). Both are addressed to the IDE: a click could land on a surface of the HUD that lies over the
-# tool window, a Prompt card's answer among them. Status 1 when neither could be done
+# tool window, a Prompt card's answer among them. Preserve Stop (130) and a withdrawn approval (75)
+# so neither the fallback nor code_abandoned moves the keyboard after an interruption.
 code_focus_out() {
-  local hud="$1" ide="" root
+  local hud="$1" ide="" root status
   case "$CODE_IDE" in com.jetbrains.PhpStorm) ide=phpstorm ;; com.jetbrains.WebStorm) ide=webstorm ;; esac
   root=$(code_project_root "$CODE_FILE")
-  if [ -n "$DW_DEMONSTRATION" ]; then demonstration_shown || return 1; fi
-  if [ -n "$ide" ] && [ -n "$root" ] && debug_run ide-action --ide "$ide" --project "$root" ActivateProjectToolWindow >/dev/null 2>&1; then
-    return 0
+  if [ -n "$DW_DEMONSTRATION" ] && ! demonstration_shown; then
+    stop_on && return 130
+    return 75
   fi
-  if [ -n "$DW_DEMONSTRATION" ]; then demonstration_shown || return 1; fi
+  if [ -n "$ide" ] && [ -n "$root" ]; then
+    debug_run ide-action --ide "$ide" --project "$root" ActivateProjectToolWindow >/dev/null 2>&1 && return 0
+    status=$?
+    case "$status" in 75|130) return "$status" ;; esac
+    # Only try Accessibility if the same demonstration still owns the keyboard.
+    if [ -n "$DW_DEMONSTRATION" ] && ! demonstration_shown; then
+      stop_on && return 130
+      return 75
+    fi
+  fi
   "$hud" --focus-project "$CODE_PID" "$CODE_TITLE" 2>/dev/null
 }
 
@@ -5487,7 +5497,7 @@ code_open() {
 # Select lines for dw code or dw note --code and read them back. CODE_RECT includes the IDE toolbar
 # and CODE_CHECKED says whether the editor answered. After the first key code_abandoned handles errors.
 code_mark() {
-  local hud i n answer state want rect first second gave tries
+  local hud i n answer state want rect first second gave tries status
   hud=$(hud_binary) || die "the HUD's program could not be built (see $DW_HOME/hud-build.log): dw code reads the selection back with it"
   code_open
   want=$(mktemp "${TMPDIR:-/tmp}/dw-code-lines.XXXXXX") || die "no scratch file could be made (mktemp failed: is the disk full?)"
@@ -5548,7 +5558,12 @@ code_mark() {
     CODE_CHECKED=1
   fi
   yield_to_user
-  code_focus_out "$hud" || { rm -f "$want"; die "the keyboard could not be moved out of the editor (no MCP server answered ActivateProjectToolWindow, and the Project tool window did not take the keyboard): a key the user types would replace the selected lines of $CODE_FILE; open the Project tool window, then run the command again"; }
+  code_focus_out "$hud" || {
+    status=$?
+    rm -f "$want"
+    case "$status" in 75|130) exit "$status" ;; esac
+    die "the keyboard could not be moved out of the editor (no MCP server answered ActivateProjectToolWindow, and the Project tool window did not take the keyboard): a key the user types would replace the selected lines of $CODE_FILE; open the Project tool window, then run the command again"
+  }
   sleep 0.3
   first=$("$hud" --editor-state "$CODE_PID" "$CODE_TITLE" 2>/dev/null)
   if [ "$CODE_CHECKED" = 1 ]; then

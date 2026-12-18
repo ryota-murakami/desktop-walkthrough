@@ -352,6 +352,14 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "echo 'dw ask Ready' | # continue\n\n  bash",
     "cat <<'EOF' |\ndw ask Ready\nEOF\nbash -s",
     "cat <<'EOF' | sh\ndw act 'Open file'\nEOF",
+    "bash <<< 'scripts/dw ask Ready'",
+    "env bash -s 0<<<'scripts/dw wait-user Ready'",
+    "bash <<'EOF' <<< 'scripts/dw ask Ready'\necho done\nEOF",
+    "<<<'dw act Demo' bash",
+    "printf '%s\\n' 'scripts/dw ask Ready' | bash",
+    'printf "%s\\n" "echo now" "dw ask Ready" | sh',
+    "printf '%s' 'scripts/dw ' 'ask Ready' | bash",
+    "printf 'scripts/dw ask Ready\\n' | bash",
     "eval eval eval eval 'dw ask Ready'",
   ]
   const working = [
@@ -374,6 +382,23 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "echo 'dw ask Ready' |\n  bash </dev/null",
     "echo 'dw say \"dw ask Ready\"' | bash",
     "printf '%s' 'dw ask Ready'; echo done | bash",
+    "cat <<< 'scripts/dw ask Ready'",
+    "bash -n <<< 'scripts/dw ask Ready'",
+    "bash -c 'echo done' <<< 'scripts/dw ask Ready'",
+    "bash 3<<<'scripts/dw ask Ready'",
+    "bash <<< 'scripts/dw ask Ready' </dev/null",
+    "bash <<< 'scripts/dw ask Ready' <<'EOF'\necho done\nEOF",
+    "bash <<< 'scripts/dw ask Ready' <<<''",
+    "bash <<< 'scripts/dw ask Ready &'",
+    "bash <<< 'scripts/dw ask Ready' &",
+    "printf '%s\\n' 'scripts/dw ask Ready' | bash &",
+    "printf '%s\\n' 'scripts/dw ask Ready' | bash <<< 'echo done'",
+    "printf '%s\\n' 'scripts/dw ask Ready' | bash other.sh",
+    "printf '%s\\n' 'dw say \"scripts/dw ask Ready\"' | bash",
+    "printf '%s\\n' 'echo' 'dw ask Ready &' | bash",
+    "printf '%s' 'echo ' 'dw ask Ready' | bash",
+    "printf -v line '%s' 'dw ask Ready' | bash",
+    "printf 'echo done' 'dw ask Ready' | bash",
     "eval eval eval eval 'dw say \"Use dw wait-user\"'",
   ]
 
@@ -5524,6 +5549,9 @@ test('the Bridge refuses repeated GUI actions and discarded dw output before Bas
     "echo 'dw windows >/dev/null' |&\n  bash",
     "cat <<'EOF' |\nwhile true; do dw click-xy 5,6; done\nEOF\nenv bash -s",
     "echo 'dw windows' | bash >/dev/null &",
+    "bash <<< 'scripts/dw windows >/dev/null'",
+    "printf '%s\\n' 'scripts/dw windows >/dev/null' | bash",
+    "printf '%s' 'dw windows' | bash >/dev/null &",
     // A redirect on the complete group affects the command in it.
     'if true; then dw windows; fi >/dev/null',
     'case x in x) dw windows;; esac 2>/dev/null',
@@ -5575,6 +5603,10 @@ test('a single action after a loop, command examples and unrelated redirects sti
     "echo 'dw windows >/dev/null' |\n  bash </dev/null",
     "echo 'dw windows >/dev/null' | bash -c 'echo ready'",
     "echo 'dw windows >/dev/null' | bash file.sh",
+    "bash -n <<< 'scripts/dw windows >/dev/null'",
+    "bash <<< 'scripts/dw windows >/dev/null' </dev/null",
+    "printf '%s\\n' 'scripts/dw windows >/dev/null' | cat",
+    "printf '%s\\n' 'scripts/dw windows >/dev/null' | bash <<< 'echo ready'",
     'if true; then echo ready; fi >/dev/null; dw windows',
     'dw windows; case x in x) echo ready;; esac 2>/dev/null',
     'echo ok # for x in a b; do dw press return >/dev/null; done',
@@ -5678,6 +5710,33 @@ test('the Answer includes replies through narration and background waits and end
   // Assert
   const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
   expect(answer.items.map((item: { text: string }) => item.text)).toEqual(['Which file?', 'Found it.', 'hooks/commands.ts'])
+  expect(answer.end.reason).toBe('wait')
+})
+
+// Value: protects=the Answer through shell input that runs in the background (#94)
+//   fails_when=an inert example ends the Answer or a foreground wait includes a later reply
+//   no_claim=the contents of an external script
+test('the Answer ends at a foreground wait from printf after background and inactive here strings', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'run')
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"Which file?"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'run', 0, ['Checking.'])
+
+  // Act
+  await $.tool.run({ tool: 'Bash', command: "bash <<< 'scripts/dw ask Later' &" } as never)
+  await $.tool.run({ tool: 'Bash', command: "cat <<< 'scripts/dw ask Example'" } as never)
+  await $.tool.run({ tool: 'Bash', command: "printf '%s\\n' 'dw ask Later' | bash", run_in_background: true } as never)
+  await askModel($, 'run', 1, ['hooks/commands.ts'])
+  await $.tool.run({ tool: 'Bash', command: "printf '%s\\n' 'scripts/dw ask Ready' | bash" } as never)
+  await askModel($, 'run', 2, ['After the wait.'])
+  await h.clock.advance(200)
+
+  // Assert
+  const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
+  expect(answer.items.map((item: { text: string }) => item.text)).toEqual(['Which file?', 'Checking.', 'hooks/commands.ts'])
   expect(answer.end.reason).toBe('wait')
 })
 
