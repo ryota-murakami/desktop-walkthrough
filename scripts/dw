@@ -1582,8 +1582,8 @@ record_clear() {
   return 0
 }
 
-# Set the caller's title and given for page N of the panel, from its index ENTRY and its source SRC, as dw explain
-# titled it. Called by cmd_record and record_pending_page
+# Set the caller's title and given for page N of the panel, from its index ENTRY (or the data of its page, which
+# holds the title too) and its source SRC, as dw explain titled it. Called by cmd_record and record_pending_page
 panel_page_title() {
   local heading
   title=$(jq -r '(.title // "") | tostring' <<< "$1" 2>/dev/null)
@@ -1603,13 +1603,17 @@ panel_page_title() {
 EXPLAIN_PENDING="$EXPLAIN/.recording"
 
 # Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
-# and only when the panel shows the build the mark names: text the panel never showed is not saved, and a page of
-# the record that was changed after the mark and is not the panel's text is someone's edit and stays. Saving the
-# page again when the record already holds it gives it its row and its line back. Called with the explainer's
-# lock held: by run_prepared_step once the step it ended is gone, and by cmd_explain before it numbers a page or
-# clears the panel
+# and only when the panel lists it and shows the build the mark names: text the panel never showed is not saved.
+# - The record lacks the page, or holds an earlier text of it: the page is saved with its journal line.
+# - The record holds the same text (the dw explain was ended after the record took the page, while the handbook
+#   was rebuilt): saved again without a second journal line, for its row and the handbook.
+# - The record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
+# The title is the one that build's page holds: the index can still list the title of before. The mark goes once
+# the record holds the page, so a save that fails or is ended is made again by the next call.
+# Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
+# is gone, and cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record
 record_pending_page() {
-  local n="" build="" dir="" entry src kept title given
+  local n="" build="" dir="" data src kept title given quiet=""
   [ -f "$EXPLAIN_PENDING" ] || return 0
   { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } < "$EXPLAIN_PENDING" 2>/dev/null || n=""
   # A mark that is not whole (its writer was ended inside it) names no page
@@ -1618,17 +1622,24 @@ record_pending_page() {
   esac
   n=$((10#$n))
   src="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
-  entry=$(jq -c --argjson n "$n" '.pages[]? | select(.n == $n)' "$EXPLAIN/index.json" 2>/dev/null)
-  if [ -n "$build" ] && [ -d "$dir" ] && [ -f "$src" ] && [ -n "$entry" ] && explain_page_matches_build "$n" "$build"; then
-    kept=$(record_pages "$dir" 2>/dev/null | awk -F'\t' -v n="$n" '$1 == n { print $2; exit }')
-    if [ -z "$kept" ] || [ ! "$kept" -nt "$EXPLAIN_PENDING" ] || cmp -s "$src" "$kept"; then
-      panel_page_title "$entry" "$n" "$src"
+  if [ -z "$build" ] || [ ! -d "$dir" ] || [ ! -f "$src" ] || ! explain_page_matches_build "$n" "$build" ||
+     ! jq -e --argjson n "$n" '[.pages[]?.n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null 2>&1; then
+    rm -f "$EXPLAIN_PENDING"
+    return 0
+  fi
+  kept=$(record_pages "$dir" 2>/dev/null | awk -F'\t' -v n="$n" '$1 == n { print $2; exit }')
+  if [ -n "$kept" ]; then
+    if cmp -s "$src" "$kept"; then
+      quiet=quiet
+    elif [ "$kept" -nt "$EXPLAIN_PENDING" ]; then
       rm -f "$EXPLAIN_PENDING"
-      record_page "$n" "$title" "$src" "$given" "" "$dir"
       return 0
     fi
   fi
-  rm -f "$EXPLAIN_PENDING"
+  data=$(awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$(printf 'pages/%03d.html' "$n")" 2>/dev/null)
+  panel_page_title "$data" "$n" "$src"
+  record_page "$n" "$title" "$src" "$given" "$quiet" "$dir" && rm -f "$EXPLAIN_PENDING"
+  return 0
 }
 
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
@@ -1651,6 +1662,8 @@ cmd_record() {
     echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
     return 1
   fi
+  # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is renamed
+  record_pending_page
   old=$(record_dir)
   mkdir -p "$RECORDS"
   # A folder named after the start time becomes the chosen name
@@ -2392,11 +2405,15 @@ run_prepared_step() {
   if [ "$result" != 0 ]; then
     prepared_step_error "$result" 'was interrupted'
     result=$?
-    # A page that was ended between the panel and the record goes into the record now. A lock that another dw
-    # explain holds is not waited for long: that command saved the page before it numbered its own
+    # A page that was ended between the panel and the record goes into the record now. Neither the explainer's
+    # lock nor the record's is waited for as long as usual (10 s would read as a Stop that did nothing): a page
+    # that cannot be saved now keeps its mark, and the next command that takes the explainer's lock saves it
     case "${1:-}" in
       explain|pause)
-        if hold_lock "$EXPLAIN/.dw-lock" 7 2 2>/dev/null; then record_pending_page; release_lock 7; fi ;;
+        if DW_LOCK_WAIT="${DW_LOCK_WAIT:-2}" hold_lock "$EXPLAIN/.dw-lock" 7 2>/dev/null; then
+          DW_LOCK_WAIT="${DW_LOCK_WAIT:-2}" record_pending_page
+          release_lock 7
+        fi ;;
     esac
     return "$result"
   fi
@@ -3528,6 +3545,8 @@ explain_rebuild() {
   # Under the explainer's lock, from reading the index to its last update: a page added meanwhile
   # would be dropped from the panel by an index this rebuild read before it
   hold_lock "$EXPLAIN/.dw-lock" 7 || { [ -z "$snap" ] || rm -rf "$snap"; return 1; }
+  # A page that an ended dw explain left unsaved is saved while the panel still shows the build its mark names
+  record_pending_page
   current=$(jq -r '.current // 0' "$EXPLAIN/index.json")
   problems="$EXPLAIN/pages/.problems.$$"
   for md in "$EXPLAIN"/pages/[0-9][0-9][0-9].md; do
