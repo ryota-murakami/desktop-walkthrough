@@ -84,11 +84,45 @@ extension ActingCheck {
             expect.equal(mirrorActivations - before, 1, "one keyboard request")
             expect.equal(hud.inputBox.hasFirstResponder && took < 0.3, true, "Input box within 300 ms (\(took))")
             expect.equal(hud.askAnswerLine.title, "ミラーで質問を書いています", "question state")
+            let answer = hud.askAnswerLine.frame
+            expect.equal(answer.intersects(hud.askExtras.frame), false, "the Answer leaves 質問 clickable")
+            expect.equal(answer.intersects(hud.askOK.frame), false, "the Answer leaves 次へ clickable")
+            // A short label puts the buttons on the same row as the text.
+            let original = hud.askLabel.stringValue
+            hud.askLabel.stringValue = "読む"
+            let compact = hud.layoutAsk()
+            expect.equal(compact.height, 81, "one row plus the Answer")
+            expect.equal(hud.askAnswerLine.frame.intersects(hud.askExtras.frame), false, "compact 質問")
+            expect.equal(hud.askAnswerLine.frame.intersects(hud.askOK.frame), false, "compact 次へ")
+            hud.askLabel.stringValue = original
+            _ = hud.layoutAsk()
             expect.equal(
                 exists(askWaiterPath) && !exists(askAnswerPath(for: "questions")) && !exists(inboxPath), true, "wait stays")
             _ = hud.inputBox.press(.escape(isRepeat: false))
             expect.equal(mtime(controlPath) == control, true, "no stop")
             expect.equal(hud.inputBox.hasFirstResponder, false, "Esc released the box")
+        }
+
+        // Value: protects=the next reading card when chat stays in front (#96)
+        //   fails_when=an earlier 質問 hides the new card's Answer; no_claim=a real Terminal activation
+        report.test("W254", "the chat hint from 質問 disappears when the next reading card replaces it") { expect in
+            // Arrange
+            let previousFront = hud.isClaudeInFront
+            hud.isClaudeInFront = { true }
+            defer {
+                hud.isClaudeInFront = previousFront
+                try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
+                hud.refresh()
+            }
+            hud.askQuestionTapped()
+            expect.equal(hud.askAnswerLine.isHidden, false, "chat hint on the original card")
+            // Act
+            let next = reading.replacingOccurrences(of: "questions", with: "next-reading")
+            try? next.write(toFile: askPath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            // Assert
+            expect.equal(hud.askID, "next-reading", "new card")
+            expect.equal(hud.askAnswerLine.isHidden, true, "no hint until another 質問")
         }
 
         let prompts = ["並べ替えのやり方は？", "/tmp/grid.png", "この画像を Issue に登録して /tmp/gold.png"]
@@ -243,6 +277,46 @@ extension ActingCheck {
             expect.equal(sounds, ["answer"], "no repeat")
         }
 
+        // Value: protects=the Status bar after an Answer arrives (#96);
+        //   fails_when=an unread Answer hides 次へ or the next Prompt card;
+        //   seam=the real buttons and Status bar; no_claim=delivery by a running dw
+        report.test("W255", "an unread Answer leaves the Status bar to 次へ and the next Prompt card") { expect in
+            // Arrange. The reading card stays open while the Answer arrives.
+            try? "progress".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            try? (#"{"text":"質問"}"# + "\n").write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
+            waitAsThisProcess(for: "questions")
+            let now = Date().timeIntervalSince1970 * 1000
+            let live = #"{"v":1,"isBusy":false,"answers":[{"id":0,"items":[{"kind":"prompt","id":0,"text":"質問","deliveredAt":1},{"kind":"reply","text":"回答","at":1}],"end":{"reason":"wait","at":\#(now)}}]}"#
+            try? live.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            expect.equal(hud.label.stringValue, "回答が届きました：ミラーの回答欄", "arrival")
+
+            // Act. The waiter takes 次へ and publishes another Prompt card.
+            hud.askOK.performClick(nil)
+            let sending = hud.label.stringValue
+            try? FileManager.default.removeItem(atPath: askAnswerPath(for: "questions"))
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            hud.refresh()
+            hud.updatePending()
+            let delivered = hud.label.stringValue
+            let next = #"{"id":"next","text":"見えますか","line":"確認待ち：見えますか","ok":"見た"}"#
+            try? next.write(toFile: askPath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            hud.updatePending()
+            let question = hud.label.stringValue
+            // With no waiter the second press travels through the inbox.
+            hud.askOK.performClick(nil)
+
+            // Assert
+            expect.equal(sending, "「次へ」を送信中…", "press")
+            expect.equal(delivered, "「次へ」が Claude Code に届きました。応答を待っています…", "waiter took the press")
+            expect.equal(question, "確認待ち：見えますか", "next card")
+            expect.equal(hud.label.stringValue, "「見た」を送信中…", "late press")
+            expect.equal(hud.answers.unread, [0], "still unread")
+            expect.equal(hud.arrivalButton.isHidden, false, "Answer still reachable")
+        }
+
         // Value: protects=a failed delivery in the Transcript after closing the Answer;
         //   fails_when=the row claims the original Prompt arrived; no_claim=the cause of the Bridge failure
         report.test("W242", "closing a failed Answer keeps its failed delivery in the Transcript") { expect in
@@ -307,7 +381,7 @@ extension ActingCheck {
 
         // Value: protects=the page an Answer linked; fails_when=a reused page number opens a different build;
         // why_new=W210 opens an Issue link only; seam=none; no_claim=concurrent publication during WebKit loading
-        report.test("W252", "the Answer opens its page but ignores the same number after dw explain --clear") { expect in
+        report.test("W252", "the Answer survives a rebuild but ignores a reused page number after dw explain --clear") { expect in
             // Arrange
             try? "pages".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
             try? (#"{"text":"図"}"# + "\n").write(toFile: inboxPath, atomically: true, encoding: .utf8)
@@ -317,6 +391,7 @@ extension ActingCheck {
             try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             let index = #"{"current":1,"pages":[{"n":1,"file":"pages/001.html"},{"n":2,"file":"pages/002.html"}]}"#
             let html = #"<script id="dw-data" type="application/json">{"n":1,"buildId":"aaaa"}</script>"#
+            try? "First".write(toFile: "\(folder)/001.md", atomically: true, encoding: .utf8)
             try? html.write(toFile: "\(folder)/001.html", atomically: true, encoding: .utf8)
             try? "other".write(toFile: "\(folder)/002.html", atomically: true, encoding: .utf8)
             try? index.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
@@ -330,6 +405,17 @@ extension ActingCheck {
             hud.explainer.show(2)
             hud.answers.receive(action, hud: hud)
             let original = hud.explainer.shown
+            // --rebuild writes new HTML without a buildId and leaves the Markdown in place.
+            try? html.replacingOccurrences(of: #","buildId":"aaaa""#, with: "")
+                .write(toFile: "\(folder)/001.html", atomically: true, encoding: .utf8)
+            try? index.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            hud.explainer.refresh()
+            hud.explainer.show(2)
+            hud.answers.receive(action, hud: hud)
+            let rebuilt = hud.explainer.shown
+            // --clear archives the previous page. Even the same text now belongs to another page.
+            try? FileManager.default.moveItem(atPath: "\(folder)/001.md", toPath: "\(folder)/original.md")
+            try? "First".write(toFile: "\(folder)/001.md", atomically: true, encoding: .utf8)
             try? #"{"current":0,"pages":[]}"#.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
             hud.explainer.refresh()
             try? html.replacingOccurrences(of: "aaaa", with: "bbbb")
@@ -340,6 +426,7 @@ extension ActingCheck {
             hud.answers.receive(action, hud: hud)
             // Assert
             expect.equal(original, 1, "original page opened")
+            expect.equal(rebuilt, 1, "the same Markdown opens after a template rebuild")
             expect.equal(hud.explainer.shown, 2, "stale press left the current page alone")
         }
 

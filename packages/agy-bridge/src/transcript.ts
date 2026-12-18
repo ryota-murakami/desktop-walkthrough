@@ -8,6 +8,7 @@
  * while guaranteeing byte-identical Mirror output (rows a cache built before issue 113 keep the masks they
  * were cached with: the cache's version did not change).
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 
 import type { LiveDocument, Row, Text, ToolRow, TranscriptDocument } from '@dw/protocol'
@@ -226,6 +227,39 @@ function parseOptionalTimestamp(iso: string | undefined): number | undefined {
   if (!iso) return undefined
   const ms = Date.parse(iso)
   return Number.isFinite(ms) ? ms : undefined
+}
+
+/**
+ * Find a chat Prompt when PreInvocation also has queued Mirror input.
+ *
+ * Read only the last complete record. A wakeup or an injected step cannot lift Stop.
+ * @returns The chat send time, or undefined when its source or time is uncertain.
+ */
+export function lastChatPromptAt(transcriptPath: string | undefined): number | undefined {
+  if (!transcriptPath) return undefined
+  try {
+    const fd = fs.openSync(transcriptPath, 'r')
+    try {
+      // Limit work while holding bridge.lock. Never interpret a truncated record as a Prompt.
+      const size = fs.fstatSync(fd).size
+      const start = Math.max(0, size - 256 * 1024)
+      const bytes = Buffer.alloc(size - start)
+      if (fs.readSync(fd, bytes, 0, bytes.length, start) !== bytes.length) return undefined
+      const end = bytes.length - 1
+      if (end < 1 || bytes[end] !== 10) return undefined
+      const offset = bytes.lastIndexOf(10, end - 1) + 1
+      if (offset === 0 && start > 0) return undefined
+      const [step] = parseTranscriptLines(bytes.toString('utf8', offset, end))
+      if (step?.type === 'USER_INPUT' && step.source === 'USER_EXPLICIT') {
+        return parseOptionalTimestamp(step.created_at)
+      }
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    // A rotating or missing transcript leaves the queued Prompt's own timestamp in force.
+    return undefined
+  }
 }
 
 /** Minimal `LiveDocument` published when an explicit busy/idle transition occurs without a readable transcript. */
@@ -869,13 +903,35 @@ export interface RulesCheckpoint {
   checkpointAt?: number
 }
 
-/** PreInvocation saves its own cursor so a failed or absent Mirror cannot lose a pending renewal. */
+/** The rules have their own cursor so a failed or absent Mirror cannot lose a pending renewal. */
 interface CheckpointCursor extends Pick<
   TranscriptCache,
   'sessionId' | 'sourcePath' | 'dev' | 'ino' | 'offset'
 > {
   mtimeMs: number
+  /** Digest of the bytes before offset, used to tell an append from an in-place rewrite. */
+  boundary: string
+  /** Recheck the batch with an unfinished compaction when the file next changes. */
+  pendingFrom?: number
   latest: RulesCheckpoint | undefined
+}
+
+/**
+ * Check the end of the previous read when latestCheckpoint sees a growing file.
+ *
+ * A truncate and rewrite can pass the old offset before the next hook. Keep the extra read
+ * bounded on appends and keep transcript text out of the cursor.
+ */
+function checkpointBoundary(fd: number, offset: number): string {
+  const length = Math.min(offset, 4096)
+  const bytes = Buffer.allocUnsafe(length)
+  let read = 0
+  while (read < length) {
+    const n = fs.readSync(fd, bytes, read, length - read, offset - length + read)
+    if (!n) throw new Error('transcript truncated while checking the checkpoint cursor')
+    read += n
+  }
+  return createHash('sha256').update(bytes).digest('hex')
 }
 
 /** Only completed system compactions can invalidate a hand-over. */
@@ -889,17 +945,38 @@ function isCheckpoint(step: TranscriptStep): step is TranscriptStep & { step_ind
 }
 
 /**
+ * Save a checkpoint under bridge.lock. A failed replacement must not leave an older
+ * cursor ahead of the pending hand-over when the next hook has no transcript.
+ */
+function saveCheckpoint(p: BridgePaths, cursor: CheckpointCursor): void {
+  try {
+    atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor))
+  } catch (err) {
+    logBridgeError(p, 'rules checkpoint', err)
+    // The cursor is a cache. The rules and failure records survive the rescan.
+    try {
+      fs.unlinkSync(p.rulesCheckpoint)
+    } catch (removeError) {
+      // A missing cursor is expected on first use. Report any stale cache we could not remove.
+      if ((removeError as NodeJS.ErrnoException).code !== 'ENOENT') {
+        logBridgeError(p, 'rules checkpoint cleanup', removeError)
+      }
+    }
+  }
+}
+
+/**
  * Find the latest completed compaction before an owner request or action.
  *
- * PreInvocation saves the observation under bridge.lock. PreToolUse runs outside the lock,
- * so it may look ahead but must never overwrite a newer cursor. A hook with no transcript
- * can still see the checkpoint even if an earlier hand-over or Mirror write failed.
+ * PreInvocation and a held action save their observations under bridge.lock. PreToolUse
+ * first checks without a lock so an ordinary action needs no extra lock or cursor write.
  */
 export function latestCheckpoint(
   p: BridgePaths,
   sessionId: string,
   transcriptPath: string | undefined,
-  event: 'PreInvocation' | 'PreToolUse',
+  mode: 'peek' | 'save',
+  pending?: RulesCheckpoint,
 ): RulesCheckpoint | undefined {
   const saved = readJson<CheckpointCursor>(p.rulesCheckpoint)
   const previous =
@@ -908,7 +985,18 @@ export function latestCheckpoint(
     (saved.latest === undefined || isNonNegativeSafeInt(saved.latest?.checkpoint))
       ? saved
       : undefined
+  // A prior observation can outlive its file. A more recent saved hand-over still wins.
   let latest = previous?.latest
+  if (pending && (!latest || (pending.checkpointAt ?? Infinity) >= (latest.checkpointAt ?? 0))) {
+    if (
+      previous &&
+      mode === 'save' &&
+      (pending.checkpoint !== latest?.checkpoint || pending.checkpointAt !== latest?.checkpointAt)
+    ) {
+      saveCheckpoint(p, { ...previous, latest: pending })
+    }
+    latest = pending
+  }
   if (!transcriptPath) return latest
 
   // A replacement or truncation resets the byte offset. An in-place rewrite may keep the size.
@@ -929,31 +1017,45 @@ export function latestCheckpoint(
     fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
     const current = fs.fstatSync(fd)
     if (!current.isFile()) return latest
-    const delta = readCompleteDeltaFromFd(fd, offsetFor(current) ?? 0, current.size)
+    let offset = offsetFor(current) ?? 0
+    // A changed boundary or a cursor from before this check requires a fresh scan.
+    if (offset > 0 && sameSource?.boundary !== checkpointBoundary(fd, offset)) offset = 0
+    // A pending CHECKPOINT can become DONE in place while a later line is appended.
+    // Revisit that batch on change, while keeping the unchanged-file fast path above.
+    const pending = sameSource?.pendingFrom
+    const start = isNonNegativeSafeInt(pending) && pending < offset ? pending : offset
+    const delta = readCompleteDeltaFromFd(fd, start, current.size)
     const step = delta.steps.findLast(isCheckpoint)
     if (step) {
       // A delayed hook with a different, older transcript cannot undo the active conversation.
       // In the active file itself a step_index can restart at zero after rotation.
-      if (!sameSource && latest && step.step_index < latest.checkpoint) return latest
       const at = parseOptionalTimestamp(step.created_at)
+      if (!sameSource && latest) {
+        // Across paths the clock can order two checkpoints even after the index restarts.
+        const older =
+          at !== undefined && latest.checkpointAt !== undefined && at !== latest.checkpointAt
+            ? at < latest.checkpointAt
+            : step.step_index < latest.checkpoint
+        if (older) return latest
+      }
       latest = { checkpoint: step.step_index, ...(at === undefined ? {} : { checkpointAt: at }) }
     }
-    if (event === 'PreInvocation') {
+    if (mode === 'save') {
+      const lastCheckpoint = delta.steps.findLast((s) => s.type === 'CHECKPOINT' && s.source === 'SYSTEM')
+      const unfinished =
+        lastCheckpoint && lastCheckpoint.status !== 'DONE' && !isInterruptedStatus(lastCheckpoint.status)
       const cursor: CheckpointCursor = {
         sessionId,
         sourcePath: transcriptPath,
         dev: current.dev,
         ino: current.ino,
         offset: delta.nextOffset,
+        boundary: checkpointBoundary(fd, delta.nextOffset),
+        ...(unfinished ? { pendingFrom: start } : {}),
         mtimeMs: current.mtimeMs,
         latest,
       }
-      try {
-        atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor))
-      } catch (err) {
-        // Use what this request read even when the next request must rescan the transcript.
-        logBridgeError(p, 'rules checkpoint', err)
-      }
+      saveCheckpoint(p, cursor)
     }
   } catch {
     // A missing or unreadable transcript does not cancel an outstanding hand-over.

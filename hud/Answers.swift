@@ -173,7 +173,7 @@ final class Answers {
         }
     }
 
-    /// Check the build again on a press, even if the Mirror still displays an earlier index.
+    /// Check the saved page again on a press, even if the Mirror still displays an earlier index.
     private func linkedPage(_ key: String, hud: HUD, onPress: Bool = false) -> Int? {
         let parts = key.split(separator: ":")
         guard parts.count == 3, parts[0] == "page", let n = Int(parts[1]),

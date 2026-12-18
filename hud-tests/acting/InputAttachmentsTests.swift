@@ -76,6 +76,26 @@ extension ActingCheck {
             expect.equal(try? files.contentsOfDirectory(atPath: folder), before, "no copied files")
         }
 
+        // Value: protects=plain text copied with a preview; fails_when=Paste inserts a picture path
+        //   no_claim=which formats a given app offers
+        report.test("W253", "text copied with a PNG preview pastes at the caret without saving a picture") { expect in
+            // Arrange
+            boxText("左右")
+            view.setSelectedRange(NSRange(location: 1, length: 0))
+            let before = try? files.contentsOfDirectory(atPath: folder)
+            let item = NSPasteboardItem()
+            item.setData(png, forType: .png)
+            item.setString("one\ttwo", forType: .string)
+            board.clearContents()
+            board.writeObjects([item])
+            // Act
+            let accepted = view.readSelection(from: board)
+            // Assert
+            expect.equal(accepted, true, "the text view accepted the text")
+            expect.equal(view.string, "左one\ttwo右", "text at the caret")
+            expect.equal(try? files.contentsOfDirectory(atPath: folder), before, "no copied preview")
+        }
+
         // Value: protects=files keep their paths even when a pasteboard provides a PNG preview
         //   fails_when=Paste saves a copy of the preview or inserts the file's display name
         //   no_claim=which formats a given app offers

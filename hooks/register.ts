@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { acceptPrompt, anchorAnswers, endAnswer, screenContext, stagePrompt } from './answers'
+import { acceptPrompt, anchorAnswers, answerState, endAnswer, restoreAnswers, screenContext, stagePrompt } from './answers'
 import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsWhileTyping } from './commands'
 import {
@@ -586,7 +586,7 @@ export type ToolClass = 'skill' | 'waiting' | 'other'
  */
 const MARKETPLACE_INSTALL = /plugins\/cache\/desktop-walkthrough\/desktop-walkthrough\/[\w.+-]+(?=[/\s'";&|)]|$)/g
 /** Keep runtime state and unrelated folders named desktop-walkthrough out of the source files. */
-const SKILL_FILE = /repository\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
+const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
 /**
  * A Bash command that works on the skill rather than with it: it names a source folder of the
  * skill or any script under `desktop-walkthrough/scripts/` except `dw`, runs one of the skill's
@@ -595,7 +595,7 @@ const SKILL_FILE = /repository\/desktop-walkthrough\/|\.config\/desktop-walkthro
  * Merely calling `…/desktop-walkthrough/scripts/dw` is using the skill and does not match.
  */
 const SKILL_COMMAND =
-  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*repository\/desktop-walkthrough(?![\w/.-])|\bStatusHUD\b|\bDW_HOME=/
+  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*(?:skills|repository)\/desktop-walkthrough(?![\w/.-])|\bStatusHUD\b|\bDW_HOME=/
 /** A Bash command that blocks until the user answers on the HUD. */
 const WAIT_COMMAND = /(^|[\s;&|(/])dw["']?\s+(wait-user|ask)\b|\$\{?DW\}?["']?\s+(wait-user|ask)\b/
 /** Tools that exist to wait: for the user, for a timer, for a background task. */
@@ -1663,9 +1663,6 @@ export const register: Register = on => {
             } else {
               // This Bridge was loaded again in a walkthrough that goes on: its list goes on too
               S.inboxGivenUp = anchor.givenUp
-              const live = await readTextIfThere($, p.bridge + '/mirror-live.json')
-              if (S.anchoredOwnerKey !== ownerKey) return
-              anchorAnswers(ownerKey, live)
             }
             S.inboxAnchoredKey = ownerKey
             await commitInboxCursor($, p, ownerKey)
@@ -1673,8 +1670,20 @@ export const register: Register = on => {
             // Keep inbox polling disabled until inbox.jsonl anchors on a later 600 ms tick
           }
         }
+        // Only the cursor gates delivery. Keep retrying saved Answers independently so a failed
+        // live read neither stops the inbox nor lets the 200 ms writer replace unread history.
+        let history: { live: string | undefined } | undefined
+        if (S.inboxAnchoredKey === ownerKey && !answerState()) {
+          try {
+            // A confirmed missing file finishes restoration. An I/O error leaves it pending.
+            history = { live: await readTextIfThere($, p.bridge + '/mirror-live.json') }
+          } catch {
+            // New Prompts and replies stay in memory until this owner's live file is readable.
+          }
+        }
         // Re-verify generation and active ownership after anchoring awaits before writing shared files
         if (S.anchoredOwnerKey !== ownerKey || !(await isSameActiveOwner($, p, ownerKey))) return
+        if (history && S.inboxAnchoredKey === ownerKey) restoreAnswers(ownerKey, history.live)
         if (taking) {
           // Publish currently executing root tools (or remove any leftover marker from a prior session)
           await syncToolRunning($, p, ownerKey)

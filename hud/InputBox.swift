@@ -71,7 +71,8 @@ final class InputTextView: NSTextView {
 
     /// Let AppKit enable Paste for screenshots and Finder files in this plain text view.
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        [.fileURL] + InputAttachments.pictureTypes + super.readablePasteboardTypes
+        // A file can include its display name and a text selection can include a picture preview.
+        [.fileURL, .string] + InputAttachments.pictureTypes + super.readablePasteboardTypes.filter { $0 != .string }
     }
 
     /// AppKit supplies the insertion point and reads a dropped file through readSelection.

@@ -170,6 +170,20 @@ test('the bar says the skill is being updated while a file of the installed skil
   expect(toolClass).toBe('skill')
 })
 
+test('the Status bar shows work on the skill when editing the manual through its link or entering its folder', () => {
+  // Arrange
+  const edit = { file_path: 'skills/desktop-walkthrough/SKILL.md' }
+  const enter = { command: 'cd skills/desktop-walkthrough && git status' }
+
+  // Act
+  const editClass = classifyTool('Edit', edit)
+  const enterClass = classifyTool('Bash', enter)
+
+  // Assert
+  expect(editClass).toBe('skill')
+  expect(enterClass).toBe('skill')
+})
+
 test('editing a file in another folder that shares the name of the skill is not taken for updating the skill', () => {
   // Arrange
   const input = { file_path: '/Users/someone/.config/Product Inspiration/desktop-walkthrough/report.md' }
@@ -5220,6 +5234,10 @@ test('the Bridge refuses repeated GUI actions and discarded dw output before Bas
     'time while true; do dw ad snapshot; done',
     'for x in a b; do echo "$(env LANG=C "$DW" ad set-value @s1:e1 "$x")"; done',
     'for a in 1 2; do for b in 3 4; do echo "$b"; done; dw press return --in w-1; done',
+    'for a in 1 2; do for r in $(dw ad snapshot -i); do echo "$r"; done; done',
+    'for r in $(dw ad snapshot -i); do dw ad click "$r"; done',
+    'while true; do echo for x in $(dw ad snapshot -i); done',
+    'for r in $(dw ad snapshot -i >/dev/null); do echo "$r"; done',
     "bash -c 'while true; do dw ad mouse-click --xy 5,6; done'",
     'for x in a b; do bash -c "dw press return --in w-1"; done',
     // A direct discard on dw is enough without a loop. Keep front, trailing and joined operators.
@@ -5254,6 +5272,8 @@ test('a single action after a loop, command examples and unrelated redirects sti
   const h = await setupBridgeHarness($, on)
   const allowed = [
     'for x in a b; do echo "$x"; done; dw press return --in w-1',
+    // The shell expands the list once, before the first iteration.
+    'for r in $("$DW" ad snapshot -i | grep -o "@e[0-9]*"); do echo "$r"; done',
     'while read line; do dw say "$line"; done',
     'true >/dev/null && "$DW" ad snapshot --surface focused --window-id w-1',
     'dw windows; printf ready >/dev/null',
@@ -5418,6 +5438,90 @@ test('a reload retries the inbox cursor and live document before replacing the s
   expect(answers()[0]).toEqual(saved[0])
   expect(answers()[1].items[0].text).toBe('次へ')
   expect(h.submitted).toEqual(['次へ'])
+})
+
+// Value: protects=Prompt delivery after a reload while the saved Answers stay unreadable (#128);
+// fails_when=the inbox stalls, an old line replays, or the live writer replaces the unread history;
+// no_claim=reading an Answer from a damaged file
+test('persistent live document read failures leave the inbox delivering and the saved Answer intact', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const inbox = h.bridge + '/inbox.jsonl'
+  const live = h.bridge + '/mirror-live.json'
+  const cursor = h.bridge + '/inbox.cursor.sess-15.json'
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'first')
+  h.appendFile(inbox, '{"text":"最初"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'first', 0, ['前の回答'])
+  await h.completeRunningTurn($, 'first')
+  await h.clock.advance(200)
+  const saved = h.readFile(live)
+  let failures = 0
+  h.readBlocker.set(async (path) => {
+    if (path !== live) return
+    failures++
+    throw new Error('EIO: live document unreadable')
+  })
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  h.appendFile(inbox, '{"text":"再開"}\n')
+  await h.clock.advance(2400)
+  await h.setRunningTurn($, 'second')
+  h.appendFile(inbox, '{"text":"続き"}\n')
+  await h.clock.advance(1200)
+  await askModel($, 'second', 0, ['次の回答'])
+  await h.completeRunningTurn($, 'second')
+  await h.clock.advance(800)
+
+  // Assert while every attempt still fails, with a saved cursor for both new lines.
+  expect(failures).toBeGreaterThan(2)
+  expect(h.submitted).toEqual(['再開'])
+  expect(h.appended).toHaveLength(2)
+  expect(h.appended[1]).toContain('続き')
+  expect(JSON.parse(h.readFile(cursor) ?? '{}').offset).toBe(byteLength(h.readFile(inbox) ?? ''))
+  expect(saved).toContain('前の回答')
+  expect(h.readFile(live)).toBe(saved)
+
+  // Recovery publishes both the saved Answer and the replies collected during the outage.
+  h.readBlocker.set(undefined)
+  await h.clock.advance(1200)
+  const answers = JSON.parse(h.readFile(live) ?? '{}').answers
+  expect(answers).toHaveLength(2)
+  expect(answers[0]).toEqual(JSON.parse(saved ?? '{}').answers[0])
+  expect(answers[1].items.map((item: { text: string }) => item.text)).toEqual(['再開', '続き', '次の回答'])
+  expect(answers[1].end.reason).toBe('turn')
+  expect(h.submitted).toEqual(['再開'])
+})
+
+// Value: protects=the next owner's Answers if the live file becomes readable during a handover (#128);
+// fails_when=the old Bridge enables its live writer before checking ownership after the read;
+// no_claim=a handover within a filesystem write
+test('a retry that reads another owner’s live document leaves it untouched', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const live = h.bridge + '/mirror-live.json'
+  const next = '{"v":1,"isBusy":true,"answerOwner":"next:1","answers":[]}'
+  await h.clock.advance(900)
+  h.readBlocker.set(async (path) => {
+    if (path === live) throw new Error('EIO: live document unreadable')
+  })
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"交代の前"}\n')
+  await h.clock.advance(1000)
+  h.readBlocker.set(async (path) => {
+    if (path !== live) return
+    h.writeFile(h.bridge + '/owner', 'next\n', Date.now() + 1000)
+    h.writeFile(live, next)
+  })
+  await h.clock.advance(1200)
+
+  // Assert
+  expect(h.submitted).toEqual(['交代の前'])
+  expect(h.readFile(live)).toBe(next)
 })
 
 // Value: protects=the idle session replying before prompt.submit resolves, the last five Answers and the reply limit;

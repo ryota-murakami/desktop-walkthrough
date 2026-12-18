@@ -1899,6 +1899,11 @@ cmd_act() {
     die "the demonstration ended but the HUD has not confirmed it"
   fi
   stop_gate
+  # Restore the owner's crashed HUD so cleanup can ask for approval. An explicit quit still wins.
+  if ! hud_alive && [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" = "$(session_id)" ]; then
+    ensure_hud
+    stop_gate
+  fi
   DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Check dw start and the current turn"
   end_demonstration
   cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
@@ -1946,10 +1951,28 @@ check_demonstration() {
         [ -n "$dir" ] || return 0
       fi ;;
     ad)
+      # Global options can precede the command. Do not mistake an argument of a click for a wait.
+      local index=2
+      while [ "$index" -le "$#" ]; do
+        case "${!index}" in
+          --headed|--headed=*|--modifiers=*) index=$((index + 1)) ;;
+          --modifiers) index=$((index + 2)) ;;
+          *) break ;;
+        esac
+      done
       # Waiting for an element or event hands the Mac back, including during an active demonstration.
-      if [ "${2:-}" = wait ]; then end_demonstration; fi
+      if [ "${!index:-}" = wait ]; then
+        end_demonstration
+        # A wait cannot take focus or hold keys, even with a new approval.
+        for word in "$@"; do
+          case "$word" in
+            --headed|--headed=*|--modifiers|--modifiers=*) die "dw ad wait gives the Mac back: remove --headed and --modifiers" ;;
+          esac
+        done
+        return 0
+      fi
       case "${2:-}" in
-        wait|snapshot|find|get|is|screenshot|list-windows|list-displays|list-apps|list-surfaces|clipboard-get|status|version|help|--help)
+        snapshot|find|get|is|screenshot|list-windows|list-displays|list-apps|list-surfaces|clipboard-get|status|version|help|--help)
           for word in "$@"; do case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) break ;; esac; done
           case "$word" in --headed|--headed=*|--modifiers|--modifiers=*) ;; *) return 0 ;; esac ;;
       esac ;;
@@ -3035,12 +3058,18 @@ term_require() {
 # Close the walkthrough terminal and forget it. A window the user already closed is only forgotten:
 # its record would otherwise answer every later `dw clear` with "no longer exists".
 cmd_term_close() {
-  gate
+  # Without a demonstration, clear may only forget a stale record. It never closes a window.
+  if [ "${1:-}" != clear ] || [ -n "$DW_DEMONSTRATION" ]; then gate; fi
   [ -n "$(term_id)" ] || die "no walkthrough terminal '$term_name': run dw term open first"
   if ! term_exists; then
     rm -rf "$(term_dir)"; echo "terminal '$term_name' was already closed: its record is removed"; return 0
   fi
   term_busy && die "terminal '$term_name' is still running a command"
+  if [ "${1:-}" = clear ] && [ -z "$DW_DEMONSTRATION" ]; then
+    # A busy command may have finished since check_demonstration.
+    echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
+    return 0
+  fi
   yield_to_user
   osascript -e "tell application \"Terminal\" to close window id $(term_id)" >/dev/null 2>&1
   rm -rf "$(term_dir)"; echo "closed terminal '$term_name'"
@@ -3071,7 +3100,6 @@ cmd_term_open() {
   tty=$(osascript -e "tell application \"Terminal\" to return tty of (first tab of window id $id)" 2>/dev/null)
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|[-\/])(fish|zsh|bash|sh)$/ {print $1; exit}')
   [ -n "$pid" ] || die "no shell found on $tty"
-  fit_window "w-$id"
   echo "$pid" > "$(term_dir)/shell_pid"
   shell=$(ps -o comm= -p "$pid" | sed 's/^-//; s|.*/||')
   # Record every command's exit status in a file, so success is read from the shell itself
@@ -3085,6 +3113,8 @@ cmd_term_open() {
   yield_to_user
   term_send "cd $(printf '%q' "$dir")${hook:+; $hook}; clear"
   sleep 0.8
+  # Placement can yield or fail. Keep the open window usable by dw term check in either case.
+  fit_window "w-$id"
   echo "terminal[$term_name]: w-$id $tty shell=$shell pid=$pid${hook:+ (exit-status hook installed)}"
   [ -n "$hook" ] || echo "note: unknown shell '$shell': term check can report finished/running but not the exit status"
 }
@@ -5696,10 +5726,12 @@ debug_cookie() {
 # check the measured space under the bar. Debug layout also needs a precise frame for its Note.
 place_window() {
   local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured="" limit
+  local fit_bottom="${5:-}" requested_y
   read -r x y width height <<< "$2"
   # fit_window prefers the old lower edge but allows a minimum height down to the Dock.
   # Explicit placement must stay within the requested frame (the Debug browser has a Note below).
-  limit="${5:-$((y + height))}"
+  limit="${fit_bottom:-$((y + height))}"
+  requested_y="$y"
   if [[ "$edges" == *" "* ]]; then
     measured=1
     [ "$height" -gt 0 ] || die "no room for $id between the Status bar and the Dock"
@@ -5712,8 +5744,18 @@ place_window() {
     yield_to_user
     if [ -n "$measured" ]; then
       ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
+      # Only fit_window can move up. Keep the requested top if the app shrank enough,
+      # otherwise align its actual lower edge with the Dock.
+      if [ -n "$fit_bottom" ] && [ "$requested_y" -gt "${edges%% *}" ]; then
+        y=$(ad list-windows 2>/dev/null | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
+          [.data[]? | select(.id == $id and .visible) | .bounds.height]
+          | select(length == 1) | .[0] | select(type == "number" and . > 0)
+          | [$y, ($bottom - . | floor)] | min') || y=""
+      fi
       [ "$(layout_top "" edges)" = "$edges" ] || die "Default Layout changed while placing $id"
       yield_to_user
+      [ -n "$y" ] || die "cannot read the frame of $id"
+      [ "$y" -ge "${edges%% *}" ] || die "no room for $id between the Status bar and the Dock"
     fi
     ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id (on another desktop? run: dw front $id)"
     # No measured frame from this HUD: keep the original stage and layout behavior.
@@ -6825,7 +6867,7 @@ cmd_resume() {
 }
 
 cmd_end() {
-  local i cleanup_failed=0 debug_ended="" old_hud
+  local i cleanup_failed=0 debug_ended="" old_hud interrupted
   mkdir -p "$BRIDGE"
   # A program left paused would hang its page or its request after the walkthrough: the Debug sessions
   # and the Debug browser end first. What could not be ended is said, the walkthrough ends all the same,
@@ -6846,6 +6888,10 @@ cmd_end() {
     # Another dw took the lock while the sessions ended: dw debug end did run, the rest did not
     [ -z "$debug_ended" ] || echo "dw: dw debug end ran (see above), but the walkthrough was not ended: run dw end again" >&2
     return 1
+  fi
+  # Only after shutdown owns the Bridge can clear close windows. The demonstration is still visible.
+  if [ "${1:-}" = clear ]; then
+    clear_terminals || { interrupted=$?; release_lock 6; return "$interrupted"; }
   fi
   journal "■ ウォークスルーを終了"
   end_demonstration
@@ -6881,33 +6927,30 @@ cmd_end() {
   # a new ad_session that this shutdown would immediately terminate.
   end_ad_session
   release_lock 6
-  echo "ended: HUD closed, agent-desktop session ended (terminals from 'dw term open' stay open: dw term close -n NAME)"
-  # Tell cmd_clear that shutdown completed even if a Debug session or the flow remains.
-  DW_END_CLEANUP_FAILED=$cleanup_failed
+  if [ "${1:-}" = clear ]; then
+    echo "ended: HUD closed, agent-desktop session ended"
+    echo "cleared: nothing of the walkthrough is left on screen (files you edited and app windows stay as they are)"
+  else
+    echo "ended: HUD closed, agent-desktop session ended (terminals from 'dw term open' stay open: dw term close -n NAME)"
+  fi
   return "$cleanup_failed"
 }
 
-# End the walkthrough and close the terminals it opened; a terminal still running a command is left open
-cmd_clear() {
+# dw clear ends the walkthrough, closing only its idle terminals before the HUD exits.
+cmd_clear() { cmd_end clear; }
+
+# Called under bridge.lock by cmd_end. Stop or typing must leave the HUD in place.
+clear_terminals() {
   local d term_name close_status
-  # The HUD must still show the demonstration while the final window closes.
   for d in "$DW_HOME"/term/*/; do
     [ -d "$d" ] || continue
     term_name=$(basename "$d")
-    if [ -z "$DW_DEMONSTRATION" ] && term_exists; then
-      echo "terminal '$term_name' stays open. Close it with dw term close during a demonstration"
-      continue
-    fi
-    ( cmd_term_close ) 2>&1 | sed 's/^/  /'
+    ( cmd_term_close clear ) 2>&1 | sed 's/^/  /'
     # Stop or renewed input ends the whole command. A busy terminal alone can stay open.
     close_status=${PIPESTATUS[0]}
     case "$close_status" in 75|130) return "$close_status" ;; esac
   done
-  DW_END_CLEANUP_FAILED=0
-  cmd_end >/dev/null || [ "$DW_END_CLEANUP_FAILED" = 1 ] || return 1
-  echo "ended: HUD closed, agent-desktop session ended"
-  echo "cleared: nothing of the walkthrough is left on screen (files you edited and app windows stay as they are)"
-  return "$DW_END_CLEANUP_FAILED"
+  return 0
 }
 
 # ---- handout: a record's pages as one file to share ----------------------------------------------
@@ -7471,21 +7514,43 @@ cmd_rules() {
 # dw start's line about the rules: who gives them to the agent, and when.
 # $1 = "connected" when a bridge of this session answers, $2 = the session's id.
 rules_line() {
-  local bridge="$1" sid="$2" count names harness
+  local bridge="$1" sid="$2" count names harness cursor=/dev/null failed=/dev/null gen=""
   [ -f "$SKILL_DIR/scripts/rules" ] || { echo "rules:    the list of rule files is missing ($SKILL_DIR/scripts/rules): dw doctor"; return 0; }
   count=$(rules_list | awk 'END { print NR }')
   names=$(rules_list | cut -f1 | paste -sd, - | sed 's/,/, /g')
   harness=$(detect_harness)
+  # Only Antigravity keeps a transcript checkpoint. Claude Code tracks compaction in its own Bridge.
+  if [ "$harness" = antigravity ]; then
+    if [ -f "$BRIDGE/rules-checkpoint.json" ]; then cursor="$BRIDGE/rules-checkpoint.json"; fi
+    # A failed cursor save leaves the checkpoint in this walkthrough's failure record.
+    if [ -f "$BRIDGE/rules-failed.json" ]; then
+      failed="$BRIDGE/rules-failed.json"
+      gen=$(read_trimmed "$BRIDGE/watch.gen")
+    fi
+  fi
   if [ "$bridge" != connected ]; then
     echo "rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $names"
   # Claude Code's bridge runs inside the session and stays as it was loaded: one from before the hand-over
   # answers too, and hands over nothing (Antigravity's bridge is started anew for every hook)
   elif [ "$harness" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
-  # Both bridges keep a hand-over until the conversation changes. Elapsed time says nothing about compaction.
-  elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' \
-      "$BRIDGE/rules.json" >/dev/null 2>&1; then
-    echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
+  # Match isNewCheckpoint in the Bridge. A failed renewal leaves the previous hand-over on disk.
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg gen "$gen" --slurpfile cursor "$cursor" --slurpfile failed "$failed" '
+      $cursor[0] as $saved | $failed[0] as $failure |
+      (if $failure.session == $sid and $failure.gen == $gen and $failure.checkpoint != null then $failure
+       elif $saved.sessionId == $sid and $saved.latest != null then $saved.latest
+       else null end) as $latest |
+      .session == $sid and .state == "in force" and
+      ($latest == null or
+        (.checkpoint == $latest.checkpoint and
+          (.checkpointAt == null or $latest.checkpointAt == null or .checkpointAt == $latest.checkpointAt)))
+    ' "$BRIDGE/rules.json" >/dev/null 2>&1; then
+    if [ "$harness" = antigravity ]; then
+      # No hook observed compactions while the walkthrough was closed.
+      echo "rules:    last hand-over at $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the next request checks for compaction"
+    else
+      echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
+    fi
   else
     echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"
   fi
@@ -7561,13 +7626,14 @@ cmd_doctor() {
 # dw doctor: Claude Code and Antigravity each run a copy of this plugin, and both copies keep their state in one
 # folder. A copy of another version is named: an older one cannot read what a newer one wrote
 doctor_installs() {
-  local own other install harness dir older claude_dir=""
+  local own other install harness dir older plugins claude_dir=""
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
-  # Claude Code reads a local marketplace in place, even with an older version in its cache.
-  if [ -x "$CLAUDE_BIN" ]; then
-    claude_dir=$("$CLAUDE_BIN" plugin list --json 2>/dev/null | jq -r '
+  # Skip a failed or stalled lookup so Antigravity still gets checked.
+  if [ -x "$CLAUDE_BIN" ] && plugins=$(code_limited 5 "$CLAUDE_BIN" plugin list --json </dev/null 2>/dev/null); then
+    # Claude Code reads a local marketplace in place, even with an older version in its cache.
+    claude_dir=$(jq -r '
       first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
-        | (.readFromFolder // .installPath) | strings) // empty' 2>/dev/null) || claude_dir=""
+        | (.readFromFolder // .installPath) | strings) // empty' <<< "$plugins" 2>/dev/null) || claude_dir=""
   fi
   for install in "Claude Code:$claude_dir" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
     harness=${install%%:*}

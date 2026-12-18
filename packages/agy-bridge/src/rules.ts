@@ -131,9 +131,22 @@ function readRulesFailures(p: BridgePaths, sessionId: string, checkpoint?: Rules
 }
 
 /**
+ * Find the checkpoint for dueRules and holdForRules even if the last cursor write failed.
+ * Only the current walkthrough's failed try or held action can supply a missing observation.
+ */
+export function failedRulesCheckpoint(p: BridgePaths, sessionId: string): RulesCheckpoint | undefined {
+  const { checkpoint, checkpointAt } = readRulesFailures(p, sessionId)
+  if (checkpoint === undefined || !Number.isSafeInteger(checkpoint) || checkpoint < 0) return undefined
+  return {
+    checkpoint,
+    ...(checkpointAt !== undefined && Number.isFinite(checkpointAt) ? { checkpointAt } : {}),
+  }
+}
+
+/**
  * Both the model request and an action need a hand-over covering the latest compaction.
  */
-function rulesNeed(
+export function rulesNeed(
   p: BridgePaths,
   sessionId: string,
   checkpoint: RulesCheckpoint | undefined,

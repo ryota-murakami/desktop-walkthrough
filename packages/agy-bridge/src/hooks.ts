@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { actionRefusal, actsOnAnApp, startsAWalkthrough } from '../../../hooks/commands'
-import { rulesOwnCallLine } from '../../../hooks/rules'
+import { rulesOwnCallLine, rulesRetryLine } from '../../../hooks/rules'
 import { classifyAntigravityTool, commandOfTool, holdsWhileTyping } from './classify'
 import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
@@ -30,6 +30,7 @@ import {
   readBridgeState,
   readTrimmed,
   shouldWait,
+  withPreToolRulesLock,
   writeAck,
   writeBridgeState,
 } from './fs'
@@ -39,14 +40,16 @@ import {
   confirmRulesTold,
   countRulesTry,
   defaultRulesRoots,
+  failedRulesCheckpoint,
   holdForRules,
   noteRulesFailure,
   noteRulesReason,
   rulesDue,
+  rulesNeed,
   subagentMayNotAct,
   type RulesRoots,
 } from './rules'
-import { latestCheckpoint, syncTranscript } from './transcript'
+import { lastChatPromptAt, latestCheckpoint, syncTranscript } from './transcript'
 import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse, InjectedStep } from './types'
 
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
@@ -74,6 +77,16 @@ interface DueRules {
   failed: (error: unknown) => void
 }
 
+/** Recover a pending checkpoint from the current walkthrough if the cursor could not be saved. */
+function rulesCheckpoint(
+  p: BridgePaths,
+  sid: string,
+  transcriptPath: string | undefined,
+  mode: 'peek' | 'save',
+) {
+  return latestCheckpoint(p, sid, transcriptPath, mode, failedRulesCheckpoint(p, sid))
+}
+
 /**
  * Prepare the hand-over of the rules when it is due for this session (issue 101).
  *
@@ -93,7 +106,7 @@ function dueRules(
   deps: HookRuntimeDeps,
   transcriptPath: string | undefined,
 ): DueRules | undefined {
-  const checkpoint = latestCheckpoint(p, sid, transcriptPath, 'PreInvocation')
+  const checkpoint = rulesCheckpoint(p, sid, transcriptPath, 'save')
   const why = rulesDue(p, sid, checkpoint)
   if (why === undefined) return undefined
   let message: ReturnType<typeof composeRules>
@@ -116,6 +129,38 @@ function dueRules(
       }
     },
     failed: (error) => noteRulesReason(p, sid, error),
+  }
+}
+
+/**
+ * Check for a compaction before an action. If a hand-over is due, recheck under bridge.lock
+ * so the next request can recover the checkpoint even when it omits transcriptPath.
+ */
+function checkPreToolRules(
+  p: BridgePaths,
+  sessionId: string,
+  transcriptPath: string | undefined,
+  generation: string,
+  timeoutSec: number,
+): string | undefined {
+  // A first hand-over with no checkpoint needs no cursor, even in a read-only state folder.
+  const observed = rulesCheckpoint(p, sessionId, transcriptPath, 'peek')
+  if (!observed) return holdForRules(p, sessionId, undefined)
+  // An ordinary action already has the rules. Only a new checkpoint needs a locked write.
+  if (rulesNeed(p, sessionId, observed) === undefined) return undefined
+  try {
+    return withPreToolRulesLock(p, timeoutSec, () => {
+      // A takeover ends this check. The same conversation after a restart still needs its rules.
+      if (!isAntigravityOwner(p, sessionId)) return undefined
+      const checkpoint =
+        readTrimmed(p.watchGen) === generation
+          ? latestCheckpoint(p, sessionId, transcriptPath, 'save', observed)
+          : rulesCheckpoint(p, sessionId, transcriptPath, 'save')
+      return holdForRules(p, sessionId, checkpoint)
+    })
+  } catch (err) {
+    logBridgeError(p, 'PreToolUse rules', err)
+    return rulesRetryLine('desktop-walkthrough', 'the bridge could not confirm the hand-over')
   }
 }
 
@@ -575,7 +620,7 @@ export function handleHookEvent(
     }
     // True once the stop could not be confirmed: bridge.lock was not had in time, or the walkthrough began anew
     // meanwhile. The call then passes, but a session that still owns the walkthrough is asked about the rules
-    // first, which needs no lock
+    // first, taking the lock only when it must record a hold
     let stopUnconfirmed = false
     /** Confirm ownership, generation, and Stop atomically under bridge.lock before ever returning deny. */
     const checkStopUnderLock = (denyReason: string): HookResponse | undefined => {
@@ -636,7 +681,7 @@ export function handleHookEvent(
     // PreInvocation injects them, and the command runs when it is sent again. Whether a HUD runs or not: a
     // walkthrough whose HUD did not start needs its rules all the more
     if (actsOnAnApp(command)) {
-      const held = holdForRules(p, sid, latestCheckpoint(p, sid, payload.transcriptPath, event))
+      const held = checkPreToolRules(p, sid, payload.transcriptPath, initialGen, remainingLockTimeoutSec())
       if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
     }
     // The stop could not be confirmed: the call passes as it did, now that the rules were asked about
@@ -771,9 +816,16 @@ export function handleHookEvent(
     const priorStop = control.freshStop
       ? promptAt !== undefined && control.freshStop.at !== undefined && control.freshStop.at < promptAt
       : stopBeforeControl
-    if (promptAt !== undefined && !pendingInbox?.typed && priorStop) {
+    // With both inputs pending, only an explicit chat step after the press can resume before delivery.
+    let chatAt = promptAt
+    if (priorStop && promptAt !== undefined && pendingInbox?.typed) {
+      const at = lastChatPromptAt(payload.transcriptPath)
+      const pressed = Math.max(Number(readTrimmed(p.stopAt)), control.freshStop?.at ?? 0)
+      chatAt = at !== undefined && pressed > 0 && at > pressed && at <= promptAt ? at : undefined
+    }
+    if (chatAt !== undefined && priorStop) {
       try {
-        liftStop(p, promptAt)
+        liftStop(p, chatAt)
       } catch (err) {
         logBridgeError(p, `${event} clearStop`, err)
       }

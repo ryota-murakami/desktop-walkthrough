@@ -71,6 +71,8 @@ struct PendingInput {
     /// For a line in the Bridge's inbox: where it ends there ({@link SentInput.inboxEnd}). The ack that counts
     /// as its delivery says that the Bridge has read that far; nil when the input is no such line.
     var inboxEnd: Int?
+    /// Only a typed Prompt gives its delivery line to an Answer. Card presses also use the inbox.
+    var isPrompt = false
 }
 
 /// An input whose line this HUD wrote into the Bridge's inbox.
@@ -111,7 +113,10 @@ extension HUD {
         let id = answerID.map(AskNotificationRule.InputID.answer) ?? .press(pendingPressID)
         pendingInput = PendingInput(id: id, label: label, route: route, at: at)
         // A line of the inbox is known by where it ends: remembered for this very send a moment ago
-        if route == .message { pendingInput?.inboxEnd = sentInputs.last { $0.at == at }?.inboxEnd }
+        if route == .message, let sent = sentInputs.last(where: { $0.at == at }) {
+            pendingInput?.inboxEnd = sent.inboxEnd
+            pendingInput?.isPrompt = sent.userText != nil
+        }
         // The line of an earlier delivery that was given up makes way for the input the user has just sent; not
         // for a Stop, which sends nothing in its place
         if byUser, route != .stop { notDeliveredNotice = nil }

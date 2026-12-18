@@ -38,6 +38,8 @@ interface Word {
 
 /** A substitution that is open (`$(…)`, `<(…)`, a backtick), with the command it stands in as it was read so far. */
 interface Substitution {
+  /** Nesting in the surrounding command, restored after the substitution. */
+  loopDepth: number
   kind: 'paren' | 'backtick'
   /** What stands for the substitution in the word that holds it: `$(…)`, or `(…)` behind the `<` or `>` of `<(…)`. */
   mark: string
@@ -143,7 +145,7 @@ function scanned(command: string, isBody = false, loopDepth = 0): Scanned {
   // Bound repeated searches for malformed input. Each miss scans to the end of the command.
   let failedLooks = 0
   // A trailing redirect applies to the commands inside the group.
-  const groups: { end: string; first: number; depth: number }[] = []
+  const groups: { end: string; first: number; depth: number; forHeader?: Word[] }[] = []
   let closedGroup: number | undefined
 
   /** Match a loop or group's closer only in its own shell, never across a substitution. */
@@ -166,7 +168,12 @@ function scanned(command: string, isBody = false, loopDepth = 0): Scanned {
       if (cur === 'done' || cur === '}') closeGroup(cur)
       else {
         if (cur !== '{') loopDepth += 1
-        groups.push({ end: cur === '{' ? '}' : 'done', first: result.length, depth: substitutions.length })
+        groups.push({
+          end: cur === '{' ? '}' : 'done',
+          first: result.length,
+          depth: substitutions.length,
+          ...(cur === 'for' ? { forHeader: tokens } : {}),
+        })
       }
     }
     tokens.push({
@@ -258,6 +265,7 @@ function scanned(command: string, isBody = false, loopDepth = 0): Scanned {
   /** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
   const openSubstitution = (kind: Substitution['kind'], mark: string, resumeDouble: boolean, arithmetic = false): void => {
     substitutions.push({
+      loopDepth,
       kind,
       mark,
       resumeDouble,
@@ -271,6 +279,8 @@ function scanned(command: string, isBody = false, loopDepth = 0): Scanned {
       curQuoted,
       curRedirect,
     })
+    // The shell expands a for list once, before the first iteration. Outer loops still repeat it.
+    if (groups.at(-1)?.forHeader === tokens) loopDepth -= 1
     tokens = []
     cur = ''
     hasToken = false
@@ -286,6 +296,7 @@ function scanned(command: string, isBody = false, loopDepth = 0): Scanned {
   const closeSubstitution = (): void => {
     flushCommand()
     const frame = substitutions.pop()!
+    loopDepth = frame.loopDepth
     // A here-document that was opened inside it and never got its body goes with it
     heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length)
     tokens = frame.tokens

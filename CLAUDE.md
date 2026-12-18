@@ -15,9 +15,9 @@ This plugin is ryotamurakami's own, for this Mac (the one [references/this-mac.m
 Work in units that can be verified and merged together. Read the issue **and its latest comments** before choosing the unit. Keep a separate branch and worktree for it. This checkout can be the live skill. Check the HUD before updating it and leave a running walkthrough on its current files.
 
 1. **Specify and review.** Use `gstack-spec` to record the current behavior, proposed change and acceptance checks on the issue. Run `gstack-plan-ceo-review` for scope decisions, `gstack-plan-devex-review` for developer-facing changes and `gstack-plan-design-review` for UI changes when needed. Then run `gstack-plan-eng-review` and record the decisions alongside the spec. Reuse a current spec and review when resuming.
-2. **Implement and review the diff.** Reproduce the failure, add a check that catches it and verify the fix. Follow the invariants below, including rebuilding committed artifacts. Run `gstack-design-review` and `gstack-devex-review` where applicable, then `open-code-review-delegate` against the base branch. Check findings against the code and retest fixes.
+2. **Implement and review the diff.** Reproduce the failure, add a check that catches it and verify the fix. Follow the invariants below, including rebuilding committed artifacts. Run `gstack-design-review` and `gstack-devex-review` where applicable. Before `gstack-ship`, run `open-code-review-delegate` on the full diff against the base branch. Verify each finding against the code. Fix confirmed bugs, retest and repeat the full review until a pass finds no bugs. Other suggestions do not block ship. Use Fable for external reviews (`GSTACK_CLAUDE_MODEL=fable` with `gstack-claude-code`) and verify the model in the result.
 3. **Run `gstack-qa` in the Cua VM** (`local:dw-ui-check`). Verify the revision under review. Map each acceptance check to its test or observation, record any changed checks and identify gaps. Keep GUI suites on the VM or CI.
-4. **Run `gstack-ship` from the feature branch.** Integrate the current base, run the required tests and reviews, audit release files and docs, then verify the final content before push and PR creation. Keep the private ship record outside the checkout. Link the issues and include the tested revision, evidence and remaining gaps in the PR or its evidence comment. Use `Closes` only for issues fully covered by the change.
+4. **Run `gstack-ship` from the feature branch.** Integrate the current base, run the required tests and reviews, audit release files and docs, then verify the final content before push and PR creation. If the internal review reaches its round limit, the owner authorizes shipping after fixing and verifying the last findings. Record that approval and continue without restarting the review. Keep the private ship record outside the checkout. Link the issues and include the tested revision, evidence and remaining gaps in the PR or its evidence comment. Use `Closes` only for issues fully covered by the change.
 5. **Resolve review and merge.** Run `coderabbit-resolver` on the PR. CodeRabbit's incremental review is off. Confirm the initial review or use the resolver's single fallback review if the bot cannot provide one. Check inline threads and findings in the review body. Validate fixes before pushing, answer false positives with evidence and resolve the threads. Go straight to CI after fixes without requesting another review. Run the resolver's `scripts/check-ci-status.sh` on the final head. With no unresolved threads, merge using `gh pr merge "$PR_NUMBER" --merge --match-head-commit "$VERIFIED_SHA"` with the SHA returned by that check. If the head moves, repeat the gate.
 6. **Verify delivery.** Check the merge on `main` and the linked issues. Update the idle checkout and the VM's `~/dw-main`, then verify the Claude Code installation. Reload the plugin after hook changes. Check that Antigravity still links to this checkout. Start a new conversation after changes to `hooks.json`. Keep any unverified requirement open and record where to resume.
 
@@ -49,14 +49,7 @@ Expect only `desktop-walkthrough@desktop-walkthrough`, enabled. Check that both 
 
 After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. Start `/desktop-walkthrough:desktop-walkthrough` and check that `dw start` prints `bridge:   connected`. Keep the two agent-desktop skills installed separately.
 
-```sh
-# Antigravity reads the same checkout as Claude Code.
-mkdir -p ~/.gemini/config/plugins
-ln -s ~/repository/desktop-walkthrough ~/.gemini/config/plugins/desktop-walkthrough
-agy plugin validate ~/.gemini/config/plugins/desktop-walkthrough --json
-agy plugin enable desktop-walkthrough
-test ~/.gemini/config/plugins/desktop-walkthrough -ef ~/repository/desktop-walkthrough
-```
+For Antigravity, follow [Install in Antigravity](references/antigravity.md#install-in-antigravity). Wait for the HUD to close. Keep a backup of a previous copy and skip creating the link when it already points at this checkout.
 
 ## Repo Map
 

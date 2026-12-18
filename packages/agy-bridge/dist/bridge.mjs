@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 // src/fs.ts
 /**
@@ -206,6 +206,34 @@ function isAntigravityOwner(p, conversationId) {
 /** True when `conversationId` still owns the Antigravity walkthrough under the same `watch.gen` generation. */
 function isSameOwnership(p, expectedOwner, expectedGen) {
 	return isAntigravityOwner(p, expectedOwner) && readTrimmed(p.watchGen) === expectedGen;
+}
+/**
+* Let checkPreToolRules recheck a pending hand-over and save its checkpoint under bridge.lock.
+*
+* Like hold_lock in scripts/dw, Perl locks an inherited descriptor. The parent keeps it open
+* only for this check, never while PreToolUse waits for typing or commits the HUD state.
+* @throws When the bounded wait for another hook or dw fails.
+*/
+function withPreToolRulesLock(p, timeoutSec, check) {
+	const fd = fs.openSync(p.lock, "a+", 384);
+	try {
+		execFileSync("perl", [
+			"-MFcntl=:flock",
+			"-e",
+			"open(my $held, \"+<&=\", 3) or die $!; flock($held, LOCK_EX) or die $!;"
+		], {
+			stdio: [
+				"ignore",
+				"ignore",
+				"pipe",
+				fd
+			],
+			timeout: timeoutSec * 1e3
+		});
+		return check();
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 var PRETOOL_COMMIT_PERL = `
 use strict;
@@ -697,7 +725,8 @@ function scanned(command, isBody = false, loopDepth = 0) {
 				groups.push({
 					end: cur === "{" ? "}" : "done",
 					first: result.length,
-					depth: substitutions.length
+					depth: substitutions.length,
+					...cur === "for" ? { forHeader: tokens } : {}
 				});
 			}
 		}
@@ -776,6 +805,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 	/** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
 	const openSubstitution = (kind, mark, resumeDouble, arithmetic = false) => {
 		substitutions.push({
+			loopDepth,
 			kind,
 			mark,
 			resumeDouble,
@@ -789,6 +819,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 			curQuoted,
 			curRedirect
 		});
+		if (groups.at(-1)?.forHeader === tokens) loopDepth -= 1;
 		tokens = [];
 		cur = "";
 		hasToken = false;
@@ -803,6 +834,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 	const closeSubstitution = () => {
 		flushCommand();
 		const frame = substitutions.pop();
+		loopDepth = frame.loopDepth;
 		heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length);
 		tokens = frame.tokens;
 		cur = frame.cur + frame.mark;
@@ -2235,6 +2267,18 @@ function readRulesFailures(p, sessionId, checkpoint) {
 	};
 }
 /**
+* Find the checkpoint for dueRules and holdForRules even if the last cursor write failed.
+* Only the current walkthrough's failed try or held action can supply a missing observation.
+*/
+function failedRulesCheckpoint(p, sessionId) {
+	const { checkpoint, checkpointAt } = readRulesFailures(p, sessionId);
+	if (checkpoint === void 0 || !Number.isSafeInteger(checkpoint) || checkpoint < 0) return void 0;
+	return {
+		checkpoint,
+		...checkpointAt !== void 0 && Number.isFinite(checkpointAt) ? { checkpointAt } : {}
+	};
+}
+/**
 * Both the model request and an action need a hand-over covering the latest compaction.
 */
 function rulesNeed(p, sessionId, checkpoint) {
@@ -2668,6 +2712,34 @@ function parseOptionalTimestamp(iso) {
 	if (!iso) return void 0;
 	const ms = Date.parse(iso);
 	return Number.isFinite(ms) ? ms : void 0;
+}
+/**
+* Find a chat Prompt when PreInvocation also has queued Mirror input.
+*
+* Read only the last complete record. A wakeup or an injected step cannot lift Stop.
+* @returns The chat send time, or undefined when its source or time is uncertain.
+*/
+function lastChatPromptAt(transcriptPath) {
+	if (!transcriptPath) return void 0;
+	try {
+		const fd = fs.openSync(transcriptPath, "r");
+		try {
+			const size = fs.fstatSync(fd).size;
+			const start = Math.max(0, size - 262144);
+			const bytes = Buffer.alloc(size - start);
+			if (fs.readSync(fd, bytes, 0, bytes.length, start) !== bytes.length) return void 0;
+			const end = bytes.length - 1;
+			if (end < 1 || bytes[end] !== 10) return void 0;
+			const offset = bytes.lastIndexOf(10, end - 1) + 1;
+			if (offset === 0 && start > 0) return void 0;
+			const [step] = parseTranscriptLines(bytes.toString("utf8", offset, end));
+			if (step?.type === "USER_INPUT" && step.source === "USER_EXPLICIT") return parseOptionalTimestamp(step.created_at);
+		} finally {
+			fs.closeSync(fd);
+		}
+	} catch {
+		return;
+	}
 }
 /** Minimal `LiveDocument` published when an explicit busy/idle transition occurs without a readable transcript. */
 function buildFallbackLive(isBusy) {
@@ -3150,21 +3222,60 @@ function readCompleteDeltaFromFd(fd, startOffset, fileSize) {
 		consumedCompleteBytes: true
 	};
 }
+/**
+* Check the end of the previous read when latestCheckpoint sees a growing file.
+*
+* A truncate and rewrite can pass the old offset before the next hook. Keep the extra read
+* bounded on appends and keep transcript text out of the cursor.
+*/
+function checkpointBoundary(fd, offset) {
+	const length = Math.min(offset, 4096);
+	const bytes = Buffer.allocUnsafe(length);
+	let read = 0;
+	while (read < length) {
+		const n = fs.readSync(fd, bytes, read, length - read, offset - length + read);
+		if (!n) throw new Error("transcript truncated while checking the checkpoint cursor");
+		read += n;
+	}
+	return createHash("sha256").update(bytes).digest("hex");
+}
 /** Only completed system compactions can invalidate a hand-over. */
 function isCheckpoint(step) {
 	return step.type === "CHECKPOINT" && step.source === "SYSTEM" && step.status === "DONE" && isNonNegativeSafeInt(step.step_index);
 }
 /**
+* Save a checkpoint under bridge.lock. A failed replacement must not leave an older
+* cursor ahead of the pending hand-over when the next hook has no transcript.
+*/
+function saveCheckpoint(p, cursor) {
+	try {
+		atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor));
+	} catch (err) {
+		logBridgeError(p, "rules checkpoint", err);
+		try {
+			fs.unlinkSync(p.rulesCheckpoint);
+		} catch (removeError) {
+			if (removeError.code !== "ENOENT") logBridgeError(p, "rules checkpoint cleanup", removeError);
+		}
+	}
+}
+/**
 * Find the latest completed compaction before an owner request or action.
 *
-* PreInvocation saves the observation under bridge.lock. PreToolUse runs outside the lock,
-* so it may look ahead but must never overwrite a newer cursor. A hook with no transcript
-* can still see the checkpoint even if an earlier hand-over or Mirror write failed.
+* PreInvocation and a held action save their observations under bridge.lock. PreToolUse
+* first checks without a lock so an ordinary action needs no extra lock or cursor write.
 */
-function latestCheckpoint(p, sessionId, transcriptPath, event) {
+function latestCheckpoint(p, sessionId, transcriptPath, mode, pending) {
 	const saved = readJson(p.rulesCheckpoint);
 	const previous = saved?.sessionId === sessionId && isNonNegativeSafeInt(saved.offset) && (saved.latest === void 0 || isNonNegativeSafeInt(saved.latest?.checkpoint)) ? saved : void 0;
 	let latest = previous?.latest;
+	if (pending && (!latest || (pending.checkpointAt ?? Infinity) >= (latest.checkpointAt ?? 0))) {
+		if (previous && mode === "save" && (pending.checkpoint !== latest?.checkpoint || pending.checkpointAt !== latest?.checkpointAt)) saveCheckpoint(p, {
+			...previous,
+			latest: pending
+		});
+		latest = pending;
+	}
 	if (!transcriptPath) return latest;
 	const sameSource = previous?.sourcePath === transcriptPath ? previous : void 0;
 	const offsetFor = (stat) => sameSource && sameSource.dev === stat.dev && sameSource.ino === stat.ino && (stat.size > sameSource.offset || stat.size === sameSource.offset && stat.mtimeMs === sameSource.mtimeMs) ? sameSource.offset : void 0;
@@ -3175,31 +3286,36 @@ function latestCheckpoint(p, sessionId, transcriptPath, event) {
 		fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
 		const current = fs.fstatSync(fd);
 		if (!current.isFile()) return latest;
-		const delta = readCompleteDeltaFromFd(fd, offsetFor(current) ?? 0, current.size);
+		let offset = offsetFor(current) ?? 0;
+		if (offset > 0 && sameSource?.boundary !== checkpointBoundary(fd, offset)) offset = 0;
+		const pending = sameSource?.pendingFrom;
+		const start = isNonNegativeSafeInt(pending) && pending < offset ? pending : offset;
+		const delta = readCompleteDeltaFromFd(fd, start, current.size);
 		const step = delta.steps.findLast(isCheckpoint);
 		if (step) {
-			if (!sameSource && latest && step.step_index < latest.checkpoint) return latest;
 			const at = parseOptionalTimestamp(step.created_at);
+			if (!sameSource && latest) {
+				if (at !== void 0 && latest.checkpointAt !== void 0 && at !== latest.checkpointAt ? at < latest.checkpointAt : step.step_index < latest.checkpoint) return latest;
+			}
 			latest = {
 				checkpoint: step.step_index,
 				...at === void 0 ? {} : { checkpointAt: at }
 			};
 		}
-		if (event === "PreInvocation") {
-			const cursor = {
+		if (mode === "save") {
+			const lastCheckpoint = delta.steps.findLast((s) => s.type === "CHECKPOINT" && s.source === "SYSTEM");
+			const unfinished = lastCheckpoint && lastCheckpoint.status !== "DONE" && !isInterruptedStatus(lastCheckpoint.status);
+			saveCheckpoint(p, {
 				sessionId,
 				sourcePath: transcriptPath,
 				dev: current.dev,
 				ino: current.ino,
 				offset: delta.nextOffset,
+				boundary: checkpointBoundary(fd, delta.nextOffset),
+				...unfinished ? { pendingFrom: start } : {},
 				mtimeMs: current.mtimeMs,
 				latest
-			};
-			try {
-				atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor));
-			} catch (err) {
-				logBridgeError(p, "rules checkpoint", err);
-			}
+			});
 		}
 	} catch {
 		return latest;
@@ -3393,6 +3509,10 @@ function syncTranscript(p, sessionId, transcriptPath, overrideBusy, _now = Date.
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
 var TYPING_WAIT_LIMIT_MS = 9e4;
 var TYPING_POLL_MS = 200;
+/** Recover a pending checkpoint from the current walkthrough if the cursor could not be saved. */
+function rulesCheckpoint(p, sid, transcriptPath, mode) {
+	return latestCheckpoint(p, sid, transcriptPath, mode, failedRulesCheckpoint(p, sid));
+}
 /**
 * Prepare the hand-over of the rules when it is due for this session (issue 101).
 *
@@ -3406,7 +3526,7 @@ var TYPING_POLL_MS = 200;
 *   could not be counted.
 */
 function dueRules(p, sid, nowMs, deps, transcriptPath) {
-	const checkpoint = latestCheckpoint(p, sid, transcriptPath, "PreInvocation");
+	const checkpoint = rulesCheckpoint(p, sid, transcriptPath, "save");
 	const why = rulesDue(p, sid, checkpoint);
 	if (why === void 0) return void 0;
 	let message;
@@ -3428,6 +3548,24 @@ function dueRules(p, sid, nowMs, deps, transcriptPath) {
 		},
 		failed: (error) => noteRulesReason(p, sid, error)
 	};
+}
+/**
+* Check for a compaction before an action. If a hand-over is due, recheck under bridge.lock
+* so the next request can recover the checkpoint even when it omits transcriptPath.
+*/
+function checkPreToolRules(p, sessionId, transcriptPath, generation, timeoutSec) {
+	const observed = rulesCheckpoint(p, sessionId, transcriptPath, "peek");
+	if (!observed) return holdForRules(p, sessionId, void 0);
+	if (rulesNeed(p, sessionId, observed) === void 0) return void 0;
+	try {
+		return withPreToolRulesLock(p, timeoutSec, () => {
+			if (!isAntigravityOwner(p, sessionId)) return void 0;
+			return holdForRules(p, sessionId, readTrimmed(p.watchGen) === generation ? latestCheckpoint(p, sessionId, transcriptPath, "save", observed) : rulesCheckpoint(p, sessionId, transcriptPath, "save"));
+		});
+	} catch (err) {
+		logBridgeError(p, "PreToolUse rules", err);
+		return rulesRetryLine("desktop-walkthrough", "the bridge could not confirm the hand-over");
+	}
 }
 /** Synchronous sleep using Atomics.wait (zero CPU spin, works cleanly in Node CLI). */
 function defaultSleepMs(ms) {
@@ -3836,7 +3974,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 			exitCode: 0
 		};
 		if (actsOnAnApp(command)) {
-			const held = holdForRules(p, sid, latestCheckpoint(p, sid, payload.transcriptPath, event));
+			const held = checkPreToolRules(p, sid, payload.transcriptPath, initialGen, remainingLockTimeoutSec());
 			if (held !== void 0) return {
 				stdout: {
 					decision: "deny",
@@ -3958,9 +4096,15 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const control = processControlBatch(p, now(), activeTurnId);
 		const pendingInbox = peekInboxPrompts(p, now);
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
-		if (promptAt !== void 0 && !pendingInbox?.typed && priorStop) {
+		let chatAt = promptAt;
+		if (priorStop && promptAt !== void 0 && pendingInbox?.typed) {
+			const at = lastChatPromptAt(payload.transcriptPath);
+			const pressed = Math.max(Number(readTrimmed(p.stopAt)), control.freshStop?.at ?? 0);
+			chatAt = at !== void 0 && pressed > 0 && at > pressed && at <= promptAt ? at : void 0;
+		}
+		if (chatAt !== void 0 && priorStop) {
 			try {
-				liftStop(p, promptAt);
+				liftStop(p, chatAt);
 			} catch (err) {
 				logBridgeError(p, `${event} clearStop`, err);
 			}
