@@ -53,7 +53,7 @@ bash_syntax() {
     && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools
 }
 
-# The three launchers use the same tools even when a GUI app strips the shell PATH.
+# The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
 # Value: protects=issue 80: only this Mac; fails_when=a launcher searches PATH;
 #   no_claim=that the programs still exist (dw doctor checks each one)
 fixed_tools() {

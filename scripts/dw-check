@@ -12420,6 +12420,24 @@ else
   fail "session_id with and without a session: $with_session | $code:$out"
 fi
 
+# Value: protects=a start without a Claude Code session cannot claim the previous session's inbox
+#   fails_when=the old owner survives, the command invents a session, or the HUD promises delivery
+#   seam=the real startup with stand-ins for the HUD and agent-desktop
+# Arrange
+unowned="$scratch/no-session"
+mkdir -p "$unowned/bridge"
+printf 'earlier' > "$unowned/bridge/owner"
+# Act
+DW_HOME="$unowned" DW_CONFIG="$scratch/no-session-config" CLAUDE_CODE_SESSION_ID='' CLAUDE_PID='' \
+  in_dw start_stand_ins cmd_start --name no-session
+# Assert
+if [ "$code" = 0 ] && [ -f "$unowned/bridge/owner" ] && [ ! -s "$unowned/bridge/owner" ] \
+  && [[ "$out" = *"bridge:   not loaded in this session"* ]] && [[ "$out" = *"/reload-plugins"* ]]; then
+  pass "dw start without a Claude Code session leaves the owner empty and reports how to load the Bridge"
+else
+  fail "dw start without a Claude Code session (exit $code): $out"
+fi
+
 # Value: protects=owner_pid locates Claude Code above the shell;
 #   fails_when=owner_pid misses the Claude Code ancestor;
 #   no_claim=kernel ps output formatting on non-macOS systems
