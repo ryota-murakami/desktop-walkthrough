@@ -570,7 +570,10 @@ PY
   return $status
 }
 
-# Value: protects=Navigation outside Swift; fails_when=a status or web state has no row; no_claim=WebKit rendering
+# Value: protects=Navigation outside Swift: every Status bar line dw writes and every Answer state has its row;
+#   fails_when=a status line or an Answer state has no row, or a page gains a literal data-state without one;
+#   no_claim=WebKit rendering, and the states the Explainer page, the Note and the Code preview show with hidden
+#   and classes (no page holds a literal data-state today: the acting check's Navigation phase reads the pages)
 navigation_sources() {
   node --input-type=module <<'JS'
 import { readFileSync, readdirSync } from 'node:fs'
