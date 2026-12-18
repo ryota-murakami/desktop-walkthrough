@@ -38,6 +38,7 @@ function resolvePaths(customHome) {
 		stop: path.join(bridge, "stop"),
 		stopAt: path.join(bridge, "stop-at"),
 		stopLock: path.join(bridge, "stop.lock"),
+		stopLift: path.join(bridge, "stop-lift.json"),
 		owner: path.join(bridge, "owner"),
 		harness: path.join(bridge, "harness"),
 		watchGen: path.join(bridge, "watch.gen"),
@@ -206,6 +207,38 @@ function liftStop(p, promptAt, controlAt) {
 	} finally {
 		fs.closeSync(fd);
 	}
+}
+var MAX_LIFT_RETRIES = 3;
+/**
+* Keep a failed lift across hook processes without rewinding the delivered inbox cursor.
+* The delivery paths and retries run under bridge.lock, so watch.gen cannot change mid-write.
+* @param remaining - Additional invocations that may attempt the lift.
+* @throws If the lock or the switch is unavailable, for the delivery path to log.
+*/
+function liftDeliveredPrompt(p, owner, promptAt, controlAt, remaining = MAX_LIFT_RETRIES) {
+	try {
+		liftStop(p, promptAt, controlAt);
+	} catch (err) {
+		const gen = readTrimmed(p.watchGen);
+		if (remaining > 0 && gen && promptAt !== void 0 && Number.isFinite(promptAt)) atomicWrite(p.stopLift, JSON.stringify({
+			owner,
+			gen,
+			promptAt,
+			remaining
+		}));
+		throw err;
+	}
+}
+/**
+* Consume one attempt under bridge.lock after draining the control stream.
+* A fresh Stop with no timestamp cannot be compared. A dated one also gets checked under stop.lock.
+*/
+function retryDeliveredPrompt(p, owner, freshStop) {
+	if (!fs.existsSync(p.stopLift)) return;
+	const pending = readJson(p.stopLift);
+	fs.unlinkSync(p.stopLift);
+	if (!pending || pending.owner !== owner || !pending.gen || !isSameOwnership(p, owner, pending.gen) || !Number.isFinite(pending.promptAt) || !Number.isInteger(pending.remaining) || pending.remaining < 1 || pending.remaining > MAX_LIFT_RETRIES || freshStop && freshStop.at === void 0) return;
+	liftDeliveredPrompt(p, owner, pending.promptAt, freshStop?.at, pending.remaining - 1);
 }
 /** True while a live HUD holds the `typing` flag (user typing in the Mirror input box). */
 function shouldWait(p, now = Date.now()) {
@@ -711,6 +744,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 	const inputs = /* @__PURE__ */ new Map();
 	let listStart = 0;
 	let tokens = [];
+	let keywordPosition = true;
 	let cur = "";
 	let hasToken = false;
 	let curSingleQuoted = false;
@@ -739,7 +773,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 	};
 	const flushToken = () => {
 		if (!hasToken) return;
-		if (!curQuoted && (/^(?:for|while|until|done|[{}])$/.test(cur) || followInput && /^(?:if|fi|case|esac)$/.test(cur)) && tokens.every((word) => !word.quoted && (word.value === "time" || SHELL_KEYWORDS.has(word.value)))) {
+		if (!curQuoted && (/^(?:for|while|until|done|[{}])$/.test(cur) || followInput && /^(?:if|fi|case|esac)$/.test(cur)) && keywordPosition) {
 			if (cur === "done" || cur === "}" || cur === "fi" || cur === "esac") closeGroup(cur);
 			else {
 				const end = cur === "{" ? "}" : cur === "if" ? "fi" : cur === "case" ? "esac" : "done";
@@ -754,6 +788,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 				listStart = result.length;
 			}
 		}
+		keywordPosition = keywordPosition && !curQuoted && (cur === "time" || SHELL_KEYWORDS.has(cur));
 		tokens.push({
 			value: cur,
 			singleQuoted: curSingleQuoted && !curHadOther,
@@ -840,6 +875,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 			});
 		}
 		tokens = [];
+		keywordPosition = true;
 	};
 	/** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
 	const openSubstitution = (kind, mark, resumeDouble, arithmetic = false) => {
@@ -853,6 +889,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 			arithmetic,
 			caseAt: [],
 			tokens,
+			keywordPosition,
 			cur,
 			curSingleQuoted,
 			curHadOther,
@@ -862,6 +899,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 		if (groups.at(-1)?.forHeader === tokens) loopDepth -= 1;
 		listStart = result.length;
 		tokens = [];
+		keywordPosition = true;
 		cur = "";
 		hasToken = false;
 		curSingleQuoted = false;
@@ -879,6 +917,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 		listStart = frame.listStart;
 		heredocs = heredocs.filter((heredoc) => heredoc.depth <= substitutions.length);
 		tokens = frame.tokens;
+		keywordPosition = frame.keywordPosition;
 		cur = frame.cur + frame.mark;
 		curRedirect = frame.curRedirect;
 		hasToken = true;
@@ -994,11 +1033,12 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 			i += 1;
 			continue;
 		}
+		if ((ch === "<" || ch === ">") && command[i + 1] === "(") {
+			openSubstitution("paren", ch + "(…)", false);
+			i += 1;
+			continue;
+		}
 		if (ch === "(") {
-			if (hasToken && curEndsPlain && /[<>]$/.test(cur)) {
-				openSubstitution("paren", "(…)", false);
-				continue;
-			}
 			if (!hasToken && command[i + 1] === "(") {
 				openSubstitution("paren", "", false, true);
 				continue;
@@ -1291,12 +1331,25 @@ var REDIRECTION_WITH_TARGET = /^(?:[0-9]*[<>]|&>)/;
 * A quoted operator is text. The target itself may be quoted, joined to the operator or a separate word.
 */
 function discardsShellOutput(tokens) {
-	return tokens.some((token, at) => {
-		if (!token.redirect || !token.value.includes(">")) return false;
-		const output = /^(?:[12]?>[>|&]?|&>>?)$/;
-		if (!token.quoted && output.test(token.value)) return tokens[at + 1]?.value === "/dev/null";
-		return token.value.endsWith("/dev/null") && output.test(token.value.slice(0, -9));
-	});
+	const discarded = /* @__PURE__ */ new Set();
+	for (let at = 0; at < tokens.length; at += 1) {
+		const token = tokens[at];
+		if (!token.redirect) continue;
+		const redirect = /^(\d*)(>>|>\||>&|>|<&|&>>?)/.exec(token.value);
+		if (!redirect) continue;
+		const [, descriptor, operator] = redirect;
+		const target = !token.quoted && token.value === redirect[0] ? tokens[++at]?.value : token.value.slice(redirect[0].length);
+		if (!target) continue;
+		const copy = (operator === ">&" || operator === "<&") && /^\d+-?$/.test(target);
+		const source = copy ? Number.parseInt(target, 10) : void 0;
+		const drops = source === void 0 ? target === "/dev/null" : discarded.has(source);
+		const both = operator === "&>" || operator === "&>>" || operator === ">&" && !descriptor && !copy && target !== "-";
+		const fd = descriptor ? Number(descriptor) : operator === "<&" ? 0 : 1;
+		for (const output of both ? [1, 2] : [fd]) if (drops) discarded.add(output);
+		else discarded.delete(output);
+		if (source !== void 0 && target.endsWith("-")) discarded.delete(source);
+	}
+	return discarded.has(1) || discarded.has(2);
 }
 /** A word's last path component: the program's name of `/opt/homebrew/bin/agent-desktop`. */
 function baseName(word) {
@@ -2311,6 +2364,8 @@ function peekUnreadJsonl(filePath, offsetPath) {
 function commitOffset(offsetPath, offset) {
 	atomicWrite(offsetPath, `${Math.max(0, Math.floor(offset))}\n`);
 }
+/** The Bridge uses this exact prefix for the HUD messages it injects into an invocation. */
+var INJECTED_PROMPT_PREFIX = "The user sent this message from the HUD while you were working:\n";
 /** Long tool input/output clipping limits (matches `hooks/mirror.ts`). */
 var HEAD_LINES = 40;
 var HEAD_CHARS = 6e3;
@@ -2710,6 +2765,7 @@ function applyTranscriptSteps(state, steps) {
 		if (step.type === "USER_INPUT" && typeof step.content === "string") {
 			const extracted = extractUserRequest(step.content);
 			if (!extracted) continue;
+			if (step.source === "SYSTEM_SDK" && extracted.text.startsWith("The user sent this message from the HUD while you were working:\n")) continue;
 			if (isRulesMessage(extracted.text)) continue;
 			if (extracted.origin === "composer") {
 				if (clearTurnUnresolvedRunning(state)) rowsMutated = true;
@@ -3955,7 +4011,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, stopAt, sid, turnId,
 		logBridgeError(p, `${event} commitOffset`, err);
 	}
 	if (pending.typed) try {
-		liftStop(p, pending.typed.at, stopAt);
+		liftDeliveredPrompt(p, sid, pending.typed.at, stopAt);
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
 	}
@@ -3986,7 +4042,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, stopAt, sid, turnId,
 }
 /** Format one or more HUD inbox messages for injection into the Antigravity trajectory. */
 function formatInjectedPrompts(texts) {
-	return `The user sent this message from the HUD while you were working:\n${texts.join("\n\n")}`;
+	return INJECTED_PROMPT_PREFIX + texts.join("\n\n");
 }
 /** Standard stop-termination message displayed in Antigravity when ⏹ Stop halts a loop. */
 var STOP_TERMINATE_MESSAGE = "⏹ HUD の停止ボタンが押されたため中断しました。再開するにはチャットまたは HUD ミラーからメッセージを送ってください。";
@@ -4245,6 +4301,11 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const activeTurnId = isNewTurn ? randomUUID() : existingTurnId ?? randomUUID();
 		const stopBeforeControl = isStopOn(p);
 		let control = processControlBatch(p, now(), activeTurnId);
+		try {
+			retryDeliveredPrompt(p, sid, control.freshStop);
+		} catch (err) {
+			logBridgeError(p, `${event} retry Stop lift`, err);
+		}
 		const pendingInbox = peekInboxPrompts(p, now);
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
 		let chatAt;
@@ -4339,6 +4400,11 @@ function handleHookEvent(event, payload, p, deps = {}) {
 	const prevSeq = existing?.sessionId === sid ? existing.syncSeq : void 0;
 	const runningTurnId = existing?.sessionId === sid && existing.busy && typeof existing.turnId === "string" && existing.turnId.trim() !== "" ? existing.turnId : void 0;
 	const control = processControlBatch(p, now(), runningTurnId);
+	try {
+		retryDeliveredPrompt(p, sid, control.freshStop);
+	} catch (err) {
+		logBridgeError(p, `${event} retry Stop lift`, err);
+	}
 	if (event === "PostInvocation") {
 		const pendingInbox = peekInboxPrompts(p, now);
 		if (pendingInbox) return publishInboxDelivery(p, event, {
@@ -4475,7 +4541,7 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 	commitOffset(p.inboxOffset, batch.nextOffset);
 	if (typed) try {
 		const control = processControlBatch(p, now(), void 0);
-		liftStop(p, typed.at, control.freshStop?.at);
+		liftDeliveredPrompt(p, owner, typed.at, control.freshStop?.at);
 	} catch (err) {
 		warnings.push(`watch-inbox: stop write failed: ${String(err)}`);
 	}

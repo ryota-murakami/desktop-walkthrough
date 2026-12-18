@@ -226,11 +226,19 @@ The Input box as the HUD's own text view (issue 98). The box was a `<textarea>` 
 | W178 | a feedback button, a late answer and an answer taken back are remembered with their line's text and end (`HUD.rememberSent`), and a failure of each is said on the bar with its own words; the line of a failure stays when the HUD takes an answer back on its own (issue 126) | the second outside review of the fix: with the three calls taken out every case stayed green; CodeRabbit on #138: the answer taken back took the line off the bar |
 | W160 to W162 | paste a PNG, accept files dropped as URLs and undo each insertion in one step. An image over 20 MB leaves the text, selection and files alone and shows the limit for four seconds | the same |
 | W208 | 質問 on a reading card focuses the Input box and Esc gives the keyboard back. The turn and the wait stay open | the same |
-| W209 | three sends during a tool call each appear within 200 ms and survive the next Transcript redraw. Before the first Transcript, the Mirror can show the first send and a reply in the older feed | the same |
-| W210 | a reply reaches a hidden Mirror without taking the keyboard. The signal sounds only once and the Answer has the reason, title and link | the same |
+| W209 | three sends during a tool call each appear before the Bridge publishes them and survive the next Transcript redraw. Before the first Transcript, the Mirror can show the first send and a reply in the older feed | the same |
+| W210 | a reply reaches a hidden Mirror without taking the keyboard. A failed receipt write leaves the Answer visible. The signal sounds once after the retry and the Answer has the reason, title and link | the same |
 | W212 | a send waiting for its ack shows the delivery delay at eight seconds and the lost connection at two minutes | the same |
 | W213 | a legacy Bridge reports idle after ack. Its unread Answer and single signal survive a restart | the same |
 | W242 | closing a failed Answer leaves its failed delivery in the Transcript | `hud-tests/acting/AnswerTests.swift` |
+| W285 | the Whole line stays available while the original heading does not fit without its button | `hud-tests/acting/StatusLine.swift` |
+| W286 | long narration scrolls to the end and opens again at the beginning | the same |
+| W288 | after a layout notice the Status bar still announces each visible Draft and return to typing once | `hud-tests/acting/MirrorDraft.swift` |
+| W289 | the first of 401 grouped Prompts still identifies its Answer for closing and undo | `hud-tests/acting/AnswerTests.swift` |
+| W290 | restarting the HUD lets the waiter take a live answer and recovers an answer it leaves behind | `hud-tests/acting/LatePromptAnswer.swift` |
+| W291 | on restart a matching incomplete inbox line gets exactly one newline | the same |
+| W292 | a late answer shows progress after its failure notice expires | the same |
+| W293 | a failed approval keeps input and typing intact. A retry releases typing before the waiter takes the answer | `hud-tests/acting/AnswerTests.swift` |
 | W243 | Stop reaches the switch and control stream while a Bridge holds `stop.lock` | the same |
 | W250 | restoring a failed Prompt preserves the Draft | `hud-tests/acting/AnswerTests.swift` |
 | W251 | two retry presses append one Prompt | the same |
@@ -619,6 +627,7 @@ The check programs count as migrated: `hud-tests/acting/main.swift` and `hud-tes
 | W73 | `解除（前の配置に戻す）` follows the bar while the writes succeed | the same |
 | W215 | the Explainer, Mirror and Prompt card without kept frames move with the Status bar in one animation and stay within 2 pt of their targets afterwards | the same |
 | W216 | a blocked frame file triggers a warning and an announcement. The menu allows a retry and disables 解除 once the retry writes all files | the same |
+| W287 | after a failed 解除 a fresh HUD offers a retry. Reapplying Default Layout preserves the original frames | the same |
 | W74 | choosing the checked `Default Layout` applies it again and leaves `layout-last/` as the first choice wrote it, so `解除` afterwards still puts the surfaces back where they were: `layout-last/` is written only for a bar out of the layout | the same |
 | W75 | applying and turning off twice gives the same frames; while the surfaces move, a refresh writes no `layout.json` and leaves a place request for the next tick, and a change of screens does not pull the bar back into the layout | the same |
 | W76 | after `解除` the HUD started again shows the bar where `解除` put it: `hud-layout` is gone and `layout.json` has no `top` | the same |
