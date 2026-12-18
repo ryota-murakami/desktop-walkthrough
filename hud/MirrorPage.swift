@@ -132,7 +132,9 @@ final class MirrorPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             hand(mirrorTranscriptPath, to: "receiveTranscript", stamp: &transcriptStamp)
             hand(mirrorLivePath, to: "receiveLive", stamp: &liveStamp)
         }
-        return current || localPromptOwner == owner
+        // Show the page's waiting line on a fresh start so WebKit can paint the first send
+        // immediately. A populated feed stays readable until then.
+        return current || localPromptOwner == owner || !exists(feedPath)
     }
 
     /// Give one document to the page when its file changed. The file is JSON, which is a JavaScript

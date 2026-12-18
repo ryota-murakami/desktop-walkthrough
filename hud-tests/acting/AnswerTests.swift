@@ -12,13 +12,11 @@ extension ActingCheck {
         hud.inputBox.textView.keyDown(with: key)
     }
 
-    /// Wait for two paints for visible content. WebKit pauses animation frames in a hidden web view.
+    /// Inspect the rendered document in the HUD's own web view, after WebKit has painted twice.
     private func answerPage(_ expression: String) -> String {
         var value: String?
-        let paint = hud.mirrorPage.webView.isHidden ? "" :
-            "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));"
         hud.mirrorPage.webView.callAsyncJavaScript(
-            "\(paint) return String(\(expression))",
+            "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
             arguments: [:], in: nil, in: .page
         ) { result in value = (try? result.get()) as? String ?? "script error" }
         reach(within: 2) { value != nil }
@@ -105,7 +103,7 @@ extension ActingCheck {
         Session.busy(true, tools: true, turnId: "questions")
         Session.toolRunning(true)
         for path in [
-            inboxPath, bridgeAckPath, bridgeInboxFailedPath, mirrorDraftPath, mirrorLivePath,
+            inboxPath, bridgeAckPath, bridgeInboxFailedPath, mirrorDraftPath, mirrorLivePath, feedPath,
             "\(bridgeDir)/inbox.offset", "\(bridgeDir)/answer-receipts.json", askPath,
         ] {
             try? FileManager.default.removeItem(atPath: path)
@@ -129,7 +127,7 @@ extension ActingCheck {
         hud.refresh()
         settings.set("mirror.visible", 1)
         _ = hud.updateMirrorPage()
-        let ready = reach(within: 10) { web.isReady }
+        let ready = reach(within: 10) { web.isReady && self.hud.updateMirrorPage() }
         spin(0.3)
 
         // Value: protects=質問 and Esc during a running turn (#96); fails_when=the button wakes the session
@@ -226,7 +224,7 @@ extension ActingCheck {
         // Bridge poll or are lost on redraw; no_claim=the real model (scripts/delivery-live-check)
         report.test("W209", "three Prompts appear within 200 ms each while tools run and survive redraw") { expect in
             expect.equal(ready, true, "the committed Mirror page is ready")
-            expect.equal(web.webView.isHidden, true, "the feed stays visible until the first Prompt")
+            expect.equal(web.webView.isHidden, false, "the page is visible before the first Transcript")
             for (index, text) in prompts.enumerated() {
                 let start = Date()
                 let id = (try? Data(contentsOf: URL(fileURLWithPath: inboxPath)))?.count ?? 0
@@ -617,6 +615,8 @@ extension ActingCheck {
             try? "{\"failed\":[{\"offset\":\(line.utf8.count)}]}".write(toFile: bridgeInboxFailedPath, atomically: true, encoding: .utf8)
             hud.refresh()
             _ = hud.updateMirrorPage()
+            expect.equal(reach(within: 10) { web.isReady }, true, "new Session page is ready")
+            hud.refresh()
             let failed = answerPage("document.querySelector('.answer-status')?.innerText")
             // Act
             let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()")
