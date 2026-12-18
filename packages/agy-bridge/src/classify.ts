@@ -2,21 +2,10 @@
  * Antigravity tool classification and status-bar formatting, mirroring `hooks/register.ts`.
  *
  * Why it exists: the HUD decides whether the bar shows `<Agent> using Mac`, `スキル更新中`,
- * `待機中`, or `その他作業中`, and whether an un-narrated tool replaces the status line.
+ * `待機中`, or `その他作業中`. A tool call does not write the bar's sentence.
  */
 
-import {
-  isAgentDesktopExecutable,
-  isDwExecutable,
-  simpleCommands,
-  waitsWhileTyping,
-  type SimpleCommand,
-} from '../../../hooks/commands'
-
-/** True when a command executable token invokes `dw` or `agent-desktop`. */
-function isGuiExecutable(cmd: SimpleCommand): boolean {
-  return isDwExecutable(cmd) || isAgentDesktopExecutable(cmd)
-}
+import { isDwExecutable, simpleCommands, waitsWhileTyping } from '../../../hooks/commands'
 
 /** Files belonging to this skill's own source or private notes. */
 const SKILL_FILE =
@@ -62,19 +51,6 @@ export function commandOfTool(tool: string, args: Record<string, unknown>): stri
 }
 
 /**
- * True when a tool call runs `dw` or `agent-desktop`: such a call narrates through `dw say`, so the bar shows no
- * line of its own for it ({@link showsToolOnBar}).
- *
- * @param tool - Tool name from `PreToolUse`.
- * @param args - Tool arguments object.
- * @returns Whether the call is one of the skill's own commands.
- */
-export function isGuiToolCall(tool: string, args: Record<string, unknown>): boolean {
-  const command = commandOfTool(tool, args)
-  return command !== '' && simpleCommands(command).some(isGuiExecutable)
-}
-
-/**
  * True when a tool call acts on another app, or closes the HUD or starts it anew (`dw end`, `dw clear`, `dw start`,
  * `dw resume`: the text being typed would go with its Input box): only such a call waits while the user types in
  * the HUD.
@@ -90,20 +66,6 @@ export function isGuiToolCall(tool: string, args: Record<string, unknown>): bool
 export function holdsWhileTyping(tool: string, args: Record<string, unknown>): boolean {
   const command = commandOfTool(tool, args)
   return command !== '' && waitsWhileTyping(command)
-}
-
-/**
- * Whether an Antigravity tool call may replace `status.txt` on the bar with its own description.
- *
- * Mirrors `showsToolOnBar` in `hooks/register.ts`.
- *
- * @param tool - Tool name from `PreToolUse`.
- * @param isGuiCommand - True for `dw` / `agent-desktop` calls, which narrate via `dw say`.
- * @param questionPending - True while `ask.json` is open: the question's status line stays.
- * @returns False when the existing status line should remain untouched.
- */
-export function showsToolOnBar(tool: string, isGuiCommand: boolean, questionPending: boolean): boolean {
-  return !isGuiCommand && !questionPending && !QUIET_TOOLS.has(tool)
 }
 
 /**
@@ -127,29 +89,4 @@ export function classifyAntigravityTool(tool: string, args: Record<string, unkno
   const target = text('Path') || text('Cwd') || text('ScriptPath')
   if (target !== '' && SKILL_FILE.test(target)) return 'skill'
   return QUIET_TOOLS.has(tool) ? undefined : 'other'
-}
-
-/**
- * Produce a concise, readable status line describing an un-narrated Antigravity tool call.
- *
- * @param tool - Tool name from `PreToolUse`.
- * @param args - Tool arguments object.
- * @returns Multi-line or single-line description (caller masks secrets before writing `status.txt`).
- */
-export function describeAntigravityTool(tool: string, args: Record<string, unknown>): string {
-  const pick = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : undefined)
-  if (tool === 'run_command') {
-    const summary = pick('toolSummary')
-    const command = pick('CommandLine') ?? ''
-    return `run_command${summary ? `: ${summary}` : ''}\n$ ${command}`
-  }
-  const detail =
-    pick('Path') ??
-    pick('query') ??
-    pick('Role') ??
-    pick('Description') ??
-    pick('ToolName') ??
-    pick('Uri') ??
-    ''
-  return `${tool}${detail ? `: ${detail}` : ''}`
 }

@@ -71,7 +71,7 @@ Read every result with the pstack `/statechart` skill. For a violation it shows 
 | Action in DwExplain.tla | Code |
 |---|---|
 | `TakeLock`, `LockBusy` | `hold_lock "$EXPLAIN/.dw-lock" 7`, which gives up after `DW_LOCK_WAIT` ("being changed by another dw: nothing changed") |
-| `Number` | `n=$(jq -r '.current // 0' ...)`, then max + 1 for a new page. `--page N` takes N or dies with "there is no page N" |
+| `Number` | `n=$(jq -r '.current // 0' ...)`, then max + 1 for a new page. Under lock 7, `--page N` takes N or refuses the rewrite if the page is missing or its build no longer matches the expected Pause build |
 | `RmRendered` | Pre-#10 mutant only (`Variant = "shared-rendered"`): `rm -f "$EXPLAIN/rendered.json"` before explain_build |
 | `Build` | `explain_build`: unique `buildId` embedded in `pages/NNN.html`; pages gains N; `.current` becomes N, or the shown page for a `--page` rewrite |
 | `Record` | `record_page "$n" ...` |

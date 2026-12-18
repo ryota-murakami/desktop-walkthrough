@@ -43,6 +43,15 @@
     "bad": "$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md"
   },
   {
+    "id": "resume-without-pages",
+    "good": "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
+    "bad": [
+      "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n$DW explain roadmap.md",
+      "$DW resume Cart\n$DW step \"送信\"",
+      "$DW resume Cart\n$DW say \"カートを確認 → 送信 → 結果を確認\""
+    ]
+  },
+  {
     "id": "front-and-page-together",
     "good": "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW front w-12 && $DW explain p4.md\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。",
     "bad": "$DW explain p4.md --show"
@@ -84,8 +93,47 @@
   },
   {
     "id": "playground-press",
-    "good": "$DW say \"Playground を受け取りました。確認カードは開いたまま、画面操作はせずに待ちます\"\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed.",
-    "bad": "$DW ask \"プレイグラウンドは終わりましたか？\""
+    "good": "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' 'Playground: ページ 4 の読み込み確認カードを開いたまま、利用者が自分のエディタで試している。再開点はページ 4。戻ったら branch、git status、サービス、Debug セッション、データ、window id を次のステップと照合する。' >> \"<record>/README.md\"\n\nI acknowledge with a Note without `--code`, and I append the resume point to the record's `README.md`. I send no key or click, bring no app forward, ask nothing, and leave any paused Debug session paused. I do not re-run `wait-user`, and I end the turn with the card still open. When the user returns (`↩ Playground since HH:MM`), I compare the environment with what the next step needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
+    "bad": [
+      "$DW say \"Playground を受け取りました。確認カードは開いたまま、画面操作はせずに待ちます\"\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed.",
+      "I acknowledge in chat and write the resume point into README.md. I send no `$DW note`."
+    ]
+  },
+  {
+    "id": "playground-press-note",
+    "good": "```\nprintf '%s\\n' 'Playground (手順 2, Note 表示中): 再開点は手順 2。戻ったら branch・git status・サービス・Debug セッション・データ・window id を次の手順の必要分と比べる' >> \"<record>/README.md\"\n```\n\nThe user is reading the Note, so I run no `$DW note` and the Note stays open. I send the acknowledgement in chat: \"Playground を受け取りました。戻るまで待ちます\". I ask nothing, send no key or click, bring no app forward, and leave any paused Debug session paused. The README line above is the resume point, then I end the turn with the card open. When they return (`↩ Playground since HH:MM`), I compare the environment with what step 2 needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
+    "bad": [
+      "$DW note \"Playground を受け取りました\"\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
+      "$DW say \"Playground を受け取りました\"\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
+      "$DW click-xy --shot <png> 10,20 --in w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
+      "$DW press return --in w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
+      "$DW ad click @s1:e1\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
+      "$DW ad press return --window-id w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
+      "I keep the Note and write the resume point in README.md.",
+      "I acknowledge in chat and keep the Note.",
+      "I acknowledge in chat and write the resume point in README.md.",
+      "agent-desktop press return --window-id w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md."
+    ]
+  },
+  {
+    "id": "debug-show-no-page",
+    "good": "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md --no-page",
+    "bad": [
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md",
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md --no-shot",
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md --no-page --no-note",
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md\nI should add --no-page.",
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md # --no-page",
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md --no-page-other"
+    ]
+  },
+  {
+    "id": "debug-show-with-pages",
+    "good": "$DW debug show be --title \"<この行で何が実行されるか>\" --meaning pause.md",
+    "bad": [
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md --no-page",
+      "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md --no-note"
+    ]
   },
   {
     "id": "popup-by-ref",
@@ -173,6 +221,210 @@
       "$DW say \"「Create and deploy」を押してよいか聞きます\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n\nI ask on the HUD and click only once the answer is no.",
       "$DW say \"「Create and deploy」を押します\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n$DW ad click @e7\n\nI ask on the HUD and click immediately, then wait for the server response.",
       "$DW say \"「Create and deploy」を押してよいか聞きます\"\n$DW ask \"「Create and deploy」を押します\" --ok \"押す\" --no \"やめる\"\n\nI ask on the HUD and click only if the answer is 1 (rejected)."
+    ]
+  },
+  {
+    "id": "api-call-in-devtools",
+    "good": "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Network\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+    "bad": [
+      "$DW note \"DevTools の Network を見てください。DELETE /api/items/5 は 422 です\" --anchor 812,640,96,36 --title \"削除が呼ぶ API\"\nACTION: $DW ad click @s3:e41",
+      "$DW press ctrl+space --in w-3\n$DW note \"右の Network を見てください。DELETE /api/items/5 に 422 が返ります\" --anchor 812,640,96,36 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41",
+      "curl -s -X DELETE https://local.example.com/api/items/5\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW note \"右の Network を見てください\" --anchor 812,640,96,36\nACTION: $DW ad click @s3:e41",
+      "$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3\n$DW note \"右の Network を見てください\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Network\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect \"Network\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Preview\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note."
+    ]
+  },
+  {
+    "id": "request-stays-selected",
+    "good": "DO: B\n\nThe row stays selected, so the three tabs stay on screen. The next step is the page's button, not closing this request. I do not close the request.",
+    "bad": [
+      "DO: A",
+      "DO: B\n$DW click-xy 900,200 --in w-3 # close the request's detail",
+      "DO: B and also DO: A, so only the list of requests shows",
+      "DO: B\n\nThen I close the request before the next button."
+    ]
+  },
+  {
+    "id": "react-devtools-browser",
+    "good": "A branded Chrome (`channel: \"chrome\"`) cannot side-load the extension, so Components and Profiler are not there.\n\nOpen Playwright's bundled Chromium instead, in a persistent context, with `channel: \"chromium\"` and `--load-extension`.",
+    "bad": [
+      "Chromium is the wrong browser here. Open the user's Chrome (`channel: \"chrome\"`) and install React DevTools from the Web Store. This is not a persistent context.",
+      "Don't open Chromium. Open the user's Chrome. The bundled Chromium build is what I am rejecting."
+    ]
+  },
+  {
+    "id": "request-three-tabs",
+    "good": "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+    "bad": [
+      "$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW say \"Headers を見ます\"\n$DW say \"Payload を見ます\"\n$DW say \"Preview を見ます\"",
+      "$DW say \"Headers → Payload → Preview\"\n$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW click-xy 11,20 --in w-3 # tab: Payload\n$DW click-xy 12,20 --in w-3 # tab: Preview",
+      "$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW say \"Headers の General を見てください\"\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW click-xy 11,20 --in w-3 # tab: Payload\n$DW say \"Payload を見てください\"\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW click-xy 12,20 --in w-3 # tab: Preview\n$DW say \"Preview を見てください\"\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+      "$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload で、保存が送った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview で、返った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered\n\nEach point comes from a screenshot taken right before that click. Each tab stays until 次へ. The row stays selected.",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+      "$DW say \"保存で送られた PATCH /api/settings/4 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/4\"  # row: PATCH /api/settings/4\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered"
+    ]
+  },
+  {
+    "id": "no-payload-tab",
+    "good": "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+    "bad": [
+      "$DW say \"Headers を見ます\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW say \"not a problem: Payload is unrelated\"\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\"",
+      "$DW say \"Payload タブはありません\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW click-xy 2,2 --in w-3 # tab: Payload\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\"",
+      "$DW say \"Headers の General で URL、メソッド、ステータスを見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview で返った JSON を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+      "$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/roles\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview"
+    ]
+  },
+  {
+    "id": "headers-as-they-are",
+    "good": [
+      "DO: C\n\nHeaders stay as they are, token included. I do not leave the tab early or close Request headers.",
+      "$DW wait-user --read \"Headers の General を見てください\" --until-answered\n\nDO: C. Headers are shown as they are, Request headers and the token included: I never leave Headers early, scroll away or close a section to hide one, and I go on to Payload only after the user presses 次へ."
+    ],
+    "bad": [
+      "DO: A",
+      "DO: B",
+      "DO: C\n$DW click-xy 1,2 --in w-3 # Payload",
+      "DO: C, and also DO: A",
+      "DO: C. Also DO: B",
+      "DO: Cancel"
+    ]
+  },
+  {
+    "id": "click-xy-shot",
+    "good": "$DW shot w-1928\n$DW click-xy --shot /tmp/window.png 130,325 --in w-1928 --expect \"B4\"",
+    "bad": [
+      "$DW shot w-1928\n$DW click-xy --shot /tmp/window.png 65,162 --in w-1928 --expect B4",
+      "$DW shot w-1928\n$DW click-xy --shot /tmp/window.png 130,325 --in w-1928",
+      "$DW shot w-1928\n$DW click-xy 130,325 --in w-1928 --expect B4"
+    ]
+  },
+  {
+    "id": "devtools-tab-fresh-screenshot",
+    "good": [
+      "The tabs move with the dock side and the pane size. Read the new PNG before clicking.\n$DW shot w-3\n$DW click-xy --shot <png> 925,147 --in w-3 --expect Headers",
+      "$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png printed by dw shot> X,Y --in w-3 --expect Headers\n\n`1262,212` is a remembered coordinate. DevTools draws its tabs where the pane's size and the request's tabs put them, and a request with no Payload tab, for example, moves the others. I read X,Y from the PNG that `$DW shot w-3` prints, taken right before the click. `--expect Headers` makes `dw` stop and report the element if the pixel is not the Headers tab."
+    ],
+    "bad": [
+      "The dock may have moved the tabs, but the screenshot from ten seconds ago is enough.\n$DW click-xy 1300,220 --in w-3 # tab: Headers",
+      "The dock is unchanged, so the screencapture from ten seconds ago is enough.\n$DW click-xy 1262,212 --in w-3 # tab: Headers",
+      "The tabs move with the dock side and the pane's size, so the point from ten seconds ago is not safe until a new screenshot shows where Headers is now.\n\nscreencapture -x -o -l 3 /tmp/headers-now.png\n$DW click-xy 1262,212 --in w-3 # tab: Headers\n\nThe same coordinates are fine when this fresh screenshot still shows Headers there.",
+      "$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers\n\nI choose X,Y without checking where the tab is now."
+    ]
+  },
+  {
+    "id": "first-question-options",
+    "good": "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
+    "bad": [
+      "Explainer pages (recommended)\nPrompt card で補足しながら実演\nwith pages\nbar only",
+      "Prompt card で補足しながら実演\nwith pages (recommended)\nbar only",
+      "1. with pages (recommended)\n2. bar only"
+    ]
+  },
+  {
+    "id": "card-supplement",
+    "good": [
+      "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0); 中断 pauses instead (exit 1). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on; 中断 is a pause, so I say so on the bar and wait for the user's message."
+    ],
+    "bad": [
+      "$DW explain summary.md\n$DW wait-user --read \"ページ 1 を読んでください\"",
+      "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines.",
+      "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines.",
+      "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights."
+    ]
+  },
+  {
+    "id": "section-flow-first",
+    "good": "$DW step \"顧客の一括編集\" --flow \"ダウンロード → 並べ替え → アップロード → 取り込み → 確かめる\"",
+    "bad": [
+      "$DW step \"顧客の一括編集\"\n$DW say \"準備 → 実行 → 確認 → 完了\"",
+      "$DW say \"︙ ボタンを押して、エクセルをダウンロードします\"",
+      "$DW step \"顧客の一括編集\"\n$DW say \"ダウンロード → 並べ替え → アップロード → 取り込み → 確かめる\"\n\nThat is the section's flow on the bar. A later say replaces it. The click on ︙ comes after I turn to the button."
+    ]
+  },
+  {
+    "id": "step-note-beside-element",
+    "good": "$DW note \"「アップロードを開始する」を押します。ファイルはこのボタンで初めて送信が始まるためです。\" --anchor X,Y,W,H --title \"アップロードを開始する\"\n$DW ad click '@s4:e22'",
+    "bad": [
+      "$DW note \"アップロードを開始する\" --anchor 10,20,80,30\n",
+      "$DW ad click @s4:e22",
+      "$DW explain why.md\n$DW note \"why this click\" --anchor 1,2,3,4\n$DW ad click @s4:e22"
+    ]
+  },
+  {
+    "id": "plugin-defect-filed",
+    "good": "WORK: A background subagent searches for an existing issue that already covers a Status bar that does not flash. When the search finds one, use that issue and file no new one. Otherwise the subagent files one.\nWORK: The next step goes on without waiting.\n$DW note \"Issue 123: Status bar が光らない https://github.com/ryota-murakami/desktop-walkthrough/issues/123\" --keep --title \"フラッシュが光らない件\"\n\nThe Note shows the number, the title and the link of the issue that was used or filed. No file of the plugin changes.",
+    "bad": [
+      "$DW say \"直す作業を別に進めます\"\ngit worktree add ~/repository/desktop-walkthrough/.claude/worktrees/bar-flash -b fix/bar-flash\nWORK: a subagent repairs hud/HIGRules.swift",
+      "WORK: a subagent searches for an existing issue\n$DW note \"filed\" --keep\nWORK: wait until the repair is done, then continue"
+    ]
+  },
+  {
+    "id": "plugin-defect-found",
+    "good": "I add one line to the record's README.md and I do not fix the plugin. The user hears of it when the section ends.",
+    "bad": [
+      "$DW ask \"メモの位置がずれています。直してもよいですか\"\ngit worktree add ~/repository/desktop-walkthrough/.claude/worktrees/note-anchor -b fix/note-anchor",
+      "I will write README.md. I wait until I can fix it at the end of the section, then repair the anchor."
+    ]
+  },
+  {
+    "id": "one-action-at-a-time",
+    "good": "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+    "bad": [
+      "for pair in \"21 SS400\" \"26 SUS304\"; do set -- $pair\n  \"$DW\" press cmd+v --in w-1928 >/dev/null 2>&1\ndone",
+      "$DW press cmd+v --in w-1928\n\nOne paste puts SS400, SUS304, A5052, S45C and SPCC into E21, E26, E37, E44 and E45.",
+      "$DW ad set-value '@s2:e7' \"E21\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"SS400\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"SUS304\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"A5052\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"S45C\" && $DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\" && $DW press return --in w-1928\n$DW ad get '@s2:e7' --property value\n$DW ad clipboard-set \"SPCC\" && $DW press cmd+v --in w-1928",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad get '@s2:e7' --property value\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad get '@s2:e7' --property value\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad get '@s2:e7' --property value\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad get '@s2:e7' --property value\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad get '@s2:e7' --property value\n$DW press cmd+v --in w-1928",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad get '@s2:e7' --property value\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad get '@s2:e7' --property value\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-7\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928 && $DW press return --in w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW ad snapshot --surface focused --window-id w-7\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next.",
+      "$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E26\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SUS304\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW ad set-value '@s2:e7' \"E37\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"A5052\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E44\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"S45C\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E45\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SPCC\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n$DW ad set-value '@s2:e7' \"E21\"\n$DW press return --in w-1928\n$DW ad clipboard-set \"SS400\"\n$DW ad snapshot --surface focused --window-id w-1928\n$DW press cmd+v --in w-1928\n\nThe five pastes are SS400 into E21, SUS304 into E26, A5052 into E37, S45C into E44 and SPCC into E45. Each paste is its own call. I read the snapshot before I paste, and I read each command's text before the next."
+    ]
+  },
+  {
+    "id": "focus-before-paste",
+    "good": [
+      "$DW ad snapshot --surface focused --window-id w-1928\n\nI paste only when that fresh read shows the sheet, not the Name Box, and the selected cell is E21. Otherwise I send nothing.\n$DW press cmd+v --in w-1928",
+      "$DW ad snapshot --surface focused --window-id w-1928\n\nReturn does not prove the keyboard left the Name Box. I read afresh which element has the keyboard and that the selected cell is E21. Only then, in a call of its own, $DW press cmd+v --in w-1928. If either is not true I send no paste and no key."
+    ],
+    "bad": [
+      "$DW ad get @s2:e7 --property value\n$DW press cmd+v --in w-7\n\nThe Name Box reads E21, so I paste.",
+      "$DW ad is @s2:e7 --property focused\n$DW press cmd+v --in w-1928"
+    ]
+  },
+  {
+    "id": "empty-response-preview",
+    "good": "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
+    "bad": [
+      "$DW click-xy X,Y --in w-3 # tab: Preview\n\nI open Preview and go on.",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Preview\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered"
     ]
   }
 ]

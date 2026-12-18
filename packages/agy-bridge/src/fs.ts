@@ -200,8 +200,6 @@ export interface PreToolHudWrite {
   /** Tool call identifier from Antigravity hook payload, used to pop matching call from `bridge/tool-running`. */
   toolCallId?: string
   toolClass?: string
-  statusText?: string
-  checkAskAbsent: boolean
 }
 
 /** Result of a `bridge.lock`-protected `PreToolUse` ownership/Stop/typing check and optional HUD stamp. */
@@ -215,9 +213,9 @@ use JSON::PP qw(decode_json encode_json);
 use Time::HiRes qw(stat time);
 binmode(STDIN, ':raw');
 my ($lock_p, $owner_p, $harness_p, $gen_p, $stop_p, $control_p, $control_off_p, $state_p,
-    $alive_p, $typing_p, $ask_p, $tool_at_p, $tool_class_p, $tool_running_p, $status_p,
+    $alive_p, $typing_p, $tool_at_p, $tool_class_p, $tool_running_p,
     $exp_owner, $exp_gen, $now_ms, $stale_ms, $use_live_clock, $check_typing,
-    $write_hud, $lock_timeout_sec, $tool_call_id, $tool_class, $has_status, $check_ask) = @ARGV;
+    $write_hud, $lock_timeout_sec, $tool_call_id, $tool_class) = @ARGV;
 sub read_trim {
   my ($f) = @_;
   open(my $fh, '<:raw', $f) or return '';
@@ -355,19 +353,13 @@ exit 43 if $hud_alive && $check_typing eq '1' && -e $typing_p;
 exit 0 unless $hud_alive;
 atomic_write($tool_at_p, $now_ms);
 atomic_write($tool_class_p, $tool_class) if $tool_class ne '';
-if ($has_status eq '1' && ($check_ask ne '1' || !-e $ask_p)) {
-  local $/;
-  my $status_bytes = <STDIN>;
-  $status_bytes = '' unless defined $status_bytes;
-  atomic_write($status_p, $status_bytes);
-}
 exit 0;
 `
 
 /**
  * Revalidate ownership, generation, stop state, heartbeat age, and optional typing flag under a
- * deadline-bounded kernel `flock(2)` on `bridge.lock`, then optionally stamp `tool-at`, `tool-class`,
- * and `status.txt`.
+ * deadline-bounded kernel `flock(2)` on `bridge.lock`, then optionally stamp `tool-at` and `tool-class`.
+ * A tool call does not write `status.txt`.
  *
  * Returns `'stopped'` only when Stop is active for the still-owning `(owner, watch.gen)` pair,
  * `'stale_owner'` after a takeover, `'typing'` when a GUI tool must return to its bounded wait,
@@ -376,7 +368,6 @@ exit 0;
 export function commitPreToolHudState(p: BridgePaths, write: PreToolHudWrite): PreToolCommitResult {
   fs.mkdirSync(p.bridge, { recursive: true })
   const writeHud = write.writeHud !== false
-  const hasStatus = writeHud && write.statusText !== undefined
   const lockTimeoutSec =
     typeof write.lockTimeoutSec === 'number' &&
     Number.isFinite(write.lockTimeoutSec) &&
@@ -399,11 +390,9 @@ export function commitPreToolHudState(p: BridgePaths, write: PreToolHudWrite): P
         p.state,
         p.alive,
         p.typing,
-        p.ask,
         p.toolAt,
         p.toolClass,
         p.toolRunning,
-        p.status,
         write.expectedOwner,
         write.expectedGen,
         String(write.nowMs),
@@ -414,11 +403,9 @@ export function commitPreToolHudState(p: BridgePaths, write: PreToolHudWrite): P
         String(lockTimeoutSec),
         write.toolCallId ?? '',
         write.toolClass ?? '',
-        hasStatus ? '1' : '0',
-        write.checkAskAbsent ? '1' : '0',
       ],
       {
-        input: hasStatus ? Buffer.from(write.statusText!, 'utf8') : Buffer.alloc(0),
+        input: Buffer.alloc(0),
         stdio: ['pipe', 'ignore', 'pipe'],
         ...(lockTimeoutSec > 0 ? { timeout: (lockTimeoutSec + 2) * 1000 } : {}),
       },

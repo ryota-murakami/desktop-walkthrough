@@ -206,8 +206,26 @@ extension HUD {
         }
     }
 
-    /// Show the pending question (if any); hide it once answered or withdrawn.
-    func updateAsk() {
+    /// The line of the card on screen, when that card carries one.
+    ///
+    /// Called by `refresh` just after `updateAsk`. A second read of `ask.json` could give the
+    /// Status bar the instructions for a different card from the one whose buttons are visible.
+    ///
+    /// @returns The card's `line`, or nil when no card is open or the card has no line.
+    func openCardLine() -> String? {
+        guard !askID.isEmpty, let stored = askBarLine, stored.id == askID else { return nil }
+        return stored.line
+    }
+
+    /// Show the pending question, or hide it once answered or withdrawn.
+    ///
+    /// Card actions call `refresh()` so a replacement updates the buttons, Status bar and
+    /// VoiceOver announcement together, even between timer ticks.
+    ///
+    /// @returns True only when this call announced a question. HUD.refresh uses that fact to
+    ///   keep a handoff in the same refresh from interrupting the question (issue 154).
+    @discardableResult
+    func updateAsk() -> Bool {
         let stopped = isStopOn()
         // Stop ends the question, as it ends dw's wait for it: the card goes with its ask.json
         if stopped, !askID.isEmpty { withdrawAskAtStop() }
@@ -216,7 +234,7 @@ extension HUD {
             let oldID = askID
             if !oldID.isEmpty { askNotifier.cancel(askID: oldID) }
             if askPanel.isVisible { askPanel.orderOut(nil) }
-            askID = ""; askStamp = nil
+            askID = ""; askStamp = nil; askBarLine = nil
             askIsReadingCard = false
             askPlaygroundSince = nil
             askSummoned = false
@@ -232,14 +250,15 @@ extension HUD {
             askNotifiedID = nil
             raiseAsk()
             setAskButton(shown: false)
-            return
+            return false
         }
+        var announced = false
         let stamp = mtime(askPath)
         if stamp != askStamp {
             askStamp = stamp
             guard let data = FileManager.default.contents(atPath: askPath),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let id = obj["id"] as? String, let text = obj["text"] as? String else { return }
+                  let id = obj["id"] as? String, let text = obj["text"] as? String else { return false }
             // A new question is on top again, whatever the last one was sent behind or put away, and
             // no longer on the desktop the last one was called to
             if id != askID {
@@ -257,6 +276,8 @@ extension HUD {
                 }
             }
             askID = id
+            // A card without a line (one written before this field) leaves the bar on status.txt
+            if let line = obj["line"] as? String { askBarLine = (id, line, false) } else { askBarLine = nil }
             // A question that stands alone appears where the user is looking; a card still open on
             // another desktop comes along. One with a page goes where the page is (see below)
             if askStage == nil, askPanel.isOnAnotherSpace { askPanel.orderOut(nil) }
@@ -280,12 +301,20 @@ extension HUD {
             rebuildAskExtras((obj["buttons"] as? [String]) ?? [])
             askSize = layoutAsk()
             if settings.isOn("ask.sound") { NSSound(named: "Glass")?.play() }
-            // Drop any held give-back line so the question announcement (which already signals waiting)
-            // never cuts the give-back short for VoiceOver
+            // A question arriving during the handoff delay replaces the pending announcement.
             pendingGiveBack = nil
-            // A question is one of the few changes worth saying aloud
-            if !hudHidden { announce("確認：" + text) }
+            if !hudHidden {
+                askBarLine?.announced = true
+                announce("確認：" + text)
+                announced = true
+            }
         }
+        updateAskPlacement()
+        return announced
+    }
+
+    /// Follow the current page and desktop on each updateAsk call, even when the question has not changed.
+    private func updateAskPlacement() {
         guard !askID.isEmpty else { return }
         // Never move the prompt while a mouse button is down: that would fight the user's drag
         if askPanel.isVisible, NSEvent.pressedMouseButtons & 1 == 1 { return }
@@ -428,7 +457,7 @@ extension HUD {
         askRevealed = true
         askRevealArmed = true
         raiseAsk()
-        updateAsk()
+        refresh()
     }
 
     /// Bring the open Prompt card onto the user's current desktop (e.g. when clicking a system notification).
@@ -445,7 +474,7 @@ extension HUD {
         }
         raiseAsk()
         askPanel.orderFrontOnActiveSpace()
-        updateAsk()
+        refresh()
     }
 
     /// The hand button on the bar, a toggle like the book and chat buttons. Not lit (the question
@@ -491,7 +520,7 @@ extension HUD {
             askPutAway = true
             askPinnedOpen = false
         }
-        updateAsk()
+        refresh()
     }
 
     /// Lay the card out for the current question: one row when everything fits in

@@ -2,7 +2,7 @@
 // `typing` file, status line and Mirror button, on the check's clock. The box is the HUD's own text view (issue 98):
 // the check makes it the Mirror's first responder and puts text into it without a key, and the key window is the
 // check's (`HUD.mirrorIsKey`), so the scratch HUD never takes the keyboard from the user's app (W100, W101, W103 to
-// W105, W115, W116). W102 held the older message box that was hidden under the page; it went when one box took
+// W105, W115, W116, W184 and W185). W102 held the older message box that was hidden under the page; it went when one box took
 // the place of both. Real clicks and keys on the real box are hud-mirror-pointer-check's.
 import AppKit
 
@@ -44,7 +44,7 @@ extension ActingCheck {
         hud.inputBox.textView.insertText(text, replacementRange: NSRange(location: 0, length: (hud.inputBox.text as NSString).length))
     }
 
-    /// W100, W101, W103 to W105, W115, W116 and W184.
+    /// W100, W101, W103 to W105, W115, W116, W184 and W185.
     func phaseMirrorDraft() {
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
@@ -168,6 +168,44 @@ extension ActingCheck {
             boxKeyboard(false, window: window)
             expect.isTrue(!exists(typingPath) && hud.mirror.ignoresMouseEvents && hud.mirror.alphaValue == 0,
                           found: draftSeen(), expected: "the Mirror steps aside before the click can proceed")
+        }
+
+        // Value: protects=issue 108, a refresh made the Input box wait for the window server on a busy Mac
+        //   fails_when=the CLI keeps default QoS for the UI or raises the visible bar on every typing refresh
+        //   seam=the main thread's requested class and the window server's order of two panels at the same level
+        //   no_claim=key latency under load (scripts/hud-typing-bench measures it)
+        report.test("W185", "typing gets user-interactive QoS and a visible Status bar keeps its place until the keyboard leaves the Input box") { expect in
+            // Arrange a second panel beside the bar, where it cannot cover a control.
+            boxKeyboard(true, window: window)
+            hud.refresh()
+            let marker = NSPanel(contentRect: NSRect(x: hud.panel.frame.minX, y: hud.panel.frame.minY - 2, width: 1, height: 1),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            marker.level = .statusBar
+            marker.ignoresMouseEvents = true
+            marker.orderFrontRegardless()
+            defer { marker.orderOut(nil) }
+            func order() -> [Int] {
+                (NSWindow.windowNumbers() ?? []).map(\.intValue).filter { $0 == marker.windowNumber || $0 == hud.panel.windowNumber }
+            }
+            let before = order()
+
+            // Act
+            hud.refresh()
+            let whileTyping = order()
+            let qos = qos_class_self()
+            hud.panel.orderOut(nil)
+            hud.refresh()
+            let restored = hud.panel.isVisible
+            marker.orderFrontRegardless()
+            boxKeyboard(false, window: window)
+            hud.refresh()
+
+            // Assert
+            expect.equal(qos.rawValue, QOS_CLASS_USER_INTERACTIVE.rawValue, "the Input box's main thread QoS")
+            expect.equal(before, [marker.windowNumber, hud.panel.windowNumber], "the order before the refresh")
+            expect.equal(whileTyping, [marker.windowNumber, hud.panel.windowNumber], "the order while typing")
+            expect.equal(restored, true, "the refresh restores an ordered-out bar even while typing")
+            expect.equal(order(), [hud.panel.windowNumber, marker.windowNumber], "the order after focus leaves")
         }
 
         // W105. Value: protects=issue 77: a sent Prompt lowers typing at once: the box is empty and has given the

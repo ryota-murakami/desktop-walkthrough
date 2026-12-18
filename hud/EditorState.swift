@@ -1,4 +1,4 @@
-// The HUD program's windowless modes for `dw code` (issue 76): what an IDE's window says about its
+// The HUD program's windowless modes for `dw click-xy` and `dw code`: what an IDE's window says about its
 // editors through accessibility, and the rectangle of a selection read from a capture of the window.
 // They start no HUD, open no window and touch no state folder: hud/main.swift calls
 // {@link runEditorModeIfAsked} before anything else, and it ends the process when it ran a mode.
@@ -7,6 +7,9 @@ import ApplicationServices
 
 /// Run a windowless mode when the first argument asks for one, and end the process.
 ///
+/// - `StatusHUD --element-at <x> <y> <w-ID> <pid>`: print the AX name under the screen point for
+///   `dw click-xy --expect`. Exit 1 when AX cannot name the element or 2 when the
+///   element cannot be tied to the focused window at that point.
 /// - `StatusHUD --editor-state <pid> [<title>]`: one line of JSON about the front window of that app, or about its
 ///   window with that title when one is given (another window of the app may be in front by now): the role
 ///   of the focused element, and every text area with a selection, whatever has the focus, with its
@@ -28,6 +31,29 @@ func runEditorModeIfAsked() {
     let arguments = CommandLine.arguments
     guard arguments.count > 1 else { return }
     switch arguments[1] {
+    case "--element-at":
+        guard arguments.count == 6, let x = Float(arguments[2]), let y = Float(arguments[3]),
+              arguments[4].hasPrefix("w-"), let window = UInt32(arguments[4].dropFirst(2)), window > 0,
+              let pid = pid_t(arguments[5]), pid > 0 else { editorModeUsage() }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 2)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, x, y, &hit) == .success, let hit else { exit(1) }
+        guard let name = clickTargetName({ axValue(hit, $0) as? String }) else { exit(1) }
+        var hitPID: pid_t = 0
+        guard AXUIElementGetPid(hit, &hitPID) == .success, let screen = NSScreen.screens.first else { exit(2) }
+        let app = AXUIElementCreateApplication(pid)
+        let owner = axValue(hit, kAXWindowAttribute)
+        let focused = axValue(app, kAXFocusedWindowAttribute)
+        // This mode exits before main starts AppKit. Without an application the window lookup returns 0.
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        // AX uses the top left of the primary display. AppKit uses its bottom left.
+        let point = NSPoint(x: CGFloat(x), y: screen.frame.maxY - CGFloat(y))
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard clickTargetMatches(window: Int(window), pid: pid, hitPID: hitPID, hitWindow: owner,
+                                 focusedWindow: focused, windowAtPoint: number) else { exit(2) }
+        print(name)
+        exit(0)
     case "--editor-state":
         guard arguments.count == 3 || arguments.count == 4, let pid = pid_t(arguments[2]) else { editorModeUsage() }
         exit(printEditorState(pid: pid, title: arguments.count == 4 ? arguments[3] : nil))
@@ -42,8 +68,28 @@ func runEditorModeIfAsked() {
     }
 }
 
+/// Check the AX owner and the visible window before --element-at accepts a name.
+/// A panel can share both a process and a control name with the focused window.
+func clickTargetMatches(window: Int, pid: pid_t, hitPID: pid_t, hitWindow: AnyObject?,
+                        focusedWindow: AnyObject?, windowAtPoint: Int) -> Bool {
+    guard windowAtPoint == window, hitPID == pid, let hitWindow, let focusedWindow else { return false }
+    return CFEqual(hitWindow, focusedWindow)
+}
+
+/// Read the AX name at the click point for --element-at before dw checks --expect.
+/// The callback asks only for attributes needed to identify the target.
+func clickTargetName(_ read: (String) -> String?) -> String? {
+    for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
+        if let name = read(key), !name.isEmpty { return name }
+    }
+    // Static text can publish its name as a value. A field's contents never name the field.
+    guard read(kAXRoleAttribute) == kAXStaticTextRole,
+          let value = read(kAXValueAttribute), !value.isEmpty else { return nil }
+    return value
+}
+
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
     exit(64)
 }
 

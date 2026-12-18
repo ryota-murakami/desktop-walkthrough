@@ -264,7 +264,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var placementAnchor: NSRect?
     /// What the status bar says for 4 s after a sixth kept Note closed the oldest, from when, on
     /// {@link NotePopup.clock}, and the time `status.txt` was last written then.
-    private var notice: (text: String, since: TimeInterval, statusStamp: Date?)?
+    private var notice: (text: String, since: TimeInterval, statusStamp: Date?, askStamp: Date?)?
     /// The open Note's selection, for Command-C (see {@link PageSelection}).
     private(set) lazy var selection = PageSelection(panel: panel, webView: webView)
     /// "理解した" was pressed in the open Note: its id and title.
@@ -413,7 +413,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             guard let arrival = note(id), rows.contains(where: { $0.id == id }) else { continue }
             announce(NoteRule.arrivalAnnouncement(of: arrival.row, in: rows))
             if let closed = arrival.closed {
-                notice = (NoteRule.oldestClosedLine(title: closed), clock(), mtime(statusPath))
+                notice = (NoteRule.oldestClosedLine(title: closed), clock(), mtime(statusPath), mtime(askPath))
             }
         }
     }
@@ -636,7 +636,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func noticeLine() -> String? {
         guard let notice else { return nil }
         // A narration replaces it sooner; the time is up otherwise
-        guard mtime(statusPath) == notice.statusStamp, clock() - notice.since < NoteRule.noticeSeconds else {
+        // A narration, or a card that opens, replaces the notice. The card's time is the file's, not the HUD clock.
+        guard mtime(statusPath) == notice.statusStamp, mtime(askPath) == notice.askStamp,
+              clock() - notice.since < NoteRule.noticeSeconds else {
             self.notice = nil
             return nil
         }
