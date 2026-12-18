@@ -2330,6 +2330,35 @@ test('the last completed turn gives the Status bar its idle time', async ($, on)
   expect(Number(h.readFile(idle))).toBeGreaterThanOrEqual(start)
 })
 
+// Value: protects=narration arriving while a queued Prompt finishes clearing Stop;
+//   fails_when=idle-since uses the later disk write time; no_claim=HUD refresh latency
+test('a delayed Stop update for the next Prompt cannot hide narration after turn completion', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+  h.writeFile(h.bridge + '/control.offset', '0')
+  h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"stop"}\n')
+  h.writeFile(h.bridge + '/stop', 'on')
+  await $.prompt.submit({ text: 'queued' } as never)
+  let writingAt = 0
+  h.writeBlocker.set(async (path, text) => {
+    if (path !== h.bridge + '/stop' || text !== 'off') return
+    writingAt = Date.now()
+    h.writeFile(h.home + '/status.txt', '注文を確認しました', writingAt)
+    // Let the clock pass the time on the newer status before completing the write.
+    const wait = (globalThis as unknown as GlobalTimers).setTimeout
+    if (wait) await new Promise<void>((resolve) => wait(resolve, 10))
+  })
+
+  // Act
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert
+  expect(writingAt).toBeGreaterThan(0)
+  expect(Number(h.readFile(h.bridge + '/idle-since'))).toBeLessThanOrEqual(writingAt)
+})
+
 // Value: protects=bridge/tool-running is written before next(e) in tool.run and removed after next(e) returns;
 //   fails_when=tool-running is absent during execution or left behind after completion;
 //   no_claim=real Claude Code tool dispatch timing

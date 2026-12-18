@@ -1686,6 +1686,8 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    // A queued Prompt can need several writes to clear Stop. Keep newer narration ahead of this turn.
+    const endedAt = Date.now()
     const done = await next(e)
     if (e.agentId === undefined) {
       const queued = S.queuedPrompt
@@ -1710,12 +1712,10 @@ export const register: Register = on => {
           S.pendingPrompts.delete(queued.boundary)
         }
       }
-      const endedAt = Date.now()
       if (await isActive($)) {
         const p = await paths($)
         await syncToolRunning($, p)
         await writeState($)
-        // Narration that arrives during the file writes must still win over this idle time.
         await $.fs.write(p.bridge + '/idle-since', String(endedAt)).catch(() => undefined)
         await syncFeed($).catch(() => undefined)
       }
