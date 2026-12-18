@@ -666,6 +666,8 @@ fi
 i=1
 while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
   if [ "$session" = 1 ]; then
+    # A repeated name must start a fresh record. A resume would time the old page as the first page.
+    export DW_CONFIG="$scratch/config/run-$i"
     # Keep the session pids in the shell handling INT and TERM.
     if session_run "run-$i" > "$scratch/measurement"; then
       sed "s/^/run-$i\t/" "$scratch/measurement" >> "$out/bench.tsv"

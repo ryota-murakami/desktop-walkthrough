@@ -8341,6 +8341,38 @@ else
 fi
 rm -rf "$marker_home" "$marker_stub" "$marker_touched"
 
+# Value: protects=issue 80: two sessions that choose the same name both start a new record;
+#   fails_when=dw go finds an earlier run's journal and restores its pages as the first page;
+#   seam=the bench loop calls dw's cmd_go through a stand-in session; no_claim=rendering or model latency
+# Arrange: let cmd_go choose between a new journal and a resume without starting a HUD.
+bench_records="$scratch/bench-records"
+mkdir -p "$bench_records"
+cat > "$bench_records/request" <<'EOF'
+source "$1"
+doctor_tools() { :; }
+hud_build() { :; }
+vendor_present() { :; }
+cmd_start() { record_init "$RECORDS/$2" && echo started; }
+cmd_resume() { echo resumed; }
+cmd_go demo
+EOF
+sed -n '/^i=1$/,/^done$/p' scripts/dw-bench > "$bench_records/loop"
+# Act: each child inherits the same environment as a session in the real loop.
+bench_starts=$(
+  export DW_CONFIG="$bench_records/config"
+  session_run() { /bin/bash "$bench_records/request" "$scratch/dwlib"; }
+  # shellcheck source=/dev/null
+  session=1 runs=2 failed=0 out="$bench_records" source "$bench_records/loop"
+  cat "$bench_records/bench.tsv"
+)
+# Assert
+if [ "$bench_starts" = $'run-1\tstarted\nrun-2\tstarted' ]; then
+  pass "two benchmark sessions that choose the same name both start a new record"
+else
+  fail "dw go in two benchmark sessions with the same name: $bench_starts"
+fi
+rm -rf "$bench_records"
+
 # Value: protects=issue 80: a session that never answers is ended with its group when the first card's limit is
 #   hit, no HUD of the bench is left, and the bench ends with 1;
 #   fails_when=the stand-in is still running after the bench, a StatusHUD the bench started is still running, or
