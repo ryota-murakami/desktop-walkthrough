@@ -1807,6 +1807,50 @@ test('a Stop pressed after a Mirror Prompt stays on when only the switch reaches
   expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}').offset).toBe(29)
 })
 
+// Value: protects=the press recorded before the inbox poll captured its boundary (#83);
+// fails_when=an older Prompt clears a newer Stop or writes a lift cursor past it;
+// seam=the control poll misses one tick and stop-at is missing or stale; no_claim=OS lock timing
+for (const [at, name] of [
+  [201, 'a Stop newer than the Prompt stays on when stop-at is missing and the control poll is late'],
+  [200, 'a simultaneous Stop stays on when stop-at is stale and the control poll is late'],
+  [199, 'a Prompt lifts a strictly earlier Stop even when the control poll is late'],
+] as const) {
+  test(name, async ($, on) => {
+    // Arrange
+    const h = await setupBridgeHarness($, on)
+    await h.clock.advance(600)
+    const control = h.bridge + '/control.jsonl'
+    h.appendFile(h.bridge + '/inbox.jsonl', '{"at":200,"text":"continue"}\n')
+    h.appendFile(control, JSON.stringify({ cmd: 'stop', at }) + '\n')
+    if (at === 200) h.writeFile(h.bridge + '/stop-at', '100')
+    h.writeFile(h.bridge + '/stop', 'on')
+    let delayed = false
+    h.statBlocker.set(async (path) => {
+      if (path !== control || delayed) return
+      delayed = true
+      throw new Error('EIO')
+    })
+
+    // Act
+    await h.clock.advance(100)
+    const flag = h.readFile(h.bridge + '/stop')
+    const lift = h.readFile(h.bridge + '/lift.cursor.sess-15.json')
+    await h.clock.advance(200)
+
+    // Assert
+    expect(delayed).toBe(true)
+    expect(h.submitted).toEqual(['continue'])
+    expect(flag).toBe(at >= 200 ? 'on' : 'off')
+    expect(h.readFile(h.bridge + '/stop')).toBe(flag)
+    if (at >= 200) {
+      expect(lift).toBeUndefined()
+      expect(JSON.parse(h.readFile(h.bridge + '/ack') ?? '{}').kind).toBe('control')
+    } else {
+      expect(JSON.parse(lift ?? '{}').offset).toBe(byteLength(h.readFile(control) ?? ''))
+    }
+  })
+}
+
 // Value: protects=issue 83, a typed Prompt resumes only a strictly earlier Stop
 //   fails_when=a tie clears Stop or the later Prompt cannot resume; no_claim=clock changes on this Mac
 test('a Mirror Prompt leaves a simultaneous Stop on and lifts an earlier Stop', async ($, on) => {

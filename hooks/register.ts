@@ -919,9 +919,29 @@ async function writeStopFlag(
   try {
     const ready = await $.process.read({ token })
     if (!('text' in ready) || ready.stream !== 'stdout' || ready.text !== '1') throw new Error('Could not acquire stop.lock')
-    // The HUD may have appended a Stop without its timestamp while we waited for the lock.
-    const pending = await readNewLines($, p.control, through)
-    if (pending.reset || pending.lines.some(item => !item.complete || item.parsed?.cmd === 'stop')) return
+    // The control poll can lag behind the inbox, and stop-at can fail independently of the line.
+    // While a poll is in flight its in-memory offset may already include an unprocessed press.
+    let start = through
+    if (through > 0 && boundary.promptAt !== undefined) {
+      const offset = S.controlAnchoredKey === ownerKey && !S.controlPolling
+        ? S.controlOffset
+        : (await anchorStream($, p, ownerKey, 'control')).offset
+      start = Math.min(through, offset)
+    }
+    const pending = await readNewLines($, p.control, start)
+    if (pending.reset || pending.offset < through) return
+    let activeStopAt: number | undefined
+    for (const item of pending.lines) {
+      if (!item.complete) return
+      if (item.parsed?.cmd === 'stop') {
+        // A Stop past the captured boundary always wins, including one from an older HUD.
+        if (item.endOffset > through) return
+        activeStopAt = typeof item.parsed.at === 'number' ? item.parsed.at : undefined
+      } else if (item.parsed?.cmd === 'resume') {
+        activeStopAt = undefined
+      }
+    }
+    if (activeStopAt !== undefined && boundary.promptAt !== undefined && activeStopAt >= boundary.promptAt) return
     if (String(await $.fs.read(p.stop)).trim() !== 'on') return
     // A blocked HUD still publishes the press time, even if it cannot append a control line.
     const newerPress = async () => {
