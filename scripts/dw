@@ -1623,7 +1623,8 @@ cmd_say() {
     echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
     return 1
   fi
-  local sentence="$*"
+  # Count characters even when a parent process starts dw in the C locale.
+  local LC_ALL=en_US.UTF-8 sentence="$*"
   if [ "${#sentence}" -gt 70 ]; then
     echo "dw say: this line has ${#sentence} characters and the bar shows about 70. The user can open the whole line." >&2
   fi

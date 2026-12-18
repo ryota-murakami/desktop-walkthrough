@@ -336,6 +336,22 @@ else
   fail "dw say puts the line on the status bar (exit $code: $out)"
 fi
 
+# Set the locale in the subshell. A prefix on in_dw alone leaves Bash 3.2 counting in the original locale.
+say_in_c_locale() { LC_ALL=C; cmd_say "$@"; }
+# Value: protects=the Whole line warning for Japanese text in a C locale (#94);
+#   fails_when=dw counts UTF-8 bytes, warns at 70 characters or truncates the line;
+#   no_claim=the width of a particular glyph on the Status bar
+for length in 70 71; do
+  sentence=$(printf '%0*d' "$length" 0 | sed 's/0/口/g')
+  in_dw say_in_c_locale "$sentence"
+  if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/status.txt")" = "$sentence" ] &&
+    { { [ "$length" = 70 ] && [ -z "$out" ]; } || { [ "$length" = 71 ] && [[ "$out" == *"71 characters"* ]]; }; }; then
+    pass "dw say keeps $length Japanese characters and warns only above 70 in the C locale"
+  else
+    fail "dw say with $length Japanese characters in the C locale (exit $code: $out)"
+  fi
+done
+
 # The second status.txt, step and activity-narration were last written, so a refusal that touches one shows.
 # A time in the past: a rewrite in the same second still moves it.
 bar_stamp() { stat -f '%m' "$1"; cksum "$1"; }
