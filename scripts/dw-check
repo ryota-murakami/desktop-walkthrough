@@ -2341,6 +2341,28 @@ for command in ask wait-user gate pause "debug wait" "term check" "ad wait"; do
   else fail "dw $command kept the previous demonstration"; fi
 done
 
+# Value: protects=the Terminal tab of the current Claude Code process (#165)
+#   fails_when=the command chooses a different tty or leaves the old question over the chat
+#   seam=ps and osascript stand in for the process and Terminal, without moving real focus
+# Arrange
+terminal_chat="$scratch/terminal-chat"
+mkdir -p "$terminal_chat/bridge"
+printf '{"id":"previous"}' > "$terminal_chat/ask.json"
+focus_terminal_chat() {
+  ps() { [ "$*" = "-o tty= -p 4242" ] && printf ' ttys023 \n'; }
+  osascript() { [ "$*" = "- /dev/ttys023" ] && printf '802\n'; }
+  cmd_focus_chat
+}
+# Act
+DW_HOME="$terminal_chat" CLAUDE_PID=4242 CLAUDE_CODE_SESSION_ID=terminal-chat in_dw focus_terminal_chat
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "chat in front: Terminal window 802 (ttys023)" ] \
+  && [ ! -e "$terminal_chat/ask.json" ] && grep -q 'ターミナルで答えてください' "$terminal_chat/status.txt"; then
+  pass "dw focus-chat selects the Terminal tab by the Claude Code process's tty and retires the Prompt card"
+else
+  fail "dw focus-chat in Terminal (exit $code): $out"
+fi
+
 # focus-chat: honors gate on stop (exit 130)
 echo on > "$DW_HOME/bridge/stop"
 in_dw bash -c 'source "$1"; hud_alive() { return 0; }; cmd_focus_chat' _ "$scratch/dwlib"
@@ -9275,6 +9297,42 @@ if [ "$doctor_all" = "0:✓ rule files (11 of scripts/rules: the plugin hands th
   pass "dw doctor passes with every rule file there, names one missing outside the plugin without failing, and fails on one of the plugin's own"
 else
   fail "dw doctor's rule files: all there '$doctor_all' | missing outside the plugin '$doctor_outside' | missing in the plugin '$doctor_own'"
+fi
+
+# Value: protects=the order and missing files the Claude Code Bridge reports for dw rules (#101, #165)
+#   fails_when=the shell and the Bridge disagree about which files the agent gets or where ~ points
+#   seam=the actual list and hooks/rules.ts with a home containing only the private notes
+if node --input-type=module -e 'await import("./hooks/rules.ts")' >/dev/null 2>&1; then
+  # Arrange and act. Compare the two readers with identical files and no previous hand-over.
+  HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-rules in_dw cmd_rules
+  listed=$(awk '/^  / { print $1, ($2 == "MISSING" ? "missing" : "present") }' <<< "$out")
+  handed=$(HOME="$scratch/rules-home" node --input-type=module <<'NODE'
+import { existsSync, readFileSync } from 'node:fs'
+import { parseRulesList, rulePath, rulesFor, rulesMessage } from './hooks/rules.ts'
+const list = parseRulesList(readFileSync('scripts/rules', 'utf8'))
+const texts = rulesFor(list, 'claude').map(file => {
+  const path = rulePath(file, process.cwd(), process.env.HOME)
+  return { file, text: existsSync(path) ? readFileSync(path, 'utf8') : undefined }
+})
+const { files, missing } = rulesMessage(texts)
+// Walk the actual message in order, putting the unavailable files back in their slots.
+for (const { file } of texts) {
+  if (missing[0] === file.name) console.log(missing.shift(), 'missing')
+  else console.log(files.shift()?.name, 'present')
+}
+if (files.length || missing.length) process.exitCode = 1
+NODE
+  )
+  handed_status=$?
+  # Assert
+  if [ "$handed_status" = 0 ] && [ "$code" = 0 ] && [ "$listed" = "$handed" ] \
+    && grep -qx 'notes present' <<< "$handed" && grep -qx 'agent-desktop missing' <<< "$handed"; then
+    pass "dw rules and the Claude Code Bridge agree on every rule file in order, including missing files"
+  else
+    fail "dw rules listed '$listed' but the Claude Code Bridge reported '$handed'"
+  fi
+else
+  unchecked "dw rules and the Claude Code Bridge agree on every rule file (this Node does not load hooks/rules.ts)"
 fi
 
 # Value: protects=issue 101: dw and the bridges read scripts/rules the same way, so what dw rules lists is what
