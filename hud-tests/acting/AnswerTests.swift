@@ -115,7 +115,9 @@ extension ActingCheck {
         try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
         let transcript =
             #"{"v":1,"sessionId":"questions","dropped":0,"rows":[{"kind":"tool","tool":"Bash","id":"running","input":{"command":"pwd"},"isRunning":true,"isErrored":false,"isInterrupted":false}]}"#
-        try? transcript.write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+        // The first Transcript is late. A previous Session's file must not delay or accompany the local echo.
+        try? transcript.replacingOccurrences(of: "questions", with: "previous").write(
+            toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
         try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
         try? "Membership".write(toFile: "\(stateDir)/step", atomically: true, encoding: .utf8)
         let reading =
@@ -222,6 +224,7 @@ extension ActingCheck {
         // Bridge poll or are lost on redraw; no_claim=the real model (scripts/delivery-live-check)
         report.test("W209", "three Prompts appear within 200 ms each while tools run and survive redraw") { expect in
             expect.equal(ready, true, "the committed Mirror page is ready")
+            expect.equal(web.webView.isHidden, true, "the feed stays visible until the first Prompt")
             for (index, text) in prompts.enumerated() {
                 let start = Date()
                 let id = (try? Data(contentsOf: URL(fileURLWithPath: inboxPath)))?.count ?? 0
@@ -230,6 +233,13 @@ extension ActingCheck {
                 let took = Date().timeIntervalSince(start)
                 expect.equal(sent && took <= 0.2, true, "send \(index+1) painted in \(took) s")
                 expect.equal(count, String(index + 1), "Prompt count")
+                if index == 0 {
+                    expect.equal(web.webView.isHidden, false, "the first Prompt is visible without a Transcript")
+                    expect.equal(answerPage("document.body.innerText.includes('pwd')"), "false", "no older Session")
+                    try? transcript.write(toFile: mirrorTranscriptPath, atomically: true, encoding: .utf8)
+                    _ = hud.updateMirrorPage()
+                    _ = reach(within: 10) { web.isReady }
+                }
                 items.append([
                     "kind": "prompt", "id": id, "text": text, "sentAt": start.timeIntervalSince1970 * 1000,
                     "deliveredAt": start.timeIntervalSince1970 * 1000, "readAt": start.timeIntervalSince1970 * 1000,
