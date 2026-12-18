@@ -9376,7 +9376,7 @@ for inventory in failed partial empty rejected stop-failed; do
   rm -f "$DW_HOME/bridge/stop"
 done
 in_dw measured_windows no-browser attach_in_measured_window
-if [ "$code" = 1 ] && [[ "$out" == *"was not found"* ]] && [ ! -s "$scratch/stage-moves" ]; then
+if [ "$code" = 1 ] && [[ "$out" == *"was not found"*"Default Layout. The session is attached."* ]] && [ ! -s "$scratch/stage-moves" ]; then
   pass "dw debug attach also reports failed placement if Chrome never starts"
 else fail "dw debug attach with no browser (exit $code): $out"; fi
 for inventory in partial-browser late-browser; do

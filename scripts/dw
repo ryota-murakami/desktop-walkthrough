@@ -5329,7 +5329,9 @@ debug_attach() {
     yield_to_user
     echo "debug attach: the Chrome the IDE opened for this session was not found: dw debug show takes no picture of it and dw debug cookie cannot reach it" >&2
     # Without a visible window the measured layout cannot be applied.
-    if [[ "$(layout_top "" edges)" == *" "* ]]; then return 1; fi
+    if [[ "$(layout_top "" edges)" == *" "* ]]; then
+      die "cannot place the Debug browser in Default Layout. The session is attached."
+    fi
     return 0
   fi
   pid=${found%%$'\t'*}; dir=${found#*$'\t'}
