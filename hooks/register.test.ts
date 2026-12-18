@@ -5153,6 +5153,7 @@ test('the Bridge refuses repeated GUI actions and discarded dw output before Bas
     '$DW say ready &>"/dev/null"',
     '$DW ad snapshot >> /dev/null',
     'env LANG=C dw windows 2>| /dev/null',
+    'env DW=/repo/scripts/dw dw windows >/dev/null',
     "bash -c 'dw windows' >/dev/null",
     // A redirect on the complete group affects the command in it.
     '(dw windows) >/dev/null',
@@ -5181,6 +5182,7 @@ test('a single action after a loop, command examples and unrelated redirects sti
     'while read line; do dw say "$line"; done',
     'true >/dev/null && "$DW" ad snapshot --surface focused --window-id w-1',
     'dw windows; printf ready >/dev/null',
+    'env DW=/repo/scripts/dw printf ok >/dev/null',
     'dw say "for x in a b; do dw press return >/dev/null; done"',
     'dw say ">/dev/null"',
     'dw say 2">/dev/null"',

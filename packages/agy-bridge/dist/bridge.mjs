@@ -714,7 +714,7 @@ function scanned(command, isBody = false, loopDepth = 0) {
 		let idx = 0;
 		while (idx < tokens.length) {
 			const tok = tokens[idx];
-			if (!tok.singleQuoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value)) {
+			if (!tok.singleQuoted && ASSIGNMENT.test(tok.value)) {
 				idx += 1;
 				continue;
 			}
@@ -1142,6 +1142,8 @@ function bodyOfHeredoc(command, from, heredoc) {
 		resume: command.length
 	} : void 0;
 }
+/** A variable assignment before a shell command or the program given to env. */
+var ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /** Words the shell reads before a command without their being its program. */
 var SHELL_KEYWORDS = /* @__PURE__ */ new Set([
 	"if",
@@ -1272,6 +1274,10 @@ var LOOKS_LIKE_A_PROGRAM = /^(?:[A-Za-z_][A-Za-z0-9_.+-]*|(?:\.{1,2}|~)?\/.+|\$.
 function wrappedProgramAt(wrapper, words) {
 	let behindOption = false;
 	for (const [at, word] of words.entries()) {
+		if (wrapper === "env" && ASSIGNMENT.test(word)) {
+			behindOption = false;
+			continue;
+		}
 		if (namesAKnownProgram(word)) return at;
 		if (word.startsWith("-")) {
 			behindOption = !(word === "--" || word.includes("=") || wrapper === "command" || wrapper === "env" && /^-[0iv]+$/.test(word) || wrapper === "sudo" && word === "-E");

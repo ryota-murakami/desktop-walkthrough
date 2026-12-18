@@ -475,7 +475,9 @@ describe('PreToolUse hook gate and tool classification', () => {
     // Act
     const repeated = preflight(loop)
     const discarded = preflight('$DW say ready >/dev/null')
+    const discardedWithEnv = preflight('env DW=/repo/scripts/dw dw windows >/dev/null')
     const running = fs.existsSync(paths.toolRunning)
+    const unrelated = preflight('env DW=/repo/scripts/dw printf ok >/dev/null')
     const other = preflight(loop, 'conv-other')
     const single = preflight('"$DW" press cmd+v --in w-1')
 
@@ -486,7 +488,9 @@ describe('PreToolUse hook gate and tool classification', () => {
         'desktop-walkthrough: Run one GUI action per call. Keep dw output visible. Read the result and verify the target before continuing.',
     })
     expect(discarded).toEqual(repeated)
+    expect(discardedWithEnv).toEqual(repeated)
     expect(running).toBe(false)
+    expect(unrelated).toBeNull()
     expect(other).toBeNull()
     expect(single).toBeNull()
   })

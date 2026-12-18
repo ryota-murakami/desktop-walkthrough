@@ -196,7 +196,7 @@ function scanned(command: string, isBody = false, loopDepth = 0): Scanned {
     let idx = 0
     while (idx < tokens.length) {
       const tok = tokens[idx]!
-      if (!tok.singleQuoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value)) {
+      if (!tok.singleQuoted && ASSIGNMENT.test(tok.value)) {
         idx += 1
         continue
       }
@@ -658,6 +658,9 @@ function bodyOfHeredoc(command: string, from: number, heredoc: Omit<Heredoc, 'de
   return heredoc.literal ? { end: command.length, resume: command.length } : undefined
 }
 
+/** A variable assignment before a shell command or the program given to env. */
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+
 /** Words the shell reads before a command without their being its program. */
 const SHELL_KEYWORDS: ReadonlySet<string> = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'coproc'])
 
@@ -787,6 +790,11 @@ const LOOKS_LIKE_A_PROGRAM = /^(?:[A-Za-z_][A-Za-z0-9_.+-]*|(?:\.{1,2}|~)?\/.+|\
 function wrappedProgramAt(wrapper: string, words: string[]): number {
   let behindOption = false
   for (const [at, word] of words.entries()) {
+    // In env DW=/repo/scripts/dw printf ok the assignment names a path, and printf runs.
+    if (wrapper === 'env' && ASSIGNMENT.test(word)) {
+      behindOption = false
+      continue
+    }
     if (namesAKnownProgram(word)) return at
     if (word.startsWith('-')) {
       // A switch with no value leaves the next word as the program, even when that word is printf.
