@@ -1782,13 +1782,17 @@ demonstration_context() {
 # A living process can still be stuck. Check the HUD's fresh acknowledgment and the same request
 # again before a key or click, including after slow focus and Accessibility calls.
 demonstration_shown() {
-  local context stamp now
+  local context stamp request now
   [ -n "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on || return 1
   context=$(demonstration_context) || return 1
   [ "${DW_DEMONSTRATION%/*}" = "$context" ] || return 1
-  stamp=$(stat -f %m "$BRIDGE/demonstration-shown" 2>/dev/null) || return 1
-  now=$(date +%s)
-  [ "$stamp" -le "$now" ] && [ "$((now - stamp))" -le 2 ] && [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$DW_DEMONSTRATION" ] &&
+  # Check the request itself before a caller can renew it between two HUD refreshes.
+  request=$(file_written_ms "$BRIDGE/demonstration") || return 1
+  stamp=$(file_written_ms "$BRIDGE/demonstration-shown") || return 1
+  [ -n "$request" ] && [ -n "$stamp" ] || return 1
+  now=$(now_ms) || return 1
+  [ "$request" -le "$now" ] && [ "$((now - request))" -lt 30000 ] &&
+    [ "$stamp" -le "$now" ] && [ "$((now - stamp))" -le 2000 ] && [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$DW_DEMONSTRATION" ] &&
     [ "$(read_trimmed "$BRIDGE/demonstration")" = "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on
 }
 
@@ -2436,8 +2440,9 @@ cmd_watch_inbox() {
 windows_json() {
   local inventory
   inventory=$(ad list-windows 2>/dev/null) || return 1
-  jq -cs 'select(length == 1) | .[0] | select(.ok != false and (.data | type == "array"))
-    | [.data[] | select(.bounds.height > 100)]' <<< "$inventory"
+  # An exact placement check also needs short windows and duplicate IDs.
+  jq -cs --arg mode "${1:-}" 'select(length == 1) | .[0] | select(.ok != false and (.data | type == "array"))
+    | [.data[] | select($mode == "all" or .bounds.height > 100)]' <<< "$inventory"
 }
 
 # True when the given window id (w-N) or app name owns the focused window right now
@@ -5455,9 +5460,9 @@ place_window() {
       # Only fit_window can move up. Keep the requested top if the app shrank enough,
       # otherwise align its actual lower edge with the Dock.
       if [ -n "$fit_bottom" ] && [ "$requested_y" -gt "${edges%% *}" ]; then
-        y=$(ad list-windows 2>/dev/null | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
-          [.data[]? | select(.id == $id and .visible) | .bounds.height]
-          | select(length == 1) | .[0] | select(type == "number" and . > 0)
+        y=$(windows_json all | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
+          [.[] | select(.id == $id)] | select(length == 1) | .[0] | select(.visible == true)
+          | .bounds.height | select(type == "number" and isfinite and . > 0)
           | [$y, ($bottom - . | floor)] | min') || y=""
       fi
       [ "$(layout_top "" edges)" = "$edges" ] || die "Default Layout changed while placing $id"
@@ -5472,16 +5477,17 @@ place_window() {
       ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
       [ "$mode" = layout ] && return 0
     fi
-    frame=$(ad list-windows 2>/dev/null | jq -r --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
+    frame=$(windows_json all | jq -er --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
       --arg measured "$measured" --arg mode "$mode" --argjson limit "$limit" \
-      '[.data[]? | select(.id == $id)][0].bounds
-       | if . == null then "gone"
-         elif ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2
+      '[.[] | select(.id == $id)] | select(length == 1) | .[0] | select($measured == "" or .visible == true)
+       | .bounds | select(all(.x, .y, .width, .height; type == "number" and isfinite) and .width > 0 and .height > 0)
+       | if ((.x - $x) | fabs) <= 2 and ((.y - $y) | fabs) <= 2
            and ($measured == "" or (.y >= $y and .y + .height <= $limit))
            and (if $mode == "layout" then ((.width - $w) | fabs) <= 12 and .height >= ($h - 24)
                 else ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 end) then "ok"
-         else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end')
+         else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end') || frame=""
     yield_to_user
+    [ -n "$frame" ] || die "cannot read the frame of $id"
     [ "$frame" = ok ] && return 0
     [ "$attempt" = 3 ] || sleep 0.3
   done

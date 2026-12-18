@@ -1719,6 +1719,15 @@ CLAUDE_CODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID=demo DW_HOME="$act_home" in_
 if [ "$code" = 0 ]; then pass "dw debug end accepts the owning Antigravity conversation during a demonstration"
 else fail "dw debug end refused its owner: $code $out"; fi
 rm -f "$act_home/debug/browser.json"
+# A fresh HUD acknowledgment can outlive the request while the next refresh is pending.
+touch -t 202001010000.00 "$act_home/bridge/demonstration"
+before=$(stat -f %m "$act_home/bridge/demonstration")
+touch "$act_home/bridge/demonstration-shown"
+act_refused ad click @e4
+if [ "$(stat -f %m "$act_home/bridge/demonstration")" = "$before" ]; then
+  pass "a fresh HUD acknowledgment cannot renew an expired demonstration"
+else fail "dw renewed the demonstration after its idle limit"; fi
+touch "$act_home/bridge/demonstration"
 # The old permission must not work after lost focus, Stop, a queued turn, or an explicit wait.
 echo other > "$act_home/bridge/owner"
 act_refused front w-13
@@ -9151,6 +9160,13 @@ measured_windows() {
       list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1728,"height":1117}}]}' ;;
       list-windows)
         # A stalled or incomplete inventory cannot prove the window is clear.
+        if [ -s "$scratch/stage-moves" ]; then
+          case "$scenario" in
+            partial-after) cat "$scratch/windows"; return 1 ;;
+            rejected-after) jq '.ok = false' "$scratch/windows"; return ;;
+            duplicate-after) jq '.data += .data' "$scratch/windows"; return ;;
+          esac
+        fi
         case "$scenario" in
           failed) return 1 ;;
           partial) cat "$scratch/windows"; return 1 ;;
@@ -9222,6 +9238,15 @@ for inventory in failed partial empty rejected missing-x stop-failed; do
     pass "dw term run stops before sending when list-windows cannot verify the frame ($inventory)"
   else fail "dw term run with $inventory window inventory (exit $code): $out"; fi
   rm -f "$scratch/term-measured/bridge/stop"
+done
+
+# An acceptable initial frame and even the requested final bounds cannot rescue a failed read.
+for inventory in partial-after rejected-after duplicate-after; do
+  rm -f "$scratch/term-sent"
+  DW_HOME="$scratch/term-measured" in_dw measured_windows "$inventory" run_in_measured_window
+  if [ "$code" = 1 ] && [ -s "$scratch/stage-moves" ] && [ ! -e "$scratch/term-sent" ]; then
+    pass "dw term run requires a successful final frame check ($inventory)"
+  else fail "dw term run sent input after a failed frame check ($inventory, exit $code): $out"; fi
 done
 
 # A known hidden window or one on another display needs no placement.
@@ -9309,6 +9334,13 @@ window_by_dock() {
 #   fails_when=dw front recommends itself, the refusal becomes a success or dw stage loses its desktop hint;
 #   seam=measured_windows rejects the move, ignores the frame or keeps a minimum height;
 #   no_claim=which of these a full-screen app reports
+# Refuse a bad height before trying to move the resized window.
+for inventory in partial-after rejected-after duplicate-after; do
+  in_dw measured_windows "$inventory" window_by_dock 600 522 fit_window w-7
+  if [ "$code" = 1 ] && [[ "$out" == *"cannot read the frame of w-7"* ]] && ! grep -q '^move-window' "$scratch/stage-moves"; then
+    pass "Default Layout verifies the accepted height before moving the window ($inventory)"
+  else fail "Default Layout moved after a failed height check ($inventory, exit $code): $out"; fi
+done
 in_dw measured_windows immovable cmd_front w-42
 if [ "$code" = 1 ] && [[ "$out" == *"cannot move w-42"*"full screen"*"Layout > 解除（前の配置に戻す）"* ]] \
     && [[ "$out" != *"dw front"* ]]; then
