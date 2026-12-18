@@ -423,6 +423,27 @@ extension ActingCheck {
             expect.equal(hud.answers.preparing, [18], "the live Answer still waits for the reply")
             let count = answerPage("document.querySelector('.answer-controls')?.innerText")
             expect.equal(count.contains("2/2"), true, "the missing Answer stays reachable (\(count))")
+
+            // Cursor commit precedes both the inbox ack and the live write. A later control ack
+            // can also replace the inbox ack before the HUD reads it.
+            let start = "\(bridgeDir)/inbox.offset"
+            defer { try? FileManager.default.removeItem(atPath: start) }
+            try? "18".write(toFile: start, atomically: true, encoding: .utf8)
+            for control in [false, true] {
+                try? FileManager.default.removeItem(atPath: bridgeAckPath)
+                if control {
+                    try? #"{"kind":"control","offset":75}"#.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+                }
+                try? "questions".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+                try? #"{"v":1,"isBusy":true,"answers":[],"restoredInboxOffset":36}"#
+                    .write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+                hud.answers.refresh(hud)
+                let status = answerPage("document.querySelector('.answer-status')?.innerText")
+                expect.equal(receipt()["startOffset"] as? Int, 18, "exclude the previous walkthrough")
+                expect.equal(receipt()["acknowledged"] as? Int, 0, "no inbox ack")
+                expect.equal(status.contains("回答を復元できませんでした") && status.contains("入力欄に戻す"), true,
+                             "without inbox ack, control \(control) (\(status))")
+            }
         }
 
         // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
