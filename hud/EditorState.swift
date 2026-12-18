@@ -36,14 +36,9 @@ func runEditorModeIfAsked() {
         AXUIElementSetMessagingTimeout(system, 2)
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, x, y, &hit) == .success, let hit else { exit(1) }
-        // A role such as AXButton identifies no particular button. Static text can expose only a value.
-        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
-            if let name = axValue(hit, key) as? String, !name.isEmpty {
-                print(name)
-                exit(0)
-            }
-        }
-        exit(1)
+        guard let name = clickTargetName({ axValue(hit, $0) as? String }) else { exit(1) }
+        print(name)
+        exit(0)
     case "--editor-state":
         guard arguments.count == 3 || arguments.count == 4, let pid = pid_t(arguments[2]) else { editorModeUsage() }
         exit(printEditorState(pid: pid, title: arguments.count == 4 ? arguments[3] : nil))
@@ -56,6 +51,18 @@ func runEditorModeIfAsked() {
     default:
         return
     }
+}
+
+/// Read the AX name at the click point for --element-at before dw checks --expect.
+/// The callback asks only for attributes needed to identify the target.
+func clickTargetName(_ read: (String) -> String?) -> String? {
+    for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
+        if let name = read(key), !name.isEmpty { return name }
+    }
+    // Static text can publish its name as a value. A field's contents never name the field.
+    guard read(kAXRoleAttribute) == kAXStaticTextRole,
+          let value = read(kAXValueAttribute), !value.isEmpty else { return nil }
+    return value
 }
 
 private func editorModeUsage() -> Never {

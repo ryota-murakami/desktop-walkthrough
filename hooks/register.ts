@@ -161,6 +161,10 @@ const S = {
   controlPolling: false,
   inboxPolling: false,
   lastStop: undefined as PolledStop | undefined,
+  // A failed cursor read must not lose 解除 before the first poll.
+  pendingResume: undefined as { ownerKey: string; boundary: StopBoundary } | undefined,
+  // Keep both writers ordered even when the session reloads during a write.
+  stopWriteChain: Promise.resolve(),
   controlWriteChain: Promise.resolve(),
   toolSyncChain: Promise.resolve(),
   errorWriteChain: Promise.resolve(),
@@ -198,6 +202,7 @@ function resetSessionState() {
   S.controlPolling = false
   S.inboxPolling = false
   S.lastStop = undefined
+  S.pendingResume = undefined
   S.toolSyncChain = Promise.resolve()
   S.errorWriteChain = Promise.resolve()
   S.rulesHandOver = undefined
@@ -479,8 +484,10 @@ async function holdForRules($: EngineInterface): Promise<string | undefined> {
  * @returns True after the engine accepts the abort, false on failure, undefined while idle.
  */
 async function abortRunningTurn($: EngineInterface) {
+  // A turn that starts during either lookup never inherits this abort.
+  const target = S.runningTurn
   const p = await paths($)
-  let turnId = S.runningTurn
+  let turnId = target
   if (turnId === undefined) {
     try {
       turnId = (JSON.parse(String(await $.fs.read(p.state))) as { turnId?: string }).turnId
@@ -488,7 +495,7 @@ async function abortRunningTurn($: EngineInterface) {
       turnId = undefined
     }
   }
-  if (turnId === undefined) return
+  if (turnId === undefined || S.runningTurn !== target) return
   // Share an in-flight abort. Allow retries if the engine could not end the turn.
   if (S.abort?.turnId === turnId) return S.abort.done
   const done = $.turn.abort({ turnId }).then(
@@ -781,7 +788,7 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
 }
 
 type PolledStop = { ownerKey: string; endOffset: number }
-type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifting?: boolean }
+type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifted?: boolean }
 
 /**
  * Check whether the control poll handled a newer press while a Prompt was pending.
@@ -845,10 +852,31 @@ async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: stri
       if (item.parsed?.cmd === 'resume') through = item.endOffset
     }
   } catch {
-    // Let the poller retry an unreadable cursor or control file.
+    // The poll can apply the same boundary once the cursor becomes readable.
+    if (S.pendingResume?.ownerKey !== ownerKey || S.pendingResume.boundary.controlSize < boundary.controlSize) {
+      S.pendingResume = { ownerKey, boundary }
+    }
     return
   }
   await commitSupersededControls($, p, ownerKey, boundary, through)
+}
+
+/**
+ * Serialize accepted Prompts and the two ways a stopped turn ends. A newer Prompt
+ * must see the final flag, including any correction for a racing button press.
+ */
+function liftStopIfSuperseded(
+  $: EngineInterface,
+  p: Paths,
+  boundary: StopBoundary,
+  ownerKey: string,
+  requireLiveHud: boolean,
+  aborted = false,
+) {
+  S.stopWriteChain = S.stopWriteChain
+    .then(() => applyAcceptedPrompt($, p, boundary, ownerKey, requireLiveHud, aborted))
+    .catch(() => undefined)
+  return S.stopWriteChain
 }
 
 /**
@@ -857,7 +885,7 @@ async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: stri
  *
  * @param aborted - The engine accepted the abort for the turn preceding the queued Prompt.
  */
-async function liftStopIfSuperseded(
+async function applyAcceptedPrompt(
   $: EngineInterface,
   p: Paths,
   boundary: StopBoundary,
@@ -866,7 +894,10 @@ async function liftStopIfSuperseded(
   aborted = false,
 ) {
   if (polledNewerStop(boundary, ownerKey) || boundary.controlSize < 0) return
-  if (boundary.lifting) return
+  if (boundary.lifted) return
+  // 解除 can precede a newer Stop. Consume only through 解除 even in that case.
+  await consumePendingResume($, p, ownerKey, boundary)
+  if (!(await isStopOn($))) return
   let through = boundary.controlSize
   try {
     let newer = await readNewLines($, p.control, through)
@@ -892,24 +923,24 @@ async function liftStopIfSuperseded(
     }
     return
   }
-  // A successful abort and turn.complete can both arrive for one queued Prompt.
-  // Claim the lift once so a second press through the flag alone also survives.
-  if (boundary.lifting) return
-  boundary.lifting = true
-  try {
-    await $.fs.write(p.stop, 'off')
-  } catch {
-    boundary.lifting = false
-    return
+  // A failed write leaves the queued Prompt eligible for retry by turn.complete.
+  // The HUD appends before writing its flag. Check even a corrective write for
+  // a later press, and never claim a Stop beyond the Prompt's captured offset.
+  let flag: 'off' | 'on' = 'off'
+  for (;;) {
+    await $.fs.write(p.stop, flag)
+    const after = await readNewLines($, p.control, through)
+      .catch(() => readNewLines($, p.control, through))
+      .catch(() => undefined)
+    const last = after?.lines.filter(item => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume').at(-1)
+    const uncertain = !after || after.reset || after.lines.some(item => !item.complete)
+    const expected = uncertain || last?.parsed?.cmd === 'stop' ? 'on' : 'off'
+    if (expected === flag) break
+    if (!(await isSameOwner($, p, ownerKey))) return
+    flag = expected
   }
-  // The HUD appends its command before setting the flag. A Stop can race the write
-  // above while pollControl is still awaiting us. Keep a later 解除 effective too.
-  const after = await readNewLines($, p.control, through).catch(() => undefined)
-  const last = after?.lines.filter(item => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume').at(-1)
-  if (!after || after.reset || last?.parsed?.cmd === 'stop' || after.lines.some(item => !item.complete)) {
-    if (await isSameOwner($, p, ownerKey)) await $.fs.write(p.stop, 'on').catch(() => undefined)
-    return
-  }
+  boundary.lifted = true
+  if (flag === 'on') return
   await commitSupersededControls($, p, ownerKey, boundary, through)
   await writeState($).catch(() => undefined)
 }
@@ -960,6 +991,21 @@ async function pollControl($: EngineInterface) {
     return
   }
 
+  // Retry an earlier 解除 with the poll's successful read. A Stop arriving
+  // after that Prompt, or one for its still running predecessor, stays live.
+  const pending = S.pendingResume
+  if (pending?.ownerKey === ownerKey) {
+    S.pendingResume = undefined
+    const { controlSize, runningTurn } = pending.boundary
+    if (control.offset >= controlSize && (runningTurn === undefined || runningTurn !== S.runningTurn)) {
+      for (const item of control.lines) {
+        if (item.endOffset > controlSize) break
+        if (item.parsed?.cmd === 'resume') S.controlOffset = Math.max(S.controlOffset, item.endOffset)
+      }
+      await commitCursor($, p, ownerKey, 'control')
+    }
+  }
+
   for (const item of control.lines) {
     if (S.controlAnchoredKey !== ownerKey) return
     // A Prompt can consume a pending Stop during the ownership check above.
@@ -984,6 +1030,7 @@ async function pollControl($: EngineInterface) {
         continue
       }
       // Only check bridge/stop when a turnId is present and differs from the running turn so matching or legacy stops add zero I/O
+      const target = S.runningTurn
       const hasTurnId = typeof c.turnId === 'string' && c.turnId.trim() !== ''
       if (hasTurnId && c.turnId !== S.runningTurn) {
         const stopOn = await isStopOn($)
@@ -993,6 +1040,9 @@ async function pollControl($: EngineInterface) {
         }
         if (!(await isSameActiveOwner($, p, ownerKey))) return
       }
+      // A Prompt can start its own turn while the owner and flag are read.
+      if (S.controlAnchoredKey !== ownerKey) return
+      if (target !== S.runningTurn || S.controlOffset > item.endOffset) continue
       S.lastStop = { ownerKey, endOffset: item.endOffset }
       S.runningTools = []
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
@@ -1606,8 +1656,7 @@ export const register: Register = on => {
       const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
       if (dropped) dropTimingPrompt(staged)
       if (!dropped && ownerKey !== undefined && boundary !== undefined) {
-        await consumePendingResume($, p, ownerKey, boundary)
-        if (await isStopOn($)) await liftStopIfSuperseded($, p, boundary, ownerKey, false)
+        await liftStopIfSuperseded($, p, boundary, ownerKey, false)
       }
       return result
     } catch (err: unknown) {
