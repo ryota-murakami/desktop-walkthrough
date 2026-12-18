@@ -1051,7 +1051,7 @@ function scanned(command, scope, isBody = false, loopDepth = 0) {
 			const endsList = ch === ";" || ch === "\n" && (hasToken || tokens.length > 0 || closedGroup !== void 0);
 			const before = result.length;
 			const previous = tokens;
-			flushCommand();
+			if (ch !== "\n" || endsList) flushCommand();
 			if (scope === "foreground") {
 				const pipe = result.at(-1);
 				if (ch === "|" && command[i + 1] !== "|" && pipe && result.length > before && !previous.some((word) => word.redirect && /^(?:1?>|&>)/.test(word.value))) inputs.set(tokens, { pipe });
