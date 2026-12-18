@@ -34,9 +34,13 @@ extension ActingCheck {
             // Act and assert
             show("old", "前の操作です", first, "previous")
             expect.equal(panel.isVisible || exists(captionShownPath), false, "a stale demonstration")
-            show("cell", "金額順に並べ替えます", first)
+            show("cell", "金額の小さい順に並べ替えます", first)
             expect.equal(receipt(), "cell", "cell acknowledged")
-            expect.equal(hud.caption.label.stringValue, "金額順に並べ替えます", "sentence beside the cell")
+            expect.equal(hud.caption.label.stringValue, "金額の小さい順に並べ替えます", "sentence beside the cell")
+            // This short sentence fits one line. Its final kana used to wrap by itself.
+            let wide = NSRect(x: 0, y: 0, width: 420, height: 1000)
+            let oneLine = ceil(hud.caption.label.cell?.cellSize(forBounds: wide).height ?? 0)
+            expect.equal(hud.caption.label.frame.height, oneLine, "all fourteen characters on one line")
             expect.equal(panel.isVisible && panel.frame.minX >= first.maxX && area.contains(panel.frame), true, "cell stays clear")
             expect.equal(panel.contentView?.layer?.borderColor, NSColor.systemOrange.hudCG, "orange frame")
             expect.equal(panel.contentView?.subviews.count, 1, "only the label")

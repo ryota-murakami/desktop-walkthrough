@@ -50,9 +50,12 @@ final class Caption {
 
         let visible = hud.usableFrame(of: screen)
         label.stringValue = request.text
-        // Measure the wrapped label at the available width before choosing a free side.
-        let width = min(420, visible.width - 44, ceil(label.intrinsicContentSize.width) + 2)
-        guard width > 0, let cell = label.cell else { hide(); return }
+        // A wrapping label's intrinsic width can leave a final kana alone on a second line.
+        // Measure the unwrapped sentence with its actual font and allow for the text cell's insets.
+        guard let font = label.font, let cell = label.cell else { hide(); return }
+        let line = (request.text as NSString).size(withAttributes: [.font: font])
+        let width = min(420, visible.width - 44, ceil(line.width) + 12)
+        guard width > 0 else { hide(); return }
         let bounds = NSRect(x: 0, y: 0, width: width, height: 1000)
         let height = ceil(cell.cellSize(forBounds: bounds).height)
         let size = NSSize(width: width + 28, height: height + 20)
