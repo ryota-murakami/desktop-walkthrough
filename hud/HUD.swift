@@ -560,6 +560,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let statusIcon = NSImageView()
     var statusIconWidth: NSLayoutConstraint?
     var statusIconGap: NSLayoutConstraint?
+    /// Read the sentence and its age as one snapshot. The acting check can replace the file before refresh returns.
+    var readStatus = { readFileSnapshot(statusPath) }
     /// The sentence last shown, after a newline became two spaces, without the age mark.
     var lastSentence = ""
     var lastMark = ""
@@ -568,7 +570,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var shownOnce = false
     var lastMode = ""
     /// The open card's line, with that card's id. `updateAsk` keeps it. `refresh` reads it and does not read `ask.json` again.
-    var askBarLine: (id: String, line: String)?
+    var askBarLine: (id: String, line: String, announced: Bool)?
     var positioned = false
     /// True while the bar is shown in Default Layout because its saved frame is off every screen
     /// (`placeStatusBar`) and nothing has saved it since: its files still hold that frame.
@@ -1271,7 +1273,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         notePopup.refresh()
         codePreviews.refresh()
         let announcedQuestion = updateAsk()
-        let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let status = readStatus()
+        let raw = status.flatMap { String(data: $0.data, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
@@ -1280,7 +1283,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
             layoutNotice: layoutNoticeLine(), noteNotice: noteNoticeLine(), cardLine: cardLine,
-            statusText: raw, statusWritten: mtime(statusPath), now: Date(),
+            statusText: raw, statusWritten: status?.mtime, now: Date(),
             flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
         // The sentence the label shows, without the age mark, after the label's own flattening
         let flat = choice.sentence.replacingOccurrences(of: "\n", with: "  ")
@@ -1314,9 +1317,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects())
         }
         settingsButton.isActive = settingsCard.isOpen
-        // Ending typing can show the new card in the same refresh. VoiceOver already heard
-        // that question, but a separate takeover or a higher-priority notice still needs speech.
-        let repeatedQuestion = announcedQuestion && m == "running" && choice.sentence == cardLine
+        // The card can arrive while typing, several ticks before its line shows. Only the
+        // current card's spoken question is redundant. Keep independent handoff announcements.
+        let repeatedQuestion = askBarLine?.announced == true && m == "running" && choice.sentence == cardLine
         let modeLine = modeChanged && !repeatedQuestion ? choice.sentence : nil
         applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()

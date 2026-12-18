@@ -1619,7 +1619,9 @@ shot_home="$scratch/shot home"
 mkdir -p "$shot_home/timing"
 cat > "$shot_home/shot_hit" <<'HIT'
 #!/bin/bash
-[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 459" ] || exit 1
+[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 459 w-1928 71" ] || exit 1
+# The same AX name on an unrelated panel cannot override a window mismatch.
+if [ -f "$(dirname "$0")/unrelated-window" ]; then echo B4; exit 2; fi
 if [ -f "$(dirname "$0")/move-on-hit" ]; then touch "$(dirname "$0")/moved"; fi
 if [ -f "$(dirname "$0")/type-on-hit" ]; then touch "$(dirname "$0")/typing"; fi
 echo B4
@@ -1680,11 +1682,29 @@ if [ "$code" = 0 ] && [ "$(wc -l < "$shot_home/clicks")" -eq 2 ] && [ ! -e "$sho
 else
   fail "dw click-xy --in Sheet --expect B4 ($code): $out"
 fi
+# Value: protects=clicking B4 in the named window when a panel with its own B4 covers the point;
+#   fails_when=the matching name alone permits a click or the Mirror stays hidden;
+#   seam=the AX helper reports a window mismatch; no_claim=the macOS window server or pointer delivery
+# Arrange
+rm -f "$shot_home/move-on-hit" "$shot_home/moved"
+touch "$shot_home/unrelated-window"
+# Act
+shot_click 130,325 --expect B4
+shot_covered="$code:$out"
+DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in Sheet --expect B4
+rm -f "$shot_home/unrelated-window"
+# Assert
+if [[ "$shot_covered" = "1:"*"could not confirm w-1928 at 360,459"* ]] && [ "$code:$out" = "$shot_covered" ] \
+  && [ "$(wc -l < "$shot_home/clicks")" -eq 2 ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+  pass "dw click-xy --expect refuses a matching name on another window for both shot and screen points"
+else
+  fail "dw click-xy --expect under a panel: $shot_covered | $code:$out"
+fi
 # Value: protects=issues 107 and 137, the Input box takes focus during the AX or final focus check;
 #   fails_when=the click reaches the app or reports lost focus instead of yielding;
 #   seam=the AX helper raises typing and the next inventory reports lost focus; no_claim=an in-flight click
 # Arrange
-rm -f "$shot_home/move-on-hit" "$shot_home/moved" "$shot_home/clicks"
+rm -f "$shot_home/clicks"
 echo "$$" > "$shot_home/hud.pid"
 touch "$shot_home/type-on-hit"
 # Act

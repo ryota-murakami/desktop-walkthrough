@@ -37,9 +37,15 @@ extension ActingCheck {
         hud.statusIcon.layer?.removeAnimation(forKey: "change")
     }
 
-    /// The flash playing now, if the last change of the sentence added one.
-    private func playingFlash() -> CABasicAnimation? {
-        hud.box.layer?.animation(forKey: "flash") as? CABasicAnimation
+    /// Inspect the animations added by one synchronous refresh before Core Animation commits
+    /// them. Waiting for a persistent label can miss both a short flash and an unwanted one.
+    private func refreshEffects() -> (flash: CABasicAnimation?, fade: Bool) {
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        clearChangeEffects()
+        hud.refresh()
+        let flash = hud.box.layer?.animation(forKey: "flash") as? CABasicAnimation
+        return (flash, hud.label.layer?.animation(forKey: "change") != nil)
     }
 
     /// sRGB components of a flash colour, so two resolutions of one system colour can be compared.
@@ -52,8 +58,8 @@ extension ActingCheck {
     }
 
     /// True when the flash's colour is the one the rule asked for.
-    private func flashMatches(_ wanted: NSColor) -> Bool {
-        guard let value = playingFlash()?.fromValue else { return false }
+    private func flashMatches(_ flash: CABasicAnimation?, _ wanted: NSColor) -> Bool {
+        guard let value = flash?.fromValue else { return false }
         let object = value as CFTypeRef
         guard CFGetTypeID(object) == CGColor.typeID else { return false }
         let found = object as! CGColor
@@ -116,6 +122,21 @@ extension ActingCheck {
             expect.equal(hud.lastMode, "running", "mode after the Input box gives back the keyboard")
             expect.equal(hud.label.stringValue, "確認待ち：次へ進みますか", "card line after typing")
             expect.equal(Array(spoken[afterTyping...]), ["確認：次へ進みますか"], "one question after typing")
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+
+            // A different card arrives during typing. The question is spoken now, its line shows only later.
+            FileManager.default.createFile(atPath: typingPath, contents: Data())
+            hud.refresh()
+            let duringTyping = spoken.count
+            publishCard(id: "while-typing", text: "保存しますか", ok: "保存", no: "戻る", line: "確認待ち：保存しますか")
+            hud.refresh()
+            expect.equal(Array(spoken[duringTyping...]), ["確認：保存しますか"], "question while typing")
+            hud.refresh()
+            try? FileManager.default.removeItem(atPath: typingPath)
+            hud.refresh()
+            expect.equal(hud.label.stringValue, "確認待ち：保存しますか", "the card's line becomes visible")
+            expect.equal(Array(spoken[duringTyping...]), ["確認：保存しますか"], "typing ends without repeating the card")
             try? FileManager.default.removeItem(atPath: askPath)
             hud.refresh()
         }
@@ -394,32 +415,22 @@ extension ActingCheck {
             }
             settings.set("bar.flash", 1)
             let flashes = !reduceMotion
-            func showed(_ text: String) -> (line: Bool, flash: Bool) {
-                clearChangeEffects()
+            func showed(_ text: String) -> (line: Bool, flash: CABasicAnimation?) {
                 writeStatus(text)
-                let line = reach { self.hud.label.stringValue == text }
-                return (line, self.playingFlash() != nil)
+                let effects = refreshEffects()
+                return (hud.label.stringValue == text, effects.flash)
             }
             // Act: two sentences, a second apart
             let first = showed("一文")
-            let firstColor = flashes && flashMatches(NSColor.labelColor.withAlphaComponent(0.28))
-            let firstDuration = playingFlash()?.duration ?? -1
             spin(1)
             let second = showed("二文")
-            let secondColor = flashes && flashMatches(NSColor.labelColor.withAlphaComponent(0.28))
             // Act: the same sentence again
-            clearChangeEffects()
             writeStatus("二文")
-            // Observe this refresh before either animation could expire.
-            hud.refresh()
-            let sameFlash = playingFlash() != nil
-            let sameFade = hud.label.layer?.animation(forKey: "change") != nil
+            let same = refreshEffects()
             // Act: the age mark appears
-            clearChangeEffects()
             try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: statusPath)
-            let marked = reach { self.hud.label.mark == "（5 分前）" && self.hud.label.stringValue == "二文" }
-            let markFlash = playingFlash() != nil
-            let markFade = hud.label.layer?.animation(forKey: "change") != nil
+            let mark = refreshEffects()
+            let marked = hud.label.mark == "（5 分前）" && hud.label.stringValue == "二文"
             // Act: the setting off
             settings.set("bar.flash", 0)
             let offFirst = showed("三文")
@@ -427,37 +438,36 @@ extension ActingCheck {
             let offSecond = showed("四文")
             settings.set("bar.flash", 1)
             // Act: Stop
-            clearChangeEffects()
-            writeStatus("四文")
-            _ = reach { self.hud.label.stringValue == "四文" }
-            clearChangeEffects()
             Session.stop(true)
-            let stopped = reach { self.hud.label.stringValue.hasPrefix("停止しました") }
-            let stopFlash = playingFlash() != nil
-            let stopRed = flashes && flashMatches(NSColor.systemRed.withAlphaComponent(0.45))
+            let stop = refreshEffects()
+            let stopped = hud.label.stringValue.hasPrefix("停止しました")
             Session.stop(false)
             let resumed = reach { !self.hud.label.stringValue.hasPrefix("停止しました") }
             // Assert
             expect.equal(first.line, true, "the first sentence showed")
             expect.equal(second.line, true, "the second sentence showed")
-            expect.equal(first.flash, flashes, "a flash for the first sentence (Reduce motion \(reduceMotion))")
-            expect.equal(second.flash, flashes, "a flash for the second sentence")
+            expect.equal(first.flash != nil, flashes, "a flash for the first sentence (Reduce motion \(reduceMotion))")
+            expect.equal(second.flash != nil, flashes, "a flash for the second sentence")
             if flashes {
-                expect.equal(firstColor, true, "the first sentence's flash is the neutral colour")
-                expect.near(firstDuration, 0.3, within: 0.01, "the flash's duration")
-                expect.equal(secondColor, true, "the second sentence's flash is the neutral colour")
+                for flash in [first.flash, second.flash] {
+                    expect.equal(flashMatches(flash, NSColor.labelColor.withAlphaComponent(0.28)), true, "neutral sentence flash")
+                    expect.near(flash?.duration ?? -1, 0.3, within: 0.01, "sentence flash duration")
+                }
             }
-            expect.equal(sameFlash, false, "a flash when the same sentence is written again")
-            expect.equal(sameFade, false, "a fade when the same sentence is written again")
+            expect.equal(same.flash != nil, false, "a flash when the same sentence is written again")
+            expect.equal(same.fade, false, "a fade when the same sentence is written again")
             expect.equal(marked, true, "the age mark showed")
-            expect.equal(markFlash, false, "a flash when the age mark appears")
-            expect.equal(markFade, false, "a fade when the age mark appears")
+            expect.equal(mark.flash != nil, false, "a flash when the age mark appears")
+            expect.equal(mark.fade, false, "a fade when the age mark appears")
             expect.equal(offFirst.line && offSecond.line, true, "the sentences showed with the setting off")
-            expect.equal(offFirst.flash, false, "a flash for a new sentence with bar.flash off")
-            expect.equal(offSecond.flash, false, "a flash for the next sentence with bar.flash off")
+            expect.equal(offFirst.flash != nil, false, "a flash for a new sentence with bar.flash off")
+            expect.equal(offSecond.flash != nil, false, "a flash for the next sentence with bar.flash off")
             expect.equal(stopped, true, "Stop's line showed")
-            expect.equal(stopFlash, flashes, "a flash for Stop")
-            if flashes { expect.equal(stopRed, true, "Stop's flash is red") }
+            expect.equal(stop.flash != nil, flashes, "a flash for Stop")
+            if flashes {
+                expect.equal(flashMatches(stop.flash, NSColor.systemRed.withAlphaComponent(0.45)), true, "Stop's flash is red")
+                expect.near(stop.flash?.duration ?? -1, 0.3, within: 0.01, "Stop flash duration")
+            }
             expect.equal(resumed, true, "the bar left Stop's line")
         }
 
@@ -475,16 +485,47 @@ extension ActingCheck {
             let shown = reach { self.hud.label.stringValue == "一文" && self.hud.label.mark.isEmpty }
             try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: statusPath)
             let marked = reach { self.hud.label.mark == "（5 分前）" && self.hud.label.stringValue == "一文" }
-            clearChangeEffects()
             let flow = "【節】 x → y"
             try? (flow + "\n").write(toFile: flowPath, atomically: true, encoding: .utf8)
-            let replaced = reach { self.hud.label.stringValue == flow && self.hud.label.mark.isEmpty }
-            let flashed = playingFlash() != nil
+            let flash = refreshEffects().flash
+            let replaced = hud.label.stringValue == flow && hud.label.mark.isEmpty
             try? FileManager.default.removeItem(atPath: flowPath)
             expect.equal(shown, true, "the sentence showed")
             expect.equal(marked, true, "the age mark showed")
             expect.equal(replaced, true, "the flow replaced the old sentence")
-            expect.equal(flashed, !reduceMotion, "a flash when the sentence gives way to the flow (Reduce motion \(reduceMotion))")
+            expect.equal(flash != nil, !reduceMotion, "a flash when the sentence gives way to the flow (Reduce motion \(reduceMotion))")
+            if !reduceMotion {
+                expect.equal(flashMatches(flash, NSColor.labelColor.withAlphaComponent(0.28)), true, "neutral flow flash")
+                expect.near(flash?.duration ?? -1, 0.3, within: 0.01, "flow flash duration")
+            }
+        }
+
+        // Value: protects=a narration's age when dw say replaces it during a refresh;
+        //   fails_when=the previous text borrows the new file's date or a complete new line loses to the flow;
+        //   seam=the real status reader followed by an atomic replacement; no_claim=CLI write errors
+        report.test("W235", "a replacement during refresh keeps the old sentence's age and shows the new sentence on the next refresh") { expect in
+            // Arrange
+            let read = hud.readStatus
+            defer {
+                hud.readStatus = read
+                try? FileManager.default.removeItem(atPath: flowPath)
+            }
+            writeStatus("前の説明")
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: statusPath)
+            try? "検索 → 保存".write(toFile: flowPath, atomically: true, encoding: .utf8)
+            hud.readStatus = {
+                let snapshot = read()
+                self.writeStatus("保存しました")
+                return snapshot
+            }
+            // Act
+            hud.refresh()
+            let first = hud.label.stringValue
+            hud.readStatus = read
+            hud.refresh()
+            // Assert
+            expect.equal(first, "検索 → 保存", "the old text is still five minutes old")
+            expect.equal(hud.label.stringValue, "保存しました", "the next refresh sees the complete replacement")
         }
     }
 }
