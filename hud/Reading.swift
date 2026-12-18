@@ -113,7 +113,10 @@ extension HUD {
     /// Connect the page, the note and the prompt card to the reading feedback. Called once at launch.
     func startReading() {
         explainer.onReading = { [weak self] body in self?.readingChanged(body) }
-        explainer.onPageLoaded = { [weak self] page in self?.restoreReading(page) }
+        explainer.onPageLoaded = { [weak self] page in
+            self?.restoreReading(page)
+            self?.effects.load()
+        }
         notePopup.onUnderstood = { [weak self] id, title in self?.noteUnderstood(id: id, title: title) }
         notePopup.onLoaded = { [weak self] id in self?.restoreNote(id) }
         // A Note that arrives is announced, and the bar's line after a sixth kept Note runs on the HUD's clock

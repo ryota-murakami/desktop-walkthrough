@@ -16,24 +16,24 @@ let effectsPagePath = "\(explainDir)/effects.html"
 /// {@link Effects.play}. The "feedback.effects" setting switches it off.
 final class Effects: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let webView: WKWebView
-    private var loaded = false
+    private lazy var webView: WKWebView = {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        return WKWebView(frame: .zero, configuration: config)
+    }()
+    private(set) var loaded = false
     /// True once the page was asked to load (it is not there when `dw` could not copy it).
-    private var loading = false
+    private(set) var loading = false
     /// Calls made before the page had loaded.
     private var waiting: [String] = []
     /// Effects asked for so far: the page says how many it has started when it reports "nothing left".
     private var sent = 0
 
-    override init() {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        webView = WKWebView(frame: .zero, configuration: config)
-        super.init()
-    }
-
-    /// Build the window and load the page. Called once by the HUD at launch.
-    func attach() {
+    /// Prepare the hidden page once, at launch or after the restored Explainer loads.
+    /// A call to play during restoration starts it immediately and queues the effect as usual.
+    func load() {
+        guard !loading, exists(effectsPagePath) else { return }
+        loading = true
         // Over the HUD's own surfaces too: an achievement may open beside the prompt card
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = hudCollectionBehavior
@@ -46,13 +46,6 @@ final class Effects: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         webView.configuration.userContentController.add(self, name: "dw")
         if webView.responds(to: Selector(("_setDrawsBackground:"))) { webView.setValue(false, forKey: "drawsBackground") }
         panel.contentView = webView
-        load()
-    }
-
-    /// Load the effects page, once it is there.
-    private func load() {
-        guard !loading, exists(effectsPagePath) else { return }
-        loading = true
         webView.loadFileURL(URL(fileURLWithPath: effectsPagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
     }
 
@@ -65,6 +58,8 @@ final class Effects: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         guard settings.isOn("feedback.effects"), !hudHidden, exists(effectsPagePath),
               let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) else { return }
         load()
+        // The file may have disappeared before load could make the panel click-through.
+        guard loading else { return }
         if panel.frame != screen.frame { panel.setFrame(screen.frame, display: false) }
         sent += 1
         let call = "fx.\(name)(\(json)); fx.sent = \(sent);"

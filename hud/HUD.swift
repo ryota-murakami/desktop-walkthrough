@@ -859,7 +859,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         codePreviews.attach(to: notePopup)
         // What a copy button of a code preview did is said the way the bar says its changes
         codePreviews.announce = { [weak self] in self?.announce($0) }
-        effects.attach()
+        // Let the visible page start WebKit first. startReading loads Effects after that page.
+        if !loadBeforeMirror || explainer.shown == 0 { effects.load() }
         startReading()
         settings.actions["explain.reset"] = { [weak self] in self?.explainer.resetFrame() }
         settings.actions["ask.reset"] = { [weak self] in self?.resetAskPosition() }

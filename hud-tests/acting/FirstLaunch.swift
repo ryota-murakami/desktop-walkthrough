@@ -69,6 +69,7 @@ private func showFirstNote(in folder: String, hud: HUD) -> Bool {
 /// @param folder - The scratch folder: the HUD's state folder, where the report goes.
 func runFirstLaunch(folder: String) -> Never {
     let hud = startHUD()
+    let effectsRequestedAtLaunch = hud.effects.loading
     // Nothing goes to VoiceOver: what the HUD says is kept for the report. Replaced before the run loop
     // runs, which is when the HUD says what its launch did
     var spoken: [String] = []
@@ -95,7 +96,10 @@ func runFirstLaunch(folder: String) -> Never {
         spin(0.6)
         let explainerShownAtLaunch = hud.explainer.panel.isVisible
         for action in actions where action != "dw note" && action != "hidden-note" {
-            if action == "drag-bar" {
+            if action == "defer-effects" {
+                // Capture the initial request before the run loop, then wait for the real hidden page.
+                guard !effectsRequestedAtLaunch, reach(within: 8, { hud.effects.loaded }) else { exit(1) }
+            } else if action == "drag-bar" {
                 let b = hud.panel.frame
                 hud.panel.setFrameOrigin(NSPoint(x: b.minX + 40, y: b.minY - 80))
             } else if action == "add-page" {
@@ -706,6 +710,10 @@ extension ActingCheck {
                 expect.equal(launched.explainerShownAtLaunch, false, "the Explainer on screen after the launch's first refreshes")
                 expect.equal(launched.explainerShown, true, "the Explainer on screen after a page was added")
             }
+            // Restart with those pages and the Explainer visible. The hidden effects page can wait.
+            try? FileManager.default.copyItem(atPath: "explainer/effects.html", toPath: "\(folder)/explain/effects.html")
+            let restored = firstLaunch(in: folder, then: "defer-effects")
+            expect.equal(restored?.explainerShownAtLaunch, true, "a visible restore defers Effects and still loads its page")
         }
     }
 
