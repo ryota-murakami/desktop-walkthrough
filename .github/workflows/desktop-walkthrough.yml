@@ -41,10 +41,23 @@ jobs:
     name: Shell scripts
     runs-on: ubuntu-latest
     steps:
+      # ShellCheck on scripts/dw-check alone reached 14 GiB on Ubuntu 26.04.
+      # Allow paging for the largest analysis on this disposable runner.
+      - name: Check memory for ShellCheck
+        run: |
+          if awk '/^SwapTotal:/ { exit !($2 < 8388608) }' /proc/meminfo; then
+            swap=$(sudo mktemp /tmp/shellcheck.XXXXXXXX)
+            sudo fallocate -l 8G "$swap"
+            sudo mkswap "$swap"
+            sudo swapon "$swap"
+          fi
+          free -h
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: shellcheck
-        run: shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench
+        run: |
+          shellcheck -S warning scripts/dw-check
+          shellcheck -S warning scripts/dw scripts/agy-hook scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench
 
   hud:
     name: HUD (Swift) and bash 3.2

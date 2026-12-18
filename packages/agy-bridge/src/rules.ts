@@ -3,18 +3,18 @@
  *
  * Why it exists: a rule file the agent must choose to read is skipped. On Antigravity the bridge puts every rule
  * file into the conversation as one injected user message at `PreInvocation`, so the model request that follows
- * holds them. This module decides when that is due, reads the files, and keeps the two small files that remember
- * it: `bridge/rules.json` (the last hand-over) and `bridge/rules-failed.json` (failed tries in a row).
+ * holds them. This module keeps `bridge/rules.json` (the last Hand-over), `bridge/rules-failed.json` (tries
+ * in this Walkthrough) and one pending CHECKPOINT per Session, independent of the shared transcript cursor.
  * The message's text and the record's shape are the shared ones of hooks/rules.ts, which Claude Code's Bridge uses
  * too. Called by `handleHookEvent` in hooks.ts.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
-  RULES_AGE_LIMIT_MS,
   RULES_FAILURE_LIMIT,
   parseRulesList,
   parseRulesRecord,
@@ -33,6 +33,7 @@ import {
   type RulesWhy,
 } from '../../../hooks/rules'
 import { atomicWrite, logBridgeError, readJson, readTrimmed } from './fs'
+import { latestCheckpoint, type RulesCheckpoint } from './transcript'
 import type { BridgePaths } from './types'
 
 /** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
@@ -47,7 +48,7 @@ export interface RulesRoots {
 }
 
 /** `bridge/rules-failed.json`: the tries of one session in one walkthrough that failed in a row. */
-interface RulesFailures {
+interface RulesFailures extends Partial<RulesCheckpoint> {
   /** The session the tries belong to. */
   session: string
   /**
@@ -94,14 +95,34 @@ function readRulesRecord(p: BridgePaths): RulesRecord | undefined {
   }
 }
 
-/** Read this session's failed tries in the walkthrough that runs; a file of another session or of an earlier walkthrough, or none, counts as no failure. */
-function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
+/**
+ * A rewritten transcript can repeat a checkpoint or reuse its step index.
+ * Compare created_at only when both observations have it. Elapsed time never counts.
+ */
+function isNewCheckpoint(previous: Partial<RulesCheckpoint>, latest: RulesCheckpoint | undefined): boolean {
+  if (!latest) return false
+  return (
+    latest.checkpoint !== previous.checkpoint ||
+    (latest.checkpointAt !== undefined &&
+      previous.checkpointAt !== undefined &&
+      latest.checkpointAt !== previous.checkpointAt)
+  )
+}
+
+/** Each new checkpoint needs its own tries and warning, even in the same walkthrough. */
+function readRulesFailures(p: BridgePaths, sessionId: string, checkpoint?: RulesCheckpoint): RulesFailures {
   const gen = readTrimmed(p.watchGen)
   const failures = readJson<Partial<RulesFailures>>(p.rulesFailed)
-  if (failures?.session !== sessionId || failures.gen !== gen || typeof failures.count !== 'number') {
-    return { session: sessionId, gen, count: 0, reason: '', told: false }
+  if (
+    failures?.session !== sessionId ||
+    failures.gen !== gen ||
+    typeof failures.count !== 'number' ||
+    isNewCheckpoint(failures, checkpoint)
+  ) {
+    return { session: sessionId, gen, ...checkpoint, count: 0, reason: '', told: false }
   }
   return {
+    ...failures,
     session: sessionId,
     gen,
     count: failures.count,
@@ -110,19 +131,81 @@ function readRulesFailures(p: BridgePaths, sessionId: string): RulesFailures {
   }
 }
 
+/** Extract only the completed CHECKPOINT. Never carry a retry count or warning into a new Walkthrough. */
+function checkpointOf(record?: Partial<RulesCheckpoint>): RulesCheckpoint | undefined {
+  const { checkpoint, checkpointAt } = record ?? {}
+  if (checkpoint === undefined || !Number.isSafeInteger(checkpoint) || checkpoint < 0) return undefined
+  return {
+    checkpoint,
+    ...(checkpointAt !== undefined && Number.isFinite(checkpointAt) ? { checkpointAt } : {}),
+  }
+}
+
 /**
- * What the record says a session needs: the rules for the first time, again because the last time is long ago, or
- * nothing.
+ * Keep the Session's latest compaction even if the next hook omits transcriptPath.
  *
- * Antigravity's hooks report no compaction, so a hand-over older than {@link RULES_AGE_LIMIT_MS} no longer counts:
- * neither for handing the rules over nor for letting a command act.
+ * PreToolUse records its observation before waiting for bridge.lock. A different Session can replace
+ * both shared files while that wait runs. PreInvocation also saves a new observation before writing
+ * stdout. Only the successful Hand-over supersedes it, even if a stale cursor remains readable.
  *
- * @returns `start`, `age`, or undefined while the rules are in force.
+ * @param observed - The action's first read, in case its transcript vanished while waiting for the lock.
  */
-function rulesNeed(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy | undefined {
+export function rulesCheckpoint(
+  p: BridgePaths,
+  sessionId: string,
+  transcriptPath: string | undefined,
+  mode: 'peek' | 'save',
+  observed?: RulesCheckpoint,
+): RulesCheckpoint | undefined {
+  const key = createHash('sha256').update(sessionId).digest('hex')
+  const file = path.join(p.bridge, `rules-checkpoint-${key}.json`)
+  const saved = readJson<RulesCheckpoint & { cursor?: string; sourcePath?: string }>(file)
+  const shared = readJson<{ sessionId: string; latest?: RulesCheckpoint; sourcePath?: string }>(
+    p.rulesCheckpoint,
+  )
+  const cursor = shared?.sessionId === sessionId ? shared : undefined
+  // Only supersede the cursor this hook read. An untimed checkpoint can rotate to a lower index.
+  const version = cursor && createHash('sha256').update(JSON.stringify(cursor)).digest('hex')
+  const remembered = !cursor || saved?.cursor === version ? checkpointOf(saved) : undefined
+  const record = readRulesRecord(p)
+  const covered = record?.session === sessionId ? checkpointOf(record) : undefined
+  // Older Bridges stored their only copy in the failure record. Its generation limits tries only.
+  const failures = readJson<Partial<RulesFailures>>(p.rulesFailed)
+  const failed = failures?.session === sessionId ? checkpointOf(failures) : undefined
+  const pending = isNewCheckpoint(covered ?? {}, remembered) ? remembered : failed
+  // A read-only state folder may have prevented every write. Recheck this Session's own source
+  // on recovery, even if the caller omitted it. An unchanged cursor needs no transcript read.
+  const source = cursor?.sourcePath ?? saved?.sourcePath
+  const fallback = !pending && !observed && typeof source === 'string' ? source : undefined
+  const latest = latestCheckpoint(
+    p,
+    sessionId,
+    transcriptPath ?? fallback,
+    mode,
+    pending ?? observed ?? remembered ?? (cursor?.latest ? undefined : covered),
+  )
+  if (latest && isNewCheckpoint(saved ?? {}, latest)) {
+    try {
+      atomicWrite(file, JSON.stringify({ cursor: version, sourcePath: transcriptPath ?? source, ...latest }))
+    } catch (err) {
+      // The locked cursor and retry record can still retain the observation independently.
+      logBridgeError(p, 'rules checkpoint for Session', err)
+    }
+  }
+  return latest
+}
+
+/**
+ * Both the model request and an action need a hand-over covering the latest compaction.
+ */
+export function rulesNeed(
+  p: BridgePaths,
+  sessionId: string,
+  checkpoint: RulesCheckpoint | undefined,
+): RulesWhy | undefined {
   const record = readRulesRecord(p)
   if (rulesState(record, sessionId) === 'none' || record === undefined) return 'start'
-  return nowMs - record.at > RULES_AGE_LIMIT_MS ? 'age' : undefined
+  return isNewCheckpoint(record, checkpoint) ? 'compaction' : undefined
 }
 
 /**
@@ -132,19 +215,23 @@ function rulesNeed(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy |
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation that owns the walkthrough.
- * @param nowMs - The time, in milliseconds.
+ * @param checkpoint - The latest completed compaction in the conversation.
  * @returns
  * - `start`: nothing was handed to this session
- * - `age`: the last hand-over is older than the limit
+ * - `compaction`: a completed checkpoint follows the hand-over
  * - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row (the
  *   agent is then told by {@link holdForRules})
  *
  * @example
- * rulesDue(p, 'conv-1', Date.now()) // => 'start' in a session that was handed nothing
+ * rulesDue(p, 'conv-1', undefined) // => 'start' in a session that was handed nothing
  */
-export function rulesDue(p: BridgePaths, sessionId: string, nowMs: number): RulesWhy | undefined {
-  if (readRulesFailures(p, sessionId).count >= RULES_FAILURE_LIMIT) return undefined
-  return rulesNeed(p, sessionId, nowMs)
+export function rulesDue(
+  p: BridgePaths,
+  sessionId: string,
+  checkpoint: RulesCheckpoint | undefined,
+): RulesWhy | undefined {
+  if (readRulesFailures(p, sessionId, checkpoint).count >= RULES_FAILURE_LIMIT) return undefined
+  return rulesNeed(p, sessionId, checkpoint)
 }
 
 /**
@@ -205,9 +292,10 @@ export function composeRules(roots: RulesRoots): RulesMessage {
  * @param message - What was handed over.
  * @param why - What made it due.
  * @param nowMs - The time, in milliseconds.
+ * @param checkpoint - The last completed compaction at the start of this request.
  *
  * @example
- * commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now())
+ * commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now(), undefined)
  */
 export function commitRulesHandOver(
   p: BridgePaths,
@@ -215,12 +303,14 @@ export function commitRulesHandOver(
   message: RulesMessage,
   why: RulesWhy,
   nowMs: number,
+  checkpoint: RulesCheckpoint | undefined,
 ): void {
   const record: RulesRecord = {
     session: sessionId,
     state: 'in force',
     at: nowMs,
     why,
+    ...checkpoint,
     files: message.files,
     missing: message.missing,
   }
@@ -238,13 +328,19 @@ export function commitRulesHandOver(
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation the hand-over was for.
  * @param error - What went wrong.
+ * @param checkpoint - The compaction that needs this hand-over, if any.
  *
  * @example
  * noteRulesFailure(p, 'conv-1', new Error('ENOENT: no such file or directory'))
  */
-export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unknown): void {
+export function noteRulesFailure(
+  p: BridgePaths,
+  sessionId: string,
+  error: unknown,
+  checkpoint?: RulesCheckpoint,
+): void {
   const reason = error instanceof Error ? error.message : String(error)
-  const failures = readRulesFailures(p, sessionId)
+  const failures = readRulesFailures(p, sessionId, checkpoint)
   logBridgeError(p, 'rules', `the hand-over failed (${reason})`)
   try {
     atomicWrite(p.rulesFailed, `${JSON.stringify({ ...failures, count: failures.count + 1, reason })}\n`)
@@ -262,13 +358,14 @@ export function noteRulesFailure(p: BridgePaths, sessionId: string, error: unkno
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation the hand-over is for.
+ * @param checkpoint - The compaction that needs this hand-over, if any.
  * @returns False when the count could not be written: the message must not go out.
  *
  * @example
  * if (!countRulesTry(p, 'conv-1')) return undefined // nothing is injected
  */
-export function countRulesTry(p: BridgePaths, sessionId: string): boolean {
-  const failures = readRulesFailures(p, sessionId)
+export function countRulesTry(p: BridgePaths, sessionId: string, checkpoint?: RulesCheckpoint): boolean {
+  const failures = readRulesFailures(p, sessionId, checkpoint)
   try {
     atomicWrite(
       p.rulesFailed,
@@ -333,12 +430,12 @@ export function confirmRulesTold(p: BridgePaths, sessionId: string): void {
  *
  * Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
  * when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
- * or when a hand-over failed (also the one that renews them after two hours): the next `PreInvocation` injects
+ * or when the rules need to be handed over again after a compaction: the next `PreInvocation` injects
  * them, and the command runs when it is sent again.
  *
  * @param p - Resolved bridge paths.
  * @param sessionId - The conversation that owns the walkthrough.
- * @param nowMs - The time, in milliseconds.
+ * @param checkpoint - The latest completed compaction in the conversation.
  * @returns
  * - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
  *   model request went out since)
@@ -346,11 +443,15 @@ export function confirmRulesTold(p: BridgePaths, sessionId: string): void {
  *   bridge cannot keep count of its tries and the person must be asked
  *
  * @example
- * holdForRules(p, 'conv-1', Date.now()) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
+ * holdForRules(p, 'conv-1', undefined) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
  */
-export function holdForRules(p: BridgePaths, sessionId: string, nowMs: number): string | undefined {
-  if (rulesNeed(p, sessionId, nowMs) === undefined) return undefined
-  const failures = readRulesFailures(p, sessionId)
+export function holdForRules(
+  p: BridgePaths,
+  sessionId: string,
+  checkpoint: RulesCheckpoint | undefined,
+): string | undefined {
+  if (rulesNeed(p, sessionId, checkpoint) === undefined) return undefined
+  const failures = readRulesFailures(p, sessionId, checkpoint)
   if (failures.count < RULES_FAILURE_LIMIT) {
     // The count is the bridge's one memory of its tries. Where it cannot be written no message goes out
     // ({@link countRulesTry}), so none is on its way: the agent is told what is wrong, not to wait for it

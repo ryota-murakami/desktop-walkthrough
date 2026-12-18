@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 // src/fs.ts
 /**
@@ -54,6 +54,7 @@ function resolvePaths(customHome) {
 		transcriptCache: path.join(bridge, "transcript-cache.json"),
 		lock: path.join(bridge, "bridge.lock"),
 		rules: path.join(bridge, "rules.json"),
+		rulesCheckpoint: path.join(bridge, "rules-checkpoint.json"),
 		rulesFailed: path.join(bridge, "rules-failed.json")
 	};
 }
@@ -160,6 +161,34 @@ function isAntigravityOwner(p, conversationId) {
 /** True when `conversationId` still owns the Antigravity walkthrough under the same `watch.gen` generation. */
 function isSameOwnership(p, expectedOwner, expectedGen) {
 	return isAntigravityOwner(p, expectedOwner) && readTrimmed(p.watchGen) === expectedGen;
+}
+/**
+* Let checkPreToolRules recheck a pending hand-over and save its checkpoint under bridge.lock.
+*
+* Like hold_lock in scripts/dw, Perl locks an inherited descriptor. The parent keeps it open
+* only for this check, never while PreToolUse waits for typing or commits the HUD state.
+* @throws When the bounded wait for another hook or dw fails.
+*/
+function withPreToolRulesLock(p, timeoutSec, check) {
+	const fd = fs.openSync(p.lock, "a+", 384);
+	try {
+		execFileSync("perl", [
+			"-MFcntl=:flock",
+			"-e",
+			"open(my $held, \"+<&=\", 3) or die $!; flock($held, LOCK_EX) or die $!;"
+		], {
+			stdio: [
+				"ignore",
+				"ignore",
+				"pipe",
+				fd
+			],
+			timeout: timeoutSec * 1e3
+		});
+		return check();
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 var PRETOOL_COMMIT_PERL = `
 use strict;
@@ -1311,6 +1340,8 @@ function parseRulesRecord(text) {
 		why: "why" in value && isRulesWhy(value.why) ? value.why : "start",
 		files: "files" in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
 		missing: "missing" in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === "string") : [],
+		..."checkpoint" in value && typeof value.checkpoint === "number" && Number.isSafeInteger(value.checkpoint) && value.checkpoint >= 0 ? { checkpoint: value.checkpoint } : {},
+		..."checkpointAt" in value && typeof value.checkpointAt === "number" && Number.isFinite(value.checkpointAt) ? { checkpointAt: value.checkpointAt } : {},
 		..."row" in value && typeof value.row === "string" ? { row: value.row } : {}
 	};
 }
@@ -1637,329 +1668,6 @@ function peekUnreadJsonl(filePath, offsetPath) {
 */
 function commitOffset(offsetPath, offset) {
 	atomicWrite(offsetPath, `${Math.max(0, Math.floor(offset))}\n`);
-}
-// src/rules.ts
-/**
-* The hand-over of a walkthrough's rules on Antigravity (issue 101).
-*
-* Why it exists: a rule file the agent must choose to read is skipped. On Antigravity the bridge puts every rule
-* file into the conversation as one injected user message at `PreInvocation`, so the model request that follows
-* holds them. This module decides when that is due, reads the files, and keeps the two small files that remember
-* it: `bridge/rules.json` (the last hand-over) and `bridge/rules-failed.json` (failed tries in a row).
-* The message's text and the record's shape are the shared ones of hooks/rules.ts, which Claude Code's Bridge uses
-* too. Called by `handleHookEvent` in hooks.ts.
-*/
-/** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
-var PLUGIN_NAME = "desktop-walkthrough";
-/**
-* The folders the rule files are read from, as this process finds them.
-*
-* The plugin's folder is three folders above this file: `packages/agy-bridge/src` in a test, and
-* `packages/agy-bridge/dist` for the committed bundle.
-*
-* @returns The plugin's folder and the home folder.
-*
-* @example
-* defaultRulesRoots() // => { pluginRoot: '/Users/u/.gemini/config/plugins/desktop-walkthrough', home: '/Users/u' }
-*/
-function defaultRulesRoots() {
-	return {
-		pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
-		home: os.homedir()
-	};
-}
-/** Read the record of the last hand-over; undefined when there is none or it cannot be read as one. */
-function readRulesRecord(p) {
-	try {
-		return parseRulesRecord(fs.readFileSync(p.rules, "utf8"));
-	} catch {
-		return;
-	}
-}
-/** Read this session's failed tries in the walkthrough that runs; a file of another session or of an earlier walkthrough, or none, counts as no failure. */
-function readRulesFailures(p, sessionId) {
-	const gen = readTrimmed(p.watchGen);
-	const failures = readJson(p.rulesFailed);
-	if (failures?.session !== sessionId || failures.gen !== gen || typeof failures.count !== "number") return {
-		session: sessionId,
-		gen,
-		count: 0,
-		reason: "",
-		told: false
-	};
-	return {
-		session: sessionId,
-		gen,
-		count: failures.count,
-		reason: typeof failures.reason === "string" ? failures.reason : "",
-		told: failures.told === true || failures.told === "said" ? failures.told : false
-	};
-}
-/**
-* What the record says a session needs: the rules for the first time, again because the last time is long ago, or
-* nothing.
-*
-* Antigravity's hooks report no compaction, so a hand-over older than {@link RULES_AGE_LIMIT_MS} no longer counts:
-* neither for handing the rules over nor for letting a command act.
-*
-* @returns `start`, `age`, or undefined while the rules are in force.
-*/
-function rulesNeed(p, sessionId, nowMs) {
-	const record = readRulesRecord(p);
-	if (rulesState(record, sessionId) === "none" || record === void 0) return "start";
-	return nowMs - record.at > 72e5 ? "age" : void 0;
-}
-/**
-* Say whether the rules are to be handed over now, and why.
-*
-* Called at `PreInvocation`.
-*
-* @param p - Resolved bridge paths.
-* @param sessionId - The conversation that owns the walkthrough.
-* @param nowMs - The time, in milliseconds.
-* @returns
-* - `start`: nothing was handed to this session
-* - `age`: the last hand-over is older than the limit
-* - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row (the
-*   agent is then told by {@link holdForRules})
-*
-* @example
-* rulesDue(p, 'conv-1', Date.now()) // => 'start' in a session that was handed nothing
-*/
-function rulesDue(p, sessionId, nowMs) {
-	if (readRulesFailures(p, sessionId).count >= 3) return void 0;
-	return rulesNeed(p, sessionId, nowMs);
-}
-/**
-* Read a file that must be a plain file, without waiting for one that is not.
-*
-* Why it exists: a path of the list can be under the home folder (the private notes). A named pipe there would
-* hold the read until someone wrote to it, and with it the hook and `bridge.lock`. Opened without waiting and read
-* only when what is open is a plain file.
-*
-* @param file - The path to read.
-* @returns The file's text.
-* @throws When the path cannot be opened or is no plain file.
-*/
-function readPlainFile(file) {
-	const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-	try {
-		if (!fs.fstatSync(descriptor).isFile()) throw new Error(`${file} is not a plain file`);
-		return fs.readFileSync(descriptor, "utf8");
-	} finally {
-		fs.closeSync(descriptor);
-	}
-}
-/**
-* Read the rule files of `scripts/rules` and build the message that hands them over to an Antigravity agent.
-*
-* @param roots - Where the plugin's folder and the home folder are.
-* @returns The message; a file that cannot be read is named in it as missing.
-* @throws When `scripts/rules` cannot be read, or none of its files can.
-*
-* @example
-* composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
-*/
-function composeRules(roots) {
-	const message = rulesMessage(rulesFor(parseRulesList(readPlainFile(path.join(roots.pluginRoot, "scripts", "rules"))), "antigravity").map((file) => {
-		try {
-			return {
-				file,
-				text: readPlainFile(rulePath(file, roots.pluginRoot, roots.home))
-			};
-		} catch {
-			return {
-				file,
-				text: void 0
-			};
-		}
-	}));
-	if (message.files.length === 0) throw new Error("no rule file of scripts/rules could be read");
-	return message;
-}
-/**
-* Record a hand-over that reached Antigravity: the rules are in force from this request on, and the try counted
-* before it ({@link countRulesTry}) is taken away.
-*
-* Called only after the hook's output was written, so a broken pipe never counts as a hand-over.
-*
-* @param p - Resolved bridge paths.
-* @param sessionId - The conversation the message was handed to.
-* @param message - What was handed over.
-* @param why - What made it due.
-* @param nowMs - The time, in milliseconds.
-*
-* @example
-* commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now())
-*/
-function commitRulesHandOver(p, sessionId, message, why, nowMs) {
-	const record = {
-		session: sessionId,
-		state: "in force",
-		at: nowMs,
-		why,
-		files: message.files,
-		missing: message.missing
-	};
-	atomicWrite(p.rules, `${JSON.stringify(record)}\n`);
-	fs.rmSync(p.rulesFailed, { force: true });
-	if (message.missing.length > 0) logBridgeError(p, "rules", `not handed over, missing: ${message.missing.join(", ")} (scripts/rules)`);
-}
-/**
-* Count a hand-over that failed before anything was injected (the rule files could not be read), and say so in
-* `bridge/errors.txt`.
-*
-* @param p - Resolved bridge paths.
-* @param sessionId - The conversation the hand-over was for.
-* @param error - What went wrong.
-*
-* @example
-* noteRulesFailure(p, 'conv-1', new Error('ENOENT: no such file or directory'))
-*/
-function noteRulesFailure(p, sessionId, error) {
-	const reason = error instanceof Error ? error.message : String(error);
-	const failures = readRulesFailures(p, sessionId);
-	logBridgeError(p, "rules", `the hand-over failed (${reason})`);
-	try {
-		atomicWrite(p.rulesFailed, `${JSON.stringify({
-			...failures,
-			count: failures.count + 1,
-			reason
-		})}\n`);
-	} catch (err) {
-		logBridgeError(p, "rules noteRulesFailure", err);
-	}
-}
-/**
-* Count a hand-over before its message goes out: as failed, until {@link commitRulesHandOver} takes the count away.
-*
-* Why the count comes first: every hook is a process of its own, so the file is the bridge's one memory. A message
-* that goes out without having been counted could go out again at every request (over 100,000 characters each)
-* when nothing can be written afterwards. So what cannot be counted is not injected.
-*
-* @param p - Resolved bridge paths.
-* @param sessionId - The conversation the hand-over is for.
-* @returns False when the count could not be written: the message must not go out.
-*
-* @example
-* if (!countRulesTry(p, 'conv-1')) return undefined // nothing is injected
-*/
-function countRulesTry(p, sessionId) {
-	const failures = readRulesFailures(p, sessionId);
-	try {
-		atomicWrite(p.rulesFailed, `${JSON.stringify({
-			...failures,
-			count: failures.count + 1,
-			reason: "the hand-over was not confirmed"
-		})}\n`);
-		return true;
-	} catch (err) {
-		logBridgeError(p, "rules", `not handed over: the try could not be counted (${err instanceof Error ? err.message : String(err)})`);
-		return false;
-	}
-}
-/**
-* Say why a hand-over that was counted ({@link countRulesTry}) failed: in `bridge/errors.txt`, and in the count's
-* file for the line the agent reads.
-*
-* @param p - Resolved bridge paths.
-* @param sessionId - The conversation the hand-over was for.
-* @param error - What went wrong (the hook's output or the record could not be written).
-*
-* @example
-* noteRulesReason(p, 'conv-1', new Error('EPIPE'))
-*/
-function noteRulesReason(p, sessionId, error) {
-	const reason = error instanceof Error ? error.message : String(error);
-	logBridgeError(p, "rules", `the hand-over failed (${reason})`);
-	try {
-		atomicWrite(p.rulesFailed, `${JSON.stringify({
-			...readRulesFailures(p, sessionId),
-			reason
-		})}\n`);
-	} catch (err) {
-		logBridgeError(p, "rules noteRulesReason", err);
-	}
-}
-/**
-* Note that a model request goes out after the agent was told to read the rules itself: that request carries the
-* line, and from then on the commands that act run.
-*
-* Called at `PreInvocation` for the owner's main conversation.
-*
-* @param p - Resolved bridge paths.
-* @param sessionId - The conversation that owns the walkthrough.
-*
-* @example
-* confirmRulesTold(p, 'conv-1')
-*/
-function confirmRulesTold(p, sessionId) {
-	const failures = readRulesFailures(p, sessionId);
-	if (failures.told !== "said") return;
-	try {
-		atomicWrite(p.rulesFailed, `${JSON.stringify({
-			...failures,
-			told: true
-		})}\n`);
-	} catch (err) {
-		logBridgeError(p, "rules confirmRulesTold", err);
-	}
-}
-/**
-* Decide whether a command that acts on another app may run, by where the rules stand.
-*
-* Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
-* when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
-* or when a hand-over failed (also the one that renews them after two hours): the next `PreInvocation` injects
-* them, and the command runs when it is sent again.
-*
-* @param p - Resolved bridge paths.
-* @param sessionId - The conversation that owns the walkthrough.
-* @param nowMs - The time, in milliseconds.
-* @returns
-* - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
-*   model request went out since)
-* - the reason the call is denied with: the rules are on their way, the agent is told to read them itself, or the
-*   bridge cannot keep count of its tries and the person must be asked
-*
-* @example
-* holdForRules(p, 'conv-1', Date.now()) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
-*/
-function holdForRules(p, sessionId, nowMs) {
-	if (rulesNeed(p, sessionId, nowMs) === void 0) return void 0;
-	const failures = readRulesFailures(p, sessionId);
-	if (failures.count < 3) {
-		try {
-			atomicWrite(p.rulesFailed, `${JSON.stringify(failures)}\n`);
-		} catch (err) {
-			return rulesBlockedLine(PLUGIN_NAME, err instanceof Error ? err.message : String(err));
-		}
-		return failures.count > 0 ? rulesRetryLine(PLUGIN_NAME, failures.reason) : rulesHandedLine(PLUGIN_NAME);
-	}
-	if (failures.told === true) return void 0;
-	if (failures.told === false) try {
-		atomicWrite(p.rulesFailed, `${JSON.stringify({
-			...failures,
-			told: "said"
-		})}\n`);
-	} catch (err) {
-		logBridgeError(p, "rules holdForRules", err);
-	}
-	return rulesFailedLine(PLUGIN_NAME, failures.reason);
-}
-/**
-* The answer to a subagent's command that acts in a walkthrough.
-*
-* A subagent's conversation is never given the rules (the bridge serves the main conversation alone), so what acts
-* on another app is refused there. Called at `PreToolUse` for a subagent whose root conversation owns the walkthrough.
-*
-* @returns The reason the call is denied with.
-*
-* @example
-* subagentMayNotAct() // => 'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, …'
-*/
-function subagentMayNotAct() {
-	return rulesSubagentLine(PLUGIN_NAME);
 }
 /** Long tool input/output clipping limits (matches `hooks/mirror.ts`). */
 var HEAD_LINES = 40;
@@ -2613,6 +2321,114 @@ function readCompleteDeltaFromFd(fd, startOffset, fileSize) {
 		consumedCompleteBytes: true
 	};
 }
+/**
+* Check the end of the previous read when latestCheckpoint sees a growing file.
+*
+* A truncate and rewrite can pass the old offset before the next hook. Keep the extra read
+* bounded on appends and keep transcript text out of the cursor.
+*/
+function checkpointBoundary(fd, offset) {
+	const length = Math.min(offset, 4096);
+	const bytes = Buffer.allocUnsafe(length);
+	let read = 0;
+	while (read < length) {
+		const n = fs.readSync(fd, bytes, read, length - read, offset - length + read);
+		if (!n) throw new Error("transcript truncated while checking the checkpoint cursor");
+		read += n;
+	}
+	return createHash("sha256").update(bytes).digest("hex");
+}
+/** Only completed system compactions can invalidate a hand-over. */
+function isCheckpoint(step) {
+	return step.type === "CHECKPOINT" && step.source === "SYSTEM" && step.status === "DONE" && isNonNegativeSafeInt(step.step_index);
+}
+/**
+* Save a checkpoint under bridge.lock. A failed replacement must not leave an older
+* cursor ahead of the pending hand-over when the next hook has no transcript.
+*/
+function saveCheckpoint(p, cursor) {
+	try {
+		atomicWrite(p.rulesCheckpoint, JSON.stringify(cursor));
+	} catch (err) {
+		logBridgeError(p, "rules checkpoint", err);
+		try {
+			fs.unlinkSync(p.rulesCheckpoint);
+		} catch (removeError) {
+			if (removeError.code !== "ENOENT") logBridgeError(p, "rules checkpoint cleanup", removeError);
+		}
+	}
+}
+/**
+* Find the latest completed compaction before an owner request or action.
+*
+* PreInvocation and a held action save their observations under bridge.lock. PreToolUse
+* first checks without a lock so an ordinary action needs no extra lock or cursor write.
+*/
+function latestCheckpoint(p, sessionId, transcriptPath, mode, pending) {
+	const saved = readJson(p.rulesCheckpoint);
+	const previous = saved?.sessionId === sessionId && isNonNegativeSafeInt(saved.offset) && (saved.latest === void 0 || isNonNegativeSafeInt(saved.latest?.checkpoint)) ? saved : void 0;
+	let latest = previous?.latest;
+	if (pending && (!latest || (pending.checkpointAt ?? Infinity) >= (latest.checkpointAt ?? 0))) {
+		if (previous && mode === "save" && (pending.checkpoint !== latest?.checkpoint || pending.checkpointAt !== latest?.checkpointAt)) saveCheckpoint(p, {
+			...previous,
+			latest: pending
+		});
+		latest = pending;
+	}
+	if (!transcriptPath) return latest;
+	const sameSource = previous?.sourcePath === transcriptPath ? previous : void 0;
+	const offsetFor = (stat) => sameSource && sameSource.dev === stat.dev && sameSource.ino === stat.ino && (stat.size > sameSource.offset || stat.size === sameSource.offset && stat.mtimeMs === sameSource.mtimeMs) ? sameSource.offset : void 0;
+	let fd;
+	try {
+		const stat = fs.statSync(transcriptPath);
+		if (!stat.isFile() || offsetFor(stat) === stat.size) return latest;
+		fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+		const current = fs.fstatSync(fd);
+		if (!current.isFile()) return latest;
+		let offset = offsetFor(current) ?? 0;
+		if (offset > 0 && sameSource?.boundary !== checkpointBoundary(fd, offset)) offset = 0;
+		const pendingFrom = sameSource?.pendingFrom;
+		const start = isNonNegativeSafeInt(pendingFrom) && pendingFrom < offset ? pendingFrom : offset;
+		const delta = readCompleteDeltaFromFd(fd, start, current.size);
+		const step = delta.steps.findLast(isCheckpoint);
+		const at = step && parseOptionalTimestamp(step.created_at);
+		const retired = new Set(Array.isArray(previous?.retired) ? previous.retired : []);
+		const file = `${current.dev}:${current.ino}`;
+		if (at !== void 0 && latest?.checkpointAt !== void 0 && at !== latest.checkpointAt) {
+			if (at < latest.checkpointAt) return latest;
+		} else if (!sameSource) {
+			if (retired.has(file)) return latest;
+			if (at !== void 0 && at === latest?.checkpointAt && step && latest && step.step_index < latest.checkpoint) return latest;
+		}
+		if (step) latest = {
+			checkpoint: step.step_index,
+			...at === void 0 ? {} : { checkpointAt: at }
+		};
+		if (mode === "save") {
+			if (previous && !sameSource) retired.add(`${previous.dev}:${previous.ino}`);
+			retired.delete(file);
+			const lastCheckpoint = delta.steps.findLast((s) => s.type === "CHECKPOINT" && s.source === "SYSTEM");
+			const unfinished = lastCheckpoint && lastCheckpoint.status !== "DONE" && !isInterruptedStatus(lastCheckpoint.status);
+			saveCheckpoint(p, {
+				sessionId,
+				sourcePath: transcriptPath,
+				dev: current.dev,
+				ino: current.ino,
+				offset: delta.nextOffset,
+				boundary: checkpointBoundary(fd, delta.nextOffset),
+				...unfinished ? { pendingFrom: start } : {},
+				...retired.size ? { retired: [...retired] } : {},
+				mtimeMs: current.mtimeMs,
+				latest
+			});
+		}
+	} catch {
+		return latest;
+	} finally {
+		if (fd !== void 0) fs.closeSync(fd);
+	}
+	return latest;
+}
 /** Update `bridge/state.json.syncSeq` for the active session (monotonic unless the active file was reset/rotated). */
 function updateSyncSeq(p, currentState, sameSession, prevSeq, stepCount, allowReset = false) {
 	if (sameSession && currentState) {
@@ -2787,6 +2603,381 @@ function syncTranscript(p, sessionId, transcriptPath, overrideBusy, _now = Date.
 		fs.closeSync(fd);
 	}
 }
+// src/rules.ts
+/**
+* The hand-over of a walkthrough's rules on Antigravity (issue 101).
+*
+* Why it exists: a rule file the agent must choose to read is skipped. On Antigravity the bridge puts every rule
+* file into the conversation as one injected user message at `PreInvocation`, so the model request that follows
+* holds them. This module keeps `bridge/rules.json` (the last Hand-over), `bridge/rules-failed.json` (tries
+* in this Walkthrough) and one pending CHECKPOINT per Session, independent of the shared transcript cursor.
+* The message's text and the record's shape are the shared ones of hooks/rules.ts, which Claude Code's Bridge uses
+* too. Called by `handleHookEvent` in hooks.ts.
+*/
+/** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
+var PLUGIN_NAME = "desktop-walkthrough";
+/**
+* The folders the rule files are read from, as this process finds them.
+*
+* The plugin's folder is three folders above this file: `packages/agy-bridge/src` in a test, and
+* `packages/agy-bridge/dist` for the committed bundle.
+*
+* @returns The plugin's folder and the home folder.
+*
+* @example
+* defaultRulesRoots() // => { pluginRoot: '/Users/u/.gemini/config/plugins/desktop-walkthrough', home: '/Users/u' }
+*/
+function defaultRulesRoots() {
+	return {
+		pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
+		home: os.homedir()
+	};
+}
+/** Read the record of the last hand-over; undefined when there is none or it cannot be read as one. */
+function readRulesRecord(p) {
+	try {
+		return parseRulesRecord(fs.readFileSync(p.rules, "utf8"));
+	} catch {
+		return;
+	}
+}
+/**
+* A rewritten transcript can repeat a checkpoint or reuse its step index.
+* Compare created_at only when both observations have it. Elapsed time never counts.
+*/
+function isNewCheckpoint(previous, latest) {
+	if (!latest) return false;
+	return latest.checkpoint !== previous.checkpoint || latest.checkpointAt !== void 0 && previous.checkpointAt !== void 0 && latest.checkpointAt !== previous.checkpointAt;
+}
+/** Each new checkpoint needs its own tries and warning, even in the same walkthrough. */
+function readRulesFailures(p, sessionId, checkpoint) {
+	const gen = readTrimmed(p.watchGen);
+	const failures = readJson(p.rulesFailed);
+	if (failures?.session !== sessionId || failures.gen !== gen || typeof failures.count !== "number" || isNewCheckpoint(failures, checkpoint)) return {
+		session: sessionId,
+		gen,
+		...checkpoint,
+		count: 0,
+		reason: "",
+		told: false
+	};
+	return {
+		...failures,
+		session: sessionId,
+		gen,
+		count: failures.count,
+		reason: typeof failures.reason === "string" ? failures.reason : "",
+		told: failures.told === true || failures.told === "said" ? failures.told : false
+	};
+}
+/** Extract only the completed CHECKPOINT. Never carry a retry count or warning into a new Walkthrough. */
+function checkpointOf(record) {
+	const { checkpoint, checkpointAt } = record ?? {};
+	if (checkpoint === void 0 || !Number.isSafeInteger(checkpoint) || checkpoint < 0) return void 0;
+	return {
+		checkpoint,
+		...checkpointAt !== void 0 && Number.isFinite(checkpointAt) ? { checkpointAt } : {}
+	};
+}
+/**
+* Keep the Session's latest compaction even if the next hook omits transcriptPath.
+*
+* PreToolUse records its observation before waiting for bridge.lock. A different Session can replace
+* both shared files while that wait runs. PreInvocation also saves a new observation before writing
+* stdout. Only the successful Hand-over supersedes it, even if a stale cursor remains readable.
+*
+* @param observed - The action's first read, in case its transcript vanished while waiting for the lock.
+*/
+function rulesCheckpoint(p, sessionId, transcriptPath, mode, observed) {
+	const key = createHash("sha256").update(sessionId).digest("hex");
+	const file = path.join(p.bridge, `rules-checkpoint-${key}.json`);
+	const saved = readJson(file);
+	const shared = readJson(p.rulesCheckpoint);
+	const cursor = shared?.sessionId === sessionId ? shared : void 0;
+	const version = cursor && createHash("sha256").update(JSON.stringify(cursor)).digest("hex");
+	const remembered = !cursor || saved?.cursor === version ? checkpointOf(saved) : void 0;
+	const record = readRulesRecord(p);
+	const covered = record?.session === sessionId ? checkpointOf(record) : void 0;
+	const failures = readJson(p.rulesFailed);
+	const failed = failures?.session === sessionId ? checkpointOf(failures) : void 0;
+	const pending = isNewCheckpoint(covered ?? {}, remembered) ? remembered : failed;
+	const source = cursor?.sourcePath ?? saved?.sourcePath;
+	const latest = latestCheckpoint(p, sessionId, transcriptPath ?? (!pending && !observed && typeof source === "string" ? source : void 0), mode, pending ?? observed ?? remembered ?? (cursor?.latest ? void 0 : covered));
+	if (latest && isNewCheckpoint(saved ?? {}, latest)) try {
+		atomicWrite(file, JSON.stringify({
+			cursor: version,
+			sourcePath: transcriptPath ?? source,
+			...latest
+		}));
+	} catch (err) {
+		logBridgeError(p, "rules checkpoint for Session", err);
+	}
+	return latest;
+}
+/**
+* Both the model request and an action need a hand-over covering the latest compaction.
+*/
+function rulesNeed(p, sessionId, checkpoint) {
+	const record = readRulesRecord(p);
+	if (rulesState(record, sessionId) === "none" || record === void 0) return "start";
+	return isNewCheckpoint(record, checkpoint) ? "compaction" : void 0;
+}
+/**
+* Say whether the rules are to be handed over now, and why.
+*
+* Called at `PreInvocation`.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation that owns the walkthrough.
+* @param checkpoint - The latest completed compaction in the conversation.
+* @returns
+* - `start`: nothing was handed to this session
+* - `compaction`: a completed checkpoint follows the hand-over
+* - undefined: the rules are in force, or the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row (the
+*   agent is then told by {@link holdForRules})
+*
+* @example
+* rulesDue(p, 'conv-1', undefined) // => 'start' in a session that was handed nothing
+*/
+function rulesDue(p, sessionId, checkpoint) {
+	if (readRulesFailures(p, sessionId, checkpoint).count >= 3) return void 0;
+	return rulesNeed(p, sessionId, checkpoint);
+}
+/**
+* Read a file that must be a plain file, without waiting for one that is not.
+*
+* Why it exists: a path of the list can be under the home folder (the private notes). A named pipe there would
+* hold the read until someone wrote to it, and with it the hook and `bridge.lock`. Opened without waiting and read
+* only when what is open is a plain file.
+*
+* @param file - The path to read.
+* @returns The file's text.
+* @throws When the path cannot be opened or is no plain file.
+*/
+function readPlainFile(file) {
+	const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+	try {
+		if (!fs.fstatSync(descriptor).isFile()) throw new Error(`${file} is not a plain file`);
+		return fs.readFileSync(descriptor, "utf8");
+	} finally {
+		fs.closeSync(descriptor);
+	}
+}
+/**
+* Read the rule files of `scripts/rules` and build the message that hands them over to an Antigravity agent.
+*
+* @param roots - Where the plugin's folder and the home folder are.
+* @returns The message; a file that cannot be read is named in it as missing.
+* @throws When `scripts/rules` cannot be read, or none of its files can.
+*
+* @example
+* composeRules(defaultRulesRoots()).files.map((file) => file.name) // => ['skill', 'antigravity', 'this-mac', …]
+*/
+function composeRules(roots) {
+	const message = rulesMessage(rulesFor(parseRulesList(readPlainFile(path.join(roots.pluginRoot, "scripts", "rules"))), "antigravity").map((file) => {
+		try {
+			return {
+				file,
+				text: readPlainFile(rulePath(file, roots.pluginRoot, roots.home))
+			};
+		} catch {
+			return {
+				file,
+				text: void 0
+			};
+		}
+	}));
+	if (message.files.length === 0) throw new Error("no rule file of scripts/rules could be read");
+	return message;
+}
+/**
+* Record a hand-over that reached Antigravity: the rules are in force from this request on, and the try counted
+* before it ({@link countRulesTry}) is taken away.
+*
+* Called only after the hook's output was written, so a broken pipe never counts as a hand-over.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the message was handed to.
+* @param message - What was handed over.
+* @param why - What made it due.
+* @param nowMs - The time, in milliseconds.
+* @param checkpoint - The last completed compaction at the start of this request.
+*
+* @example
+* commitRulesHandOver(p, 'conv-1', composeRules(roots), 'start', Date.now(), undefined)
+*/
+function commitRulesHandOver(p, sessionId, message, why, nowMs, checkpoint) {
+	const record = {
+		session: sessionId,
+		state: "in force",
+		at: nowMs,
+		why,
+		...checkpoint,
+		files: message.files,
+		missing: message.missing
+	};
+	atomicWrite(p.rules, `${JSON.stringify(record)}\n`);
+	fs.rmSync(p.rulesFailed, { force: true });
+	if (message.missing.length > 0) logBridgeError(p, "rules", `not handed over, missing: ${message.missing.join(", ")} (scripts/rules)`);
+}
+/**
+* Count a hand-over that failed before anything was injected (the rule files could not be read), and say so in
+* `bridge/errors.txt`.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the hand-over was for.
+* @param error - What went wrong.
+* @param checkpoint - The compaction that needs this hand-over, if any.
+*
+* @example
+* noteRulesFailure(p, 'conv-1', new Error('ENOENT: no such file or directory'))
+*/
+function noteRulesFailure(p, sessionId, error, checkpoint) {
+	const reason = error instanceof Error ? error.message : String(error);
+	const failures = readRulesFailures(p, sessionId, checkpoint);
+	logBridgeError(p, "rules", `the hand-over failed (${reason})`);
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			count: failures.count + 1,
+			reason
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules noteRulesFailure", err);
+	}
+}
+/**
+* Count a hand-over before its message goes out: as failed, until {@link commitRulesHandOver} takes the count away.
+*
+* Why the count comes first: every hook is a process of its own, so the file is the bridge's one memory. A message
+* that goes out without having been counted could go out again at every request (over 100,000 characters each)
+* when nothing can be written afterwards. So what cannot be counted is not injected.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the hand-over is for.
+* @param checkpoint - The compaction that needs this hand-over, if any.
+* @returns False when the count could not be written: the message must not go out.
+*
+* @example
+* if (!countRulesTry(p, 'conv-1')) return undefined // nothing is injected
+*/
+function countRulesTry(p, sessionId, checkpoint) {
+	const failures = readRulesFailures(p, sessionId, checkpoint);
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			count: failures.count + 1,
+			reason: "the hand-over was not confirmed"
+		})}\n`);
+		return true;
+	} catch (err) {
+		logBridgeError(p, "rules", `not handed over: the try could not be counted (${err instanceof Error ? err.message : String(err)})`);
+		return false;
+	}
+}
+/**
+* Say why a hand-over that was counted ({@link countRulesTry}) failed: in `bridge/errors.txt`, and in the count's
+* file for the line the agent reads.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation the hand-over was for.
+* @param error - What went wrong (the hook's output or the record could not be written).
+*
+* @example
+* noteRulesReason(p, 'conv-1', new Error('EPIPE'))
+*/
+function noteRulesReason(p, sessionId, error) {
+	const reason = error instanceof Error ? error.message : String(error);
+	logBridgeError(p, "rules", `the hand-over failed (${reason})`);
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...readRulesFailures(p, sessionId),
+			reason
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules noteRulesReason", err);
+	}
+}
+/**
+* Note that a model request goes out after the agent was told to read the rules itself: that request carries the
+* line, and from then on the commands that act run.
+*
+* Called at `PreInvocation` for the owner's main conversation.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation that owns the walkthrough.
+*
+* @example
+* confirmRulesTold(p, 'conv-1')
+*/
+function confirmRulesTold(p, sessionId) {
+	const failures = readRulesFailures(p, sessionId);
+	if (failures.told !== "said") return;
+	try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			told: true
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules confirmRulesTold", err);
+	}
+}
+/**
+* Decide whether a command that acts on another app may run, by where the rules stand.
+*
+* Called at `PreToolUse` for the owner's main conversation, after the stop check. The rules are missing here only
+* when the session came to own the walkthrough inside this invocation (`dw start` and an action in one response),
+* or when the rules need to be handed over again after a compaction: the next `PreInvocation` injects
+* them, and the command runs when it is sent again.
+*
+* @param p - Resolved bridge paths.
+* @param sessionId - The conversation that owns the walkthrough.
+* @param checkpoint - The latest completed compaction in the conversation.
+* @returns
+* - undefined: the command may run (the rules were handed over, or the agent was told to read them itself and a
+*   model request went out since)
+* - the reason the call is denied with: the rules are on their way, the agent is told to read them itself, or the
+*   bridge cannot keep count of its tries and the person must be asked
+*
+* @example
+* holdForRules(p, 'conv-1', undefined) // => 'desktop-walkthrough: the plugin has just handed you the rules of this walkthrough …'
+*/
+function holdForRules(p, sessionId, checkpoint) {
+	if (rulesNeed(p, sessionId, checkpoint) === void 0) return void 0;
+	const failures = readRulesFailures(p, sessionId, checkpoint);
+	if (failures.count < 3) {
+		try {
+			atomicWrite(p.rulesFailed, `${JSON.stringify(failures)}\n`);
+		} catch (err) {
+			return rulesBlockedLine(PLUGIN_NAME, err instanceof Error ? err.message : String(err));
+		}
+		return failures.count > 0 ? rulesRetryLine(PLUGIN_NAME, failures.reason) : rulesHandedLine(PLUGIN_NAME);
+	}
+	if (failures.told === true) return void 0;
+	if (failures.told === false) try {
+		atomicWrite(p.rulesFailed, `${JSON.stringify({
+			...failures,
+			told: "said"
+		})}\n`);
+	} catch (err) {
+		logBridgeError(p, "rules holdForRules", err);
+	}
+	return rulesFailedLine(PLUGIN_NAME, failures.reason);
+}
+/**
+* The answer to a subagent's command that acts in a walkthrough.
+*
+* A subagent's conversation is never given the rules (the bridge serves the main conversation alone), so what acts
+* on another app is refused there. Called at `PreToolUse` for a subagent whose root conversation owns the walkthrough.
+*
+* @returns The reason the call is denied with.
+*
+* @example
+* subagentMayNotAct() // => 'desktop-walkthrough: a subagent does not hold the rules of this walkthrough, …'
+*/
+function subagentMayNotAct() {
+	return rulesSubagentLine(PLUGIN_NAME);
+}
 // src/hooks.ts
 /**
 * Antigravity lifecycle hook handlers and locked `dw watch-inbox` claim handler.
@@ -2810,28 +3001,47 @@ var TYPING_POLL_MS = 200;
 * @returns The step with its commit, or undefined when nothing is due, the rules could not be read, or the try
 *   could not be counted.
 */
-function dueRules(p, sid, nowMs, deps) {
-	const why = rulesDue(p, sid, nowMs);
+function dueRules(p, sid, nowMs, deps, transcriptPath) {
+	const checkpoint = rulesCheckpoint(p, sid, transcriptPath, "save");
+	const why = rulesDue(p, sid, checkpoint);
 	if (why === void 0) return void 0;
 	let message;
 	try {
 		message = composeRules(deps.rulesRoots ?? defaultRulesRoots());
 	} catch (err) {
-		noteRulesFailure(p, sid, err);
+		noteRulesFailure(p, sid, err, checkpoint);
 		return;
 	}
-	if (!countRulesTry(p, sid)) return void 0;
+	if (!countRulesTry(p, sid, checkpoint)) return void 0;
 	return {
 		step: { userMessage: message.text },
 		commit: () => {
 			try {
-				commitRulesHandOver(p, sid, message, why, nowMs);
+				commitRulesHandOver(p, sid, message, why, nowMs, checkpoint);
 			} catch (err) {
 				noteRulesReason(p, sid, err);
 			}
 		},
 		failed: (error) => noteRulesReason(p, sid, error)
 	};
+}
+/**
+* Check for a compaction before an action. If a hand-over is due, recheck under bridge.lock
+* so the next request can recover the checkpoint even when it omits transcriptPath.
+*/
+function checkPreToolRules(p, sessionId, transcriptPath, timeoutSec) {
+	const observed = rulesCheckpoint(p, sessionId, transcriptPath, "peek");
+	if (!observed) return holdForRules(p, sessionId, void 0);
+	if (rulesNeed(p, sessionId, observed) === void 0) return void 0;
+	try {
+		return withPreToolRulesLock(p, timeoutSec, () => {
+			if (!isAntigravityOwner(p, sessionId)) return void 0;
+			return holdForRules(p, sessionId, rulesCheckpoint(p, sessionId, transcriptPath, "save", observed));
+		});
+	} catch (err) {
+		logBridgeError(p, "PreToolUse rules", err);
+		return rulesRetryLine("desktop-walkthrough", "the bridge could not confirm the hand-over");
+	}
 }
 /** Synchronous sleep using Atomics.wait (zero CPU spin, works cleanly in Node CLI). */
 function defaultSleepMs(ms) {
@@ -3230,7 +3440,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const toolName = payload.toolCall?.name ?? "";
 		const args = payload.toolCall?.args ?? {};
 		if (actsOnAnApp(commandOfTool(toolName, args))) {
-			const held = holdForRules(p, sid, now());
+			const held = checkPreToolRules(p, sid, payload.transcriptPath, remainingLockTimeoutSec());
 			if (held !== void 0) return {
 				stdout: {
 					decision: "deny",
@@ -3357,7 +3567,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const pendingInbox = peekInboxPrompts(p, now);
 		confirmRulesTold(p, sid);
 		if (pendingInbox) {
-			const rules = dueRules(p, sid, now(), deps);
+			const rules = dueRules(p, sid, now(), deps, payload.transcriptPath);
 			let delivered;
 			try {
 				delivered = publishInboxDelivery(p, event, { injectSteps: [...rules === void 0 ? [] : [rules.step], { userMessage: formatInjectedPrompts(pendingInbox.texts) }] }, pendingInbox, sid, activeTurnId, prevSeq, payload.transcriptPath, hudUp, isNewTurn, deps, now);
@@ -3386,7 +3596,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				exitCode: 0
 			};
 		}
-		const rules = dueRules(p, sid, now(), deps);
+		const rules = dueRules(p, sid, now(), deps, payload.transcriptPath);
 		try {
 			if (isNewTurn && hudUp) atomicWrite(p.toolClass, "other");
 			writeBridgeState(p, {

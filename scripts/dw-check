@@ -3058,23 +3058,82 @@ fi
 #   seam=HOME is a scratch folder that holds a copy for each harness; no_claim=that the copies on this Mac agree
 #   (dw doctor itself says that)
 # Arrange and Act: a copy that is older than this one, then one that is newer, then no copy at all
-mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin" "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin"
+mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin"
 printf '{"version":"0.0.1"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
-cp .claude-plugin/plugin.json "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin/plugin.json"
+# An absent Claude Code must still let the Antigravity checks run in isolation.
+mkdir -p "$scratch/doctor-bin"
+doctor_path="$scratch/doctor-bin:$PATH"
+printf '#!/bin/bash\nexit 127\n' > "$scratch/doctor-bin/claude"
+chmod +x "$scratch/doctor-bin/claude"
 own_version=$(jq -r .version .claude-plugin/plugin.json)
-HOME="$scratch/doctor-home" in_dw doctor_installs
+PATH="$doctor_path" HOME="$scratch/doctor-home" in_dw doctor_installs
 differing="$out"
 # The other way round: the copy that runs is the older one, and is the one named
 printf '{"version":"99.0.0"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
-HOME="$scratch/doctor-home" in_dw doctor_installs
+PATH="$doctor_path" HOME="$scratch/doctor-home" in_dw doctor_installs
 newer_elsewhere="$out"
-HOME="$scratch/empty-home" in_dw doctor_installs
+PATH="$doctor_path" HOME="$scratch/empty-home" in_dw doctor_installs
 if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough)" ] \
   && [[ "$newer_elsewhere" == "• Antigravity runs desktop-walkthrough 99.0.0 and this copy is $own_version: both keep their state in one folder, so update the older copy ("*")" ]] \
   && [[ "$newer_elsewhere" != *doctor-home* ]] && [ -z "$out" ]; then
   pass "dw doctor names the harness whose copy of the plugin is another version, and says nothing when the copies agree"
 else
   fail "dw doctor beside a copy of another version: older elsewhere '$differing' | newer elsewhere '$newer_elsewhere' | without copies: '$out'"
+fi
+
+# Value: protects=#120. A versioned marketplace install can drift from the checkout
+#   fails_when=doctor looks in a skills folder, includes a disabled entry or splits installPath
+#   seam=the observed claude plugin list --json fields; no_claim=marketplace availability
+# Arrange
+export marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
+mkdir -p "$marketplace/.claude-plugin"
+printf '{"version":"0.0.1"}\n' > "$marketplace/.claude-plugin/plugin.json"
+cat > "$scratch/doctor-bin/claude" <<'EOF'
+#!/bin/bash
+[ "$*" = "plugin list --json" ] || exit 1
+jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
+  '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
+    {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
+      + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
+# A stalled CLI may already have printed a complete list.
+if [ -n "${DW_CHECK_CLAUDE_CALLS:-}" ]; then
+  echo started >> "$DW_CHECK_CLAUDE_CALLS"
+  sleep 10
+  echo finished >> "$DW_CHECK_CLAUDE_CALLS"
+fi
+EOF
+
+# Act
+PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+installed="$out"
+# With a local marketplace, the session runs the checkout even when the cached copy is older.
+marketplace_source="$scratch/Claude Code/checkout"
+mkdir -p "$marketplace_source/.claude-plugin"
+cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
+export marketplace_source
+PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+live_version="$out"
+unset marketplace_source
+PATH="$doctor_path" marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
+
+# Assert
+if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] && [ -z "$live_version" ] && [ -z "$out" ]; then
+  pass "dw doctor names the enabled Claude Code marketplace install, ignoring inline and disabled entries"
+else
+  fail "dw doctor missed the enabled Claude Code install or flagged an inactive one: $installed / $live_version / $out"
+fi
+
+# Value: protects=#120. A stalled plugin list cannot hold up the Antigravity comparison
+#   fails_when=doctor waits for the CLI, retries it or trusts its output after a timeout
+#   seam=the stand-in writes a list then sleeps for ten seconds; no_claim=real CLI latency
+# Arrange and Act
+DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/doctor-home" in_dw doctor_installs
+unset marketplace
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "$newer_elsewhere" ] && [ "$(cat "$scratch/claude-calls")" = started ]; then
+  pass "dw doctor ends a stalled Claude Code lookup once and still checks Antigravity"
+else
+  fail "dw doctor on a stalled Claude Code lookup (exit $code): $out"
 fi
 rm -rf "$DW_HOME/explain"
 
@@ -7528,7 +7587,7 @@ echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 #   fails_when=the line is missing, promises a hand-over no bridge can make (none is loaded, or the one that
 #   answers was loaded before the plugin handed rules over: the session then waits for a message that never comes),
 #   tells a session that holds the rules to expect them again, says "in your conversation" of a message that still
-#   waits for a request or that Antigravity's bridge hands over again (older than two hours), or dw end or dw start
+#   waits for a request, treats elapsed time as an Antigravity compaction, or dw end or dw start
 #   removes the record of the hand-over;
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
 #   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
@@ -7561,10 +7620,10 @@ CLAUDE_CODE_SESSION_ID=sess-rules in_dw rules_line connected sess-rules
 rules_waiting="$code:$out"
 printf '{"session":"conv-rules","state":"in force","at":%s,"why":"start","files":[],"missing":[]}\n' "$(( ($(date +%s) - 7260) * 1000 ))" > "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_old_on_antigravity="$code:$out"
+rules_old_on_antigravity="$code:${out%% at *}"
 printf '{"session":"conv-rules","state":"in force","at":%s000,"why":"start","files":[],"missing":[]}\n' "$(date +%s)" > "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_fresh_on_antigravity="$code:${out%% since *}"
+rules_fresh_on_antigravity="$code:${out%% at *}"
 rm -f "$DW_HOME/bridge/rules.json" "$DW_HOME/bridge/state.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_answers sess-rules cmd_start --name rules-start
 rules_old_bridge="$code:$(printf '%s\n' "$out" | grep '^rules:')"
@@ -7578,14 +7637,57 @@ if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next m
   && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
   && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
   && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
-  && [ "$rules_old_on_antigravity" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
-  && [ "$rules_fresh_on_antigravity" = "0:rules:    in your conversation" ] \
+  && [ "$rules_old_on_antigravity" = "0:rules:    last hand-over" ] \
+  && [ "$rules_fresh_on_antigravity" = "0:rules:    last hand-over" ] \
   && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $rules_names" ] \
   && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $rules_names" ]; then
   pass "dw start says who hands the rules to the agent: the plugin with its next message, the conversation that already holds them, or dw rules with an older bridge or none"
 else
   fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | Antigravity after two hours '$rules_old_on_antigravity' | Antigravity now '$rules_fresh_on_antigravity' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
 fi
+# Value: protects=the Antigravity rules line after a compaction during this conversation
+#   fails_when=dw start reports rules as delivered before the latest checkpoint reaches the model
+#   seam=rules_line, synthetic Bridge records; no_claim=actual delivery by Antigravity
+# Arrange
+mkdir -p "$DW_HOME/bridge"
+printf '%s\n' '{"session":"conv-rules","state":"in force","checkpoint":11,"checkpointAt":1000,"at":1797476642664}' > "$DW_HOME/bridge/rules.json"
+# Act: the hand-over failed, then the transcript reused a step index, then the records agree
+printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":14}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_pending="$code:$out"
+printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11,"checkpointAt":2000}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_reused="$code:$out"
+printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11,"checkpointAt":1000}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_delivered="$code:${out%% at *}"
+printf '%s\n' '{"sessionId":"other","latest":{"checkpoint":14}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_foreign="$code:${out%% at *}"
+# The Bridge still sees an older cursor when the replacement failed.
+printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+printf '%s\n' 'active' > "$DW_HOME/bridge/watch.gen"
+printf '%s\n' '{"session":"conv-rules","gen":"active","count":1,"checkpoint":14}' > "$DW_HOME/bridge/rules-failed.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_save_failed="$code:$out"
+printf '%s\n' 'restarted' > "$DW_HOME/bridge/watch.gen"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_old_failure="$code:${out%% at *}"
+rm "$DW_HOME/bridge/rules-failed.json" "$DW_HOME/bridge/watch.gen"
+# Assert
+if [ "$rules_pending" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_save_failed" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_old_failure" = "0:rules:    last hand-over" ] \
+  && [ "$rules_reused" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_delivered" = "0:rules:    last hand-over" ] \
+  && [ "$rules_foreign" = "0:rules:    last hand-over" ]; then
+  pass "dw start reports a pending hand-over after compaction until this conversation has the latest checkpoint"
+else
+  fail "Antigravity rules after compaction: pending '$rules_pending' | reused '$rules_reused' | delivered '$rules_delivered' | other conversation '$rules_foreign' | failed save '$rules_save_failed' | restarted '$rules_old_failure'"
+fi
+rm "$DW_HOME/bridge/rules-checkpoint.json" "$DW_HOME/bridge/rules.json"
+# End of the Antigravity rules line
+
 rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/rules.json" \
   "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
   "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \
