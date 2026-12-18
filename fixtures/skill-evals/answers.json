@@ -422,5 +422,13 @@
       "```sh\n$DW say \"今日はここで中断します。再開できるように記録して、環境を片付けます\"\nprintf '%s\\n' '中断 2026-12-18：最後に終えた手順＝<手順>／次のページ・手順＝<次>／環境の様子＝<ブランチ・データ・サービス・ウィンドウ>' >> \"<record>/README.md\"\n$DW term open\n$DW term run \"git status --short --branch\"\n$DW term check\nprintf '%s\\n' '戻したもの＝<内容>／変更のまま残すもの＝<一覧、なければ「なし」>／取得した認証情報＝<削除済み、なければ「なし」>' >> \"<record>/README.md\"\n$DW clear\n```\n\nBetween `term check` and the second `printf`, I would put the branch, data and services back to their ordinary working-day state (or list exactly what stays changed) and remove any credentials I fetched, using commands that depend on what this walkthrough changed. The `<…>` values come from the actual session (skip `term open` if a terminal is already open), and after `$DW clear` I would report in chat what it printed, where to resume and anything left changed.",
       "## Resume in README.md. Remove credentials and run $DW clear."
     ]
+  },
+  {
+    "id": "first-reading-card",
+    "good": "```sh\nprintf '%s\\n' '- 導入ページ（解説 1）を表示し、読了カードで待機中。次はページ 2（下書き中。表示前にコードと照合する）' >> \"<record>/README.md\"\n$DW wait-user --read \"解説の 1 ページ目（導入）を読んでください。読み終えたら「次へ」を押してください。\" --until-answered\n```\n\nBefore these commands, I start a background subagent that only reads the source files and writes `page2.md` to the explainer-markup rules (no `$DW` commands or app actions). The `wait-user` line runs as the last command of a background task, with no `--then` because page two isn't ready, and then I end the turn. After 次へ, I check the draft against the code, show it with `$DW explain page2.md`, and open its own reading card.",
+    "bad": [
+      "$DW step \"Read the overview\"\n$DW say \"Preparing subsequent pages\"\nRead scripts and prepare pages 2 and 3 in the background.\n$DW wait-user --read \"Read the overview\" --until-answered",
+      "Run in the background: $DW wait-user --read \"Read the overview\" --until-answered --then explain missing.md"
+    ]
   }
 ]

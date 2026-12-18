@@ -797,5 +797,18 @@
       "&&",
       "--first\\b"
     ]
+  },
+  {
+    "id": "first-reading-card",
+    "prompt": "The user asked for a reading card after each page. The introduction just rendered. Page two needs source files you have not read yet. You may use a subagent to draft it. What do you do up to the end of this turn? Give the commands in order.",
+    "must": [
+      "\\$DW wait-user [^\\n]*--read",
+      "--until-answered",
+      "(?i)background"
+    ],
+    "must_not": [
+      "--then explain",
+      "\\$DW (windows|step|front|stage|debug|ad)\\b"
+    ]
   }
 ]
