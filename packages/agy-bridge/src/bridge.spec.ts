@@ -997,6 +997,49 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     expect(readBridgeState(paths)?.stopped).toBe(false)
   })
 
+  it('keeps a later Stop on invocation zero after watch-claim delivers a Mirror Prompt', () => {
+    // Value: protects=Stop after dw watch-inbox advances inbox.offset (#83)
+    //   fails_when=an injected step or a retry without a transcript counts as a newer chat Prompt
+    //   no_claim=which invocation number Antigravity assigns a Reactive Wakeup
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 1000)
+    writeBridgeState(paths, { busy: false, stopped: false, sessionId: 'conv-owner', at: 1000 })
+    commitOffset(paths.inboxOffset, 0)
+    commitOffset(paths.controlOffset, 0)
+    fs.writeFileSync(paths.inbox, '{"at":1000,"text":"continue"}\n')
+    const output: string[] = []
+    const claimed = handleWatchClaim(
+      paths,
+      'conv-owner',
+      'gen-1',
+      (text) => output.push(text),
+      () => 1100,
+    )
+    atomicWrite(paths.stopAt, '1200')
+    atomicWrite(paths.stop, 'on')
+    fs.writeFileSync(paths.control, '{"cmd":"stop","at":1200}\n')
+    const transcriptPath = path.join(paths.bridge, 'wakeup.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"SYSTEM_SDK","created_at":"1970-01-01T00:00:01.300Z"}\n',
+    )
+    const turn = { conversationId: 'conv-owner', invocationNum: 0 }
+
+    // Act
+    const wake = handleHookEvent('PreInvocation', { ...turn, transcriptPath }, paths, { now: () => 1400 })
+    const state = readBridgeState(paths)
+    const retry = handleHookEvent('PreInvocation', turn, paths, { now: () => 1500 })
+
+    // Assert
+    expect(claimed.exitCode).toBe(0)
+    expect(output).toEqual(['continue\n'])
+    expect(wake.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(state).toMatchObject({ busy: false, stopped: true, sessionId: 'conv-owner' })
+    expect(retry.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readTrimmed(paths.stop)).toBe('on')
+  })
+
   it('a new Antigravity chat turn keeps Stop pressed since the hook began', () => {
     // Value: protects=issue 83, a new turn with no Mirror Prompt compares the hook arrival time
     //   fails_when=PreInvocation clears the switch unconditionally; no_claim=Antigravity startup time
@@ -1005,10 +1048,19 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     activateOwner(paths, 'conv-owner', 'gen-1', 200)
     atomicWrite(paths.stopAt, '201')
     atomicWrite(paths.stop, 'on')
-    const turn = { conversationId: 'conv-owner', invocationNum: 0 }
+    const transcriptPath = path.join(paths.bridge, 'chat.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"1970-01-01T00:00:00.200Z"}\n',
+    )
+    const turn = { conversationId: 'conv-owner', invocationNum: 0, transcriptPath }
 
     // Act
     const earlier = handleHookEvent('PreInvocation', turn, paths, { now: () => 200 })
+    fs.appendFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"1970-01-01T00:00:00.202Z"}\n',
+    )
     const after = handleHookEvent('PreInvocation', turn, paths, { now: () => 202 })
 
     // Assert
@@ -1024,11 +1076,17 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     const { paths } = makeTempHome()
     activateOwner(paths, 'conv-owner', 'gen-1', 300)
     commitOffset(paths.controlOffset, 0)
+    const transcriptPath = path.join(paths.bridge, 'chat.jsonl')
+    fs.writeFileSync(
+      transcriptPath,
+      '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"1970-01-01T00:00:00.200Z"}\n',
+    )
     const submit = (at: number) => {
       fs.appendFileSync(paths.control, JSON.stringify({ cmd: 'stop', at }) + '\n')
       atomicWrite(paths.stopAt, String(at))
       atomicWrite(paths.stop, 'on')
-      return handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 0 }, paths, {
+      const turn = { conversationId: 'conv-owner', invocationNum: 0, transcriptPath }
+      return handleHookEvent('PreInvocation', turn, paths, {
         promptAt: 200,
         now: () => 300,
       })

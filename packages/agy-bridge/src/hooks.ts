@@ -810,20 +810,26 @@ export function handleHookEvent(
     const stopBeforeControl = isStopOn(p)
     const control = processControlBatch(p, now(), activeTurnId)
     // A queued Mirror Prompt keeps its own send time, even on invocation zero. It can lift
-    // Stop only once stdout succeeds. A fresh chat Prompt uses the hook arrival time.
+    // Stop only once stdout succeeds.
     const pendingInbox = peekInboxPrompts(p, now)
     // An unread Stop from an older HUD still wins. Only a stamped earlier press can be lifted.
     const priorStop = control.freshStop
       ? promptAt !== undefined && control.freshStop.at !== undefined && control.freshStop.at < promptAt
       : stopBeforeControl
-    // With both inputs pending, only an explicit chat step after the press can resume before delivery.
-    let chatAt = promptAt
-    if (priorStop && promptAt !== undefined && pendingInbox?.typed) {
-      const at = lastChatPromptAt(payload.transcriptPath)
-      const pressed = Math.max(Number(readTrimmed(p.stopAt)), control.freshStop?.at ?? 0)
-      chatAt = at !== undefined && pressed > 0 && at > pressed && at <= promptAt ? at : undefined
+    let chatAt: number | undefined
+    if (priorStop && promptAt !== undefined) {
+      const stamp = readTrimmed(p.stopAt)
+      if (!stamp && !control.freshStop && !pendingInbox?.typed) {
+        // Preserve the older HUD's new-turn behavior for an unstamped, previously read Stop.
+        chatAt = promptAt
+      } else {
+        // watch-claim may have drained the inbox. Invocation zero alone cannot prove a chat Prompt.
+        const at = lastChatPromptAt(payload.transcriptPath)
+        const pressed = Math.max(Number(stamp), control.freshStop?.at ?? 0)
+        if (at !== undefined && pressed > 0 && at > pressed && at <= promptAt) chatAt = at
+      }
     }
-    if (chatAt !== undefined && priorStop) {
+    if (chatAt !== undefined) {
       try {
         liftStop(p, chatAt)
       } catch (err) {
