@@ -571,11 +571,37 @@ extension ActingCheck {
             expect.equal(input.string, "失敗した質問", "empty Input box")
         }
 
-        // Value: protects=one retry per failed Prompt; fails_when=two presses append two inbox lines;
-        // why_new=W242 never resends; seam=none; no_claim=Bridge delivery
-        report.test("W251", "two retry presses append the failed Prompt only once") { expect in
-            // Arrange
-            let retry: [String: Any] = ["action": "retry", "id": 0, "generation": receipt()["generation"] as? String ?? ""]
+        // Value: protects=one retry per failed Prompt and the user's current Draft;
+        // fails_when=a retry leaves the failure hint, appends twice or clears an edit;
+        // seam=the Bridge's failed delivery record; no_claim=Bridge delivery
+        report.test("W251", "two retry presses send once and clear only the automatically restored Draft") { expect in
+            // Arrange. The Bridge gives up the Prompt from W242 while the Input box is empty.
+            let generation = receipt()["generation"] as? String ?? ""
+            let retry: [String: Any] = ["action": "retry", "id": 0, "generation": generation]
+            let input = hud.inputBox
+            input.textView.string = ""
+            input.flushDraft()
+            defer {
+                input.textView.string = ""
+                input.flushDraft()
+            }
+            let end = FileManager.default.contents(atPath: inboxPath)?.count ?? 0
+            hud.rememberSent("メッセージ", inboxText: "失敗した質問", inboxEnd: end, userText: "失敗した質問", at: Date())
+
+            // Let HUD.noteFailedDeliveries match the failure to the actual send.
+            func failLastSend() {
+                guard let sent = hud.sentInputs.last else { return }
+                let record: [String: Any] = ["text": sent.inboxText, "offset": sent.inboxEnd,
+                    "at": sent.at.addingTimeInterval(1).timeIntervalSince1970 * 1000]
+                try? JSONSerialization.data(withJSONObject: ["failed": [record]])
+                    .write(to: URL(fileURLWithPath: bridgeInboxFailedPath), options: .atomic)
+                hud.updatePending()
+                input.flushDraft()
+            }
+            failLastSend()
+            expect.equal(input.shownHint, .notSent, "failure hint before retry")
+            expect.equal(try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8), "失敗した質問", "restored Draft")
+
             // Act
             hud.answers.receive(retry, hud: hud)
             hud.answers.receive(retry, hud: hud)
@@ -583,6 +609,21 @@ extension ActingCheck {
             let lines = (try? String(contentsOfFile: inboxPath, encoding: .utf8))?.split(separator: "\n") ?? []
             expect.equal(lines.count, 2, "original and retry")
             expect.equal(lines.last?.contains("失敗した質問"), true, "same Prompt")
+            expect.equal(input.text, "", "the successful retry clears its restored text")
+            expect.equal(input.shownHint, .sent, "the failure hint is gone")
+            expect.equal(exists(mirrorDraftPath), false, "no duplicate Draft after restart")
+
+            // If the next delivery also fails, editing that restoration makes it a new Draft.
+            failLastSend()
+            expect.equal(input.shownHint, .notSent, "the second failure restored the Prompt")
+            boxText("書き直した質問")
+            input.flushDraft()
+            hud.answers.receive(["action": "retry", "id": end, "generation": generation], hud: hud)
+            let afterEdit = (try? String(contentsOfFile: inboxPath, encoding: .utf8))?.split(separator: "\n")
+            expect.equal(afterEdit?.count, 3, "retry after editing")
+            expect.equal(afterEdit?.last?.contains("失敗した質問"), true, "retry sends the original")
+            expect.equal(input.text, "書き直した質問", "kept the edit")
+            expect.equal(try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8), "書き直した質問", "saved the edit")
         }
 
         // Value: protects=the page an Answer linked; fails_when=a reused page number opens a different build;

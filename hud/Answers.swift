@@ -465,6 +465,7 @@ final class Answers {
                 retrying.remove(id)
                 return
             }
+            hud.inputBox.didRetry(prompt.text, inboxEnd: prompt.end)
             receipts.closed.insert(id)
         case "surface":
             guard let key = message["key"] as? String, receipts.shown[id]?[key] != nil else { return }
