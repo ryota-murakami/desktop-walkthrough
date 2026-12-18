@@ -6576,7 +6576,7 @@ cmd_go() {
 
 cmd_start() {
   need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
-  local owner tty chat session sid i bridge="" name="" record restore="" launch_status=0 timed_out_hud=""
+  local owner tty chat ad_session_id sid i bridge="" name="" record restore="" launch_status=0 timed_out_hud=""
   local watch_gen began_ms old_hud
   began_ms=${go_began_ms:-$(now_ms)}
   while [ $# -gt 0 ]; do
@@ -6676,7 +6676,7 @@ cmd_start() {
     release_lock 6
     return 3
   fi
-  session=$(read_trimmed "$DW_HOME/ad_session")
+  ad_session_id=$(read_trimmed "$DW_HOME/ad_session")
   # Every walkthrough is recorded; without a name the folder is named after the time it started
   record="$RECORDS/${name:-$(date +%Y-%m-%d-%H%M)}"
   record_init "$record"
@@ -6690,7 +6690,7 @@ cmd_start() {
     echo "record:   $record"
     if [ -z "$restore" ]; then echo "new:      no pages restored"; fi
     echo "owner:    ${owner:-unknown} ${chat:+chat window w-$chat (never send input there)}"
-    [ -n "$session" ] || echo "session:  agent-desktop did not start. Fix: run dw doctor."
+    [ -n "$ad_session_id" ] || echo "session:  agent-desktop did not start. Fix: run dw doctor."
     if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
     if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
       echo "rules:    bridge loaded, wait for the rules before acting"
@@ -6731,7 +6731,7 @@ cmd_start() {
   else
     echo "hud:      NOT running: see $DW_HOME/hud.log"
   fi
-  echo "session:  ${session:-none (agent-desktop session start failed)}"
+  echo "session:  ${ad_session_id:-none (agent-desktop session start failed)}"
   # Sessions an earlier walkthrough left attached would answer this one's dw debug wait
   if [ -s "$DEBUG_HOME/sessions.json" ] && [ "$(jq -r 'keys | length' "$DEBUG_HOME/sessions.json" 2>/dev/null)" != 0 ]; then
     echo "debug:    $(jq -r 'keys | join(", ")' "$DEBUG_HOME/sessions.json" 2>/dev/null) still attached from an earlier walkthrough: dw debug end ends them"
