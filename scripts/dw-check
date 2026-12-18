@@ -1395,6 +1395,28 @@ for command in say step explain note windows shot "ad snapshot" "ad list-windows
   else fail "dw $command outside a demonstration: $code $out"; fi
 done
 
+# An idle terminal can need a demonstration for cleanup even after the HUD has crashed.
+act_after_crash() {
+  # Replace in_dw's stub with the actual relaunch policy, keeping the launch itself off screen.
+  eval "$(sed -n '/^ensure_hud() {$/,/^}$/p' "$scratch/dwlib")"
+  hud_alive() { [ -f "$DW_HOME/relaunched" ]; }
+  sync_mirror_page() { :; }
+  launch_hud() { : > "$DW_HOME/relaunched"; }
+  cmd_ask() { : > "$DW_HOME/asked"; }
+  cmd_act "Close the walkthrough terminal"
+}
+CLAUDE_CODE_SESSION_ID=demo DW_HOME="$act_home" in_dw act_after_crash
+if [ "$code" = 0 ] && [ -e "$act_home/relaunched" ] && [ -e "$act_home/asked" ] && [ ! -e "$act_home/bridge/demonstration" ]; then
+  pass "dw act restores a crashed HUD to ask for approval before cleanup"
+else fail "dw act after HUD crash: $code $out"; fi
+rm -f "$act_home/relaunched" "$act_home/asked"
+: > "$act_home/hud-closed-by-user"
+CLAUDE_CODE_SESSION_ID=demo DW_HOME="$act_home" in_dw act_after_crash
+if [ "$code" = 1 ] && [ ! -e "$act_home/relaunched" ] && [ ! -e "$act_home/asked" ] && [[ "$out" == *"dw start"* ]]; then
+  pass "dw act leaves a HUD closed by the user alone"
+else fail "dw act after user quit: $code $out"; fi
+rm -f "$act_home/hud-closed-by-user"
+
 # Run the real CLI with the test process as the HUD, writing the answer and acknowledgment files
 # separately. The only agent-desktop on PATH for this case records the argv.
 cat > "$act_home/bin/agent-desktop" <<'EOF'

@@ -1846,6 +1846,11 @@ cmd_act() {
     die "the demonstration ended but the HUD has not confirmed it"
   fi
   stop_gate
+  # Restore the owner's crashed HUD so cleanup can ask for approval. An explicit quit still wins.
+  if ! hud_alive && [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" = "$(session_id)" ]; then
+    ensure_hud
+    stop_gate
+  fi
   DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Check dw start and the current turn"
   end_demonstration
   cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
