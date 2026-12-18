@@ -193,12 +193,16 @@ extension ActingCheck {
                 ("notification", hud.revealAskOnActiveSpace),
             ]
             for (name, open) in actions {
-                // Arrange
-                publishCard(id: "w190-first", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
+                // Start the demonstration before the first card. An open card blocks dw act.
                 Session.busy(true)
                 Session.act()
                 hud.refresh()
                 expect.equal(hud.lastActivity, .performing, "\(name) before the handoff")
+                let first = spoken.count
+                publishCard(id: "w190-first", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
+                hud.refresh()
+                expect.equal(hud.lastActivity, .waiting, "\(name) waits for the first answer")
+                expect.equal(Array(spoken[first...]), ["確認：見えますか"], "\(name) first question on the handoff")
                 expect.equal([hud.askParked, hud.askOK.isEnabled], [true, false], "\(name) starts as a strip")
                 let start = spoken.count
 
