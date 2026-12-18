@@ -450,6 +450,8 @@ extension HUD {
 
     /// Open a parked Prompt card in full and keep it open until collapsed, dismissed, dragged, or answered.
     func revealParkedAsk() {
+        // A replacement resets the pin. Read it before applying this press.
+        if askStamp != mtime(askPath) { refresh() }
         guard !askID.isEmpty else { return }
         askPutAway = false
         askPinnedOpen = true
@@ -461,6 +463,8 @@ extension HUD {
 
     /// Bring the open Prompt card onto the user's current desktop (e.g. when clicking a system notification).
     func revealAskOnActiveSpace() {
+        // A replacement resets the pin. Read it before applying this press.
+        if askStamp != mtime(askPath) { refresh() }
         guard !askID.isEmpty else { return }
         if hudHidden { toggleHidden() }
         askPutAway = false
@@ -481,7 +485,14 @@ extension HUD {
     /// page on another desktop), a press opens the card in full on the active desktop. Lit, a press
     /// collapses a parked card back to its strip, returns a summoned card to its page, or puts it away.
     @objc func showAsk() {
+        let previous = askID
+        if askStamp != mtime(askPath) { refresh() }
         guard !askID.isEmpty else { return }
+        // The button referred to the previous question. Always show its replacement.
+        if askID != previous {
+            revealAskOnActiveSpace()
+            return
+        }
         let stageElsewhere = askStage?.isOnAnotherSpace ?? false
         let shownInFull = ParkedPromptRule.isShownInFull(parked: askParked, hoverRevealed: askRevealed, pinnedOpen: askPinnedOpen)
         let action = ParkedPromptRule.handButtonAction(

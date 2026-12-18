@@ -167,6 +167,18 @@ extension ActingCheck {
         //   seam=the three card actions, the HUD's clock and captured announcements
         //   no_claim=pointer delivery or VoiceOver audio playback
         report.test("W190", "opening a replacement Prompt card updates the Status bar and announces only the new question") { expect in
+            // Park away from the pointer so hovering cannot hide a lost pin.
+            let screen = (hud.panel.screen ?? NSScreen.main ?? NSScreen.screens[0]).frame
+            let x = NSEvent.mouseLocation.x < screen.midX ? screen.maxX - 44 : screen.minX - 1000
+            let previous = FileManager.default.contents(atPath: askPositionPath)
+            defer {
+                if let previous {
+                    try? previous.write(to: URL(fileURLWithPath: askPositionPath), options: .atomic)
+                } else {
+                    try? FileManager.default.removeItem(atPath: askPositionPath)
+                }
+            }
+            try? "\(x),\(screen.midY)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
             // Each action can read the replacement before the next timer tick.
             let actions = [
                 ("hand button", hud.showAsk),
@@ -180,6 +192,7 @@ extension ActingCheck {
                 Session.act()
                 hud.refresh()
                 expect.equal(hud.lastActivity, .performing, "\(name) before the handoff")
+                expect.equal([hud.askParked, hud.askOK.isEnabled], [true, false], "\(name) starts as a strip")
                 let start = spoken.count
 
                 // Act
@@ -190,7 +203,10 @@ extension ActingCheck {
                 // Assert before the timer can correct the line, then after the handoff delay.
                 expect.equal([hud.askOK.label, hud.askNo.label], ["進む", "戻る"], "\(name) buttons")
                 expect.equal(hud.label.stringValue, "確認待ち：進みますか", "\(name) Status bar")
+                expect.equal([hud.askPinnedOpen, hud.askOK.isEnabled, hud.askNo.isEnabled], [true, true, true], "\(name) answers")
+                expect.equal(screen.contains(hud.askPanel.frame), true, "\(name) whole card on screen")
                 hud.refresh()
+                expect.equal(hud.askPinnedOpen && screen.contains(hud.askPanel.frame), true, "\(name) stays open")
                 clock.now += 0.6
                 hud.flushPendingGiveBack()
                 expect.equal(Array(spoken[start...]), ["確認：進みますか"], "\(name) announcements")

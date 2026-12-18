@@ -388,7 +388,7 @@ The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 1
 | W188 | a single refresh shows the new card's line and buttons together or restores `A` when the card closes. Neither card rewrites `status.txt` | the line carries the value found and the value expected |
 | W186 | VoiceOver hears only the new question when the Prompt card opens on a handoff or as typing ends, then hears a later handoff while the same card stays open | the same |
 | W187 | a question arriving during the 0.5 s delay cancels a pending handoff. A hidden HUD speaks neither the question nor the handoff | the same |
-| W190 | when the hand button, parked strip or notification opens a replacement Prompt card between ticks, the Status bar and buttons change together and VoiceOver hears only the new question | the same |
+| W190 | the hand button, parked strip and notification each pin a replacement Prompt card between ticks, enable its answers, update the Status bar and announce only the new question | the same |
 | W191 | a fully covered sentence does not request a redraw from draw. Removing the hole shows the sentence again | the same |
 | W180 | an input waiting on `応答を待っています…` is settled by a card published after it, and a note's notice ends when a card opens; `status.txt` is not rewritten | the same |
 | W181 | the age mark can take the next row. A sentence too long for the last row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
