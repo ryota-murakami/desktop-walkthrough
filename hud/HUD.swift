@@ -1420,7 +1420,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
-        explainButton.isActive = explainer.isInSight
+        explainer.refreshBookButton(explainButton)
         mirrorButton.isActive = settings.isOn("mirror.visible") && !mirror.isOnAnotherSpace
         showDraftOnMirrorButton()
         settingsCard.follow()

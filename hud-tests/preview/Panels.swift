@@ -47,7 +47,7 @@ func runCoverMode(_ numbers: [String]) -> Never {
 extension PreviewCheck {
     // MARK: the reading panels
 
-    /// W50 to W56, in order.
+    /// The Explainer and Note checks run after the Code preview checks.
     func readingPanels() {
         showsCursorsFromAlwaysActiveAreas()
         drawsOneOutlineWidth()
@@ -56,6 +56,7 @@ extension PreviewCheck {
         litsTheBookButtonOnlyInSight()
         keepsANumberInATableOnOneLine()
         showsCodeBesideANote()
+        loadsAPageDuringAWindowQuery()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -430,6 +431,46 @@ extension PreviewCheck {
             expect.equal([unlit, switchedOn], [true, true], "the button unlit, and explain.visible still on, while the window covers the panel")
             expect.equal(forward, true, "the panel in sight and the button lit after a press")
             expect.equal(stillOn, true, "the Explainer still on screen after the press")
+        }
+    }
+
+    /// Hold the book button's window query while WebKit draws the next Explainer page.
+    private func loadsAPageDuringAWindowQuery() {
+        // Value: protects=issue 80, a slow window server cannot block a page's render report;
+        //   fails_when=refresh blocks the main thread or queues another query while one waits;
+        //   seam=the window list waits for the test to release it; no_claim=launch time or VM speed
+        report.test("W59", "the Explainer renders another page while the book button waits for the window server") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            try? FileManager.default.removeItem(atPath: explainRenderedPath)
+            let original = explainer.overlappingWindows
+            let started = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let finished = DispatchSemaphore(value: 0)
+            explainer.overlappingWindows = { _, _ in
+                started.signal()
+                // A synchronous lookup must fail the check without hanging the HUD.
+                if !Thread.isMainThread { _ = release.wait(timeout: .now() + 10) }
+                finished.signal()
+                return []
+            }
+            defer {
+                self.explainer.overlappingWindows = original
+                release.signal()
+                _ = self.showPage(1)
+            }
+            // Act
+            let waiting = reach { started.wait(timeout: .now()) == .success }
+            let rendered = showPage(2) && reach {
+                guard let data = FileManager.default.contents(atPath: explainRenderedPath),
+                      let report = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+                return report["page"] as? Int == 2
+            }
+            // Assert
+            expect.equal(waiting && rendered, true, "page 2 rendered during the query")
+            expect.equal(finished.wait(timeout: .now()) == .timedOut, true, "the query still waited")
+            expect.equal(started.wait(timeout: .now()) == .timedOut, true, "one query at a time")
         }
     }
 

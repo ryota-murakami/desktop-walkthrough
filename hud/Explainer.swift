@@ -881,18 +881,18 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// True while the panel is open on a desktop other than the one the user is looking at.
     var isOnAnotherSpace: Bool { panel.isOnAnotherSpace }
 
-    /// Ordinary windows of other apps that overlap the panel, front to back (no menus, no Dock, no HUD surface).
-    ///
-    /// @param aboveOnly - true: only the windows in front of the panel; false: every window on screen.
-    /// @returns Their window numbers.
-    private func overlappingWindows(aboveOnly: Bool) -> [Int] {
-        guard panel.isVisible, let primary = NSScreen.main,
-              let list = CGWindowListCopyWindowInfo([aboveOnly ? .optionOnScreenAboveWindow : .optionOnScreenOnly, .excludeDesktopElements],
-                                                    aboveOnly ? CGWindowID(panel.windowNumber) : kCGNullWindowID) as? [[String: Any]]
-        else { return [] }
-        // Window bounds come with the origin at the top left of the primary screen
+    /// Panel bounds in the window server's coordinates. Only the main thread reads AppKit state.
+    private var windowBounds: CGRect? {
+        guard panel.isVisible, let primary = NSScreen.main else { return nil }
         let frame = panel.frame
-        let mine = CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
+        return CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// Other apps' ordinary windows overlapping the panel, front to back. Pass a window number
+    /// to count only those above it. The preview check can hold the window server's reply.
+    var overlappingWindows: @Sendable (CGRect, CGWindowID?) -> [Int] = { mine, above in
+        let options: CGWindowListOption = [above == nil ? .optionOnScreenOnly : .optionOnScreenAboveWindow, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, above ?? kCGNullWindowID) as? [[String: Any]] else { return [] }
         let me = Int(ProcessInfo.processInfo.processIdentifier)
         return list.compactMap { info -> Int? in
             guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
@@ -905,18 +905,49 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// True when a window of another app lies over part of the panel.
-    var isCovered: Bool { !overlappingWindows(aboveOnly: true).isEmpty }
+    var isCovered: Bool {
+        guard let bounds = windowBounds else { return false }
+        return !overlappingWindows(bounds, CGWindowID(panel.windowNumber)).isEmpty
+    }
 
     /// True while the reader has the panel before them: open on the desktop they are looking at,
     /// with no window of another app over it. The book button on the bar shows this, not the switch:
     /// a panel that an app has come in front of is not "shown" to the person looking for it.
     var isInSight: Bool { panel.isVisible && panel.isOnActiveSpace && !isCovered }
 
+    private var checkingCoverage = false
+
+    /// Keep the book button current without blocking WebKit's render report on a window server query.
+    /// HUD.refresh calls this on each tick. Clicks and Prompts still check isCovered synchronously.
+    func refreshBookButton(_ button: IconButton) {
+        guard let bounds = windowBounds, panel.isOnActiveSpace else {
+            button.isActive = false
+            return
+        }
+        // A slow server gets one request at a time. Only the window list runs off the main thread.
+        guard !checkingCoverage else { return }
+        checkingCoverage = true
+        let number = CGWindowID(panel.windowNumber)
+        let query = overlappingWindows
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak button] in
+            let inSight = query(bounds, number).isEmpty
+            DispatchQueue.main.async { [weak self, weak button] in
+                guard let self else { return }
+                self.checkingCoverage = false
+                // Ignore a result for a panel the reader has since closed or moved.
+                guard self.windowBounds == bounds, self.panel.isOnActiveSpace,
+                      self.panel.windowNumber == Int(number) else { return }
+                button?.isActive = inSight
+            }
+        }
+    }
+
     /// Step behind the app the reader should look at: just below the frontmost window of another app
     /// that overlaps the panel. Where nothing overlaps there is nothing to step behind, and a panel
     /// on another desktop is out of the way already.
     func sendBehind() {
-        guard panel.level == .normal, panel.isOnActiveSpace, let front = overlappingWindows(aboveOnly: false).first else { return }
+        guard panel.level == .normal, panel.isOnActiveSpace, let bounds = windowBounds,
+              let front = overlappingWindows(bounds, nil).first else { return }
         panel.order(.below, relativeTo: front)
     }
 
