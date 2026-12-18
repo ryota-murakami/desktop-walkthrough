@@ -4177,8 +4177,8 @@ explain_code_run() {
   else
     links=$(explain_filter hud "$md" /dev/null 2>/dev/null | code_links)
   fi
-  # Most pages have no code link, and read nothing
-  [ -n "$links" ] || return 0
+  # Even without a readable link, report any explicit --local pair the author supplied.
+  [ -n "$links" ] || [ -n "${code_locals:-}" ] || return 0
   if ! CODE_WORK=$(mktemp -d) || [ ! -d "$CODE_WORK" ]; then
     echo "dw: note: the code of page $n's links was not read (no scratch folder could be made)" >&2
     return 0
@@ -4202,6 +4202,8 @@ explain_code_run() {
       fi
     done <<< "$code_locals"
   fi
+  # No link matched. Leave the cache alone and skip all code reads.
+  [ -n "$links" ] || return 0
   # Dump index.json once safely via read_plain instead of forking jq per file
   : > "$CODE_WORK/known.tsv"
   if read_plain "$index" > "$CODE_WORK/index-snap.json" 2>/dev/null; then
@@ -5078,10 +5080,10 @@ cmd_note() {
     release_lock 5
     echo "note: written, but the popup did not confirm it is on screen (HUD closed?)"; return 3
   fi
-  # Another Note can replace note.md as soon as we let go. Snapshot only linked
-  # text and release before any git or gh command so later Notes can appear at once.
+  # Another Note can replace note.md as soon as we let go. Snapshot it for link
+  # checks, including unused --local pairs, and release before any git or gh call.
   local snapshot=""
-  if grep -Fq 'https://github.com/' "$md" && explain_code_enabled; then
+  if { [ -n "$code_locals" ] || grep -Fq 'https://github.com/' "$md"; } && explain_code_enabled; then
     if ! snapshot=$(mktemp) || ! cat "$md" > "$snapshot"; then
       [ -z "$snapshot" ] || rm -f "$snapshot"
       snapshot=""

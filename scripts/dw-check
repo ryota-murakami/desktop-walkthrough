@@ -5583,6 +5583,25 @@ explain_code_cases_notes() {
   else
     fail "dw explain accepted an incomplete --local pair (exit $code): $out"
   fi
+  # A valid --local pair can still refer to a link missing from the final Markdown.
+  # Neither a Note with no URL nor a page with a non-blob URL should silently lose it.
+  fresh_state
+  printf 'No source link.\n' > "$cw/no-link.md"
+  dw_in "$app" hud_shows_notes cmd_note "$cw/no-link.md" --local "$note_url" vendor/example/rule\ file.ts
+  if [ "$code" = 0 ] && [[ "$out" == *"note: shown"*"--local ignored: no matching link for acme/shop@$commit:src/a.ts"* ]] &&
+    [ ! -e "$DW_HOME/explain/code/local.tsv" ]; then
+    pass "dw note reports an unused --local pair after showing a Note without links"
+  else
+    fail "dw note without a matching link (exit $code): $out"
+  fi
+  printf 'See [the tree](https://github.com/acme/shop/tree/main).\n' > "$cw/no-blob.md"
+  dw_in "$app" cmd_explain "$cw/no-blob.md" --local "$note_url" vendor/example/rule\ file.ts
+  if [ "$code" = 3 ] && [[ "$out" == *"--local ignored: no matching link for acme/shop@$commit:src/a.ts"* ]] &&
+    [ ! -e "$DW_HOME/explain/code/local.tsv" ] && [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$(lines_of "$cw/gh-calls")" = 0 ]; then
+    pass "dw explain reports an unused --local pair without reading any code"
+  else
+    fail "dw explain without a matching link (exit $code): $out"
+  fi
 }
 
 # The cases. The variables below are the cases' own: the groups that follow read and set them (dynamic scope)
