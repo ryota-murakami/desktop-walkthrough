@@ -130,7 +130,7 @@ _Avoid_: working line, status line (that is the user's own line under the Input 
 A Prompt, later Prompts in the same exchange and the text the agent writes after reading them, up to the Yield.
 
 **Yield**:
-The start of a wait for the user or the end of the turn. This ends the current Answer.
+The start of a foreground wait for the user or the end of the turn. This ends the current Answer. Background waits leave it open.
 
 **Answers area**:
 The part of the Mirror between the Transcript and the Input box that keeps the last five Answers.
