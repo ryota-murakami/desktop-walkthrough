@@ -2433,7 +2433,9 @@ cmd_watch_inbox() {
 
 # ---- windows and focus ---------------------------------------------------------------------------
 
-windows_json() { ad list-windows 2>/dev/null | jq -c '[.data[]? | select(.bounds.height > 100)]'; }
+windows_json() {
+  ad list-windows 2>/dev/null | jq -c 'select(.ok != false and (.data | type == "array")) | [.data[] | select(.bounds.height > 100)]'
+}
 
 # True when the given window id (w-N) or app name owns the focused window right now
 is_focused() {
@@ -2774,21 +2776,26 @@ fit_window() {
   edges=$(layout_top "" edges) || return 0
   [[ "$edges" == *" "* ]] || return 0
   read -r top bottom width height <<< "$edges"
-  # An already clear window stays where it is. Keep x, width and the lower edge up to the Dock.
-  frame=$(windows_json | jq -r --arg target "$1" --arg mode "${2:-}" \
+  # A failed list-windows can leave stdout empty or even supply a partial inventory.
+  frame=$(set -o pipefail
+    windows_json | jq -rs --arg target "$1" --arg mode "${2:-}" \
     --argjson top "$top" --argjson bottom "$bottom" --argjson w "$width" --argjson h "$height" '
-    [.[] | select(if $mode == "focused" then .is_focused and (.id == $target or .app_name == $target) else .id == $target end)]
-    | if length != 1 then "missing" else .[0] end
-    | if . == "missing" then . else
-        select(.visible and (.id | test("^w-[0-9]+$"))) | .id as $id | .bounds
-        | select(.x + .width/2 >= 0 and .x + .width/2 < $w and .y >= 0 and .y < $h)
-        | select(.y < $top or .y + .height > $bottom)
-        | ([.y, $top] | max | ceil) as $y
-        | ([.y + .height, $bottom] | min | floor) as $end
-        | [$id, (.x | floor), $y, (.width | floor), ($end - $y)] | join(" ")
-      end') || die "cannot read the frame of $1"
+    select(length == 1 and (.[0] | type == "array"))
+    | [.[0][] | select(if $mode == "focused" then .is_focused == true and (.id == $target or .app_name == $target) else .id == $target end)]
+    | if length != 1 then "missing"
+      elif .[0].visible == false then "skip"
+      else .[0] | select(.visible == true and (.id | test("^w-[0-9]+$"))) | .id as $id | .bounds
+        | select(all(.x, .y, .width, .height; type == "number" and isfinite) and .width >= 1 and .height > 0)
+        | if .x + .width/2 < 0 or .x + .width/2 >= $w or .y < 0 or .y >= $h
+             or (.y >= $top and .y + .height <= $bottom) then "skip"
+          else ([.y, $top] | max | ceil) as $y
+            | ([.y + .height, $bottom] | min | floor) as $end
+            | [$id, (.x | floor), $y, (.width | floor), ($end - $y)] | join(" ")
+          end
+      end') || frame=""
   yield_to_user
-  [ -n "$frame" ] || return 0
+  [ -n "$frame" ] || die "cannot read the frame of $1"
+  [ "$frame" != skip ] || return 0
   [ "$frame" != missing ] || die "cannot locate $1 for Default Layout"
   id=${frame%% *}
   place_window "$id" "${frame#* }" "$edges" layout "$bottom" || exit 1

@@ -9026,6 +9026,17 @@ measured_windows() {
     case "$1" in
       list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1728,"height":1117}}]}' ;;
       list-windows)
+        # A stalled or incomplete inventory cannot prove the window is clear.
+        case "$scenario" in
+          failed) return 1 ;;
+          partial) cat "$scratch/windows"; return 1 ;;
+          empty) return 0 ;;
+          rejected) jq '.ok = false' "$scratch/windows"; return ;;
+          missing-x) jq 'del(.data[1].bounds.x)' "$scratch/windows"; return ;;
+          stop-failed) echo on > "$BRIDGE/stop"; return 1 ;;
+          hidden) jq '.data[1].visible = false' "$scratch/windows"; return ;;
+          elsewhere) jq '.data[1].bounds.x = 1900' "$scratch/windows"; return ;;
+        esac
         # Stop can arrive while the app reports the height it accepted.
         if [ "$scenario" = stop-read ] && [ -s "$scratch/stage-moves" ]; then echo on > "$BRIDGE/stop"; fi
         cat "$scratch/windows" ;;
@@ -9066,6 +9077,49 @@ if [ "$code" = 0 ] && [ "$(jq -c '[.data[].bounds]' "$scratch/windows")" = '[{"x
 else
   fail "dw front under the bar (exit $code): $out | $(cat "$scratch/windows" "$scratch/stage-moves")"
 fi
+
+# Value: protects=issue 104: verify the frame before sending a Terminal command under Default Layout;
+#   fails_when=a failed or incomplete window read counts as an already clear window;
+#   seam=measured_windows supplies list-windows, a stand-in records term_send
+run_in_measured_window() {
+  term_id() { echo 42; }
+  term_exists() { return 0; }
+  term_busy() { return 1; }
+  term_send() { echo "$*" > "$scratch/term-sent"; }
+  mkdir -p "$(term_dir)"
+  cmd_term_run "echo measured"
+}
+for inventory in failed partial empty rejected missing-x stop-failed; do
+  rm -f "$scratch/term-sent"
+  expected="1:dw: cannot read the frame of w-42"
+  if [ "$inventory" = stop-failed ]; then expected="130:⏹ stopped by the user: do not continue, wait for their message"; fi
+  DW_HOME="$scratch/term-measured" in_dw measured_windows "$inventory" run_in_measured_window
+  if [ "$code:$out" = "$expected" ] && [ ! -e "$scratch/term-sent" ] && [ ! -s "$scratch/stage-moves" ]; then
+    pass "dw term run stops before sending when list-windows cannot verify the frame ($inventory)"
+  else fail "dw term run with $inventory window inventory (exit $code): $out"; fi
+  rm -f "$scratch/term-measured/bridge/stop"
+done
+
+# A known hidden window or one on another display needs no placement.
+for inventory in hidden elsewhere; do
+  in_dw measured_windows "$inventory" fit_window w-42
+  if [ "$code" = 0 ] && [ ! -s "$scratch/stage-moves" ]; then
+    pass "Default Layout leaves an unrelated window alone ($inventory)"
+  else fail "Default Layout left a window in the wrong state ($inventory, exit $code): $out"; fi
+done
+
+# Value: protects=issue 104: focus alone does not prove the title bar is clear;
+#   fails_when=dw front reports success after list-windows fails on the final read;
+#   seam=focus succeeds before the failed measurement
+front_before_failed_read() {
+  is_focused() { return 0; }
+  focused_brief() { echo "w-42 Editor"; }
+  cmd_front w-42
+}
+in_dw measured_windows failed front_before_failed_read
+if [ "$code" = 1 ] && [[ "$out" == *"cannot read the frame of w-42"* ]] && [ ! -s "$scratch/stage-moves" ]; then
+  pass "dw front refuses a missing window inventory after verifying focus"
+else fail "dw front when the final list-windows fails (exit $code): $out"; fi
 
 # Value: protects=issue 104: both app windows and the Explainer end at the Dock measured by the HUD;
 #   fails_when=dw layout uses the entire screen or dw stage estimates the Dock from tile size;
