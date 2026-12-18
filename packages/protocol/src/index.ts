@@ -47,6 +47,7 @@ export const promptRowSchema = z.object({
   text: z.string(),
   /** Where it came from, as Claude Code names it (`composer`, `plugin`, `task-notification`, `peer`, …). */
   origin: z.string(),
+  delivery: z.string().optional(),
   /**
    * The sender's name: the agent or session of a `peer` message, the plugin of a `plugin` prompt
    * (the HUD's own prompts name the skill), shown on the dim line above the prompt.
@@ -260,13 +261,33 @@ export const liveDocumentSchema = z.object({
 })
 export type LiveDocument = z.infer<typeof liveDocumentSchema>
 
-/**
- * What the page tells the HUD: that it has loaded. The page only shows the conversation; the Input box
- * is the HUD's own (`hud/InputBox.swift`), so a Prompt, an interrupt and the box's keyboard and Draft
- * never pass through the page.
- */
+/** The HUD joins delivery receipts to the Bridge's Answers even while the Mirror is off. */
+export const answersDocumentSchema = z.object({
+  generation: z.string(),
+  prompts: z.array(z.object({ id: z.number(), text: z.string(), at: z.number(), delivery: z.string() })),
+  answers: z.array(
+    answerSchema.extend({
+      label: z.string(),
+      state: z.enum(['sending', 'preparing', 'writing', 'there', 'empty', 'stopped', 'failed', 'lost']),
+      unread: z.boolean(),
+      shown: z.array(z.object({ key: z.string(), title: z.string() })),
+    }),
+  ),
+  show: z.object({ id: z.number(), request: z.number() }).optional(),
+  question: z.string().optional(),
+})
+export type AnswersDocument = z.infer<typeof answersDocumentSchema>
+
+/** The page names an Answer or a surface. The HUD alone holds the Draft and decides what to send. */
 export const pageMessageSchema = z.discriminatedUnion('type', [
   /** The page has loaded and takes documents. */
   z.object({ type: z.literal('ready') }),
+  z.object({
+    type: z.literal('answer'),
+    generation: z.string(),
+    action: z.enum(['read', 'close', 'undo', 'retry', 'restore', 'surface', 'input']),
+    id: z.number(),
+    key: z.string().optional(),
+  }),
 ])
 export type PageMessage = z.infer<typeof pageMessageSchema>
