@@ -2349,7 +2349,7 @@ shot_pixels() {
 }
 
 # A window can move between capture and click. Map both axes to the current origin
-# only while the focused window still has the same identity and size.
+# only while the focused window still has the same identity and size. Keep its ID and PID with the point.
 shot_point() {
   local file="$1" target="$2" xy="$3" window pixels
   [ -f "$file" ] && [ -f "$file.json" ] || die "use the PNG from dw shot (keep its .json beside it)"
@@ -2361,7 +2361,8 @@ shot_point() {
     select(.id == $now.id and .pid == $now.pid and $now.is_focused and
       .bounds.width == $now.bounds.width and .bounds.height == $now.bounds.height and
       (.pixels | join(" ")) == $pixels and $x >= 0 and $x < $w and $y >= 0 and $y < $h) |
-    $now.bounds | [(.x + $x * .width / $w | floor), (.y + $y * .height / $h | floor)] | join(",")
+    ($now.bounds | [(.x + $x * .width / $w | floor), (.y + $y * .height / $h | floor)] | join(",")) as $point |
+    [$now.id, $now.pid, $point] | @tsv
   ' "$file.json" || {
     # A focus change caused by the user typing takes priority over retaking the shot.
     yield_to_user
@@ -2369,19 +2370,20 @@ shot_point() {
   }
 }
 
-# After the floating panels hide, require the name of the element at the proposed click.
+# A nonactivating panel can cover a focused window with another control of the same name.
 expect_at_point() {
-  local hud="$1" xy="$2" name="$3" actual
-  actual=$("$hud" --element-at "${xy%,*}" "${xy#*,}") || actual=""
+  local hud="$1" xy="$2" name="$3" window="$4" pid="$5" actual status=0
+  actual=$("$hud" --element-at "${xy%,*}" "${xy#*,}" "$window" "$pid") || status=$?
   # The Input box can take focus while AX is answering, even if the lookup itself failed.
   yield_to_user
-  [ -n "$actual" ] || die "no accessible name at $xy: check the target and Accessibility permission"
+  if [ "$status" = 2 ]; then die "refused: Accessibility could not confirm $window at $xy. Check for a covering window"; fi
+  [ "$status" = 0 ] && [ -n "$actual" ] || die "no accessible name at $xy: check the target and Accessibility permission"
   [ "$actual" = "$name" ] || die "refused: expected '$name' at $xy, found '$actual'"
 }
 
 # Both forms of dw click-xy suspend the Mirror and recheck the target before sending a click.
 cmd_click_xy() (
-  local shot="" expected="" xy="" target="" result pixel="" hud status=0 checked before
+  local shot="" expected="" xy="" target="" result pixel="" hud status=0 checked before ax_window ax_pid
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --shot) shot="${2:?--shot needs the PNG from dw shot}"; shift 2 ;;
@@ -2408,16 +2410,18 @@ cmd_click_xy() (
   yield_to_user
   if [ -n "$shot" ]; then
     pixel="$xy"
-    xy=$(shot_point "$shot" "$target" "$pixel") || exit $?
+    before=$(shot_point "$shot" "$target" "$pixel") || exit $?
+    read -r ax_window ax_pid xy <<< "$before"
   elif [ -n "$expected" ]; then
     before=$(shot_window "$target" focused) || { yield_to_user; die "refused: $target is not focused"; }
+    read -r ax_window ax_pid <<< "$(jq -r '[.id, .pid] | @tsv' <<< "$before")"
   fi
   if [ -n "$expected" ]; then
-    expect_at_point "$hud" "$xy" "$expected"
+    expect_at_point "$hud" "$xy" "$expected" "$ax_window" "$ax_pid"
     # The AX lookup can take seconds. Its answer only applies to this window at this position.
     if [ -n "$shot" ]; then
       checked=$(shot_point "$shot" "$target" "$pixel") || exit $?
-      [ "$checked" = "$xy" ] || die "the window changed during the Accessibility check: take another shot"
+      [ "$checked" = "$before" ] || die "the window changed during the Accessibility check: take another shot"
     else
       # With no shot, keep the same focused window and screen bounds across the AX lookup.
       checked=$(shot_window "$target" focused) || { yield_to_user; die "refused: $target is not focused"; }
