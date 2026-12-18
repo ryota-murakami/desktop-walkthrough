@@ -1903,7 +1903,7 @@ check_demonstration() {
         *) return 0 ;;
       esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
-      end) debug_has_browser || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
+      end) debug_has_browser "${@:3}" || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
     clear|end)
       # Closing a running Debug browser or Terminal can change focus. Refuse before shutdown.
       if debug_has_browser; then
@@ -5916,16 +5916,25 @@ debug_status() {
   debug_run status
 }
 
-# Detect a Debug browser the IDE or dw may close when a session ends.
+# Check only the session that debug end targets. Without a name, shutdown can close any browser.
 debug_has_browser() {
-  [ -f "$DEBUG_HOME/browser.json" ] ||
-    { [ -f "$DEBUG_HOME/sessions.json" ] && jq -e 'any(.[]; .ideBrowserProfile != null)' "$DEBUG_HOME/sessions.json" >/dev/null 2>&1; }
+  local name="" arg managed=false closes
+  # --forget can precede or follow the name. debug_end rejects invalid arguments before any action.
+  for arg in "$@"; do [ "$arg" = --forget ] || name="$arg"; done
+  [ ! -f "$DEBUG_HOME/browser.json" ] || managed=true
+  if [ ! -f "$DEBUG_HOME/sessions.json" ]; then [ "$managed" = true ]; return; fi
+  # browser.json can belong to a different session. Keep approval for an unknown owner or failed read.
+  closes=$(jq -r --arg name "$name" --argjson managed "$managed" '
+    def has_browser: .ideBrowser != null or .ideBrowserProfile != null;
+    if $name != "" and (.[$name] | type == "object") then .[$name] | has_browser
+    else $managed or any(.[]; has_browser) end' "$DEBUG_HOME/sessions.json" 2>/dev/null) || return 0
+  [ "$closes" != false ]
 }
 
 # End one session (its own breakpoints removed, the session stopped, the run configuration dw wrote
 # deleted), or with no name every session and the state files. A session the IDE could not be told
 # to end keeps its record, so the command can be run again; --forget drops the record as it is. No
-# gate: ending is never held up by the HUD
+# typing gate for IDE cleanup. check_demonstration requires approval when a browser may close.
 debug_end() {
   local name="" forget_record="" status=0
   while [ $# -gt 0 ]; do

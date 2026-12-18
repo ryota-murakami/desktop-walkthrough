@@ -1441,6 +1441,36 @@ for browser_kind in managed ide; do
     rm -f "$retry_home/bridge/owner" "$retry_home/hud-closed-by-user"
   done
 done
+# Value: protects=issue 93, ending a named Debug session can close only its own browser;
+#   fails_when=an unrelated Chrome blocks IDE cleanup, or a named or unnamed close skips approval;
+#   seam=the real approval check after the HUD closed, with session records in a scratch folder
+debug_retry="$scratch/debug-named-end"
+mkdir -p "$debug_retry/debug"
+echo '{"fe":{"ideBrowserProfile":"page"},"be":{"ideBrowserProfile":null,"ideBrowser":null}}' > "$debug_retry/debug/sessions.json"
+echo '{"profile":"/tmp/page"}' > "$debug_retry/debug/browser.json"
+DW_HOME="$debug_retry" in_dw check_demonstration debug end be
+named="$code"
+DW_HOME="$debug_retry" in_dw check_demonstration debug end --forget be
+before="$code"
+DW_HOME="$debug_retry" in_dw check_demonstration debug end be --forget
+if [ "$named:$before:$code" = "0:0:0" ]; then
+  pass "dw debug end be allows IDE cleanup when only fe owns the Debug browser, also with --forget"
+else fail "dw debug end be with fe's browser recorded ($named:$before:$code): $out"; fi
+rm -f "$debug_retry/debug/browser.json"
+for field in ideBrowserProfile ideBrowser; do
+  if [ "$field" = ideBrowser ]; then
+    echo '{"fe":{"ideBrowser":{"pid":42,"port":1234,"profile":"/tmp/page"}},"be":{}}' > "$debug_retry/debug/sessions.json"
+  fi
+  DW_HOME="$debug_retry" in_dw check_demonstration debug end be
+  named="$code"
+  for ending in "debug end fe" "debug end --forget fe" "debug end fe --forget" "debug end" "debug end --forget" clear end; do
+    read -r -a retry_args <<< "$ending"
+    DW_HOME="$debug_retry" in_dw check_demonstration "${retry_args[@]}"
+    if [ "$named:$code" = "0:1" ] && [[ "$out" == *"dw start"*"dw act "* ]]; then
+      pass "dw $ending asks for approval to close fe's browser ($field), dw debug end be does not"
+    else fail "dw debug end be / dw $ending ($field, exit $named:$code): $out"; fi
+  done
+done
 echo owner > "$retry_home/bridge/owner"
 : > "$retry_home/hud-closed-by-user"
 DW_HOME="$retry_home" in_dw check_demonstration front w-10
