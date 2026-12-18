@@ -133,7 +133,6 @@ extension ActingCheck {
             expect.equal(hud.preparingButton.isHidden, false, "preparing")
             expect.equal(hud.askAnswerLine.title.hasPrefix("質問の回答を準備中"), true, "on the card")
             settings.set("mirror.visible", 0)
-            let before = mirrorActivations
             items.append([
                 "kind": "reply",
                 "text":
@@ -150,18 +149,73 @@ extension ActingCheck {
             expect.equal(sounds, ["answer"], "sound once")
             expect.equal(hud.answers.unread, [0], "unread")
             expect.equal(hud.arrivalButton.isHidden, false, "a lasting signal")
+            hud.askQuestionTapped()
+            expect.equal(hud.answers.unread, [0], "asking again leaves the reply unread")
+            _ = hud.inputBox.press(.escape(isRepeat: false))
+            let beforeReading = mirrorActivations
             hud.arrivalButton.performClick(nil)
             let link = answerPage("document.querySelector('.answers a')?.href")
             expect.equal(link, "https://github.com/ryota-murakami/desktop-walkthrough/issues/127", "Issue link")
             let body = answerPage("document.querySelector('.answers')?.innerText")
             expect.equal(body.contains("同じ症状") && body.contains("Issue #127 Status bar"), true, "reason and title (\(body))")
-            expect.equal(mirrorActivations, before, "no keyboard activation")
+            expect.equal(mirrorActivations, beforeReading, "no keyboard activation")
             expect.equal(hud.answers.unread.isEmpty, true, "the press read it")
             let restarted = Answers()
             restarted.sound = { sounds.append($0) }
             restarted.refresh(hud)
             expect.equal(sounds, ["answer"], "no second sound on restart")
             expect.equal(restarted.unread.isEmpty, true, "read after restart")
+        }
+
+        // Value: protects=only a deliberate read removes an unread Answer and lost sends recover (#96);
+        // fails_when=opening 質問 clears unread or a missing ack stays in sending indefinitely;
+        // no_claim=elapsed wall-clock time (the check advances the receipt clock)
+        report.test("W212", "a missing ack takes the Prompt through the two delivery deadlines") { expect in
+            let now = Date()
+            hud.modBusy = nil
+            expect.equal(hud.submitPrompt("まだ届いていない質問"), true, "published")
+            hud.answers.refresh(hud, now: now.addingTimeInterval(10))
+            let slow = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(slow.contains("まだ届いていません"), true, "after eight seconds (\(slow))")
+            hud.answers.refresh(hud, now: now.addingTimeInterval(121))
+            let lost = answerPage("document.querySelector('.answer-status')?.innerText")
+            expect.equal(lost.contains("接続が切れました"), true, "after two minutes (\(lost))")
+            expect.equal(hud.answers.unread, [], "no signal without delivery")
+            expect.equal(hud.answers.preparing.isEmpty, true, "no progress for a lost send")
+        }
+
+        // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
+        // erases the unread Answer or reopening repeats the signal; no_claim=Antigravity itself
+        report.test("W213", "legacy delivery waits for idle and the unread Answer survives another refresh") { expect in
+            for path in [bridgeAckPath, inboxPath, toolClassPath, mirrorLivePath] {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+            try? "legacy".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            try? #"{"v":1,"isBusy":true}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            Session.busy(true, tools: true, turnId: "legacy")
+            hud.syncModState()
+            let old = Answers()
+            var sounds = [String]()
+            old.sound = { sounds.append($0) }
+            let line = #"{"text":"古い Bridge"}"# + "\n"
+            try? line.write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            let ack = "{\"kind\":\"inbox\",\"offset\":\(line.utf8.count)}"
+            try? ack.write(toFile: bridgeAckPath, atomically: true, encoding: .utf8)
+            old.refresh(hud)
+            expect.equal(old.preparing, [0], "waiting for idle")
+            expect.equal(sounds.isEmpty, true, "ack alone has no sound")
+            Session.busy(false)
+            hud.syncModState()
+            old.refresh(hud)
+            old.refresh(hud, now: Date().addingTimeInterval(2))
+            expect.equal(sounds, ["answer"], "one signal")
+            expect.equal(old.unread, [0], "unread until action")
+            expect.equal(old.arrival, "Claude が答えました（ミラーの会話にあります）", "fallback")
+            let restarted = Answers()
+            restarted.sound = { sounds.append($0) }
+            restarted.refresh(hud)
+            expect.equal(restarted.unread, [0], "unread after restart")
+            expect.equal(sounds, ["answer"], "no repeat")
         }
     }
 }

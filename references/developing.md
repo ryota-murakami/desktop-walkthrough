@@ -228,6 +228,8 @@ The Input box as the HUD's own text view (issue 98). The box was a `<textarea>` 
 | W208 | 質問 on a reading card focuses the Input box and Esc gives the keyboard back. The turn and the wait stay open | the same |
 | W209 | three sends during a tool call each appear within 200 ms and survive the next Transcript redraw | the same |
 | W210 | a reply reaches a hidden Mirror without taking the keyboard. The signal sounds only once and the Answer has the reason, title and link | the same |
+| W212 | a send waiting for its ack shows the delivery delay at eight seconds and the lost connection at two minutes | the same |
+| W213 | a legacy Bridge reports idle after ack. Its unread Answer and single signal survive a restart | the same |
 | W211 | a long section heading shrinks first. A long sentence opens in full only on demand | the same |
 | W200 to W203 | a fresh HUD keeps a picture sent from an old Draft and one in the current Draft. A failed save leaves the text alone and a retry clears the failure hint. A file URL takes precedence over its preview and label. Two pastes in one second keep both files | the same |
 | W163 | a Draft over 1 MB (a text of 1,048,577 bytes put into the box) is not written: the box says `下書きを保存できませんでした`, and the file keeps the last text that fit, which is the size the next HUD reads back (`DraftSaveRule.fits`); once the box holds the file's text again the row no longer says so | the same |

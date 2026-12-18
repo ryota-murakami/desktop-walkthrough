@@ -35,6 +35,7 @@ final class Answers {
     private var receipts = AnswerReceipts()
     private let path = "\(bridgeDir)/answer-receipts.json"
     private var ownerStamp: Date?
+    private var ownerID = ""
     private var offset = 0
     private var prompts: [SentPrompt] = []
     private var failed = Set<Int>()
@@ -79,6 +80,7 @@ final class Answers {
         ownerStamp = stamp
         let sid =
             (try? String(contentsOfFile: mirrorOwnerPath, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
+        ownerID = sid
         let name = sid + ":" + String(stamp?.timeIntervalSince1970 ?? 0)
         receipts = AnswerReceipts(generation: name)
         if let data = FileManager.default.contents(atPath: path),
@@ -99,6 +101,7 @@ final class Answers {
         failedStamp = nil
         disconnected = nil
         legacyBridge = false
+        lastSound = .distantPast
         dirty = false
         refreshDue = true
     }
@@ -150,8 +153,16 @@ final class Answers {
         }
         let stamp = mtime(mirrorLivePath)
         if stamp != liveStamp, let live = answerFields(mirrorLivePath), (stamp ?? .distantPast) >= (ownerStamp ?? .distantPast) {
+            // The previous Bridge can finish an asynchronous write just after the owner changes.
+            if let writer = live["answerOwner"] as? String, let ownerStamp {
+                guard writer.hasPrefix(ownerID + ":"),
+                    let ms = Double(writer.dropFirst(ownerID.count + 1)),
+                    abs(ms - ownerStamp.timeIntervalSince1970 * 1000) < 1
+                else { return }
+            }
             let incoming = live["answers"] as? [Fields]
-            let changed = !NSArray(array: answers).isEqual(to: incoming ?? []) || liveStamp == nil
+            let changed =
+                !NSArray(array: answers).isEqual(to: incoming ?? []) || liveStamp == nil || legacyBridge != (incoming == nil)
             answers = incoming ?? []
             legacyBridge = incoming == nil
             liveStamp = stamp
@@ -197,7 +208,7 @@ final class Answers {
             surfaceStamp = stamp
             refreshDue = true
         }
-        if legacyBridge, hud.modBusy == false { refreshDue = true }
+        if legacyBridge, !preparing.isEmpty, hud.modBusy == false { refreshDue = true }
         if refreshDue || now >= reconsider { build(hud, now: now) }
         // The web process can reload independently of the HUD.
         if let data = lastData { hud.mirrorPage.updateAnswers(data) }
@@ -213,13 +224,16 @@ final class Answers {
         var seen = Set<Int>()
         let shown = surfaces(hud)
         let lost = disconnected.map { now.timeIntervalSince($0) >= 120 } ?? false
+        // A later rebuild (such as the eight-second delivery warning) must not cancel this deadline.
+        if let disconnected, !lost { reconsider = disconnected.addingTimeInterval(120) }
         for answer in views {
             for item in answer["items"] as? [Fields] ?? [] {
                 if let id = item["id"] as? Int { seen.insert(id) }
             }
         }
         // The interval after publication and before delivery belongs to the HUD.
-        for prompt in prompts where !seen.contains(prompt.id) && !receipts.replied.contains(prompt.id) {
+        for prompt in prompts
+        where !seen.contains(prompt.id) && (receipts.legacy.contains(prompt.id) || !receipts.replied.contains(prompt.id)) {
             let at = Date(timeIntervalSince1970: prompt.at / 1000)
             let givenUp = failed.contains(prompt.end)
             let acked = prompt.end <= receipts.acknowledged
@@ -239,7 +253,7 @@ final class Answers {
                 let waiting =
                     (mtime(toolClassPath) ?? .distantPast) >= since
                     && (try? String(contentsOfFile: toolClassPath, encoding: .utf8)) == "waiting"
-                if idle || waiting || shown.contains(where: { $0.2 >= since }) {
+                if idle || waiting || (mtime(askPath) ?? .distantPast) >= since || shown.contains(where: { $0.2 >= since }) {
                     if receipts.legacy.insert(prompt.id).inserted { dirty = true }
                 }
                 if receipts.legacy.contains(prompt.id) {
@@ -255,7 +269,9 @@ final class Answers {
         var arrivals = [Int]()
         preparing = []
         unread = []
-        for var view in views {
+        // Do not advertise an Answer that the pager cannot reach.
+        let visible = views.filter { !receipts.closed.contains($0["id"] as? Int ?? -1) }.suffix(5)
+        for var view in visible {
             guard let id = view["id"] as? Int, let items = view["items"] as? [Fields],
                 let first = items.first, let text = first["text"] as? String
             else { continue }
@@ -282,14 +298,14 @@ final class Answers {
             var state = view["state"] as? String ?? ""
             var label = ""
             if state == "failed" {
-                label = "⚠ Claude Code に渡せませんでした"
+                label = "⚠ \(hud.agentIdentity.app) に渡せませんでした"
             } else if end?["reason"] as? String == "stop" {
                 state = "stopped"
                 label = "停止しました（返事は途中までです）"
             } else if end != nil {
                 if replies || !links.isEmpty || legacy {
                     state = "there"
-                    label = legacy ? "Claude が答えました（ミラーの会話にあります）" : "回答が届きました"
+                    label = legacy ? "\(hud.agentIdentity.label) が答えました（ミラーの会話にあります）" : "回答が届きました"
                     if !receipts.read.contains(id) && !receipts.closed.contains(id) {
                         unread.append(id)
                         if unread.count == 1 {
@@ -307,9 +323,9 @@ final class Answers {
                 }
             } else if lost {
                 state = "lost"
-                label = "Claude Code との接続が切れました。チャットを確認してください"
+                label = "\(hud.agentIdentity.app) との接続が切れました。チャットを確認してください"
             } else if state == "sending" {
-                label = elapsed >= 8 ? "まだ届いていません（Claude Code が別の処理中かもしれません）" : "送信中…"
+                label = elapsed >= 8 ? "まだ届いていません（\(hud.agentIdentity.app) が別の処理中かもしれません）" : "送信中…"
                 if elapsed < 8 { reconsider = min(reconsider, Date(timeIntervalSince1970: sent + 8)) }
             } else {
                 state = replies ? "writing" : "preparing"
@@ -335,7 +351,6 @@ final class Answers {
                     delivery[prompt] = label
                 }
             }
-            if receipts.closed.contains(id) { continue }
             view["shown"] = links
             view["label"] = label
             view["state"] = state
@@ -348,7 +363,7 @@ final class Answers {
                 "delivery": delivery[p.id] ?? (receipts.replied.contains(p.id) ? "回答済み" : "届きました"),
             ]
         }
-        var document: Fields = ["generation": receipts.generation, "prompts": rows, "answers": Array(list.suffix(5))]
+        var document: Fields = ["generation": receipts.generation, "prompts": rows, "answers": list]
         if let selected { document["show"] = ["id": selected, "request": order] }
         if let question { document["question"] = question }
         lastData = try? JSONSerialization.data(withJSONObject: document, options: .sortedKeys)
@@ -363,7 +378,8 @@ final class Answers {
                 lastSound = now
                 sound?("answer")
             }
-            hud.announce("回答が届きました")
+            hud.pendingGiveBack = nil
+            if !hudHidden { hud.announce("回答が届きました") }
             if hudHidden {
                 hud.deliverAskNotification(
                     AskNotificationPayload(
@@ -402,7 +418,7 @@ final class Answers {
             receipts.read.insert(id)
         case "undo": receipts.closed.remove(id)
         case "restore":
-            hud.summonMirror()
+            hud.showMirrorInput()
             hud.inputBox.recallPrompt(prompt.text)
         case "retry":
             guard failed.contains(prompt.end), retrying.insert(id).inserted else { return }
@@ -451,7 +467,7 @@ extension HUD {
         } else {
             let snapshot = promptContext()
             let title = snapshot["note"] ?? snapshot["page"] ?? snapshot["step"]
-            summonMirror()
+            showMirrorInput()
             answers.question = title.map { $0 + "への質問" } ?? "質問"
             inputBox.textView.placeholder = "質問を書く（Enter で送信・Esc で戻る）"
             inputBox.textView.needsDisplay = true

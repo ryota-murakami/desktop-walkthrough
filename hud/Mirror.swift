@@ -547,6 +547,11 @@ extension HUD {
     /// back to whichever app was active before summoning.
     @objc func summonMirror() {
         if let id = answers.unread.first { answers.select(id); answers.refresh(self) }
+        showMirrorInput()
+    }
+
+    /// Open the box for typing. A question or retry leaves every unread Answer unread.
+    func showMirrorInput() {
         // Capture whichever non-HUD app is frontmost right now so repeated summons from different
         // apps always return focus to the caller (never a stale earlier app)
         let front = NSWorkspace.shared.frontmostApplication
