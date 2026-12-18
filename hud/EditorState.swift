@@ -7,8 +7,9 @@ import ApplicationServices
 
 /// Run a windowless mode when the first argument asks for one, and end the process.
 ///
-/// - `StatusHUD --element-at <x> <y>`: print the AX name under the screen point for
-///   `dw click-xy --expect`. Exit 1 if the element has no name or AX cannot answer.
+/// - `StatusHUD --element-at <x> <y> <w-ID> <pid>`: print the AX name under the screen point for
+///   `dw click-xy --expect`. Exit 1 when AX cannot name the element or 2 when the
+///   element cannot be tied to the focused window at that point.
 /// - `StatusHUD --editor-state <pid> [<title>]`: one line of JSON about the front window of that app, or about its
 ///   window with that title when one is given (another window of the app may be in front by now): the role
 ///   of the focused element, and every text area with a selection, whatever has the focus, with its
@@ -31,12 +32,24 @@ func runEditorModeIfAsked() {
     guard arguments.count > 1 else { return }
     switch arguments[1] {
     case "--element-at":
-        guard arguments.count == 4, let x = Float(arguments[2]), let y = Float(arguments[3]) else { editorModeUsage() }
+        guard arguments.count == 6, let x = Float(arguments[2]), let y = Float(arguments[3]),
+              arguments[4].hasPrefix("w-"), let window = UInt32(arguments[4].dropFirst(2)), window > 0,
+              let pid = pid_t(arguments[5]), pid > 0 else { editorModeUsage() }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 2)
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, x, y, &hit) == .success, let hit else { exit(1) }
         guard let name = clickTargetName({ axValue(hit, $0) as? String }) else { exit(1) }
+        var hitPID: pid_t = 0
+        guard AXUIElementGetPid(hit, &hitPID) == .success, let screen = NSScreen.screens.first else { exit(2) }
+        let app = AXUIElementCreateApplication(pid)
+        let owner = axValue(hit, kAXWindowAttribute)
+        let focused = axValue(app, kAXFocusedWindowAttribute)
+        // AX uses the top left of the primary display. AppKit uses its bottom left.
+        let point = NSPoint(x: CGFloat(x), y: screen.frame.maxY - CGFloat(y))
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard clickTargetMatches(window: Int(window), pid: pid, hitPID: hitPID, hitWindow: owner,
+                                 focusedWindow: focused, windowAtPoint: number) else { exit(2) }
         print(name)
         exit(0)
     case "--editor-state":
@@ -53,6 +66,14 @@ func runEditorModeIfAsked() {
     }
 }
 
+/// Check the AX owner and the visible window before --element-at accepts a name.
+/// A panel can share both a process and a control name with the focused window.
+func clickTargetMatches(window: Int, pid: pid_t, hitPID: pid_t, hitWindow: AnyObject?,
+                        focusedWindow: AnyObject?, windowAtPoint: Int) -> Bool {
+    guard windowAtPoint == window, hitPID == pid, let hitWindow, let focusedWindow else { return false }
+    return CFEqual(hitWindow, focusedWindow)
+}
+
 /// Read the AX name at the click point for --element-at before dw checks --expect.
 /// The callback asks only for attributes needed to identify the target.
 func clickTargetName(_ read: (String) -> String?) -> String? {
@@ -66,7 +87,7 @@ func clickTargetName(_ read: (String) -> String?) -> String? {
 }
 
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
     exit(64)
 }
 

@@ -358,6 +358,7 @@ The Note panel (issue 78; `hud/NoteRules.swift` with U306 to U315 in `hud-tests/
 | U316 | where the IDE answers nothing, a selection's rectangle comes from the rows painted in its blue (blue 60 to 150, above red by 40 and green by 15, runs over 300 px), window pixels divided by the capture's scale plus the window's origin, and the minimap's band does not widen it (`SelectionBandRule.rectangle`) | the same |
 | U317 | no rectangle from narrow blue runs (a token, an inlay hint) or from the minimap's grey (`SelectionBandRule.rectangle`) | the same |
 | U420 | a title or description names the click target. Only static text can use its value (`clickTargetName`) | `EditorState.swift` |
+| U460 | a matching AX name on a covering panel cannot confirm a click in the focused window. The process, AX window and visible window number must agree | `EditorState.swift` |
 | W106 | after two `dw note --keep` both Notes are in one panel: the second open, the first folded to its header above it, the panel as high as the open page, 4 pt and two headers, and `kept/<id>-shown.json` written | the line carries the value found and the value expected |
 | W107 | a press on the folded header opens that Note in its place, the rows keep their order, and the panel keeps its left and top edges even when two presses start consecutive folds | the same |
 | W108 | a press that moves 2 pt opens the row on release; one that moves 3 pt drags the panel by 3 pt and opens nothing | wait for the measured page and all fold completions. A trace in the VM showed the 3 pt move at release, then the unfinished fold moved the panel back (issue 110) |
@@ -407,6 +408,7 @@ The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 1
 | W181 | the age mark can take the next row. A sentence too long for the last row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
 | W182 | with `bar.flash` on, two sentences a second apart each flash, the same sentence does not, the age mark does not and does not fade, and the setting off adds no flash; a new sentence flashes in the neutral colour and Stop flashes red (no flash under Reduce motion) | the same |
 | W183 | an old sentence gives way to the section's flow, the age mark goes, and the change flashes when `bar.flash` is on (no flash under Reduce motion) | the same |
+| W235 | a replacement during refresh keeps the old sentence's age and shows the new sentence on the next refresh | the check replaces status.txt immediately after the HUD reads it |
 
 ## Checks for the code preview
 

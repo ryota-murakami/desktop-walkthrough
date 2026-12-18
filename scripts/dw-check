@@ -241,6 +241,29 @@ link_while_reading() {
   "$@"
 }
 
+# What dw start needs from the screen, the HUD and agent-desktop, replaced by stand-ins that do nothing:
+# the window of the owner, the HUD's launch, the session. Its own explainer, record and file handling stay.
+# Then "$@"
+start_stand_ins() {
+  need() { :; }
+  hud_alive() { return 1; }
+  end_ad_session() { :; }
+  agent-desktop() { return 0; }
+  owner_pid() { :; }
+  window_for_tty() { :; }
+  launch_hud() { :; }
+  focused_brief() { :; }
+  "$@"
+}
+
+# Answer the card in HOME's ask.json with ANSWER (ok or no) as the HUD does: into ask-answer.<id>, the file named by
+# the card, written under another name and renamed into place
+answer_card() {
+  local home="$1" answer="$2" id
+  id=$(jq -r '.id' "$home/ask.json" 2>/dev/null)
+  printf '%s %s\n' "$id" "$answer" > "$home/.answer.$$" && mv -f "$home/.answer.$$" "$home/ask-answer.$id"
+}
+
 # Run "$@" (a dw function and its arguments) in a subshell with dw's functions loaded; the HUD, the
 # network, the renderer and waiting are stand-ins. Both output streams in $out, the exit status in $code
 # What in_dw gives every case: dw's functions, and stand-ins for what reaches outside the scratch folder. Then "$@"
@@ -504,15 +527,41 @@ mv "$DW_HOME/status.txt" "$DW_HOME/saved-status"
 mkdir "$DW_HOME/status.txt"
 log_before=$(cksum "$DW_HOME/narration.log")
 printf 'old flow\n' > "$DW_HOME/flow.txt"
+mkdir -p "$DW_HOME/explain/steps"
+printf 'previous step\n' > "$DW_HOME/explain/steps/kept"
 in_dw cmd_step C --flow "unseen line" </dev/null
 if [ "$code" = 1 ] && [[ "$out" == *"status.txt could not be written"* ]] \
-  && [ "$(cksum "$DW_HOME/narration.log")" = "$log_before" ] && [ ! -e "$DW_HOME/flow.txt" ]; then
-  pass "dw step reports the failed status write without logging the line or keeping the old flow"
+  && [ "$(cksum "$DW_HOME/narration.log")" = "$log_before" ] && [ "$(cat "$DW_HOME/step")" = B ] \
+  && [ "$(cat "$DW_HOME/flow.txt")" = "old flow" ] && [ "$(cat "$DW_HOME/explain/steps/kept")" = "previous step" ]; then
+  pass "dw step reports the failed status write without changing the section, flow, Notes or log"
 else
   fail "dw step failed status write: exit $code, output <$out>"
 fi
 rmdir "$DW_HOME/status.txt"
 mv "$DW_HOME/saved-status" "$DW_HOME/status.txt"
+
+# Value: protects=the previous section when status publication fails after staging
+#   fails_when=the rejected section keeps its name or loses the old flow or Note run
+#   seam=mv refuses the status file only; no_claim=another writer replacing the same file
+status_publish_fails() {
+  mv() {
+    if [ "${!#}" = "$DW_HOME/status.txt" ]; then return 1; fi
+    command mv "$@"
+  }
+  cmd_step C --flow "unseen line"
+}
+before_publish=$(cksum "$DW_HOME/status.txt")
+in_dw status_publish_fails </dev/null
+if [ "$code" = 1 ] && [[ "$out" == *"status.txt could not be written"* ]] \
+  && [ "$(cksum "$DW_HOME/status.txt")" = "$before_publish" ] && [ "$(cksum "$DW_HOME/narration.log")" = "$log_before" ] \
+  && [ "$(cat "$DW_HOME/step")" = B ] && [ "$(cat "$DW_HOME/flow.txt")" = "old flow" ] \
+  && [ "$(cat "$DW_HOME/explain/steps/kept")" = "previous step" ]; then
+  pass "dw step restores the section and flow when the completed sentence cannot be published"
+else
+  fail "dw step publication failure: exit $code, output <$out>"
+fi
+rm -f "$DW_HOME/explain/steps/kept"
+rmdir "$DW_HOME/explain/steps" 2>/dev/null || true
 
 # Value: protects=dw step reports a failed flow write and keeps the new sentence;
 #   fails_when=the old flow survives or the caller sees success; why_new=normal writes succeed;
@@ -543,10 +592,17 @@ say_during_flow() {
   cmd_say() {
     section_say "$@" || return 1
     section_say "later" || return 1
-    # Try to begin the lifecycle cleanup at the last point before the flow is published.
-    mkdir -p "$BRIDGE"
-    (DW_LOCK_WAIT=0 hold_lock "$BRIDGE/bridge.lock" 6) 2>"$scratch/lifecycle-lock"
-    printf '%s' "$?" > "$scratch/lifecycle-exit"
+    # A lifecycle command that removes the previous flow before taking the lock must be visible.
+    local lifecycle before
+    for lifecycle in cmd_start cmd_end; do
+      printf 'flow still owned by this section\n' > "$DW_HOME/flow.txt"
+      before=$(bar_kept; bar_stamp "$DW_HOME/flow.txt")
+      (DW_LOCK_WAIT=0 start_stand_ins "$lifecycle") >"$scratch/$lifecycle-lock" 2>&1
+      printf '%s' "$?" > "$scratch/$lifecycle-exit"
+      if [ "$(bar_kept; bar_stamp "$DW_HOME/flow.txt")" = "$before" ]; then
+        : > "$scratch/$lifecycle-kept"
+      fi
+    done
     (
       cmd_say() { section_say "$@"; }
       DW_LOCK_WAIT=0 cmd_step "B"
@@ -557,11 +613,14 @@ say_during_flow() {
 }
 # No steps folder yet. A parallel section still has to wait.
 in_dw say_during_flow
-if [ "$(cat "$scratch/lifecycle-exit")" = 1 ] && grep -q 'being changed by another dw' "$scratch/lifecycle-lock"; then
-  pass "dw start and dw end cannot clear a section while dw step is publishing the flow"
-else
-  fail "lifecycle cleanup during dw step: $(cat "$scratch/lifecycle-lock")"
-fi
+for lifecycle in cmd_start cmd_end; do
+  if [ "$(cat "$scratch/$lifecycle-exit")" = 1 ] && grep -q 'being changed by another dw' "$scratch/$lifecycle-lock" \
+    && [ -f "$scratch/$lifecycle-kept" ]; then
+    pass "dw ${lifecycle#cmd_} leaves the section and flow intact while dw step publishes the flow"
+  else
+    fail "dw ${lifecycle#cmd_} during dw step: $(cat "$scratch/$lifecycle-lock")"
+  fi
+done
 if [ "$code" = 0 ] && [ "$(cat "$scratch/second-exit")" = 1 ] && grep -q 'being changed by another dw' "$scratch/second-step" \
   && [ "$(cat "$DW_HOME/status.txt")" = "【A】 later" ] && [ "$(cat "$DW_HOME/flow.txt")" = "【A】 x → y" ]; then
   pass "another line changes the sentence while a second section waits for the first flow"
@@ -578,10 +637,11 @@ fi
 # Value: protects=an invalid flow destination fails before any write; fails_when=a directory receives status.txt;
 #   why_new=copying to a directory can report success; seam=none; no_claim=other disk errors
 mkdir "$DW_HOME/flow.txt"
+flow_bar_before=$(bar_kept)
 in_dw cmd_step C --flow "x → y"
-if [ "$code" = 1 ] && [ "$(cat "$DW_HOME/step")" = B ] && [ -d "$DW_HOME/flow.txt" ] \
+if [ "$code" = 1 ] && [ "$(bar_kept)" = "$flow_bar_before" ] && [ "$(cat "$DW_HOME/step")" = B ] && [ -d "$DW_HOME/flow.txt" ] \
   && [ -z "$(ls -A "$DW_HOME/flow.txt")" ]; then
-  pass "dw step refuses a directory at flow.txt without writing inside it or changing the section"
+  pass "dw step refuses a directory at flow.txt without writing inside it or changing the section or Status bar"
 else
   fail "dw step with a directory at flow.txt: exit $code, output <$out>"
 fi
@@ -612,6 +672,7 @@ Safari を開きます
 では、次に進みます
 について説明します
 はじめて開きます
+は行の文字を確認します
 もちろん確認します
 もう一度開きます
 とりあえず保存します
@@ -631,10 +692,21 @@ else
 fi
 rm -f "$DW_HOME/step"
 
+# Value: protects=a heard Japanese word beginning with a kana that also serves as a particle
+#   fails_when=dw step mistakes the name of a kana row for a missing value
+#   seam=the stored section flow; no_claim=parsing Japanese grammar
+in_dw cmd_step 文字 --flow "は行の文字を確認します"
+if [ "$code" = 0 ] && [ "$(cat "$DW_HOME/flow.txt")" = "【文字】 は行の文字を確認します" ]; then
+  pass "dw step accepts a flow beginning with は行"
+else
+  fail "dw step は行: exit $code, output <$out>"
+fi
+rm -f "$DW_HOME/step" "$DW_HOME/flow.txt"
+
 # Value: protects=issue 124: dw ask and dw wait-user --read put the card's line in ask.json and leave status.txt
 #   byte for byte, including its time;
 #   fails_when=the line is missing, or the card writes status.txt again;
-#   seam=scripts/dw ask and scripts/dw wait-user --read, stopped once ask.json is there;
+#   seam=scripts/dw ask and scripts/dw wait-user --read, each answered by answer_card;
 #   no_claim=the HUD showing the line (the acting check)
 bar_card="$scratch/bar-card"
 mkdir -p "$bar_card/bridge"
@@ -642,29 +714,28 @@ printf '%s\n' "$$" > "$bar_card/hud.pid"
 printf '%s\n' "$(date +%s)" > "$bar_card/hud.alive"
 printf 'A\n' > "$bar_card/status.txt"
 touch -t 202001010000.00 "$bar_card/status.txt"
-bar_card_before=$(cksum "$bar_card/status.txt"; stat -f '%m' "$bar_card/status.txt")
-bar_card_open() {
-  rm -f "$bar_card/ask.json" "$bar_card/ask-waiter" "$bar_card/ask.json.$$" "$bar_card/ask-waiter.$$"
-  DW_HOME="$bar_card" DW_ASK_WAIT=30 "$@" >"$bar_card/card.out" 2>"$bar_card/card.err" &
-  bar_card_pid=$!
-  bar_card_i=0
-  while [ ! -s "$bar_card/ask.json" ] && [ "$bar_card_i" -lt 80 ]; do sleep 0.05; bar_card_i=$((bar_card_i + 1)); done
-  bar_card_line=$(jq -r '.line // empty' "$bar_card/ask.json" 2>/dev/null || true)
-  kill "$bar_card_pid" 2>/dev/null || true
-  wait "$bar_card_pid" 2>/dev/null || true
+bar_card_before=$(bar_stamp "$bar_card/status.txt")
+# Answer each card and wait for the command to finish before reading the sentence and its timestamp.
+bar_card_answer() {
+  local expected="$1" pid i=0 line rc
+  shift
+  DW_HOME="$bar_card" DW_ASK_WAIT=5 "$@" >"$bar_card/card.out" 2>"$bar_card/card.err" &
+  pid=$!
+  while { [ ! -s "$bar_card/ask.json" ] || [ ! -f "$bar_card/ask-waiter" ]; } && [ "$i" -lt 80 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  line=$(jq -r '.line // empty' "$bar_card/ask.json" 2>/dev/null || true)
+  if [ -s "$bar_card/ask.json" ]; then answer_card "$bar_card" ok; fi
+  wait "$pid"; rc=$?
+  if [ "$rc" = 0 ] && [ "$line" = "$expected" ] && [ "$(bar_stamp "$bar_card/status.txt")" = "$bar_card_before" ]; then
+    pass "dw $2 leaves status.txt unchanged through the answer to its Prompt card"
+  else
+    fail "dw $2 Prompt card: exit $rc, line <$line>, status $(bar_stamp "$bar_card/status.txt"), expected $bar_card_before, error $(cat "$bar_card/card.err")"
+  fi
 }
-bar_card_open scripts/dw ask "見えますか"
-bar_ask_line=$bar_card_line
-bar_card_open scripts/dw wait-user --read "読んでください"
-bar_wait_line=$bar_card_line
-bar_card_after=$(cksum "$bar_card/status.txt"; stat -f '%m' "$bar_card/status.txt")
-if [ "$bar_ask_line" = "❓ 確認待ち：見えますか（HUDの 続ける／キャンセル で答えてください）" ] \
-  && [ "$bar_wait_line" = "🙋 あなたの番：読んでください（終わったらHUDの「次へ」）" ] \
-  && [ "$bar_card_after" = "$bar_card_before" ]; then
-  pass "dw ask and dw wait-user put the card's line in ask.json and leave status.txt unchanged"
-else
-  fail "a card's line: ask <${bar_ask_line}> wait <${bar_wait_line}> status changed $([ "$bar_card_after" = "$bar_card_before" ] && echo no || echo yes) err $(cat "$bar_card/card.err" 2>/dev/null)"
-fi
+bar_card_answer "❓ 確認待ち：見えますか（HUDの 続ける／キャンセル で答えてください）" scripts/dw ask "見えますか"
+bar_card_answer "🙋 あなたの番：読んでください（終わったらHUDの「次へ」）" scripts/dw wait-user --read "読んでください"
 rm -rf "$bar_card"
 
 # For a case of in_dw: a HUD runs and the user is typing a message in its Mirror (the typing flag), and dw's own gate
@@ -1794,7 +1865,9 @@ shot_home="$scratch/shot home"
 mkdir -p "$shot_home/timing"
 cat > "$shot_home/shot_hit" <<'HIT'
 #!/bin/bash
-[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 459" ] || exit 1
+[ -f "$(dirname "$0")/mirror-suspend" ] && [ "$*" = "--element-at 360 459 w-1928 71" ] || exit 1
+# The same AX name on an unrelated panel cannot override a window mismatch.
+if [ -f "$(dirname "$0")/unrelated-window" ]; then echo B4; exit 2; fi
 if [ -f "$(dirname "$0")/move-on-hit" ]; then touch "$(dirname "$0")/moved"; fi
 if [ -f "$(dirname "$0")/type-on-hit" ]; then touch "$(dirname "$0")/typing"; fi
 echo B4
@@ -1802,8 +1875,13 @@ HIT
 chmod +x "$shot_home/shot_hit"
 TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
 shot_png="$out"
+# Check before a later click can clear a leaked suspension.
+shot_mirror_restored() {
+  [ ! -e "$shot_home/mirror-suspend" ] || fail "dw click-xy left the Mirror hidden after $* (exit $code): $out"
+}
 shot_click() {
   DW_HOME="$shot_home" shot_left=200 in_dw_with_trap shot_stand_ins cmd_click_xy --shot "$shot_png" "$1" --in "${shot_id:-w-1928}" "${@:2}"
+  shot_mirror_restored --shot "$@"
 }
 # Act
 shot_click 130,325 --expect B4
@@ -1821,7 +1899,7 @@ touch "$shot_home/move-on-hit"
 shot_click 130,325 --expect B4
 # Assert
 if [ "$shot_sent" = '0:{"ok":true,"error":null}' ] && [[ "$shot_wrong" = "1:"*"found 'B4'"* ]] \
-  && [ "$shot_resized:$shot_other:$shot_outside:$code" = 1:1:1:1 ] && [ ! -e "$shot_home/mirror-suspend" ] \
+  && [ "$shot_resized:$shot_other:$shot_outside:$code" = 1:1:1:1 ] \
   && [[ "$out" = *"changed during the Accessibility check"* ]] \
   && [ "$(cat "$shot_home/clicks")" = "--headed mouse-click --xy 360,459" ]; then
   pass "dw shot maps the reduced picture to B4 and click-xy refuses a different name, size, window or an out-of-bounds pixel"
@@ -1855,11 +1933,29 @@ if [ "$code" = 0 ] && [ "$(wc -l < "$shot_home/clicks")" -eq 2 ] && [ ! -e "$sho
 else
   fail "dw click-xy --in Sheet --expect B4 ($code): $out"
 fi
+# Value: protects=clicking B4 in the named window when a panel with its own B4 covers the point;
+#   fails_when=the matching name alone permits a click or the Mirror stays hidden;
+#   seam=the AX helper reports a window mismatch; no_claim=the macOS window server or pointer delivery
+# Arrange
+rm -f "$shot_home/move-on-hit" "$shot_home/moved"
+touch "$shot_home/unrelated-window"
+# Act
+shot_click 130,325 --expect B4
+shot_covered="$code:$out"
+DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in Sheet --expect B4
+rm -f "$shot_home/unrelated-window"
+# Assert
+if [[ "$shot_covered" = "1:"*"could not confirm w-1928 at 360,459"* ]] && [ "$code:$out" = "$shot_covered" ] \
+  && [ "$(wc -l < "$shot_home/clicks")" -eq 2 ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+  pass "dw click-xy --expect refuses a matching name on another window for both shot and screen points"
+else
+  fail "dw click-xy --expect under a panel: $shot_covered | $code:$out"
+fi
 # Value: protects=issues 107 and 137, the Input box takes focus during the AX or final focus check;
 #   fails_when=the click reaches the app or reports lost focus instead of yielding;
 #   seam=the AX helper raises typing and the next inventory reports lost focus; no_claim=an in-flight click
 # Arrange
-rm -f "$shot_home/move-on-hit" "$shot_home/moved" "$shot_home/clicks"
+rm -f "$shot_home/clicks"
 echo "$$" > "$shot_home/hud.pid"
 touch "$shot_home/type-on-hit"
 # Act
@@ -1867,6 +1963,7 @@ shot_click 130,325 --expect B4
 shot_typing=$code
 rm -f "$shot_home/typing"
 DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in w-1928 --expect B4
+shot_mirror_restored --expect B4
 screen_typing=$code
 rm -f "$shot_home/typing" "$shot_home/type-on-hit"
 touch "$shot_home/type-on-focus"
@@ -1874,8 +1971,9 @@ shot_click 130,325
 shot_focus=$code
 rm -f "$shot_home/typing"
 DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_click_xy 360,459 --in w-1928
+shot_mirror_restored 360,459 --in w-1928
 # Assert
-if [ "$shot_typing:$screen_typing:$shot_focus:$code" = 75:75:75:75 ] && [ ! -e "$shot_home/clicks" ] && [ ! -e "$shot_home/mirror-suspend" ]; then
+if [ "$shot_typing:$screen_typing:$shot_focus:$code" = 75:75:75:75 ] && [ ! -e "$shot_home/clicks" ]; then
   pass "dw click-xy with a shot or a screen point yields to typing during the AX or final focus check without clicking"
 else
   fail "dw click-xy with typing during AX $shot_typing:$screen_typing or focus $shot_focus:$code, output <$out>"
@@ -4754,20 +4852,6 @@ panel_renders() {
   "$@"
 }
 
-# What dw start needs from the screen, the HUD and agent-desktop, replaced by stand-ins that do nothing:
-# the window of the owner, the HUD's launch, the session. Its own explainer, record and file handling stay.
-# Then "$@"
-start_stand_ins() {
-  need() { :; }
-  hud_alive() { return 1; }
-  end_ad_session() { :; }
-  agent-desktop() { return 0; }
-  owner_pid() { :; }
-  window_for_tty() { :; }
-  launch_hud() { :; }
-  focused_brief() { :; }
-  "$@"
-}
 
 # Like dw_in, with no gh on PATH: the system's folders, and jq, perl and the git wrapper beside them
 dw_in_without_gh() {
@@ -6580,10 +6664,11 @@ else
 fi
 # Act
 rm -f "$flow_home/session-ended"
+printf 'running walkthrough' > "$flow_home/bridge/owner"
 DW_HOME="$flow_home" in_dw start_stand_ins observe_flow_cleanup cmd_start --name flow-start
 # Assert
 if [ "$code" = 1 ] && [[ "$out" == *"$flow_home/flow.txt. Unlock the file"*"run dw start again"* ]] \
-  && [ ! -e "$flow_home/launch" ] && [ ! -e "$flow_home/session-ended" ] && [ ! -e "$flow_home/bridge/owner" ] \
+  && [ ! -e "$flow_home/launch" ] && [ ! -e "$flow_home/session-ended" ] && [ "$(cat "$flow_home/bridge/owner")" = "running walkthrough" ] \
   && [[ "$(stat -f %Sf "$flow_home/flow.txt")" == *uchg* ]]; then
   pass "dw start explains how to retry a locked flow.txt before changing sessions or launching the HUD"
 else
@@ -11298,13 +11383,6 @@ fi
 
 echo "== fast ask, wait-user exit 76, and gate polling (issue 15)"
 ask_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
-# Answer the card in HOME's ask.json with ANSWER (ok or no) as the HUD does: into ask-answer.<id>, the file named by
-# the card, written under another name and renamed into place
-answer_card() {
-  local home="$1" answer="$2" id
-  id=$(jq -r '.id' "$home/ask.json" 2>/dev/null)
-  printf '%s %s\n' "$id" "$answer" > "$home/.answer.$$" && mv -f "$home/.answer.$$" "$home/ask-answer.$id"
-}
 ask_home="$scratch/ask-fast"
 mkdir -p "$ask_home/bridge"
 printf '%s\n' "$$" > "$ask_home/hud.pid"
@@ -14233,6 +14311,8 @@ pause_page=$(printf '%s/explain/pages/%03d.md' "$debug_home" "$pause_number")
 other_page=$(printf '%s/explain/pages/%03d.md' "$debug_home" "$other_number")
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'shown again without the step list' \
   && grep -q 'source: run' "$pause_page" && ! grep -q 'ステップ' "$pause_page" \
+  && cmp -s "$pause_page" "$debug_record/pages/$(printf '%02d' "$pause_number")-停止の説明.md" \
+  && cmp -s "$other_page" "$debug_record/pages/$(printf '%02d' "$other_number")-別のページ.md" \
   && [ "$(cat "$debug_home/explain/visibility-request")" = show ] \
   && cmp -s "$other_page" "$debug_dir/other.md" && [ "$(jq '.current' "$debug_home/explain/index.json")" = "$other_number" ]; then
   pass "dw debug show takes back only its own list and keeps the newer page and the reader's place"
@@ -14268,6 +14348,8 @@ DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number
 # Assert
 if [ "$code" = 1 ] && [[ "$out" == *"no longer holds this Pause"* ]] && [[ "$out" != *"shown again without the step list"* ]] \
   && [ "$(cat "$debug_home/explain/visibility-request")" = show ] \
+  && cmp -s "$pause_page" "$debug_record/pages/$(printf '%02d' "$pause_number")-訂正.md" \
+  && [ ! -e "$debug_record/pages/$(printf '%02d' "$pause_number")-停止の説明.md" ] \
   && cmp -s "$pause_page" "$debug_dir/other.md" && grep -q "別の説明です" "${pause_page%.md}.html" \
   && jq -e --argjson n "$pause_number" '.current == $n and .pages[-1].title == "訂正"' "$debug_home/explain/index.json" >/dev/null; then
   pass "dw debug show keeps a later correction to the same Pause after its Note fails"
@@ -14356,11 +14438,39 @@ pause_rename_fails() {
 # Act
 DW_HOME="$pause_home" in_dw pause_rename_fails
 # Assert
-if [[ "$out" = *"skipped hiding the Explainer"*"written"* ]] && [ "$(cat "$pause_home/explain/visibility-request")" = hide ] \
+if [ "$code" = 1 ] && [[ "$out" = *"skipped hiding the Explainer"*"written"* ]] && [ "$(cat "$pause_home/explain/visibility-request")" = hide ] \
   && [ ! -e "$pause_home/explain/visibility-request.$$" ]; then
   pass "dw debug show explains a failed hide request and keeps the manual request"
 else
   fail "dw debug show after a failed hide request ($code): $out"
+fi
+
+# Value: protects=dw debug show reports an unavailable page lock after rendering its Pause
+#   fails_when=the lock failure is mistaken for leaving another page alone
+#   seam=the real page lock taken between rendering and hide; no_claim=the HUD reading the request
+debug_show_while_locked() {
+  eval "$(declare -f debug_hide_pause | sed '1s/^debug_hide_pause/hide_after_render/')"
+  debug_hide_pause() {
+    local result
+    hold_lock "$EXPLAIN/.dw-lock" 8 || return 1
+    DW_LOCK_WAIT=0 hide_after_render "$@"
+    result=$?
+    release_lock 8
+    return "$result"
+  }
+  cmd_debug show s --title "停止の説明" --meaning "$debug_dir/m.md" --no-shot --no-note
+}
+# Arrange
+pause_number=$(jq '[.pages[].n] | max + 1' "$debug_home/explain/index.json")
+# Act
+DW_CHECK_RENDERED=$(printf '{"page":%s,"diagrams":0,"errors":[]}' "$pause_number") \
+  DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins panel_renders debug_show_while_locked
+# Assert
+if [ "$code" = 1 ] && [[ "$out" = *"skipped hiding the Explainer"*"lock"* ]] \
+  && [ "$(cat "$debug_home/explain/visibility-request")" = back ]; then
+  pass "dw debug show reports the busy page lock and leaves the rendered Pause visible"
+else
+  fail "dw debug show with a busy page lock after rendering (exit $code): $out"
 fi
 
 # Value: protects=the Pause's picture is taken only of a window that is on screen: for one that is not, and for a

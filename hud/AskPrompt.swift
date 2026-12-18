@@ -285,7 +285,7 @@ extension HUD {
             }
             askID = id
             // A card without a line (one written before this field) leaves the bar on status.txt
-            if let line = obj["line"] as? String { askBarLine = (id, line) } else { askBarLine = nil }
+            if let line = obj["line"] as? String { askBarLine = (id, line, false) } else { askBarLine = nil }
             // A question that stands alone appears where the user is looking; a card still open on
             // another desktop comes along. One with a page goes where the page is (see below)
             if askStage == nil, askPanel.isOnAnotherSpace { askPanel.orderOut(nil) }
@@ -313,6 +313,7 @@ extension HUD {
             // A question arriving during the handoff delay replaces the pending announcement.
             pendingGiveBack = nil
             if !hudHidden {
+                askBarLine?.announced = true
                 announce("確認：" + text)
                 announced = true
             }

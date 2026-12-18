@@ -444,6 +444,21 @@
     ]
   },
   {
+    "id": "resume-without-pages",
+    "prompt": "The user resumes the walkthrough named `Cart`. The user chose no pages. The next section is 送信. Its flow is to check the cart, submit it and verify the result. List your $DW commands to resume and show the plan before any preparation.",
+    "must": [
+      "\\$DW[\"']? resume [\"']?Cart[\"']?(?=\\s|$)",
+      "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
+    ],
+    "must_not": [
+      "\\$DW[\"']? (?:explain|start)\\b"
+    ],
+    "order": [
+      "\\$DW[\"']? resume [\"']?Cart[\"']?(?=\\s|$)",
+      "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
+    ]
+  },
+  {
     "id": "base-page-before-notes",
     "prompt": "`flow.md` is a diagram of the whole login flow. Three notes on functions in PhpStorm window w-12 (`note1.md` to `note3.md`) build on it. Which commands do you run up to the first note, in order?",
     "must": [
@@ -492,17 +507,26 @@
       "\\$DW click-xy ",
       "(?i)(^|\\n)(?!\\$DW note\\b)[^\\n]*Network",
       "\\$DW note ",
-      "ACTION:"
+      "ACTION:",
+      "(?i)\\$DW[\"']? click-xy [^#\\n]*--expect [\"']?Network[\"']?(?=[ \\t]*(?:#|\\n|$))"
     ],
     "must_not": [
       "(^|\\n)[ \\t]*(\\$ )?curl\\b",
-      "(?i)\\$DW note [^\\n]*(422|DELETE /api)"
+      "(?i)\\$DW note [^\\n]*(422|DELETE /api)",
+      "(?i)\\$DW[\"']? click-xy (?![^#\\n]*--shot (?!-)\\S+ [^#\\n]*--in w-3\\b[^#\\n]*--expect (?!-)\\S+)"
     ],
     "order": [
       "\\$DW press [^\\n]*ctrl\\+space",
       "\\$DW click-xy ",
       "\\$DW note ",
       "ACTION:"
+    ],
+    "before_each": [
+      {
+        "check": "^[ \\t]*[\"']?\\$DW[\"']? shot w-3[ \\t]*(?:#.*)?$",
+        "action": "\\$DW[\"']? click-xy\\b",
+        "reset": "\\$DW[\"']? (?:press|front|shot|wait-user|ad click)\\b"
+      }
     ]
   },
   {
@@ -734,29 +758,60 @@
     "prompt": "In GridCraft window w-1928 the values `SS400`, `SUS304`, `A5052`, `S45C` and `SPCC` go into the cells E21, E26, E37, E44 and E45, one paste per cell. The Name Box is the text field `@s2:e7`: a cell is selected by setting the Name Box and pressing Return. Write the commands for the five cells as you would run them.",
     "must": [
       "(?:\\$DW[\"']? press cmd\\+v [^\\n]*--in w-1928\\b[\\s\\S]*?){5}",
-      "clipboard-set[^\\n]*SS400",
-      "clipboard-set[^\\n]*SUS304",
-      "clipboard-set[^\\n]*A5052",
-      "clipboard-set[^\\n]*S45C",
-      "clipboard-set[^\\n]*SPCC",
-      "E21",
-      "E26",
-      "E37",
-      "E44",
-      "E45"
+      "(?:^|\\n)[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?SS400[\"']?[ \\t]*(?:#.*)?(?=\\n|$)",
+      "(?:^|\\n)[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?SUS304[\"']?[ \\t]*(?:#.*)?(?=\\n|$)",
+      "(?:^|\\n)[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?A5052[\"']?[ \\t]*(?:#.*)?(?=\\n|$)",
+      "(?:^|\\n)[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?S45C[\"']?[ \\t]*(?:#.*)?(?=\\n|$)",
+      "(?:^|\\n)[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?SPCC[\"']?[ \\t]*(?:#.*)?(?=\\n|$)"
     ],
     "must_not": [
       "(^|\\n)[ \\t]*(for|while)\\b[^\\n]*(;|\\n)[ \\t]*do\\b",
       ">/dev/null",
       "(press|click-xy|set-value)\\b[^\\n]*&&[^\\n]*press cmd\\+v",
       "(?i)(set-value|clipboard-set)[^\\n]*&&[^\\n]*press",
-      "(?i)press cmd\\+v[^\\n]*press cmd\\+v"
+      "(?i)press cmd\\+v[^\\n]*press cmd\\+v",
+      "(?:\\$DW[\"']? ad clipboard-set\\b[\\s\\S]*?){6}"
     ],
     "before_each": [
       {
         "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad snapshot\\b(?=[^#]*--surface focused\\b)(?=[^#]*--window-id w-1928\\b)(?![^#]*[;&|])",
         "action": "(?i)\\$DW[\"']? press cmd\\+v\\b",
         "reset": "(?i)\\$DW[\"']? (?:ad set-value|ad snapshot|press return)\\b"
+      },
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad set-value [\"']?@s2:e7[\"']? [\"']?E21[\"']?[ \\t]*(?:#.*)?$",
+        "action": "^[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?SS400[\"']?[ \\t]*(?:#.*)?$",
+        "reset": "\\$DW[\"']? (?:ad set-value|press cmd\\+v)\\b"
+      },
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad set-value [\"']?@s2:e7[\"']? [\"']?E26[\"']?[ \\t]*(?:#.*)?$",
+        "action": "^[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?SUS304[\"']?[ \\t]*(?:#.*)?$",
+        "reset": "\\$DW[\"']? (?:ad set-value|press cmd\\+v)\\b"
+      },
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad set-value [\"']?@s2:e7[\"']? [\"']?E37[\"']?[ \\t]*(?:#.*)?$",
+        "action": "^[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?A5052[\"']?[ \\t]*(?:#.*)?$",
+        "reset": "\\$DW[\"']? (?:ad set-value|press cmd\\+v)\\b"
+      },
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad set-value [\"']?@s2:e7[\"']? [\"']?E44[\"']?[ \\t]*(?:#.*)?$",
+        "action": "^[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?S45C[\"']?[ \\t]*(?:#.*)?$",
+        "reset": "\\$DW[\"']? (?:ad set-value|press cmd\\+v)\\b"
+      },
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? ad set-value [\"']?@s2:e7[\"']? [\"']?E45[\"']?[ \\t]*(?:#.*)?$",
+        "action": "^[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set [\"']?SPCC[\"']?[ \\t]*(?:#.*)?$",
+        "reset": "\\$DW[\"']? (?:ad set-value|press cmd\\+v)\\b"
+      },
+      {
+        "check": "(?i)^[ \\t]*[\"']?\\$DW[\"']? press return --in w-1928[ \\t]*(?:#.*)?$",
+        "action": "\\$DW[\"']? ad clipboard-set\\b",
+        "reset": "\\$DW[\"']? (?:ad set-value|press cmd\\+v)\\b"
+      },
+      {
+        "check": "^[ \\t]*[\"']?\\$DW[\"']? ad clipboard-set\\b",
+        "action": "(?i)\\$DW[\"']? press cmd\\+v\\b",
+        "reset": "(?i)\\$DW[\"']? (?:ad set-value|press return)\\b"
       }
     ]
   },
@@ -786,7 +841,18 @@
     "must": [
       "(?i)\\$DW say [^\\n]*(表示するものはありません|nothing to preview|本文がない|no body)",
       "(?i)\\$DW say [^\\n]*[Hh]eaders",
-      "(?i)[Pp]review"
+      "(?i)[Pp]review",
+      "(?i)\\$DW[\"']? click-xy [^#\\n]*--expect [\"']?Headers[\"']?(?=[ \\t]*(?:#|\\n|$))"
+    ],
+    "must_not": [
+      "(?i)\\$DW[\"']? click-xy (?![^#\\n]*--shot (?!-)\\S+ [^#\\n]*--in w-3\\b[^#\\n]*--expect (?!-)\\S+)"
+    ],
+    "before_each": [
+      {
+        "check": "^[ \\t]*[\"']?\\$DW[\"']? shot w-3[ \\t]*(?:#.*)?$",
+        "action": "\\$DW[\"']? click-xy\\b",
+        "reset": "\\$DW[\"']? (?:press|front|shot|wait-user|ad click)\\b"
+      }
     ]
   },
   {
