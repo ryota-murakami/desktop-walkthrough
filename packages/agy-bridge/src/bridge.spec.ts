@@ -1028,6 +1028,48 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     expect(readBridgeState(paths)?.stopped).toBe(false)
   })
 
+  it('a Reactive Wakeup keeps the Stop decision made for the idle Mirror Prompt', () => {
+    // Value: protects=an idle Stop with no turn ID (#83)
+    //   fails_when=the next invocation replays a lifted Stop or loses a newer control-only Stop
+    //   no_claim=the delay between watch-claim and a real Antigravity invocation
+    const claimAt = 300
+    function wakeAfterStop(at: number, stamped: boolean, stoppedTurn = false) {
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', claimAt)
+      writeBridgeState(paths, { busy: false, stopped: true, sessionId: 'conv-owner', at: claimAt })
+      commitOffset(paths.inboxOffset, 0)
+      commitOffset(paths.controlOffset, 0)
+      atomicWrite(paths.stop, 'on')
+      if (stamped) atomicWrite(paths.stopAt, '200')
+      fs.writeFileSync(paths.control, '{"cmd":"stop","at":200}\n')
+      fs.writeFileSync(paths.inbox, JSON.stringify({ at, text: 'next' }) + '\n')
+
+      // Act
+      if (stoppedTurn) handleHookEvent('Stop', { conversationId: 'conv-owner' }, paths, { now: () => 250 })
+      const claimed = handleWatchClaim(
+        paths,
+        'conv-owner',
+        'gen-1',
+        () => {},
+        () => claimAt,
+      )
+      const afterClaim = readTrimmed(paths.stop)
+      handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 0 }, paths, {
+        now: () => 400,
+      })
+      return [claimed.exitCode, afterClaim, readTrimmed(paths.stop), readBridgeState(paths)?.stopped]
+    }
+
+    // Assert
+    expect(wakeAfterStop(201, true)).toEqual([0, 'off', 'off', false])
+    expect(wakeAfterStop(201, false)).toEqual([0, 'off', 'off', false])
+    expect(wakeAfterStop(199, false, true)).toEqual([0, 'on', 'on', true])
+    expect(wakeAfterStop(201, false, true)).toEqual([0, 'off', 'off', false])
+    expect(wakeAfterStop(200, false)).toEqual([0, 'on', 'on', true])
+    expect(wakeAfterStop(199, false)).toEqual([0, 'on', 'on', true])
+  })
+
   it('keeps a later Stop on invocation zero after watch-claim delivers a Mirror Prompt', () => {
     // Value: protects=Stop after dw watch-inbox advances inbox.offset (#83)
     //   fails_when=an injected step or a retry without a transcript counts as a newer chat Prompt

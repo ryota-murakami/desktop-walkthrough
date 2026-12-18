@@ -167,14 +167,38 @@ export function isStopOn(p: BridgePaths): boolean {
 }
 
 /**
+ * Recover a Stop even after a previous hook advanced control.offset.
+ * Only an active Stop needs this check. The HUD can publish either timestamp alone.
+ */
+export function activeStopAt(p: BridgePaths): number | undefined {
+  const at = fs.existsSync(p.stopAt) ? Number(fs.readFileSync(p.stopAt, 'utf8')) : undefined
+  if (!fs.existsSync(p.control)) return at
+  // Ignore an incomplete append. A resume ends the search for an earlier Stop.
+  const lines = fs.readFileSync(p.control, 'utf8').split('\n')
+  for (let i = lines.length - 2; i >= 0; i--) {
+    try {
+      const entry = JSON.parse(lines[i]!) as { cmd?: string; at?: number }
+      if (entry.cmd === 'resume') break
+      if (entry.cmd === 'stop') return typeof entry.at === 'number' ? Math.max(at ?? 0, entry.at) : at
+    } catch {
+      // Skip malformed lines just as the control cursor does.
+    }
+  }
+  return at
+}
+
+/**
  * Lift an earlier Stop after a typed Prompt reaches Antigravity or the idle watcher.
  *
  * The HUD takes stop.lock to write both files. Like hold_lock in scripts/dw, Perl locks an
  * inherited descriptor and this process keeps it open through the last write.
  * @param promptAt - Milliseconds since 1970. Missing times keep the older HUD's behavior.
+ * @param controlAt - Time of the active Stop in control.jsonl even if the HUD could not write stop-at.
  * @throws If the lock or the switch is unavailable. The caller keeps the delivered Prompt's ack.
  */
-export function liftStop(p: BridgePaths, promptAt: number | undefined): void {
+export function liftStop(p: BridgePaths, promptAt: number | undefined, controlAt?: number): void {
+  // A tie or an undated Prompt cannot supersede a known Stop.
+  if (controlAt !== undefined && (promptAt === undefined || promptAt <= controlAt)) return
   // Nothing to lift: do not take a lock or rewrite the switch for a normal delivery.
   if (!isStopOn(p)) return
   const fd = fs.openSync(p.stopLock, 'a+', 0o600)
@@ -187,9 +211,8 @@ export function liftStop(p: BridgePaths, promptAt: number | undefined): void {
     if (!isStopOn(p)) return
     // A blocked HUD can publish a press during the rename. A tie still belongs to Stop.
     const newerPress = () => {
-      if (promptAt === undefined || !fs.existsSync(p.stopAt)) return false
-      const at = Number(fs.readFileSync(p.stopAt, 'utf8'))
-      return !Number.isFinite(at) || at >= promptAt
+      const at = activeStopAt(p)
+      return at !== undefined && (promptAt === undefined || !Number.isFinite(at) || at >= promptAt)
     }
     if (newerPress()) return
     atomicWrite(p.stop, 'off')

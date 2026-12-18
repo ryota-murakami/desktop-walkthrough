@@ -149,14 +149,31 @@ function isStopOn(p) {
 	return readTrimmed(p.stop) === "on";
 }
 /**
+* Recover a Stop even after a previous hook advanced control.offset.
+* Only an active Stop needs this check. The HUD can publish either timestamp alone.
+*/
+function activeStopAt(p) {
+	const at = fs.existsSync(p.stopAt) ? Number(fs.readFileSync(p.stopAt, "utf8")) : void 0;
+	if (!fs.existsSync(p.control)) return at;
+	const lines = fs.readFileSync(p.control, "utf8").split("\n");
+	for (let i = lines.length - 2; i >= 0; i--) try {
+		const entry = JSON.parse(lines[i]);
+		if (entry.cmd === "resume") break;
+		if (entry.cmd === "stop") return typeof entry.at === "number" ? Math.max(at ?? 0, entry.at) : at;
+	} catch {}
+	return at;
+}
+/**
 * Lift an earlier Stop after a typed Prompt reaches Antigravity or the idle watcher.
 *
 * The HUD takes stop.lock to write both files. Like hold_lock in scripts/dw, Perl locks an
 * inherited descriptor and this process keeps it open through the last write.
 * @param promptAt - Milliseconds since 1970. Missing times keep the older HUD's behavior.
+* @param controlAt - Time of the active Stop in control.jsonl even if the HUD could not write stop-at.
 * @throws If the lock or the switch is unavailable. The caller keeps the delivered Prompt's ack.
 */
-function liftStop(p, promptAt) {
+function liftStop(p, promptAt, controlAt) {
+	if (controlAt !== void 0 && (promptAt === void 0 || promptAt <= controlAt)) return;
 	if (!isStopOn(p)) return;
 	const fd = fs.openSync(p.stopLock, "a+", 384);
 	try {
@@ -175,9 +192,8 @@ function liftStop(p, promptAt) {
 		});
 		if (!isStopOn(p)) return;
 		const newerPress = () => {
-			if (promptAt === void 0 || !fs.existsSync(p.stopAt)) return false;
-			const at = Number(fs.readFileSync(p.stopAt, "utf8"));
-			return !Number.isFinite(at) || at >= promptAt;
+			const at = activeStopAt(p);
+			return at !== void 0 && (promptAt === void 0 || !Number.isFinite(at) || at >= promptAt);
 		};
 		if (newerPress()) return;
 		atomicWrite(p.stop, "off");
@@ -3874,8 +3890,8 @@ function publishInboxDelivery(p, event, stdoutObj, pending, stopAt, sid, turnId,
 	} catch (err) {
 		logBridgeError(p, `${event} commitOffset`, err);
 	}
-	if (pending.typed && (stopAt === void 0 || pending.typed.at !== void 0 && pending.typed.at > stopAt)) try {
-		liftStop(p, pending.typed.at);
+	if (pending.typed) try {
+		liftStop(p, pending.typed.at, stopAt);
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
 	}
@@ -4169,11 +4185,11 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
 		let chatAt;
 		if (priorStop && promptAt !== void 0) {
-			const stamp = readTrimmed(p.stopAt);
-			if (!stamp && !control.freshStop && !pendingInbox?.typed) chatAt = promptAt;
+			const stamp = activeStopAt(p);
+			if (stamp === void 0 && !control.freshStop && !pendingInbox?.typed) chatAt = promptAt;
 			else {
 				const at = lastChatPromptAt(payload.transcriptPath);
-				const pressed = Math.max(Number(stamp), control.freshStop?.at ?? 0);
+				const pressed = Math.max(stamp ?? 0, control.freshStop?.at ?? 0);
 				if (at !== void 0 && pressed > 0 && at > pressed && at <= promptAt) chatAt = at;
 			}
 		}
@@ -4392,7 +4408,8 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 	}
 	commitOffset(p.inboxOffset, batch.nextOffset);
 	if (typed) try {
-		liftStop(p, typed.at);
+		const control = processControlBatch(p, now(), void 0);
+		liftStop(p, typed.at, control.freshStop?.at);
 	} catch (err) {
 		warnings.push(`watch-inbox: stop write failed: ${String(err)}`);
 	}
