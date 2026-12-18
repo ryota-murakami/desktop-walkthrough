@@ -610,8 +610,7 @@ export function handleHookEvent(
       return Math.max(1, Math.min(15, Math.ceil(remainingMs / 1000)))
     }
     // True once the stop could not be confirmed: bridge.lock was not had in time, or the walkthrough began anew
-    // meanwhile. The call then passes, but a session that still owns the walkthrough is asked about the rules
-    // first, taking the lock only when it must record a hold
+    // meanwhile. Check the command and the rules before passing the call through.
     let stopUnconfirmed = false
     /** Confirm ownership, generation, and Stop atomically under bridge.lock before ever returning deny. */
     const checkStopUnderLock = (denyReason: string): HookResponse | undefined => {
@@ -662,10 +661,10 @@ export function handleHookEvent(
     }
     const toolName = payload.toolCall?.name ?? ''
     const args = payload.toolCall?.args ?? {}
-    // A denied loop must not mark a tool as running. Preserve Stop and any ownership change.
+    // A confirmed Stop already won. A timeout does not waive the current walkthrough's command checks.
     const command = commandOfTool(toolName, args)
     const refusal = actionRefusal(command)
-    if (!unconfirmedStop && refusal !== undefined && isSameOwnership(p, sid, initialGen)) {
+    if (refusal !== undefined && isSameOwnership(p, sid, initialGen)) {
       return { stdout: { decision: 'deny', reason: refusal }, exitCode: 0 }
     }
     // A command that acts on another app runs only once the rules of the walkthrough were handed over: the next
@@ -809,15 +808,20 @@ export function handleHookEvent(
       : stopBeforeControl
     let chatAt: number | undefined
     if (priorStop && promptAt !== undefined) {
-      const stamp = activeStopAt(p)
-      if (stamp === undefined && !control.freshStop && !pendingInbox?.typed) {
-        // Preserve the older HUD's new-turn behavior for an unstamped, previously read Stop.
-        chatAt = promptAt
-      } else {
-        // watch-claim may have drained the inbox. Invocation zero alone cannot prove a chat Prompt.
-        const at = lastChatPromptAt(payload.transcriptPath)
-        const pressed = Math.max(stamp ?? 0, control.freshStop?.at ?? 0)
-        if (at !== undefined && pressed > 0 && at > pressed && at <= promptAt) chatAt = at
+      try {
+        const stamp = activeStopAt(p)
+        if (stamp === undefined && !control.freshStop && !pendingInbox?.typed) {
+          // Preserve the older HUD's new-turn behavior for an unstamped, previously read Stop.
+          chatAt = promptAt
+        } else {
+          // watch-claim may have drained the inbox. Invocation zero alone cannot prove a chat Prompt.
+          const at = lastChatPromptAt(payload.transcriptPath)
+          const pressed = Math.max(stamp ?? 0, control.freshStop?.at ?? 0)
+          if (at !== undefined && pressed > 0 && at > pressed && at <= promptAt) chatAt = at
+        }
+      } catch (err) {
+        // An unreadable timestamp cannot establish that the Prompt came later. Keep Stop on.
+        logBridgeError(p, `${event} activeStopAt`, err)
       }
     }
     if (chatAt !== undefined) {

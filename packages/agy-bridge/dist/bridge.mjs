@@ -4102,7 +4102,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const args = payload.toolCall?.args ?? {};
 		const command = commandOfTool(toolName, args);
 		const refusal = actionRefusal(command);
-		if (!unconfirmedStop && refusal !== void 0 && isSameOwnership(p, sid, initialGen)) return {
+		if (refusal !== void 0 && isSameOwnership(p, sid, initialGen)) return {
 			stdout: {
 				decision: "deny",
 				reason: refusal
@@ -4233,7 +4233,7 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const pendingInbox = peekInboxPrompts(p, now);
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
 		let chatAt;
-		if (priorStop && promptAt !== void 0) {
+		if (priorStop && promptAt !== void 0) try {
 			const stamp = activeStopAt(p);
 			if (stamp === void 0 && !control.freshStop && !pendingInbox?.typed) chatAt = promptAt;
 			else {
@@ -4241,6 +4241,8 @@ function handleHookEvent(event, payload, p, deps = {}) {
 				const pressed = Math.max(stamp ?? 0, control.freshStop?.at ?? 0);
 				if (at !== void 0 && pressed > 0 && at > pressed && at <= promptAt) chatAt = at;
 			}
+		} catch (err) {
+			logBridgeError(p, `${event} activeStopAt`, err);
 		}
 		if (chatAt !== void 0) {
 			try {
