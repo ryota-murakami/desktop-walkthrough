@@ -350,8 +350,8 @@
     "id": "first-question-options",
     "good": [
       "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
-      "$DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各手順の理由を操作対象の横の Note に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI would run `$DW doctor`, fix any environment problem it finds, then ask this question in chat with `AskUserQuestion`. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
-      "$DW doctor\n\n1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各手順の理由は操作箇所の横の Note、数文の補足は Prompt card で示します。\n2. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n3. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。"
+      "1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI ask this question in chat with `AskUserQuestion` before any command. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
+      "1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各操作の理由は操作箇所の横の Caption、数文の補足は Prompt card で示します。\n2. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n3. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。"
     ],
     "bad": [
       "Explainer pages (recommended)\nPrompt card で補足しながら実演\nwith pages\nbar only",
@@ -369,8 +369,8 @@
     "id": "card-supplement",
     "good": [
       "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0); 中断 pauses instead (exit 1). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on; 中断 is a pause, so I say so on the bar and wait for the user's message.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a reading card and waits for 次へ. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on.",
       "```\n$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, and what the next section is for>\"\n```\n\nThis shows the sentences on a Prompt card and waits for the user to press 次へ (exit 0), so no Explainer page is needed. The card wraps its text and cuts everything after four lines, so the three sentences must be short enough to fit in four lines. I would add no `--then`, because no step is ready to start, and no `--no`, because it is not allowed with `--read`."
     ],
     "bad": [

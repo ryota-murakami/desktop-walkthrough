@@ -48,8 +48,8 @@ final class ActingLabel: NSView {
     let spokenName: String
 
     /// Where the label's characters are: the width of the words with all their dots, and each
-    /// character's horizontal centre as a fraction of that width. Worked out once per label: the
-    /// type and the words never change.
+    /// character's horizontal centre as a fraction of that width. Worked out when the words are set:
+    /// the type never changes, and the words change only with the Stop shortcut on the preparing label.
     private var layout: (width: Double, centres: [Double])
 
     /// Measure a text in the label's type.

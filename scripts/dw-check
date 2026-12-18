@@ -4363,7 +4363,9 @@ explain_fails_with_a_mark() {
   case "$1" in
     build) explain_build() { return 1; }; ( cmd_explain "$DW_HOME/page.md" ) > /dev/null 2>&1 ;;
     save) record_page() { return 1; }; cmd_explain "$DW_HOME/page.md" > /dev/null 2>&1 ;;
-    go) go_checks() { :; }; doctor_tools() { :; }; vendor_present() { :; }; mkdir -p "$EXPLAIN"; printf '1\nbuild-1\n%s\n' "$RECORDS" > "$EXPLAIN/.recording"; cmd_go mark-go > /dev/null 2>&1 ;;
+    go) go_checks() { :; }; doctor_tools() { :; }; vendor_present() { :; }; mkdir -p "$EXPLAIN"; printf '1\nbuild-1\n%s\n' "$RECORDS" > "$EXPLAIN/.recording"
+      # dw go removes the mark before it launches the HUD: a start that then failed must not count as the clean-up
+      cmd_go mark-go > /dev/null 2>&1 || return 1 ;;
   esac
   [ ! -e "$EXPLAIN/.recording" ]
 }

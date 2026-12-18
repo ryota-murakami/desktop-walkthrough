@@ -170,7 +170,7 @@ A file whose text a walkthrough's agent must have: `SKILL.md`, the guides under 
 _Avoid_: reference (a guide is one kind of Rule file), doc
 
 **Rules message**:
-The one message in which a Bridge hands every Rule file to the agent, whole, right after `dw go`, `dw start` or `dw resume` and again when the conversation lost it (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
+The one message in which a Bridge hands every Rule file to the agent, whole: right after a start (`dw go`, `dw start` or `dw resume`) in a conversation that does not hold them yet, and again when the conversation lost them (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
 _Avoid_: context injection, system prompt (it is a message of the conversation)
 
 **Hand-over**:

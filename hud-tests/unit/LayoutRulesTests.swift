@@ -241,9 +241,9 @@ func usableFrameTests(_ report: TestReport) {
     }
 
     // Value: protects=a Caption stays beside a cell and below the Status bar (#130);
-    //   fails_when=the top-left conversion flips twice, a second screen is ignored, or the cell is covered;
-    //   seam=the screen bounds and measured text; no_claim=AppKit focus or window order
-    report.test("U437", "a Caption stays clear of the target on either display and refuses an impossible placement") { expect in
+    //   fails_when=the top-left conversion flips twice, negative coordinates are mishandled, or the cell is covered;
+    //   seam=the screen bounds and measured text; no_claim=AppKit focus or window order, or which display is chosen
+    report.test("U437", "a Caption stays clear of the target, also at negative coordinates, and refuses an impossible placement") { expect in
         // Arrange
         let available = CGRect(x: -1000, y: 0, width: 1000, height: 740)
         let size = CGSize(width: 200, height: 40)
