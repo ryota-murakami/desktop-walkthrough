@@ -134,6 +134,9 @@ LIST
   explain_build 3 "デバッガー風の値" "preview check" fixtures/code-preview/page-3.md 1 || status=failed
   explain_build 2 "縦に長いページ" "preview check" fixtures/code-preview/page-2.md 1 || status=failed
   explain_build 1 "コードプレビューの確認" "preview check" fixtures/code-preview/page-1.md 1 || status=failed
+  # Use the same Note page as dw note. The check fills its data once per Note.
+  printf '%s\n' '<!--DW_DATA-->' > "$EXPLAIN/note-placeholder"
+  note_page "$EXPLAIN/note-placeholder" "" > "$EXPLAIN/note-template.html" || status=failed
   cp explainer/code.html "$EXPLAIN/code.html" || status=failed
   printf 'built=%s\nmissing=%s\n' "$status" "$missing"
 )

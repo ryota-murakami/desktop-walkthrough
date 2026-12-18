@@ -777,6 +777,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
         codePreviews.attach(to: explainer)
+        codePreviews.attach(to: notePopup)
         // What a copy button of a code preview did is said the way the bar says its changes
         codePreviews.announce = { [weak self] in self?.announce($0) }
         effects.attach()

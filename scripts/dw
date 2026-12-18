@@ -46,6 +46,8 @@
 #                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
 #   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
 #                                  remove only the note without --keep; dw start and dw end remove all)
+#   note … --local <GitHub-blob-URL> <file>   open this copy of a dependency from a Code preview
+#                                  (also on explain, repeat per file). A relative path starts here.
 #   note … --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]
 #                                  mark the lines first (dw code) and anchor the note to them; the note's row shows
 #                                  the lines, with 未確認 when the IDE did not read them back
@@ -2995,6 +2997,7 @@ explain_build() {
 #                    empty, binary, not-utf8, unread); an ok entry also names its file, lines, bytes, source
 #   files/NNNN.txt   what was read, byte for byte
 #   clones.tsv       the folder each <owner>/<repo> was found in, tried first the next time
+#   local.tsv        an explicit working copy for a linked file (--local)
 # explain_build reads nothing itself: the HUD golden and the Handout build stay off the network.
 # Called by cmd_explain, explain_rebuild and explain_restore once their page is built. Nothing here may
 # stop the command it runs for: a link whose code cannot be read is a line in the report, never an error.
@@ -3289,15 +3292,32 @@ code_candidates() {
   done | LC_ALL=C sort
 }
 
-# Remember in clones.tsv that OWNER/REPO (KEY) was found in FOLDER, so that the next read tries it
-# first. Under the code lock, as everything written in explain/code/ is. A folder with a tab or line
-# break in its name is not remembered (one row per line). Called by code_find_clone
+# Collect each --local pair before writing a page or Note. Only a link in its Markdown can
+# use the path, and it never becomes part of that page, Note, Record or Handout.
+code_local_pair() {
+  local url="${1:-}" target="${2:-}" key
+  case "$url" in https://github.com/*/blob/*) ;; *) die "--local needs a GitHub blob URL and a local file" ;; esac
+  case "$url$target" in *[[:cntrl:]]*) die "--local takes one URL and one path without control characters" ;; esac
+  case "$url" in *[[:space:]]*) die "--local needs a GitHub blob URL with spaces encoded as %20" ;; esac
+  key=$(printf '%s\n' "$url" | code_links | cut -f1)
+  [ -n "$key" ] && [ -n "$target" ] && [ -f "$target" ] && [ -r "$target" ] \
+    || die "--local needs a GitHub blob URL and a readable local file"
+  case "$target" in /*) ;; *) target="$PWD/$target" ;; esac
+  code_locals="$code_locals$key"$'\t'"$target"$'\n'
+}
+
+# Remember a repository's clone or a dependency's working copy under the code lock.
+# Called by code_find_clone and explain_code_run. One key and absolute path per line.
 code_remember() {
-  local key="$1" folder="$2" file="$EXPLAIN/code/clones.tsv"
+  local key="$1" folder="$2" file="$EXPLAIN/code/${3:-clones.tsv}"
   case "$folder" in *[[:cntrl:]]*) return 0 ;; esac
   hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
+  if [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; then
+    release_lock 9
+    return 0
+  fi
   if [ ! -L "$EXPLAIN/code" ] && mkdir -p "$EXPLAIN/code" 2>/dev/null && plain_or_absent "$file" && private_file "$file.part.$$"; then
-    { awk -F '\t' -v key="$key" '$1 != key' "$file" 2>/dev/null; printf '%s\t%s\n' "$key" "$folder"; } > "$file.part.$$" \
+    { KEY="$key" awk -F '\t' '$1 != ENVIRON["KEY"]' "$file" 2>/dev/null; printf '%s\t%s\n' "$key" "$folder"; } > "$file.part.$$" \
       && mv -f "$file.part.$$" "$file" 2>/dev/null
   fi
   rm -f "$file.part.$$"
@@ -3631,7 +3651,12 @@ explain_code_run() {
   local n="$1" md="$2" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need deadline
   explain_code_enabled || return 0
   umask 077
-  links=$(explain_filter hud "$md" /dev/null 2>/dev/null | code_links)
+  if [ "$n" = note ]; then
+    # Notes render their own Markdown without page audience markers.
+    links=$(code_links < "$md")
+  else
+    links=$(explain_filter hud "$md" /dev/null 2>/dev/null | code_links)
+  fi
   # Most pages have no code link, and read nothing
   [ -n "$links" ] || return 0
   if ! CODE_WORK=$(mktemp -d) || [ ! -d "$CODE_WORK" ]; then
@@ -3645,6 +3670,17 @@ explain_code_run() {
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
   : > "$CODE_WORK/results.tsv"
   : > "$CODE_WORK/clones-run.tsv"
+  # An explicit dependency still applies when the committed code was already cached.
+  if [ -n "${code_locals:-}" ]; then
+    while IFS=$'\t' read -r key path; do
+      [ -n "$key" ] || continue
+      if cut -f1 "$CODE_WORK/links.tsv" | grep -Fxq -- "$key"; then
+        code_remember "$key" "$path" local.tsv
+      else
+        echo "dw: --local ignored: no matching link for $key" >&2
+      fi
+    done <<< "$code_locals"
+  fi
   # Dump index.json once safely via read_plain instead of forking jq per file
   : > "$CODE_WORK/known.tsv"
   if read_plain "$index" > "$CODE_WORK/index-snap.json" 2>/dev/null; then
@@ -3687,6 +3723,7 @@ explain_code_run() {
 # Strips C0 (except newline), DEL and C1 control characters before printing. Called by explain_code_run
 explain_code_report() {
   awk -F '\t' -v page="$1" '
+    BEGIN { where = (page == "note" ? "note" : "explainer: page " page) }
     FNR == NR { status[$1] = $2; lines[$1] = $3; reason[$1] = $4; next }
     {
       total++
@@ -3710,15 +3747,15 @@ explain_code_report() {
     }
     END {
       if (bad > 0) {
-        printf "explainer: page %s: %d of %d code link%s %s no preview\n", page, bad, total, (total == 1 ? "" : "s"), (bad == 1 ? "shows" : "show")
+        printf "%s: %d of %d code link%s %s no preview\n", where, bad, total, (total == 1 ? "" : "s"), (bad == 1 ? "shows" : "show")
         for (i = 1; i <= bad; i++) printf "  - %s\n", bad_text[i]
       }
       if (past > 0) {
-        printf "explainer: page %s: %d code link%s past the end of %s\n", page, past, (past == 1 ? " points" : "s point"), (past == 1 ? "its file" : "their files")
+        printf "%s: %d code link%s past the end of %s\n", where, past, (past == 1 ? " points" : "s point"), (past == 1 ? "its file" : "their files")
         for (i = 1; i <= past; i++) printf "  - %s\n", past_text[i]
       }
       if (skipped > 0) {
-        printf "explainer: page %s: %d code link%s not read (time budget reached)\n", page, skipped, (skipped == 1 ? "" : "s")
+        printf "%s: %d code link%s not read (time budget reached)\n", where, skipped, (skipped == 1 ? "" : "s")
       }
     }' "$CODE_WORK/results.tsv" "$CODE_WORK/links.tsv" \
     | perl -pe 's/[\x00-\x08\x0B-\x1F\x7F]|\xC2[\x80-\x9F]//g'
@@ -3781,9 +3818,11 @@ explain_page_matches_build() {
 # Show a long explanation as a page in the HUD's explainer panel. Pages are numbered and kept, so the
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
+  local code_locals=""
   local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate
   while [ $# -gt 0 ]; do
     case "$1" in
+      --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
       --replace) replace=1; shift ;;
       --page)    page="${2:?--page needs a number}"; shift 2 ;;
@@ -3852,8 +3891,9 @@ cmd_explain() {
             && mv -f "$EXPLAIN/.dw-cleared.part.$$" "$EXPLAIN/.dw-cleared" 2>/dev/null
           rm -f "$EXPLAIN/.dw-cleared.part.$$"
         fi
-        # What was read for their links goes with them (a cache, kept nowhere else)
-        explain_code_clear
+        # Notes outlive the pages. Leave the shared cache for their links until
+        # the next explicit --clear-code, dw start or dw end.
+        if ! note_has_code_links; then explain_code_clear; fi
         release_lock 7
         echo "explainer: every page removed"; return 0 ;;
       --clear-code)
@@ -3888,7 +3928,7 @@ cmd_explain() {
     [ "$request" = show ] && hidden_note "the panel"
     echo "explainer: $request"; return 0
   fi
-  [ -n "$src" ] || die "usage: dw explain <file.md|-> [--title \"<title>\"] [--replace] [--back] [--page N [--record <name>]] | dw explain --back|--show|--hide|--clear"
+  [ -n "$src" ] || die "usage: dw explain <file.md|-> [--title \"<title>\"] [--local <GitHub-blob-URL> <file>] [--replace] [--back] [--page N [--record <name>]] | dw explain --back|--show|--hide|--clear"
   [ "$src" = /dev/stdin ] || [ -f "$src" ] || die "no such file: $src"
   [ -f "$SKILL_DIR/explainer/page.html" ] || die "page template missing: $SKILL_DIR/explainer/page.html"
   # The source is read once (standard input too) and its audience markers checked before anything
@@ -4052,6 +4092,18 @@ NOTE_KEPT_LIMIT=5
 # Remove the Note shown without --keep, and leave the kept ones. Called by a new explainer page and by dw debug
 # resume: both are about what the Note without --keep explained, and an answer the reader keeps outlives them
 note_clear_unkept() { rm -f "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"; }
+
+# dw explain --clear leaves the Notes in place. Look only at their data (the
+# shared hover script itself names GitHub). Include links from earlier steps.
+note_has_code_links() {
+  local json
+  for json in "$EXPLAIN/note.json" "$NOTE_KEPT"/*.json; do
+    case "$json" in *-shown.json) continue ;; esac
+    [ -f "$json" ] && [ -f "${json%.json}.html" ] || continue
+    if awk '/<script id="dw-data"/ { getline; print; exit }' "${json%.json}.html" | code_links | grep -q .; then return 0; fi
+  done
+  return 1
+}
 
 # The kept Notes' files (<id>.json), one path per line, oldest first by seq
 note_kept_files() {
@@ -4269,16 +4321,38 @@ note_clear() {
   echo "note: cleared $id"
 }
 
+# Render the Note with the shared code-link script. DATA holds escaped JSON. A kept
+# Note lives one folder down, so its libraries need a base pointing at explain/.
+note_page() {
+  awk -v template="$SKILL_DIR/explainer/page.html" -v data="$1" -v base="$2" '
+      /<!--DW_CODE_LINKS-->/ {
+        # Share the script between the exact markers that @dw/codepreview verifies.
+        while ((getline line < template) > 0) {
+          if (line == "<!-- hud: code links end -->") { close(template); copied = 1; break }
+          if (copying) print line
+          if (line == "<!-- hud: code links begin -->") copying = 1
+        }
+        if (!copying || !copied) exit 1
+        next
+      }
+      /<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next }
+      { print }
+      base && /<meta charset="utf-8">/ { print "<base href=\"../\">" }' \
+      "$SKILL_DIR/explainer/note.html"
+}
+
 # Show a short explanation in a popup beside the thing it explains (selected code, a button, a row).
 # The bar holds a line and the explainer page sits behind the app while the app is read; a note puts
 # a few sentences where the reader is already looking. A Note without --keep is replaced by the next one;
 # a Note shown with --keep (an answer to a question) stays until the reader closes it, five at most.
 cmd_note() {
+  local code_locals=""
   local src="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   local code="" code_in="" code_match="" lines=""
   local step="" step_first="" step_replace="" step_place="" step_planned="" step_ref="" step_expect="" run="" step_n="" steps="null"
   while [ $# -gt 0 ]; do
     case "$1" in
+      --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
       --title)  title="${2:?--title needs a value}"; shift 2 ;;
       --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
       --width)  width="${2:?--width needs a number}"; shift 2 ;;
@@ -4311,7 +4385,7 @@ cmd_note() {
     release_lock 5
     return "$i"
   fi
-  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
+  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--local <GitHub-blob-URL> <file>] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
   if [ -n "$anchor" ]; then
     # The whole value: grep reads it line by line, and a value of two lines would pass on its first
@@ -4413,11 +4487,7 @@ cmd_note() {
     || ! jq -cn --rawfile markdown "$md" --arg id "$id" --slurpfile steps "$EXPLAIN/.note-steps.$$" \
       '{id: $id, markdown: $markdown} + (if $steps[0] == null then {} else {steps: $steps[0]} end)' > "$EXPLAIN/.note-data.raw.$$" \
     || ! sed 's/</\\u003c/g' "$EXPLAIN/.note-data.raw.$$" > "$EXPLAIN/.note-data.$$" || [ ! -s "$EXPLAIN/.note-data.$$" ] \
-    || ! awk -v data="$EXPLAIN/.note-data.$$" -v base="$([ -n "$keep" ] && printf 1)" '
-      /<!--DW_DATA-->/ { while ((getline line < data) > 0) print line; next }
-      { print }
-      base && /<meta charset="utf-8">/ { print "<base href=\"../\">" }' \
-      "$SKILL_DIR/explainer/note.html" > "$page.part"; then
+    || ! note_page "$EXPLAIN/.note-data.$$" "$keep" > "$page.part"; then
     rm -f "$EXPLAIN/.note-steps.$$" "$EXPLAIN/.note-data.raw.$$" "$EXPLAIN/.note-data.$$" "$page.part"
     release_lock 5
     die "the Note's page could not be written ($page): no Note is shown, and no step was added"
@@ -4480,10 +4550,24 @@ cmd_note() {
     release_lock 5
     echo "note: written, but the popup did not confirm it is on screen (HUD closed?)"; return 3
   fi
+  # Another Note can replace note.md as soon as we let go. Snapshot only linked
+  # text and release before any git or gh command so later Notes can appear at once.
+  local snapshot=""
+  if grep -Fq 'https://github.com/' "$md" && explain_code_enabled; then
+    if ! snapshot=$(mktemp) || ! cat "$md" > "$snapshot"; then
+      [ -z "$snapshot" ] || rm -f "$snapshot"
+      snapshot=""
+      echo "dw: note: no scratch file for the code links" >&2
+    fi
+  fi
   release_lock 5
   hidden_note "the note"
   timing_mark dw.note "$([ -n "$keep" ] && echo keep || { [ -n "$step" ] && echo step || echo plain; })"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
+  if [ -n "$snapshot" ]; then
+    explain_code note "$snapshot"
+    rm -f "$snapshot"
+  fi
 }
 
 # ---- dw code: mark the lines a Note is about, in a JetBrains IDE (issue 76) -----------------------

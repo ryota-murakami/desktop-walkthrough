@@ -51,6 +51,72 @@ private func linkRows() -> [LinkRow] {
 
 /// U26 to U29: which link is a code link, and what a preview opens and says for it.
 func codeLinkTests(_ report: TestReport) {
+    // Value: protects=one button per running supported app, most recently used first;
+    //   fails_when=a bundle is mistyped or duplicate instances produce duplicate buttons;
+    //   no_claim=the apps accept a file on this Mac
+    report.test("U410", "only running editor buttons appear, last used first, once per editor") { expect in
+        // Arrange
+        let ids = ["com.microsoft.VSCode", "dev.zed.Zed", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf",
+                   "com.google.antigravity-ide", "com.jetbrains.WebStorm", "com.jetbrains.PhpStorm", "com.apple.TextEdit", "dev.zed.Zed"]
+        // Act
+        let editors = CodeEditor.running(ids, last: "com.jetbrains.WebStorm")
+        // Assert
+        expect.equal(editors.map(\.name), ["WebStorm", "VS Code", "Zed", "Cursor", "Devin Desktop", "Antigravity IDE", "PhpStorm"], "seven apps")
+        expect.equal(CodeEditor.running(["com.apple.TextEdit", "dev.zed.Zed"], last: "com.microsoft.VSCode").map(\.name), ["Zed"], "quit app")
+        expect.equal(editors.map { $0.arguments(file: "/a b/試し #1.swift", line: 57) }.prefix(3).map { $0 },
+                     [["--line", "57", "/a b/試し #1.swift"], ["--goto", "/a b/試し #1.swift:57:1"], ["/a b/試し #1.swift:57:1"]], "paths stay one argument")
+    }
+
+    // Value: protects=opening exactly the linked rows when the local code differs;
+    //   fails_when=partial, repeated, or shifted rows lead silently to another piece of code;
+    //   no_claim=the button shows the Status bar notice
+    report.test("U411", "moved lines must match once and in full or the reader gets a warning") { expect in
+        // Arrange
+        let text = "a\nb\nc\nd\n"
+        // Act
+        func found(_ local: String) -> Int? { codeEditorLine(text: text, lines: 2...3, local: local) }
+        // Assert
+        expect.equal(found("a\r\nb\r\nc\r\nb\r\nc\r\n"), 2, "keep the original line when it still matches")
+        expect.equal(found("new\nnew\nb\nc"), 3, "moved down, no final newline")
+        expect.equal(found("b\nc\nx\n"), 1, "moved to start")
+        expect.equal(found("b\ncc\nxb\nc\n"), nil, "partial rows")
+        expect.equal(found("b\nc\nb\nc\n"), nil, "ambiguous")
+        expect.equal(found("b\n  c\n"), nil, "spaces matter")
+        expect.equal(codeEditorLine(text: "a\nb\nb", lines: 2...3, local: "x\nx\nb\nb\nb"), nil, "overlapping matches")
+        expect.equal(codeEditorLine(text: text, lines: 4...5, local: text), nil, "truncated range")
+        expect.equal(codeEditorLine(text: text, lines: nil, local: ""), 1, "whole file")
+    }
+
+    // Value: protects=only the local file the agent named or a file inside the clone opens;
+    //   fails_when=a missing, non-regular or symlinked outside file gets a button;
+    //   no_claim=the cache was populated by dw
+    report.test("U412", "explicit dependencies take precedence and code links stay inside their clone") { expect in
+        // Arrange
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let clone = base.appendingPathComponent("shop")
+        let source = clone.appendingPathComponent("a b.swift")
+        let dependency = base.appendingPathComponent("vendor.swift")
+        defer { try? files.removeItem(at: base) }
+        try? files.createDirectory(at: clone, withIntermediateDirectories: true)
+        try? "a".write(to: source, atomically: true, encoding: .utf8)
+        try? "b".write(to: dependency, atomically: true, encoding: .utf8)
+        let link = CodeLink(owner: "acme", repo: "shop", ref: "v1", path: "a b.swift", lines: nil)
+        let clones = "acme/shop\t\(clone.path)\n"
+        let local = "acme/shop@v1:a b.swift\t\(dependency.path)\n"
+        // Act
+        let ordinary = link.localFile(clones: clones, local: "")
+        let explicit = link.localFile(clones: clones, local: local)
+        try? files.removeItem(at: source)
+        try? files.createSymbolicLink(at: source, withDestinationURL: dependency)
+        // Assert
+        expect.equal(ordinary, source.path, "clone")
+        expect.equal(explicit, dependency.path, "dependency")
+        expect.equal(link.localFile(clones: "", local: ""), nil, "no clone")
+        expect.equal(link.localFile(clones: clones, local: ""), nil, "escaping symlink")
+        expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n"), nil, "directory")
+    }
+
     // Value: protects=the HUD reads every link of the shared list as the list says: 27 code links with their
     //   repository, ref, decoded path and lines (no lines for a line number of ten digits or more, a column
     //   without digits, or text after the lines), and 22 links that are none (a pull request, another host, a
