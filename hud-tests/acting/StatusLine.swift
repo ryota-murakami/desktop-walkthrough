@@ -200,7 +200,7 @@ extension ActingCheck {
         }
     }
 
-    /// W180 to W183, W186 to W188 and W190: the sentence on the real bar and the Prompt card's announcement.
+    /// W180 to W183, W186 to W188, W190 and W191: the sentence on the real bar and the Prompt card's announcement.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -314,6 +314,51 @@ extension ActingCheck {
             expect.equal(afterNotice.mtime, seeded.mtime, "the time of status.txt after the card ended the notice")
             try? FileManager.default.removeItem(atPath: askPath)
             try? FileManager.default.removeItem(atPath: noteKeptDir)
+        }
+
+        // Value: protects=issue 160 when the notch covers the entire sentence
+        //   fails_when=draw requests a redraw for an empty run or the sentence stays hidden after the hole goes away
+        //   seam=an offscreen StatusLabel with the whole label reserved; no_claim=the notch's location
+        report.test("W191", "a fully covered sentence stops redrawing and reappears when the space returns") { expect in
+            // Arrange
+            let label = StatusLabel(frame: NSRect(x: 0, y: 0, width: 320, height: 48))
+            // NSView only records a display request when attached to a window.
+            let window = NSWindow(contentRect: label.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = label
+            // AppKit drops invalidations until the view is in an ordered window.
+            window.ignoresMouseEvents = true
+            window.alphaValue = 0
+            window.orderFront(nil)
+            defer { window.orderOut(nil) }
+            label.stringValue = "続けます"
+            label.hole = label.bounds
+            guard let image = CGContext(data: nil, width: 320, height: 48, bitsPerComponent: 8,
+                                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                expect.isTrue(false, found: "no bitmap", expected: "an offscreen context")
+                return
+            }
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: image, flipped: true)
+
+            // Act
+            // Wait for AppKit to attach the backing layer before checking invalidations.
+            spin(0.06)
+            window.displayIfNeeded()
+            label.displayIfNeeded()
+            window.viewsNeedDisplay = false
+            label.needsDisplay = false
+            label.draw(label.bounds)
+            let covered = label.laidOutSentence
+            let redraw = window.viewsNeedDisplay
+            label.hole = nil
+
+            // Assert
+            expect.equal(covered, "", "the hole covered the sentence")
+            expect.equal(redraw, false, "another draw while covered")
+            expect.equal(window.viewsNeedDisplay, true, "a draw when space returns")
+            expect.equal(label.laidOutSentence, "続けます", "the restored sentence")
         }
 
         // Value: protects=issue 132 and issue 125: the age mark is drawn whole after a sentence too long for the row,
