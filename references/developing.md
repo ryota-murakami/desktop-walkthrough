@@ -226,7 +226,7 @@ The Input box as the HUD's own text view (issue 98). The box was a `<textarea>` 
 | W178 | a feedback button, a late answer and an answer taken back are remembered with their line's text and end (`HUD.rememberSent`), and a failure of each is said on the bar with its own words; the line of a failure stays when the HUD takes an answer back on its own (issue 126) | the second outside review of the fix: with the three calls taken out every case stayed green; CodeRabbit on #138: the answer taken back took the line off the bar |
 | W160 to W162 | paste a PNG, accept files dropped as URLs and undo each insertion in one step. An image over 20 MB leaves the text, selection and files alone and shows the limit for four seconds | the same |
 | W208 | 質問 on a reading card focuses the Input box and Esc gives the keyboard back. The turn and the wait stay open | the same |
-| W209 | three sends during a tool call each appear within 200 ms and survive the next Transcript redraw | the same |
+| W209 | three sends during a tool call each appear within 200 ms and survive the next Transcript redraw. Before the first Transcript, the Mirror can show the first send and a reply in the older feed | the same |
 | W210 | a reply reaches a hidden Mirror without taking the keyboard. The signal sounds only once and the Answer has the reason, title and link | the same |
 | W212 | a send waiting for its ack shows the delivery delay at eight seconds and the lost connection at two minutes | the same |
 | W213 | a legacy Bridge reports idle after ack. Its unread Answer and single signal survive a restart | the same |
@@ -302,6 +302,10 @@ U268 to U270 in `hud-tests/unit/HIGRulesTests.swift` (with `W86` to `W89` in `hu
 | W89 | a reading card that `dw` replaces in place by a card whose `read` is the number 1 leaves no pause hint on that card's late second answer | the same |
 | W90 | a press on a Prompt card that `dw` has just replaced reaches the inbox as a late answer and leaves the new card in place; the rest of a double click does not answer the new card | the same |
 | W91 | a press on the Prompt card that `ask.json` still holds removes `ask.json` and hides the card, with and without `dw` waiting | the same |
+| W270 | after a HUD restart, a claimed Prompt card answer and its Playground reminder reach the inbox once, even if the HUD exited just after writing the line | the same |
+| W271 | the restarted HUD skips demonstration approvals and claims from a different walkthrough or Session. It leaves a newer Playground mark in place | the same |
+
+When the waiter exits before it takes an answer, the HUD saves the message in an extended attribute on `ask-answer.<id>` before it claims the file as `ask-answer.<id>.pending`. On restart, it checks the claim ID against the inbox before retrying. A claim without that attribute has no message to recover.
 
 The walkthrough's timing log (issue 80) says where the time of a walkthrough went. Three writers, one file each in `<state>/timing/` (the owner's alone), so that no two programs write one file; a line is `<milliseconds since 1970>\t<event>\t<detail>`, and both words come from closed lists: no prompt, command, path, title, session id or tool output can get in, because the log goes into the Walkthrough Record (`<record>/timing/<when it began>/`).
 
