@@ -107,9 +107,9 @@ final class StatusLabel: NSView {
             guard rest > 0, budget > 0 else { return 0 }
             return min(max(CTTypesetterSuggestLineBreak(typesetter, start, Double(budget)), 0), rest)
         }
-        // Measure the same half-point tolerance when choosing the row count and drawing the age.
+        // Use the same measured space for the row count and the final draw.
         func hasRoomForMark(_ last: Piece) -> Bool {
-            last.spanEnd - (last.originX + last.width) + 0.5 >= markWidth
+            StatusLineLayoutRule.fitsAgeMark(width: markWidth, remaining: last.spanEnd - (last.originX + last.width))
         }
         // Lay the text out in `rows` rows; nil when it needs more rows than that
         func layout(rows: Int, mustFit: Bool) -> [Piece]? {
@@ -141,11 +141,11 @@ final class StatusLabel: NSView {
                         }
                         continue
                     }
-                    let beforeWideHole = holeWidth > 300 && index == 0 && spans.count > 1
                     let rest = source.length - start
                     let fitsFull = fitCount(start, width)
                     // Reach the next span without a continuation glyph when only the age is left.
-                    if !isLast && beforeWideHole && fitsFull < rest {
+                    if StatusLineLayoutRule.showsContinuation(gap: holeWidth, first: index == 0,
+                                                             hasNextSpan: index + 1 < spans.count, textRemains: fitsFull < rest) {
                         let budget = max(0, width - continuationWidth)
                         let count = fitCount(start, budget)
                         guard count > 0 else { continue }
@@ -155,10 +155,8 @@ final class StatusLabel: NSView {
                         start += count
                         continue
                     }
-                    // The mark's width comes off the last span. It is left out only when that span is shorter than the mark.
-                    let reserveMark = isLast && markWidth > 0 && markWidth < width
-                    let budget = reserveMark ? width - markWidth : width
-                    let fits = reserveMark ? fitCount(start, budget) : fitsFull
+                    let budget = StatusLineLayoutRule.sentenceWidth(span: width, last: isLast, mark: markWidth)
+                    let fits = budget < width ? fitCount(start, budget) : fitsFull
                     if isLast {
                         if mustFit && fits < rest { return nil }
                         if fits >= rest {

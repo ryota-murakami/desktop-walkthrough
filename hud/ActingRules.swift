@@ -4,6 +4,24 @@
 // Foundation only: scripts/hud-unit compiles this file without the rest of the HUD (hud-tests/unit).
 import Foundation
 
+/// The Status bar passes measured widths here when it lays out a sentence around the notch.
+enum StatusLineLayoutRule {
+    /// Keep the same half-point tolerance when choosing the row count and drawing the age mark.
+    static func fitsAgeMark(width: CGFloat, remaining: CGFloat) -> Bool {
+        remaining + 0.5 >= width
+    }
+
+    /// The last span reserves the age mark only if the sentence still has room.
+    static func sentenceWidth(span: CGFloat, last: Bool, mark: CGFloat) -> CGFloat {
+        last && mark > 0 && mark < span ? span - mark : span
+    }
+
+    /// Draw a continuation across a wide gap only when some of the sentence needs another span.
+    static func showsContinuation(gap: CGFloat, first: Bool, hasNextSpan: Bool, textRemains: Bool) -> Bool {
+        gap > 300 && first && hasNextSpan && textRemains
+    }
+}
+
 /// Identity of the agent harness driving the walkthrough (`Claude` / `Claude Code` by default, or
 /// `Antigravity` / `Antigravity` when `DW_AGENT_LABEL` / `DW_AGENT_APP` are passed by `scripts/dw`).
 ///

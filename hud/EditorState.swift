@@ -45,6 +45,8 @@ func runEditorModeIfAsked() {
         let app = AXUIElementCreateApplication(pid)
         let owner = axValue(hit, kAXWindowAttribute)
         let focused = axValue(app, kAXFocusedWindowAttribute)
+        // This mode exits before main starts AppKit. Without an application the window lookup returns 0.
+        NSApplication.shared.setActivationPolicy(.prohibited)
         // AX uses the top left of the primary display. AppKit uses its bottom left.
         let point = NSPoint(x: CGFloat(x), y: screen.frame.maxY - CGFloat(y))
         let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
