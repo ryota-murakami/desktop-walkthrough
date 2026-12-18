@@ -3061,15 +3061,18 @@ fi
 mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin"
 printf '{"version":"0.0.1"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
 # An absent Claude Code must still let the Antigravity checks run in isolation.
-claude() { return 127; }
+mkdir -p "$scratch/doctor-bin"
+doctor_path="$scratch/doctor-bin:$PATH"
+printf '#!/bin/bash\nexit 127\n' > "$scratch/doctor-bin/claude"
+chmod +x "$scratch/doctor-bin/claude"
 own_version=$(jq -r .version .claude-plugin/plugin.json)
-HOME="$scratch/doctor-home" in_dw doctor_installs
+PATH="$doctor_path" HOME="$scratch/doctor-home" in_dw doctor_installs
 differing="$out"
 # The other way round: the copy that runs is the older one, and is the one named
 printf '{"version":"99.0.0"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
-HOME="$scratch/doctor-home" in_dw doctor_installs
+PATH="$doctor_path" HOME="$scratch/doctor-home" in_dw doctor_installs
 newer_elsewhere="$out"
-HOME="$scratch/empty-home" in_dw doctor_installs
+PATH="$doctor_path" HOME="$scratch/empty-home" in_dw doctor_installs
 if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough)" ] \
   && [[ "$newer_elsewhere" == "• Antigravity runs desktop-walkthrough 99.0.0 and this copy is $own_version: both keep their state in one folder, so update the older copy ("*")" ]] \
   && [[ "$newer_elsewhere" != *doctor-home* ]] && [ -z "$out" ]; then
@@ -3082,36 +3085,55 @@ fi
 #   fails_when=doctor looks in a skills folder, includes a disabled entry or splits installPath
 #   seam=the observed claude plugin list --json fields; no_claim=marketplace availability
 # Arrange
-marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
+export marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
 mkdir -p "$marketplace/.claude-plugin"
 printf '{"version":"0.0.1"}\n' > "$marketplace/.claude-plugin/plugin.json"
-claude() {
-  [ "$*" = "plugin list --json" ] || return 1
-  jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
-    '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
-      {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
-        + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
-}
+cat > "$scratch/doctor-bin/claude" <<'EOF'
+#!/bin/bash
+[ "$*" = "plugin list --json" ] || exit 1
+jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
+  '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
+    {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
+      + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
+# A stalled CLI may already have printed a complete list.
+if [ -n "${DW_CHECK_CLAUDE_CALLS:-}" ]; then
+  echo started >> "$DW_CHECK_CLAUDE_CALLS"
+  sleep 10
+  echo finished >> "$DW_CHECK_CLAUDE_CALLS"
+fi
+EOF
 
 # Act
-marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
 installed="$out"
 # With a local marketplace, the session runs the checkout even when the cached copy is older.
 marketplace_source="$scratch/Claude Code/checkout"
 mkdir -p "$marketplace_source/.claude-plugin"
 cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
 export marketplace_source
-marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
+PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
 live_version="$out"
 unset marketplace_source
-marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
-unset -f claude
+PATH="$doctor_path" marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
 
 # Assert
 if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] && [ -z "$live_version" ] && [ -z "$out" ]; then
   pass "dw doctor names the enabled Claude Code marketplace install, ignoring inline and disabled entries"
 else
   fail "dw doctor missed the enabled Claude Code install or flagged an inactive one: $installed / $live_version / $out"
+fi
+
+# Value: protects=#120. A stalled plugin list cannot hold up the Antigravity comparison
+#   fails_when=doctor waits for the CLI, retries it or trusts its output after a timeout
+#   seam=the stand-in writes a list then sleeps for ten seconds; no_claim=real CLI latency
+# Arrange and Act
+DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/doctor-home" in_dw doctor_installs
+unset marketplace
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "$newer_elsewhere" ] && [ "$(cat "$scratch/claude-calls")" = started ]; then
+  pass "dw doctor ends a stalled Claude Code lookup once and still checks Antigravity"
+else
+  fail "dw doctor on a stalled Claude Code lookup (exit $code): $out"
 fi
 rm -rf "$DW_HOME/explain"
 
