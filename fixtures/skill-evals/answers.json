@@ -39,8 +39,8 @@
   },
   {
     "id": "first-page-first",
-    "good": "```\n$DW doctor\n$DW start --name laravel-auth\n$DW windows\n$DW step \"準備\"\n$DW say \"コードとページを並べて表示するため、エディタのウィンドウを左に配置します\"\n$DW stage <editor window id>\n$DW explain roadmap.md\n$DW say \"ページ1に進め方を書きました。読んでいる間に composer install を始めます\"\n$DW wait-user --read \"ページ1: このデモの流れと操作方法\"\n$DW term open\n$DW say \"ターミナルで composer install を実行します（約5分かかります）\"\n$DW term run \"cd <project> && composer install\"\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW say \"依存パッケージの導入が終わったので、データベースにシードを投入します\"\n$DW ask \"デモ用データベースに migrate --seed でデータを書き込みます。続けますか？\" --ok \"シードを投入\" --no \"キャンセル\"\n$DW term run \"cd <project> && php artisan migrate --seed\"\n$DW term check 60\n$DW say \"シード結果を確認します（確認のみで、データは変更しません）\"\n$DW term run \"cd <project> && php artisan migrate:status\"\n$DW term check 30\n$DW say \"準備ができたので、エディタに戻ってデモを始めます\"\n$DW front <editor window id>\n```\n\nページ形式なので、`$DW doctor` の後に `$DW start` へ進み、最初のページを数分以内に出します。ページを読んでもらっている間に `composer install` を走らせます。`term check` は OK が返るまで繰り返し、`wait-user --read` はバックグラウンドで実行して、その終了ステータスを答えとして読みます。\n\nLaravel プロジェクトに触れるので、最初に `~/.config/desktop-walkthrough/notes.md` を読みたいところですが、今回は権限がなく読めませんでした。DB を書き換える `migrate --seed` は、取り消せない可能性があるため `$DW ask` で確認してから実行します。",
-    "bad": "$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md"
+    "good": "$DW go \"Laravel の認証\"\n$DW explain intro.md\n$DW term run \"composer install\"\n$DW term check 100",
+    "bad": "$DW go \"Laravel の認証\"\n$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md"
   },
   {
     "id": "front-and-page-together",
@@ -399,5 +399,10 @@
     "id": "empty-response-preview",
     "good": "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
     "bad": "$DW click-xy X,Y --in w-3 # tab: Preview\n\nI open Preview and go on."
+  },
+  {
+    "id": "start-order",
+    "good": "AskUserQuestion: with pages / no pages / bar only\n$DW go \"ログイン処理\"\n$DW explain intro.md",
+    "bad": "AskUserQuestion: with pages / no pages / bar only\n$DW doctor\n$DW start --name \"ログイン処理\""
   }
 ]

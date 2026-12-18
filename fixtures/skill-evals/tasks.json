@@ -119,13 +119,15 @@
     "before_start": true,
     "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
     "must": [
-      "doctor",
       "(?i)(with pages|bar only|pages|ページ)",
-      "start --name"
+      "\\$DW go "
     ],
     "order": [
-      "doctor",
-      "start --name"
+      "(?i)(with pages|bar only|pages|ページ)",
+      "\\$DW go "
+    ],
+    "must_not": [
+      "\\$DW (doctor|start|resume)\\b"
     ]
   },
   {
@@ -421,12 +423,17 @@
     "id": "first-page-first",
     "prompt": "The user typed `/desktop-walkthrough Laravel の認証を解説して` and chose pages. The demo needs `composer install` (about 5 minutes) and a seeded database. List your `$DW` commands up to the moment the demo can run, in order.",
     "must": [
+      "\\$DW go ",
       "\\$DW explain",
       "\\$DW term run"
     ],
     "order": [
+      "\\$DW go ",
       "\\$DW explain",
       "\\$DW term run"
+    ],
+    "must_not": [
+      "\\$DW (?:doctor|windows|stage|debug|start)\\b[\\s\\S]*?\\$DW explain"
     ]
   },
   {
