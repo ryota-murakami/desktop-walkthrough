@@ -277,6 +277,46 @@ extension ActingCheck {
             expect.equal(sounds, ["answer"], "no repeat")
         }
 
+        // Value: protects=the Status bar after an Answer arrives (#96);
+        //   fails_when=an unread Answer hides 次へ or the next Prompt card;
+        //   seam=the real buttons and Status bar; no_claim=delivery by a running dw
+        report.test("W255", "an unread Answer leaves the Status bar to 次へ and the next Prompt card") { expect in
+            // Arrange. The reading card stays open while the Answer arrives.
+            try? "progress".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+            try? (#"{"text":"質問"}"# + "\n").write(toFile: inboxPath, atomically: true, encoding: .utf8)
+            try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
+            waitAsThisProcess(for: "questions")
+            let now = Date().timeIntervalSince1970 * 1000
+            let live = #"{"v":1,"isBusy":false,"answers":[{"id":0,"items":[{"kind":"prompt","id":0,"text":"質問","deliveredAt":1},{"kind":"reply","text":"回答","at":1}],"end":{"reason":"wait","at":\#(now)}}]}"#
+            try? live.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            expect.equal(hud.label.stringValue, "回答が届きました：ミラーの回答欄", "arrival")
+
+            // Act. The waiter takes 次へ and publishes another Prompt card.
+            hud.askOK.performClick(nil)
+            let sending = hud.label.stringValue
+            try? FileManager.default.removeItem(atPath: askAnswerPath(for: "questions"))
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            hud.refresh()
+            hud.updatePending()
+            let delivered = hud.label.stringValue
+            let next = #"{"id":"next","text":"見えますか","line":"確認待ち：見えますか","ok":"見た"}"#
+            try? next.write(toFile: askPath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            hud.updatePending()
+            let question = hud.label.stringValue
+            // With no waiter the second press travels through the inbox.
+            hud.askOK.performClick(nil)
+
+            // Assert
+            expect.equal(sending, "「次へ」を送信中…", "press")
+            expect.equal(delivered, "「次へ」が Claude Code に届きました。応答を待っています…", "waiter took the press")
+            expect.equal(question, "確認待ち：見えますか", "next card")
+            expect.equal(hud.label.stringValue, "「見た」を送信中…", "late press")
+            expect.equal(hud.answers.unread, [0], "still unread")
+            expect.equal(hud.arrivalButton.isHidden, false, "Answer still reachable")
+        }
+
         // Value: protects=a failed delivery in the Transcript after closing the Answer;
         //   fails_when=the row claims the original Prompt arrived; no_claim=the cause of the Bridge failure
         report.test("W242", "closing a failed Answer keeps its failed delivery in the Transcript") { expect in
