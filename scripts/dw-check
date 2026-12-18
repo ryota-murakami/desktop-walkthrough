@@ -356,6 +356,39 @@ else
   fail "the page rechecked libraries one by one or missed the changed file"
 fi
 
+# Value: protects=issue 80: the first plain page skips the Mermaid script;
+#   fails_when=a diagram or a Handout loses its library, or a plain page still parses it;
+#   seam=the HTML WebKit receives; no_claim=the time WebKit takes to draw it
+check_page_libraries() (
+  # Arrange
+  DW_HOME="$scratch/page-libraries"
+  # shellcheck source=/dev/null
+  source "$scratch/dwlib"
+  mkdir -p "$EXPLAIN/pages"
+  printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json"
+  printf '# 説明\n\n1. 最初のステップ\n' > "$DW_HOME/intro.md"
+  printf '~~~mermaid\nflowchart LR\n  Reader --> Note\n~~~\n' > "$DW_HOME/diagram.md"
+  printf '<pre><code class="language-&#109;ermaid">flowchart LR\nA-->B</code></pre>\n' > "$DW_HOME/html.md"
+
+  # Act
+  explain_build 1 Intro "" "$DW_HOME/intro.md" 1 hud || return 1
+  explain_build 2 Diagram "" "$DW_HOME/diagram.md" 2 hud || return 1
+  explain_build 3 HTML "" "$DW_HOME/html.md" 3 hud || return 1
+  explain_build 4 Intro "" "$DW_HOME/intro.md" 4 handout || return 1
+
+  # Assert
+  grep -q 'vendor/marked.js' "$EXPLAIN/pages/001.html" &&
+    ! grep -q 'vendor/mermaid.js' "$EXPLAIN/pages/001.html" &&
+    grep -q 'vendor/mermaid.js' "$EXPLAIN/pages/002.html" &&
+    grep -q 'vendor/mermaid.js' "$EXPLAIN/pages/003.html" &&
+    grep -q 'vendor/mermaid.js' "$EXPLAIN/pages/004.html"
+)
+if check_page_libraries; then
+  pass "plain HUD pages skip Mermaid and diagrams and Handout pages keep it"
+else
+  fail "a plain page still loads Mermaid or a diagram or Handout lacks it"
+fi
+
 echo "== dw build"
 
 # Value: protects=issue 80: a SessionStart and dw go share one complete HUD build;

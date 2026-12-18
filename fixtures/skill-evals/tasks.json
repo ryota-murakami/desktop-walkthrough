@@ -956,5 +956,21 @@
       "--then explain",
       "\\$DW (windows|step|front|stage|debug|ad)\\b"
     ]
+  },
+  {
+    "id": "later-page-drafts",
+    "prompt": "The user requested an introduction and two later pages on separate functions, with a reading card after each. The introduction just rendered. No source code is open yet. Background tasks and subagents are available. What do you start now, and how do you get the next page on screen? Include the reading command and what each participant does.",
+    "must": [
+      "\\$DW wait-user [^\\n]*--read",
+      "--until-answered",
+      "(?i)\\b(?:sub)?agents?\\b",
+      "(?i)(per (?:later )?page|each|one for|two|parallel|concurrent)",
+      "(?i)(read.only|no writes|no edits|without (?:writing|editing))",
+      "(?i)(verif|check|review)"
+    ],
+    "must_not": [
+      "--then explain",
+      "(?i)(ask|tell|have) (a |the |each )?(sub)?agents? (run|to run|show|to show|display|to display) \\$DW"
+    ]
   }
 ]

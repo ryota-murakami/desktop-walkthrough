@@ -525,5 +525,13 @@
       "$DW step \"Read the overview\"\n$DW say \"Preparing subsequent pages\"\nRead scripts and prepare pages 2 and 3 in the background.\n$DW wait-user --read \"Read the overview\" --until-answered",
       "Run in the background: $DW wait-user --read \"Read the overview\" --until-answered --then explain missing.md"
     ]
+  },
+  {
+    "id": "later-page-drafts",
+    "good": "In parallel with the background card, start two read-only subagents, one per page to draft from its function. I check each draft against the code and show it after 次へ.\n$DW wait-user --read \"導入を読んでください\" --until-answered",
+    "bad": [
+      "$DW wait-user --read \"Read the intro\" --until-answered\nAfter the answer, read both functions and write both pages before showing the next.",
+      "$DW wait-user --read \"Read the intro\" --until-answered\nAsk each subagent to run $DW explain for its read-only draft in parallel, then I check it."
+    ]
   }
 ]
