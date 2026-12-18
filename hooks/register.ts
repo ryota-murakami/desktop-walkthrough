@@ -576,7 +576,7 @@ export type ToolClass = 'skill' | 'waiting' | 'other'
  */
 const MARKETPLACE_INSTALL = /plugins\/cache\/desktop-walkthrough\/desktop-walkthrough\/[\w.+-]+(?=[/\s'";&|)]|$)/g
 /** Keep runtime state and unrelated folders named desktop-walkthrough out of the source files. */
-const SKILL_FILE = /repository\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
+const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
 /**
  * A Bash command that works on the skill rather than with it: it names a source folder of the
  * skill or any script under `desktop-walkthrough/scripts/` except `dw`, runs one of the skill's
@@ -585,7 +585,7 @@ const SKILL_FILE = /repository\/desktop-walkthrough\/|\.config\/desktop-walkthro
  * Merely calling `…/desktop-walkthrough/scripts/dw` is using the skill and does not match.
  */
 const SKILL_COMMAND =
-  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*repository\/desktop-walkthrough(?![\w/.-])|\bStatusHUD\b|\bDW_HOME=/
+  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*(?:skills|repository)\/desktop-walkthrough(?![\w/.-])|\bStatusHUD\b|\bDW_HOME=/
 /** A Bash command that blocks until the user answers on the HUD. */
 const WAIT_COMMAND = /(^|[\s;&|(/])dw["']?\s+(wait-user|ask)\b|\$\{?DW\}?["']?\s+(wait-user|ask)\b/
 /** Tools that exist to wait: for the user, for a timer, for a background task. */

@@ -170,6 +170,20 @@ test('the bar says the skill is being updated while a file of the installed skil
   expect(toolClass).toBe('skill')
 })
 
+test('the Status bar shows work on the skill when editing the manual through its link or entering its folder', () => {
+  // Arrange
+  const edit = { file_path: 'skills/desktop-walkthrough/SKILL.md' }
+  const enter = { command: 'cd skills/desktop-walkthrough && git status' }
+
+  // Act
+  const editClass = classifyTool('Edit', edit)
+  const enterClass = classifyTool('Bash', enter)
+
+  // Assert
+  expect(editClass).toBe('skill')
+  expect(enterClass).toBe('skill')
+})
+
 test('editing a file in another folder that shares the name of the skill is not taken for updating the skill', () => {
   // Arrange
   const input = { file_path: '/Users/someone/.config/Product Inspiration/desktop-walkthrough/report.md' }
