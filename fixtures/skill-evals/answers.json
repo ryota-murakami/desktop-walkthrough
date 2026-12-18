@@ -354,11 +354,11 @@
   },
   {
     "id": "step-note-beside-element",
-    "good": "$DW note \"「アップロードを開始する」を押します。ファイルはこのボタンで初めて送信が始まるためです。\" --anchor X,Y,W,H --title \"アップロードを開始する\"\n$DW ad click '@s4:e22'",
+    "good": "$DW say --near 210,350,84,26 \"このボタンでファイルの送信を始めます\"\n$DW ad click '@s4:e22'",
     "bad": [
-      "$DW note \"アップロードを開始する\" --anchor 10,20,80,30\n",
-      "$DW ad click @s4:e22",
-      "$DW explain why.md\n$DW note \"why this click\" --anchor 1,2,3,4\n$DW ad click @s4:e22"
+      "$DW note \"ここから送信します\" --anchor 210,350,84,26\n$DW ad click @s4:e22",
+      "$DW say \"ここから送信します\"\n$DW ad click @s4:e22",
+      "$DW ad click @s4:e22\n$DW say --near 210,350,84,26 \"ここから送信します\""
     ]
   },
   {

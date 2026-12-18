@@ -239,6 +239,29 @@ func usableFrameTests(_ report: TestReport) {
         // Assert
         expect.equal(area, CGRect(x: 0, y: 70, width: 1728, height: 1023), "the usable frame")
     }
+
+    // Value: protects=a Caption stays beside a cell and below the Status bar (#130);
+    //   fails_when=the top-left conversion flips twice, a second screen is ignored, or the cell is covered;
+    //   seam=the screen bounds and measured text; no_claim=AppKit focus or window order
+    report.test("U437", "a Caption stays clear of the target on either display and refuses an impossible placement") { expect in
+        // Arrange
+        let available = CGRect(x: -1000, y: 0, width: 1000, height: 740)
+        let size = CGSize(width: 200, height: 40)
+        let cell = CaptionRequest(id: "1", demonstration: "demo", anchor: [-900, 80, 40, 20], text: "金額順です")
+        let edge = CaptionRequest(id: "2", demonstration: "demo", anchor: [-70, 80, 60, 20], text: "保存します")
+        // Act
+        let first = cell.target(primaryHeight: 800)
+        let second = edge.target(primaryHeight: 800)
+        // Assert
+        expect.equal(first, CGRect(x: -900, y: 700, width: 40, height: 20), "top-left points on the left display")
+        expect.equal(first.flatMap { CaptionRequest.frame(for: size, beside: $0, in: available) },
+                     CGRect(x: -850, y: 680, width: 200, height: 40), "right of a cell")
+        expect.equal(second.flatMap { CaptionRequest.frame(for: size, beside: $0, in: available) },
+                     CGRect(x: -280, y: 680, width: 200, height: 40), "left of a button at the right edge")
+        expect.equal(CaptionRequest.frame(for: size, beside: available, in: available), nil, "no free side")
+        let invalid = CaptionRequest(id: "3", demonstration: "demo", anchor: [0, 0, 0, 20], text: "幅なし")
+        expect.equal(invalid.target(primaryHeight: 800), nil, "a zero-width target")
+    }
 }
 
 /// U121 to U124: how high the Status bar's controls are.

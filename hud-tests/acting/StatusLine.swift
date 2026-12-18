@@ -21,7 +21,7 @@ extension ActingCheck {
     }
 
     /// Publish a card the way `dw ask` does, with the line the bar shows while it is open.
-    private func publishCard(id: String, text: String, ok: String, no: String, line: String) {
+    func publishCard(id: String, text: String, ok: String, no: String, line: String) {
         let object: [String: Any] = [
             "id": id, "text": text, "ok": ok, "no": no, "icon": "❓", "buttons": [String](), "line": line,
         ]
@@ -260,6 +260,7 @@ extension ActingCheck {
 
             // Assert
             expect.equal(hud.lastActivity, .waiting, "a step has no demonstration approval")
+            expect.equal(hud.label.stringValue, "次の手順を実行中です。停止で中断できます", "a prepared step is not an idle invitation")
             expect.equal(hud.borderTarget, 0, "no blue border")
             expect.equal(hud.stopButton.isHidden, false, "Stop while the step acts")
             try? "0\n".write(toFile: acting, atomically: true, encoding: .utf8)

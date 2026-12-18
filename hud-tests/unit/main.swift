@@ -5,7 +5,13 @@
 // every test passed, 1 otherwise.
 import Foundation
 
+if CommandLine.arguments.dropFirst().first == "--navigation-tables" {
+    print(NavigationRule.tables())
+    exit(0)
+}
+
 let report = TestReport(script: "hud-unit")
+navigationTests(report)
 actingTimingTests(report)
 trailingSlotTests(report)
 borderGlowTests(report)

@@ -4081,6 +4081,11 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		at: now(),
 		...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
 	});
+	try {
+		atomicWrite(p.bridge + "/idle-since", String(now()));
+	} catch {
+		logBridgeError(p, "Stop", "idle-since could not be written");
+	}
 	if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, false, now());
 	return {
 		stdout: {},

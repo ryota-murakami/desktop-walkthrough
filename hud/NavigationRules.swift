@@ -1,0 +1,249 @@
+import Foundation
+
+/// A new bar mode and a new WebKit load state both need a row in the Navigation tables.
+enum BarMode: String, CaseIterable { case running, typing, stopped }
+enum CodePreviewPageState: String, CaseIterable { case none, loading, ready, failed }
+
+/// What the reader sees and how to act on it. Keep a reason when a surface asks nothing.
+enum NavigationAnswer {
+    case words(String)
+    case control(String, String)
+    case none(String)
+
+    var text: String {
+        switch self {
+        case .words(let text): return text
+        case .control(let mark, let name): return "\(mark) (\(name))"
+        case .none(let reason): return "None — \(reason)"
+        }
+    }
+
+    var isComplete: Bool {
+        switch self {
+        case .control(let title, let label): return !title.isEmpty && !label.isEmpty
+        case .words(let text), .none(let text): return !text.isEmpty
+        }
+    }
+}
+
+/// Each case owns one table of the HUD manual.
+enum NavigationSurface: String, CaseIterable {
+    case bar = "Status bar", explainer = "Explainer panel", note = "Note", card = "Prompt card"
+    case mirror = "Mirror", preview = "Code preview", keys = "Key display", menu = "Menu bar item"
+}
+
+/// A pair of answers for one state. Slots in angle brackets stand for changing text.
+struct NavigationState {
+    let id: String
+    let place: NavigationAnswer
+    let next: NavigationAnswer
+
+    init(_ id: String, _ place: NavigationAnswer, _ next: NavigationAnswer) {
+        self.id = id
+        self.place = place
+        self.next = next
+    }
+}
+
+/// Shared wording used by HUD refresh, the views, their checks and the generated manual.
+enum NavigationRule {
+    static let loading = "読み込み中…"
+    static let codeFailure = "コードを読み込めませんでした。上のパスを押すと GitHub で開きます"
+    static let moreNote = "↓ 続きがあります"
+    static let openNote = "メモを開く"
+    static let stopPending = "停止中…"
+    static let resendStop = "停止を再送"
+    static let stopping = "停止を送信中です。もう一度押すと再送します"
+    static let stopped = "停止しました。ミラーの入力欄からメッセージを送ると再開します"
+
+    /// Keep the recovery instruction intact when a card has a long answer.
+    static func short(_ label: String) -> String { String(label.prefix(12)) + (label.count > 12 ? "…" : "") }
+    static func notSent(_ label: String) -> String { "「\(short(label))」を送れませんでした。もう一度押してください" }
+    /// An answer already saved by the HUD retries on each refresh without another press.
+    static func retrying(_ label: String) -> String { "「\(short(label))」を送れませんでした。自動で再送します" }
+    static let preparedStep = "次の手順を実行中です。停止で中断できます"
+    static func failed(_ label: String, restored: Bool?) -> String {
+        let why = "「\(short(label))」を送れませんでした。"
+        switch restored {
+        case true: return why + "入力欄に戻しました。Enter で再送"
+        case false: return why + "下書きはそのままです。履歴から再送できます"
+        case nil: return why + "ミラーから伝えてください"
+        }
+    }
+
+    static func sending(_ label: String) -> String { "「\(label)」を送信中…" }
+    static func delivered(_ label: String, app: String) -> String { "「\(label)」が \(app) に届きました。応答を待っています…" }
+    static func late(_ label: String) -> String { "「\(label)」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください）" }
+    static func answered(_ label: String, paused: Bool) -> String {
+        paused ? "⏸ 「\(short(label))」と答えました。エージェントは止まって待っています"
+            : "✅ 「\(short(label))」と答えました。エージェントが次を準備しています…"
+    }
+
+    /// A disabled shortcut has no visible hint.
+    static func waitingIdle(_ shortcut: String?) -> String {
+        "エージェントは待機中です。ミラーからメッセージを送れます" + (shortcut.map { "（\($0)）" } ?? "")
+    }
+    static func draftLeft(_ shortcut: String?) -> String {
+        "・ミラーに書きかけがあります" + (shortcut.map { "（\($0)）" } ?? "")
+    }
+    static func preparing(_ agent: String, _ shortcut: String?) -> String {
+        ActingTiming.preparingWords(for: agent) + (shortcut.map { "（\($0) で停止）" } ?? "")
+    }
+
+    /// Place and next move in each state. HTML wording is checked against the running WebKit page.
+    static func states(_ surface: NavigationSurface) -> [NavigationState] {
+        let wait = NavigationAnswer.none("The agent proceeds without a press")
+        let hidden = NavigationAnswer.none("No content is on screen")
+        let mirror = NavigationAnswer.control("bubble.left.and.text.bubble.right", "ミラーを表示／隠す")
+        let stop = NavigationAnswer.control("停止", "エージェントを停止")
+        let nextPage = NavigationAnswer.control("chevron.right", "次の解説")
+        let github = NavigationAnswer.control("<path>", "<path>、GitHub で開く")
+        let message = NavigationAnswer.words("Enter")
+        switch surface {
+        case .bar:
+            return [
+                .init("starting", .words("準備中…"), wait),
+                .init("narration", .words("<sentence>"), wait),
+                .init("flow", .words("<section>"), wait),
+                .init("aged", .words("<sentence> <age>"), wait),
+                .init("wholeLine", .words("<sentence>"), .control("⌄", "全文を表示")),
+                .init("askOpen", .words("<icon> 確認待ち：<question>"), .words("（HUDの <ok>／<no> で答えてください）")),
+                .init("waitUserOpen", .words("<icon> あなたの番：<step>"), .words("（終わったらHUDの「<ok>」）")),
+                .init("answered", .words(answered("<label>", paused: false)), wait),
+                .init("paused", .words(answered("<label>", paused: true)), mirror),
+                .init("chatQuestion", .words("💬 チャットで質問しています。"), .words("<app> で答えてください")),
+                .init("stopped", .words(stopped), .control("解除", "停止を解除")),
+                .init("stopPending", .words(stopping), .control(stopPending, resendStop)),
+                .init("typing", .words(MirrorFocusRule.typingLine(for: .typing, summon: nil)), message),
+                .init("draftWaiting", .words(MirrorFocusRule.typingLine(for: .waiting, summon: "<shortcut>")), mirror),
+                .init("draftLeft", .words(draftLeft("<shortcut>")), mirror),
+                .init("sending", .words(sending("<label>")), wait),
+                .init("delivered", .words(delivered("<label>", app: "<app>")), wait),
+                .init("late", .words(late("<label>")), .words("チャットも確認してください")),
+                .init("notSent", .words(notSent("<label>")), .words("もう一度押してください")),
+                .init("retrying", .words(retrying("<label>")), .none("The HUD retries the saved answer")),
+                .init("restored", .words(failed("<label>", restored: true)), message),
+                .init("keptDraft", .words(failed("<label>", restored: false)), mirror),
+                .init("cardFailed", .words(failed("<label>", restored: nil)), mirror),
+                .init("layoutApplied", .words(LayoutNotice.applied.line), .control("slider.horizontal.3", "設定")),
+                .init("layoutTurnedOff", .words(LayoutNotice.turnedOff.line), .control("slider.horizontal.3", "設定")),
+                .init("layoutRestoreFailed", .words(LayoutNotice.restoreFailed(file: "<file>", more: 0).line), .control("slider.horizontal.3", "設定")),
+                .init("noteClosedNotice", .words(NoteRule.oldestClosedLine(title: "<title>")), .none("The oldest Note has closed")),
+                .init("waitingIdle", .words(waitingIdle("<shortcut>")), mirror),
+                .init("preparedStep", .words(preparedStep), stop),
+                .init("performing", .words(ActingTiming.words(for: "<agent>")), stop),
+                .init("caption", .words("<sentence>"), .none("A Caption follows the Demonstration")),
+                .init("preparing", .words(preparing("<agent>", "<shortcut>")), .words("エージェントを停止")),
+                .init("compactPreparing", .words("その他作業中"), .words("エージェントを停止")),
+                .init("other", .words("その他作業中"), wait),
+                .init("thinking", .words("考え中"), wait),
+                .init("skillUpdating", .words("スキル更新中"), wait),
+                .init("waiting", .words("待機中"), mirror),
+                .init("answerPreparing", .words("質問の回答を準備中"), .words("ミラーの回答欄")),
+                .init("answerArrived", .words("回答が届きました"), .words("ミラーの回答欄")),
+            ]
+        case .explainer:
+            return [
+                .init("none", hidden, hidden),
+                .init("loading", .words("<page>/<total> <title>"), .words(loading)),
+                .init("page", .words("<page>/<total> <title>"), nextPage),
+                .init("last", .words("<page>/<total> <title>"), .control("chevron.left", "前の解説")),
+                .init("single", .words("1/1 <title>"), .words("次へ")),
+                .init("allRead", .words("<read>/<total>"), .words("次へ")),
+                .init("renderError", .words("この図は描けませんでした。下は元の文です"), nextPage),
+                .init("librariesMissing", .words("表示の部品が足りないため、文のまま表示しています"), nextPage),
+                .init("closed", hidden, .control("book", "解説パネルを表示／隠す")),
+                .init("coveredByApp", hidden, .control("book", "解説パネルを表示／隠す")),
+                .init("cleared", hidden, hidden),
+                .init("celebrate", .words("<banner>"), .none("The banner leaves by itself")),
+            ]
+        case .note:
+            return [
+                .init("shown", .words("<title>"), .words("理解した")),
+                .init("stepper", .words("ステップ <current>/<total>"), .words("<step>")),
+                .init("stepperEarlier", .words("ステップ <step> を表示中"), .words("現在のステップ <current> に戻る")),
+                .init("stepperSelectionElsewhere", .words("エディタの選択はステップ <selection> のまま"), .words("<step>")),
+                .init("stepperFolded", .words("ステップ <current>/<total>"), .control("<from>〜<to> を表示", "ステップ <from> から <to> を表示")),
+                .init("stepperExpanded", .words("ステップ <current>/<total>"), .words("たたむ")),
+                .init("folded", .words("<title>"), .control("chevron.right", openNote)),
+                .init("understood", .words("✓ 理解"), .none("The Note is already understood")),
+                .init("cut", .words("<title>"), .words(moreNote)),
+                .init("codeLink", .words("<link>"), .words("Code preview")),
+                .init("editorLocationUnconfirmed", .words("手元のコードと一致する位置を確認できません。リンクの <line> 行目を開きます"), .words("Code preview")),
+                .init("codeLinkUnverified", .words("<lines> 未確認"), .words("理解した")),
+            ]
+        case .card:
+            return [
+                .init("question", .words("<question>"), .words("<ok>／<no>")),
+                .init("userStep", .words("<step>"), .words("<ok>")),
+                .init("reading", .words("<question>"), .words("次へ／質問")),
+                .init("readingStep", .words("<step>"), .words("次へ／質問")),
+                .init("questionButton", .words("<title>への質問"), .words("質問を書く（Enter で送信・Esc で戻る）")),
+                .init("feedbackPressed", .words("✓ <feedback>"), .words("次へ")),
+                .init("playground", .words("✓ Playground <time>"), .words("次へ")),
+                .init("outOfSight", .words("hand.raised"), .control("hand.raised", "確認の枠を表示／隠す")),
+                .init("notified", .words("<agent> からの確認"), .words("<ok>")),
+                .init("timedOut", .words("<question>"), .words("<ok>")),
+                .init("waiterGone", .words("<question>"), .words("<ok>")),
+                .init("answered", hidden, .none("Delivery status moves to the Status bar")),
+                .init("withdrawnByStop", hidden, .control("解除", "停止を解除")),
+            ]
+        case .mirror:
+            return [
+                .init("empty", .words("<agent>"), message),
+                .init("draft", .words("<draft>"), message),
+                .init("scrolledUp", .words("↓ 新しい行"), .control("↓ 新しい行", "新しい行へ移動")),
+                .init("working", .words("● 作業中"), message),
+                .init("waiting", .words("○ 待機中（メッセージ待ち）"), message),
+                .init("notConnected", .words("（Mod未接続）"), .none("Wait for the Bridge")),
+                .init("prompt", .words("<question>"), .words("送信中…")),
+                .init("sending", .words("送信中…"), wait),
+                .init("preparing", .words("回答を準備中"), wait),
+                .init("writing", .words("回答を書いています…"), wait),
+                .init("there", .words("回答が届きました"), .words("回答欄")),
+                .init("emptyAnswer", .words("文章での返事はありません"), .words("入力欄に戻す")),
+                .init("stopped", .words("停止しました（返事は途中までです）"), .words("入力欄に戻す")),
+                .init("failed", .words("⚠ <app> に渡せませんでした"), .words("もう一度送る")),
+                .init("lost", .words("<app> との接続が切れました。チャットを確認してください"), .words("チャットを確認してください")),
+                .init("unread", .words("● 未読 <count>"), .words("次の回答")),
+                .init("pager", .words("<index>/<count>"), .words("前の回答／次の回答")),
+                .init("closed", .words("回答を閉じました"), .words("元に戻す")),
+            ]
+        case .preview:
+            return [
+                .init("none", hidden, hidden),
+                .init("loading", .words(loading), github),
+                .init("ready", .words("<path>"), .control("pin", "コードをピン留め")),
+                .init("editor", .words("<path>"), .control("<editor>", "<editor> で開く")),
+                .init("pinned", .words("<path>"), .control("pin.fill", "ピン留めを外す")),
+                .init("notice", .words("<notice>"), github),
+                .init("loadFailed", .words(codeFailure), github),
+            ]
+        case .keys:
+            return [.init("showing", .words("<keys>"), .none("The Key display fades after 2.5 s"))]
+        case .menu:
+            return [
+                .init("statusRow", .words("状態：<activity>"), .none("Read-only menu heading")),
+                .init("menu", .words("状態：<activity>"), .words("エージェントを停止")),
+                .init("stopped", .words("状態：停止中"), .words("停止を解除")),
+                .init("hidden", .words("状態：<activity>"), .words("HUD を表示")),
+            ]
+        }
+    }
+
+    /// Render exactly the section checked by hud-unit, preserving Markdown table cells.
+    static func tables() -> String {
+        var lines = ["<!-- navigation: generated -->", "## Navigation", "",
+                     "Angle brackets stand for current values. Shortcut hints disappear when the shortcut is off."]
+        for surface in NavigationSurface.allCases {
+            lines += ["", "### " + surface.rawValue, "", "| State | Place | Next move |", "| --- | --- | --- |"]
+            for state in states(surface) {
+                let cells = [state.id, state.place.text, state.next.text].map {
+                    $0.replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: "|", with: "&#124;")
+                }
+                lines.append("| " + cells.joined(separator: " | ") + " |")
+            }
+        }
+        return (lines + ["<!-- /navigation -->"]).joined(separator: "\n")
+    }
+}

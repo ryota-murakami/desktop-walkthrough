@@ -968,6 +968,12 @@ export function handleHookEvent(
     at: now(),
     ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
   })
+  // A failed optional HUD hint must leave Stop's delivery and transcript alone.
+  try {
+    atomicWrite(p.bridge + '/idle-since', String(now()))
+  } catch {
+    logBridgeError(p, 'Stop', 'idle-since could not be written')
+  }
   if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, false, now())
   return { stdout: {}, exitCode: 0 }
 }

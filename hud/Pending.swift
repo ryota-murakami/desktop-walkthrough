@@ -8,7 +8,7 @@ import QuartzCore
 
 /// Read a file's contents and modification time from the same open file descriptor so an atomic
 /// rename by another writer cannot pair old bytes with a newer file's mtime.
-private func readFileSnapshot(_ path: String) -> (data: Data, mtime: Date)? {
+func readFileSnapshot(_ path: String) -> (data: Data, mtime: Date)? {
     guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
     defer { try? handle.close() }
     var st = stat()
@@ -142,7 +142,7 @@ extension HUD {
         pendingInput = PendingInput(id: id, label: label, route: .message, at: Date(), notSent: true)
         pendingBar.removeAllAnimations()
         pendingBar.removeFromSuperlayer()
-        announce(notSentLine(label))
+        announce(answerID == nil ? NavigationRule.notSent(label) : NavigationRule.retrying(label))
         // Let the next scheduled refresh retry the answer, without recursing here.
         if answerID == nil { refresh() }
     }
@@ -200,15 +200,15 @@ extension HUD {
             pendingBar.removeAllAnimations()
             pendingBar.removeFromSuperlayer()
         }
-        notDeliveredNotice = (label: input.label, at: Date())
+        let restored = input.userText.map { inputBox.restoreUnsent($0) }
+        let text = NavigationRule.failed(input.label, restored: restored)
+        notDeliveredNotice = (text: text, at: Date())
         // The reminder the line carried never arrived: the next Prompt or answer carries it. A mark written since
         // is a newer press and stays
         if let mark = input.playgroundMark, !exists(askPlaygroundPath) {
             try? mark.write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
         }
-        // A card's press is no text of the user's
-        if let userText = input.userText { inputBox.restoreUnsent(userText) }
-        announce(notSentLine(input.label))
+        announce(text)
         refresh()
     }
 
@@ -220,15 +220,15 @@ extension HUD {
     /// press fails, and a message sent to go on after a Stop is given up while Stop is on.
     func notSentStatus() -> (symbol: String?, tint: NSColor, text: String)? {
         if let notice = notDeliveredNotice {
-            return ("exclamationmark.triangle.fill", .systemOrange, notSentLine(notice.label))
+            return ("exclamationmark.triangle.fill", .systemOrange, notice.text)
         }
         guard let pending = pendingInput, pending.notSent else { return nil }
-        return ("exclamationmark.triangle.fill", .systemOrange, notSentLine(pending.label))
-    }
-
-    /// The bar's line for an input that never left the HUD.
-    private func notSentLine(_ label: String) -> String {
-        "「\(label)」を送れませんでした。\(agentIdentity.app) には届いていません"
+        let text: String
+        switch pending.id {
+        case .answer: text = NavigationRule.retrying(pending.label)
+        case .press: text = NavigationRule.notSent(pending.label)
+        }
+        return ("exclamationmark.triangle.fill", .systemOrange, text)
     }
 
     /// Drop an in-flight stop progress bar when the user explicitly clears the stop.
@@ -246,14 +246,14 @@ extension HUD {
         if let notSent = notSentStatus() { return notSent }
         guard let pending = pendingInput, pending.done == nil, pending.route != .stop else { return nil }
         if pending.delivered != nil {
-            return ("tray.and.arrow.down.fill", .labelColor, "「\(pending.label)」が \(agentIdentity.app) に届きました。応答を待っています…")
+            return ("tray.and.arrow.down.fill", .labelColor, NavigationRule.delivered(pending.label, app: agentIdentity.app))
         }
         // Long on its way: the session is probably busy with something that cannot be interrupted
         if Date().timeIntervalSince(pending.at) > 20 {
             return ("exclamationmark.triangle.fill", .systemOrange,
-                    "「\(pending.label)」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください）")
+                    NavigationRule.late(pending.label))
         }
-        return ("paperplane.fill", .labelColor, "「\(pending.label)」を送信中…")
+        return ("paperplane.fill", .labelColor, NavigationRule.sending(pending.label))
     }
 
     /// Advance the delivery progress: has the Bridge given a delivery up, has the session taken the input, has
@@ -373,5 +373,35 @@ extension HUD {
         pendingInput = pending
         // The status text follows each stage as it is reached, not at the next slow tick
         if stageBefore != (pending.delivered != nil, pending.done != nil) { refresh() }
+    }
+}
+
+extension HUD {
+    /// Show only the current card's receipt or an idle turn newer than narration.
+    /// HUD.refresh calls this after reading the card and the Bridge's activity together.
+    func navigationReceipt(after status: Date?, activity: Activity, shortcut: String?) -> String? {
+        guard askID.isEmpty, !exists(askPath), !exists(demonstrationPath) else { return nil }
+        // A --then command can outlive its agent turn without taking the Mac.
+        if preparedStepIsActing() { return NavigationRule.preparedStep }
+        let stamp = status ?? .distantPast
+        let path = "\(bridgeDir)/answered.json"
+        var receipt: (date: Date, line: String)?
+        if let when = mtime(path), when > stamp, Date().timeIntervalSince(when) < 20,
+           let data = FileManager.default.contents(atPath: path),
+           let item = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let id = item["id"] as? String, !id.isEmpty,
+           id == (try? String(contentsOfFile: "\(bridgeDir)/status-card", encoding: .utf8)),
+           let label = item["label"] as? String {
+            receipt = (when, NavigationRule.answered(label, paused: item["paused"] as? Bool == true))
+        }
+        // No invitation during a live handover, between tools, or while the state file is absent.
+        guard activity == .waiting, modBusy == false, lastToolRunning != true,
+              pendingInput == nil || pendingInput?.done != nil,
+              let raw = try? String(contentsOfFile: "\(bridgeDir)/idle-since", encoding: .utf8),
+              let ms = Double(raw), ms.isFinite,
+              ms > max(stamp, receipt?.date ?? .distantPast).timeIntervalSince1970 * 1000 else { return receipt?.line }
+        if let line = try? String(contentsOfFile: askWaiterPath, encoding: .utf8),
+           let waiter = AskNotificationRule.waiter(contents: line), kill(waiter.pid, 0) == 0 { return nil }
+        return NavigationRule.waitingIdle(shortcut)
     }
 }

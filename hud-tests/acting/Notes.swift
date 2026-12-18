@@ -21,7 +21,7 @@ extension ActingCheck {
     }
 
     /// Write a kept Note as `dw note --keep` writes it: its page first, its file last.
-    private func keepNote(_ id: String, seq: Int, title: String, height: Int = 100, anchor: [Double]? = [200, 200, 300, 40],
+    func keepNote(_ id: String, seq: Int, title: String, height: Int = 100, anchor: [Double]? = [200, 200, 300, 40],
                           closed: String? = nil, page: String? = nil) {
         try? FileManager.default.createDirectory(atPath: noteKeptDir, withIntermediateDirectories: true)
         try? (page ?? notePage(id: id, height: height)).write(toFile: "\(noteKeptDir)/\(id).html", atomically: true, encoding: .utf8)
@@ -50,7 +50,7 @@ extension ActingCheck {
     }
 
     /// Every Note gone: the files removed as dw note --clear removes them, and the panel hidden.
-    private func clearNotes() {
+    func clearNotes() {
         try? FileManager.default.removeItem(atPath: noteKeptDir)
         try? FileManager.default.removeItem(atPath: notePath)
         reach(within: 5) { !self.hud.notePopup.panel.isVisible && self.hud.notePopup.rows.isEmpty }

@@ -152,7 +152,9 @@ final class NoteRowHeader: HoverCursorView {
     func show(_ note: HeldNote, place: String?, label: String, open: Bool) {
         isOpen = open
         titleLabel.stringValue = NoteRule.shownTitle(note.row.title)
-        titleLabel.toolTip = titleLabel.stringValue
+        toolTip = open ? nil : NavigationRule.openNote
+        titleLabel.toolTip = open ? titleLabel.stringValue : toolTip
+        setAccessibilityHelp(toolTip)
         linesLabel.stringValue = note.lines.map { NoteRule.linesText($0, checked: note.linesChecked) } ?? ""
         placeLabel.stringValue = place ?? ""
         chevron.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
@@ -525,6 +527,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             isPlacing = false
             layoutRows()
         }
+        panel.setAccessibilityHelp(nil)
         webView.loadFileURL(URL(fileURLWithPath: held.pagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
     }
 
@@ -688,6 +691,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero)
         }
         if body["type"] as? String == "selection" { selection.update(text: body["text"] as? String ?? "") }
+        if body["type"] as? String == "overflow", body["id"] as? String == open {
+            panel.setAccessibilityHelp(body["visible"] as? Bool == true ? NavigationRule.moreNote : nil)
+        }
         if body["type"] as? String == "understood", "\(body["id"] ?? "")" == open { onUnderstood?(open, title) }
         guard body["type"] as? String == "size",
               "\(body["id"] ?? "")" == open, let height = (body["height"] as? NSNumber)?.doubleValue else { return }

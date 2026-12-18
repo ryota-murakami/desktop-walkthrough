@@ -598,6 +598,7 @@ extension HUD {
         statusIcon.symbolConfiguration = .init(pointSize: label.font.pointSize, weight: .semibold)
         // Measure the wider of the two plates so neither acting nor preparing ever overflows the slot,
         // and keep the stop button, icon buttons and status line clear of any display notch
+        preparingLabel.showPreparing(agent: agentIdentity.label, shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
         let plate = Double(max(actingLabel.plateWidth, preparingLabel.plateWidth))
         let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate,
                                           hasAskButton: !askButton.isHidden, notches: notchRects())
@@ -1039,6 +1040,7 @@ extension HUD {
     /// Revoke permission on Stop, a new Prompt or a display change. Used before the next action
     /// can run, including when Stop and 解除 both occur between refreshes.
     func endDemonstration() {
+        caption.hide()
         demonstration = nil
         for path in [demonstrationPath, demonstrationShownPath] where exists(path) {
             try? FileManager.default.removeItem(atPath: path)
@@ -1067,10 +1069,12 @@ extension HUD {
         guard let demonstration, !hudHidden, panel.isVisible, !stopButton.isHidden,
               !actingLabel.isHidden || !compactActingMark.isHidden,
               borderTarget == 1, borderOpacity == 1, performingBorder?.isVisible == true else {
+            caption.hide()
             if exists(demonstrationShownPath) { try? FileManager.default.removeItem(atPath: demonstrationShownPath) }
             return
         }
         try? demonstration.write(toFile: demonstrationShownPath, atomically: true, encoding: .utf8)
+        caption.refresh(self, demonstration: demonstration)
     }
 
     /// Read the newest running tool's class for the badge. A tool class never grants control.

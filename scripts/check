@@ -570,6 +570,49 @@ PY
   return $status
 }
 
+# Value: protects=Navigation outside Swift; fails_when=a status or web state has no row; no_claim=WebKit rendering
+navigation_sources() {
+  node --input-type=module <<'JS'
+import { readFileSync, readdirSync } from 'node:fs'
+const read = path => readFileSync(path, 'utf8')
+const rules = read('hud/NavigationRules.swift')
+function row(surface, id) {
+  const rows = rules.split('case .' + surface + ':')[1].split('case .')[0]
+  if (!rows.includes('.init("' + id + '"')) throw Error(surface + ' Navigation row missing for ' + id)
+}
+const source = read('scripts/dw')
+// Only the atomic publisher names the file. Every caller must supply a checked template.
+const publisher = source.match(/^write_status\(\) \{\n[\s\S]+?^\}/m)?.[0]
+const targets = source.split('\n').filter(line => !line.trimStart().startsWith('#') && line.includes('/status.txt'))
+if (!publisher?.includes('path="$DW_HOME/status.txt"') || targets.length !== 1 ||
+    !publisher.includes('printf \'%s\\n\' "$2" > "$tmp"') || !publisher.includes('mv -f "$tmp" "$path"')) {
+  throw Error('Write Status bar lines through the atomic write_status publisher')
+}
+const calls = source.split('\n').filter(line => /^\s*write_status\s/.test(line))
+for (const call of calls) {
+  const id = call.match(/^\s*write_status\s+(\w+)\s+"/)?.[1]
+  if (!id) throw Error('Name a Navigation row for each write_status call')
+  row('bar', id)
+}
+for (const id of ['starting', 'narration', 'chatQuestion']) {
+  if (!calls.some(line => line.trimStart().startsWith('write_status ' + id + ' '))) throw Error('Missing status template ' + id)
+}
+// The Answers area draws data-state={current.state}. Read its values from the bridge schema.
+const schema = read('packages/protocol/src/index.ts').match(/state:\s*z\.enum\(\[([^\]]+)\]\)/)
+if (!schema) throw Error('Missing Answer states')
+for (const [, id] of schema[1].matchAll(/'(\w+)'/g)) row('mirror', id === 'empty' ? 'emptyAnswer' : id)
+for (const base of ['explainer', 'packages/mirror/src']) {
+  for (const file of readdirSync(base, { recursive: true })) {
+    if (!/\.(html|tsx?|jsx?)$/.test(file) || file.includes('.spec.')) continue
+    const text = read(base + '/' + file)
+    const surface = base === 'explainer' ? ({ 'note.html': 'note', 'code.html': 'preview' }[file] ?? 'explainer') : 'mirror'
+    for (const [, id] of text.matchAll(/(?:data-state|dataset\.state)\s*=\s*["']([^"']+)["']/g)) row(surface, id)
+  }
+}
+JS
+}
+
+run "Navigation covers Status bar lines and web states" navigation_sources
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 run "only this Mac: use the fixed paths in scripts/tools" fixed_tools
 run "only this Mac: one display" one_display
@@ -668,6 +711,7 @@ fi
 # The real HUD, made to act: only when asked, because it shows on the screen of whoever runs this
 if [ "$screen" = 1 ]; then
   printf '== %s\n' "HUD: the acting check (scripts/hud-acting-check)"
+  run "HUD Navigation" scripts/hud-acting-check --phase navigation --no-screen
   scripts/hud-acting-check
   acting=$?
   # Status 3: nothing failed, and the check could not look. That is neither a failure nor a pass

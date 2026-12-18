@@ -29,6 +29,8 @@
 #   clear                          end + close every idle walkthrough terminal (what /desktop-walkthrough clear runs)
 #   step "<name>" [--flow "<flow>"]  set the section name and optional flow on the Status bar
 #   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
+#   say --near X,Y,W,H "<line>"    in a demonstration, also show a Caption beside the target (screen points from
+#                                  top left). Wait for it before acting. Plain say or the end clears the Caption.
 #   explain <file.md|-> [--title "<title>"] [--replace]
 #                                  show a long explanation (Markdown, ```mermaid diagrams, code) as a page in the
 #                                  HUD's explainer panel; pages are kept, --replace rewrites the newest one
@@ -1623,10 +1625,51 @@ say_rejected() {
   return 1
 }
 
+# Publish one complete Caption during the approved demonstration and wait for this exact display
+# before cmd_say lets the caller click. A stale receipt, even for the same text, never advances it.
+show_caption() {
+  local anchor="$1" sentence="$2" id path="$BRIDGE/caption.json" i
+  id="$$-$RANDOM-$(now_ms)" || die "could not identify the Caption"
+  if ! jq -cn --arg id "$id" --arg demonstration "$DW_DEMONSTRATION" --argjson anchor "$anchor" --arg text "$sentence" \
+    '{id:$id, demonstration:$demonstration, anchor:$anchor, text:$text}' > "$path.$id" || ! mv -f "$path.$id" "$path"; then
+    rm -f "$path.$id"
+    die "could not write the Caption"
+  fi
+  # The HUD refreshes every quarter second. Give a busy HUD several refreshes.
+  for ((i = 0; i < 30; i++)); do
+    yield_to_user
+    if [ "$(read_trimmed "$BRIDGE/caption-shown")" = "$id" ]; then return 0; fi
+    sleep 0.05
+  done
+  # Another command can replace this request while the HUD is busy.
+  if [ "$(jq -r .id "$path" 2>/dev/null)" = "$id" ]; then rm -f "$path"; fi
+  die "the HUD could not show the Caption. Check X,Y,W,H in screen points and leave room beside the target"
+}
+
+# Write narration separately from the short-lived answer to a card. Navigation tables cover each template.
+write_status() {
+  local tmp="" path="$DW_HOME/status.txt"
+  # The HUD reads text and mtime from one descriptor. Replace the whole file for every template.
+  if ! plain_or_absent "$path" || { [ -e "$path" ] && [ ! -w "$path" ]; } \
+    || ! tmp=$(mktemp "$DW_HOME/.status.XXXXXX") || ! printf '%s\n' "$2" > "$tmp" \
+    || ! mv -f "$tmp" "$path"; then
+    [ -z "$tmp" ] || rm -f "$tmp"
+    echo "dw: the line was not shown ($path could not be written)" >&2
+    return 1
+  fi
+}
+
 cmd_say() {
   # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
   stop_gate
-  local step text detail
+  local step text detail anchor="" usage='usage: dw say --near X,Y,W,H "<one short sentence>" (screen points, positive width and height)'
+  # Only a direct say can request a Caption. A section title is always literal text.
+  if [ "${1:-}" = --near ] && [ -z "${DW_JOURNAL_SKIP:-}" ]; then
+    [ "$#" -ge 3 ] && [[ "$2" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]] || die "$usage"
+    anchor=$(jq -cen --arg rect "$2" '$rect | split(",") | map(tonumber) | select(.[2] > 0 and .[3] > 0)') || die "$usage"
+    shift 2
+    [[ "$*" = *[![:space:]　]* && "$*" != *$'\n'* && "$*" != *$'\r'* ]] || die "$usage"
+  fi
   # The section prefix is added after this check, so a missing value is judged on the words themselves
   if detail=$(say_rejected "$*"); then
     echo "dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it" >&2
@@ -1634,18 +1677,21 @@ cmd_say() {
   fi
   local sentence="$*"
   if [ "${#sentence}" -gt 70 ]; then
+    [ -z "$anchor" ] || die "dw say --near: shorten the Caption to at most 70 characters"
     echo "dw say: this line has ${#sentence} characters and the bar shows about 70. The user can open the whole line." >&2
   fi
   note_owner; ensure_hud; mark_narration
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
-  if ! printf '%s\n' "$text" > "$DW_HOME/status.txt"; then
-    echo "dw: the line was not shown ($DW_HOME/status.txt could not be written)" >&2
-    return 1
-  fi
+  write_status narration "$text" || return 1
   printf '%s %s\n' "$(date +%H:%M:%S)" "$text" >> "$DW_HOME/narration.log"
   [ -n "${DW_JOURNAL_SKIP:-}" ] || journal "▶ $*"
+  if [ -n "$anchor" ]; then
+    show_caption "$anchor" "$sentence"
+  elif [ -e "$BRIDGE/caption.json" ]; then
+    rm -f "$BRIDGE/caption.json"
+  fi
 }
 
 # A new section: the prefix of the status line, and a heading in the journal.
@@ -1791,7 +1837,7 @@ end_demonstration() {
     withdraw_demonstration_card "${pending##*.}" || die "cannot withdraw the demonstration request"
     release_lock 4
   done
-  rm -f "$BRIDGE/demonstration" || die "cannot end the demonstration"
+  rm -f "$BRIDGE/demonstration" "$BRIDGE/caption.json" "$BRIDGE/caption-shown" || die "cannot end the demonstration"
 }
 
 # Called only by the live waiter taking an affirmative answer. Wait through the border fade before
@@ -1860,6 +1906,7 @@ check_demonstration() {
   case "${1:-}" in
     ask|wait-user|watch-inbox|gate|pause) end_demonstration; return ;;
     front|click-xy|press|focus-chat|code|layout|stage) ;;
+    say) [ "${2:-}" = --near ] || return 0 ;;
     note) note_opens_code "$@" || return 0 ;;
     term) case "${2:-}" in open|run|close) ;; check) end_demonstration; return ;; *) return 0 ;; esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
@@ -1908,9 +1955,19 @@ take_ask_answer() {
   [ -f "$DW_HOME/ask-answer.$id" ] || return 1
   mv -f "$DW_HOME/ask-answer.$id" "$taken" 2>/dev/null || return 1
   { IFS= read -r ans < "$taken"; } 2>/dev/null || true
-  rm -f "$taken"
   ans="${ans%$'\r'}"
-  [ "${ans%% *}" = "$id" ] || return 1
+  if [ "${ans%% *}" != "$id" ]; then rm -f "$taken"; return 1; fi
+  # A later card owns the bar. Preserve the time of the press so newer narration still wins.
+  local label="$ok_label" paused=false receipt="$BRIDGE/answered.$$"
+  if [ "${ans##* }" != ok ]; then
+    label="$no_label"
+    if [ "$reading" = true ] || [ -n "$DW_ACT_CONTEXT" ]; then paused=true; fi
+  fi
+  if [ "$(read_trimmed "$BRIDGE/status-card")" = "$id" ]; then
+    jq -n --arg id "$id" --arg label "$label" --argjson paused "$paused" '{id:$id,label:$label,paused:$paused}' > "$receipt" &&
+      touch -r "$taken" "$receipt" && mv -f "$receipt" "$BRIDGE/answered.json"
+  fi
+  rm -f "$taken" "$receipt"
   if [ "${ans##* }" = ok ]; then
     journal "  → 「${ok_label}」"; echo "✅ ${ok_label}: the user answered yes / finished"
     playground_reminder "$id"
@@ -2223,7 +2280,8 @@ cmd_ask() {
     fi
     # A Playground press of the card before is no news for this one. Removed before the card is there: once it
     # shows, a press on it writes the mark anew, and removing it then would lose that press
-    rm -f "$DW_HOME/ask-playground"
+    rm -f "$DW_HOME/ask-playground" "$BRIDGE/answered.json"
+    printf '%s' "$id" > "$BRIDGE/status-card"
     mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"
     release_lock 4
     printf '%s %s\n' "$(date +%H:%M:%S)" "$kind: $text" >> "$DW_HOME/narration.log"
@@ -2355,7 +2413,7 @@ cmd_focus_chat() {
   if [ -n "$tty" ] && [ "$tty" != "??" ]; then
     yield_to_user
     rm -f "$DW_HOME/ask.json"
-    printf '%s\n' "💬 チャットで質問しています。ターミナルで答えてください" > "$DW_HOME/status.txt"
+    write_status chatQuestion "💬 チャットで質問しています。ターミナルで答えてください"
     id=$(osascript - "/dev/$tty" <<'OSA' 2>/dev/null
 on run argv
   tell application "Terminal"
@@ -2385,7 +2443,7 @@ OSA
     [ -n "$chat" ] || chat=$(window_for_antigravity)
     yield_to_user
     rm -f "$DW_HOME/ask.json"
-    printf '%s\n' "💬 チャットで質問しています。Antigravity で答えてください" > "$DW_HOME/status.txt"
+    write_status chatQuestion "💬 チャットで質問しています。Antigravity で答えてください"
     # --headed: agent-desktop takes the focus only when it is told it may (1.4.0 refuses focus-window without it)
     if [ -n "$chat" ] && ad --headed focus-window --window-id "w-$chat" >/dev/null 2>&1; then
       echo "chat in front: Antigravity window w-$chat"
@@ -6438,6 +6496,7 @@ cmd_start() {
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
   rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
+  rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json"
@@ -6498,7 +6557,7 @@ cmd_start() {
   printf '%s\n' "$harness" > "$BRIDGE/harness"
   printf '%s' "$sid" > "$BRIDGE/owner"
   timing_begin "$began_ms" "$sid" "$watch_gen"
-  echo "準備中…" > "$DW_HOME/status.txt"
+  write_status starting "準備中…"
   rm -f "$DW_HOME/hud-closed-by-user"
   printf '%s' "${owner:-}" > "$DW_HOME/owner.pid"
   printf '%s' "${chat:-}" > "$DW_HOME/chat_window"
@@ -7608,7 +7667,7 @@ case "${1:-}" in
   effort)   shift; cmd_effort "$@" ;;
   clear)    cmd_clear ;;
   step)     shift; cmd_step "$@" ;;
-  say)      shift; cmd_say "$*" ;;
+  say)      shift; cmd_say "$@" ;;
   # The page's time is written here, not in cmd_explain (whose text the explain protocol's check holds to its model)
   explain)  shift; explain_place=$(explain_page_place "$@")
             cmd_explain "$@"; explain_status=$?

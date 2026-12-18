@@ -1,6 +1,6 @@
 import { liveWhileToolRuns, turnInProgress } from '@dw/protocol/fixtures'
 import type { TranscriptDocument } from '@dw/protocol'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import { App } from './App'
@@ -375,4 +375,97 @@ test('window.dwMirror.scrollToBottom still scrolls a mounted Mirror after a seco
 
   // Assert
   expect(scroll.element.scrollTop).toBe(800)
+})
+
+// Value: protects=a reader who scrolled up can find new Rows without losing their place;
+// fails_when=an edit shows the button, a new Row does not, or a fresh Session retains it;
+// seam=the clamped scroll container and the real Transcript store; no_claim=the AppKit fallback
+test('offers a way to new Rows after scrolling up and clears it on a Session change', () => {
+  // Arrange
+  const { container } = render(<App />)
+  const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  // Act
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['b', 'c'], 1))
+  })
+  // Assert
+  expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
+  expect(scroll.element.scrollTop).toBe(100)
+  act(() => {
+    receiveTranscript(transcriptDoc('two', ['d']))
+  })
+  expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
+})
+
+for (const input of ['End', 'press']) {
+  // Value: protects=the return to new Rows by key and button; fails_when=the reader stays unpinned;
+  // seam=the real scroll listener; no_claim=the duration of the motion
+  test(`returns to new Rows with ${input} and follows later Rows`, async () => {
+    // Arrange
+    const { container } = render(<App />)
+    const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+    act(() => {
+      receiveTranscript(transcriptDoc('one', ['a', 'b']))
+    })
+    scroll.element.scrollTop = 100
+    fireEvent.scroll(scroll.element)
+    act(() => {
+      receiveTranscript(transcriptDoc('one', ['a', 'b', 'c']))
+    })
+    const button = screen.getByRole('button', { name: '新しい行へ移動' })
+    // Act
+    if (input === 'End') fireEvent.keyDown(window, { key: 'End' })
+    else fireEvent.click(button)
+    // Assert
+    await waitFor(() => expect(scroll.element.scrollTop).toBe(800))
+    expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
+    scroll.setGeometry({ scrollHeight: 1150 })
+    act(() => {
+      receiveTranscript(transcriptDoc('one', ['a', 'b', 'c', 'd']))
+    })
+    expect(scroll.element.scrollTop).toBe(950)
+  })
+}
+
+// Value: protects=manual scrolling in a fresh Session while a previous return to new Rows was animating;
+// fails_when=the stale animation keeps the new button on screen after reaching the end;
+// seam=the clamped scroll container and Session replacement; no_claim=frame rate
+test('clears the new Rows button at the bottom after a Session interrupts the last return', () => {
+  // Arrange
+  const { container } = render(<App />)
+  const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  fireEvent.click(screen.getByRole('button', { name: '新しい行へ移動' }))
+
+  // Act
+  act(() => {
+    receiveTranscript(transcriptDoc('two', ['c']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  act(() => {
+    receiveTranscript(transcriptDoc('two', ['c', 'd']))
+  })
+  expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
+  scroll.element.scrollTop = 800
+  fireEvent.scroll(scroll.element)
+
+  // Assert
+  expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
 })

@@ -2315,6 +2315,21 @@ test('state.json written by this Bridge advertises tools: true and rules: true',
   expect(state.sessionId).toBe('sess-15')
 })
 
+// Value: protects=waitingIdle reflects a completed turn; fails_when=the Bridge never marks it or marks a running turn; no_claim=HUD timing
+test('the last completed turn gives the Status bar its idle time', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  const idle = h.bridge + '/idle-since'
+  const before = h.readFile(idle)
+  // Act
+  const start = Date.now()
+  await h.completeRunningTurn($, 'turn-1')
+  // Assert
+  expect(before).toBeUndefined()
+  expect(Number(h.readFile(idle))).toBeGreaterThanOrEqual(start)
+})
+
 // Value: protects=bridge/tool-running is written before next(e) in tool.run and removed after next(e) returns;
 //   fails_when=tool-running is absent during execution or left behind after completion;
 //   no_claim=real Claude Code tool dispatch timing

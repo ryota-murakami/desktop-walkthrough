@@ -131,6 +131,15 @@ This section and the next two are the index of the cases, and their tables of id
 | S4 | the scratch HUD drew its bar within 10 s, holds no system-wide shortcut and runs on the system's clock | read `acting.log` in the kept folder |
 | W189 | A queued turn ends a demonstration without an idle refresh | Check dw act and the HUD acknowledgment. |
 | W207 | An empty Input box takes the keyboard and gives it back between refreshes. The demonstration ends as soon as the box takes the keyboard. | Check `typing`, `bridge/demonstration` and `bridge/demonstration-shown`. |
+| W214 | A Caption moves beside each target, never takes input and clears at handoff | Check the orange panel, the selected display and both receipts. |
+| W225 | Navigation in the Status bar | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W226 | Navigation in the Explainer panel | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W227 | Navigation in the Note | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W228 | Navigation in the Prompt card | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W229 | Navigation in the Mirror | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W230 | Navigation in the Code preview | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W231 | Navigation in the Key display | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
+| W232 | Navigation in the menu bar item | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W | the running HUD's own objects | the line carries the value found and the value expected |
 | R | captures of the HUD's own windows, by window number | open the PNGs in the kept folder |
 | R0 | a capture of the check's own magenta window is magenta: later assertions look at real captures | the same |
@@ -563,6 +572,16 @@ The check programs count as migrated: `hud-tests/acting/main.swift` and `hud-tes
 | U111 to U113 | Default Layout's frame for the bar: 38 pt high under a 38 pt menu bar, 24 under a 20 pt one, 44 under a 50 pt one, across the screen it is on (`LayoutRule.defaultBarFrame`) | the same |
 | U114 to U118 | a surface moved out from under the bar's strip: untouched when the strip misses it or crosses its lower half, its top lowered to the bar's lower edge, or its least height kept under it, past the screen's lower edge if need be (`LayoutRule.cleared`) | the same |
 | U119, U120 | the area the other surfaces keep to: cut at the bar's lower edge while the bar is in the layout, the visible frame otherwise (`LayoutRule.usable`) | the same |
+| U437 | A Caption fits beside an element even on another display and never covers the target | `PopupFrame.swift` |
+| U448 | Every Status bar state gives a place and next move | `NavigationRules.swift` |
+| U449 | Every Explainer panel state gives a place and next move | `NavigationRules.swift` |
+| U450 | Every Note state gives a place and next move | `NavigationRules.swift` |
+| U451 | Every Prompt card state gives a place and next move | `NavigationRules.swift` |
+| U452 | Every Mirror state gives a place and next move | `NavigationRules.swift` |
+| U453 | Every Code preview state gives a place and next move | `NavigationRules.swift` |
+| U454 | Every Key display state gives a place and next move | `NavigationRules.swift` |
+| U455 | Every menu bar item state gives a place and next move | `NavigationRules.swift` |
+| U456 | The Navigation tables match the HUD | Regenerate them with `scripts/hud-unit --write-navigation`. |
 | U121 to U124 | the height of the bar's controls: 20 pt on a bar of 22 or 24, 30 on one of 38, 36 on one of 60 (`barControlHeight`) | the same |
 | U125 to U127, U134 | in the layout within 0.5 pt, and out of it 1 pt off in the lower edge, the left edge, the width or the height (`LayoutRule.isIn`), the `top` of `layout.json` rounded up (`LayoutRule.top`), 0.25 s for the move and none with Reduce motion (`LayoutRule.moveDuration`) | the same |
 | U128 to U133, U135 | where the bar starts at launch from its saved files: a saved place as a version before layouts gave it (the saved width or min(1240, screen width − 40), the saved height or 60), no saved place at Default Layout's top-left corner, hanging from the menu bar's lower edge whatever height was saved (`LayoutRule.launchFrame`) | the same |

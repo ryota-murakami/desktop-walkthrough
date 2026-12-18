@@ -488,6 +488,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastActivity: Activity?
     /// Request read at the start of this refresh. Only this request may get an acknowledgment.
     var demonstration: String?
+    let caption = Caption()
     /// `busy` of the bridge's state file: true while a turn runs, nil without a bridge.
     var modBusy: Bool?
     /// `turnId` of the running turn in `bridge/state.json` (nil when idle, absent, blank, or without a bridge):
@@ -577,7 +578,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When `bridge/inbox-failed.json` was written, as it was read last: it is read again only once it changed.
     var failedRecordSeen: Date?
     /// A delivery the Bridge gave up, for the 6 s the bar says so: the input's words, and when it was noticed.
-    var notDeliveredNotice: (label: String, at: Date)?
+    var notDeliveredNotice: (text: String, at: Date)?
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()
@@ -602,6 +603,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let statusIcon = NSImageView()
     var statusIconWidth: NSLayoutConstraint?
     var statusIconGap: NSLayoutConstraint?
+    /// Read the sentence and its age as one snapshot. The acting check can replace the file before refresh returns.
+    var readStatus = { readFileSnapshot(statusPath) }
     /// The sentence last shown, after a newline became two spaces, without the age mark.
     var lastSentence = ""
     private var lastTypingHold: DraftHold?
@@ -790,7 +793,14 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When the owning agent process was first seen missing (nil while it is alive).
     var ownerGoneSince: Date?
 
-    var mode: String { isStopOn() ? "stopped" : (exists(typingPath) ? "typing" : "running") }
+    var barMode: BarMode { isStopOn() ? .stopped : (exists(typingPath) ? .typing : .running) }
+    var mode: String { barMode.rawValue }
+    private var displayedStopPending = false
+    var stopPending: Bool {
+        guard isStopOn() else { return false }
+        // A prepared step still needs Stop after the agent turn ends, even if the Bridge has acknowledged it.
+        return preparedStepIsActing() || (pendingInput?.route == .stop && pendingInput?.delivered == nil && modBusy == true)
+    }
 
     override init() {
         super.init()
@@ -969,7 +979,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "bar.menuBarItem": menuBarItem.syncVisibility()
         case "bar.liquidGlass": applyBarMaterial()
         case "ask.notify": if !settings.isOn(id), !askID.isEmpty { askNotifier.cancel(askID: askID) }
-        case "stop.hotkey": stopHotKey.setEnabled(settings.isOn(id))
+        case "stop.hotkey":
+            stopHotKey.setEnabled(settings.isOn(id))
+            layoutBarForHeight()
         case "hud.toggleKey": applyToggleKey()
         case "mirror.summonKey": applySummonMirrorKey()
         case "reading.marks", "reading.dim": applyReadingOptions()
@@ -1329,39 +1341,49 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         answers.refresh(self)
         updateAnswerButtons()
         let announcedQuestion = updateAsk()
-        let raw = (try? String(contentsOfFile: statusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let status = readStatus()
+        let raw = status.flatMap { String(data: $0.data, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
         var pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
-        if let line = answers.sentence(after: mtime(statusPath)) {
+        if let line = answers.sentence(after: status?.mtime) {
             pending = ("text.bubble.fill", line)
         } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
         let noticeLine = layoutNoticeLine()
+        let activity = currentActivity()
+        let shortcut = Shortcut(packed: settings.value("mirror.summonKey"))?.display
+        // A direct answer is a receipt, never a fresh narration or proof of an agent reaction.
+        let receipt = navigationReceipt(after: status?.mtime, activity: activity, shortcut: shortcut)
+        if receipt != nil, pendingInput?.route == .answer { pending = nil }
+        let resending = stopPending
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
             layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: noteNoticeLine(), cardLine: cardLine,
-            statusText: raw, statusWritten: mtime(statusPath), now: Date(),
-            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
+            statusText: raw, statusWritten: status?.mtime, now: Date(),
+            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText(),
+            receipt: receipt, stopPending: resending)
+        let sentence = choice.sentence + (draftHold == .left ? NavigationRule.draftLeft(shortcut) : "")
         // The sentence the label shows, without the age mark, after the label's own flattening
-        let flat = choice.sentence.replacingOccurrences(of: "\n", with: "  ")
+        let flat = sentence.replacingOccurrences(of: "\n", with: "  ")
         let markText = choice.mark ?? ""
         let modeChanged = shownOnce && m != lastMode
         let sentenceChanged = shownOnce && flat != lastSentence
-        if !shownOnce || sentenceChanged || modeChanged || markText != lastMark || choice.symbol != lastSymbol {
+        if !shownOnce || sentenceChanged || modeChanged || markText != lastMark || choice.symbol != lastSymbol || displayedStopPending != resending {
+            displayedStopPending = resending
             let play = !shownOnce || sentenceChanged || modeChanged
             lastSentence = flat
             lastMark = markText
             lastSymbol = choice.symbol
             lastMode = m
             shownOnce = true
-            stopButton.setStopped(m == "stopped")
+            stopButton.setStopped(m == "stopped", pending: resending)
             let tint: NSColor = choice.symbol == "exclamationmark.triangle.fill" ? .systemOrange : .labelColor
             setStatusIcon(choice.symbol, tint: tint)
             // The mark is set first so the value-changed notification carries the sentence and the mark
             label.mark = markText
-            label.stringValue = choice.sentence
+            label.stringValue = sentence
             // The age mark appearing or counting up plays nothing, not even the fade
             if play {
                 playChangeEffect(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
@@ -1385,7 +1407,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let typingChanged = BarAnnounceRule.typingChanged(from: lastTypingHold, to: visibleHold)
         lastTypingHold = visibleHold
         let modeLine = (modeChanged || typingChanged) && !repeatedQuestion ? choice.sentence : nil
-        applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
+        applyActivity(activity, modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
