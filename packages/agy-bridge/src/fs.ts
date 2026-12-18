@@ -184,12 +184,21 @@ export function liftStop(p: BridgePaths, promptAt: number | undefined): void {
       { stdio: ['ignore', 'ignore', 'pipe', fd], timeout: 2000 },
     )
     if (!isStopOn(p)) return
-    // Stop wins a tie. A failed read of an existing timestamp must leave the switch on.
-    if (promptAt !== undefined && fs.existsSync(p.stopAt)) {
+    // A blocked HUD can publish a press during the rename. A tie still belongs to Stop.
+    const newerPress = () => {
+      if (promptAt === undefined || !fs.existsSync(p.stopAt)) return false
       const at = Number(fs.readFileSync(p.stopAt, 'utf8'))
-      if (!Number.isFinite(at) || at >= promptAt) return
+      return !Number.isFinite(at) || at >= promptAt
     }
+    if (newerPress()) return
     atomicWrite(p.stop, 'off')
+    // Keep Stop on when a racing press won or its timestamp cannot be verified.
+    let restore = true
+    try {
+      restore = newerPress()
+    } finally {
+      if (restore) atomicWrite(p.stop, 'on')
+    }
   } finally {
     fs.closeSync(fd)
   }

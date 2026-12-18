@@ -1455,6 +1455,35 @@ for (const [change, name] of [
   })
 }
 
+// Value: protects=the HUD fallback while the Bridge already holds stop.lock
+//   fails_when=an off write overwrites a Stop whose control line failed or the next typed Prompt stays stopped
+//   seam=the final switch write with an intervening timestamp; no_claim=the OS lock
+test('a Stop reaching only the switch during a lift survives until a newer Prompt', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.writeFile(`${h.bridge}/stop`, 'on')
+  h.writeFile(`${h.bridge}/stop-at`, '1')
+  let pressed = false
+  h.writeBlocker.set(async (path, text) => {
+    if (pressed || path !== `${h.bridge}/stop` || text !== 'off') return
+    pressed = true
+    h.writeFile(`${h.bridge}/stop-at`, '201')
+    h.writeFile(path, 'on')
+  })
+  // Act
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"at":200,"text":"first"}\n')
+  await h.clock.advance(100)
+  const afterFirst = h.readFile(`${h.bridge}/stop`)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"at":202,"text":"second"}\n')
+  await h.clock.advance(100)
+  // Assert
+  expect(pressed).toBe(true)
+  expect(afterFirst).toBe('on')
+  expect(h.readFile(`${h.bridge}/stop`)).toBe('off')
+  expect(h.submitted).toEqual(['first', 'second'])
+})
+
 // Value: protects=the next tool call after storage recovers and the previous turn has finished
 //   fails_when=the retry acts on a different owner generation or runs only on the timer
 //   seam=two failed writes then a call immediately before the next poll; no_claim=an offline HUD

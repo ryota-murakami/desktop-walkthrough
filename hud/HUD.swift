@@ -200,7 +200,14 @@ func setStop(_ on: Bool, at: Date, turnId: String? = nil) {
     // Keep Stop usable if the folder can hold a switch but no lock.
     var locked = false
     if fd >= 0 {
-        repeat { locked = flock(fd, LOCK_EX) == 0 } while !locked && errno == EINTR
+        // A stalled Bridge must not freeze AppKit. Allow a short write to finish, then publish
+        // the press directly. Both Bridges check stop-at again after changing the switch.
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.025
+        repeat {
+            locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+            if locked || (errno != EWOULDBLOCK && errno != EINTR) { break }
+            usleep(1_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
     }
     if !locked {
         FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(stopLockPath) could not be locked\n".utf8))
@@ -551,6 +558,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// activating the scratch HUD, which would take the keyboard from the user's app. Read by
     /// {@link HUD.updateTypingFlag} and {@link HUD.toggleHidden}.
     lazy var mirrorIsKey: () -> Bool = { [unowned self] in self.mirror.isKeyWindow }
+    /// Mirror visibility consults this on each refresh. The acting check can keep the chat in front without activating it.
+    lazy var isClaudeInFront: () -> Bool = { [unowned self] in self.chatWindowIsFrontmost() }
     /// When the draft in the Mirror's input lost the keyboard, on {@link HUD.actingClock} (issue 77).
     var draftClock = DraftClock()
     /// When each modifier now set with no key down was first seen so ({@link healStuckModifiers}).
@@ -1333,7 +1342,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
         var pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
-        if let line = answers.sentence(after: mtime(statusPath)) {
+        if let line = answers.sentence(after: status?.mtime) {
             pending = ("text.bubble.fill", line)
         } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()

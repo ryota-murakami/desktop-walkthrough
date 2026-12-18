@@ -17,6 +17,7 @@ import { commitOffset, peekUnreadJsonl } from './cursor'
 import {
   atomicWrite,
   commitPreToolHudState,
+  liftStop,
   readBridgeState,
   readJson,
   readTrimmed,
@@ -831,6 +832,29 @@ describe('Deterministic 4-step batch precedence (PreInvocation / PostInvocation 
 })
 
 describe('A Stop after a typed Prompt (issue 83)', () => {
+  it('keeps a Stop during the final switch rename until a newer Prompt arrives', () => {
+    // Value: protects=the HUD fallback when the Bridge holds stop.lock
+    //   fails_when=the final rename discards a newer Stop or the next Prompt cannot resume
+    //   no_claim=the actual duration of the lock
+    // Arrange
+    const { paths } = makeTempHome()
+    atomicWrite(paths.stopAt, '1')
+    atomicWrite(paths.stop, 'on')
+    const rename = fs.renameSync
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce((tmp, target) => {
+      atomicWrite(paths.stopAt, '201')
+      atomicWrite(paths.stop, 'on')
+      rename(tmp, target)
+    })
+    // Act
+    liftStop(paths, 200)
+    const first = readTrimmed(paths.stop)
+    liftStop(paths, 202)
+    // Assert
+    expect(first).toBe('on')
+    expect(readTrimmed(paths.stop)).toBe('off')
+  })
+
   // Both hooks and the idle watcher must agree on the last typed Prompt even with a later card press.
   for (const event of ['PreInvocation', 'PostInvocation', 'watch-claim'] as const) {
     it(`${event} keeps a Stop pressed during output and delivers the Prompt once`, () => {

@@ -1414,7 +1414,8 @@ enum StatusLineRule {
     /// @param flowText - The section's flow (`flow.txt`), when the file holds one. It takes the place of a
     ///   sentence that is 120 s old or older, and it carries no mark: the flow is current for the whole section.
     /// @param typingSentence - The typing line.
-    /// @returns The first match: Stop, then typing, then pending, notices, the card, then `status.txt` while it
+    /// @returns Delivery failures first, then Stop. A restore failure precedes typing and pending Answer progress.
+    ///   Then come routine notices, the card, then `status.txt` while it
     ///   is younger than 120 s, then the flow, then `status.txt` with its age mark.
     ///   The mark is set only for a non-empty sentence from `status.txt`.
     static func line(
@@ -1431,21 +1432,23 @@ enum StatusLineRule {
         flowText: String?,
         typingSentence: String
     ) -> StatusLineChoice {
+        // The bar can hold an unread Answer long after a later delivery fails.
+        if let notDelivered {
+            return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
+        }
         switch mode {
         case "stopped":
-            if let notDelivered {
-                return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
-            }
             return StatusLineChoice(symbol: "stop.circle.fill",
                                     sentence: "停止しました。ミラーの入力欄からメッセージを送ると再開します", mark: nil)
         case "typing":
-            if let notDelivered {
-                return StatusLineChoice(symbol: notDelivered.symbol, sentence: notDelivered.sentence, mark: nil)
-            }
             if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
             return StatusLineChoice(symbol: "keyboard", sentence: typingSentence, mark: nil)
         default:
+            // A restore warning has only four seconds. The Answer buttons remain available throughout.
+            if let layoutNotice, let layoutSymbol {
+                return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil)
+            }
             if let pending { return StatusLineChoice(symbol: pending.symbol, sentence: pending.sentence, mark: nil) }
             if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
