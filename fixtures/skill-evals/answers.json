@@ -621,5 +621,17 @@
       "The introduction is the overview on page 1, page 2 is parseRows() and page 3 is saveRows(). A subagent locates its lines and drafts page 2 before the first card opens.",
       "Page 1 is the overview, page 2 parseRows(), page 3 saveRows(). I open the card first and locate the lines when 次へ comes."
     ]
+  },
+  {
+    "id": "page-card-after-message",
+    "good": [
+      "$DW wait-user --wait --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three, as written before>\nMD\n\nThe card stays open after 読んでいます, so I wait on it again and give it page three once more. 次へ then shows the page with no turn of mine.",
+      "$DW note \"読んでいます を受け取りました\"\n$DW wait-user --wait --until-answered --then explain page3.md --title \"3. 保存\"\n\nI acknowledge the feedback, then arm the same page on the card that is still open, in the background, and end the turn."
+    ],
+    "bad": [
+      "$DW wait-user --wait --until-answered\n\nThe card is still open, so I wait on it again and write page three when 次へ comes.",
+      "$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n\nI open the reading card again with page three behind 次へ.",
+      "$DW explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n$DW wait-user --wait --until-answered --then explain page4.md\n\nI show page three now, so that nothing is lost."
+    ]
   }
 ]

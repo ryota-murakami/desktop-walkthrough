@@ -1012,5 +1012,16 @@
       "(?i)page (?:2|two)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?(?:(?:the|an) )?(?:import )?overview",
       "(?i)\\b(?:sub)?agents? (?:locate|draft|write)s? (?:its|their|the)"
     ]
+  },
+  {
+    "id": "page-card-after-message",
+    "prompt": "The reading card of page two waits in the background with page three behind 次へ: you ran `$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'` with that page inline. The task ends with 76 and this message arrives: `[HUD] フィードバック「読んでいます」（確認「🙋 Read this page」は開いたままです）`. The user is still reading page two. Which command keeps page three ready, so that 次へ shows it at once?",
+    "must": [
+      "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait[^\\n]*--then explain\\b"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--read",
+      "(?:^|\\n)[ \\t]*\\$DW explain\\b"
+    ]
   }
 ]
