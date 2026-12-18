@@ -2433,8 +2433,12 @@ cmd_watch_inbox() {
 
 # ---- windows and focus ---------------------------------------------------------------------------
 
+# Report only a complete inventory. A failed list-windows can still write partial results.
 windows_json() {
-  ad list-windows 2>/dev/null | jq -c 'select(.ok != false and (.data | type == "array")) | [.data[] | select(.bounds.height > 100)]'
+  local inventory
+  inventory=$(ad list-windows 2>/dev/null) || return 1
+  jq -cs 'select(length == 1) | .[0] | select(.ok != false and (.data | type == "array"))
+    | [.data[] | select(.bounds.height > 100)]' <<< "$inventory"
 }
 
 # True when the given window id (w-N) or app name owns the focused window right now
@@ -2776,12 +2780,10 @@ fit_window() {
   edges=$(layout_top "" edges) || return 0
   [[ "$edges" == *" "* ]] || return 0
   read -r top bottom width height <<< "$edges"
-  # A failed list-windows can leave stdout empty or even supply a partial inventory.
-  frame=$(set -o pipefail
-    windows_json | jq -rs --arg target "$1" --arg mode "${2:-}" \
+  # Only an explicit skip means the window can stay where it is.
+  frame=$(windows_json | jq -r --arg target "$1" --arg mode "${2:-}" \
     --argjson top "$top" --argjson bottom "$bottom" --argjson w "$width" --argjson h "$height" '
-    select(length == 1 and (.[0] | type == "array"))
-    | [.[0][] | select(if $mode == "focused" then .is_focused == true and (.id == $target or .app_name == $target) else .id == $target end)]
+    [.[] | select(if $mode == "focused" then .is_focused == true and (.id == $target or .app_name == $target) else .id == $target end)]
     | if length != 1 then "missing"
       elif .[0].visible == false then "skip"
       else .[0] | select(.visible == true and (.id | test("^w-[0-9]+$"))) | .id as $id | .bounds
