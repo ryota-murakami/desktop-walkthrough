@@ -57,9 +57,8 @@ extension ActingCheck {
 
         // R1 to R3. Act: the border window of the main screen
         var r1 = Expectation(), r2 = Expectation(), r3 = Expectation()
-        let mainIndex = NSScreen.main.flatMap { NSScreen.screens.firstIndex(of: $0) } ?? 0
-        if mainIndex < borders.count, let picture = capture(borders[mainIndex], as: "border") {
-            let scale = Double(picture.width) / Double(max(1, borders[mainIndex].frame.width))
+        if let border = hud.performingBorder, let picture = capture(border, as: "border") {
+            let scale = Double(picture.width) / Double(max(1, border.frame.width))
             let middle = picture.height / 2
             func column(_ points: Double) -> Int { Int(points * scale) }
             // Assert

@@ -111,6 +111,8 @@ export interface BridgePaths {
   lock: string
   /** `bridge/rules.json`: the last hand-over of the rules (issue 101). */
   rules: string
+  /** Last completed CHECKPOINT and the byte offset through which the bridge looked for one. */
+  rulesCheckpoint: string
   /** `bridge/rules-failed.json`: the hand-overs of one session that failed in a row. */
   rulesFailed: string
 }

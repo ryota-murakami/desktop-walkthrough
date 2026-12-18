@@ -21,7 +21,7 @@ extension ActingCheck {
     }
 
     /// Publish a card the way `dw ask` does, with the line the bar shows while it is open.
-    private func publishCard(id: String, text: String, ok: String, no: String, line: String) {
+    func publishCard(id: String, text: String, ok: String, no: String, line: String) {
         let object: [String: Any] = [
             "id": id, "text": text, "ok": ok, "no": no, "icon": "❓", "buttons": [String](), "line": line,
         ]
@@ -248,7 +248,7 @@ extension ActingCheck {
         }
     }
 
-    /// W180 to W183, W186 to W188, W190 and W191: the sentence on the real bar and the Prompt card's announcement.
+    /// W180 to W183, W186 to W188, W190, W191 and W240: the sentence, Stop and the Prompt card's announcement.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -264,6 +264,30 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: flowPath)
             writeStatus("The acting check is running")
             reach { self.hud.label.stringValue == "The acting check is running" && self.hud.label.mark.isEmpty && !self.hud.askPanel.isVisible }
+        }
+
+        // Value: protects=issue 80: the user can stop a prepared step after the model turn;
+        //   fails_when=the idle turn hides Stop, a step claims a demonstration, or a dead child keeps Stop on screen;
+        //   seam=this process stands for the live child; no_claim=how quickly an IDE call ends
+        report.test("W240", "Stop stays on the Status bar for a prepared step after the turn ends") { expect in
+            // Arrange
+            let acting = "\(bridgeDir)/acting"
+            defer { try? FileManager.default.removeItem(atPath: acting) }
+            Session.busy(false)
+            try? "\(getpid())\n".write(toFile: acting, atomically: true, encoding: .utf8)
+
+            // Act
+            hud.refresh()
+
+            // Assert
+            expect.equal(hud.lastActivity, .waiting, "a step has no demonstration approval")
+            expect.equal(hud.label.stringValue, "次の手順を実行中です。停止で中断できます", "a prepared step is not an idle invitation")
+            expect.equal(hud.borderTarget, 0, "no blue border")
+            expect.equal(hud.stopButton.isHidden, false, "Stop while the step acts")
+            try? "0\n".write(toFile: acting, atomically: true, encoding: .utf8)
+            hud.refresh()
+            expect.equal(hud.lastActivity, .waiting, "ended step")
+            expect.equal(hud.stopButton.isHidden, true, "Stop hides when the child exits")
         }
 
         // Value: protects=issue 124 and issue 132: the bar shows the open card's line and returns to the sentence

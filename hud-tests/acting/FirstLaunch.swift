@@ -45,7 +45,9 @@ private func showFirstNote(in folder: String, hud: HUD) -> Bool {
     command.executableURL = URL(fileURLWithPath: "scripts/dw")
     command.arguments = ["note", "The first Note", "--title", "First"]
     try? FileManager.default.createSymbolicLink(atPath: "\(folder)/curl", withDestinationPath: "/usr/bin/false")
+    // The child has a fresh environment. Resolve jq from the test runner like the other dw checks.
     command.environment = ["PATH": "\(folder):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")",
+                           "DW_TOOLS": URL(fileURLWithPath: "scripts/test-tools").path,
                            "HOME": folder, "DW_HOME": folder, "DW_CONFIG": "\(folder)/config"]
     let output = Pipe()
     command.standardOutput = output
@@ -545,7 +547,7 @@ extension ActingCheck {
         report.test("W56", "a bar saved off every connected screen, as Default Layout on a taller display leaves it, is shown in Default Layout on this screen, and its files keep the saved frame") { expect in
             // Arrange: the layout applied before, and the bar's three files holding Default Layout's size above every screen
             let layout = NSScreen.main.map { hud.defaultBarFrame(on: $0) } ?? .zero
-            let above = Int((NSScreen.screens.map(\.frame.maxY).max() ?? screen.maxY) + 275)
+            let above = Int(screen.maxY + 275)
             let files = ["hud-position": "\(Int(layout.minX)),\(above)", "hud-width": "\(Int(layout.width))", "hud-height": "\(Int(layout.height))"]
             let folder = firstLaunchFolder("off-screen", appliedBefore: true, frames: files)
             // Act
@@ -569,7 +571,7 @@ extension ActingCheck {
         report.test("W82", "a bar shown in Default Layout for an off-screen saved frame clears an overlapping Explainer on launch, and its first drag saves all three bar files") { expect in
             // Arrange: off-screen bar with wider dimensions + full-height saved Explainer overlapping the layout strip
             let layout = NSScreen.main.map { hud.defaultBarFrame(on: $0) } ?? .zero
-            let above = Int((NSScreen.screens.map(\.frame.maxY).max() ?? screen.maxY) + 275)
+            let above = Int(screen.maxY + 275)
             let files: [String: String] = [
                 "hud-position": "\(Int(layout.minX)),\(above)",
                 "hud-width": "2560",

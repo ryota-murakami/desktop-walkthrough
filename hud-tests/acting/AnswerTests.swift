@@ -4,7 +4,7 @@ import WebKit
 
 extension ActingCheck {
     /// Inspect the rendered document in the HUD's own web view, after WebKit has painted twice.
-    private func answerPage(_ expression: String) -> String {
+    func answerPage(_ expression: String) -> String {
         var value: String?
         hud.mirrorPage.webView.callAsyncJavaScript(
             "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",

@@ -161,7 +161,7 @@ test('the bar says the skill is being updated while a HUD source file is edited'
 
 test('the bar says the skill is being updated while a file of the installed skill is edited', () => {
   // Arrange
-  const input = { file_path: '/Users/someone/.claude/skills/desktop-walkthrough/SKILL.md' }
+  const input = { file_path: '/Users/someone/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/SKILL.md' }
 
   // Act
   const toolClass = classifyTool('Edit', input)
@@ -203,9 +203,9 @@ test('the bar says the skill is being updated while the checks of its workspace 
   expect(toolClass).toBe('skill')
 })
 
-test('the bar says the skill is being updated while a command runs in the installed skill folder', () => {
+test('the bar says the skill is being updated while a command runs in the installed plugin folder', () => {
   // Arrange
-  const input = { command: 'cd ~/.claude/skills/desktop-walkthrough && pnpm verify' }
+  const input = { command: 'cd ~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1 && pnpm verify' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -216,7 +216,7 @@ test('the bar says the skill is being updated while a command runs in the instal
 
 test('the bar says the skill is being updated while the acting check runs by its path', () => {
   // Arrange
-  const input = { command: '~/.claude/skills/desktop-walkthrough/scripts/hud-acting-check --no-screen' }
+  const input = { command: '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-acting-check --no-screen' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -238,7 +238,7 @@ test('the bar says the skill is being updated while the unit tests of the HUD ru
 
 test('running the dw helper is not taken for updating the skill', () => {
   // Arrange
-  const input = { command: '~/.claude/skills/desktop-walkthrough/scripts/dw say "次の場所を開きます"' }
+  const input = { command: '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "次の場所を開きます"' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -2492,6 +2492,50 @@ test('state.json written by this Bridge advertises tools: true and rules: true',
   expect(state.sessionId).toBe('sess-15')
 })
 
+// Value: protects=waitingIdle reflects a completed turn; fails_when=the Bridge never marks it or marks a running turn; no_claim=HUD timing
+test('the last completed turn gives the Status bar its idle time', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  const idle = h.bridge + '/idle-since'
+  const before = h.readFile(idle)
+  // Act
+  const start = Date.now()
+  await h.completeRunningTurn($, 'turn-1')
+  // Assert
+  expect(before).toBeUndefined()
+  expect(Number(h.readFile(idle))).toBeGreaterThanOrEqual(start)
+})
+
+// Value: protects=narration arriving while a queued Prompt finishes clearing Stop;
+//   fails_when=idle-since uses the later disk write time; no_claim=HUD refresh latency
+test('a delayed Stop update for the next Prompt cannot hide narration after turn completion', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.setRunningTurn($, 'turn-1')
+  await h.clock.advance(600)
+  h.writeFile(h.bridge + '/control.offset', '0')
+  h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"stop"}\n')
+  h.writeFile(h.bridge + '/stop', 'on')
+  await $.prompt.submit({ text: 'queued' } as never)
+  let writingAt = 0
+  h.writeBlocker.set(async (path, text) => {
+    if (path !== h.bridge + '/stop' || text !== 'off') return
+    writingAt = Date.now()
+    h.writeFile(h.home + '/status.txt', '注文を確認しました', writingAt)
+    // Let the clock pass the time on the newer status before completing the write.
+    const wait = (globalThis as unknown as GlobalTimers).setTimeout
+    if (wait) await new Promise<void>((resolve) => wait(resolve, 10))
+  })
+
+  // Act
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert
+  expect(writingAt).toBeGreaterThan(0)
+  expect(Number(h.readFile(h.bridge + '/idle-since'))).toBeLessThanOrEqual(writingAt)
+})
+
 // Value: protects=bridge/tool-running is written before next(e) in tool.run and removed after next(e) returns;
 //   fails_when=tool-running is absent during execution or left behind after completion;
 //   no_claim=real Claude Code tool dispatch timing
@@ -3313,13 +3357,13 @@ test('classifyTool recognizes all desktop-walkthrough check scripts and hud-test
     'scripts/hud-golden diff',
     'scripts/typecheck-hooks',
     '/Users/someone/repository/desktop-walkthrough/scripts/dw-check',
-    '~/.claude/skills/desktop-walkthrough/scripts/handout-check',
-    '~/.claude/skills/desktop-walkthrough/scripts/hud-golden diff',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/handout-check',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-golden diff',
     '/Users/someone/repository/desktop-walkthrough/scripts/typecheck-hooks',
     'swiftc desktop-walkthrough/hud-tests/unit/main.swift',
   ]
   const otherCommands = [
-    '~/.claude/skills/desktop-walkthrough/scripts/dw say "こんにちは"',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "こんにちは"',
     '/Users/someone/repository/desktop-walkthrough/scripts/dw',
     'scripts/deploy --prod',
     './scripts/dw front Safari',
@@ -3387,8 +3431,8 @@ test('only the commands that act on another app are named as waiting while the p
     "command dw 'front' w-42",
     'agent-desktop click @e1',
     '$DW ad click @e1',
-    'DW=~/.claude/skills/desktop-walkthrough/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
-    '~/.claude/skills/desktop-walkthrough/scripts/dw front w-42 PhpStorm',
+    'DW=~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw; $DW ad drag --from-xy 1,2 --to-xy 3,4 --headed',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw front w-42 PhpStorm',
     'dw press cmd+return --in w-42',
     '$DW click-xy 10,20 --in w-42',
     '$DW code src/a.php:12-14 --in w-42',
@@ -3434,7 +3478,7 @@ test('only the commands that act on another app are named as waiting while the p
     // A sentence that follows a test runner runs no agent-desktop.
     'pnpm test; $DW say "agent-desktop で確認します"',
     '$DW say "答えを右のページに出しました"',
-    '~/.claude/skills/desktop-walkthrough/scripts/dw say "次へ進みます" 2>&1 | tail -1',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "次へ進みます" 2>&1 | tail -1',
     '$DW step "答えの節"',
     '$DW explain /tmp/answer.md --title "質問の答え"',
     '$DW note /tmp/answer.md --title "質問の答え" --keep',
@@ -4540,6 +4584,7 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
   h.writeFile(`${h.bridge}/owner`, 'sess-other\n')
 
   // Act
+  const go = await $.tool.call({ tool: 'Bash', command: '$DW go demo && $DW front w-42' } as never)
   const chained = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo && $DW front w-42' } as never)
   const wrapped = await $.tool.call({
     tool: 'Bash',
@@ -4554,6 +4599,7 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
   const subagentStartAlone = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo', agentId: 'agent-1' } as never)
 
   // Assert
+  expect(refusalOf(go)).toBe(refusalOf(chained))
   expect([refusalOf(chained), refusalOf(wrapped), refusalOf(fromSubagent), refusalOf(subagentStartAlone)]).toEqual([
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',

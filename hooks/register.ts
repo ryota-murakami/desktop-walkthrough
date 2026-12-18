@@ -581,12 +581,12 @@ const QUIET_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'ToolS
 export type ToolClass = 'skill' | 'waiting' | 'other'
 
 /**
- * Files of this skill: its source, in an install (a `skills/` folder) or in the checkout of its
- * repository (`~/repository/desktop-walkthrough`), and its private notes. The parent folder is
- * named because other folders share the skill's name without holding its source
- * (`~/.local/state/desktop-walkthrough`, `~/.config/Product Inspiration/desktop-walkthrough`).
+ * Match a versioned marketplace install like the checkout when classifying work for the Status bar.
+ * Only classifyTool uses this spelling. Commands and paths passed to tools stay untouched.
  */
-const SKILL_FILE = /(skills|repository)\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
+const MARKETPLACE_INSTALL = /plugins\/cache\/desktop-walkthrough\/desktop-walkthrough\/[\w.+-]+(?=[/\s'";&|)]|$)/g
+/** Keep runtime state and unrelated folders named desktop-walkthrough out of the source files. */
+const SKILL_FILE = /repository\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
 /**
  * A Bash command that works on the skill rather than with it: it names a source folder of the
  * skill or any script under `desktop-walkthrough/scripts/` except `dw`, runs one of the skill's
@@ -595,7 +595,7 @@ const SKILL_FILE = /(skills|repository)\/desktop-walkthrough\/|\.config\/desktop
  * Merely calling `…/desktop-walkthrough/scripts/dw` is using the skill and does not match.
  */
 const SKILL_COMMAND =
-  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*(skills|repository)\/desktop-walkthrough(?![\w/.-])|\bStatusHUD\b|\bDW_HOME=/
+  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|dw-check|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*repository\/desktop-walkthrough(?![\w/.-])|\bStatusHUD\b|\bDW_HOME=/
 /** A Bash command that blocks until the user answers on the HUD. */
 const WAIT_COMMAND = /(^|[\s;&|(/])dw["']?\s+(wait-user|ask)\b|\$\{?DW\}?["']?\s+(wait-user|ask)\b/
 /** Tools that exist to wait: for the user, for a timer, for a background task. */
@@ -625,10 +625,10 @@ export function classifyTool(tool: string, input: Record<string, unknown>): Tool
     const command = text('command')
     // A wait in the background returns at once: the agent goes on working
     if (input.run_in_background !== true && WAIT_COMMAND.test(command)) return 'waiting'
-    return SKILL_COMMAND.test(command) ? 'skill' : 'other'
+    return SKILL_COMMAND.test(command.replace(MARKETPLACE_INSTALL, 'repository/desktop-walkthrough')) ? 'skill' : 'other'
   }
   const target = text('file_path') || text('path') || text('notebook_path')
-  if (SKILL_FILE.test(target)) return 'skill'
+  if (SKILL_FILE.test(target.replace(MARKETPLACE_INSTALL, 'repository/desktop-walkthrough'))) return 'skill'
   // Looking at a file outside the skill says nothing about what the agent is busy with
   return QUIET_TOOLS.has(tool) ? undefined : 'other'
 }
@@ -1730,6 +1730,8 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    // A queued Prompt can need several writes to clear Stop. Keep newer narration ahead of this turn.
+    const endedAt = Date.now()
     const done = await next(e)
     if (e.agentId === undefined) {
       const queued = S.queuedPrompt
@@ -1755,8 +1757,10 @@ export const register: Register = on => {
         }
       }
       if (await isActive($)) {
-        await syncToolRunning($, await paths($))
+        const p = await paths($)
+        await syncToolRunning($, p)
         await writeState($)
+        await $.fs.write(p.bridge + '/idle-since', String(endedAt)).catch(() => undefined)
         await syncFeed($).catch(() => undefined)
       }
       // The request that carried the rules may be the turn's last, with no command after it: the record on file,

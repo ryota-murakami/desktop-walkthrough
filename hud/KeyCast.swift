@@ -180,7 +180,7 @@ final class KeyCast {
     ///
     /// @param animated - True when a new line pushes the others up (they slide, unless "Reduce motion" is on).
     private func layout(animated: Bool) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = NSScreen.main else { return }
         let sizes = lines.map { line -> NSSize in
             let size = line.label.fittingSize
             return NSSize(width: ceil(size.width) + KeyCast.padding.width * 2, height: ceil(size.height) + KeyCast.padding.height * 2)

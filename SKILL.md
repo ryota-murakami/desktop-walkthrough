@@ -8,18 +8,17 @@ argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 
 The user watches the screen, not the chat. Every action is visible, announced before it happens, and checked after. GUI primitives come from the `agent-desktop` skill; this skill adds the HUD, the safety checks and the rhythm.
 
-`DW` is `scripts/dw` in this plugin's folder (`~/.claude/skills/desktop-walkthrough` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
+`DW` is `scripts/dw` in this plugin's folder (`${CLAUDE_PLUGIN_ROOT}` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
 
 Argument `clear`: run `$DW clear` (closes the HUD, the agent-desktop session and the idle terminals it opened). If closing a window needs a demonstration, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying. Report the result and stop.
 
 ## The HUD
 
-Each surface has one job. Put each thing on the surface that fits it.
-
 | Surface | It says | You drive it with |
 | --- | --- | --- |
 | Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; the bar shows what they said last, and a stretch of other work needs a `$DW say` of its own |
 | Explainer panel | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` |
+| Caption | an orange frame with one sentence beside the target, no buttons | `$DW say --near X,Y,W,H` |
 | Note popup | a few sentences beside the thing they explain | `$DW note` |
 | Prompt card | a question or text to read, with actions and feedback buttons | `$DW ask`, `$DW wait-user` |
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
@@ -32,50 +31,53 @@ Each surface has one job. Put each thing on the surface that fits it.
 
 ## Start
 
-1. Run `$DW doctor` and fix what it finds in the environment (a tool's install, a permission) before working around it; check the tool's docs and issue tracker first, workaround only if repair fails.
-2. Before showing the HUD, ask in chat (`AskUserQuestion`) how the walkthrough explains, the options in this order: **「Prompt card で補足しながら実演」** (no pages: the section's flow on the bar, each step's reason in a Note beside what you operate, a few sentences on a Prompt card), **with pages** (for what cannot be understood without reading: hard code, a design, mathematics), **bar only** (bar narration only, e.g., install/setup; skip pages, notes, and `$DW stage` unless asked later). Recommend the first unless the subject needs reading or is a setup. Skip on `$DW resume` or if already specified.
-3. `$DW start --name <name>`, in a call of its own, launches the HUD, names the record and prints the environment: the chat window (never send input there), the input method, the focused window and the bridge state. When the bridge is not loaded, do what that line says, then carry on. The rest of the rules arrive as one message right after (this Mac, the user's projects, past failures, the HUD, page markup, records, the Handout, the debugger, `agent-desktop`); act only once you have them. The `rules:` line says they are on their way, already in the conversation (a second walkthrough gets no second message while they are), or yours to read with `$DW rules` (no bridge). A command refused for the rules says what to do. A paused walkthrough: `$DW resume <name>`.
-4. Discover, never assume: `$DW windows` for window ids (they change on every relaunch), the app's own keymap or menu bar for shortcuts, the tutorial's real text for what to type. Read the screen before asking the user for a fact it already shows (a verified domain, an account name), and move through an app's own navigation instead of guessed URLs.
-5. Keep watched windows on one desktop (open new ones there). Show code beside UI with `$DW layout <editor> <app>`. When the user chose pages and the walkthrough teaches why (codebase, design, framework), `$DW stage <app window>` puts app left, explainer right, and bar below the app. When they chose no pages, do not `$DW stage`. Respect any later user rearrangement.
-6. With pages, put the first page in front of the user within the first minutes (what will happen, in what order, how to steer); credentials, snapshots and helper scripts are prepared while they read. Without pages, start the first section: the bar says the section's flow.
+1. Before showing the HUD, ask in chat (`AskUserQuestion`) how the walkthrough explains, the options in this order: **「Prompt card で補足しながら実演」** (no pages: the section's flow on the bar, each action's reason in a Caption beside its target, a few sentences on a Prompt card), **with pages** (for what cannot be understood without reading: hard code, a design, mathematics), **bar only** (bar narration only, e.g., install/setup; skip pages, notes, and `$DW stage` unless asked later). Recommend the first unless the subject needs reading or is a setup. Skip on resume or if already specified.
+2. Your first shell call is `$DW go "<name>"` alone. Use the requested record name or the subject of the request. It starts a record or restores the named one and checks the environment in the background. Do not list folders, run the doctor, inspect code or prepare the demo first. The `rules:` line tells you when the rules arrive or what to read with `$DW rules`. Wait for them before acting. Never send input to the chat window.
+3. For a new walkthrough with pages, the **second command** is `$DW explain intro.md`. Write this short first page from the request alone. No `windows`, `stage`, `front`, `step`, `say` or code lookup until that page is on screen. Say what will happen, in what order and how to steer. Save the detailed explanation for later pages. On resume, use the `resume:` line. If absent, read the record's README for where to continue. Without pages, start the first section with its flow on the bar.
+4. When asked to wait after each page, **open the reading card as soon as that page renders**. If the next page is still unknown, run `$DW wait-user --read "Read this page" --until-answered` in the background. Do not delay the card to research or draft later pages. Attach `--then` only for a ready step.
+5. While the user reads, prepare in the background. Leave GUI setup for a demonstration. Fix `go` warnings before the affected step. Use `$DW doctor` for details. Check the tool's docs and issues before a workaround.
+6. After the introduction, discover, never assume: `$DW windows` for window ids (they change on every relaunch), the app's own keymap or menu bar for shortcuts, the tutorial's real text for what to type. Read the screen before asking the user for a fact it already shows (a verified domain, an account name), and move through an app's own navigation instead of guessed URLs.
+7. Keep watched windows on one desktop (open new ones there). Show code beside UI with `$DW layout <editor> <app>`. When the user chose pages and the walkthrough teaches why (codebase, design, framework), `$DW stage <app window>` puts app left, explainer right, and bar below the app. When they chose no pages, do not `$DW stage`. Respect any later user rearrangement.
 
 ## Each step
 
-1. **Announce the section.** Begin each section with `$DW step "<section>" --flow "ダウンロード → 並べ替え → アップロード → 取り込み → 確かめる"`, using the whole flow of that section in Japanese. Keep it on the bar while you explain the steps beside their targets. A card temporarily covers it. For a stretch of investigation or other work, say what you are doing with `$DW say` in one line. After two minutes the bar returns to the flow. Tool calls leave the line alone. In zsh, `set -- $var` does not split words. Quote every expansion you pass to `$DW say`.
-2. **Announce the step beside what you operate**, before the action: `$DW note "<one to three sentences: what, and why>" --anchor X,Y,W,H --title "<the step, in the flow's words>"`. `X,Y,W,H` is the element's bounds, or read from a screenshot. The next Note, on the next element, replaces this one. With bar only, or with nothing beside the step, `$DW say` that step instead. Notes, bar lines and tool-call descriptions are in Japanese, one line on the bar. A tool that only reads, or any tool while a question is open, leaves the bar as it is. Say when you investigate or repair the app you are showing: no silent stretches.
-3. **Demonstrate.** Prepare everything first. After a reply, announce with `$DW say`. Run `$DW act "<what you will show>"` on its own. The user presses 実演を始める on the Prompt card for this demonstration only. On success, bring the target forward (`$DW front <window>`) and do the actions promptly. Leave research, writing and reading for later. Run `$DW act --end` immediately after the last action. A wait, Stop, a message or turn end also gives the Mac back. 今はしない ends the request. Never treat a late reply as permission.
+1. **Announce the section.** Begin each section with `$DW step "<section>" --flow "ダウンロード → 並べ替え → アップロード → 取り込み → 確かめる"`, using the whole flow of that section in Japanese. Keep it on the bar while you explain the steps beside their targets. A card temporarily covers it. For a stretch of investigation or other work, say what you are doing with `$DW say` in one line. After two minutes the bar returns to the flow. Tool calls leave the line alone. In zsh, `set -- $var` does not split words. Quote every expansion you pass to `$DW say`. A tool that only reads, or any tool while a question is open, leaves the bar as it is. Say when you investigate or repair the app.
+2. **Get approval.** Prepare everything first. After a reply, announce with `$DW say`. Run `$DW act "<what you will show>"` on its own. The user presses 実演を始める on the Prompt card for this demonstration only. 今はしない ends the request. Never treat a late reply as permission.
+3. **Demonstrate.** On success, bring the target forward (`$DW front <window>`). Before each action put the explanation beside the element with `$DW say --near X,Y,W,H "<what and why>"` (the cell or button's bounds in screen points from top left). Wait for success before clicking. This Caption stays through the action. Repeat at the next target with fresh bounds. Keep the Status bar to one line of state. Use Japanese for the Caption, Notes, bar and tool-call descriptions. Keep the sentence within 70 characters. Plain `$DW say` clears the Caption. Leave research, writing and reading for later. Run `$DW act --end` immediately after the last action. A wait, Stop, a message or turn end also gives the Mac back.
 4. **Check** the result against what was expected, then say what happened and what it means (the request sent, the code that ran, the rule being taught): a Note beside the result, or one line on the bar; the rest on a page when the user chose pages.
 
 ## Explain
 
-Explain in the flow, where the user looks, on the first of these that fits:
+Use the first that fits.
 
-1. **A step's what and why**: the Note beside what you operate (Each step, 2).
-2. **A few sentences to read before you go on** (what the section showed, what comes next): a Prompt card, `$DW wait-user --read "<the sentences>"`. The card wraps the text and its height is capped at four line-heights (`lineHeight * 4` in `hud/AskPrompt.swift`), so the rest is cut. It waits until 次へ.
-3. **What cannot be understood without reading** (hard code, a design, mathematics): a page, only when the user chose pages (Start, step 2). Choose by where the thing to read is.
+1. **An action's what and why**: a Caption (Each step, 3). For more detail beside the result use `$DW note "<one to three sentences>" --anchor X,Y,W,H --title "<step>"`.
+2. **A few sentences before moving on** (what the section showed, what comes next). Run `$DW wait-user --read "<the sentences>"`. The Prompt card wraps, cuts after four lines and waits for 次へ.
+3. **Hard code, design or mathematics** that needs reading. Use a page only if the user chose pages.
 
-**The reasoning is the thing to read: a page.** Write Markdown to a file (anywhere: every page is kept in the record) and run `$DW explain <file.md>`. It becomes a numbered page with tables, highlighted code, ` ```mermaid ` diagrams, `<details>` for optional depth and links that open in the browser or the IDE; the panel keeps the earlier pages, so the user can go back while you move on.
+Link each implementation and file range the reader needs in a Note. Use full commit SHAs, e.g. `` [`check()`](https://github.com/acme/shop/blob/<sha>/src/Rule.php#L10-L21) `` and `[Rule.php:57–60](…#L57-L60)`. Hover for a Code preview. Only the reader presses an editor icon. For dependencies pass `--local "<same URL>" "<file>"` per file to `$DW note` or `$DW explain`. Relative paths start in the current directory. Fix reported misses. Use `--code` to mark lines in a demonstration.
 
-- One page, one idea, written for the user's level: what it is for, why it is built this way, what would break without it. Up before the action it explains, and `$DW say` which page to read. Announce the section once, before its first page, with the `--flow` command in **Each step**. Repeating `$DW step` starts a new run. A later correction: `$DW explain <file.md> --page N`.
+**Pages.** Write Markdown anywhere and run `$DW explain <file.md>`. The record and panel keep numbered pages with tables, highlighted code, ` ```mermaid ` diagrams, optional `<details>` and links to the browser or IDE.
+
+- Explain one idea at the user’s level. Give its purpose, design and what breaks without it. Show the page before the action. Say which page with `$DW say`. Announce the section once with `--flow` before its pages. Repeating `$DW step` starts a new run. Correct with `$DW explain <file.md> --page N`.
 - A diagram for a sequence, a relation or a before/after: under it, the real screen and commit-permalink links, same numbers and colours. Fix what `$DW explain` reports, then `--replace`.
 - After a code block or a code link, a ` ```values ` block: values from a run, else tests or seeds, else domain-shaped; never `foo`/`bar`/`123`.
 - Words that only make sense on the HUD (「右の画面で」) go between `<!-- hud-only -->` and `<!-- /hud-only -->`, each marker on its own line at column 0.
 - The panel takes no keyboard focus. A new page and `$DW explain --show` put it in front, `--back` puts it behind the app's window, `--hide` closes it.
 
-**Something in the app is the thing to read (code in an editor, a row in a table): a selection and a note.**
+**A selection and a Note.** When the user reads in the app, such as code in an editor, follow these steps.
 
-1. When the user chose pages, add the long page behind the app, for when they want the depth: `$DW explain <file.md> --back`. When this step was given a long page to put on screen, do that. When they chose no pages, there is no page.
-2. Bring the app's window to the front (`$DW front <window>`).
-3. Code in a JetBrains IDE: `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` opens the file, selects the lines, moves the keyboard out of the editor and anchors the note to them. Anything else: select it, then `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"`, the selection's rectangle on screen in points from the top-left (an element's bounds, or read from a screenshot). The note shows the lines `dw` marked, never a count of yours.
+1. With pages, show the full explanation behind the app with `$DW explain <file.md> --back`. Include any supplied page. Without pages, skip this.
+2. During a demonstration, bring the app forward with `$DW front <window>`.
+3. In JetBrains IDEs, `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` opens the file, selects the lines, moves focus out of the editor and anchors the Note. Let `dw` show the lines it marked. Elsewhere, select the target and run `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"` with its bounds in points from the top left.
 4. The bar only says where to look.
 
-One selection and one note per idea: move both as the explanation moves. A new note or a new page replaces the note.
+Use one selection and Note per idea. Move both as you go. A new Note or page replaces the current Note.
 
 **Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. The note then shows the steps so far above its text, the current one highlighted, and the user presses an earlier step to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
 
 **Answer on the HUD.** In Claude Code the Mirror's Answers area shows your text. Answer a question in text first, in two to five sentences, before any command. Start with what you understood. If you must check something, say what, then check it. Give the verified result in text before waiting again. Include what you did or declined and why, and link each Issue or PR by number and exact title in Markdown, e.g. `[Issue #127 Status bar](https://example.org/issues/127)`. A line on the bar alone is too short. In Antigravity show the answer in a Note with `$DW note <answer.md> --keep`.
 
-A question about code marks that code too: save the pasted lines to a file, say on the bar which file opens, then `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`; the editor changes to that file. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
+For code questions, save the pasted lines. Announce the file, get `$DW act` approval, run `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`, then `$DW act --end`. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
 
 Never coin analogies or rewordings on the bar, pages, or notes (e.g. calling a shared callee 「合流」). Use exact names from code and official docs, and state inputs, outputs, and behavior.
 
@@ -100,14 +102,15 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | --- | --- | --- |
 | 0 | the first answer (続ける, 次へ, 完了しました) | go on; after a step of the user's own, check the result on screen |
 | 1 | the second answer (キャンセル, できない・中断) | Ask on the HUD what they need |
-| 75 | still unanswered, or the demonstration was interrupted | for a question use `$DW ask --wait` or `$DW wait-user --wait`. Read any new message. A new demonstration needs its own `$DW act` |
+| 75 | still unanswered, or typing interrupted a step or demonstration | for a question use `$DW ask --wait` or `$DW wait-user --wait`. Read any new message. A new demonstration needs its own `$DW act` |
 | 76 | a HUD message was queued while the question was open (may be unconfirmed if ack timed out) | if the message reached the session, read and answer it first; otherwise check `bridge/errors.txt` or ask on the HUD. Resume an open question with `$DW ask --wait` or `$DW wait-user --wait`. A demonstration request closes. Run `$DW act` again for fresh approval |
-| 77 | the card of an `--until-answered` wait is gone (another `dw start`, `dw end`, or a newer card took its place) | do not wait for it again; go on from what the HUD shows now |
+| 77 | the card of an `--until-answered` wait is gone (another `dw go`, `dw end`, or a newer card took its place) | do not wait for it again; go on from what the HUD shows now |
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
 
-- A wait that may outlast a foreground call lists the record's `README.md` append first, before any `$DW` line (`printf '%s\n' '<note>' >> "<record>/README.md"`), then the wait as the last command of a background task (`$DW wait-user --read "…" --until-answered`), with nothing after it. It has no time limit; the task's exit status is the answer. Read it in a call that does nothing else, then act. After a 76, `$DW wait-user --wait --until-answered`. Once it runs, end the turn.
-- A walkthrough runs in a session of its own; on Claude Code `$DW effort` sets how hard you think during it (`medium` by default).
+- Before a long wait, append to the record's `README.md` before any `$DW` line (`printf '%s\n' '<note>' >> "<record>/README.md"`), then run `$DW wait-user --read "…" --until-answered` last in a background task. It has no time limit; the task's exit status is the answer. Read it in a call that does nothing else, then act. After 76, resume an open card with `$DW wait-user --wait --until-answered`. Once it runs, end the turn.
+- Only for a ready step, append `--then note …` (no `--code`), `--then explain …` or `--then pause …`. 次へ starts it without taking the Mac. A new card, Stop, typing or a message interrupts it. Check the result. For a Pause, 3 means still running after 60 s. On 4, check the reported line or shorten the Note.
+- Run a walkthrough in its own session. In Claude Code `$DW effort` sets how hard you think during it (`medium` by default).
 - The Status bar shows when a Prompt card press leaves the HUD and when it arrives. Your first tool call completes its line. If the Prompt card stays open, follow the feedback rule above. Once it closes, acknowledge the press with a quick `$DW say` before any long preparation.
 
 ## Rules for acting
@@ -116,7 +119,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 - **Input goes to a verified target.** Prefer addressed delivery (an element ref, a window id). Keys and coordinates go to whatever is focused, so use `$DW press <combo> --in <window>` and `$DW click-xy X,Y --in <window>`, which refuse when focus is elsewhere. `$DW press` also shows the keys on the key display, so the user sees that a shortcut did it and which one; a key sent another way is shown with `$DW keycast "<combo>"`. Before typing into a popup or dialog, confirm it is open. With an input method active, enter text by ref or clipboard. A click by ref does not move keyboard focus. Follow it with a ref action (`set-value`, `check`) or click physically. Chain a physical action to the command that proves its target is there with `&&`.
 - **Click a pixel from the window.** Run `$DW shot <w-ID>` and read the target pixel from the PNG it prints. Keep its `.json` beside it. Use `$DW click-xy --shot <png> X,Y --in <w-ID> --expect "<AX name>"` with the pixel as read. The shot has no shadow. `dw` scales each axis to window points and adds the current origin. If the name differs, `dw` reports the element and stops. Omit `--expect` only when the element has no accessible name. Take another shot after any change to the view.
 - **One visible action at a time.** A tight stretch does not batch them. Read the output before the next, text as well as the exit status. No `for` or `while` over GUI actions, no `;` between `dw` commands, and no `dw` output sent to `/dev/null`. A `&&` still only ties one physical action to the command that proves its target is there. Before **each** paste or typed key sequence, run `$DW ad snapshot --surface focused --window-id <w-ID>` and read which element has the keyboard. In a spreadsheet, check that the sheet has focus and the selected cell is the one you mean. The Name Box can show the right address while it still has the keyboard. If either check fails, send nothing.
-- **Commands never block the session.** `$DW term open` once, then `$DW term run "<cmd>"` and `$DW term check [seconds]`: it answers RUNNING, OK or FAILED with the exit status. Servers and watchers stay RUNNING in their own terminal (`-n server`). Read the result before the next step. A foreground tool call returns within about 100 seconds; anything longer (watching a deploy, a wait for the user) runs as a background task and reports back when it ends. A wait lasts as long as the thing waited for.
+- **Long commands.** During a demonstration, `$DW term open` once, then `$DW term run "<cmd>"`. End the demonstration. Use `$DW term check [seconds]` while waiting. It answers RUNNING, OK or FAILED with the exit status. Servers and watchers stay RUNNING in their own terminal (`-n server`). Read the result before the next step. Run waits over 100 seconds as background tasks.
 - **Results are compared, not assumed.** A saved file is diffed against its source, a clipboard against the text it should hold, a form submission against the database or the next page, and each browser window against the account it should be signed in as.
 - **Demonstrate with the GUI, verify with anything.** The steps being taught go through the apps. Reading files, a database or an HTTP status to confirm a result is fine; say that it is a check.
 - **A web app's API call, DOM or component rendering is shown in the browser's DevTools** (Network; Elements; React DevTools), the panel open before the action. A Note says where to look, never a copy of the values.
@@ -127,11 +130,11 @@ The exit status is the answer, of these commands and of every `dw` command that 
 
 ## Pause or finish
 
-Every walkthrough is recorded as it runs; what you add by hand is the record's `README.md`.
+`dw` records each walkthrough. You write the record’s `README.md`.
 
 **Finish.** Write in the record's README what a repeat needs: the starting state, the chapters with what each one proves, the cleanup. Remove temporary files and sample data you created, list what you left on purpose (uncommitted changes, test records), `$DW clear` (`$DW end` keeps the terminals), and summarize what was demonstrated.
 
-**Pause** (the user stops before the end: tired, out of time). The walkthrough is paused, not finished. Write the resume point in the record's README (the last step done, the next page, what the environment looked like), put the user's environment back the way an ordinary working day expects it (branch, data, services) or list exactly what stays changed, remove credentials you fetched, then `$DW clear`.
+**Pause.** If the user stops early, append `## Resume` to the record’s README with the last step, next page and state of the environment. Restore their working environment (branch, data, services) or list what stays changed. Remove credentials you fetched, then run `$DW clear`.
 
 ## Handout
 

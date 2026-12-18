@@ -9,13 +9,18 @@ For when the user asks about the HUD, when something on it is missing or out of 
 | Status bar | what you are doing right now, in one line | The Prompt card's question takes priority over narration. Otherwise the latest `$DW step` or `$DW say` shows for 120 seconds, then the section flow replaces it if present. Without a flow the sentence stays with its age mark | drag it, resize it, put it under the menu bar with Default Layout (settings → Layout) and take it out again with `解除（前の配置に戻す）` in the same menu |
 | End of the bar and screen border | whose turn the Mac is (see below) | `$DW act "<what to show>"` and `$DW act --end` | press stop |
 | Explainer panel | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` | page back, zoom, copy selection (Command-C), mark blocks read, raise via book button |
-| Note popup | a few sentences, a short list or a snippet, in Markdown, beside the thing they explain, with the lines of code it is about (`L53-59`, 「未確認」 when the IDE did not read them back). The anchor is the element's bounds, or a rectangle read from a screenshot, in points from the top-left. The popup prefers a side with room. If no side fits its minimum size, it can overlap the selection to stay on screen. Answers shown with `--keep` stay, as rows of the same panel: the newest open, the others folded to their headers; a note shown with `--step` has a Stepper above its text (the steps of the run so far in running order, the current one highlighted, the planned ones to come) | `$DW note`, `$DW note --keep`, `--code`, `--step` | drag by a header, press a folded header to open that note in its place, copy, press 理解した or × (closes that note alone; the newest left opens); on a Stepper, press an earlier step to read it again and 現在のステップ N に戻る to come back (理解した is for the Note's own step only: the step the Note was written for, which after `--replace` is not the current one) |
-| Code preview | the code a link to the lines points at, beside the explainer | nothing: `$DW explain` reads the code as it builds the page | hover link, scroll, copy linked lines via header button, drag-select (auto-scrolls) + Command-C, pin, drag, close, toggle in settings |
+| Note popup | a few sentences, a short list or a snippet, in Markdown, beside the thing they explain, with the lines of code it is about (`L53-59`, 「未確認」 when the IDE did not read them back). Hover a linked name or file range for its Code preview. The anchor is the element's bounds, or a rectangle read from a screenshot, in points from the top-left. The popup prefers a side with room. If no side fits its minimum size, it can overlap the selection to stay on screen. Answers shown with `--keep` stay, as rows of the same panel: the newest open, the others folded to their headers; a note shown with `--step` has a Stepper above its text (the steps of the run so far in running order, the current one highlighted, the planned ones to come) | `$DW note`, `$DW note --keep`, `--code`, `--step` | drag by a header, press a folded header to open that note in its place, copy, press 理解した or × (closes that note alone; the newest left opens); on a Stepper, press an earlier step to read it again and 現在のステップ N に戻る to come back (理解した is for the Note's own step only: the step the Note was written for, which after `--replace` is not the current one) |
+| Code preview | linked code beside the Explainer or Note. Buttons below the code show the running editors, last used first, when the file exists locally | `$DW explain` and `$DW note` read the links. For dependencies add `--local "<GitHub blob URL>" "<file>"` per file | hover a link, scroll, copy linked lines via header button, drag-select (auto-scrolls) + Command-C, pin, drag, close, toggle in settings. Press an editor icon to open the file at the first linked line or its unique new location. If the match is uncertain the Status bar warns and the editor opens at the original line |
+| Caption | one sentence beside the cell or button, in an orange frame | `$DW say --near X,Y,W,H "<one sentence>"` during a Demonstration | click and type through it. It has no buttons |
 | Prompt card | a question, or a few sentences to read (the text wraps, and its height is capped at four line-heights, `lineHeight * 4` in `hud/AskPrompt.swift`, cutting the rest), its actions and feedback buttons (a reading card offers 次へ, 質問, 読んでいます and Playground) | `$DW ask`, `$DW wait-user` | answer, give feedback (Playground: off to try things in their own editor; its button keeps the time of the press), park at screen edge (click strip or hand button to open), tuck behind explainer (click explainer), toggle or summon to current desktop with hand button |
 | Delivery line | that a press is on its way, then that it arrived | nothing: your first action after a press completes it | |
 | Key display | the keys you send, large at the bottom-left corner of the screen for a few seconds (⌘V, ⇧↓ ×3) | `$DW press`; `$DW keycast` for a key sent another way | switch it off in the settings |
 | Mirror | the conversation (Claude Code TUI redraw, or Antigravity step transcript) with the Input box under it | nothing: the bridge fills it | write to you (Return sends, Shift+Return breaks the line); Esc in the empty box after 質問 returns the keyboard, otherwise it stops your turn; Esc on text marks it (`もう一度 Esc で消去`), a second Esc clears it and Command-Z brings it back |
 | Answers area | the last five Answers in the Mirror, with links and delivery state | reply in text before the next wait | open an Answer, read it, follow links, close it and undo for six seconds |
+
+## Caption
+
+After approval, read the element's current bounds in screen points from the top left. Run `$DW say --near 210,350,84,26 "この列で金額順に並べ替えます"` and wait for success before clicking that cell. The Status bar keeps its one line. The Caption shows just the sentence (up to 70 characters). It stays there through the action. Use fresh bounds and another `--near` for the next target. If the Caption cannot fit, check the target and shorten the sentence before retrying. Plain `$DW say` and the end of the Demonstration clear it.
 
 ## Questions from the Mirror
 
@@ -31,13 +36,13 @@ Only the status bar and screen border show on every Space; other surfaces stay o
 
 ## Whose turn the Mac is
 
-The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `<Agent> using Mac` (`Claude` or `Antigravity`) beside 停止 and a blue border surrounds each screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
+The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `<Agent> using Mac` (`Claude` or `Antigravity`) beside 停止 and a blue border surrounds the screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
 
-The user has the Mac while the agent narrates or prepares. `<Agent> preparing` means other work or thinking after a step in this turn. The other badges read 待機中 (waiting), スキル更新中 (editing this skill), 考え中 (thinking) and その他作業中 (other tool).
+The user has the Mac while the agent narrates or prepares. During a step started by 次へ (`dw wait-user --read … --then …`), 停止 stays available until the step ends. The step leaves focus alone. `<Agent> preparing` means other work or thinking after a step in this turn. The other badges read 待機中 (waiting), スキル更新中 (editing this skill), 考え中 (thinking) and その他作業中 (other tool).
 
 ## A draft in the Mirror
 
-The Input box keeps the Draft when it loses focus. The user can approve a demonstration with the Draft in place. Only the live card releases the keyboard and the Draft's hold. Returning to the Input box ends permission. The Status bar, pages, Notes and Prompt cards remain available while the user types. A Draft left for 30 seconds or restored at launch shows a dot on the Mirror button. The Mirror stays visible while the Input box has the keyboard. Hiding the HUD gives the keyboard back.
+The Input box keeps the Draft when it loses focus. The user can approve a demonstration with the Draft in place. Only the live card releases the keyboard and the Draft's hold. Returning to the Input box ends permission. The Status bar, pages, Notes and Prompt cards remain available while the user types. A Draft left for 30 seconds or restored at launch shows a dot on the Mirror button and an invitation to return at the end of the Status bar line. The Mirror stays visible while the Input box has the keyboard. Hiding the HUD gives the keyboard back.
 
 The Input box is the HUD's own, at the Mirror's foot (issue 98), under the page and under the feed alike. Return sends; Shift+Return, Option+Return, or a `\` right before Return break the line; a Return that confirms a conversion of the input method never sends, and neither does a Return that is held or a new line a dictation tool asks for without the key (it breaks the line). Esc on text marks all of it and a second Esc within 3 s clears it (Command-Z brings it back, also after Up showed the history); Esc in an empty box stops your turn, or gives the keyboard back when no turn runs. Up and Down in an empty box recall the Prompts sent from it. The row under the text names the keys and says what happened: `送信しました`, `送信できませんでした · ⏎ でもう一度` (the text stays; a Prompt the Bridge could not hand to the session comes back into the empty box under the same words, and the bar says it did not arrive), `変換中 · ⏎ で確定`, `\ の直後 · ⏎ で改行 · 送信はボタン` (the caret stands right after a backslash), `下書きを復元しました`, `下書きを保存できませんでした`. What the next key does is said before a failure: a composition, the wait for the second Esc, a Return that breaks the line. A message that begins with `/` (a file's path pasted first) reaches an idle session behind `[HUD] `: the session would take the bare text for a command of its own. The box shows 3 to 12 lines by its text; the grip over it makes it taller (a double click gives the height back to the text; the height stays after a restart of the HUD, in `mirror-input-height`). In a low Mirror it gives way to the conversation down to one line, and a zoom the Mirror is too low for makes the Mirror taller, downward from its header; Default Layout, chosen or turned off, leaves it that tall. The Draft is kept in `mirror-draft.txt` in the state folder and comes back after a restart of the HUD; a Draft that came back holds nothing. While the input method composes, the file holds what is confirmed so far (the whole text from before while committed text is converted again). A Draft over 1 MB is not written (`下書きを保存できませんでした`): the file keeps the last text that fit. `dw` never changes it.
 
@@ -53,8 +58,160 @@ Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the op
 
 ## Layouts
 
-In Default Layout on the primary display (the line `$DW start` prints ends with `status bar under the menu bar`), the bar stays under the menu bar and both `$DW stage` and `$DW layout` start windows below it down to the Dock (on another display, windows place as before and the bar stays there).
+In Default Layout the bar stays under the menu bar. During a demonstration, `$DW stage` and `$DW layout` place windows between the bar and the Dock.
 
 During a demonstration, `$DW front`, `$DW term open`, `$DW term run`, `$DW code`, `$DW note --code` and `$DW debug attach` fit the window they show between the bar and the Dock on that display. Windows already clear of both edges keep their frames. 解除 stops this adjustment and leaves app windows where they are.
 
 The user turns Default Layout off with settings → Layout → `解除（前の配置に戻す）`: the bar, the Explainer, the Mirror and a Prompt card they placed go back where they were before the layout was applied, the bar says `Default Layout を解除しました（設定 → Layout）`, and `$DW stage` and `$DW layout` use the whole screen again. Surfaces without a saved frame move to their defaults at the same time. If the bar says `前の配置に戻せませんでした`, fix the named file and choose 解除 again. The menu keeps it enabled until the retry succeeds.
+
+<!-- navigation: generated -->
+## Navigation
+
+Angle brackets stand for current values. Shortcut hints disappear when the shortcut is off.
+
+### Status bar
+
+| State | Place | Next move |
+| --- | --- | --- |
+| starting | 準備中… | None — The agent proceeds without a press |
+| narration | &lt;sentence> | None — The agent proceeds without a press |
+| flow | &lt;section> | None — The agent proceeds without a press |
+| aged | &lt;sentence> &lt;age> | None — The agent proceeds without a press |
+| wholeLine | &lt;sentence> | ⌄ (全文を表示) |
+| askOpen | &lt;icon> 確認待ち：&lt;question> | （HUDの &lt;ok>／&lt;no> で答えてください） |
+| waitUserOpen | &lt;icon> あなたの番：&lt;step> | （終わったらHUDの「&lt;ok>」） |
+| answered | ✅ 「&lt;label>」と答えました。エージェントが次を準備しています… | None — The agent proceeds without a press |
+| paused | ⏸ 「&lt;label>」と答えました。エージェントは止まって待っています | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| chatQuestion | 💬 チャットで質問しています。 | &lt;app> で答えてください |
+| stopped | 停止しました。ミラーの入力欄からメッセージを送ると再開します | 解除 (停止を解除) |
+| stopPending | 停止を送信中です。もう一度押すと再送します | 停止中… (停止を再送) |
+| typing | 入力中：Enter で送信。画面操作は待機中です | Enter |
+| draftWaiting | ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（&lt;shortcut> で戻る） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| draftLeft | ・ミラーに書きかけがあります（&lt;shortcut>） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| sending | 「&lt;label>」を送信中… | None — The agent proceeds without a press |
+| delivered | 「&lt;label>」が &lt;app> に届きました。応答を待っています… | None — The agent proceeds without a press |
+| late | 「&lt;label>」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください） | チャットも確認してください |
+| notSent | 「&lt;label>」を送れませんでした。もう一度押してください | もう一度押してください |
+| retrying | 「&lt;label>」を送れませんでした。自動で再送します | None — The HUD retries the saved answer |
+| restored | 「&lt;label>」を送れませんでした。入力欄に戻しました。Enter で再送 | Enter |
+| keptDraft | 「&lt;label>」を送れませんでした。下書きはそのままです。履歴から再送できます | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| cardFailed | 「&lt;label>」を送れませんでした。ミラーから伝えてください | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| layoutApplied | Default Layout を適用しました（設定 → Layout） | slider.horizontal.3 (設定) |
+| layoutTurnedOff | Default Layout を解除しました（設定 → Layout） | slider.horizontal.3 (設定) |
+| layoutRestoreFailed | 前の配置に戻せませんでした（&lt;file>）。設定 → Layout からもう一度 解除 できます | slider.horizontal.3 (設定) |
+| noteClosedNotice | 古いメモ「&lt;title>」を閉じました | None — The oldest Note has closed |
+| waitingIdle | エージェントは待機中です。ミラーからメッセージを送れます（&lt;shortcut>） | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| preparedStep | 次の手順を実行中です。停止で中断できます | 停止 (エージェントを停止) |
+| performing | &lt;agent> using Mac | 停止 (エージェントを停止) |
+| caption | &lt;sentence> | None — A Caption follows the Demonstration |
+| preparing | &lt;agent> preparing（&lt;shortcut> で停止） | エージェントを停止 |
+| compactPreparing | その他作業中 | エージェントを停止 |
+| other | その他作業中 | None — The agent proceeds without a press |
+| thinking | 考え中 | None — The agent proceeds without a press |
+| skillUpdating | スキル更新中 | None — The agent proceeds without a press |
+| waiting | 待機中 | bubble.left.and.text.bubble.right (ミラーを表示／隠す) |
+| answerPreparing | 質問の回答を準備中 | ミラーの回答欄 |
+| answerArrived | 回答が届きました | ミラーの回答欄 |
+
+### Explainer panel
+
+| State | Place | Next move |
+| --- | --- | --- |
+| none | None — No content is on screen | None — No content is on screen |
+| loading | &lt;page>/&lt;total> &lt;title> | 読み込み中… |
+| page | &lt;page>/&lt;total> &lt;title> | chevron.right (次の解説) |
+| last | &lt;page>/&lt;total> &lt;title> | chevron.left (前の解説) |
+| single | 1/1 &lt;title> | 次へ |
+| allRead | &lt;read>/&lt;total> | 次へ |
+| renderError | この図は描けませんでした。下は元の文です | chevron.right (次の解説) |
+| librariesMissing | 表示の部品が足りないため、文のまま表示しています | chevron.right (次の解説) |
+| closed | None — No content is on screen | book (解説パネルを表示／隠す) |
+| coveredByApp | None — No content is on screen | book (解説パネルを表示／隠す) |
+| cleared | None — No content is on screen | None — No content is on screen |
+| celebrate | &lt;banner> | None — The banner leaves by itself |
+
+### Note
+
+| State | Place | Next move |
+| --- | --- | --- |
+| shown | &lt;title> | 理解した |
+| stepper | ステップ &lt;current>/&lt;total> | &lt;step> |
+| stepperEarlier | ステップ &lt;step> を表示中 | 現在のステップ &lt;current> に戻る |
+| stepperSelectionElsewhere | エディタの選択はステップ &lt;selection> のまま | &lt;step> |
+| stepperFolded | ステップ &lt;current>/&lt;total> | &lt;from>〜&lt;to> を表示 (ステップ &lt;from> から &lt;to> を表示) |
+| stepperExpanded | ステップ &lt;current>/&lt;total> | たたむ |
+| folded | &lt;title> | chevron.right (メモを開く) |
+| understood | ✓ 理解 | None — The Note is already understood |
+| cut | &lt;title> | ↓ 続きがあります |
+| codeLink | &lt;link> | Code preview |
+| editorLocationUnconfirmed | 手元のコードと一致する位置を確認できません。リンクの &lt;line> 行目を開きます | Code preview |
+| codeLinkUnverified | &lt;lines> 未確認 | 理解した |
+
+### Prompt card
+
+| State | Place | Next move |
+| --- | --- | --- |
+| question | &lt;question> | &lt;ok>／&lt;no> |
+| userStep | &lt;step> | &lt;ok> |
+| reading | &lt;question> | 次へ／質問 |
+| readingStep | &lt;step> | 次へ／質問 |
+| questionButton | &lt;title>への質問 | 質問を書く（Enter で送信・Esc で戻る） |
+| feedbackPressed | ✓ &lt;feedback> | 次へ |
+| playground | ✓ Playground &lt;time> | 次へ |
+| outOfSight | hand.raised | hand.raised (確認の枠を表示／隠す) |
+| notified | &lt;agent> からの確認 | &lt;ok> |
+| timedOut | &lt;question> | &lt;ok> |
+| waiterGone | &lt;question> | &lt;ok> |
+| answered | None — No content is on screen | None — Delivery status moves to the Status bar |
+| withdrawnByStop | None — No content is on screen | 解除 (停止を解除) |
+
+### Mirror
+
+| State | Place | Next move |
+| --- | --- | --- |
+| empty | &lt;agent> | Enter |
+| draft | &lt;draft> | Enter |
+| scrolledUp | ↓ 新しい行 | ↓ 新しい行 (新しい行へ移動) |
+| working | ● 作業中 | Enter |
+| waiting | ○ 待機中（メッセージ待ち） | Enter |
+| notConnected | （Mod未接続） | None — Wait for the Bridge |
+| prompt | &lt;question> | 送信中… |
+| sending | 送信中… | None — The agent proceeds without a press |
+| preparing | 回答を準備中 | None — The agent proceeds without a press |
+| writing | 回答を書いています… | None — The agent proceeds without a press |
+| there | 回答が届きました | 回答欄 |
+| emptyAnswer | 文章での返事はありません | 入力欄に戻す |
+| stopped | 停止しました（返事は途中までです） | 入力欄に戻す |
+| failed | ⚠ &lt;app> に渡せませんでした | もう一度送る |
+| lost | &lt;app> との接続が切れました。チャットを確認してください | チャットを確認してください |
+| unread | ● 未読 &lt;count> | 次の回答 |
+| pager | &lt;index>/&lt;count> | 前の回答／次の回答 |
+| closed | 回答を閉じました | 元に戻す |
+
+### Code preview
+
+| State | Place | Next move |
+| --- | --- | --- |
+| none | None — No content is on screen | None — No content is on screen |
+| loading | 読み込み中… | &lt;path> (&lt;path>、GitHub で開く) |
+| ready | &lt;path> | pin (コードをピン留め) |
+| editor | &lt;path> | &lt;editor> (&lt;editor> で開く) |
+| pinned | &lt;path> | pin.fill (ピン留めを外す) |
+| notice | &lt;notice> | &lt;path> (&lt;path>、GitHub で開く) |
+| loadFailed | コードを読み込めませんでした。上のパスを押すと GitHub で開きます | &lt;path> (&lt;path>、GitHub で開く) |
+
+### Key display
+
+| State | Place | Next move |
+| --- | --- | --- |
+| showing | &lt;keys> | None — The Key display fades after 2.5 s |
+
+### Menu bar item
+
+| State | Place | Next move |
+| --- | --- | --- |
+| statusRow | 状態：&lt;activity> | None — Read-only menu heading |
+| menu | 状態：&lt;activity> | エージェントを停止 |
+| stopped | 状態：停止中 | 停止を解除 |
+| hidden | 状態：&lt;activity> | HUD を表示 |
+<!-- /navigation -->

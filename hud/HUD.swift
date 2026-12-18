@@ -495,6 +495,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastActivity: Activity?
     /// Request read at the start of this refresh. Only this request may get an acknowledgment.
     var demonstration: String?
+    let caption = Caption()
     /// `busy` of the bridge's state file: true while a turn runs, nil without a bridge.
     var modBusy: Bool?
     /// `turnId` of the running turn in `bridge/state.json` (nil when idle, absent, blank, or without a bridge):
@@ -517,10 +518,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastBadgeActivity: Activity?
     /// When the narrow-bar `.preparing` badge's raw state first diverged from `lastBadgeActivity` across `.thinking`/`.other`.
     var badgeDiffersSince: Date?
-    /// One border window per screen, shown while the agent has the Mac (see Border.swift).
-    var performingBorders: [NSPanel] = []
-    /// What each border window's image was built for, by the window's index; nil before its first image.
-    var performingBorderImages: [BorderImageKey?] = []
+    /// Screen border while the agent has the Mac. Created on first use.
+    var performingBorder: NSPanel?
+    /// The last image drawn into the Screen border, for reuse on refresh.
+    var performingBorderImage: BorderImageKey?
     /// Opacity the border is wanted at: 1 while it shows, 0 otherwise (set by {@link HUD.updatePerformingBorder}).
     var borderTarget = 0.0
     /// Opacity the border has now; {@link HUD.stepBorderFade} moves it toward the target.
@@ -586,7 +587,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When `bridge/inbox-failed.json` was written, as it was read last: it is read again only once it changed.
     var failedRecordSeen: Date?
     /// A delivery the Bridge gave up, for the 6 s the bar says so: the input's words, and when it was noticed.
-    var notDeliveredNotice: (label: String, at: Date)?
+    var notDeliveredNotice: (text: String, at: Date)?
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()
@@ -801,7 +802,14 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When the owning agent process was first seen missing (nil while it is alive).
     var ownerGoneSince: Date?
 
-    var mode: String { isStopOn() ? "stopped" : (exists(typingPath) ? "typing" : "running") }
+    var barMode: BarMode { isStopOn() ? .stopped : (exists(typingPath) ? .typing : .running) }
+    var mode: String { barMode.rawValue }
+    private var displayedStopPending = false
+    var stopPending: Bool {
+        guard isStopOn() else { return false }
+        // A prepared step still needs Stop after the agent turn ends, even if the Bridge has acknowledged it.
+        return preparedStepIsActing() || (pendingInput?.route == .stop && pendingInput?.delivered == nil && modBusy == true)
+    }
 
     override init() {
         super.init()
@@ -843,6 +851,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
         codePreviews.attach(to: explainer)
+        codePreviews.attach(to: notePopup)
         // What a copy button of a code preview did is said the way the bar says its changes
         codePreviews.announce = { [weak self] in self?.announce($0) }
         effects.attach()
@@ -979,7 +988,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "bar.menuBarItem": menuBarItem.syncVisibility()
         case "bar.liquidGlass": applyBarMaterial()
         case "ask.notify": if !settings.isOn(id), !askID.isEmpty { askNotifier.cancel(askID: askID) }
-        case "stop.hotkey": stopHotKey.setEnabled(settings.isOn(id))
+        case "stop.hotkey":
+            stopHotKey.setEnabled(settings.isOn(id))
+            layoutBarForHeight()
         case "hud.toggleKey": applyToggleKey()
         case "mirror.summonKey": applySummonMirrorKey()
         case "reading.marks", "reading.dim": applyReadingOptions()
@@ -1113,7 +1124,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         syncModState()
         updatePending()
         let stopAcknowledged = pendingInput?.route == .stop && pendingInput?.delivered != nil
-        let action = StopControlRule.action(trigger: trigger, stopOn: isStopOn(), modBusy: modBusy, stopAcknowledged: stopAcknowledged)
+        // A second press must leave Stop set until the prepared child has had a chance to see it.
+        let acting = preparedStepIsActing()
+        let action = StopControlRule.action(trigger: trigger, stopOn: isStopOn(), modBusy: acting ? true : modBusy,
+                                            stopAcknowledged: stopAcknowledged && !acting)
         switch action {
         case .stop, .resendStop:
             // A quick 解除 before the next refresh must not revive permission.
@@ -1347,29 +1361,38 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
         let noticeLine = layoutNoticeLine()
+        let activity = currentActivity()
+        let shortcut = Shortcut(packed: settings.value("mirror.summonKey"))?.display
+        // A direct answer is a receipt, never a fresh narration or proof of an agent reaction.
+        let receipt = navigationReceipt(after: status?.mtime, activity: activity, shortcut: shortcut)
+        if receipt != nil, pendingInput?.route == .answer { pending = nil }
+        let resending = stopPending
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
             layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: noteNoticeLine(), cardLine: cardLine,
             statusText: raw, statusWritten: status?.mtime, now: Date(),
-            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText())
+            flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText(),
+            receipt: receipt, stopPending: resending)
+        let sentence = choice.sentence + (draftHold == .left ? NavigationRule.draftLeft(shortcut) : "")
         // The sentence the label shows, without the age mark, after the label's own flattening
-        let flat = choice.sentence.replacingOccurrences(of: "\n", with: "  ")
+        let flat = sentence.replacingOccurrences(of: "\n", with: "  ")
         let markText = choice.mark ?? ""
         let modeChanged = shownOnce && m != lastMode
         let sentenceChanged = shownOnce && flat != lastSentence
-        if !shownOnce || sentenceChanged || modeChanged || markText != lastMark || choice.symbol != lastSymbol {
+        if !shownOnce || sentenceChanged || modeChanged || markText != lastMark || choice.symbol != lastSymbol || displayedStopPending != resending {
+            displayedStopPending = resending
             let play = !shownOnce || sentenceChanged || modeChanged
             lastSentence = flat
             lastMark = markText
             lastSymbol = choice.symbol
             lastMode = m
             shownOnce = true
-            stopButton.setStopped(m == "stopped")
+            stopButton.setStopped(m == "stopped", pending: resending)
             let tint: NSColor = choice.symbol == "exclamationmark.triangle.fill" ? .systemOrange : .labelColor
             setStatusIcon(choice.symbol, tint: tint)
             // The mark is set first so the value-changed notification carries the sentence and the mark
             label.mark = markText
-            label.stringValue = choice.sentence
+            label.stringValue = sentence
             // The age mark appearing or counting up plays nothing, not even the fade
             if play {
                 playChangeEffect(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
@@ -1393,7 +1416,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let typingChanged = BarAnnounceRule.typingChanged(from: lastTypingHold, to: visibleHold)
         lastTypingHold = visibleHold
         let modeLine = (modeChanged || typingChanged) && !repeatedQuestion ? choice.sentence : nil
-        applyActivity(currentActivity(), modeLine: modeLine, announcedQuestion: announcedQuestion)
+        applyActivity(activity, modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
@@ -1490,7 +1513,7 @@ extension HUD {
             screensChangedDuringMove = true
             return
         }
-        guard positioned, let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        guard positioned, let screen = NSScreen.main else { return }
         if barInDefaultLayout {
             let target = defaultBarFrame(on: screen)
             if !LayoutRule.isIn(panel.frame, layout: target) {
@@ -1502,8 +1525,8 @@ extension HUD {
                 clearSurfaces(of: target, movingBar: false, animated: false,
                               persist: !barShownForSavedFrameOffScreen && !framesOwed) { _ in }
             }
-        } else if !LayoutRule.isOnScreen(panel.frame, screens: NSScreen.screens.map(\.frame)) {
-            // A custom-placed bar's display went away: show it in Default Layout without touching its saved files
+        } else if !LayoutRule.isOnScreen(panel.frame, screen: screen.frame) {
+            // A scale change left a custom-placed bar off screen: show it in Default Layout without touching its saved files
             let target = defaultBarFrame(on: screen)
             setBarFrameSilently(target)
             barShownForSavedFrameOffScreen = true
@@ -1625,9 +1648,7 @@ extension HUD {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         settingsCard.dismiss()
         let sets = [layoutLastDir, layoutBeforeDir]
-        let screens = NSScreen.screens
-        let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen),
-                                      screens: screens.map(\.frame), layouts: screens.map { defaultBarFrame(on: $0) })
+        let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen))
         // A default surface takes the space under the menu bar again. Use the final bar position
         // for every target so no completion handler has to move a window a second time.
         let visible = usableFrame(of: screen, ignoringBar: true)
@@ -1924,7 +1945,7 @@ extension HUD {
     }
 
     /// Write `layout.json` ({@link layoutPath}) when what it says changed since it was last written (the
-    /// bar's frame, its screen, which display is the primary one, or whether the bar is in Default
+    /// bar's frame, its screen, or whether the bar is in Default
     /// Layout, which a change of the layout's own frame decides too), and show the change in the
     /// `Layout` row.
     ///
@@ -1935,8 +1956,8 @@ extension HUD {
     func writeLayoutFile() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         let bar = panel.frame, frame = screen.frame
-        // The primary display is the first screen, the one with the menu bar at the origin
-        let primary = NSScreen.screens.first == screen
+        // Keep layout.json compatible with dw stage and dw layout.
+        let primary = true
         let record = LayoutRule.record(name: LayoutRule.name(for: settings.value("layout.name")),
                                        pid: Int(ProcessInfo.processInfo.processIdentifier), screen: frame, visible: usableFrame(of: screen, ignoringBar: true),
                                        bar: bar, primary: primary, layout: defaultBarFrame(on: screen))

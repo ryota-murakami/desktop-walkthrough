@@ -46,7 +46,7 @@ import {
   subagentMayNotAct,
   type RulesRoots,
 } from './rules'
-import { syncTranscript } from './transcript'
+import { latestCheckpoint, syncTranscript } from './transcript'
 import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse, InjectedStep } from './types'
 
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
@@ -86,22 +86,29 @@ interface DueRules {
  * @returns The step with its commit, or undefined when nothing is due, the rules could not be read, or the try
  *   could not be counted.
  */
-function dueRules(p: BridgePaths, sid: string, nowMs: number, deps: HookRuntimeDeps): DueRules | undefined {
-  const why = rulesDue(p, sid, nowMs)
+function dueRules(
+  p: BridgePaths,
+  sid: string,
+  nowMs: number,
+  deps: HookRuntimeDeps,
+  transcriptPath: string | undefined,
+): DueRules | undefined {
+  const checkpoint = latestCheckpoint(p, sid, transcriptPath, 'PreInvocation')
+  const why = rulesDue(p, sid, checkpoint)
   if (why === undefined) return undefined
   let message: ReturnType<typeof composeRules>
   try {
     message = composeRules(deps.rulesRoots ?? defaultRulesRoots())
   } catch (err) {
-    noteRulesFailure(p, sid, err)
+    noteRulesFailure(p, sid, err, checkpoint)
     return undefined
   }
-  if (!countRulesTry(p, sid)) return undefined
+  if (!countRulesTry(p, sid, checkpoint)) return undefined
   return {
     step: { userMessage: message.text },
     commit: () => {
       try {
-        commitRulesHandOver(p, sid, message, why, nowMs)
+        commitRulesHandOver(p, sid, message, why, nowMs, checkpoint)
       } catch (err) {
         // Without its record the message is due again at the next request: its try stays counted, so that this
         // ends after the limit
@@ -629,7 +636,7 @@ export function handleHookEvent(
     // PreInvocation injects them, and the command runs when it is sent again. Whether a HUD runs or not: a
     // walkthrough whose HUD did not start needs its rules all the more
     if (actsOnAnApp(command)) {
-      const held = holdForRules(p, sid, now())
+      const held = holdForRules(p, sid, latestCheckpoint(p, sid, payload.transcriptPath, event))
       if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
     }
     // The stop could not be confirmed: the call passes as it did, now that the rules were asked about
@@ -781,7 +788,7 @@ export function handleHookEvent(
     if (pendingInbox) {
       // The rules of the walkthrough, when this session was not handed them yet: they go first, so the model
       // reads them before the person's message (issue 101)
-      const rules = dueRules(p, sid, now(), deps)
+      const rules = dueRules(p, sid, now(), deps, payload.transcriptPath)
       let delivered: HookResponse
       try {
         delivered = publishInboxDelivery(
@@ -833,7 +840,7 @@ export function handleHookEvent(
 
     // The rules of the walkthrough, when this session was not handed them yet (issue 101). A walkthrough that is
     // stopped got its stop notice alone, above
-    const rules = dueRules(p, sid, now(), deps)
+    const rules = dueRules(p, sid, now(), deps, payload.transcriptPath)
     try {
       if (isNewTurn && hudUp) {
         atomicWrite(p.toolClass, 'other')
@@ -961,6 +968,12 @@ export function handleHookEvent(
     at: now(),
     ...(prevSeq === undefined ? {} : { syncSeq: prevSeq }),
   })
+  // A failed optional HUD hint must leave Stop's delivery and transcript alone.
+  try {
+    atomicWrite(p.bridge + '/idle-since', String(now()))
+  } catch {
+    logBridgeError(p, 'Stop', 'idle-since could not be written')
+  }
   if (hudUp) trySyncTranscript(p, event, sid, payload.transcriptPath, false, now())
   return { stdout: {}, exitCode: 0 }
 }

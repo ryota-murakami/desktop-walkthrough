@@ -5,9 +5,10 @@
 # HUD, the Bridge's lines written here. With --session a real Claude Code session is the agent. Both read the
 # result with dw timing, and both print where a wait went (model, other tools, WebKit, dw + HUD).
 #
-#   scripts/dw-bench [--runs N] [--out DIR] [--press click|file]
+#   scripts/dw-bench [--pause] [--runs N] [--out DIR] [--press click|file]
 #   scripts/dw-bench --session [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]
 #
+# --pause prepares an idle dw pause against the stand-in IDE instead of a Note in command mode.
 # --model is the session's model (default opus) and --effort is CLAUDE_CODE_EFFORT_LEVEL (default max). --read is
 # how long the bench reads the first page before it presses 次へ (default 20). --runs is the measured runs after
 # one warm-up (default 10). The warm-up has no session in either mode: it builds what is missing, and its page
@@ -31,6 +32,8 @@ runs=10
 out=""
 press=click
 session=0
+pause=0
+ide_pid=""
 model=opus
 effort=max
 read_s=20
@@ -39,11 +42,12 @@ while [ $# -gt 0 ]; do
     --runs)    runs="${2:?--runs needs a number}"; shift 2 ;;
     --out)     out="${2:?--out needs a folder}"; shift 2 ;;
     --press)   press="${2:?--press needs click or file}"; shift 2 ;;
+    --pause)   pause=1; shift ;;
     --session) session=1; shift ;;
     --model)   model="${2:?--model needs a name}"; shift 2 ;;
     --effort)  effort="${2:?--effort needs a level}"; shift 2 ;;
     --read)    read_s="${2:?--read needs a number of seconds}"; shift 2 ;;
-    *) echo "usage: scripts/dw-bench [--session] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]" >&2; exit 2 ;;
+    *) echo "usage: scripts/dw-bench [--session|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]" >&2; exit 2 ;;
   esac
 done
 [[ "$runs" =~ ^[1-9][0-9]?$ ]] || { echo "dw-bench: --runs takes a number from 1 to 99" >&2; exit 2; }
@@ -59,10 +63,19 @@ QUESTION='Note の高さを測るのは HUD のどの関数ですか？ 1 行で
 
 not_run() { echo "dw-bench: not run: $1" >&2; exit 2; }
 
-# Before any path is changed and before any program is started: session mode is the VM's, and nowhere else
+# Only a marked VM may open a session or drive an idle Pause.
+if [ "$session" = 1 ] && [ "$pause" = 1 ]; then not_run "cannot combine --session and --pause"; fi
+if [ "$pause" = 1 ] && [ ! -f "${HOME:-}/.config/desktop-walkthrough/screen-checks-here" ]; then
+  not_run "an idle Pause needs ${HOME:-}/.config/desktop-walkthrough/screen-checks-here"
+fi
 if [ "$session" = 1 ] && [ ! -f "${HOME:-}/.config/desktop-walkthrough/screen-checks-here" ]; then
   not_run "session mode runs only where ${HOME:-}/.config/desktop-walkthrough/screen-checks-here exists"
 fi
+
+# shellcheck source=/dev/null
+source "$repo/scripts/tools" || exit 1
+jq() { "$JQ_BIN" "$@"; }
+pgrep() { "$PGREP_BIN" "$@"; }
 
 # The live-HUD guard, before any path is changed: the user's walkthrough is never disturbed
 real_state="${DW_HOME:-${HOME:-}/.local/state/desktop-walkthrough}"
@@ -70,10 +83,12 @@ if [ -f "$real_state/hud.pid" ] && kill -0 "$(cat "$real_state/hud.pid" 2>/dev/n
   not_run "a walkthrough's HUD runs (pid $(cat "$real_state/hud.pid")): end it first (scripts/dw end)"
 fi
 pgrep -x StatusHUD > /dev/null 2>&1 && not_run "a StatusHUD process runs: end it first"
-for tool in jq perl swiftc agent-desktop; do command -v "$tool" > /dev/null 2>&1 || not_run "$tool is not installed"; done
+for tool in "$JQ_BIN" /usr/bin/perl "$SWIFTC_BIN" "$AGENT_DESKTOP_BIN"; do
+  [ -x "$tool" ] || not_run "missing executable: $tool"
+done
 if [ "$session" = 1 ]; then
-  command -v claude > /dev/null 2>&1 || not_run "claude is not installed"
-  command -v uuidgen > /dev/null 2>&1 || not_run "uuidgen is not installed"
+  [ -x "$CLAUDE_BIN" ] || not_run "missing executable: $CLAUDE_BIN"
+  [ -x /usr/bin/uuidgen ] || not_run "missing executable: /usr/bin/uuidgen"
 fi
 launchctl managername 2> /dev/null | grep -q Aqua || not_run "no screen session (as over ssh): the HUD draws nothing here"
 
@@ -144,7 +159,7 @@ bounded() { perl -e "$SUPERVISOR" "$@"; }
 # The bench's hand: a real click on a button of the HUD, found by its label (fixtures/bench/press.swift).
 # Session mode uses the same program to paste a question into the Input box
 if [ "$press" = click ]; then
-  bounded "$COMMAND_LIMIT_S" swiftc -O -swift-version 5 "$repo/fixtures/bench/press.swift" -o "$scratch/press" 2> "$out/press-build.log" \
+  bounded "$COMMAND_LIMIT_S" "$SWIFTC_BIN" -O -swift-version 5 "$repo/fixtures/bench/press.swift" -o "$scratch/press" 2> "$out/press-build.log" \
     || not_run "the bench's press helper did not build (see $out/press-build.log); --press file runs without it"
 fi
 
@@ -300,15 +315,53 @@ press_next() {
   fi
 }
 
+# Value: protects=issue 80: a prepared Pause after the turn ends reaches the Note in 3 s at p95;
+#   fails_when=the Note never arrives, is cut or exceeds that time; no_claim=PhpStorm or window focus latency
+# Start the stand-in before the first dw go. Its header log must never see the live IDE configuration.
+start_ide() {
+  local port i
+  unset DW_DEBUG_MCP_HEADERS_FILE DW_DEBUG_MCP_URL
+  mkdir -p "$scratch/web" || return 1
+  printf 'function second() {\n  const count = 3\n  return count\n}\n' > "$scratch/web/a.ts"
+  printf '{}' > "$scratch/scene.json"
+  "$NODE_BIN" fixtures/debug/stand-in-ide.mjs --tools fixtures/debug/tools-list.json \
+    --scene "$scratch/scene.json" --requests "$scratch/requests.jsonl" --port-file "$scratch/ide-port" \
+    > "$out/ide.log" 2>&1 &
+  ide_pid=$!
+  for ((i=0; i<200; i++)); do
+    [ ! -s "$scratch/ide-port" ] || break
+    kill -0 "$ide_pid" 2>/dev/null || return 1
+    sleep 0.05
+  done
+  port=$(cat "$scratch/ide-port") || return 1
+  [[ "$port" =~ ^[1-9][0-9]*$ ]] || return 1
+  export DW_DEBUG_MCP_URL="http://127.0.0.1:$port/stream"
+}
+
+# The IDE already paused by the time the user finishes reading. The prepared command still has to
+# find its session, read its frames and values and wait for the HUD's receipt.
+prepare_pause() {
+  printf '{"runConfigurations":["X"]}' > "$scratch/scene.json"
+  # Seed the stand-in session directly. A real dw debug attach would require a demonstration.
+  DW_DEBUG_STATE_DIR="$DW_HOME/debug" as_tool_call "$NODE_BIN" "$repo/packages/debug/dist/debug.mjs" attach bench \
+    --ide phpstorm --project "$scratch/web" --config X || return 1
+  jq --arg file "file://$scratch/web/a.ts" '
+    .sessions["sess-1"] += {state:"paused",position:{filePath:$file,line:3}}
+    | .frames = [{presentation:"second(), a.ts:3",index:0,file:$file,line:3,isCurrent:true}]
+    | .frameValues = "└─ count = 3 {number}"' "$scratch/scene.json" > "$scratch/paused.json" &&
+    mv "$scratch/paused.json" "$scratch/scene.json"
+}
+
 # One walkthrough with no model; its measurements (dw timing --tsv) on standard output. A dw explain that ended
 # with status 3 keeps that status (the caller stops the bench). Any other failed step is status 1
 one_run() {
   local name="$1" log="$out/$1.log" waited=0 chain measured explain_failed=0
+  local -a prepared=(note "$repo/fixtures/bench/step-2.md" --step second)
   bridge_lines="$scratch/bridge-$name.tsv"; : > "$bridge_lines"
   {
     bridge_mark prompt skill
     bridge_mark turn.start
-    as_tool_call "$DW" start --name "$name" || return 1
+    as_tool_call "$DW" go "$name" || return 1
     as_tool_call "$DW" step "bench" || return 1
     as_tool_call "$DW" explain "$repo/fixtures/bench/page.md" --title "bench" || explain_failed=$?
     if [ "$explain_failed" != 0 ]; then
@@ -316,18 +369,23 @@ one_run() {
       return "$explain_failed"
     fi
     as_tool_call "$DW" note "$repo/fixtures/bench/step-1.md" --step "first" --planned "$repo/fixtures/bench/planned.txt" || return 1
+    if [ "$pause" = 1 ]; then
+      prepare_pause || return 1
+      prepared=(pause bench --at a.ts:3 --title second --meaning "$repo/fixtures/bench/step-2.md" --no-page --first)
+    fi
     # The prepared step: one tool call that waits for the press and shows the next Note behind it. Under the
     # supervisor, with a limit of 90 s: a failed press ends it (TERM to the supervisor ends the whole group)
     bridge_mark tool.start waiting
     # (the supervisor itself, not the function: $! is then the supervisor, which a TERM must reach)
-    perl -e "$SUPERVISOR" 90 /bin/bash -c 'DW_ASK_WAIT=30 "$1" wait-user --read --step && "$1" note "$2" --step "second"' \
-      chain "$DW" "$repo/fixtures/bench/step-2.md" &
+    perl -e "$SUPERVISOR" 90 "$DW" wait-user --read --step --until-answered \
+      --then "${prepared[@]}" &
     chain=$!
     while [ ! -f "$DW_HOME/ask.json" ] && [ "$waited" -lt 100 ]; do sleep 0.05; waited=$((waited + 1)); done
+    # An idle wait has no open model turn or tool call at the time of the press.
+    if [ "$pause" = 1 ]; then bridge_mark tool.end waiting; bridge_mark turn.end; fi
     press_next || { kill -TERM "$chain" 2> /dev/null; wait "$chain" 2> /dev/null; return 1; }
     wait "$chain" || return 1
-    bridge_mark tool.end waiting
-    bridge_mark turn.end
+    if [ "$pause" = 0 ]; then bridge_mark tool.end waiting; bridge_mark turn.end; fi
   } > "$log" 2>&1
   # Into the log as a file of this walkthrough: dw timing reads the files that carry the walkthrough's tag
   cp "$bridge_lines" "$DW_HOME/timing/turn-$(cat "$DW_HOME/timing/walkthrough")-bench.tsv" || return 1
@@ -388,7 +446,7 @@ turn_ended() {
 }
 # True when the session has gone, or a dw explain of it ended with status 3. The reason is written for the caller
 session_broke() {
-  if [ -n "$run_stream" ] && [ -f "$run_stream" ] && grep -q "the panel did not confirm it rendered" "$run_stream"; then
+  if [ -n "$run_stream" ] && [ -f "$run_stream" ] && grep -Eq "explainer: page [0-9]+ written, but the panel did not confirm it rendered" "$run_stream"; then
     echo "a dw explain ended with status 3: the page did not render within dw explain's wait" >> "$run_log"
     return 0
   fi
@@ -450,8 +508,21 @@ put_question() {
     jq -cn --arg text "$QUESTION" '{text:$text}' >> "$DW_HOME/bridge/inbox.jsonl"
   fi
 }
+# Preserve the last timing log before dw end archives it into the disposable state folder.
+# session_run calls this after ending the session so the last turn cannot change these files.
+save_timing() {
+  [ -d "$DW_HOME/timing" ] || return 0
+  rm -rf "$out/$name-timing"
+  cp -R "$DW_HOME/timing" "$out/$name-timing" || echo "could not save the timing log" >> "$run_log"
+}
+
 stop_session() {
   end_session
+  save_timing
+  # Give the caller the observed stages. Failed runs stay out of the percentile table.
+  if grep -q $'prompt\tskill' "$DW_HOME/timing"/turn-*.tsv 2> /dev/null; then
+    bounded 60 "$DW" timing --tsv 2>> "$run_log" || echo "could not read partial timings" >> "$run_log"
+  fi
   end_hud >> "$run_log" 2>&1 || true
 }
 
@@ -463,7 +534,7 @@ session_run() {
   : > "$run_log"
   : > "$run_stream"
   last_card=""
-  sid=$(uuidgen | tr 'A-Z' 'a-z')
+  sid=$(/usr/bin/uuidgen | tr 'A-Z' 'a-z')
   fifo="$scratch/input-$name"
   ready="$scratch/ready-$name"
   msg="$scratch/msg-$name.json"
@@ -477,7 +548,7 @@ session_run() {
   session_limit=$((first_s + read_s + later_s * 4 + 120))
   export CLAUDE_CODE_EFFORT_LEVEL="$effort"
   perl -e "$SUPERVISOR" "$session_limit" perl "$scratch/session-run.pl" "$fifo" "$run_stream" \
-    claude -p --model "$model" --setting-sources "" --plugin-dir "$repo" \
+    "$CLAUDE_BIN" -p --model "$model" --setting-sources "" --plugin-dir "$repo" \
     --permission-mode bypassPermissions --session-id "$sid" \
     --input-format stream-json --output-format stream-json --verbose \
     >> "$run_log" 2>&1 &
@@ -520,6 +591,7 @@ session_run() {
   wait_for 60 "the turn did not end within 60s" turn_ended || { stop_session; return 1; }
   # The session is ended before dw end, and seen gone, so it cannot start another HUD behind this one
   end_session
+  save_timing
   if ! grep -q $'prompt\tskill' "$DW_HOME/timing"/turn-*.tsv 2> /dev/null; then
     echo "the log holds no prompt skill" >> "$run_log"
     end_hud >> "$run_log" 2>&1 || true
@@ -539,8 +611,6 @@ session_run() {
     end_hud >> "$run_log" 2>&1 || true
     return 1
   fi
-  rm -rf "$out/$name-timing"
-  cp -R "$DW_HOME/timing" "$out/$name-timing" 2> /dev/null || true
   end_hud >> "$run_log" 2>&1 || return 1
   printf '%s\n' "$measured"
 }
@@ -552,7 +622,13 @@ cleanup() {
   [ "$cleaned" = 1 ] && return 0
   cleaned=1
   end_session
-  if ! end_hud > /dev/null; then
+  local ended=0
+  end_hud > /dev/null || ended=1
+  if [ -n "$ide_pid" ]; then
+    kill "$ide_pid" 2>/dev/null || true
+    wait "$ide_pid" 2>/dev/null || true
+  fi
+  if [ "$ended" = 1 ]; then
     echo "dw-bench: the bench's state stays in $scratch" >&2
     return
   fi
@@ -562,6 +638,10 @@ trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
+if [ "$pause" = 1 ]; then
+  start_ide || not_run "the stand-in IDE did not start (see $out/ide.log)"
+  echo "dw-bench: idle dw pause against the stand-in IDE"
+fi
 if [ "$session" = 1 ]; then
   echo "dw-bench: $runs session run(s) after a warm-up, model $model, effort $effort, 次へ pressed by ${press}; logs and samples in $out"
 else
@@ -586,10 +666,17 @@ fi
 i=1
 while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
   if [ "$session" = 1 ]; then
-    if measured=$(session_run "run-$i"); then
-      printf '%s\n' "$measured" | sed "s/^/run-$i\t/" >> "$out/bench.tsv"
+    # Keep the session pids in the shell handling INT and TERM.
+    if session_run "run-$i" > "$scratch/measurement"; then
+      sed "s/^/run-$i\t/" "$scratch/measurement" >> "$out/bench.tsv"
     else
       echo "  ✗ run $i failed: $(tail -n 3 "$out/run-$i.log" | tr '\n' ' ')"; failed=1
+      if [ -s "$scratch/measurement" ]; then
+        echo "  run $i incomplete (excluded from percentiles)"
+        awk -F'\t' 'NF == 8 {
+          printf "    %s %.2f s   model %.2f s  other tools %.2f s  WebKit %.2f s  dw + HUD %.2f s\n", $1, $2/1000, $8/1000, $7/1000, $6/1000, $5/1000
+        }' "$scratch/measurement"
+      fi
     fi
   elif measured=$(one_run "run-$i"); then
     printf '%s\n' "$measured" | sed "s/^/run-$i\t/" >> "$out/bench.tsv"
@@ -615,7 +702,6 @@ if [ "$session" = 1 ]; then
       ["question", "the question leaving the Mirror → the first text of its answer"],
     );
     my (%sample, %warm, @wrong, $dw_max);
-    $dw_max = 0;
     while (my $line = <STDIN>) {
       chomp $line; my @field = split /\t/, $line, -1;
       my ($run, $row, $total, $commands, $outside, $dw, $webkit, $tools, $model) = @field;
@@ -629,7 +715,7 @@ if [ "$session" = 1 ]; then
       my $once = $row eq "hud" || $row eq "first-page" || $row eq "question";
       if ($once && @{ $sample{$row}{$run} || [] }) { push @wrong, "$run measured $row twice"; next }
       push @{ $sample{$row}{$run} }, [$total, $commands, $outside, $dw, $webkit, $tools, $model];
-      $dw_max = $dw if $dw > $dw_max;
+      $dw_max = $dw if !defined $dw_max || $dw > $dw_max;
     }
     my $s = sub { sprintf "%.2f s", $_[0] / 1000 };
     my $stages = sub {
@@ -643,7 +729,7 @@ if [ "$session" = 1 ]; then
       my $rank = int(0.95 * $n); $rank++ if $rank < 0.95 * $n; $rank = 1 if $rank < 1; return $rank - 1;
     };
     my $missed = @wrong ? 1 : 0;
-    printf "model %s, effort %s; the warm-up ran first, so these runs find the prompt cache warm\n", $ENV{MODEL}, $ENV{EFFORT};
+    printf "model %s, effort %s; warm-up without a model, prompt cache state unknown\n", $ENV{MODEL}, $ENV{EFFORT};
     printf "%3s %9s %9s %6s\n", "n", "median", "p95", "limit";
     for my $row (@rows) {
       my ($id, $words) = @$row;
@@ -670,9 +756,14 @@ if [ "$session" = 1 ]; then
       $stages->("p95", $p95);
       printf "      samples: %s\n", join(" ", map { sprintf "%.2f", $_->[0] / 1000 } @m);
     }
-    my $dw_ok = $dw_max <= 1000;
-    $missed = 1 unless $dw_ok;
-    printf "dw + HUD: at most %s in any sample (limit 1 s)  %s\n", $s->($dw_max), $dw_ok ? "ok" : "✗";
+    if (defined $dw_max) {
+      my $dw_ok = $dw_max <= 1000;
+      $missed = 1 unless $dw_ok;
+      printf "dw + HUD: at most %s in any sample (limit 1 s)  %s\n", $s->($dw_max), $dw_ok ? "ok" : "✗";
+    } else {
+      print "dw + HUD: not measured (no complete runs)\n";
+      $missed = 1;
+    }
     if (%warm) {
       printf "warm-up (no session): %s\n", join(", ", map {
         exists $warm{$_} ? "$_ ".$s->($warm{$_}[0]) : ()
@@ -686,11 +777,11 @@ else
   # The table: every sample, the median and the 95th percentile (nearest rank: of ten samples, the largest) against
   # the limit of issue 80. A sample is the whole wait. Rows the bench cannot measure print "-". Both sums are
   # checked: commands + outside, and the four stages
-  RUNS="$runs" PRESS="$press" perl -CS -e '
+  RUNS="$runs" PRESS="$press" PAUSE="$pause" perl -CS -e '
     use strict; use warnings; use utf8;
     my %limit = (hud => 5000, "first-page" => 20000, "next-prepared" => 3000);
     my @rows = (["hud", "/desktop-walkthrough → the HUD on screen"], ["first-page", "/desktop-walkthrough → the first page or Note"],
-                ["next-prepared", "次へ → the next Note or page, prepared"]);
+                ["next-prepared", $ENV{PAUSE} ? "次へ → the prepared Pause Note, idle" : "次へ → the next Note or page, prepared"]);
     my (%sample, %warm, @wrong);
     while (my $line = <STDIN>) {
       chomp $line; my @field = split /\t/, $line, -1;

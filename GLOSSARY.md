@@ -37,11 +37,14 @@ Everything the skill shows on screen over the user's apps.
 The line that says what the agent is doing right now, with the buttons of the other surfaces.
 _Avoid_: toolbar
 
+**Caption**:
+One sentence in an orange frame beside a Demonstration target. A Caption takes no clicks or keys.
+
 **Explainer**:
 The panel of numbered pages that carry the reasoning.
 
 **Note**:
-A short explanation shown beside the thing it explains. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
+A short explanation shown beside the thing it explains. A link on a name or file range can show a Code preview. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
 _Avoid_: popup, tooltip, banner
 
 **Stepper**:
@@ -53,7 +56,7 @@ The steps of one section, explained in the order the code runs (a Call Stack, a 
 _Avoid_: sequence, flow, chain
 
 **Code preview**:
-The code a link on an Explainer page points at, in a panel of its own beside the Explainer: shown while the pointer rests on the link, kept once pinned. A button in its header copies that code.
+The code a link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor.
 _Avoid_: popup, tooltip, peek, hover card
 
 **Values**:

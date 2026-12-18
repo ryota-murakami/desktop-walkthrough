@@ -1,0 +1,67 @@
+import Foundation
+
+/// Check the reviewed inventory independently from the rows and the generated text.
+func navigationTests(_ report: TestReport) {
+    func verify(_ surface: NavigationSurface, _ expected: String, _ expect: inout Expectation) {
+        // Act
+        let rows = NavigationRule.states(surface)
+        // Assert
+        expect.equal(rows.map(\.id), expected.split(separator: " ").map(String.init), "reviewed states")
+        expect.equal(rows.filter { !$0.place.isComplete || !$0.next.isComplete }.map(\.id), [], "states without both answers")
+    }
+
+    // Value: protects=Status bar Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U448", "every Status bar state gives its place and next move") { expect in
+        verify(.bar, "starting narration flow aged wholeLine askOpen waitUserOpen answered paused chatQuestion stopped stopPending typing draftWaiting draftLeft sending delivered late notSent retrying restored keptDraft cardFailed layoutApplied layoutTurnedOff layoutRestoreFailed noteClosedNotice waitingIdle preparedStep performing caption preparing compactPreparing other thinking skillUpdating waiting answerPreparing answerArrived", &expect)
+        expect.equal(Activity.allCases.map { $0 == .skill ? "skillUpdating" : $0.rawValue }.filter { id in
+            !NavigationRule.states(.bar).contains { $0.id == id }
+        }, [], "unmapped Activity")
+        expect.equal(BarMode.allCases.map(\.rawValue).sorted(), ["running", "stopped", "typing"], "bar modes")
+        expect.equal(DraftHold.allCases, [.none, .typing, .waiting, .left], "Draft holds")
+        expect.equal(LayoutNotice.restored(failures: ["hud-width"]).line, "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます", "failed restore")
+        expect.equal(NavigationRule.retrying("次へ"), "「次へ」を送れませんでした。自動で再送します", "a saved answer needs no press")
+        expect.equal(NavigationRule.waitingIdle(nil), "エージェントは待機中です。ミラーからメッセージを送れます", "shortcut off")
+        expect.equal(NavigationRule.draftLeft("⌘K"), "・ミラーに書きかけがあります（⌘K）", "custom shortcut")
+        expect.equal(NavigationRule.notSent("12345678901234"), "「123456789012…」を送れませんでした。もう一度押してください", "bounded label")
+    }
+    // Value: protects=Explainer panel Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U449", "every Explainer panel state gives its place and next move") { expect in
+        verify(.explainer, "none loading page last single allRead renderError librariesMissing closed coveredByApp cleared celebrate", &expect)
+    }
+    // Value: protects=Note Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U450", "every Note state gives its place and next move") { expect in
+        verify(.note, "shown stepper stepperEarlier stepperSelectionElsewhere stepperFolded stepperExpanded folded understood cut codeLink editorLocationUnconfirmed codeLinkUnverified", &expect)
+    }
+    // Value: protects=Prompt card Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U451", "every Prompt card state gives its place and next move") { expect in
+        verify(.card, "question userStep reading readingStep questionButton feedbackPressed playground outOfSight notified timedOut waiterGone answered withdrawnByStop", &expect)
+    }
+    // Value: protects=Mirror Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U452", "every Mirror state gives its place and next move") { expect in
+        verify(.mirror, "empty draft scrolledUp working waiting notConnected prompt sending preparing writing there emptyAnswer stopped failed lost unread pager closed", &expect)
+    }
+    // Value: protects=Code preview Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U453", "every Code preview state gives its place and next move") { expect in
+        verify(.preview, "none loading ready editor pinned notice loadFailed", &expect)
+        expect.equal(CodePreviewPageState.allCases, [.none, .loading, .ready, .failed], "load states")
+    }
+    // Value: protects=Key display Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U454", "every Key display state gives its place and next move") { expect in
+        verify(.keys, "showing", &expect)
+    }
+    // Value: protects=menu bar item Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U455", "every menu bar item state gives its place and next move") { expect in
+        verify(.menu, "statusRow menu stopped hidden", &expect)
+    }
+    // Value: protects=the manual against drift; fails_when=rows or markers change outside the writer; no_claim=layout
+    report.test("U456", "references/hud.md contains the current eight Navigation tables") { expect in
+        // Arrange
+        let doc = try? String(contentsOfFile: "references/hud.md", encoding: .utf8)
+        // Act
+        let tables = NavigationRule.tables()
+        // Assert
+        expect.equal(NavigationSurface.allCases.count, 8, "number of checked surfaces")
+        expect.equal(doc?.components(separatedBy: "<!-- navigation: generated -->").count, 2, "one generated section")
+        expect.equal(doc?.contains(tables), true, "run scripts/hud-unit --write-navigation")
+    }
+}

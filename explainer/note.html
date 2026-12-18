@@ -18,6 +18,11 @@
     font: 14.5px/1.7 -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
     -webkit-font-smoothing: antialiased; overflow-wrap: anywhere;
   }
+  #more {
+    position: fixed; bottom: 0; inset-inline: 0; pointer-events: none; text-align: center;
+    font-size: 11px; line-height: 24px; color: var(--secondary);
+    background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%);
+  }
   #content > :first-child { margin-top: 0; }
   #content > :last-child { margin-bottom: 0; }
   p { margin: .5em 0; }
@@ -168,10 +173,12 @@
 <div id="viewing" hidden><span id="viewing-text"></span><button type="button" id="viewing-back"></button></div>
 <div id="stepper-live" class="sr" aria-live="polite"></div>
 <div id="content"></div>
+<div id="more" hidden>↓ 続きがあります</div>
 <div id="understood"><button type="button" aria-pressed="false"><span class="ic">○</span><span class="tx">理解した</span></button></div>
 <script id="dw-data" type="application/json">
 <!--DW_DATA-->
 </script>
+<!--DW_CODE_LINKS-->
 <script src="vendor/marked.js"></script>
 <script src="vendor/highlight.js"></script>
 <script>
@@ -180,8 +187,16 @@
   // The HUD listens on this channel; opened in a plain browser the note still renders
   const post = message => { try { window.webkit.messageHandlers.dw.postMessage(message); } catch (_) { /* no HUD */ } };
   const content = document.getElementById('content');
+  // The same code-link script runs on Explainer pages. The HUD drops messages
+  // from a Note that has since folded, closed or been replaced.
+  if (typeof startCodeLinks === 'function') {
+    const links = startCodeLinks(message => post({ ...message, id: data.id }));
+    window.dwPointer = (x, y) => links.at(x, y);
+    window.dwRecheckCodeLink = () => links.recheck();
+  }
   /** Put a text into the Note: the Note's own, or an earlier step's when the reader presses that step. */
   function showText(markdown) {
+    if (window.dwPointer) window.dwPointer();
     if (window.marked) {
       content.innerHTML = marked.parse(markdown, { gfm: true });
     } else {
@@ -390,7 +405,20 @@
   };
   // dw note prints the first frame. Wait for images without dimensions to take their room before
   // starting the observer, which also sends an initial size. Late changes still resize the panel.
-  const report = () => post({ type: 'size', id: data.id, height: Math.ceil(document.body.getBoundingClientRect().height) });
+  // Only the open Note owns the help text. A fold or resize can remove the overflow without a scroll.
+  const more = document.getElementById('more');
+  const overflow = () => {
+    const visible = document.documentElement.scrollHeight - window.innerHeight - window.scrollY > 1;
+    if (more.hidden === !visible) return;
+    more.hidden = !visible;
+    post({ type: 'overflow', id: data.id, visible });
+  };
+  window.addEventListener('scroll', overflow, { passive: true });
+  window.addEventListener('resize', overflow);
+  const report = () => {
+    post({ type: 'size', id: data.id, height: Math.ceil(document.body.getBoundingClientRect().height) });
+    overflow();
+  };
   const pending = new Set(Array.from(document.images).filter(image => !image.complete));
   const deadline = pending.size ? setTimeout(startReporting, 300) : null;
   /** A loaded or failed image no longer holds up the first frame. */
