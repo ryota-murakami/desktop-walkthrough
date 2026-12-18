@@ -539,7 +539,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private let root = NSView()
     private let grip = DragHandle()
     private let heading = NSTextField(labelWithString: "⠿ 解説")
-    private let loading = NavigationLoad()
+    let loading = NavigationLoad()
     private var loadingNavigation: WKNavigation?
     private let pageLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")

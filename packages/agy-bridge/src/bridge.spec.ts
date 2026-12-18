@@ -2684,6 +2684,23 @@ describe('CodeRabbit review hardening regressions', () => {
     fs.rmdirSync(paths.toolRunning)
   })
 
+  // Value: protects=waitingIdle after Stop; fails_when=a running invocation writes the idle time or the end loses it; no_claim=HUD timing
+  it('records the completed Antigravity turn for the Status bar', () => {
+    // Arrange
+    const { paths } = makeTempHome()
+    const t0 = 1_700_000_400_000
+    const idle = paths.bridge + '/idle-since'
+    const event = { conversationId: 'conv-idle', rootConversationId: 'conv-idle' }
+    activateOwner(paths, 'conv-idle', 'gen-idle', t0)
+    // Act
+    handleHookEvent('PreInvocation', { ...event, invocationNum: 0 }, paths, { now: () => t0 })
+    const during = fs.existsSync(idle)
+    handleHookEvent('Stop', event, paths, { now: () => t0 + 100 })
+    // Assert
+    expect(during).toBe(false)
+    expect(readTrimmed(idle)).toBe('1700000400100')
+  })
+
   // Value: protects=Antigravity Bridge writes a distinct turnId in state.json per turn, preserves it across invocations of one turn, and clears it when idle;
   //   fails_when=state.json omits turnId while busy, rotates turnId mid-turn, or retains stale turnId after Stop;
   //   no_claim=HUD parsing of state.json (covered in Swift unit test U173)

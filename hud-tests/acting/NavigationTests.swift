@@ -42,24 +42,10 @@ extension ActingCheck {
         try? text.write(toFile: path, atomically: true, encoding: .utf8)
     }
 
-    /// Only an explicitly requested VM evidence run takes a capture. Keep a fixed crop even for a missing window.
-    private func evidence(_ name: String, _ window: NSWindow) {
-        guard let directory = ProcessInfo.processInfo.environment["DW_NAVIGATION_CAPTURES"] else { return }
-        spin(0.18)
-        let frame = window.frame
-        let top = (NSScreen.screens.first?.frame.maxY ?? 0) - frame.maxY
-        let capture = Process()
-        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-x", "-R\(Int(frame.minX)),\(Int(top)),\(Int(frame.width)),\(Int(frame.height))", "\(directory)/\(name).png"]
-        try? capture.run()
-        capture.waitUntilExit()
-    }
-
     private func barNavigation() {
         // Value: protects=the live Status bar; fails_when=an old answer or idle hint wins over new work or the next move vanishes; no_claim=Bridge latency
         report.test("W225", "the Status bar follows narration, answers, idle turns, drafts and Stop") { expect in
             // Arrange
-            let bar = hud.panel
             let receipt = "\(bridgeDir)/answered.json", owner = "\(bridgeDir)/status-card", idle = "\(bridgeDir)/idle-since"
             func checkLine(_ line: String) {
                 hud.refresh()
@@ -73,7 +59,6 @@ extension ActingCheck {
             publish(owner, "order")
             publish(receipt, #"{"id":"order","label":"次へ","paused":false}"#)
             checkLine("✅ 「次へ」と答えました。エージェントが次を準備しています…")
-            evidence("bar-answered", bar)
             publish(receipt, #"{"id":"order","label":"中断","paused":true}"#)
             checkLine("⏸ 「中断」と答えました。エージェントは止まって待っています")
             publish(owner, "new")
@@ -84,7 +69,6 @@ extension ActingCheck {
             spin(0.02)
             publish(idle, "\(Int(Date().timeIntervalSince1970 * 1000))")
             checkLine("エージェントは待機中です。ミラーからメッセージを送れます")
-            evidence("bar-waitingIdle", bar)
             waitAsThisProcess(for: "new")
             checkLine("注文履歴を確認しました")
             unlink(askWaiterPath)
@@ -108,14 +92,12 @@ extension ActingCheck {
             boxText("注文の明細を確認")
             reach { exists(typingPath) }
             checkLine("入力中：Enter で送信。画面操作は待機中です")
-            evidence("bar-typing", bar)
             boxKeyboard(false, window: key)
             reach { self.hud.draftHold == .waiting }
             checkLine("ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます")
             clock.now += 31
             reach { self.hud.draftHold == .left }
             checkLine("注文履歴・ミラーに書きかけがあります")
-            evidence("bar-draftLeft", bar)
             boxText("")
             hud.mirrorIsKey = saved
             settings.set("mirror.visible", 0)
@@ -129,7 +111,6 @@ extension ActingCheck {
             hud.noteNotSent("注文履歴の続きを確認します")
             checkLine("「注文履歴の続きを確認しま…」を送れませんでした。もう一度押してください")
             expect.equal(hud.label.sentenceWasCut, false, "the retry instruction fits")
-            evidence("bar-notSent", bar)
             hud.pendingInput = nil
             Session.busy(true)
             Session.act()
@@ -142,13 +123,11 @@ extension ActingCheck {
             // Exercise the enabled configuration without registering a system-wide shortcut.
             hud.preparingLabel.showPreparing(agent: "Claude", shortcut: "⌃⌥⌘S")
             expect.equal(hud.preparingLabel.words, "Claude preparing（⌃⌥⌘S で停止）", "shortcut enabled")
-            evidence("bar-preparing", bar)
             hud.layoutBarForHeight()
             hud.toggleStop()
             checkLine("停止を送信中です。もう一度押すと再送します")
             expect.equal(hud.stopButton.accessibilityLabel(), "停止を再送", "retry")
             expect.equal(hud.stopButton.isEnabled, true, "Stop stays available")
-            evidence("bar-stopPending", bar)
             Session.ack("stop")
             hud.updatePending()
             checkLine("停止しました。ミラーの入力欄からメッセージを送ると再開します")
@@ -182,15 +161,20 @@ extension ActingCheck {
             expect.equal(reach { self.labels(panel).contains("1/3") }, true, "page number")
             expect.equal(labels(panel).contains("注文履歴"), true, "page title")
             expect.equal(reach { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true, "raw Markdown explained")
-            evidence("explainer-librariesMissing", panel)
             let next = views(panel.contentView).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "次の解説" }
             expect.equal(next?.isEnabled, true, "next page")
             next?.performClick(nil)
             expect.equal(reach { self.page(panel, "document.body.innerText").contains("この図は描けませんでした。下は元の文です") }, true, "diagram source explained")
             expect.equal(labels(panel).contains("2/3"), true, "second page")
-            evidence("explainer-renderError", panel)
             hud.explainer.show(3)
             expect.equal(labels(panel).contains("3/3"), true, "last page")
+            // Hold the real page hint longer than a local WebKit navigation. Its commit cannot be delayed.
+            _ = reach { self.page(panel, "document.body.innerText") == "保存" }
+            _ = page(panel, "document.body.innerText=''")
+            hud.explainer.loading.start()
+            spin(0.35)
+            expect.equal(labels(panel).contains("読み込み中…"), true, "load state")
+            hud.explainer.loading.end()
             expect.equal(next?.isEnabled, false, "no fourth page")
             hud.explainer.setProgress(read: 2, total: 2, animated: false)
             expect.equal(labels(panel).contains("✓ 2/2"), true, "all read")
@@ -209,11 +193,11 @@ extension ActingCheck {
             settings.set("reading.marks", 1)
             let panel = hud.notePopup.panel
             let template = (try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)) ?? ""
+            let text = (1...42).map { "注文 \($0) の明細" }.joined(separator: "\n\n")
             let rows: [[String: Any]] = (1...10).map { i in
                 ["n": i, "name": "注文 \(i)", "place": "Order.swift:\(i)", "checked": false,
-                 "state": i == 10 ? "current" : "explained", "markdown": "注文 \(i) の説明"]
+                 "state": i == 10 ? "current" : "explained", "markdown": i == 10 ? text : "注文 \(i) の説明"]
             }
-            let text = (1...42).map { "注文 \($0) の明細" }.joined(separator: "\n\n")
             let steps: [String: Any] = ["current": 10, "view": 10, "total": 10, "selection": 1, "rows": rows]
             let object: [String: Any] = ["id": "order", "steps": steps, "markdown": text]
             let payload = (try? JSONSerialization.data(withJSONObject: object)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
@@ -238,11 +222,11 @@ extension ActingCheck {
             expect.equal(page(panel, body).contains("現在のステップ 10 に戻る"), true, "return to the current step")
             _ = page(panel, "document.querySelector('#viewing-back').click()")
             _ = page(panel, "window.scrollTo(0,0)")
-            expect.equal(reach { panel.accessibilityHelp() == "↓ 続きがあります" }, true, "more Note text")
-            evidence("note-cut", panel)
-            evidence("note-folded", panel)
+            let more = "document.querySelector('#more:not([hidden])')?.innerText"
+            expect.equal(reach { self.page(panel, more) == "↓ 続きがあります" }, true, "more Note text")
+            expect.equal(panel.accessibilityHelp(), "↓ 続きがあります", "overflow help")
             _ = page(panel, "window.scrollTo(0,document.documentElement.scrollHeight)")
-            expect.equal(reach { panel.accessibilityHelp() == nil }, true, "at bottom")
+            expect.equal(reach { self.page(panel, more) == "undefined" && panel.accessibilityHelp() == nil }, true, "at bottom")
             expect.equal(page(panel, body).contains("理解した"), true, "mark understood")
             _ = page(panel, "window.scrollTo(0,0)")
             expect.equal(reach { panel.accessibilityHelp() == "↓ 続きがあります" }, true, "scroll back up")
@@ -322,7 +306,6 @@ extension ActingCheck {
             rows(61)
             expect.equal(reach { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "new row below")
             expect.equal(page(window, "\(pill)?.getAttribute('aria-label')"), "新しい行へ移動", "pill label")
-            evidence("mirror-scrolledUp", window)
             _ = page(window, "\(pill)?.click()")
             let bottom = "\(scroll).scrollHeight - \(scroll).clientHeight - \(scroll).scrollTop < 2 && !\(pill)"
             expect.equal(reach { self.page(window, bottom) == "true" }, true, "press returns to the end")
@@ -332,12 +315,57 @@ extension ActingCheck {
             expect.equal(reach { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "second arrival")
             _ = page(window, "document.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))")
             expect.equal(reach { self.page(window, bottom) == "true" }, true, "End returns")
+            // Use a real Prompt, then vary its live receipts to exercise the WebKit controls.
+            let path = URL(fileURLWithPath: inboxPath)
+            let question = "注文の保存先は？"
+            let id = (try? Data(contentsOf: path))?.count ?? 0
+            expect.equal(hud.submitPrompt(question), true, "send a question")
+            let selector = "document.querySelector('.answer-status')"
+            func status(_ expected: String, _ words: String) {
+                let text = answerPage("\(selector)?.innerText")
+                expect.equal(answerPage("\(selector)?.dataset.state"), expected, words)
+                expect.equal(text.contains(words), true, "status \(text)")
+            }
+            status("sending", "送信中…")
+            let time = Date().timeIntervalSince1970 * 1000
+            var items: [[String: Any]] = [["id": id, "kind": "prompt", "deliveredAt": time, "text": question]]
+            func reply(_ reason: String? = nil) {
+                var answer: [String: Any] = ["id": id, "items": items]
+                if let reason { answer["end"] = ["at": time + 10, "reason": reason] }
+                let live: [String: Any] = ["v": 1, "isBusy": true, "answers": [answer]]
+                try? JSONSerialization.data(withJSONObject: live).write(to: URL(fileURLWithPath: mirrorLivePath), options: .atomic)
+                hud.refresh()
+            }
+            reply()
+            status("preparing", "回答を準備中")
+            reply("turn")
+            status("empty", "文章での返事はありません")
+            expect.equal(answerPage("\(selector)?.innerText.includes('入力欄に戻す')"), "true", "recover the question")
+            items.append(["kind": "reply", "at": time + 1, "text": "注文履歴です"])
+            reply()
+            status("writing", "回答を書いています…")
+            reply("stop")
+            status("stopped", "停止しました（返事は途中までです）")
+            reply("turn")
+            status("there", "回答が届きました")
+            expect.equal(answerPage("document.querySelector('.answer-unread')?.innerText"), "● 未読 1", "unread")
+            _ = hud.submitPrompt("次の注文は？")
+            let end = (try? Data(contentsOf: path))?.count ?? 0
+            publish(bridgeInboxFailedPath, "{\"failed\":[{\"offset\":\(end)}]}")
+            hud.refresh()
+            status("failed", "もう一度送る")
+            expect.equal(answerPage("document.querySelector('.answer-controls span')?.innerText"), "回答 2/2", "pager")
+            _ = page(window, "document.querySelector('[aria-label=この回答を閉じる]').click()")
+            expect.equal(answerPage("document.body.innerText.includes('元に戻す')"), "true", "undo close")
+            _ = hud.submitPrompt("接続していますか？")
             Session.busy(false)
             hud.refresh()
             expect.equal(hud.busyLabel.stringValue, "○ 待機中（メッセージ待ち）", "waiting")
             Session.noBridge()
             hud.refresh()
             expect.equal(hud.busyLabel.stringValue, "（Mod未接続）", "no connection")
+            hud.answers.refresh(hud, now: Date(timeIntervalSinceNow: 121))
+            status("lost", "接続が切れました。チャットを確認してください")
             settings.set("mirror.visible", 0)
         }
     }
@@ -361,12 +389,10 @@ extension ActingCheck {
             expect.equal(labels(window).contains("読み込み中…"), false, "no loading flash")
             spin(0.45)
             expect.equal(labels(window).contains("読み込み中…"), true, "slow load")
-            evidence("preview-loading", window)
             spin(1.4)
             expect.equal(labels(window).contains("コードを読み込めませんでした。上のパスを押すと GitHub で開きます"), true, "GitHub recovery")
             expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "src/Order.swift、GitHub で開く" }, true, "actionable path")
             expect.equal(closed, 0, "still readable")
-            evidence("preview-loadFailed", window)
             publish(codePagePath, (try? String(contentsOfFile: "explainer/code.html", encoding: .utf8)) ?? "")
             preview.present(code, at: frame, forward: true)
             expect.equal(reach { preview.isDrawn }, true, "code painted")
