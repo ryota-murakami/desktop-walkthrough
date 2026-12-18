@@ -46,7 +46,7 @@ import {
   subagentMayNotAct,
   type RulesRoots,
 } from './rules'
-import { syncTranscript } from './transcript'
+import { lastChatPromptAt, syncTranscript } from './transcript'
 import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse, InjectedStep } from './types'
 
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
@@ -764,9 +764,16 @@ export function handleHookEvent(
     const priorStop = control.freshStop
       ? promptAt !== undefined && control.freshStop.at !== undefined && control.freshStop.at < promptAt
       : stopBeforeControl
-    if (promptAt !== undefined && !pendingInbox?.typed && priorStop) {
+    // With both inputs pending, only an explicit chat step after the press can resume before delivery.
+    let chatAt = promptAt
+    if (priorStop && promptAt !== undefined && pendingInbox?.typed) {
+      const at = lastChatPromptAt(payload.transcriptPath)
+      const pressed = Math.max(Number(readTrimmed(p.stopAt)), control.freshStop?.at ?? 0)
+      chatAt = at !== undefined && pressed > 0 && at > pressed && at <= promptAt ? at : undefined
+    }
+    if (chatAt !== undefined && priorStop) {
       try {
-        liftStop(p, promptAt)
+        liftStop(p, chatAt)
       } catch (err) {
         logBridgeError(p, `${event} clearStop`, err)
       }

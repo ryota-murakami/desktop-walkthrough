@@ -2651,6 +2651,34 @@ function parseOptionalTimestamp(iso) {
 	const ms = Date.parse(iso);
 	return Number.isFinite(ms) ? ms : void 0;
 }
+/**
+* Find a chat Prompt when PreInvocation also has queued Mirror input.
+*
+* Read only the last complete record. A wakeup or an injected step cannot lift Stop.
+* @returns The chat send time, or undefined when its source or time is uncertain.
+*/
+function lastChatPromptAt(transcriptPath) {
+	if (!transcriptPath) return void 0;
+	try {
+		const fd = fs.openSync(transcriptPath, "r");
+		try {
+			const size = fs.fstatSync(fd).size;
+			const start = Math.max(0, size - 262144);
+			const bytes = Buffer.alloc(size - start);
+			if (fs.readSync(fd, bytes, 0, bytes.length, start) !== bytes.length) return void 0;
+			const end = bytes.length - 1;
+			if (end < 1 || bytes[end] !== 10) return void 0;
+			const offset = bytes.lastIndexOf(10, end - 1) + 1;
+			if (offset === 0 && start > 0) return void 0;
+			const [step] = parseTranscriptLines(bytes.toString("utf8", offset, end));
+			if (step?.type === "USER_INPUT" && step.source === "USER_EXPLICIT") return parseOptionalTimestamp(step.created_at);
+		} finally {
+			fs.closeSync(fd);
+		}
+	} catch {
+		return;
+	}
+}
 /** Minimal `LiveDocument` published when an explicit busy/idle transition occurs without a readable transcript. */
 function buildFallbackLive(isBusy) {
 	return {
@@ -3881,9 +3909,15 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const control = processControlBatch(p, now(), activeTurnId);
 		const pendingInbox = peekInboxPrompts(p, now);
 		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
-		if (promptAt !== void 0 && !pendingInbox?.typed && priorStop) {
+		let chatAt = promptAt;
+		if (priorStop && promptAt !== void 0 && pendingInbox?.typed) {
+			const at = lastChatPromptAt(payload.transcriptPath);
+			const pressed = Math.max(Number(readTrimmed(p.stopAt)), control.freshStop?.at ?? 0);
+			chatAt = at !== void 0 && pressed > 0 && at > pressed && at <= promptAt ? at : void 0;
+		}
+		if (chatAt !== void 0 && priorStop) {
 			try {
-				liftStop(p, promptAt);
+				liftStop(p, chatAt);
 			} catch (err) {
 				logBridgeError(p, `${event} clearStop`, err);
 			}

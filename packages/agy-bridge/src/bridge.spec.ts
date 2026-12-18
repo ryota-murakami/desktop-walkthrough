@@ -960,6 +960,43 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     expect(readBridgeState(paths)?.stopped).toBe(true)
   })
 
+  it('a newer chat Prompt can resume past an older queued Mirror Prompt but an injected step cannot', () => {
+    // Value: protects=the latest action in either input surface wins (#83)
+    //   fails_when=the queued Prompt hides a real chat turn or a hook message clears Stop
+    //   no_claim=the order of two actions within the same transcript timestamp
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 3000)
+    commitOffset(paths.inboxOffset, 0)
+    const transcriptPath = path.join(paths.bridge, 'mixed.jsonl')
+    const deliver = (source: string, at: number) => {
+      fs.appendFileSync(paths.inbox, '{"at":1000,"text":"queued"}\n')
+      atomicWrite(paths.stopAt, '2000')
+      atomicWrite(paths.stop, 'on')
+      const step = { type: 'USER_INPUT', source, created_at: new Date(at).toISOString(), content: 'next' }
+      fs.writeFileSync(transcriptPath, JSON.stringify(step) + '\n')
+      handleHookEvent(
+        'PreInvocation',
+        { conversationId: 'conv-owner', invocationNum: 0, transcriptPath },
+        paths,
+        {
+          promptAt: 3000,
+          now: () => 3000,
+        },
+      )
+      return readTrimmed(paths.stop)
+    }
+    // Act
+    const injected = deliver('SYSTEM_SDK', 2500)
+    const tied = deliver('USER_EXPLICIT', 2000)
+    const chat = deliver('USER_EXPLICIT', 2500)
+    // Assert
+    expect(injected).toBe('on')
+    expect(tied).toBe('on')
+    expect(chat).toBe('off')
+    expect(readBridgeState(paths)?.stopped).toBe(false)
+  })
+
   it('a new Antigravity chat turn keeps Stop pressed since the hook began', () => {
     // Value: protects=issue 83, a new turn with no Mirror Prompt compares the hook arrival time
     //   fails_when=PreInvocation clears the switch unconditionally; no_claim=Antigravity startup time
