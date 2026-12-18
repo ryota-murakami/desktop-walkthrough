@@ -42,6 +42,49 @@ afterEach(() => {
   history.replaceState(null, '', '#')
 })
 
+test('the serialized probe returns plain content without changing details or requesting a frame', async () => {
+  // Arrange
+  const html =
+    '<details name="faq" open=""><summary>一</summary>本文</details>' +
+    '<details name="faq"><summary>二</summary>続き</details>'
+  // A diagram outside the page content needs no measurement.
+  document.body.innerHTML = `<main id="content">${html}</main><div class="diagram"></div>`
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => {
+    throw new Error('No animation frames available')
+  })
+  const changed = vi.fn()
+  const observer = new MutationObserver(changed)
+  observer.observe(document.body, { attributes: true, subtree: true })
+  try {
+    // Act
+    const measured = await new AsyncFunction(probeBody(measurePage, { contentId: 'content' }))()
+
+    // Assert
+    expect(measured).toEqual({ html, diagrams: [] })
+    expect(frame).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+    expect(observer.takeRecords()).toEqual([])
+  } finally {
+    observer.disconnect()
+  }
+})
+
+test('an empty diagram holder still gets two layout frames and reaches the diagram checks', async () => {
+  // Arrange
+  document.body.innerHTML = '<main id="content"><div class="diagram"></div></main>'
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+    callback(0)
+    return 1
+  })
+
+  // Act
+  const measured = pageMeasurementSchema.parse(await measurePage({ contentId: 'content' }))
+
+  // Assert
+  expect(frame).toHaveBeenCalledTimes(2)
+  expect(measured.diagrams).toEqual([{ id: '', labels: [] }])
+})
+
 test('labels inside a closed <details> are measured open, and the details close again', async () => {
   // Arrange
   document.body.innerHTML =

@@ -1742,6 +1742,7 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
               !pending.probing, report["page"] as? Int == pending.page else { return }
         pendingRender?.probing = true
         log("page \(pending.page) reported: \(report["diagrams"] ?? 0) diagram(s), \((report["errors"] as? [Any])?.count ?? 0) error(s)")
+        log("page \(pending.page) measurement started")
         pageView.callAsyncJavaScript(pending.probe, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .failure(let error):
@@ -1749,6 +1750,7 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
             case .success(let probe):
                 pending.timer.cancel()
                 self.pendingRender = nil
+                self.log("page \(pending.page) measurement completed")
                 pending.reply(["type": "rendered", "report": report, "probe": probe], nil)
             }
         }
