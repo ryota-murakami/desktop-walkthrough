@@ -2948,9 +2948,10 @@ else
   fail "dw focus-chat without a Terminal tty (exit $code): $out"
 fi
 
-# focus-chat: honors gate on stop (exit 130)
+# focus-chat: honors gate on stop (exit 130). Neither the session's own process nor Terminal is in reach: a gate that
+# let the command through, or a stop file that could not be written, would bring the real Terminal forward
 echo on > "$DW_HOME/bridge/stop"
-in_dw bash -c 'source "$1"; hud_alive() { return 0; }; cmd_focus_chat' _ "$scratch/dwlib"
+CLAUDE_PID='' in_dw bash -c 'source "$1"; hud_alive() { return 0; }; osascript() { echo "osascript was reached" >&2; return 1; }; cmd_focus_chat' _ "$scratch/dwlib"
 if [ "$code" = 130 ]; then
   pass "dw focus-chat honors gate when stop is on (exit 130)"
 else
@@ -13013,6 +13014,7 @@ if [ "$unknown_code" = 2 ] && grep -q '^Usage: dw <command>' "$scratch/unknown-u
 else
   fail "unknown command exited $unknown_code, lost usage or changed the walkthrough"
 fi
+
 
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
