@@ -111,6 +111,7 @@ Fixed in GitHub issue #10: each `cmd_explain` build gets a unique `buildId` embe
 - **Assumed:** hold_lock excludes every other holder (flock). Each index.json and rendered.json write is one rename or one small write (`jq ... > part && mv`, Swift `.atomic`).
 - **Left out:**
   - File-system failures. A failing record_page leaves the page in the panel but not in the record and prints a retry command, so `RecordMatchesPanel` is claimed only for runs where no file operation fails.
+  - A prepared `dw explain` that Stop ends (TERM to its process group, KILL 100 ms later) after the panel listed the page and before the record held it. The page is then in the panel and not in the record, as after a failing record_page, and no line says so; `dw record <name>` saves the panel's pages again. `CancelPrepared` covers the look at `number` only.
   - Locks 8 and 9 themselves. They are always taken inside lock 7 on these paths, and hold_lock gives up after `DW_LOCK_WAIT`, so they cannot deadlock.
   - The code cache (`explain_code_held`, lock 9). `explain_code_clear`'s own comment says a read may put an entry back after a clear, harmlessly.
   - `cmd_record`, `explain_rebuild` and `dw start`, which also take lock 7 or move the record pointer.

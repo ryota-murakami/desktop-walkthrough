@@ -590,25 +590,31 @@ fi
 
 # Value: protects=a Record's pages: dw go starts nothing in a folder that holds pages and no journal;
 #   fails_when=the missing journal alone makes the folder a new Record, and the first page written there takes the
-#   place of the page it holds; why_new=every dw go case starts from an empty folder or from a whole Record;
+#   place of the page it holds, also of one no list holds (a line break in its name);
+#   why_new=every dw go case starts from an empty folder or from a whole Record;
 #   seam=cmd_go with the tool check and the build counted; no_claim=how a journal went missing
 go_pages_without_journal() {
   doctor_tools() { echo tools >> "$DW_HOME/reached"; }
   hud_build() { echo build >> "$DW_HOME/reached"; }
-  # Arrange
-  mkdir -p "$RECORDS/kept/pages" "$DW_HOME"
+  # Arrange: one folder with a page, and one whose only page no list holds (a line break in its name)
+  mkdir -p "$RECORDS/kept/pages" "$RECORDS/odd/pages" "$DW_HOME"
   printf '# 一枚目\n' > "$RECORDS/kept/pages/01-一枚目.md"
+  printf '# 一枚目\n' > "$RECORDS/odd/pages/01-一枚"$'\n'"目.md"
   # Act
-  cmd_go kept
+  cmd_go "$1"
 }
-DW_HOME="$scratch/go-kept" DW_CONFIG="$scratch/go-kept-config" in_dw go_pages_without_journal
-# Assert
-if [ "$code" = 1 ] && [[ "$out" == *"holds pages but no journal.md"* ]] && [ ! -e "$scratch/go-kept/reached" ] &&
-   [ "$(cat "$scratch/go-kept-config/walkthroughs/kept/pages/01-一枚目.md")" = '# 一枚目' ]; then
-  pass "dw go refuses a folder that holds pages and no journal, before any build, and leaves its page"
-else
-  fail "dw go on pages without a journal (exit $code): $out"
-fi
+go_kept=0
+for go_folder in kept odd; do
+  DW_HOME="$scratch/go-kept" DW_CONFIG="$scratch/go-kept-config" in_dw go_pages_without_journal "$go_folder"
+  # Assert
+  if [ "$code" = 1 ] && [[ "$out" == *"holds pages but no journal.md"* ]] && [ ! -e "$scratch/go-kept/reached" ] &&
+     [ "$(cat "$scratch/go-kept-config/walkthroughs/$go_folder/pages"/01-*.md)" = '# 一枚目' ]; then
+    go_kept=$((go_kept + 1))
+  else
+    fail "dw go on pages without a journal ($go_folder, exit $code): $out"
+  fi
+done
+[ "$go_kept" != 2 ] || pass "dw go refuses a folder that holds pages and no journal, before any build, and leaves its page"
 
 # Value: protects=issue 80: dw timing counts a command from its dw.in to its own dw.out: the checks dw go leaves
 #   running behind it add no line; fails_when=the checks' subshell writes dw.out at its own end: a second dw.out
@@ -886,7 +892,7 @@ done
 #   never during one; seam=prepared_step_status itself, with a program that takes the card away and puts it back as
 #   the HUD does, as fast as it can; no_claim=how often a real press falls into that gap
 card_taken_during_a_look() {
-  local taker looks=0 superseded=0 ready="$DW_HOME/taker-ready"
+  local taker looks=0 superseded=0 waited ready="$DW_HOME/taker-ready"
   # Arrange: this process is the HUD and the waiter of the card on screen
   mkdir -p "$BRIDGE"
   echo "$$" > "$DW_HOME/hud.pid"
@@ -896,17 +902,23 @@ card_taken_during_a_look() {
   # Read by dw's functions sourced above
   # shellcheck disable=SC2034
   DW_WAIT_OWNER="$$ card-1" DW_WAIT_GENERATION=first DW_INBOX_BASE=0
+  # The program ends by itself after 60 s: a case that is interrupted leaves no loop running
   perl -e '
     my ($card, $held, $ready) = @ARGV;
-    open(my $mark, ">", $ready) and close $mark;
+    alarm 60;
+    open(my $mark, ">", $ready) or die "$ready: $!";
+    close $mark;
     while (1) { rename($card, $held); rename($held, $card); }' "$DW_HOME/ask.json" "$DW_HOME/.ask-pressed.json" "$ready" &
   taker=$!
-  until [ -e "$ready" ]; do /bin/sleep 0.01; done
+  for ((waited = 0; waited < 500; waited++)); do [ -e "$ready" ] && break; /bin/sleep 0.01; done
+  if [ ! -e "$ready" ]; then kill "$taker" 2>/dev/null; echo "the program that takes the card away did not start"; return 1; fi
   # Act
   while [ "$looks" -lt 3000 ]; do
     prepared_step_status waiting || superseded=$((superseded + 1))
     looks=$((looks + 1))
   done
+  # Without the program still at work, no look fell into a rename
+  kill -0 "$taker" 2>/dev/null || { echo "the program that takes the card away ended before the looks did"; return 1; }
   kill "$taker" 2>/dev/null; wait "$taker" 2>/dev/null
   # Assert
   echo "$superseded of $looks looks"
@@ -917,6 +929,42 @@ if [ "$code" = 0 ]; then
   pass "a card taken away by a press during the wait's look is never read as a replaced card"
 else
   fail "a card taken away during the look was read as replaced: $out"
+fi
+
+# Value: protects=issue 80: Stop is read while a prepared step's card is waited for, whatever stands at ask.json;
+#   fails_when=the wait opens ask.json without a look at what it is: a pipe there holds the look, and with it Stop,
+#   for a writer that never comes; why_new=the card's file was a plain file or gone in every case;
+#   seam=prepared_step_status with a pipe at ask.json whose writer writes nothing, Stop on, 2 s for the look;
+#   no_claim=how a pipe got there
+card_file_is_a_pipe() {
+  local look i held
+  # Arrange: this process is the HUD and the waiter of the card, and the user pressed Stop
+  mkdir -p "$BRIDGE"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo first > "$BRIDGE/watch.gen"
+  # This shell keeps the pipe's writing end and writes nothing: a look that opens the pipe waits for as long as
+  # the end stays open, and ends when the case closes it
+  mkfifo "$DW_HOME/ask.json" && exec 9<>"$DW_HOME/ask.json" || return 1
+  printf '%s card-1' "$$" > "$DW_HOME/ask-waiter"
+  echo on > "$BRIDGE/stop"
+  # Read by dw's functions sourced above
+  # shellcheck disable=SC2034
+  DW_WAIT_OWNER="$$ card-1" DW_WAIT_GENERATION=first DW_INBOX_BASE=0
+  # Act
+  ( prepared_step_status waiting; echo "$?" > "$DW_HOME/look" ) 9>&- &
+  look=$!
+  for ((i = 0; i < 100; i++)); do [ -s "$DW_HOME/look" ] && break; /bin/sleep 0.02; done
+  if [ -s "$DW_HOME/look" ]; then held=no; else held=yes; fi
+  exec 9>&-
+  wait "$look"
+  echo "held=$held status=$(cat "$DW_HOME/look")"
+}
+DW_HOME="$scratch/card-pipe" in_dw card_file_is_a_pipe
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "held=no status=130" ]; then
+  pass "a pipe at ask.json does not hold the wait's look: Stop is read"
+else
+  fail "the wait's look with a pipe at ask.json (exit $code): $out"
 fi
 
 # The milliseconds from the file sent to the file ended in folder NEXT, by the times the two were written.
@@ -3886,7 +3934,7 @@ fi
 #   the command's process group); fails_when=record_page takes the signal in that window: the earlier page stays
 #   under a hidden name and the Record has no page of that number; why_new=the cases above fail a step, none
 #   interrupts the command; seam=mv sends TERM to the shell that runs record_page right after the earlier page moved
-#   aside; no_claim=KILL, which no program can hold back
+#   aside; no_claim=the KILL that follows Stop's TERM (the next case)
 replace_page_under_term() {
   mv() {
     command mv "$@" || return 1
@@ -3913,6 +3961,69 @@ else
   fail "TERM during a page replacement: exit $code: $out / $(ls -A "$dir/pages" | tr '\n' ' ')"
 fi
 rm -f "$DW_HOME/term-sent"
+# Value: protects=issue 80: Stop on a prepared page that takes another's place: the TERM the waiter sends to the
+#   step's process group and the KILL it sends 100 ms later leave the Record with a page of that number;
+#   fails_when=an earlier page is moved aside before the walk over the Record's other pages is over: on a long
+#   Record the KILL comes while the page is under its hidden name; why_new=the case above sends TERM alone;
+#   seam=record_page in a process group of its own, as run_prepared_step starts a step, with a walk made slow
+#   (basename takes 80 ms a page), the TERM sent from mv at the move aside and the KILL 100 ms later by this
+#   shell; no_claim=a KILL with no TERM before it
+# Arrange: page 1 is the first of four, so three more pages are walked after it
+dir=$(two_page_record stopped)
+printf '# 三枚目\n' > "$dir/pages/03-三枚目.md"
+printf '# 四枚目\n' > "$dir/pages/04-四枚目.md"
+# Act
+DW_HOME="$DW_HOME" perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' /bin/bash -c '
+  source "$1"
+  basename() { /bin/sleep 0.08; command basename "$@"; }
+  mv() {
+    command mv "$@" || return 1
+    case "$2" in */.01.aside.*) : > "$DW_HOME/term-sent"; kill -TERM 0 ;; esac
+  }
+  record_page 1 "直した一枚目" "$2" "" quiet "$3"' _ "$scratch/dwlib" "$scratch/replaced.md" "$dir" >/dev/null 2>&1 &
+stopped_step=$!
+for ((i = 0; i < 400; i++)); do
+  [ -e "$DW_HOME/term-sent" ] && break
+  kill -0 "$stopped_step" 2>/dev/null || break
+  /bin/sleep 0.02
+done
+/bin/sleep 0.1
+kill -KILL -- "-$stopped_step" 2>/dev/null
+wait "$stopped_step" 2>/dev/null
+# Assert
+if [ -e "$DW_HOME/term-sent" ] && [ -n "$(find "$dir/pages" -maxdepth 1 -name '01-*.md')" ] &&
+   [ -z "$(find "$dir/pages" -maxdepth 1 -name '.01.aside.*')" ]; then
+  pass "Stop's TERM and the KILL 100 ms later leave a replaced page in the Record, on a Record that is slow to walk"
+else
+  fail "TERM and KILL during a page replacement: $(ls -A "$dir/pages" | tr '\n' ' ')"
+fi
+rm -f "$DW_HOME/term-sent"
+# Value: protects=a signal that comes before the renames still ends the command at once, with the Record as it
+#   was; fails_when=record_page ignores TERM for as long as it holds the lock: Stop waits for its KILL, and Ctrl-C
+#   on dw record does nothing; why_new=the two cases above send TERM at the move aside;
+#   seam=private_file, which record_page calls before its walk, sends TERM to the shell that runs it;
+#   no_claim=the scratch files such an end leaves under hidden names
+replace_page_term_before_the_renames() {
+  eval "real_$(declare -f private_file)"
+  private_file() {
+    # The shell that runs this function, which bash 3.2 has no name for
+    kill -TERM "$(exec sh -c 'echo "$PPID"')"
+    real_private_file "$@"
+  }
+  record_page 1 "直した一枚目" "$scratch/replaced.md" "" quiet
+}
+# Arrange
+dir=$(two_page_record interrupted-early)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+# Act
+in_dw replace_page_term_before_the_renames
+# Assert
+if [ "$code" = 143 ] && [ "$(cat "$dir/pages/01-一枚目.md" 2>/dev/null)" = $'# 一枚目\n\n本文 1' ] && [ ! -e "$dir/pages/01-直した一枚目.md" ] &&
+   [ -z "$(find "$dir/pages" -maxdepth 1 -name '.01.aside.*')" ]; then
+  pass "a TERM before a page's renames ends the command and leaves the earlier page"
+else
+  fail "TERM before a page's renames: exit $code: $out / $(ls -A "$dir/pages" | tr '\n' ' ')"
+fi
 # A page number given zero-padded (--page 01) is page 1: a new title replaces 01-一枚目.md, never
 # leaving it beside the new file
 dir=$(two_page_record padded)
@@ -6538,6 +6649,23 @@ explain_code_cases_notes() {
     pass "a Note's code read keeps nothing when the cache was cleared before the read began"
   else
     fail "dw note with a clear before its read (exit $code): $out / $(ls "$DW_HOME/explain/code" 2>&1 | tr '\n' ' ')"
+  fi
+  # Value: protects=the same clear while the HUD confirms the Note, which can take four seconds: the read keeps
+  #   nothing; fails_when=the Note takes the cache's generation once it is confirmed, after the clear;
+  #   why_new=the case above clears after the confirmation; seam=the clear runs in the wait for the HUD's report;
+  #   no_claim=a Note that is not confirmed
+  fresh_state
+  cleared_while_the_note_is_confirmed() {
+    eval "confirming_$(declare -f sleep)"
+    sleep() { explain_code_clear; confirming_sleep "$@"; }
+    cmd_note "$cw/note.md" --title "Source" --local "$note_url" vendor/example/rule\ file.ts
+  }
+  dw_in "$app" hud_shows_notes cleared_while_the_note_is_confirmed
+  if [ "$code" = 0 ] && [[ "$out" == *"note: shown"* ]] &&
+    [ ! -e "$DW_HOME/explain/code/local.tsv" ] && [ ! -e "$DW_HOME/explain/code/index.json" ]; then
+    pass "a Note's code read keeps nothing when the cache was cleared while the HUD confirmed the Note"
+  else
+    fail "dw note with a clear during its confirmation (exit $code): $out / $(ls "$DW_HOME/explain/code" 2>&1 | tr '\n' ' ')"
   fi
   # Turning previews off skips reading the link and recording its dependency.
   fresh_state
@@ -12931,8 +13059,8 @@ else
 fi
 
 echo "== scripts/check --screen exit 3 handling"
-# Value: protects=scripts/check --screen exits 3 and prints "- not checked:" when hud-acting-check or
-#   hud-preview-check exits 3, and still exits 1 when either fails;
+# Value: protects=scripts/check --screen exits 3 and prints "- not checked:" when hud-acting-check (its Navigation
+#   phase too) or hud-preview-check exits 3, and still exits 1 when either fails;
 #   fails_when=exit 3 is swallowed as pass (0) or treated as failure (1) instead of "not checked";
 #   no_claim=real screen checks (stubbed with tiny stand-ins; run() is stubbed to avoid recursive suite runs)
 check3="$scratch/check-exit3"
@@ -12940,11 +13068,12 @@ mkdir -p "$check3/scripts"
 # Copy scripts/check with only run() stubbed so all static steps are skipped while --screen runs verbatim
 awk '/^run\(\) \{$/ { print "run() { :; }"; skip = 1; next } skip && /^\}$/ { skip = 0; next } !skip { print }' scripts/check > "$check3/scripts/check"
 chmod +x "$check3/scripts/check"
-printf '#!/bin/bash\nexit 3\n' > "$check3/scripts/hud-acting-check"
+printf '#!/bin/bash\necho "$*" >> "%s/acting-calls"\nexit 3\n' "$check3" > "$check3/scripts/hud-acting-check"
 printf '#!/bin/bash\nexit 0\n' > "$check3/scripts/hud-preview-check"
 chmod +x "$check3/scripts/hud-acting-check" "$check3/scripts/hud-preview-check"
 "$check3/scripts/check" --screen > "$check3/one.out" 2>&1
 check3_one=$?
+check3_navigation=$(grep -c -- '--phase navigation' "$check3/acting-calls" 2>/dev/null)
 printf '#!/bin/bash\nexit 3\n' > "$check3/scripts/hud-preview-check"
 "$check3/scripts/check" --screen > "$check3/both.out" 2>&1
 check3_both=$?
@@ -12952,6 +13081,7 @@ printf '#!/bin/bash\nexit 1\n' > "$check3/scripts/hud-preview-check"
 "$check3/scripts/check" --screen > "$check3/fail.out" 2>&1
 check3_fail=$?
 if [ "$check3_one" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check' "$check3/one.out" \
+  && [ "$check3_navigation" = 1 ] && ! grep -Fq 'failed' "$check3/one.out" \
   && [ "$check3_both" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check (its last line says why) and scripts/hud-preview-check' "$check3/both.out" \
   && [ "$check3_fail" = 1 ] && grep -Fq '✗ failed:' "$check3/fail.out"; then
   pass "scripts/check --screen exits 3 with '- not checked:' when a screen check returns 3, and exits 1 on failure"

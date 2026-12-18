@@ -1247,10 +1247,8 @@ title_slug() {
     print $slug;'
 }
 
-# Let go of the lock on a Record's pages and take TERM, INT and HUP again, as SIGNALS (trap -p's words) says.
-# Called by record_page at each of its ends
-record_page_unlock() {
-  release_lock 8
+# Take TERM, INT and HUP again, as SIGNALS (trap -p's words) says. Called by record_page where its renames end
+take_signals_again() {
   builtin trap - TERM INT HUP
   eval "$1"
 }
@@ -1262,7 +1260,7 @@ record_page_unlock() {
 # it read under the explainer's lock, whatever the pointer to the running walkthrough's record says
 # by then; without it (or empty), that record is the one
 record_page() {
-  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals=""
+  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals="" earlier_files
   dir="${6:-}"
   [ -n "$dir" ] || dir=$(record_dir)
   [ -n "$dir" ] || return 0
@@ -1289,12 +1287,9 @@ record_page() {
   sections="$dir/pages/sections.tsv"
   rows="$dir/pages/.sections.rows.$$"
   hold_lock "$dir/pages/.dw-lock" 8 || return 1
-  # Stop sends TERM to a prepared step: ignored until the unlock, or a page moved aside would lose its replacement
-  signals=$(builtin trap -p TERM INT HUP)
-  builtin trap '' TERM INT HUP
   # A folder or a link at the page's name would take the page inside it, or write elsewhere
   if ! plain_or_absent "$page"; then
-    record_page_unlock "$signals"
+    release_lock 8
     echo "dw: page $n: $page is not a plain file: move it away, then save the page again; the record was left as it was" >&2
     return 1
   fi
@@ -1305,7 +1300,7 @@ record_page() {
   # that cannot be made (a folder under its name) would otherwise pass for "no other row", and this
   # page's row alone would replace the index
   if ! private_file "$rows"; then
-    record_page_unlock "$signals"
+    release_lock 8
     echo "dw: page $n: the record's sections.tsv could not be written: the record was left as it was" >&2
     return 1
   fi
@@ -1315,11 +1310,11 @@ record_page() {
     # Read, or no sections.tsv yet; grep: 1 is no other row
     [01]/[01]) ;;
     2/*)
-      rm -f "$rows"; record_page_unlock "$signals"
+      rm -f "$rows"; release_lock 8
       echo "dw: page $n: $sections is not a plain file (a link, a pipe or a folder): put the file dw wrote back, or remove it; the record was left as it was" >&2
       return 1 ;;
     *)
-      rm -f "$rows"; record_page_unlock "$signals"
+      rm -f "$rows"; release_lock 8
       echo "dw: page $n: $sections cannot be read: the record was left as it was" >&2
       return 1 ;;
   esac
@@ -1334,7 +1329,7 @@ record_page() {
     if [ -n "$given" ]; then printf '%s\t%s\t%s\n' "$n" "$step" "$given"; else printf '%s\t%s\n' "$n" "$step"; fi
   } | sort -n > "$sections.part.$$" 2>/dev/null; then
     rm -f "$rows" "$sections.part.$$" 2>/dev/null
-    record_page_unlock "$signals"
+    release_lock 8
     echo "dw: page $n: the record's sections.tsv could not be written: the record was left as it was" >&2
     return 1
   fi
@@ -1344,7 +1339,7 @@ record_page() {
   part="$dir/pages/.$nn.md.part.$$"
   if ! cp "$md" "$part" 2>/dev/null; then
     rm -f "$part" "$sections.part.$$"
-    record_page_unlock "$signals"
+    release_lock 8
     echo "dw: page $n could not be kept in the record ($dir/pages): its earlier version stays" >&2
     return 1
   fi
@@ -1353,6 +1348,7 @@ record_page() {
   # permissions) leaves the record as it was; the files moved aside go once the new page and its row
   # are both in place, and come back when either cannot be saved
   aside=()
+  earlier_files=()
   # Every file of this number, however it is spelt (1-, 01-, 001-): dw handout reads them all as page N
   for old in "$dir"/pages/[0-9]*-*.md; do
     [ -f "$old" ] || continue
@@ -1370,22 +1366,13 @@ record_page() {
       4) owner_only=1 ;;
       *)
         # Bits that cannot be read are no reason to give the usual ones: the page may be private
-        record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
         rm -f "$part" "$sections.part.$$"
-        record_page_unlock "$signals"
+        release_lock 8
         echo "dw: page $n: the permissions of its earlier file $(basename "$old") could not be read: the record was left as it was" >&2
         return 1 ;;
     esac
     if [ -n "$mode" ]; then mode=$(printf '%o' $((8#$mode & 8#$earlier))); else mode="$earlier"; fi
-    # A short name, whatever the length of the file's own (a long title nears the 255-byte limit)
-    if ! mv "$old" "$dir/pages/.$nn.aside.$$.${#aside[@]}" 2>/dev/null; then
-      record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
-      rm -f "$part" "$sections.part.$$"
-      record_page_unlock "$signals"
-      echo "dw: page $n: its earlier file $(basename "$old") could not be replaced (check its permissions): the record was left as it was" >&2
-      return 1
-    fi
-    aside+=("$old")
+    earlier_files+=("$old")
   done
   # The page's permission bits before it takes its name: those of the page it replaces, so a page made
   # private stays private; else those a plain write gives a new file, as the record's other files
@@ -1394,16 +1381,33 @@ record_page() {
   # who the earlier file kept out. Without all of that it is not published
   if { [ "$owner_only" = 1 ] && ! chmod -N "$part" 2>/dev/null; } \
     || ! chmod "${mode:-$(printf '%o' $((0666 & ~$(umask))))}" "$part" 2>/dev/null; then
-    record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
     rm -f "$part" "$sections.part.$$"
-    record_page_unlock "$signals"
+    release_lock 8
     echo "dw: page $n could not be given its permissions in the record ($dir/pages): its earlier version stays" >&2
     return 1
   fi
+  # From the first file moved aside until the page and its row are in place, TERM, INT and HUP are ignored: ended
+  # between two of these renames, the command would leave the Record without the page. Nothing slow belongs in
+  # here: Stop's KILL follows its TERM by 100 ms, and no program holds that back
+  signals=$(builtin trap -p TERM INT HUP)
+  builtin trap '' TERM INT HUP
+  for old in ${earlier_files[@]+"${earlier_files[@]}"}; do
+    # A short name, whatever the length of the file's own (a long title nears the 255-byte limit)
+    if ! mv "$old" "$dir/pages/.$nn.aside.$$.${#aside[@]}" 2>/dev/null; then
+      record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
+      rm -f "$part" "$sections.part.$$"
+      take_signals_again "$signals"
+      release_lock 8
+      echo "dw: page $n: its earlier file $(basename "$old") could not be replaced (check its permissions): the record was left as it was" >&2
+      return 1
+    fi
+    aside+=("$old")
+  done
   if ! mv "$part" "$page" 2>/dev/null; then
     record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
     rm -f "$part" "$sections.part.$$"
-    record_page_unlock "$signals"
+    take_signals_again "$signals"
+    release_lock 8
     echo "dw: page $n could not be kept in the record ($dir/pages): its earlier version stays" >&2
     return 1
   fi
@@ -1413,18 +1417,20 @@ record_page() {
   if ! install_entry "$sections.part.$$" "$sections"; then
     rm -f "$page" "$sections.part.$$"
     record_restore_aside "$dir/pages" "$nn" ${aside[@]+"${aside[@]}"}
-    record_page_unlock "$signals"
+    take_signals_again "$signals"
+    release_lock 8
     echo "dw: page $n: its row in the record's sections.tsv could not be saved (check the file's permissions): the record was left as it was" >&2
     return 1
   fi
   for ((i = 0; i < ${#aside[@]}; i++)); do rm -f "$dir/pages/.$nn.aside.$$.$i"; done
+  take_signals_again "$signals"
   # Said when something of the earlier file was left behind, so once: the next save finds a file
   # that is its owner's alone already
   if [ "$left_behind" = 1 ]; then
     echo "dw: page $n: the file it took the place of was a link, or its group or its access control list was not the one a new file gets here: the new file is its owner's alone; set its group, its list or its permissions again if others should read it" >&2
   fi
   record_handbook "$dir"
-  record_page_unlock "$signals"
+  release_lock 8
   # In the journal of the record the page went into
   [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
 }
@@ -2186,6 +2192,8 @@ publish_ask_waiter() {
 # file that is gone at a second look is this card's own press, not another card. Called by prepared_step_status
 ask_holds_another() {
   local card=""
+  # A pipe there would hold the wait, and with it Stop, for a writer that never comes
+  [ -f "$DW_HOME/ask.json" ] || return 1
   { card=$(< "$DW_HOME/ask.json"); } 2>/dev/null || return 1
   [ -n "$card" ] || return 1
   case "$card" in *"\"id\": \"$1\""*|*"\"id\":\"$1\""*) return 1 ;; esac
@@ -5188,6 +5196,11 @@ cmd_note() {
     rm -f "$page.part" "$json.part"; release_lock 5
     die "the Note's file could not be written ($json): no Note is shown, and no step was added"
   fi
+  # Taken before the Note is on screen: a clear of the cache while the HUD confirms the Note wins over its read
+  local snapshot="" snapshot_gen=""
+  if { [ -n "$code_locals" ] || grep -Fq 'https://github.com/' "$md"; } && explain_code_enabled; then
+    snapshot_gen=$(code_gen)
+  fi
   # The run is written once the page and the Note's file are ready, and they are put in place once the run is
   # written: a step the run could not take shows no Note that counts it. The HUD loads the page when the Note's
   # file changes, so that file goes last
@@ -5238,9 +5251,7 @@ cmd_note() {
   fi
   # Another Note can replace note.md as soon as we let go. Snapshot it for link
   # checks, including unused --local pairs, and release before any git or gh call.
-  local snapshot="" snapshot_gen=""
-  if { [ -n "$code_locals" ] || grep -Fq 'https://github.com/' "$md"; } && explain_code_enabled; then
-    snapshot_gen=$(code_gen)
+  if [ -n "$snapshot_gen" ]; then
     if ! snapshot=$(mktemp) || ! cat "$md" > "$snapshot"; then
       [ -z "$snapshot" ] || rm -f "$snapshot"
       snapshot=""
@@ -6765,8 +6776,9 @@ cmd_go() {
   if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
     echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
   fi
-  # Page 1 of a new walkthrough would take the place of the page the folder holds
-  if [ ! -f "$RECORDS/$name/journal.md" ] && [ -n "$(record_pages "$RECORDS/$name")" ]; then
+  # Page 1 of a new walkthrough would take the place of the page the folder holds, also one no list holds
+  if [ ! -f "$RECORDS/$name/journal.md" ] &&
+     { [ -n "$(record_pages "$RECORDS/$name" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$name" >/dev/null; }; then
     echo "dw go: $RECORDS/$name holds pages but no journal.md. Fix: put its journal.md back, or use another name." >&2
     return 1
   fi

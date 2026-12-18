@@ -711,15 +711,22 @@ fi
 # The real HUD, made to act: only when asked, because it shows on the screen of whoever runs this
 if [ "$screen" = 1 ]; then
   printf '== %s\n' "HUD: the acting check (scripts/hud-acting-check)"
-  run "HUD Navigation" scripts/hud-acting-check --phase navigation --no-screen
+  scripts/hud-acting-check --phase navigation --no-screen
+  navigation=$?
   scripts/hud-acting-check
   acting=$?
-  # Status 3: nothing failed, and the check could not look. That is neither a failure nor a pass
-  if [ "$acting" = 3 ]; then
-    not_checked="${not_checked:+$not_checked and }scripts/hud-acting-check (its last line says why)"
-  elif [ "$acting" != 0 ]; then
+  # Status 3: nothing failed, and the check could not look. That is neither a failure nor a pass. The Navigation
+  # phase is the same program: when it could not look either, the program is named once
+  if [ "$navigation" != 0 ] && [ "$navigation" != 3 ]; then
+    failed="$failed
+  - HUD Navigation"
+  fi
+  if [ "$acting" != 0 ] && [ "$acting" != 3 ]; then
     failed="$failed
   - HUD: the acting check"
+  fi
+  if [ "$navigation" = 3 ] || [ "$acting" = 3 ]; then
+    not_checked="${not_checked:+$not_checked and }scripts/hud-acting-check (its last line says why)"
   fi
   printf '== %s\n' "HUD: the preview check (scripts/hud-preview-check)"
   scripts/hud-preview-check
