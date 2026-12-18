@@ -23,6 +23,7 @@ import {
   isHudAlive,
   isSameOwnership,
   isStopOn,
+  liftDeliveredPrompt,
   liftStop,
   logBridgeError,
   noteGivenUp,
@@ -30,6 +31,7 @@ import {
   type PreToolHudWrite,
   readBridgeState,
   readTrimmed,
+  retryDeliveredPrompt,
   shouldWait,
   withPreToolRulesLock,
   writeAck,
@@ -50,7 +52,7 @@ import {
   subagentMayNotAct,
   type RulesRoots,
 } from './rules'
-import { lastChatPromptAt, syncTranscript } from './transcript'
+import { INJECTED_PROMPT_PREFIX, lastChatPromptAt, syncTranscript } from './transcript'
 import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse, InjectedStep } from './types'
 
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
@@ -468,7 +470,7 @@ function publishInboxDelivery(
   // A newer or simultaneous Stop wins. liftStop also checks the switch timestamp under its lock.
   if (pending.typed) {
     try {
-      liftStop(p, pending.typed.at, stopAt)
+      liftDeliveredPrompt(p, sid, pending.typed.at, stopAt)
     } catch (err) {
       logBridgeError(p, `${event} clearStop`, err)
     }
@@ -508,8 +510,7 @@ function publishInboxDelivery(
 
 /** Format one or more HUD inbox messages for injection into the Antigravity trajectory. */
 function formatInjectedPrompts(texts: readonly string[]): string {
-  const joined = texts.join('\n\n')
-  return `The user sent this message from the HUD while you were working:\n${joined}`
+  return INJECTED_PROMPT_PREFIX + texts.join('\n\n')
 }
 
 /** Standard stop-termination message displayed in Antigravity when ⏹ Stop halts a loop. */
@@ -799,6 +800,11 @@ export function handleHookEvent(
     // reads controls cannot be misclassified as a stale stop from an earlier turn.
     const stopBeforeControl = isStopOn(p)
     let control = processControlBatch(p, now(), activeTurnId)
+    try {
+      retryDeliveredPrompt(p, sid, control.freshStop)
+    } catch (err) {
+      logBridgeError(p, `${event} retry Stop lift`, err)
+    }
     // A queued Mirror Prompt keeps its own send time, even on invocation zero. It can lift
     // Stop only once stdout succeeds.
     const pendingInbox = peekInboxPrompts(p, now)
@@ -943,6 +949,11 @@ export function handleHookEvent(
       : undefined
   // Deterministic 4-step precedence for PostInvocation / Stop
   const control = processControlBatch(p, now(), runningTurnId)
+  try {
+    retryDeliveredPrompt(p, sid, control.freshStop)
+  } catch (err) {
+    logBridgeError(p, `${event} retry Stop lift`, err)
+  }
 
   if (event === 'PostInvocation') {
     const pendingInbox = peekInboxPrompts(p, now)
@@ -1148,7 +1159,7 @@ export function handleWatchClaim(
       // Consume an idle Stop only after stdout succeeds. Otherwise PreInvocation would replay
       // the untagged press during Reactive Wakeup, after the Prompt left the inbox.
       const control = processControlBatch(p, now(), undefined)
-      liftStop(p, typed.at, control.freshStop?.at)
+      liftDeliveredPrompt(p, owner, typed.at, control.freshStop?.at)
     } catch (err) {
       warnings.push(`watch-inbox: stop write failed: ${String(err)}`)
     }

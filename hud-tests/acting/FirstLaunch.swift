@@ -2,7 +2,7 @@
 // once more on a scratch folder of its own (`hud-acting-check <folder> --first-launch`), which starts the
 // real HUD as hud/main.swift does, writes what that HUD shows into `first-launch.json` and ends. The
 // HUD of the check itself cannot start a second time: its state folder is fixed for its process.
-// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124 and the second half of W39 read those reports and the files the HUD
+// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124, W287 and the second half of W39 read those reports and the files the HUD
 // left in the folder.
 import AppKit
 
@@ -12,6 +12,8 @@ struct FirstLaunchReport {
     let bar: NSRect
     /// Default Layout's frame on the bar's screen, as that HUD works it out.
     let layoutBar: NSRect
+    /// Whether the Layout menu offered 解除 for a failed restore before any actions ran.
+    let retryOffAtLaunch: Bool
     /// The Explainer panel's frame.
     let explainer: NSRect
     /// The Mirror panel's frame.
@@ -94,6 +96,7 @@ func runFirstLaunch(folder: String) -> Never {
         // The first refreshes: the status line, and what the launch said
         spin(0.6)
         let explainerShownAtLaunch = hud.explainer.panel.isVisible
+        let retryOffAtLaunch = settings.retryOff["layout.name"]?() == true
         for action in actions where action != "dw note" && action != "hidden-note" {
             if action == "drag-bar" {
                 let b = hud.panel.frame
@@ -113,6 +116,7 @@ func runFirstLaunch(folder: String) -> Never {
         let report: [String: Any] = [
             "bar": numbers(hud.panel.frame),
             "layoutBar": numbers(screen.map { hud.defaultBarFrame(on: $0) }),
+            "retryOffAtLaunch": retryOffAtLaunch,
             "explainer": numbers(hud.explainer.panel.frame),
             "mirror": numbers(hud.mirror.frame),
             "screen": numbers(screen?.frame),
@@ -211,7 +215,8 @@ extension ActingCheck {
             let v = (object[key] as? [Double]) ?? []
             return v.count == 4 ? NSRect(x: v[0], y: v[1], width: v[2], height: v[3]) : .zero
         }
-        return FirstLaunchReport(bar: rect("bar"), layoutBar: rect("layoutBar"), explainer: rect("explainer"), mirror: rect("mirror"),
+        return FirstLaunchReport(bar: rect("bar"), layoutBar: rect("layoutBar"), retryOffAtLaunch: object["retryOffAtLaunch"] as? Bool ?? false,
+                                 explainer: rect("explainer"), mirror: rect("mirror"),
                                  screen: rect("screen"), visible: rect("visible"),
                                  statusLine: object["statusLine"] as? String ?? "", spoken: object["spoken"] as? [String] ?? [],
                                  pid: object["pid"] as? Int ?? 0, explainerShownAtLaunch: object["explainerShownAtLaunch"] as? Bool ?? false,

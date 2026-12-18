@@ -184,15 +184,15 @@ extension ActingCheck {
 
         // W58. Value: protects=a narration (dw say) with no tool call running immediately shows Claude preparing,
         //   and on a narrow bar shows 考え中 while no tool runs and settles to その他作業中 after 2 s once a tool runs;
-        //   fails_when=narration without tool-running stays stuck on acting, flips the narrow-bar badge before 2 s, or fails to settle;
-        //   no_claim=how long the model itself takes to respond
+        //   fails_when=narration stays stuck on acting, the first tool refresh flips the badge, or it never settles;
+        //   no_claim=the exact settle boundary (U148 uses a fixed clock) or model latency
         Session.narrate()
         let narratedPreparing = reach(within: 3) { self.hud.lastActivity == .preparing && !self.hud.preparingLabel.isHidden }
-        // Narrow bar while preparing with no tool running -> 考え中; brief tool call (< 2 s) stays 考え中; after 2 s settles to その他作業中
+        // The first refresh with a tool running starts the settle interval. U148 checks its duration.
         let narrowedForThink = placeBar(x: home.minX, y: home.minY, width: 700)
         let narrowThinkBadge = reach(within: 1) { self.hud.preparingLabel.isHidden && !self.hud.stateBadge.isHidden && self.badgeName == "状態：考え中" }
         Session.toolRunning(true)
-        spin(0.8)
+        hud.refresh()
         let badgeBeforeSettle = badgeName
         let narrowOtherBadge = reach(within: ActivityRule.settleSeconds + 2) { self.badgeName == "状態：その他作業中" }
         Session.toolRunning(false)
@@ -202,7 +202,7 @@ extension ActingCheck {
         w58.equal(exists(demonstrationShownPath), false, "a narration grants control")
         w58.isTrue(narratedPreparing, found: "preparing reached after narrate: \(narratedPreparing)", expected: "Claude preparing after dw say with no tool running")
         w58.isTrue(narrowedForThink && narrowThinkBadge, found: "narrowed=\(narrowedForThink), badge=\(badgeName)", expected: "badge 状態：考え中 on narrow bar while preparing with no tool running")
-        w58.equal(badgeBeforeSettle, "状態：考え中", "narrow badge 1 s after tool starts (must wait out 2 s settle)")
+        w58.equal(badgeBeforeSettle, "状態：考え中", "narrow badge on the first refresh with the tool running")
         w58.isTrue(narrowOtherBadge, found: "narrow badge with tool running settled after 2 s: \(narrowOtherBadge)", expected: "badge 状態：その他作業中 on narrow bar after 2 s settle")
         report.record("W58", "a narration with no tool running shows Claude preparing at once, and a narrow bar settles 考え中 -> その他作業中 after 2 s", w58)
 

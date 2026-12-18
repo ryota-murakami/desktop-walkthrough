@@ -2057,6 +2057,30 @@ for browser_kind in managed ide; do
     rm -f "$retry_home/bridge/owner" "$retry_home/hud-closed-by-user"
   done
 done
+# Value: protects=issue 93, ending a walkthrough after declining to close the Debug browser
+#   fails_when=the HUD cannot end independently, or the IDE session or browser loses its record
+#   seam=real preflight and shutdown with stand-ins for the HUD, IDE and agent-desktop
+keep_debug_on_end() {
+  debug_end() { : > "$DW_HOME/closed-debug"; }
+  end_ad_session() { : > "$DW_HOME/ended-session"; }
+  check_demonstration end --keep-debug && cmd_end --keep-debug
+}
+keep_home="$scratch/keep-debug"
+mkdir -p "$keep_home/debug" "$keep_home/bridge"
+echo owner > "$keep_home/bridge/owner"
+echo '{"fe":{"ideBrowserProfile":"page"}}' > "$keep_home/debug/sessions.json"
+echo '{"profile":"page"}' > "$keep_home/debug/browser.json"
+DW_HOME="$keep_home" CLAUDE_CODE_SESSION_ID=other in_dw start_stand_ins keep_debug_on_end
+if [ "$code" = 1 ] && [ -f "$keep_home/bridge/owner" ] && [ ! -e "$keep_home/ended-session" ]; then
+  pass "dw end --keep-debug cannot tear down another session's walkthrough"
+else fail "dw end --keep-debug from another session: $code $out"; fi
+DW_HOME="$keep_home" CLAUDE_CODE_SESSION_ID=owner in_dw start_stand_ins keep_debug_on_end
+if [ "$code" = 0 ] && [ ! -f "$keep_home/bridge/owner" ] && [ -f "$keep_home/ended-session" ] &&
+  [ ! -e "$keep_home/closed-debug" ] && grep -q '"ideBrowserProfile":"page"' "$keep_home/debug/sessions.json" &&
+  grep -q '"profile":"page"' "$keep_home/debug/browser.json" && [[ "$out" == *"paused program"*"dw debug status"* ]]; then
+  pass "dw end --keep-debug releases the walkthrough and preserves both Debug records after a refusal"
+else fail "dw end --keep-debug: $code $out"; fi
+
 # Value: protects=issue 93, ending a named Debug session can close only its own browser;
 #   fails_when=an unrelated Chrome blocks IDE cleanup, or a named or unnamed close skips approval;
 #   seam=the real approval check after the HUD closed, with session records in a scratch folder
@@ -2283,12 +2307,22 @@ else
   fail "a click before the display: $(cat "$act_home/early")"
 fi
 cp "$act_home/bridge/demonstration" "$act_home/bridge/demonstration-shown"
+# Refresh the same approved display until the first click, as the HUD does while visible.
+(
+  for ((tick=0; tick<150; tick++)); do
+    sleep 0.1
+    touch -c "$act_home/bridge/demonstration-shown"
+  done
+) &
+refresh_display_pid=$!
 wait "$act_pid"; code=$?
 if [ "$code" = 0 ] && act_dw ad click @e2 && [ "$(cat "$act_home/dispatched")" = 'click @e2' ]; then
   pass "the matching HUD display allows the first action"
 else
   fail "dw act approval: $code $(cat "$act_home/result")"
 fi
+kill "$refresh_display_pid" 2>/dev/null || :
+wait "$refresh_display_pid" 2>/dev/null || :
 # Value: protects=approved Debug browser cleanup by the session that owns the HUD (#93)
 #   fails_when=the owner comparison refuses the current session; no_claim=an actual browser close
 mkdir -p "$act_home/debug"
@@ -2337,8 +2371,8 @@ for command in ask wait-user gate pause "debug wait" "term check" "ad wait"; do
   cp "$act_home/bridge/demonstration-shown" "$act_home/bridge/demonstration"
   # shellcheck disable=SC2086
   act_checks $command
-  if [ ! -e "$act_home/bridge/demonstration" ]; then pass "dw $command gives the Mac back"
-  else fail "dw $command kept the previous demonstration"; fi
+  if [ "$code" = 0 ] && [ ! -e "$act_home/bridge/demonstration" ]; then pass "dw $command gives the Mac back"
+  else fail "dw $command must end the demonstration and allow the wait (exit $code): $out"; fi
 done
 
 # focus-chat: honors gate on stop (exit 130)
@@ -3189,7 +3223,14 @@ clear_terminal_record() {
     : > "$DW_HOME/looked"
   }
   osascript() { : > "$DW_HOME/closed"; }
-  if [ "$scenario" = blocked ] || [ "$scenario" = idle ]; then
+  if [ "$scenario" = replaced ]; then
+    # Simulate the same owner starting again during a slow Terminal call.
+    clear_terminals() {
+      DW_LOCK_WAIT=0 hold_lock "$BRIDGE/bridge.lock" 5 || return 1
+      echo replacement > "$BRIDGE/watch.gen"
+      release_lock 5
+    }
+  elif [ "$scenario" = blocked ] || [ "$scenario" = idle ]; then
     DW_DEMONSTRATION=shown
     demonstration_shown() { return 0; }
     if [ "$scenario" = blocked ]; then hold_lock() { return 1; }; fi
@@ -3204,7 +3245,7 @@ if [ "$code" = 0 ] && [ -f "$scratch/end-open/term/main/window" ] && [ ! -e "$sc
   [[ "$out" == *"stays open. You can close it in Terminal."* ]] && [[ "$out" != *"dw act"* ]]; then
   pass "dw clear after dw end keeps an idle terminal open and offers a usable next step"
 else fail "dw clear after dw end with an idle terminal: $code $out"; fi
-for scenario in stale blocked finished idle unapproved quit; do
+for scenario in stale blocked replaced finished idle unapproved quit; do
   # Arrange
   clear_home="$scratch/clear-$scenario"
   mkdir -p "$clear_home/term/main" "$clear_home/bridge"
@@ -3221,6 +3262,9 @@ for scenario in stale blocked finished idle unapproved quit; do
   elif [ "$scenario" = blocked ] && [ "$code" = 1 ] && [ -f "$clear_home/term/main/window" ] &&
     [ -f "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ]; then
     pass "dw clear keeps the terminal and its record when it cannot lock the Bridge"
+  elif [ "$scenario" = replaced ] && [ "$code" = 75 ] && [ -f "$clear_home/bridge/owner" ] &&
+    grep -qx replacement "$clear_home/bridge/watch.gen" && [[ "$out" == *"walkthrough changed"* ]]; then
+    pass "dw clear leaves the Bridge free during Terminal cleanup and keeps a new walkthrough running"
   elif [ "$scenario" = finished ] && [ "$code" = 0 ] && [ -f "$clear_home/term/main/window" ] &&
     [ ! -e "$clear_home/bridge/owner" ] && [ ! -e "$clear_home/closed" ] && [[ "$out" == *"stays open"* ]] &&
     [[ "$out" != *"dw term close"* ]] && [[ "$out" != *"nothing of the walkthrough"* ]]; then
@@ -9444,7 +9488,7 @@ code_while_selecting() {
   code_mark() {
     echo 'first key' >> "$ide/order"
     # Run the contender during the first selection, then retry after the lock is free.
-    ( code_open() { echo 'opened' >> "$ide/order"; }; DW_LOCK_WAIT=0 cmd_code "$rule:7" --in w-21 ) > "$ide/second" 2>&1
+    ( code_open() { echo 'opened' >> "$ide/order"; }; DW_LOCK_WAIT=0 cmd_code "$other_rule:7" --in w-21 ) > "$ide/second" 2>&1
     echo "$?" > "$ide/second-status"
     echo 'last key' >> "$ide/order"
     # cmd_code reads the result of code_mark in the sourced command file.
@@ -9453,10 +9497,12 @@ code_while_selecting() {
   }
   cmd_code "$rule:3-5" --in w-21 || return 1
   code_open() { echo 'opened' >> "$ide/order"; }
-  DW_LOCK_WAIT=0 cmd_code "$rule:7" --in w-21
+  DW_LOCK_WAIT=0 cmd_code "$other_rule:7" --in w-21
 }
 # Arrange
 code_fresh
+other_rule="$ide/project/app/Other.php"
+cp "$rule" "$other_rule"
 # Act
 in_dw code_stand_ins code_while_selecting
 # Assert
@@ -9985,6 +10031,9 @@ measured_windows() {
             partial-after) cat "$scratch/windows"; return 1 ;;
             rejected-after) jq '.ok = false' "$scratch/windows"; return ;;
             duplicate-after) jq '.data += .data' "$scratch/windows"; return ;;
+            bar-after) if grep -q '^move-window' "$scratch/stage-moves"; then
+              jq '.top = 90' "$DW_HOME/layout.json" > "$scratch/changed-layout" && mv "$scratch/changed-layout" "$DW_HOME/layout.json"
+            fi ;;
             busy-once) if [ "$(grep -c '^move-window' "$scratch/stage-moves")" = 1 ]; then return 1; fi ;;
             busy-always) return 1 ;;
           esac
@@ -10002,6 +10051,7 @@ measured_windows() {
           empty) return 0 ;;
           rejected) jq '.ok = false' "$scratch/windows"; return ;;
           missing-x) jq 'del(.data[1].bounds.x)' "$scratch/windows"; return ;;
+          short) jq '.data[1].bounds += {"height":100,"y":90}' "$scratch/windows"; return ;;
           stop-failed) echo on > "$BRIDGE/stop"; return 1 ;;
           hidden) jq '.data[1].visible = false' "$scratch/windows"; return ;;
           elsewhere) jq '.data[1].bounds.x = 1900' "$scratch/windows"; return ;;
@@ -10069,6 +10119,22 @@ for inventory in failed partial empty rejected missing-x stop-failed; do
   rm -f "$scratch/term-measured/bridge/stop"
 done
 
+# Value: protects=issue 104, a small Terminal already below the bar can run a command.
+#   fails_when=the inventory for a named window drops short windows; no_claim=Terminal delivery
+rm -f "$scratch/term-sent"
+DW_HOME="$scratch/term-measured" in_dw measured_windows short run_in_measured_window
+if [ "$code" = 0 ] && [ -s "$scratch/term-sent" ] && [ ! -s "$scratch/stage-moves" ]; then
+  pass "dw term run uses a visible 100 pt window that already fits without moving it"
+else fail "dw term run in a short window (exit $code): $out"; fi
+
+# Value: protects=issue 104, the final frame fits the current Status bar.
+#   fails_when=the bar moves during the final read and dw uses the old frame; no_claim=real window motion
+rm -f "$scratch/term-sent"
+DW_HOME="$scratch/term-measured" in_dw measured_windows bar-after run_in_measured_window
+if [ "$code" = 1 ] && [[ "$out" == *"Default Layout changed"* ]] && [ ! -e "$scratch/term-sent" ]; then
+  pass "a changed Status bar during the final window read prevents the Terminal command"
+else fail "the bar moved during verification (exit $code): $out"; fi
+
 # An acceptable initial frame and even the requested final bounds cannot rescue a failed read.
 for inventory in partial-after rejected-after duplicate-after; do
   rm -f "$scratch/term-sent"
@@ -10112,6 +10178,13 @@ if [ "$both" = '0 [[864,60,864,967],[0,60,864,967]]' ] && [ "$code" = 0 ] \
 else
   fail "dw layout $both / stage $code $out: $(cat "$scratch/windows" "$DW_HOME/place.json")"
 fi
+
+# A stale window frame cannot be paired with a new Explainer placement.
+rm -f "$DW_HOME/place.json"
+in_dw measured_windows bar-after cmd_stage w-42
+if [ "$code" = 1 ] && [[ "$out" == *"Default Layout changed"* ]] && [ ! -e "$DW_HOME/place.json" ]; then
+  pass "dw stage withholds the Explainer frame if the Status bar moves during verification"
+else fail "dw stage during a bar change (exit $code): $out"; fi
 
 # Value: protects=issue 104: Stop and 解除 between a move and resize prevent the next dispatch. A
 #   refused frame never reports success, and a stale HUD or missing measurement changes no window;
@@ -13056,13 +13129,16 @@ printf '%s\n' "$(date +%s)" > "$ask_home/hud.alive"
 #   fails_when=cmd_ask still sleeps 0.5 s between checks;
 #   no_claim=real HUD Prompt card click latency (ask-answer.<id> is written directly)
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
-DW_HOME="$ask_home" DW_ASK_WAIT=5 scripts/dw ask "高速応答テスト" > "$ask_home/fast.out" 2> "$ask_home/fast.err" &
+CLAUDE_CODE_SESSION_ID=fast DW_HOME="$ask_home" DW_ASK_WAIT=5 scripts/dw ask "高速応答テスト" > "$ask_home/fast.out" 2> "$ask_home/fast.err" &
 fast_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 t_ans_start=$(ask_ms)
 answer_card "$ask_home" ok
 wait "$fast_pid"; fast_rc=$?
 t_ans_elapsed=$(( $(ask_ms) - t_ans_start ))
+if [[ "$(cat "$ask_home/bridge/ask-started")" == "fast $fast_pid "*-"$fast_pid 0" ]]; then
+  pass "the Bridge can see that dw ask waited even after a quick reply"
+else fail "missing wait evidence after a quick reply"; fi
 if [ "$fast_rc" = 0 ] && [ "$t_ans_elapsed" -le 500 ]; then
   pass "dw ask returns promptly after ask-answer.<id> (${t_ans_elapsed} ms)"
 else
@@ -13415,22 +13491,39 @@ done
 
 # Value: protects=dw wait-user --wait, on a reading card left open (exit 75), reads the card back from ask.json
 #   and takes 次へ with exit 0;
-#   fails_when=--wait forgets that the open card is a reading card and prints the ❌ line;
+#   fails_when=--wait loses the current reading card's affirmative label or status;
 #   no_claim=none beyond protects
 rm -f "$read_home/ask.json" "$read_home"/ask-answer.* "$read_home/ask-waiter" "$read_home/bridge/inbox.jsonl" "$read_home/bridge/ack"
 DW_HOME="$read_home" DW_ASK_WAIT=1 scripts/dw wait-user --read "ページ 4 を読んでください" > "$read_home/left.out" 2> "$read_home/left.err"
 left_rc=$?
-DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$read_home/again.out" 2> "$read_home/again.err" &
+again_id=$(jq -r .id "$read_home/ask.json")
+CLAUDE_CODE_SESSION_ID=again DW_HOME="$read_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$read_home/again.out" 2> "$read_home/again.err" &
 again_pid=$!
 for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && break; sleep 0.02; done
 answer_card "$read_home" ok
 wait "$again_pid"; again_rc=$?
+if [ "$(cat "$read_home/bridge/ask-started")" = "again $again_pid $again_id 0" ]; then
+  pass "the Bridge sees a new wait on the original reading card"
+else fail "missing wait evidence for --wait"; fi
 if [ "$left_rc" = 75 ] && [ "$again_rc" = 0 ] && grep -qF "✅ 次へ: the user answered yes / finished" "$read_home/again.out" \
   && ! grep -qF "ask on the HUD what happened" "$read_home/again.out"; then
   pass "dw wait-user --wait accepts 次へ on the original reading card"
 else
   fail "--wait on a reading card: first rc=$left_rc then rc=$again_rc out=$(cat "$read_home/again.out") err=$(cat "$read_home/again.err")"
 fi
+
+# Value: protects=an Answer stays active on an invalid or already answered --wait.
+#   fails_when=the Bridge sees a new wait before a waiter exists; seam=HUD answer file
+rm -f "$read_home/ask.json" "$read_home/bridge/ask-started"
+CLAUDE_CODE_SESSION_ID=absent DW_HOME="$read_home" scripts/dw ask --wait > "$read_home/absent" 2>&1
+absent_rc=$?
+printf '%s\n' '{"id":"already","text":"answered"}' > "$read_home/ask.json"
+answer_card "$read_home" ok
+CLAUDE_CODE_SESSION_ID=already DW_HOME="$read_home" DW_ASK_WAIT=1 scripts/dw ask --wait > "$read_home/already" 2>&1
+if [ "$?" = 0 ] && [ "$absent_rc" = 1 ] && grep -q "no pending question" "$read_home/absent" &&
+  [ ! -e "$read_home/bridge/ask-started" ]; then
+  pass "a missing or already answered card never signals wait entry to the Bridge"
+else fail "unexpected wait on a missing or answered card: $(cat "$read_home/absent" "$read_home/already")"; fi
 
 # Value: protects=a wait-user card for the user's own step (no --read) has no read key and no feedback button in
 #   ask.json (no 読んでいます and no Playground, issue 74), and its second answer (できない・中断) still exits 1 with the line
@@ -13597,7 +13690,7 @@ open_play_card() {
 }
 
 # Value: protects=issue 74: the answer that follows a Playground press on that card prints the reminder on the line
-#   right after its ✅ (次へ) or ❌ (decline) line, with the time of the press, and uses the mark up;
+#   right after its ✅ (次へ) or ⏸ (pause) line, with the time of the press, and uses the mark up;
 #   fails_when=take_ask_answer does not read ask-playground, prints the reminder somewhere else, or leaves the mark for
 #   the next answer;
 #   seam=the mark written as the HUD writes it (<card id> <epoch>); the answer written as the HUD writes it (answer_card);
@@ -13608,16 +13701,22 @@ answer_card "$play_home" ok
 wait "$PLAY_PID"; play_next_rc=$?
 play_next_lines=$(head -n 2 "$play_home/play.out")
 play_next_mark=$([ -e "$play_home/ask-playground" ] && echo left || echo used)
-open_play_card --no "今回はここまで" "次を試してください"
+# A reading card saved by an earlier HUD has both a Playground button and a pause label.
+# Only reloading its read flag distinguishes the pause from a declined step.
+PLAY_ID=retained-reading
+printf '%s\n' '{"id":"retained-reading","read":true,"ok":"次へ","no":"今回はここまで","text":"次を試してください"}' > "$play_home/ask.json"
+DW_HOME="$play_home" DW_ASK_WAIT=5 scripts/dw wait-user --wait > "$play_home/play.out" 2> "$play_home/play.err" &
+PLAY_PID=$!
+for _ in $(seq 1 100); do [ -f "$play_home/ask-waiter" ] && break; sleep 0.02; done
 printf '%s %s' "$PLAY_ID" "$play_epoch" > "$play_home/ask-playground"
 answer_card "$play_home" no
 wait "$PLAY_PID"; play_pause_rc=$?
 play_pause_lines=$(head -n 2 "$play_home/play.out")
 if [ "$play_next_rc" = 0 ] && [ "$play_next_lines" = "✅ 次へ: the user answered yes / finished
 $play_line" ] && [ "$play_next_mark" = used ] \
-  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "❌ 今回はここまで: the user declined / could not do it: ask on the HUD what happened
+  && [ "$play_pause_rc" = 1 ] && [ "$play_pause_lines" = "⏸ 今回はここまで: the user paused the reading: ask nothing. Say it on the bar and wait for their message
 $play_line" ] && [ ! -e "$play_home/ask-playground" ]; then
-  pass "after a Playground press, 次へ and declining a step print the reminder on the line after ✅ and ❌, and use the mark up"
+  pass "after a Playground press, 次へ and a resumed reading pause print the reminder on the next line and use the mark up"
 else
   fail "Playground reminder: next rc=$play_next_rc lines='$play_next_lines' mark $play_next_mark / pause rc=$play_pause_rc lines='$play_pause_lines'"
 fi

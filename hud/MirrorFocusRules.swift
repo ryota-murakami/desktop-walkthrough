@@ -115,9 +115,9 @@ enum DraftHold: Equatable, CaseIterable {
 
 /// HUD.refresh uses this while a Draft keeps the Status bar in typing mode.
 enum BarAnnounceRule {
-    /// Speak a transition between typing and waiting once. The mode change covers the first line.
+    /// Speak each newly visible typing or Draft line once, even when another notice covered it.
     static func typingChanged(from before: DraftHold?, to after: DraftHold?) -> Bool {
-        (before == .typing && after == .waiting) || (before == .waiting && after == .typing)
+        before != after && after?.raisesTyping == true
     }
 }
 

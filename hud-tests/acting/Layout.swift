@@ -981,7 +981,7 @@ extension ActingCheck {
     /// The frames of the four surfaces a layout moves: the bar, the Explainer, the Mirror and the Prompt card.
     var surfaceFrames: [NSRect] { [hud.panel.frame, hud.explainer.panel.frame, hud.mirror.frame, hud.askPanel.frame] }
 
-    /// W72 to W79 and W215 to W216 cover the menu action 解除（前の配置に戻す） and its retry.
+    /// W72 to W79, W215, W216 and W287 cover the menu action 解除（前の配置に戻す） and its retry.
     func turningTheLayoutOff() {
         turnedOffPutsTheSurfacesBack()
         checkedItemAppliesAgain()
@@ -1075,6 +1075,7 @@ extension ActingCheck {
             try? fm.removeItem(atPath: widthPath)
             expect.equal(turnOffFromMenu(), true, "retry after the destination becomes writable")
             expect.equal(reach { self.hud.label.stringValue == Self.offLine }, true, "successful retry")
+            expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "the retry cleared its marker")
             expect.equal(frameFiles(in: stateDir), original, "all frame files restored")
             hud.toggleSettings()
             reach { self.hud.settingsCard.isOpen }
@@ -1090,6 +1091,7 @@ extension ActingCheck {
             expect.equal(reach { self.hud.label.stringValue == failure }, true, "the second write failed")
             try? fm.removeItem(atPath: widthPath)
             expect.equal(applyFromMenu(), true, "reapply after fixing the blocked file")
+            expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "applying the layout cleared the retry")
             expect.equal(frameFiles(in: layoutLastDir), kept, "reapplying keeps the original frames")
 
             // Dragging the bar out again makes a new set of frames for the next 解除.
@@ -1325,6 +1327,34 @@ extension ActingCheck {
             expect.isTrue(file != nil && file?["top"] == nil, found: "layout.json \(file ?? [:])", expected: "no top after 解除")
             expect.equal(again.bar, own, "the bar at the next launch")
             expect.equal(savedBarFrame(in: folder), own, "the bar's three files at the next launch")
+        }
+
+        // Value: protects=the retry and kept Mirror frame across a restart after a partial 解除
+        //   fails_when=the Layout menu loses the retry or a fresh application overwrites the kept set
+        //   seam=a directory blocks mirror-frame in a scratch HUD; no_claim=what caused a write failure
+        report.test("W287", "after a failed 解除 a fresh HUD offers the retry and keeps the original frames through reapplication") { expect in
+            // Arrange
+            let frames = earlierFrames()
+            let folder = firstLaunchFolder("layout-restore-retry", appliedBefore: true, frames: frames)
+            let target = "\(folder)/mirror-frame"
+            let manager = FileManager.default
+            guard let applied = firstLaunch(in: folder, then: "layout.name") else {
+                return expect.isTrue(false, found: "no report", expected: "Default Layout applied")
+            }
+            expect.equal(applied.bar, applied.layoutBar, "Default Layout applied")
+            let kept = frameFiles(in: "\(folder)/layout-last")
+            try? manager.removeItem(atPath: target)
+            try? manager.createDirectory(atPath: target, withIntermediateDirectories: false)
+            // Act
+            let failed = firstLaunch(in: folder, then: "layout.name.off")
+            try? manager.removeItem(atPath: target)
+            let restarted = firstLaunch(in: folder, then: "layout.name", "layout.name.off")
+            // Assert
+            expect.equal(failed?.statusLine.contains("mirror-frame"), true, "解除 reported the blocked file")
+            expect.equal(restarted?.retryOffAtLaunch, true, "解除 available after restart")
+            expect.equal(frameFiles(in: "\(folder)/layout-last"), kept, "the original kept set")
+            expect.equal(try? String(contentsOfFile: target, encoding: .utf8), frames["mirror-frame"], "the original Mirror restored")
+            expect.equal(exists("\(folder)/layout-restore-pending"), false, "the retry cleared")
         }
     }
 

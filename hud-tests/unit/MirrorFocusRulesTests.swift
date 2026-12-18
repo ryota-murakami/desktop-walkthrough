@@ -85,9 +85,14 @@ func mirrorDraftHoldTests(_ report: TestReport) {
         let left = BarAnnounceRule.typingChanged(from: .typing, to: .waiting)
         let stillAway = BarAnnounceRule.typingChanged(from: .waiting, to: .waiting)
         let back = BarAnnounceRule.typingChanged(from: .waiting, to: .typing)
-        let initial = BarAnnounceRule.typingChanged(from: nil, to: .typing)
+        let visibleTyping = BarAnnounceRule.typingChanged(from: nil, to: .typing)
+        let visibleDraft = BarAnnounceRule.typingChanged(from: nil, to: .waiting)
+        let covered = BarAnnounceRule.typingChanged(from: .typing, to: nil)
+        let expired = BarAnnounceRule.typingChanged(from: .waiting, to: .left)
         // Assert
-        expect.equal([left, stillAway, back, initial], [true, false, true, false], "within the same mode")
+        expect.equal([left, stillAway, back], [true, false, true], "within the same mode")
+        expect.equal([visibleTyping, visibleDraft], [true, true], "the first visible line after another notice")
+        expect.equal([covered, expired], [false, false], "no visible typing line")
     }
 
     // Value: protects=issue 77: the box the user writes in keeps the agent's screen steps waiting for as long as it has

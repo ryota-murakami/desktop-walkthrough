@@ -248,8 +248,8 @@ test("holds no text box: the HUD's Input box is the one place to type", () => {
   expect(screen.queryByLabelText('Prompt')).toBeNull()
 })
 
-// Value: protects=the page's door to the HUD is three calls and one message (`ready`); fails_when=`focusInput` or a message
-//   about a box comes back; no_claim=what the HUD does with `ready` (hud/MirrorPage.swift)
+// Value: protects=the four HUD calls, including receiveAnswers, and one ready message on host installation
+//   fails_when=focusInput or a message about a box comes back; no_claim=HUD handling of ready (hud/MirrorPage.swift)
 test('offers the HUD the transcript, answers, the live state and the scroll, and no way to focus a box', async () => {
   // Arrange
   const { installHost } = await import('../host')

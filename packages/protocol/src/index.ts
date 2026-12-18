@@ -189,6 +189,8 @@ export const transcriptDocumentSchema = z.object({
   dropped: z.number(),
   /** Oldest Row first. */
   rows: z.array(rowSchema),
+  /** Preserve the first observation of each folded tool call when the Bridge reloads. */
+  foldedFirstSeen: z.array(z.tuple([z.string(), z.number()])).optional(),
 })
 export type TranscriptDocument = z.infer<typeof transcriptDocumentSchema>
 

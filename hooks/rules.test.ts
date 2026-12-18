@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { actsOnAnApp, simpleCommands, startsAWalkthrough } from './commands'
+import { actionRefusal, actsOnAnApp, simpleCommands, startsAWalkthrough } from './commands'
 import { isRulesMessage, parseRulesList, parseRulesRecord, rulePath, rulesFor, rulesMessage, rulesState } from './rules'
 
 // Value: protects=issue 101: the message the bridges hand to the agent holds every rule file whole, each under the
@@ -346,7 +346,7 @@ test('a substitution is read by itself, and the words behind it stay with the co
     ],
     [
       ['sort', 'a.txt'],
-      ['diff', 'b.txt'],
+      ['diff', '<(…)', 'b.txt'],
     ],
     [['cat'], ['date', '+%F'], ['$DW', 'explain', 'p.md']],
     // A substitution that is never closed still stands in a command
@@ -375,4 +375,32 @@ test('starting a Pause or arming a prepared step needs the rules, reading alone 
 
   // Assert
   expect(actions).toEqual([true, true, true, true, false, false])
+})
+
+// Value: protects=the arguments actually passed to dw, including a process substitution.
+//   fails_when=the scanner drops a generated path or keeps a redirect target. no_claim=executing the shell
+test('process substitutions occupy their argument position unless they feed a redirect', () => {
+  // Arrange
+  const line = 'diff <(sort a) >(tee b) < <(cat c)'
+  // Act
+  const commands = simpleCommands(line)
+  // Assert
+  expect(commands.map(command => [command.exe, ...command.words])).toEqual([
+    ['sort', 'a'], ['tee', 'b'], ['cat', 'c'], ['diff', '<(…)', '>(…)'],
+  ])
+})
+
+// Value: protects=issue 136, every dw command keeps both outputs visible.
+//   fails_when=the first redirect wins or an append gets through. no_claim=dynamic file names
+test('dw output checks follow the final destinations of stdout and stderr in shell order', () => {
+  // Arrange
+  const redirects = [
+    '>/dev/null 1>&2', '2>/dev/null 2>&1', '&>/dev/null >out 2>err', '2>&1 >out',
+    '>/dev/null 2>&1 >out', '1>>/dev/null', '2>> /dev/null', '>> /dev/null', '&>>/dev/null',
+    '3>/dev/null 1>&3', '3>/dev/null', '2>&1 >/dev/null 1>out', '2>err >/dev/null 1>&2',
+  ]
+  // Act
+  const refused = redirects.map(redirect => actionRefusal('dw windows ' + redirect) !== undefined)
+  // Assert
+  expect(refused).toEqual([false, false, false, false, true, true, true, true, true, true, false, false, false])
 })
