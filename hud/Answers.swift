@@ -40,8 +40,6 @@ final class Answers {
     private var ownerID = ""
     private var offset = 0
     private var prompts: [SentPrompt] = []
-    /// The Mirror may show a local send before this owner's first Transcript arrives.
-    var localPromptOwner: Date? { prompts.isEmpty ? nil : ownerStamp }
     private var failed = Set<Int>()
     private var answers: [Fields] = []
     private var liveStamp: Date?

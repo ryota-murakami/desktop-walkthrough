@@ -644,7 +644,7 @@ extension HUD {
     ///
     /// @returns True while the page is what the Mirror shows.
     func updateMirrorPage() -> Bool {
-        let paged = mirrorPage.refresh(zoom: zoom, localPromptOwner: answers.localPromptOwner)
+        let paged = mirrorPage.refresh(zoom: zoom)
         if mirrorPage.webView.isHidden == paged {
             mirrorPage.webView.isHidden = !paged
             scroll.isHidden = paged
