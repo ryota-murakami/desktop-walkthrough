@@ -128,6 +128,23 @@ test('shows Read as the number of lines and Grep as the number of files found', 
   expect(grepText).toBe('⏺Search(pattern: "foo", path: "src")  ⎿  Found 1 file (ctrl+o to expand)')
 })
 
+test('shortens home paths in Read, Edit and Write titles and keeps the requested pages', () => {
+  // Arrange
+  const read = tool('r', 'Read', { file_path: '/Users/dev/project/guide.pdf', pages: '10-12' })
+  const edit = tool('e', 'Edit', { file_path: '/Users/dev/project/app.ts', old_string: 'x', new_string: 'y' })
+  const write = tool('w', 'Write', { file_path: '/Users/dev/project/new.ts', content: 'export {}' })
+
+  // Act
+  const titles = [read, edit, write].map((row) => draw(row).text)
+
+  // Assert
+  expect(titles).toEqual([
+    '⏺Read(~/project/guide.pdf · pages 10-12)',
+    '⏺Update(~/project/app.ts)',
+    '⏺Write(~/project/new.ts)',
+  ])
+})
+
 test('shows an Edit as added and removed line counts with numbered diff rows', () => {
   // Arrange
   const patch = [
@@ -204,6 +221,19 @@ test('draws nothing for the todo, tool search and task tools', () => {
   expect(texts).toEqual(['', '', ''])
 })
 
+test('keeps AskUserQuestion hidden while it waits for an answer', () => {
+  // Arrange
+  const input = { questions: [{ question: 'Which format?' }] }
+  const waiting = tool('q', 'AskUserQuestion', input, undefined, { isRunning: true })
+  const withoutResult = tool('q', 'AskUserQuestion', input)
+
+  // Act
+  const texts = [waiting, withoutResult].map((row) => draw(row).text)
+
+  // Assert
+  expect(texts).toEqual(['', ''])
+})
+
 test('shows an answered question as a bullet row with one dim line per answer', () => {
   // Arrange
   const row = tool(
@@ -218,6 +248,24 @@ test('shows an answered question as a bullet row with one dim line per answer', 
 
   // Assert
   expect(text).toBe("⏺Answered Claude's questions:  ⎿  · Which format? → YAML")
+})
+
+test('shows the WebSearch query and the Agent type and description in their titles', () => {
+  // Arrange
+  const search = tool('s', 'WebSearch', { query: 'SwiftUI NSPanel' })
+  const agent = tool('a', 'Agent', {
+    subagent_type: 'Explore',
+    description: 'Find the HUD layout rules',
+    prompt: 'Read the Swift files and list the relevant functions.',
+  })
+
+  // Act
+  const searchTitle = draw(search).text
+  const agentTitle = draw(agent).text
+
+  // Assert
+  expect(searchTitle).toBe('⏺Web Search("SwiftUI NSPanel")')
+  expect(agentTitle).toBe('⏺Explore(Find the HUD layout rules)')
 })
 
 test('names an MCP call after its server and tool and lists its arguments', () => {

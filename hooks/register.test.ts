@@ -3702,6 +3702,8 @@ test('only the commands that act on another app are named as waiting while the p
     'AD="npx -y agent-desktop@1.4.1"; $AD mouse-click --xy 1,2',
     'bash -c "dw front w-42"',
     'echo "$(dw press cmd+return --in w-42)"',
+    // The subshell ends before the click, but the command substitution continues.
+    'echo "$( (pwd); dw ad click @e4 )"',
     // The manual's $DW behind a program that runs its words
     'command "$DW" front w-42',
     'time $DW ad click @e1',
@@ -3740,6 +3742,7 @@ test('only the commands that act on another app are named as waiting while the p
     '$DW note /tmp/a.md --title "--code の使い方"',
     '$DW explain /tmp/a.md --title "dw front と agent-desktop の違い"',
     'echo "agent-desktop click @e1"',
+    'echo "$DW_HOME"',
     "printf '%s\\n' 'dw ad click @e1'",
     'command "$DW" say "答えを右のページに出しました"',
     '$DW say "答えを出しました" \\\n  && $DW step "答えの節"',
@@ -4753,6 +4756,45 @@ test('right after dw start the session is handed every rule file as one message'
     ],
     missing: [],
   })
+})
+
+// Value: protects=the first request after dw start carries both the Rules message and the queued Prompt.
+//   fails_when=the Bridge skips or repeats the Prompt, or its arrival lets an action run before that request.
+//   no_claim=when the real engine sends the next request.
+test('dw start hands over the rules and a queued Mirror Prompt once before the first action', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.files.delete(`${h.bridge}/owner`)
+  await h.setRunningTurn($, 'turn-1')
+  h.toolRunBehavior.set(async () => {
+    // The HUD accepts a Prompt before the Bridge first checks the inbox.
+    h.writeFile(`${h.bridge}/inbox.offset`, '0\n')
+    h.writeFile(`${h.bridge}/owner`, 'sess-15\n')
+    h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"Show the layout"}\n')
+    return { result: 'started' }
+  })
+
+  // Act
+  await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
+  h.toolRunBehavior.set(undefined)
+  await h.clock.advance(600)
+  await h.clock.advance(100)
+  const held = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  await sendStep($, { turnId: 'turn-1' })
+  await h.clock.advance(100)
+  await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect(h.appended).toHaveLength(2)
+  expect(h.conversation[0]).toMatchObject({ name: 'desktop-walkthrough.rules', isWaiting: false })
+  expect(h.conversation[1]).toMatchObject({
+    text: 'The user sent this message from the HUD while you were working:\nShow the layout',
+    isWaiting: false,
+  })
+  expect(h.submitted).toEqual([])
+  expect(refusalOf(held)).toBe(RULES_HANDED_LINE)
+  expect(h.ran).toEqual(['$DW start --name demo', '$DW front w-42'])
 })
 
 // Value: protects=issue 101: no command acts on another app before the model was sent the rules. The first such
