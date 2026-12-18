@@ -230,6 +230,7 @@ extension ActingCheck {
             expect.equal(folded?.accessibilityLabel()?.contains("注文一覧"), true, "title")
             expect.equal(folded?.accessibilityHelp(), "メモを開く", "folded row")
             expect.equal(folded?.toolTip, "メモを開く", "tooltip")
+            expect.equal(folded?.titleLabel.toolTip, "注文一覧\nメモを開く", "the folded title's tooltip keeps the whole title")
             let body = "document.body.innerText"
             expect.equal(reach { self.page(panel, body).contains("ステップ 10/10") }, true, "current step")
             expect.equal(page(panel, body).contains("エディタの選択はステップ 1 のまま"), true, "editor selection")
