@@ -92,6 +92,7 @@ export interface BridgePaths {
   stop: string
   stopAt: string
   stopLock: string
+  stopLift: string
   owner: string
   harness: string
   watchGen: string

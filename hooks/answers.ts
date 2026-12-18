@@ -1,7 +1,21 @@
-import type { Answer, LiveDocument } from '../packages/protocol/src/index'
-
-type Prompt = Extract<Answer['items'][number], { kind: 'prompt' }>
-type End = NonNullable<Answer['end']>['reason']
+// The Bridge owns these wire types. The live document writer checks them against the protocol.
+type Prompt = {
+  kind: 'prompt'
+  id: number
+  text: string
+  deliveredAt: number
+  sentAt?: number
+  context?: string
+  readAt?: number
+}
+type End = 'turn' | 'wait' | 'stop'
+type Answer = {
+  id: number
+  items: (Prompt | { kind: 'reply'; text: string; at: number })[]
+  readAt?: number
+  isCut?: boolean
+  end?: { at: number; reason: End }
+}
 type AnswerRequest = { answer: Answer; lastPromptId: number }
 
 // Only the owning Session writes these. Offsets belong to one inbox generation.
@@ -60,7 +74,7 @@ export function restoreAnswers(owner: string, offset: number, previous?: string)
   restoredInboxOffset = offset
   if (!previous) return
   try {
-    const live = JSON.parse(previous) as LiveDocument
+    const live = JSON.parse(previous) as { answerOwner?: string; answers?: Answer[] }
     if (live.answerOwner === owner && Array.isArray(live.answers)) {
       // A half-written document or a stale schema must never block delivery.
       const saved = live.answers.filter((answer) => Array.isArray(answer?.items) && answer.items[0]?.kind === 'prompt')
@@ -100,7 +114,7 @@ function answerText(text: string, limit: number): string {
 }
 
 /**
- * Stage an idle submission just before calling the engine. It may already start the
+ * Stage a delivery just before calling the engine. It may already start the
  * first request before it returns. The inbox poll clears a rejected attempt.
  * @param afterTurn - The stopped turn that must not read or finish this Prompt.
  */
@@ -178,13 +192,28 @@ export function writeReply(request: AnswerRequest | undefined, text: string) {
   answer.items.splice(next < 0 ? answer.items.length : next, 0, { kind: 'reply', text: kept, at: Date.now() })
 }
 
-/** Signal a Yield only after the model saw every Prompt, unless Stop interrupted the turn. */
-export function endAnswer(reason: End, turnId?: string) {
+/** Select the Answer under way, including a delivery the engine read before accepting it. */
+function currentAnswer(turnId?: string) {
   // A request can even reach its Yield before submit returns. The preceding Stop still
   // targets only the older Answer, whether its abort or turn.complete arrives first.
   const early = submitted?.answer.readAt !== undefined && (turnId === undefined || turnId !== submitted.afterTurn)
   if (!early && turnId !== undefined && turnId === queuedAfter) return
-  const current = early ? submitted?.answer : answers.at(-1)
+  return early ? submitted?.answer : answers.at(-1)
+}
+
+/** Bind a possible foreground wait to the Prompt the tool ran for, even across slow Bash startup. */
+export function waitForAnswer() {
+  const answer = currentAnswer()
+  const last = answer?.items.findLast(item => item.kind === 'prompt')
+  if (!answer || answer.end || last?.readAt === undefined) return
+  return () => {
+    if (currentAnswer() === answer && answer.items.findLast(item => item.kind === 'prompt') === last) endAnswer('wait')
+  }
+}
+
+/** Signal a Yield only after the model saw every Prompt, unless Stop interrupted the turn. */
+export function endAnswer(reason: End, turnId?: string) {
+  const current = currentAnswer(turnId)
   if (!current || current.end) return
   if (reason !== 'stop' && current.items.some((item) => item.kind === 'prompt' && item.readAt === undefined))
     return

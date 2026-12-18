@@ -175,6 +175,8 @@ type Captured =
 const M = {
   captured: new Map<string, Captured>(),
   firstSeen: new Map<string, number>(),
+  // Only the call ids survive reload. An old fold must never hide a new drawing.
+  foldedCalls: new Set<string>(),
   placement: newPlacement(),
   dropped: 0,
   /** Rows whose data changed since they were last built into a Row. */
@@ -327,6 +329,7 @@ function rememberFirstSeen(id: string, at: number) {
   for (const oldest of M.firstSeen.keys()) {
     if (M.captured.has(oldest)) continue
     M.firstSeen.delete(oldest)
+    M.foldedCalls.delete(oldest)
     break
   }
 }
@@ -497,6 +500,8 @@ export function captureGroup(id: string, props: RenderPropsOf['ToolGroup']) {
       drop(callId)
     }
     M.foldedInto.set(callId, id)
+    rememberFirstSeen(callId, now)
+    M.foldedCalls.add(callId)
   }
   capture(id, { component: 'ToolGroup', props, ...(thoughtMs === undefined ? {} : { thoughtMs }) })
   if (isNew) {
@@ -592,6 +597,7 @@ export function captureTool(id: string, props: RenderPropsOf['ToolUse'], now = D
     // Drawn as a row of its own in the main view: it left its run
     M.foldedInto.delete(id)
   }
+  M.foldedCalls.delete(id)
   capture(id, { component: 'ToolUse', props }, now)
 }
 
@@ -619,6 +625,7 @@ export function currentRows(): Row[] {
 export function resetMirror() {
   M.captured.clear()
   M.firstSeen.clear()
+  M.foldedCalls.clear()
   M.built.clear()
   M.stale.clear()
   M.placement = newPlacement()
@@ -774,6 +781,14 @@ async function restoreFirstSeen($: EngineInterface, path: string, sessionId: str
   try {
     const saved = JSON.parse(text) as TranscriptDocument
     if (saved?.v !== 1 || saved.sessionId !== sessionId || !Array.isArray(saved.rows)) return true
+    // Keep a folded call through an empty initial redraw as well as a delayed unfold.
+    if (Array.isArray(saved.foldedFirstSeen)) {
+      for (const entry of saved.foldedFirstSeen.slice(-ROW_LIMIT)) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !Number.isFinite(entry[1])) continue
+        rememberFirstSeen(entry[0], entry[1])
+        if (!M.captured.has(entry[0])) M.foldedCalls.add(entry[0])
+      }
+    }
     for (const row of saved.rows.slice(-ROW_LIMIT)) {
       // Plugin log ids start over on reload. Only the terminal's Row ids survive.
       if (row?.kind !== 'log' && typeof row?.id === 'string' && typeof row.firstSeen === 'number') {
@@ -810,6 +825,7 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
         sessionId,
         dropped: M.dropped,
         rows: currentRows().map((row) => ({ ...row, firstSeen: M.firstSeen.get(row.id) })),
+        foldedFirstSeen: [...M.firstSeen].filter(([id]) => M.foldedCalls.has(id)).slice(-ROW_LIMIT),
       }
       await $.fs.write(path, JSON.stringify(transcript))
       M.transcriptWritten = true
@@ -821,7 +837,7 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
       ...M.live,
       ...state,
       ...(M.turn === undefined ? {} : { responseLength: M.finishedLength + M.arrivingLength }),
-    })
+    } satisfies LiveDocument)
     if (live !== M.liveWritten || force) {
       await $.fs.write(`${bridgeDir}/mirror-live.json`, live)
       M.liveWritten = live
