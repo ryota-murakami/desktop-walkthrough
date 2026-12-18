@@ -1422,8 +1422,8 @@ enum StatusLineRule {
             // A sentence under two minutes is what was just said. After that the section's flow, when there is
             // one, is the current line and is not called old. With no flow the sentence stays and carries the mark
             let seconds = statusWritten.map { now.timeIntervalSince($0) }
-            let young = seconds.map { $0 < ageAfterSeconds } ?? !statusText.isEmpty
-            if young {
+            let young = seconds.map { $0 < ageAfterSeconds } ?? true
+            if !statusText.isEmpty && young {
                 return StatusLineChoice(symbol: nil, sentence: statusText, mark: nil)
             }
             if let flowText, !flowText.isEmpty {

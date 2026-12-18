@@ -1163,6 +1163,10 @@ func barChangeEffectTests(_ report: TestReport) {
                      [.fade(seconds: 0.15)], "a change of mode with Reduce motion")
         expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: false, reduceMotion: false),
                      [.fade(seconds: 0.2)], "a change of mode with bar.flash off")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: true, reduceMotion: true),
+                     [.fade(seconds: 0.15)], "a mode and sentence change with Reduce motion")
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: false, reduceMotion: false),
+                     [.fade(seconds: 0.2)], "a mode and sentence change with bar.flash off")
         expect.equal(BarChangeEffectRule.flashColor(modeChanged: true), .mode, "a mode's flash colour")
         expect.equal(BarChangeEffectRule.flashColor(modeChanged: false), .sentence, "a sentence's flash colour")
     }
@@ -1245,6 +1249,11 @@ func statusLineRuleTests(_ report: TestReport) {
         let noFlow = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
                                          cardLine: nil, statusText: "A", statusWritten: written,
                                          now: written.addingTimeInterval(120), flowText: nil, typingSentence: "入力中")
+        // A recent but empty status must not blank the flow before a complete sentence arrives.
+        let blank = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                        cardLine: nil, statusText: "", statusWritten: written,
+                                        now: written, flowText: flow, typingSentence: "入力中")
+        expect.equal(blank, StatusLineChoice(symbol: nil, sentence: "【A】 x → y", mark: nil), "fresh empty status")
         expect.equal(at119, StatusLineChoice(symbol: nil, sentence: "A", mark: nil), "119 s, the sentence stays")
         expect.equal(at120, StatusLineChoice(symbol: nil, sentence: flow, mark: nil), "120 s, the flow, no mark")
         expect.equal(noFlow, StatusLineChoice(symbol: nil, sentence: "A", mark: "（2 分前）"), "120 s without a flow")
