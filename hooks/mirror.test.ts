@@ -1,6 +1,6 @@
 import type { StreamHook, TurnStepChunk } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { anchorAnswers, answerState, endAnswer, stagePrompt } from './answers'
+import { acceptPrompt, anchorAnswers, answerState, endAnswer, readPrompts, stagePrompt, writeReply } from './answers'
 import {
   buildRow,
   captureGroup,
@@ -218,6 +218,37 @@ test("the spinner line counts streamed text, thinking and tool arguments, and no
   expect(chars).toEqual([4, 3, 7, 0, 0])
 })
 
+// Value: protects=an open Answer and late reply blocks during a retry of the same inbox line (#96);
+// fails_when=a rejected request can still write, or acceptance disconnects a running request;
+// no_claim=engine scheduling of prompt.submit
+test('a late block belongs only to the accepted request when retrying the same inbox line', () => {
+  // Arrange
+  anchorAnswers('session:1')
+  stagePrompt(0, 'First', {})
+  acceptPrompt()
+  writeReply(readPrompts('first'), 'Earlier reply')
+  stagePrompt(17, 'Next', {})
+  const rejected = readPrompts('rejected')
+  acceptPrompt(true)
+
+  // Act
+  stagePrompt(17, 'Next', {})
+  const accepted = readPrompts('accepted')
+  writeReply(accepted, 'Early block')
+  acceptPrompt()
+  writeReply(rejected, 'Rejected block')
+  writeReply(accepted, 'Later block')
+  endAnswer('turn', 'accepted')
+
+  // Assert
+  const answers = answerState()?.answers
+  expect(answers).toHaveLength(1)
+  expect(answers?.[0]?.items.map((item) => item.text)).toEqual([
+    'First', 'Earlier reply', 'Next', 'Early block', 'Later block',
+  ])
+  expect(answers?.[0]?.end?.reason).toBe('turn')
+})
+
 /** Feed one watched request through the Mirror hook so a test can cancel it between chunks. */
 function answeringStep(chunks: TurnStepChunk[], failure?: Error) {
   let step!: StreamHook<'turn.step'>
@@ -226,6 +257,7 @@ function answeringStep(chunks: TurnStepChunk[], failure?: Error) {
   }) as never, () => true)
   anchorAnswers('session:1')
   stagePrompt(0, 'Which file?', {})
+  acceptPrompt()
   noteTurnStart('turn')
   const engine = { env: { get: async () => '/virtual' }, fs: { read: async () => '' } }
   const input = { turnId: 'turn', index: 0, model: 'test', messageCount: 1 }

@@ -9,7 +9,7 @@ const replyLimit = 12000
 let generation: string | undefined
 let answers: Answer[] = []
 let restoredInboxOffset: number | undefined
-let submitted: (Prompt & { afterTurn?: string }) | undefined
+let submitted: { answer: Answer; afterTurn?: string } | undefined
 // The preceding turn can still be unwinding after the engine accepts a queued Prompt.
 let queuedAfter: string | undefined
 
@@ -23,7 +23,7 @@ export function anchorAnswers(owner: string | undefined) {
 }
 
 /**
- * On recovery, attach the unfinished history to the first delivery before the next Yield.
+ * Attach unfinished history to a request that began before reload or submission finished.
  * Keep the newer object because a running request can still be writing into it.
  */
 function resumeAnswer(open: Answer, current: Answer) {
@@ -107,8 +107,7 @@ function answerText(text: string, limit: number): string {
 export function stagePrompt(id: number, text: string, line: Record<string, unknown>, afterTurn?: string) {
   const page = typeof line.page === 'string' ? line.page.match(/^ページ [0-9]+/)?.[0] : undefined
   const context = line.note ? 'メモ' : page
-  submitted = {
-    afterTurn,
+  const prompt: Prompt = {
     kind: 'prompt',
     id,
     text: answerText(typeof line.typed === 'string' ? line.typed : text, 2000),
@@ -116,21 +115,29 @@ export function stagePrompt(id: number, text: string, line: Record<string, unkno
     ...(context ? { context } : {}),
     ...(typeof line.at === 'number' ? { sentAt: line.at } : {}),
   }
+  // Capture early requests here, outside the live document, until the engine accepts this line.
+  submitted = { answer: { id, items: [prompt] }, afterTurn }
 }
 
-/** Commit a delivery on success or on the first request carrying it. */
+/** Publish a successful delivery together with any early reply. Discard the whole attempt on rejection. */
 export function acceptPrompt(drop = false) {
   const staged = submitted
   submitted = undefined
   if (!staged || drop) return
-  const { afterTurn, ...prompt } = staged
+  const { afterTurn, answer } = staged
   // The abort can still be in flight. Separate the two Answers only after acceptance.
   if (afterTurn !== undefined) endAnswer('stop', afterTurn)
   const last = answers.at(-1)
-  if (last && !last.end) last.items.push(prompt)
-  else {
+  if (last && !last.end) {
+    // Preserve the object a running request still writes to.
+    if (answer.readAt === undefined) last.items.push(...answer.items)
+    else {
+      resumeAnswer(last, answer)
+      answers[answers.length - 1] = answer
+    }
+  } else {
     queuedAfter = afterTurn
-    answers.push({ id: prompt.id, items: [prompt] })
+    answers.push(answer)
     if (answers.length > 5) answers.shift()
   }
 }
@@ -140,10 +147,8 @@ export function acceptPrompt(drop = false) {
  * the same millisecond cannot make a request that's already running its own.
  */
 export function readPrompts(turnId: string): AnswerRequest | undefined {
-  if (submitted?.afterTurn === turnId) return
-  acceptPrompt()
-  if (queuedAfter === turnId) return
-  const current = answers.at(-1)
+  if ((submitted ? submitted.afterTurn : queuedAfter) === turnId) return
+  const current = submitted?.answer ?? answers.at(-1)
   if (!current || current.end) return
   const now = Date.now()
   current.readAt ??= now
@@ -160,7 +165,9 @@ export function readPrompts(turnId: string): AnswerRequest | undefined {
 export function writeReply(request: AnswerRequest | undefined, text: string) {
   if (!request) return
   const { answer, lastPromptId } = request
-  if (answer !== answers.at(-1) || answer.end || answer.isCut || !text.trim()) return
+  // A rejected attempt can finish streaming after a retry of the same byte id.
+  if (answer !== submitted?.answer && answer !== answers.at(-1)) return
+  if (answer.end || answer.isCut || !text.trim()) return
   const remaining =
     replyLimit - answer.items.reduce((sum, item) => sum + (item.kind === 'reply' ? item.text.length : 0), 0)
   const kept = answerText(text, remaining)
@@ -173,9 +180,11 @@ export function writeReply(request: AnswerRequest | undefined, text: string) {
 
 /** Signal a Yield only after the model saw every Prompt, unless Stop interrupted the turn. */
 export function endAnswer(reason: End, turnId?: string) {
-  // Both turn.abort and turn.complete can arrive after the next Prompt.
-  if (turnId !== undefined && turnId === queuedAfter) return
-  const current = answers.at(-1)
+  // A request can even reach its Yield before submit returns. The preceding Stop still
+  // targets only the older Answer, whether its abort or turn.complete arrives first.
+  const early = submitted?.answer.readAt !== undefined && (turnId === undefined || turnId !== submitted.afterTurn)
+  if (!early && turnId !== undefined && turnId === queuedAfter) return
+  const current = early ? submitted?.answer : answers.at(-1)
   if (!current || current.end) return
   if (reason !== 'stop' && current.items.some((item) => item.kind === 'prompt' && item.readAt === undefined))
     return
