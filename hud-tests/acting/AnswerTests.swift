@@ -36,6 +36,22 @@ extension ActingCheck {
             expect.equal(hud.wholeLine.isVisible && !hud.wholeLine.ignoresMouseEvents, true, "open and takes clicks")
             expect.equal(hud.wholeLabel.stringValue, long, "complete section and sentence")
             hud.wholeButton.performClick(nil)
+
+            // Leave the button, then hover long enough to read the Whole line before pressing.
+            hud.box.layoutSubtreeIfNeeded()
+            let button = hud.screenRect(of: hud.wholeButton)
+            let outside = NSPoint(x: button.minX - 10, y: button.midY)
+            let inside = NSPoint(x: button.midX, y: button.midY)
+            let start = Date()
+            hud.updateWholeLine(mouse: outside)
+            hud.updateWholeLine(mouse: inside, now: start)
+            hud.updateWholeLine(mouse: inside, now: start.addingTimeInterval(0.4))
+            expect.equal(hud.wholeLine.isVisible, true, "hover opens the Whole line")
+            hud.wholeButton.performClick(nil)
+            hud.updateWholeLine(mouse: outside)
+            expect.equal(hud.wholeLine.isVisible, true, "the first press keeps it open after the pointer leaves")
+            hud.wholeButton.performClick(nil)
+            expect.equal(hud.wholeLine.isVisible, false, "the second press closes it")
             hud.label.stringValue = previous
             hud.updateWholeLine()
         }
