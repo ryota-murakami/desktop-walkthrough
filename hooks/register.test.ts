@@ -5442,7 +5442,17 @@ test('the Bridge refuses repeated GUI actions and discarded dw output before Bas
     'env LANG=C dw windows 2>| /dev/null',
     'env DW=/repo/scripts/dw dw windows >/dev/null',
     "bash -c 'dw windows' >/dev/null",
+    // A shell can read the same script on stdin. Background jobs still run the actions.
+    "bash <<'EOF'\nfor i in 1 2; do dw press return; done\nEOF",
+    "bash <<'EOF' &\ndw windows >/dev/null\nEOF",
+    "for x in 1 2; do echo 'dw ad snapshot' | bash; done",
+    "echo 'dw windows 2>/dev/null' | # continue\n\n  bash",
+    "echo 'dw windows >/dev/null' |&\n  bash",
+    "cat <<'EOF' |\nwhile true; do dw click-xy 5,6; done\nEOF\nenv bash -s",
+    "echo 'dw windows' | bash >/dev/null &",
     // A redirect on the complete group affects the command in it.
+    'if true; then dw windows; fi >/dev/null',
+    'case x in x) dw windows;; esac 2>/dev/null',
     '(dw windows) >/dev/null',
     '{ dw say ready; } >/dev/null',
     'for x in a b; do dw say "$x"; done >/dev/null',
@@ -5484,6 +5494,15 @@ test('a single action after a loop, command examples and unrelated redirects sti
     'dw windows </dev/null',
     'dw windows > /dev/null.log',
     "cat <<'EOF'\nfor x in a b; do dw press cmd+v >/dev/null; done\nEOF\ndw say done",
+    "bash <<'EOF'\ndw say 'dw windows >/dev/null'\n# dw windows >/dev/null\nEOF",
+    "bash <<'EOF'\ncat <<'TEXT'\ndw windows >/dev/null\nTEXT\nEOF",
+    "bash -n <<'EOF'\ndw windows >/dev/null\nEOF",
+    "echo 'dw windows >/dev/null' |\n  cat; bash",
+    "echo 'dw windows >/dev/null' |\n  bash </dev/null",
+    "echo 'dw windows >/dev/null' | bash -c 'echo ready'",
+    "echo 'dw windows >/dev/null' | bash file.sh",
+    'if true; then echo ready; fi >/dev/null; dw windows',
+    'dw windows; case x in x) echo ready;; esac 2>/dev/null',
     'echo ok # for x in a b; do dw press return >/dev/null; done',
   ]
 

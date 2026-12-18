@@ -61,7 +61,7 @@ interface Substitution {
   curRedirect: boolean
 }
 
-/** Foreground waits follow only the input of the command that will actually receive it. */
+/** Foreground waits and action refusals follow only the input of the command that will receive it. */
 interface ShellInput {
   /** Index of the receiving command. A trailing & can remove it before the body arrives. */
   at?: number
@@ -140,7 +140,9 @@ export function simpleCommands(command: string): SimpleCommand[] {
  * @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
  * @returns The simple commands, and whether a quote was still open at the text's end.
  */
-function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, loopDepth = 0): Scanned {
+function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isBody = false, loopDepth = 0): Scanned {
+  // Only the two decisions without a text fallback follow literal scripts and group redirects.
+  const followInput = scope === 'all' || scope === 'foreground'
   const result: ScannedCommand[] = []
   // Tokens survive nested substitutions and identify which command owns a redirection.
   const inputs = new Map<Word[], ShellInput>()
@@ -183,7 +185,7 @@ function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, 
     // Only a reserved word in command position opens or closes a loop. In particular, dw say done does not.
     if (
       !curQuoted &&
-      (/^(?:for|while|until|done|[{}])$/.test(cur) || (scope === 'foreground' && /^(?:if|fi|case|esac)$/.test(cur))) &&
+      (/^(?:for|while|until|done|[{}])$/.test(cur) || (followInput && /^(?:if|fi|case|esac)$/.test(cur))) &&
       tokens.every((word) => !word.quoted && (word.value === 'time' || SHELL_KEYWORDS.has(word.value)))
     ) {
       if (cur === 'done' || cur === '}' || cur === 'fi' || cur === 'esac') closeGroup(cur)
@@ -526,7 +528,7 @@ function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, 
     ) {
       const opened = heredocAt(command, i + 2)
       if (opened !== undefined) {
-        const input = scope === 'foreground' ? (inputs.get(tokens) ?? {}) : undefined
+        const input = followInput ? (inputs.get(tokens) ?? {}) : undefined
         if (input) inputs.set(tokens, input)
         const otherDescriptor = !curQuoted && /^[1-9]\d*$/.test(cur)
         heredocs.push({ ...opened, ...(input ? { input } : {}), otherDescriptor, depth: substitutions.length })
@@ -539,8 +541,7 @@ function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, 
       // A newline after a pipe can start here-document bodies before the receiving command.
       // Keep its empty token list so the next word still has the pipe's input.
       if (ch !== '\n' || endsList) flushCommand()
-      // && and |& join two commands. Only a lone & lets the agent keep working.
-      if (scope === 'foreground') {
+      if (followInput) {
         // Only an actual pipe supplies the next command. A redirect can take stdout elsewhere.
         const pipe = result.at(-1)
         if (
@@ -552,8 +553,11 @@ function scanned(command: string, scope?: 'all' | 'foreground', isBody = false, 
         ) {
           inputs.set(tokens, { pipe })
         }
-        if ((ch === '&' || ch === '|') && command[i + 1] === '&') i += 1
-        else if (ch === '&') result.splice(listStart)
+      }
+      // Keep |& and && together. Only the wait check drops background jobs.
+      if (followInput && (ch === '&' || ch === '|') && command[i + 1] === '&') i += 1
+      else if (scope === 'foreground') {
+        if (ch === '&') result.splice(listStart)
         else if (endsList) listStart = result.length
       }
       // The bodies of this command's here-documents follow one another: each ends with the line that holds its
@@ -990,11 +994,11 @@ function envSplit(words: string[], programAt: number): { text: string; rest: str
  * file or its input, and with `-s` it may read its input besides.
  *
  * @param run - A simple command, its wrappers taken off ({@link unwrapped}).
- * @param foreground - The wait check skips scripts read only for syntax checks.
+ * @param requireExecution - A wait or action requires execution. A shell with -n only checks syntax.
  * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
  *   file or its input. fileAt points to the script when the shell reads a file.
  */
-function shellTexts(run: SimpleCommand, foreground: boolean): { texts: string[]; readsMore: boolean; fileAt?: number } {
+function shellTexts(run: SimpleCommand, requireExecution: boolean): { texts: string[]; readsMore: boolean; fileAt?: number } {
   const program = baseName(run.exe)
   if (program === 'eval') return { texts: [run.words.join(' ')], readsMore: false }
   if (!SHELLS.has(program)) return { texts: [], readsMore: false }
@@ -1010,7 +1014,7 @@ function shellTexts(run: SimpleCommand, foreground: boolean): { texts: string[];
     }
     if (word === '--rcfile' || word === '--init-file') at += 1
     if (!isOptions) continue
-    if (foreground && word.startsWith('-') && word.includes('n')) return { texts: [], readsMore: false }
+    if (requireExecution && word.startsWith('-') && word.includes('n')) return { texts: [], readsMore: false }
     if (word.startsWith('-') && word.includes('c')) hasCommandOption = true
     if (word.startsWith('-') && word.includes('s')) readsInput = true
     // `-o pipefail`, `-O extglob`: the option's name is the next word
@@ -1019,7 +1023,7 @@ function shellTexts(run: SimpleCommand, foreground: boolean): { texts: string[];
   return { texts: [], readsMore: true }
 }
 
-/** Recover literal script input for a foreground shell. An unrelated argument is never a script. */
+/** Recover literal script input for a shell. An unrelated argument is never a script. */
 function scriptInput(input: ShellInput): string | undefined {
   if (input.text !== undefined) return input.text
   if (!input.pipe || input.redirected) return
@@ -1047,7 +1051,8 @@ function matchesCommand(
   matchesText?: (text: string) => boolean,
   scope: 'all' | 'foreground' = 'all',
 ): boolean {
-  const outer = scanned(command, scope)
+  const scanScope = matchesText ? 'fallback' : scope
+  const outer = scanned(command, scanScope)
   const mayFeedScript = /[<>|]/.test(command)
   let checkWholeCall = false
 
@@ -1066,7 +1071,7 @@ function matchesCommand(
       if (!run.exeSingleQuoted && name.includes('$')) checkWholeCall = true
       const source = name === 'source' || name === '.'
       if (!source && !SHELLS.has(name)) continue
-      const shell = shellTexts(run, scope === 'foreground')
+      const shell = shellTexts(run, !matchesText)
       if (source || shell.readsMore) {
         const at = source ? (run.firstArg === '--' ? 1 : 0) : shell.fileAt
         const file = at === undefined ? undefined : run.words[at]
@@ -1089,7 +1094,7 @@ function matchesCommand(
       }
       // Keep a bound on recursive shell parsing. Text beyond it still gets the conservative check.
       if (depth >= (scope === 'foreground' ? 16 : 3)) checkWholeCall = true
-      else if (shell.texts.some((text) => visit(scanned(text, scope), depth + 1, inLoop, discardsOutput))) return true
+      else if (shell.texts.some((text) => visit(scanned(text, scanScope), depth + 1, inLoop, discardsOutput))) return true
     }
     return false
   }
