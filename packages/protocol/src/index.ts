@@ -211,6 +211,7 @@ export const answerSchema = z.object({
         text: z.string(),
         deliveredAt: z.number(),
         sentAt: z.number().optional(),
+        context: z.string().optional(),
         readAt: z.number().optional(),
       }),
       z.object({ kind: z.literal('reply'), text: z.string(), at: z.number() }),

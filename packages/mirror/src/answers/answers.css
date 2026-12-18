@@ -58,14 +58,19 @@
 }
 .answers .answer-prompt {
   text-align: left;
-  display: block;
+  display: flex;
+  gap: 0.5ch;
   color: var(--inactive);
   max-width: 100%;
+  white-space: nowrap;
+}
+.answer-prompt > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.answers .answer-prompt[data-full='true'] {
+.answers .answer-prompt[data-full='true'] > span:first-child {
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 .answer-text .row-margin {

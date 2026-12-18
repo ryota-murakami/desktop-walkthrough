@@ -47,11 +47,14 @@ export function screenContext(line: Record<string, unknown>) {
  * first request before it returns. The inbox poll clears a rejected attempt.
  */
 export function stagePrompt(id: number, text: string, line: Record<string, unknown>) {
+  const page = typeof line.page === 'string' ? line.page.match(/^ページ [0-9]+/)?.[0] : undefined
+  const context = line.note ? 'メモ' : page
   submitted = {
     kind: 'prompt',
     id,
     text: (typeof line.typed === 'string' ? line.typed : text).slice(0, 2000),
     deliveredAt: Date.now(),
+    ...(context ? { context } : {}),
     ...(typeof line.at === 'number' ? { sentAt: line.at } : {}),
   }
 }

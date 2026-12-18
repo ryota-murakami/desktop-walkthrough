@@ -4797,7 +4797,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   // Act
   await askModel($, 'run', 0, ['earlier', 'still earlier'], async (text) => {
     if (text === 'earlier') {
-      h.appendFile(inbox, '{"text":"質問","step":"Grid","at":321}\n{"card":true,"text":"Playground"}\n')
+      h.appendFile(inbox, '{"text":"質問","step":"Grid","page":"ページ 3「Example」","at":321}\n{"card":true,"text":"Playground"}\n')
       await h.clock.advance(100)
     }
   })
@@ -4815,7 +4815,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   // Assert
   expect(before).toHaveLength(1)
   expect(before[0].end).toBeUndefined()
-  expect(before[0].items[0]).toMatchObject({ kind: 'prompt', id: 0, text: '質問', sentAt: 321 })
+  expect(before[0].items[0]).toMatchObject({ kind: 'prompt', id: 0, text: '質問', sentAt: 321, context: 'ページ 3' })
   expect(h.appended[0]).toContain('[HUD] On screen when this was written: Grid')
   expect(h.appended[1]).not.toContain('On screen')
   expect(answers()).toHaveLength(1)

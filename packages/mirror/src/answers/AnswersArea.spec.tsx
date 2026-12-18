@@ -66,7 +66,7 @@ const doc: AnswersDocument = {
       label: '回答が届きました',
       unread: true,
       items: [
-        { kind: 'prompt', id: 4, text: 'この画像を Issue に登録して', deliveredAt: 2 },
+        { kind: 'prompt', id: 4, text: 'この画像を Issue に登録して', deliveredAt: 2, context: 'ページ 3' },
         {
           kind: 'reply',
           text: '同じ症状なので新しく作らず、[Issue #127 Status bar](https://example.org/127) に追加しました。',
@@ -92,6 +92,8 @@ test('the duplicate Issue explanation and link remain unread until the reader ac
   // Assert
   expect(within(area).getByText('● 未読 1').hidden).toBe(false)
   expect(area.textContent).toContain('同じ症状なので新しく作らず')
+  expect(area.textContent).toContain('（ページ 3）')
+  expect(area.querySelector('time')?.dateTime).toBe('1970-01-01T00:00:00.002Z')
   expect(within(area).getByRole('link', { name: 'Issue #127 Status bar' }).getAttribute('href')).toBe(
     'https://example.org/127',
   )

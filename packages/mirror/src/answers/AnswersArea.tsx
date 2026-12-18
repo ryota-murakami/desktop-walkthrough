@@ -2,6 +2,7 @@ import type { AnswersDocument, PageMessage, Row } from '@dw/protocol'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { post } from '../host'
+import { formatClockTime } from '../rows/duration'
 import { ReplyRow } from '../rows/ReplyRow'
 import { Columns } from '../terminal'
 import './answers.css'
@@ -196,7 +197,11 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
                     key={item.id}
                     onClick={() => setFullPrompt(item.id === fullPrompt ? undefined : item.id)}
                   >
-                    ❯ {item.text}
+                    <span>❯ {item.text}</span>
+                    {item.context && <span>（{item.context}）</span>}
+                    <time dateTime={new Date(item.sentAt ?? item.deliveredAt).toISOString()}>
+                      {formatClockTime(item.sentAt ?? item.deliveredAt)}
+                    </time>
                   </button>
                 ) : (
                   <AnswerText text={item.text} key={'reply-' + i} />
