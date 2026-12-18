@@ -1203,6 +1203,28 @@ title_slug() {
     print $slug;'
 }
 
+# Clear what a dw that was ended inside record_page left in the record DIR. Its scratch files and its staged
+# handbook go. A page it had moved aside comes back under its number when the record has no page of that number,
+# titled by its own heading, and goes when the record has one. Called by record_page with the record's lock held
+# and none of its own files made yet: whatever bears these names then is left over
+record_sweep() {
+  local dir="$1" file nn heading
+  for file in "$dir"/pages/.sections.rows.* "$dir"/pages/sections.tsv.part.* "$dir"/pages/.[0-9]*.md.part.* \
+    "$dir"/.handbook.md.* "$dir"/pages/.[0-9]*.aside.*.*; do
+    [ -f "$file" ] || continue
+    case "$file" in
+      */.[0-9]*.aside.*.*)
+        nn="${file##*/.}"; nn="${nn%%.*}"
+        case "$nn" in ''|*[!0-9]*) continue ;; esac
+        if [ "${#nn}" -le 9 ] && ! record_has_page "$dir" "$nn"; then
+          heading=$(filtered_h1 hud "$file")
+          mv "$file" "$dir/pages/$nn-$(title_slug "${heading:-解説 $((10#$nn))}").md" 2>/dev/null && continue
+        fi ;;
+    esac
+    rm -f "$file"
+  done
+}
+
 # Take TERM, INT and HUP again, as SIGNALS (trap -p's words) says. Called by record_page where its renames end
 take_signals_again() {
   builtin trap - TERM INT HUP
@@ -1243,6 +1265,7 @@ record_page() {
   sections="$dir/pages/sections.tsv"
   rows="$dir/pages/.sections.rows.$$"
   hold_lock "$dir/pages/.dw-lock" 8 || return 1
+  record_sweep "$dir"
   # A folder or a link at the page's name would take the page inside it, or write elsewhere
   if ! plain_or_absent "$page"; then
     release_lock 8
@@ -1379,6 +1402,8 @@ record_page() {
     return 1
   fi
   for ((i = 0; i < ${#aside[@]}; i++)); do rm -f "$dir/pages/.$nn.aside.$$.$i"; done
+  # In the journal of the record the page went into, written with the page: a Stop right after it loses no line
+  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
   take_signals_again "$signals"
   # Said when something of the earlier file was left behind, so once: the next save finds a file
   # that is its owner's alone already
@@ -1387,8 +1412,6 @@ record_page() {
   fi
   record_handbook "$dir"
   release_lock 8
-  # In the journal of the record the page went into
-  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
 }
 
 # Empty the sections.tsv of the record in DIR (an index without rows): staged beside it and renamed
@@ -1505,9 +1528,45 @@ record_clear() {
   return 0
 }
 
+# Set the caller's title and given for page N of the panel, from its index ENTRY and its source SRC, as dw explain
+# titled it. Called by cmd_record and record_match_panel
+panel_page_title() {
+  local heading
+  title=$(jq -r '(.title // "") | tostring' <<< "$1" 2>/dev/null)
+  heading=$(filtered_h1 hud "$3")
+  # An entry without a title is titled as dw explain titles a page: by its heading, else 解説 N
+  [ -n "$title" ] || title="${heading:-解説 $2}"
+  # A title the page's own heading does not give was given with --title
+  # (the panel's fallback 解説 N for a page with no HUD heading was given by nobody)
+  given=""
+  if [ "$title" != "$heading" ] && { [ -n "$heading" ] || [ "$title" != "解説 $2" ]; }; then given="$title"; fi
+}
+
+# Put each page of the panel into the running record where the record lacks it or holds another version of it. A
+# prepared step that was ended by force between the panel and the record leaves the two apart, and dw record alone
+# never replaces a page the record holds. Called by run_prepared_step once such a step is gone
+record_match_panel() {
+  local dir rows entry n src kept title given
+  dir=$(record_dir)
+  [ -n "$dir" ] && [ -f "$EXPLAIN/index.json" ] || return 0
+  hold_lock "$EXPLAIN/.dw-lock" 7 2>/dev/null || return 0
+  rows=$(jq -c '.pages[]?' "$EXPLAIN/index.json" 2>/dev/null)
+  while IFS= read -r entry; do
+    n=$(jq -r '.n | if type == "number" and . == floor and . >= 1 and . <= 999999999 then floor else empty end' <<< "$entry" 2>/dev/null)
+    [ -n "$n" ] || continue
+    src="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
+    [ -f "$src" ] || continue
+    kept=$(record_pages "$dir" 2>/dev/null | awk -F'\t' -v n="$n" '$1 == n { print $2; exit }')
+    if [ -n "$kept" ] && cmp -s "$src" "$kept"; then continue; fi
+    panel_page_title "$entry" "$n" "$src"
+    record_page "$n" "$title" "$src" "$given" quiet "$dir"
+  done <<< "$rows"
+  release_lock 7
+}
+
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
 cmd_record() {
-  local name="${1:-}" dir old n title entry src given heading rows missing="" lost="" unnumbered=0
+  local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0
   if [ -z "$name" ]; then
     dir=$(record_dir)
     if [ -n "$dir" ]; then echo "recording: $dir"; else echo "not recording: dw record <name>"; fi
@@ -1552,14 +1611,7 @@ cmd_record() {
       src="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
       # A page without its source cannot be saved, and saying nothing would pass for a full record
       if [ ! -f "$src" ]; then lost="$lost $n"; continue; fi
-      title=$(jq -r '(.title // "") | tostring' <<< "$entry" 2>/dev/null)
-      heading=$(filtered_h1 hud "$src")
-      # An entry without a title is titled as dw explain titles a page: by its heading, else 解説 N
-      [ -n "$title" ] || title="${heading:-解説 $n}"
-      # A title the page's own heading does not give was given with --title
-      # (the panel's fallback 解説 N for a page with no HUD heading was given by nobody)
-      given=""
-      if [ "$title" != "$heading" ] && { [ -n "$heading" ] || [ "$title" != "解説 $n" ]; }; then given="$title"; fi
+      panel_page_title "$entry" "$n" "$src"
       # A page the record cannot keep now is said; dw record again saves it (pages kept are skipped)
       # Into the record named here, whatever the pointer says by now (a dw start elsewhere moves it)
       record_page "$n" "$title" "$src" "$given" quiet "$dir" || missing="$missing $n"
@@ -1771,8 +1823,10 @@ write_section() {
   fi
   # Keep the previous run and heading intact until the new sentence has reached the Status bar.
   # A HUD relaunched by dw say must not inherit either lock.
+  # In a shell of its own: dw say ends its shell on Stop, and on a HUD that cannot be built returns 3. Either way
+  # what was staged is put back
   local said=0
-  DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" 5>&- 6>&- || said=$?
+  ( DW_JOURNAL_SKIP=1 cmd_say "${flow:-$section}" ) 5>&- 6>&- || said=$?
   if [ "$said" != 0 ]; then
     if [ -f "$stage/previous" ]; then
       mv -f "$stage/previous" "$DW_HOME/step" || return 1
@@ -1782,8 +1836,8 @@ write_section() {
     if [ -f "$stage/flow" ]; then mv "$stage/flow" "$DW_HOME/flow.txt" || return 1; fi
     rm -f "$stage/new-flow"
     rmdir "$stage"
-    # A HUD that could not be built keeps its own status
-    [ "$said" != 3 ] || return 3
+    # Stop and a HUD that could not be built keep their own status
+    case "$said" in 3|130) return "$said" ;; esac
     return 1
   fi
   rm -f "$stage/previous" "$stage/flow"
@@ -2268,7 +2322,13 @@ run_prepared_step() {
   done
   if [ "$result" = 0 ]; then wait "$prepared_pid"; result=$?; fi
   finish_prepared_step
-  if [ "$result" != 0 ]; then prepared_step_error "$result" 'was interrupted'; return $?; fi
+  if [ "$result" != 0 ]; then
+    prepared_step_error "$result" 'was interrupted'
+    result=$?
+    # A page that was ended between the panel and the record goes into the record now
+    case "${1:-}" in explain|pause) record_match_panel ;; esac
+    return "$result"
+  fi
 }
 
 # A yes/no approval answered with one click on the HUD. After a timeout (75) or a HUD message (76),
@@ -4592,10 +4652,6 @@ cmd_explain() {
     explain_code_print
     return 1
   fi
-  # A prepared step whose Stop came while the page was put into the record ends here by itself
-  if [ -n "${DW_WAIT_OWNER:-}" ]; then
-    prepared_step_status || { local left=$?; release_lock 7; return "$left"; }
-  fi
   release_lock 7
   # Read the code of the page's links now that the page is on screen and its lock is let go: a slow
   # read (gh) goes on while the reader has the page. What it found is the last thing printed, on every
@@ -6620,17 +6676,23 @@ time_restored_page() {
 }
 
 # The only start choice the agent needs. Validate paths and build before touching a live HUD.
+# True, with a line that says so, when the folder NAME under RECORDS holds pages and no journal.md: page 1 of a new
+# walkthrough would take the place of the page it holds, also of one no list holds (a line break in its name).
+# COMMAND is the word after dw in the line. Called by cmd_go before it builds and by cmd_start for a start under a name
+record_folder_taken() {
+  [ ! -f "$RECORDS/$1/journal.md" ] || return 1
+  [ -n "$(record_pages "$RECORDS/$1" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$1" >/dev/null || return 1
+  echo "dw $2: $RECORDS/$1 holds pages but no journal.md. Fix: put its journal.md back and run dw go $1, or use another name." >&2
+  # The answer is yes also when the line could not be written
+  return 0
+}
+
 cmd_go() {
   local name="${1:-}" go=1 go_began_ms
   if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
     echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
   fi
-  # Page 1 of a new walkthrough would take the place of the page the folder holds, also one no list holds
-  if [ ! -f "$RECORDS/$name/journal.md" ] &&
-     { [ -n "$(record_pages "$RECORDS/$name" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$name" >/dev/null; }; then
-    echo "dw go: $RECORDS/$name holds pages but no journal.md. Fix: put its journal.md back, or use another name." >&2
-    return 1
-  fi
+  if record_folder_taken "$name" go; then return 1; fi
   # Include these checks in both start and resume. Only cmd_start can open the new timing log.
   go_began_ms=$(now_ms)
   doctor_tools || return 3
@@ -6652,6 +6714,8 @@ cmd_start() {
       *) shift ;;
     esac
   done
+  # dw go asked before it built. A start under a name is the other way into that folder
+  if [ -n "$name" ] && [ -z "$restore" ] && [ "${go:-}" != 1 ] && record_folder_taken "$name" start; then return 1; fi
   # Acquire bridge.lock (fd 6, distinct from explain/record locks on fds 7/8/9) BEFORE dismantling
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
@@ -6739,6 +6803,8 @@ cmd_start() {
   if [ "$launch_status" = 3 ] || { [ "${go:-}" = 1 ] && [ "$launch_status" != 0 ]; }; then
     end_ad_session
     rm -f "$BRIDGE/owner" "$BRIDGE/watch.gen" "$DW_HOME/owner.pid" "$DW_HOME/record_dir"
+    # The timing log this start opened is of no walkthrough. One a walkthrough before left is not this start's
+    if [ "${timing_command_open:-}" = 1 ]; then timing_command_open=0; rm -rf "$TIMING"; fi
     release_lock 6
     [ "$launch_status" = 3 ] || echo "dw go: the HUD did not start. Fix: see $DW_HOME/hud.log." >&2
     return 3
@@ -7739,10 +7805,9 @@ doctor_debug() {
 # when no walkthrough keeps a log (the timing folder is dw start's), so a dw command outside one pays nothing.
 # timing_command_open is 1 from dw.in until dw.out. timing_user_waiting is 1 while a card is on screen and the
 # user has not answered: that stretch is not dw's, and the exit trap must not write a second dw.out for it.
-# timing_command_shell is the shell that wrote dw.in: a subshell of the command that ends, with an EXIT trap of
-# its own (a build, the checks behind dw go, a code read), writes no dw.out.
+# timing_command_shell is the shell that wrote dw.in: trap() keeps the mark on that shell's EXIT trap alone.
 timing_command_end() {
-  [ "${timing_command_open:-}" = 1 ] && [ "$BASH_SUBSHELL" = "${timing_command_shell:-0}" ] || return 0
+  [ "${timing_command_open:-}" = 1 ] || return 0
   timing_command_open=0
   timing_mark dw.out
   return 0
@@ -7781,6 +7846,10 @@ trap() {
   [ "$#" -eq 0 ] && { builtin trap; return $?; }
   local active=0 saw_exit=0 arg sig others=""
   [ -n "${timing_command_open:-}${timing_user_waiting:-}" ] && active=1
+  # A subshell of the command (a build, the checks behind dw go, a code read) ends before the command does: its
+  # EXIT trap is its own. Asked here, where the trap is set: inside the EXIT trap of a $( ), bash 3.2 gives
+  # BASH_SUBSHELL the level of the shell around it
+  [ "$BASH_SUBSHELL" = "${timing_command_shell:-0}" ] || active=0
   for arg in "$@"; do
     [ "$arg" = EXIT ] && saw_exit=1
   done
