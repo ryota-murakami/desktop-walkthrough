@@ -463,6 +463,7 @@ async function setupBridgeHarness(
     sessionId?: string
     rules?: 'none' | 'handed' | 'in force'
     acquireStopLock?: () => boolean
+    waitForAbort?: () => Promise<void>
   } = {},
 ): Promise<TestHarness> {
   const home = '/virtual/dw-home'
@@ -599,8 +600,9 @@ async function setupBridgeHarness(
     files.delete(e.path)
     return { value: undefined }
   })
-  hook('turn.abort', (_: unknown, e: { turnId: string }) => {
+  hook('turn.abort', async (_: unknown, e: { turnId: string }) => {
     aborted.push(e.turnId)
+    if (options.waitForAbort) await options.waitForAbort()
     return { value: undefined }
   })
   hook(
@@ -5483,6 +5485,112 @@ test('the Answers area keeps complete emoji at the 2,000 UTF-16 unit Prompt limi
   const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
   expect(answer.items[0].text).toBe('a'.repeat(1999))
   expect(answer.items[1].text).toBe('b'.repeat(1998) + '😀')
+})
+
+// Value: protects=an Answer queued between an accepted abort and the previous turn's completion (#96);
+// fails_when=turn.complete marks the fresh Prompt stopped before the next request;
+// no_claim=engine scheduling of the next turn
+test('a Prompt sent after abort succeeds gets its own Answer when the stopped turn completes', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const answers = () => JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'first')
+  h.writeFile(h.bridge + '/stop', 'on')
+  h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"stop","turnId":"first"}\n')
+  await h.clock.advance(200)
+
+  // Act
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"再開"}\n')
+  await h.clock.advance(200)
+  await h.completeRunningTurn($, 'first')
+  await h.clock.advance(200)
+  const queued = answers()
+  await h.setRunningTurn($, 'second')
+  await askModel($, 'second', 0, ['続けます'])
+  await h.completeRunningTurn($, 'second')
+  await h.clock.advance(200)
+
+  // Assert
+  expect(h.aborted).toEqual(['first'])
+  expect(h.submitted).toEqual(['再開'])
+  expect(queued[0].end).toBeUndefined()
+  expect(answers()).toHaveLength(1)
+  expect(answers()[0].items.map((item: { text: string }) => item.text)).toEqual(['再開', '続けます'])
+  expect(answers()[0].end.reason).toBe('turn')
+})
+
+// Value: protects=the stopped Answer and a new Prompt accepted during the abort (#96);
+// fails_when=the old request reads the new Prompt or either Stop callback ends its Answer;
+// seam=the engine holds turn.abort; no_claim=real cancellation latency
+test('an abort that finishes after Prompt acceptance stops only the earlier Answer', async ($, on) => {
+  // Arrange
+  let release!: () => void
+  const h = await setupBridgeHarness($, on, {
+    waitForAbort: () => new Promise<void>((resolve) => { release = resolve }),
+  })
+  const inbox = h.bridge + '/inbox.jsonl'
+  const answers = () => JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'first')
+  h.appendFile(inbox, '{"text":"最初"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'first', 0, ['途中'])
+  h.writeFile(h.bridge + '/stop', 'on')
+  h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"stop","turnId":"first"}\n')
+  await h.clock.advance(100)
+
+  // Act. The engine has accepted the next Prompt while the old turn is unwinding.
+  h.appendFile(inbox, '{"text":"次の質問"}\n')
+  await h.clock.advance(200)
+  await askModel($, 'first', 1, ['前のターンの返事'])
+  release()
+  await h.clock.advance(200)
+  const afterAbort = answers()
+  await h.completeRunningTurn($, 'first')
+  await h.setRunningTurn($, 'second')
+  await askModel($, 'second', 0, ['次の回答'])
+  await h.completeRunningTurn($, 'second')
+  await h.clock.advance(200)
+
+  // Assert
+  expect(h.aborted).toEqual(['first'])
+  expect(h.submitted).toEqual(['次の質問'])
+  expect(afterAbort).toHaveLength(2)
+  expect(afterAbort[0].end.reason).toBe('stop')
+  expect(afterAbort[0].items.map((item: { text: string }) => item.text)).toEqual(['最初', '途中'])
+  expect(afterAbort[1].end).toBeUndefined()
+  expect(afterAbort[1].items[0].readAt).toBeUndefined()
+  expect(answers()[1].items.map((item: { text: string }) => item.text)).toEqual(['次の質問', '次の回答'])
+  expect(answers()[1].end.reason).toBe('turn')
+})
+
+// Value: protects=a real Stop on the turn that owns a queued Prompt (#96);
+// fails_when=ignoring the predecessor's Stop also leaves the new turn's unread Prompt preparing;
+// no_claim=real keyboard input
+test('a new Stop ends the queued Answer even before the next turn reads it', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'first')
+  h.writeFile(h.bridge + '/stop', 'on')
+  h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"stop","turnId":"first"}\n')
+  await h.clock.advance(200)
+  h.appendFile(h.bridge + '/inbox.jsonl', '{"text":"再開"}\n')
+  await h.clock.advance(200)
+  await h.completeRunningTurn($, 'first')
+  await h.setRunningTurn($, 'second')
+
+  // Act
+  h.writeFile(h.bridge + '/stop', 'on')
+  h.appendFile(h.bridge + '/control.jsonl', '{"cmd":"stop","turnId":"second"}\n')
+  await h.clock.advance(400)
+
+  // Assert
+  const answers = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers
+  expect(h.aborted).toEqual(['first', 'second'])
+  expect(answers[0].items[0].readAt).toBeUndefined()
+  expect(answers[0].end.reason).toBe('stop')
 })
 
 // Value: protects=the reply stays with the last Prompt the model saw, even as another arrives (#96);

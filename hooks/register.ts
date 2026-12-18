@@ -510,7 +510,7 @@ async function abortRunningTurn($: EngineInterface) {
   if (S.abort?.turnId === turnId) return S.abort.done
   const done = $.turn.abort({ turnId }).then(
     () => {
-      if (S.runningTurn === turnId) endAnswer('stop')
+      if (S.runningTurn === turnId) endAnswer('stop', turnId)
       return true
     },
     async (err: unknown) => {
@@ -1422,6 +1422,8 @@ async function pollInbox($: EngineInterface) {
     let awaitsReply = false
     try {
       if (S.runningTurn !== undefined && !(await isStopOn($))) {
+        // A Stop arriving during append still applies to this Prompt.
+        const afterTurn = S.abort?.turnId === S.runningTurn ? S.runningTurn : undefined
         // Mid-turn: reaches the agent with its next request, like a message typed while it works
         const result = (await $.session.append({
           message: {
@@ -1439,7 +1441,7 @@ async function pollInbox($: EngineInterface) {
         }
         // For dw timing: the answer to a typed message comes with the model's next request
         if (!isCard && S.inboxAnchoredKey === ownerKey) {
-          stagePrompt(item.startOffset, text, item.parsed)
+          stagePrompt(item.startOffset, text, item.parsed, afterTurn)
           acceptPrompt()
           awaitTimingReply()
         }
@@ -1457,7 +1459,8 @@ async function pollInbox($: EngineInterface) {
         if (!isCard) {
           awaitTimingReply()
           awaitsReply = true
-          stagePrompt(item.startOffset, text, item.parsed)
+          const afterTurn = stopBoundary && !polledNewerStop(stopBoundary, ownerKey) ? stopBoundary.runningTurn : undefined
+          stagePrompt(item.startOffset, text, item.parsed, afterTurn)
         }
         // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
         // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
@@ -1743,7 +1746,7 @@ export const register: Register = on => {
       S.queuedPrompt = undefined
       S.runningTurn = undefined
       S.runningTools = []
-      endAnswer(S.abort?.turnId === e.turnId ? 'stop' : 'turn')
+      endAnswer(S.abort?.turnId === e.turnId ? 'stop' : 'turn', e.turnId)
       noteTurnComplete()
       noteTimingTurnEnd($)
       // The turn may finish between control polls. Save the cursor before the next turn or a reload.
