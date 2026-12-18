@@ -209,6 +209,15 @@ extension ActingCheck {
             // Arrange a second panel beside the bar, where it cannot cover a control.
             boxKeyboard(true, window: window)
             hud.refresh()
+            // AppKit can still report the bar as occluded after hide and show. An occluded bar must rise.
+            // Require a visible bar before the marker goes in front. Never wait between the refresh and its order check.
+            let ready = reach {
+                self.hud.panel.isVisible && self.hud.panel.occlusionState.contains(.visible)
+                    && self.hud.draftHold == .typing && !self.hud.settingsCard.isOpen
+                    && !(self.hud.askPanel.isVisible && self.hud.panel.frame.intersects(self.hud.askPanel.frame))
+            }
+            expect.isTrue(ready, found: "\(draftSeen()), visible \(hud.panel.isVisible), occlusion \(hud.panel.occlusionState.rawValue)",
+                          expected: "an uncovered Status bar and a focused Input box before ordering the marker")
             let marker = NSPanel(contentRect: NSRect(x: hud.panel.frame.minX, y: hud.panel.frame.minY - 2, width: 1, height: 1),
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             marker.level = .statusBar
