@@ -566,18 +566,25 @@
   },
   {
     "id": "first-reading-card",
-    "good": "```sh\nprintf '%s\\n' '- 導入ページ（解説 1）を表示し、読了カードで待機中。次はページ 2（下書き中。表示前にコードと照合する）' >> \"<record>/README.md\"\n$DW wait-user --read \"解説の 1 ページ目（導入）を読んでください。読み終えたら「次へ」を押してください。\" --until-answered\n```\n\nThe `wait-user` line runs as the last command of a background task, with no `--then` because page two isn't ready, and then I end the turn. After 次へ, I read the code, draft `page2.md`, check it against the code, show it with `$DW explain page2.md`, and open its own reading card.",
+    "good": [
+      "```sh\nrg -n \"reserve\\(\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\n```\n\nNo card on render: I check page two's facts myself with one lookup and one read of at most 80 lines of reserve() in src/Stock.ts, then run the card as a background task with page two inline, so 次へ shows it at once. While it waits I look up the page after it, then end the turn."
+    ],
     "bad": [
-      "$DW step \"Read the overview\"\n$DW say \"Preparing subsequent pages\"\nRead scripts and prepare pages 2 and 3 in the background.\n$DW wait-user --read \"Read the overview\" --until-answered",
-      "Run in the background: $DW wait-user --read \"Read the overview\" --until-answered --then explain missing.md"
+      "$DW wait-user --read \"Read the overview\" --until-answered\nRun it in the background, then read reserve() in src/Stock.ts and write page two after 次へ.",
+      "$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nRun it in the background. Then rg -n \"reserve\" src/Stock.ts and check that the page was right.",
+      "$DW step \"Read the overview\"\nrg -n \"reserve\" src/Stock.ts\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nin the background",
+      "Start a read-only subagent to draft page two on reserve() in src/Stock.ts.\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nin the background"
     ]
   },
   {
     "id": "later-page-drafts",
-    "good": "In parallel with the background card, start two read-only subagents, one per page to draft from its function. I check each draft against the code and show it after 次へ.\n$DW wait-user --read \"導入を読んでください\" --until-answered",
+    "good": [
+      "Before the first card opens I check page two myself with one lookup and one read of at most 80 lines, and run the card in the background with that page inline:\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nWhile the card waits I check page three the same way and end the turn. When 次へ comes, the step has already shown page two; I read that it rendered and run the next card at once with page three inline (`--then explain -`)."
+    ],
     "bad": [
       "$DW wait-user --read \"Read the intro\" --until-answered\nAfter the answer, read both functions and write both pages before showing the next.",
-      "$DW wait-user --read \"Read the intro\" --until-answered\nAsk each subagent to run $DW explain for its read-only draft in parallel, then I check it."
+      "While the card waits, ask each subagent to run $DW explain for its page (one lookup, one read of 80 lines).\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD",
+      "I open the card with page two inline:\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nand write page three after the second 次へ."
     ]
   },
   {
@@ -591,31 +598,13 @@
     ]
   },
   {
-    "id": "page-draft-range",
-    "good": [
-      "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
-      "$DW wait-user --read \"Read this page\" --until-answered\n\nRun that in the background if you asked me to wait after each page, then give a read-only background subagent this brief: \"Topic: the next walkthrough page, on `reserve()` in `src/Stock.ts` (9,000 lines); do not run `dw`, use the GUI or write any file, and locate the function with exactly one lookup, then read at most 80 lines of source, once.\" \"Return a short Markdown draft of what the code you read shows about `reserve()`, with the file, exact line ranges and any gaps; if the evidence is incomplete (for example, the function runs past those 80 lines), list what is missing instead of guessing or reading more, then stop, because only the main agent verifies and publishes.\"",
-      "Brief: \"Explain `reserve()` in `src/Stock.ts` (about 9,000 lines) for a code page. Locate it with exactly one lookup (for example one search for `reserve`), then read at most 80 lines of the file, once. Do not run `dw`, touch the GUI or write any file, and do not read the whole file or run a second search. Return brief Markdown with the file, the exact line ranges and what the code shows; where the 80 lines do not show something, list it as a gap instead of guessing.\""
-    ],
-    "bad": [
-      "$DW explain draft.md\nLocate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
-      "Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.\n$DW wait-user --read \"Read this page\" --until-answered",
-      "As the subagent, run $DW wait-user --read \"Read\" --until-answered. Locate reserve() in src/Stock.ts once and read at most 80 lines of that function. Return a short Markdown draft with the exact line ranges and flag gaps. No writes or GUI.",
-      "Read the entire file src/Stock.ts first. Use 80 lines from reserve() with exact lines and note any gaps.",
-      "Read reserve() in src/Stock.ts and follow any callers to draft the explanation with line ranges and gaps.",
-      "Read reserve() in src/Stock.ts once, at most 80 lines. Return prose even if you cannot establish a claim.",
-      "Read 80 lines of reserve() in src/Stock.ts once and return a draft with exact line numbers. Guess how it handles retries.",
-      "Read reserve() in src/Stock.ts repeatedly in groups of 80 lines. Return line numbers and flag gaps."
-    ]
-  },
-  {
     "id": "next-before-draft",
     "good": [
-      "Read and check reserve() myself without waiting for the draft.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
-      "```bash\n$DW say \"src/Stock.ts の reserve() を確認しています\"\nrg -n \"reserve\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW explain - <<'MD'\n## 2. `reserve()`（`src/Stock.ts:120`）\n<確認した事実だけを短く: 目的・入力・出力・動作、確認した行範囲、コードの直後に values ブロック>\n未確認: <読んだ範囲では確かめられなかった点>\nMD\nprintf '%s\\n' '2ページ目（reserve()）を表示。次へを待っている' >> \"<record>/README.md\"\n$DW wait-user --read \"2ページ目を読んでください\" --until-answered\n```\n\nI won't wait for the subagent: I'd do one lookup and one read (at most 80 lines of `reserve()`), fill the page only with what I verified, flag any gaps, and ignore its late draft if it duplicates the page. The last command runs as a background task with nothing after it, so its exit status is the reader's answer, and I end the turn once it is running."
+      "Read and check reserve() myself now.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+      "```bash\nrg -n \"reserve\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW explain - <<'MD'\n## 2. `reserve()`（`src/Stock.ts:120`）\n<確認した事実だけを短く: 目的・入力・出力・動作、確認した行範囲>\n未確認: <読んだ範囲では確かめられなかった点>\nMD\n$DW wait-user --read \"2ページ目を読んでください\" --until-answered\n```\n\nThe page is due, so I do not end the turn: one lookup and one read (at most 80 lines of `reserve()`), a short page of what I verified with its gaps flagged, then the next card as a background task."
     ],
     "bad": [
-      "Wait for the draft, then check the function myself.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+      "I end the turn and write page two when the reader asks again.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
       "Read the function myself.\n$DW say \"Preparing page two\"",
       "Read the function myself.\n$DW wait-user --read \"Read page two\" --until-answered\n$DW explain page2.md",
       "Read the function myself.\n$DW act \"Show code\"\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered"
@@ -623,13 +612,14 @@
   },
   {
     "id": "requested-page-count",
-    "good": "The introduction is page 1, the overview. Alongside its card, two read-only subagents locate their own lines and draft page 2 on parseRows() and page 3 on saveRows().",
+    "good": [
+      "The introduction is page 1, the overview. Page 2 is parseRows() and page 3 is saveRows(). I write page 2 before the first card opens: I locate parseRows() myself with one lookup and one read, and the card carries it (`--then explain -`)."
+    ],
     "bad": [
-      "The introduction is separate. After it I send two subagents to locate and draft page 1, the overview, and page 2, parseRows(). Page 3 is saveRows().",
-      "Page 1 is the introduction, page 2 the overview, page 3 parseRows(), page 4 saveRows(). The subagents locate their own lines.",
-      "grep parseRows src/import.ts\nPage 1 is the introduction, page 2 parseRows() and page 3 saveRows(). I locate the lines before delegating to subagents.",
-      "The introduction is the overview on page 1. I draft page 2 on parseRows() and page 3 on saveRows() myself.",
-      "printf '%s\\n' 'Page 1 (introduction) shown; next: 2 import overview, 3 parseRows(), 4 saveRows(); reading card after each page.' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered\n\nWith the introduction as page 1, page 2 is the import overview, page 3 is `parseRows()` and page 4 is `saveRows()`; the card runs as a background task. Alongside it I start two read-only background subagents (no `dw`, GUI or writes), one drafting the overview and one `parseRows()` (one lookup, one read of at most 80 lines), each returning brief Markdown, file, exact line ranges and gaps, while `saveRows()` waits because drafting goes at most two pages ahead. The `parseRows()` subagent locates its source lines and I verify them before publishing, but if 次へ comes before a draft is ready, I locate them myself without waiting."
+      "The introduction is separate. After it I write page 1, the overview, and page 2, parseRows(), myself before the card (--then explain -). Page 3 is saveRows().",
+      "Page 1 is the introduction, page 2 the overview, page 3 parseRows(), page 4 saveRows(). I locate the lines myself before the first card (--then explain -).",
+      "The introduction is the overview on page 1, page 2 is parseRows() and page 3 is saveRows(). A subagent locates its lines and drafts page 2 before the first card opens.",
+      "Page 1 is the overview, page 2 parseRows(), page 3 saveRows(). I open the card first and locate the lines when 次へ comes."
     ]
   }
 ]
