@@ -1,9 +1,11 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import path from 'node:path'
 import type { Duplex } from 'node:stream'
 
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { startStandInChrome } from '../../../fixtures/debug/stand-in-chrome.mjs'
 import type { StandIn } from '../../../fixtures/debug/stand-in-ide.mjs'
@@ -105,6 +107,23 @@ test('a Chrome is asked to close through Browser.close on the browser socket', a
   expect(wasTaken).toBe(true)
   expect(wasTakenByNothing).toBe(false)
   expect(scratch.requests()).toEqual([{ id: 1, method: 'Browser.close' }])
+})
+
+// Value: protects=Stop before the browser socket accepts a close request (#93)
+//   fails_when=the Debug browser receives Browser.close after Stop or dw treats Stop as a port failure
+test('Stop prevents Browser.close when the browser socket opens', async () => {
+  // Arrange
+  fs.mkdirSync(path.join(scratch.dir, 'bridge'))
+  fs.writeFileSync(path.join(scratch.dir, 'bridge', 'stop'), 'on')
+  vi.stubEnv('DW_HOME', scratch.dir)
+  vi.stubEnv('DW_DEBUG_DEMONSTRATION', 'original')
+  try {
+    // Act and assert
+    await expect(closeBrowser(chrome.port)).rejects.toMatchObject({ status: 130 })
+    expect(scratch.requests()).toEqual([])
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })
 
 // Value: protects=only a browser on the asked port itself is talked to: an answer whose socket address points to another host or port is no Debug browser;

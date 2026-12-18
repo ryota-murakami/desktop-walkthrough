@@ -7,6 +7,7 @@
  */
 import { DebugError } from './backend'
 import { BROWSER_CLOSE_TIMEOUT_MS, IDE_CALL_TIMEOUT_MS } from './constants'
+import { requireDemonstration } from './demonstration'
 import { isRecord } from './utils/isRecord'
 import { readNumber } from './utils/readNumber'
 import { readRecords } from './utils/readRecords'
@@ -260,7 +261,7 @@ function resultOf(answer: BrowserAnswer, what: string): Record<string, unknown> 
 export async function closeBrowser(port: number): Promise<boolean> {
   const socketAddress = await browserSocket(port)
   if (socketAddress === null) return false
-  return new Promise<boolean>((resolve) => {
+  return new Promise<boolean>((resolve, reject) => {
     const socket = new WebSocket(socketAddress)
     const finish = (wasTaken: boolean): void => {
       clearTimeout(timer)
@@ -268,7 +269,17 @@ export async function closeBrowser(port: number): Promise<boolean> {
       resolve(wasTaken)
     }
     const timer = setTimeout(() => finish(false), BROWSER_CLOSE_TIMEOUT_MS)
-    socket.addEventListener('open', () => socket.send(JSON.stringify({ id: 1, method: 'Browser.close' })))
+    socket.addEventListener('open', () => {
+      // The debugging port and WebSocket may both have taken time to answer.
+      try {
+        requireDemonstration()
+        socket.send(JSON.stringify({ id: 1, method: 'Browser.close' }))
+      } catch (error) {
+        clearTimeout(timer)
+        socket.close()
+        reject(error)
+      }
+    })
     // Chrome answers and then goes, or goes without an answer: either way it took the request
     socket.addEventListener('message', () => finish(true))
     socket.addEventListener('close', () => finish(true))

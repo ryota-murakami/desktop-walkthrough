@@ -105,6 +105,25 @@ test('a Chrome that stays after it was asked is sent SIGTERM', async () => {
   expect(host.terminate).toHaveBeenCalledWith(4242)
 })
 
+// Value: protects=the user taking the Mac back before dw sends SIGTERM (#93)
+//   fails_when=dw signals the Debug browser after its demonstration ended
+test('the Debug browser stays open when approval ends during Browser.close', async () => {
+  // Arrange
+  const profile = makeProfile(PROFILE_NAME, 4242)
+  const { host } = hostWithChrome()
+  vi.stubEnv('DW_HOME', cachesRoot)
+  vi.stubEnv('DW_DEBUG_DEMONSTRATION', 'original')
+  try {
+    // Act and assert
+    await expect(closeLeftoverIdeBrowser(PHPSTORM_PROFILE, { host })).rejects.toMatchObject({ status: 75 })
+    expect(host.closeThroughPort).toHaveBeenCalledWith(59582)
+    expect(host.terminate).not.toHaveBeenCalled()
+    expect(runFilesLeft(profile)).toEqual(RUN_FILES)
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
 // Value: protects=dw debug end lets the IDE close its own Chrome: one that goes within the grace time is not touched;
 //   fails_when=dw closes a Chrome the IDE is closing itself (two closers at once), or reports that it closed one;
 //   no_claim=none beyond protects
