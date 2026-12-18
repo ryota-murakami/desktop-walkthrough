@@ -1,6 +1,6 @@
 // The Stepper of explainer/note.html (issue 81): the page's own script, run in jsdom with the data dw note --step writes
 // @vitest-environment jsdom
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import {
   byId,
@@ -74,6 +74,67 @@ const runOf = (count: number, current = count, view = current): NoteData => ({
       return n === current ? { ...row, state: 'current' as const } : row
     }),
   },
+})
+
+describe('the first size sent to the Note panel', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  // Value: protects=plain text and cached images cost no extra wait; no_claim=the size WebKit computes
+  test('sends a size immediately when all images have already finished', () => {
+    // Arrange
+    const content = document.createElement('div')
+    content.innerHTML = '<img>'
+    vi.spyOn(document, 'images', 'get').mockReturnValue(content.getElementsByTagName('img'))
+
+    // Act
+    const { posted } = mountNotePage({ id: 'cached', markdown: 'Image' })
+
+    // Assert
+    expect(posted).toEqual([{ type: 'size', id: 'cached', height: 0 }])
+  })
+
+  // Value: protects=the first size includes every image that loads before the deadline, even after a broken image
+  test('waits until every pending image loads or fails', () => {
+    // Arrange
+    vi.useFakeTimers()
+    const content = document.createElement('div')
+    content.innerHTML = '<img src="fail"><img src="slow">'
+    const images = content.getElementsByTagName('img')
+    vi.spyOn(document, 'images', 'get').mockReturnValue(images)
+
+    // Act
+    const { posted } = mountNotePage({ id: 'pictures', markdown: 'Two images' })
+    images[0]?.dispatchEvent(new Event('error'))
+    vi.advanceTimersByTime(120)
+    expect(posted).toEqual([])
+    images[1]?.dispatchEvent(new Event('load'))
+
+    // Assert
+    expect(posted).toEqual([{ type: 'size', id: 'pictures', height: 0 }])
+    vi.advanceTimersByTime(300)
+    expect(posted).toHaveLength(1)
+  })
+
+  // Value: protects=a stalled image cannot use up the wait for the HUD to show the Note
+  test('sends the first size at 300 ms even if an image never finishes', () => {
+    // Arrange
+    vi.useFakeTimers()
+    const content = document.createElement('div')
+    content.innerHTML = '<img src="slow">'
+    vi.spyOn(document, 'images', 'get').mockReturnValue(content.getElementsByTagName('img'))
+
+    // Act
+    const { posted } = mountNotePage({ id: 'slow', markdown: 'One image' })
+    vi.advanceTimersByTime(299)
+    expect(posted).toEqual([])
+    vi.advanceTimersByTime(1)
+
+    // Assert
+    expect(posted).toEqual([{ type: 'size', id: 'slow', height: 0 }])
+  })
 })
 
 describe('a Note that is no step of a run', () => {
