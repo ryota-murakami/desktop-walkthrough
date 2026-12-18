@@ -203,7 +203,7 @@ extension HUD {
             try? mark.write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
         }
         // A card's press is no text of the user's
-        if let userText = input.userText { inputBox.restoreUnsent(userText) }
+        if let userText = input.userText { inputBox.restoreUnsent(userText, inboxEnd: input.inboxEnd) }
         announce(notSentLine(input.label))
         refresh()
     }
