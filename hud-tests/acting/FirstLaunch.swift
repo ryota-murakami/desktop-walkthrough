@@ -52,7 +52,7 @@ func runFirstLaunch(folder: String) -> Never {
     // runs, which is when the HUD says what its launch did
     var spoken: [String] = []
     hud.speak = { spoken.append($0) }
-    Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+    let reportLaunch = Timer(timeInterval: 0.05, repeats: false) { _ in
         // A bar that is never shown makes no report: the case then fails on the missing report, not on frames alone
         guard reach(within: 10, { hud.panel.isVisible && hud.box.frame.width > 0 }) else {
             FileHandle.standardError.write(Data("first launch: the bar was not shown within 10 s (frame \(hud.panel.frame), visible \(hud.panel.isVisible))\n".utf8))
@@ -103,6 +103,11 @@ func runFirstLaunch(folder: String) -> Never {
             try? data.write(to: URL(fileURLWithPath: "\(folder)/first-launch.json"), options: .atomic)
         }
         exit(0)
+    }
+    // Queue the timer behind the first-launch announcement. A timer installed before
+    // app.run can otherwise fire first and exit from its callback before the queue drains.
+    DispatchQueue.main.async {
+        RunLoop.main.add(reportLaunch, forMode: .default)
     }
     NSApplication.shared.run()
     exit(0)

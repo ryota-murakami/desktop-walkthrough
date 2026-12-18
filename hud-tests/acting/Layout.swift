@@ -1107,9 +1107,11 @@ extension ActingCheck {
             let chose = chooseInCard(Self.offItem)
             var during: (moving: Bool, layoutKept: Bool, placeWaits: Bool, notPulledBack: Bool, deferred: Bool)?
             if !reduceMotion {
-                // Into the move: the bar is between its two places
-                spin(0.08)
-                let moving = hud.isMovingSurfaces
+                // AppKit can take more than 80 ms to draw the first frame on a busy runner.
+                // Send the change while the bar is moving, after it has left Default Layout.
+                let moving = reach {
+                    !self.hud.isMovingSurfaces || !self.same(self.hud.panel.frame, self.layoutFrame)
+                } && hud.isMovingSurfaces
                 Session.placeBar(x: before[0].minX, y: before[0].minY, width: before[0].width)
                 hud.refresh()
                 let layoutKept = FileManager.default.contents(atPath: layoutPath) == layoutBytes
@@ -1128,7 +1130,7 @@ extension ActingCheck {
             expect.isTrue(zip(once, before).allSatisfy { same($0, $1) }, found: "after the first round \(once)", expected: "the frames before it, \(before)")
             expect.isTrue(zip(twice, once).allSatisfy { same($0, $1) }, found: "after the second round \(twice)", expected: "the frames after the first, \(once)")
             if let during {
-                expect.equal(during.moving, true, "the surfaces moving 0.08 s into the move")
+                expect.equal(during.moving, true, "the bar leaving Default Layout before the move ends")
                 expect.equal(during.layoutKept, true, "layout.json as it was before the move, after a refresh during it")
                 expect.equal(during.placeWaits, true, "place.json still there after a refresh during the move")
                 expect.equal(during.notPulledBack, true, "the bar off the layout's frame right after a change of screens during the move")
