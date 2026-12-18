@@ -3168,7 +3168,7 @@ cat > "$scratch/claude-list" <<'CLAUDE'
         + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
 CLAUDE
 chmod +x "$scratch/claude-list"
-doctor_marketplace() { CLAUDE_BIN="$scratch/claude-list"; doctor_installs; }
+doctor_marketplace() { CLAUDE_BIN="$scratch/claude-list" doctor_installs; }
 
 # Act
 marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_marketplace
@@ -7544,7 +7544,10 @@ echo \$\$ > "$limit_pid"
 # The session may read the unexpanded diagnostic from scripts/dw before showing a page.
 echo 'echo "explainer: page \$n written, but the panel did not confirm it rendered (HUD closed?)"'
 mkdir -p "\$DW_HOME/timing"
-printf '1797340000000\tdw.start\t\n' > "\$DW_HOME/timing/dw.tsv"
+printf 'd1ad5422' > "\$DW_HOME/timing/walkthrough"
+printf '1797340000000\tprompt\tskill\n1797340000100\tturn.start\t\n' > "\$DW_HOME/timing/turn-d1ad5422-1797340000000-1.tsv"
+printf '1797340001000\tdw.start\t\n' > "\$DW_HOME/timing/dw.tsv"
+printf '1797340002000\thud.shown\t\n' > "\$DW_HOME/timing/hud.tsv"
 sleep 60
 EOF
 cat > "$limit_stub/agent-desktop" <<'EOF'
@@ -7580,6 +7583,14 @@ if grep -q 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null; then
   pass "dw-bench keeps the partial timing log when a session times out"
 else
   fail "no timing log to diagnose the first card's timeout"
+fi
+# Value: protects=issue 80: a failed run shows the stages it reached but contributes no complete samples;
+#   fails_when=an empty table claims zero dw time or a partial run goes into the percentiles; no_claim=VM latency
+if [[ "$limit_run" = *"run 1 incomplete"* && "$limit_run" = *"hud 2.00 s"* && "$limit_run" = *"dw + HUD: not measured"* ]] \
+  && [ ! -s "$limit_out/bench.tsv" ]; then
+  pass "a timeout after the bar shows its latency without a false dw + HUD pass"
+else
+  fail "a timeout gave a misleading report: $limit_run"
 fi
 rm -rf "$limit_home" "$limit_stub" "$limit_pid" "$limit_out"
 

@@ -468,6 +468,10 @@ save_timing() {
 stop_session() {
   end_session
   save_timing
+  # Give the caller the observed stages. Failed runs stay out of the percentile table.
+  if grep -q $'prompt\tskill' "$DW_HOME/timing"/turn-*.tsv 2> /dev/null; then
+    bounded 60 "$DW" timing --tsv 2>> "$run_log" || echo "could not read partial timings" >> "$run_log"
+  fi
   end_hud >> "$run_log" 2>&1 || true
 }
 
@@ -606,6 +610,12 @@ while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
       sed "s/^/run-$i\t/" "$scratch/measurement" >> "$out/bench.tsv"
     else
       echo "  ✗ run $i failed: $(tail -n 3 "$out/run-$i.log" | tr '\n' ' ')"; failed=1
+      if [ -s "$scratch/measurement" ]; then
+        echo "  run $i incomplete (excluded from percentiles)"
+        awk -F'\t' 'NF == 8 {
+          printf "    %s %.2f s   model %.2f s  other tools %.2f s  WebKit %.2f s  dw + HUD %.2f s\n", $1, $2/1000, $8/1000, $7/1000, $6/1000, $5/1000
+        }' "$scratch/measurement"
+      fi
     fi
   elif measured=$(one_run "run-$i"); then
     printf '%s\n' "$measured" | sed "s/^/run-$i\t/" >> "$out/bench.tsv"
@@ -631,7 +641,6 @@ if [ "$session" = 1 ]; then
       ["question", "the question leaving the Mirror → the first text of its answer"],
     );
     my (%sample, %warm, @wrong, $dw_max);
-    $dw_max = 0;
     while (my $line = <STDIN>) {
       chomp $line; my @field = split /\t/, $line, -1;
       my ($run, $row, $total, $commands, $outside, $dw, $webkit, $tools, $model) = @field;
@@ -645,7 +654,7 @@ if [ "$session" = 1 ]; then
       my $once = $row eq "hud" || $row eq "first-page" || $row eq "question";
       if ($once && @{ $sample{$row}{$run} || [] }) { push @wrong, "$run measured $row twice"; next }
       push @{ $sample{$row}{$run} }, [$total, $commands, $outside, $dw, $webkit, $tools, $model];
-      $dw_max = $dw if $dw > $dw_max;
+      $dw_max = $dw if !defined $dw_max || $dw > $dw_max;
     }
     my $s = sub { sprintf "%.2f s", $_[0] / 1000 };
     my $stages = sub {
@@ -686,9 +695,14 @@ if [ "$session" = 1 ]; then
       $stages->("p95", $p95);
       printf "      samples: %s\n", join(" ", map { sprintf "%.2f", $_->[0] / 1000 } @m);
     }
-    my $dw_ok = $dw_max <= 1000;
-    $missed = 1 unless $dw_ok;
-    printf "dw + HUD: at most %s in any sample (limit 1 s)  %s\n", $s->($dw_max), $dw_ok ? "ok" : "✗";
+    if (defined $dw_max) {
+      my $dw_ok = $dw_max <= 1000;
+      $missed = 1 unless $dw_ok;
+      printf "dw + HUD: at most %s in any sample (limit 1 s)  %s\n", $s->($dw_max), $dw_ok ? "ok" : "✗";
+    } else {
+      print "dw + HUD: not measured (no complete runs)\n";
+      $missed = 1;
+    }
     if (%warm) {
       printf "warm-up (no session): %s\n", join(", ", map {
         exists $warm{$_} ? "$_ ".$s->($warm{$_}[0]) : ()
