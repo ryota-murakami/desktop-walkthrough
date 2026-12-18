@@ -305,6 +305,34 @@ files_but_lock() {
 # The first bytes of every Handout (packages/handout/src/contract.ts HANDOUT_HEAD)
 handout_head() { printf '<!doctype html>\n<html lang="ja">\n<head>\n<meta charset="utf-8">\n<meta name="dw-handout" content="1">'; }
 
+# Value: protects=issue 80: verify all Explainer libraries without starting shasum for each page;
+#   fails_when=a match still takes the slow path or a changed file keeps a stale library;
+#   seam=two files of known content, curl records a repair; no_claim=reachability of the CDN
+check_libraries() (
+  # Arrange
+  DW_HOME="$scratch/libraries"
+  # shellcheck source=/dev/null
+  source "$scratch/dwlib"
+  mkdir -p "$EXPLAIN/vendor"
+  EXPLAIN_VENDOR="a.js|one|ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb
+b.js|two|3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+  printf a > "$EXPLAIN/vendor/a.js"; printf b > "$EXPLAIN/vendor/b.js"
+  shasum() { echo slow >> "$DW_HOME/read"; command shasum "$@"; }
+  curl() { echo "$4" >> "$DW_HOME/repairs"; printf b > "${!#}"; }
+  # Act
+  explain_vendor
+  [ ! -e "$DW_HOME/read" ] && [ ! -e "$DW_HOME/repairs" ] || return 1
+  printf c > "$EXPLAIN/vendor/b.js"
+  explain_vendor
+  # Assert
+  [ "$(cat "$EXPLAIN/vendor/b.js")" = b ] && [ "$(cat "$DW_HOME/repairs")" = two ]
+)
+if check_libraries; then
+  pass "a page checks all Explainer digests at once and fetches only a library whose digest differs"
+else
+  fail "the page rechecked libraries one by one or missed the changed file"
+fi
+
 echo "== dw build"
 
 # Value: protects=issue 80: a SessionStart and dw go share one complete HUD build;

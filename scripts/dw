@@ -2824,25 +2824,45 @@ LIST
 
 sha256_of() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 
+# A Note and a page can follow in the same second. Hash the complete set in one process,
+# on every use, so a modified file with the original timestamp still triggers a repair.
+vendor_verified() {
+  perl -MDigest::SHA -e '
+    my $dir = shift;
+    while (<STDIN>) {
+      chomp;
+      next if $_ eq "";
+      my ($name, $url, $want) = split /\|/;
+      my $path = "$dir/$name";
+      exit 1 unless -f $path && !-l $path;
+      open my $input, "<:raw", $path or exit 1;
+      exit 1 unless Digest::SHA->new(256)->addfile($input)->hexdigest eq $want;
+    }
+  ' "$EXPLAIN/vendor" <<<"$EXPLAIN_VENDOR"
+}
+
 # Make sure every library is present and matches its digest; say which ones are not
-explain_vendor() {
+explain_vendor() (
   local name url sum target
-  mkdir -p "$EXPLAIN/vendor"
+  vendor_verified && return 0
+  mkdir -p "$EXPLAIN/vendor" || return 1
+  # SessionStart and a page can discover the same missing file. Only one repairs it.
+  hold_lock "$EXPLAIN/.vendor-lock" 3 120 || return 1
   while IFS='|' read -r name url sum; do
     [ -n "$name" ] || continue
     target="$EXPLAIN/vendor/$name"
-    [ "$(sha256_of "$target")" = "$sum" ] && continue
+    [ ! -L "$target" ] && [ -f "$target" ] && [ "$(sha256_of "$target")" = "$sum" ] && continue
     curl -sfL --max-time 60 "$url" -o "$target.part.$$" 2>/dev/null
     if [ "$(sha256_of "$target.part.$$")" = "$sum" ]; then
       mv "$target.part.$$" "$target"
     else
-      rm -f "$target.part.$$"
+      rm -f "$target.part.$$" "$target"
       echo "dw: note: could not fetch $name (or its digest changed): pages fall back to plain text or diagram sources" >&2
     fi
   done <<LIST
 $EXPLAIN_VENDOR
 LIST
-}
+)
 
 # What the reader marked as read, for the agent: one line per page, then the notes and achievements.
 # The HUD keeps it in progress.json (hud/Reading.swift)
