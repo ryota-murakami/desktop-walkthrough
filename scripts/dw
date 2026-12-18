@@ -5088,12 +5088,18 @@ cmd_code() {
   code_prepare "$target" "$wid" "$match"
   # One gate for the whole command; each key gives way to the user again
   gate; note_owner; ensure_hud; mark_action
+  # Opening a line can also switch files during another dw code or dw note --code.
+  # Keep the lock in this shell so a launcher or an agent-desktop cursor cannot inherit it.
+  mkdir -p "$EXPLAIN"
+  hold_lock "$EXPLAIN/.note-lock" 5 || return 1
   if [ -z "$match" ] && [[ "${target##*:}" != *-* ]]; then
-    code_open
+    code_open 5>&-
+    release_lock 5
     echo "opened: $CODE_FILE L$CODE_FROM"
     return 0
   fi
-  code_mark
+  code_mark 5>&-
+  release_lock 5
   echo "marked: $CODE_FILE L$CODE_FROM-$CODE_TO at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
 }
 

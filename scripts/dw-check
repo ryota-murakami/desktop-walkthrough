@@ -7997,6 +7997,37 @@ code_fresh() {
 rule="$ide/project/app/Rule.php"
 lines_of() { awk 'END { print NR }' "$1" 2>/dev/null; }
 
+# Value: protects=the editor's selection while another dw code opens a file
+#   fails_when=the second command can switch files between two keys
+#   seam=two cmd_code calls, the real Notes lock and a stand-in key log
+#   no_claim=the editor's response to a key
+code_while_selecting() {
+  code_mark() {
+    echo 'first key' >> "$ide/order"
+    # Run the contender during the first selection, then retry after the lock is free.
+    ( code_open() { echo 'opened' >> "$ide/order"; }; DW_LOCK_WAIT=0 cmd_code "$rule:7" --in w-21 ) > "$ide/second" 2>&1
+    echo "$?" > "$ide/second-status"
+    echo 'last key' >> "$ide/order"
+    # cmd_code reads the result of code_mark in the sourced command file.
+    # shellcheck disable=SC2034
+    CODE_RECT=1,2,3,4 CODE_CHECKED=1
+  }
+  cmd_code "$rule:3-5" --in w-21 || return 1
+  code_open() { echo 'opened' >> "$ide/order"; }
+  DW_LOCK_WAIT=0 cmd_code "$rule:7" --in w-21
+}
+# Arrange
+code_fresh
+# Act
+in_dw code_stand_ins code_while_selecting
+# Assert
+if [ "$code" = 0 ] && [ "$(cat "$ide/second-status")" = 1 ] && grep -q 'being changed by another dw' "$ide/second" \
+  && [ "$(paste -sd, "$ide/order")" = 'first key,last key,opened' ]; then
+  pass "a second dw code cannot open another file between selection keys and succeeds after the first finishes"
+else
+  fail "overlapping dw code (exit $code): $out / $(cat "$ide/second" "$ide/order")"
+fi
+
 # Arrange: a line without a range asks the launcher to put the caret there.
 code_fresh
 # Act
