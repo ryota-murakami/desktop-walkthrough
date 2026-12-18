@@ -5725,6 +5725,97 @@ test('persistent live document read failures leave the inbox delivering and the 
   expect(h.submitted).toEqual(['再開'])
 })
 
+// Value: protects=one Answer through a reload and another delivery before the next Yield (#96);
+// fails_when=the saved Answer stays open forever or restoring it drops the running request;
+// no_claim=an engine retaining the same turn across reload
+test('a saved open Answer joins a delivery made while its live file was unreadable', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const live = h.bridge + '/mirror-live.json'
+  const inbox = h.bridge + '/inbox.jsonl'
+  const answers = () => JSON.parse(h.readFile(live) ?? '{}').answers
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'first')
+  h.appendFile(inbox, '{"text":"最初"}\n')
+  await h.clock.advance(100)
+  await askModel($, 'first', 0, ['調べます'])
+  h.appendFile(inbox, '{"text":"理由も"}\n')
+  await h.clock.advance(300)
+  const saved = answers()[0]
+  h.readBlocker.set(async (path) => {
+    if (path === live) throw new Error('EIO: live document unreadable')
+  })
+
+  // Act. Recovery occurs after the second request started, before its reply is complete.
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  h.appendFile(inbox, '{"text":"続き"}\n')
+  await h.clock.advance(1200)
+  await h.setRunningTurn($, 'second')
+  await askModel($, 'second', 0, ['確認中です'])
+  await askModel($, 'second', 1, ['見つけました'], async () => {
+    h.readBlocker.set(undefined)
+    await h.clock.advance(1200)
+  })
+  await h.clock.advance(200)
+  const beforeEnd = answers()
+  await h.completeRunningTurn($, 'second')
+  await h.clock.advance(200)
+
+  // Assert
+  expect(saved.end).toBeUndefined()
+  expect(saved.items[2].readAt).toBeUndefined()
+  expect(beforeEnd).toHaveLength(1)
+  expect(beforeEnd[0].end).toBeUndefined()
+  expect(beforeEnd[0].id).toBe(0)
+  expect(beforeEnd[0].readAt).toBe(saved.readAt)
+  expect(beforeEnd[0].items[2].readAt).toBe(beforeEnd[0].items[3].readAt)
+  expect(beforeEnd[0].items.map((item: { text: string }) => item.text)).toEqual([
+    '最初',
+    '調べます',
+    '理由も',
+    '続き',
+    '確認中です',
+    '見つけました',
+  ])
+  expect(answers()[0].end.reason).toBe('turn')
+  expect(h.submitted).toEqual(['続き'])
+})
+
+// Value: protects=an ack saved just before a Bridge reload, before the 200 ms Mirror write (#96);
+// fails_when=the HUD has no proof the empty list already covers a delivered line;
+// no_claim=a normal delivery between the ack and its live write should end
+test('a reload reports the inbox boundary even if the first Answer missed the last live write', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const live = h.bridge + '/mirror-live.json'
+  const inbox = h.bridge + '/inbox.jsonl'
+  const line = '{"text":"最初"}\n'
+  await h.clock.advance(600)
+  h.appendFile(inbox, line)
+  await h.clock.advance(100)
+  const ack = JSON.parse(h.readFile(h.bridge + '/ack') ?? '{}')
+  const before = JSON.parse(h.readFile(live) ?? '{}')
+
+  // Act
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await h.clock.advance(1200)
+  const after = JSON.parse(h.readFile(live) ?? '{}')
+  h.appendFile(inbox, '{"text":"続き"}\n')
+  await h.clock.advance(400)
+  const next = JSON.parse(h.readFile(live) ?? '{}')
+
+  // Assert
+  expect(ack.offset).toBe(byteLength(line))
+  expect(before.answers).toEqual([])
+  expect(before.restoredInboxOffset).toBeUndefined()
+  expect(after.answers).toEqual([])
+  expect(after.restoredInboxOffset).toBe(byteLength(line))
+  expect(next.restoredInboxOffset).toBe(byteLength(line))
+  expect(next.answers[0].items[0].text).toBe('続き')
+  expect(next.answers[0].end).toBeUndefined()
+  expect(h.submitted).toEqual(['最初', '続き'])
+})
+
 // Value: protects=the next owner's Answers if the live file becomes readable during a handover (#128);
 // fails_when=the old Bridge enables its live writer before checking ownership after the read;
 // no_claim=a handover within a filesystem write

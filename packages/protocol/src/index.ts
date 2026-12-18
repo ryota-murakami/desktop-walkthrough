@@ -230,6 +230,8 @@ export const liveDocumentSchema = z.object({
   isBusy: z.boolean(),
   answers: z.array(answerSchema).optional(),
   answerOwner: z.string().optional(),
+  /** Inbox byte boundary already accounted for when this Bridge restored its saved Answers. */
+  restoredInboxOffset: z.number().int().nonnegative().optional(),
   /** When the running turn began, in milliseconds since 1970. */
   startedAt: z.number().optional(),
   spinner: z

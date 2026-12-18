@@ -1681,7 +1681,7 @@ export const register: Register = on => {
         }
         // Re-verify generation and active ownership after anchoring awaits before writing shared files
         if (S.anchoredOwnerKey !== ownerKey || !(await isSameActiveOwner($, p, ownerKey))) return
-        if (history && S.inboxAnchoredKey === ownerKey) restoreAnswers(ownerKey, history.live)
+        if (history && S.inboxAnchoredKey === ownerKey) restoreAnswers(ownerKey, S.inboxOffset, history.live)
         if (taking) {
           // Publish currently executing root tools (or remove any leftover marker from a prior session)
           await syncToolRunning($, p, ownerKey)
