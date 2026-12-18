@@ -47,10 +47,12 @@ import {
  * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row }`
  *                                    (rulesRecord.ts keeps it; `dw rules` and `dw start` read it; on Antigravity its
  *                                    bridge writes the same file, and `bridge/rules-failed.json` beside it)
- * - `bridge/inbox.jsonl`   HUD → mod  `{"text": "..."}` lines typed in the HUD's message box, and `{"text": "...", "card": true}`
+ * - `bridge/inbox.jsonl`   HUD → mod  `{"at": ms, "text": "..."}` lines typed in the HUD's message box, and `{"at": ms, "text": "...", "card": true}`
  *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
- * - `bridge/control.jsonl` HUD → mod  `{"cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
+ * - `bridge/control.jsonl` HUD → mod  `{"at": ms, "cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
  * - `bridge/stop`          both       "on" / "off": the one source of truth for stop
+ * - `bridge/stop-at`       HUD → mod  ms since 1970 of the last Stop, including one whose control line failed
+ * - `bridge/stop.lock`     both       flock while the HUD sets Stop or a Bridge decides to lift it
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
@@ -87,6 +89,8 @@ type Paths = {
   inbox: string
   control: string
   stop: string
+  stopAt: string
+  stopLock: string
   owner: string
   log: string
   errors: string
@@ -227,6 +231,8 @@ async function paths($: EngineInterface): Promise<Paths> {
     inbox: `${bridge}/inbox.jsonl`,
     control: `${bridge}/control.jsonl`,
     stop: `${bridge}/stop`,
+    stopAt: `${bridge}/stop-at`,
+    stopLock: `${bridge}/stop.lock`,
     owner: `${bridge}/owner`,
     log: `${bridge}/mod.log`,
     errors: `${bridge}/errors.txt`,
@@ -791,8 +797,8 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
   }
 }
 
-type PolledStop = { ownerKey: string; endOffset: number }
-type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifted?: boolean }
+type PolledStop = { ownerKey: string; endOffset: number; at?: number }
+type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifted?: boolean; promptAt?: number }
 
 /**
  * Check whether the control poll handled a newer press while a Prompt was pending.
@@ -800,16 +806,19 @@ type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: 
  */
 function polledNewerStop(boundary: StopBoundary, ownerKey: string) {
   const last = S.lastStop
-  return last !== undefined && last !== boundary.lastStop && (last.ownerKey !== ownerKey || last.endOffset > boundary.controlSize)
+  if (!last) return false
+  // A Stop may have reached the control poll between sending and reading a Mirror Prompt.
+  if (last.ownerKey === ownerKey && last.at !== undefined && boundary.promptAt !== undefined && last.at >= boundary.promptAt) return true
+  return last !== boundary.lastStop && (last.ownerKey !== ownerKey || last.endOffset > boundary.controlSize)
 }
 
 /** Current byte length of `control.jsonl` (0 if absent, -1 on non-ENOENT error), paired with the last Stop that the poller saw. */
-async function captureStopBoundary($: EngineInterface, controlPath: string): Promise<StopBoundary> {
+async function captureStopBoundary($: EngineInterface, controlPath: string, promptAt?: number): Promise<StopBoundary> {
   const { lastStop, runningTurn } = S
   try {
-    return { controlSize: (await $.fs.stat(controlPath)).size, lastStop, runningTurn }
+    return { controlSize: (await $.fs.stat(controlPath)).size, lastStop, runningTurn, promptAt }
   } catch (err: unknown) {
-    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, lastStop, runningTurn }
+    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, lastStop, runningTurn, promptAt }
   }
 }
 
@@ -884,6 +893,46 @@ function liftStopIfSuperseded(
 }
 
 /**
+ * Change the switch for an accepted Prompt while the HUD cannot publish a competing Stop.
+ *
+ * Perl holds stop.lock until this hook closes its input. A missing timestamp keeps the
+ * old HUD's control-cursor check. A Stop in the Prompt's millisecond stays on.
+ * @returns False if a newer Stop won or the lock could not be acquired.
+ */
+async function writeStopFlag(
+  $: EngineInterface,
+  p: Paths,
+  flag: 'on' | 'off',
+  boundary: StopBoundary,
+  ownerKey: string,
+): Promise<boolean> {
+  const { token } = await $.process.open({
+    argv: [
+      '/usr/bin/perl', '-MFcntl=:flock', '-e',
+      'open(my $lock, "+>>", $ARGV[0]) or die $!; alarm(2); flock($lock, LOCK_EX) or die $!; alarm(0); $|=1; print "1"; scalar <STDIN>;',
+      p.stopLock,
+    ],
+  })
+  try {
+    const ready = await $.process.read({ token })
+    if (!('text' in ready) || ready.stream !== 'stdout' || ready.text !== '1') return false
+    if (flag === 'off') {
+      if (String(await $.fs.read(p.stop)).trim() !== 'on') return false
+      if (boundary.promptAt !== undefined && (await $.fs.exists(p.stopAt))) {
+        const at = Number(await $.fs.read(p.stopAt))
+        if (!Number.isFinite(at) || at >= boundary.promptAt) return false
+      }
+    }
+    // A new owner can take over while the previous owner waits for the lock.
+    if (!(await isSameOwner($, p, ownerKey))) return false
+    await $.fs.write(p.stop, flag)
+    return true
+  } finally {
+    await $.process.close({ token }).catch(() => undefined)
+  }
+}
+
+/**
  * Lift `bridge/stop` only when no newer `stop` command arrived (processed or still unread in
  * `control.jsonl`) after `boundary` was captured, and the original owner generation still holds the HUD.
  *
@@ -932,7 +981,7 @@ async function applyAcceptedPrompt(
   // a later press, and never claim a Stop beyond the Prompt's captured offset.
   let flag: 'off' | 'on' = 'off'
   for (;;) {
-    await $.fs.write(p.stop, flag)
+    if (!(await writeStopFlag($, p, flag, boundary, ownerKey))) return
     const after = await readNewLines($, p.control, through)
       .catch(() => readNewLines($, p.control, through))
       .catch(() => undefined)
@@ -1027,7 +1076,8 @@ async function pollControl($: EngineInterface) {
       if (
         [...S.pendingPrompts].some(
           ([boundary, owner]) =>
-            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize,
+            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize &&
+            !(typeof c.at === 'number' && boundary.promptAt !== undefined && c.at >= boundary.promptAt),
         )
       ) {
         await commitCursor($, p, ownerKey, 'control')
@@ -1047,7 +1097,7 @@ async function pollControl($: EngineInterface) {
       // A Prompt can start its own turn while the owner and flag are read.
       if (S.controlAnchoredKey !== ownerKey) return
       if (target !== S.runningTurn || S.controlOffset > item.endOffset) continue
-      S.lastStop = { ownerKey, endOffset: item.endOffset }
+      S.lastStop = { ownerKey, endOffset: item.endOffset, at: typeof c.at === 'number' ? c.at : undefined }
       S.runningTools = []
       // Immediate stop: abort the running turn BEFORE best-effort disk/feed updates so a feed write error cannot block Stop
       const aborted = await abortRunningTurn($)
@@ -1358,7 +1408,10 @@ async function pollInbox($: EngineInterface) {
         droppedCard = true
       } else {
         // Idle (or stopped): snapshot Stop boundary before submit so a Stop pressed while pending is preserved
-        if (!isCard) stopBoundary = await captureStopBoundary($, p.control)
+        if (!isCard) {
+          const at = typeof item.parsed.at === 'number' ? item.parsed.at : undefined
+          stopBoundary = await captureStopBoundary($, p.control, at)
+        }
         // For dw timing: armed right before the prompt goes, as the turn it starts can ask the model before
         // the submission returns; taken back below when the prompt is dropped or fails
         if (!isCard) {
@@ -1671,10 +1724,11 @@ export const register: Register = on => {
 
   // A prompt from the person (typed or sent from the HUD) lifts a prior stop once accepted, in the owning session only
   on('prompt.submit', async ($, e, next) => {
+    const promptAt = Date.now()
     const p = await paths($)
     const ownedBefore = await isOwner($)
     const ownerKey = ownedBefore ? await ownerGenerationKey($, p.owner) : undefined
-    const boundary = ownedBefore ? await captureStopBoundary($, p.control) : undefined
+    const boundary = ownedBefore ? await captureStopBoundary($, p.control, promptAt) : undefined
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)

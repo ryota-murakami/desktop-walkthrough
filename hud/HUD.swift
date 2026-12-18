@@ -159,13 +159,17 @@ let askPositionPath = "\(stateDir)/ask-position"
 let askWaiterPath = "\(stateDir)/ask-waiter"
 let feedPath = "\(bridgeDir)/feed.jsonl"
 let statePath = "\(bridgeDir)/state.json"
-/// One Prompt per line, `{"text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
+/// One Prompt per line, `{"at": ms, "text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
 /// button) adds `"card": true`, which the Bridges drop while Stop is set: a press may be a stray click on a
 /// question asked before the Stop, and only a typed Prompt lifts Stop.
 let inboxPath = "\(bridgeDir)/inbox.jsonl"
 let controlPath = "\(bridgeDir)/control.jsonl"
 /// Stop switch shared with the hud-bridge mod and the agent's shell helpers: "on" / "off"
 let stopSwitchPath = "\(bridgeDir)/stop"
+/// Milliseconds since 1970 of the last Stop, even if its control line failed.
+let stopAtPath = "\(bridgeDir)/stop-at"
+/// Both Bridges hold this lock when a typed Prompt could lift Stop.
+let stopLockPath = "\(bridgeDir)/stop.lock"
 /// What the newest tool call of the running turn is, by the bridge mod: "skill", "waiting" or "other".
 let toolClassPath = "\(bridgeDir)/tool-class"
 /// Present while one or more tool calls of the owning session are executing (`{ count, class, startedAt }`).
@@ -184,8 +188,38 @@ func isStopOn() -> Bool {
     ((try? String(contentsOfFile: stopSwitchPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == "on"
 }
 
-func setStop(_ on: Bool) {
+/// Publish a Stop, a re-send or a resume from HUD.performStop. The control line goes first so
+/// PreInvocation can see a fresh Stop before the switch flips. The switch works even if the line fails.
+///
+/// @param at - The same press time the HUD uses for delivery progress.
+/// @param turnId - The running turn a Stop should interrupt.
+func setStop(_ on: Bool, at: Date, turnId: String? = nil) {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
+    let fd = open(stopLockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    defer { if fd >= 0 { close(fd) } }
+    // Keep Stop usable if the folder can hold a switch but no lock.
+    var locked = false
+    if fd >= 0 {
+        repeat { locked = flock(fd, LOCK_EX) == 0 } while !locked && errno == EINTR
+    }
+    if !locked {
+        FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(stopLockPath) could not be locked\n".utf8))
+    }
+    let stamp = Int(at.timeIntervalSince1970 * 1000)
+    var record: [String: Any] = on ? StopControlRule.stopRecord(turnId: turnId) : ["cmd": "resume"]
+    if on { record["at"] = stamp }
+    if !appendLine(controlPath, record) {
+        let command = on ? "stop" : "resume"
+        FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(controlPath) could not be written: the \(command) goes by bridge/stop alone\n".utf8))
+    }
+    // A Bridge reading an active Stop under the lock must already have its time.
+    if on {
+        do {
+            try String(stamp).write(toFile: stopAtPath, atomically: true, encoding: .utf8)
+        } catch {
+            FileHandle.standardError.write(Data("desktop-walkthrough HUD: \(stopAtPath) could not be written: \(error)\n".utf8))
+        }
+    }
     try? (on ? "on" : "off").write(toFile: stopSwitchPath, atomically: true, encoding: .utf8)
 }
 
@@ -304,8 +338,7 @@ func appendJournal(_ text: String) -> Bool {
 /// Append one JSON object as a line to a bridge file the mod polls.
 ///
 /// @param path - `inboxPath` or `controlPath`; made (0600) when missing.
-/// @param object - The record, written with sorted keys: strings, and `"card": true` on an inbox line
-///   that comes from the Prompt card (the Bridges drop such a line while Stop is set).
+/// @param object - The record, with a time in milliseconds on a Stop or an inbox line.
 /// @returns False when the line could not be written: the caller says so, since the Bridge never sees it.
 @discardableResult
 func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
@@ -322,7 +355,10 @@ func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
 /// @returns The file's offset right behind the line; nil when the line could not be written.
 func appendedLineEnd(_ path: String, _ object: [String: Any]) -> Int? {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
-    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+    // Keep the Mirror's send time. Presses on a Prompt card reach the inbox here too.
+    var record = object
+    if path == inboxPath && record["at"] == nil { record["at"] = Int(Date().timeIntervalSince1970 * 1000) }
+    guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
           let line = String(data: data, encoding: .utf8) else { return nil }
     return SharedFile.appendedThrough(line + "\n", to: path, create: true)
 }
@@ -1059,6 +1095,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     ///
     /// @param trigger - Whether the request came from the Stop/解除 button or a stop-only shortcut.
     private func performStop(trigger: StopTrigger) {
+        // Both Bridges compare the press time with the Prompt time, even after a wait for stop.lock.
+        let sentAt = Date()
         // Refresh bridge state and delivery progress first so a just-finished turn or just-arrived
         // ack is seen before deciding between re-sending stop and resuming.
         syncModState()
@@ -1069,24 +1107,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case .stop, .resendStop:
             // A quick 解除 before the next refresh must not revive permission.
             endDemonstration()
-            // Append control record before flipping bridge/stop so PreInvocation sees the fresh stop
-            // rather than mistaking the flag for a stale stop from an earlier turn; capture sentAt first
-            // so an immediate control ack is never rejected as stale. When re-sending an unacknowledged
-            // stop while the turn still runs, re-append with the current turnId and restart delivery tracking.
-            let sentAt = Date()
-            if !appendLine(controlPath, StopControlRule.stopRecord(turnId: modTurnId)) {
-                // bridge/stop below still stops dw at once and the agent at its next tool call; only the abort of
-                // the running turn, which the control line asks for, waits for that
-                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the stop goes by bridge/stop alone\n".data(using: .utf8)!)
-            }
-            setStop(true)
+            setStop(true, at: sentAt, turnId: modTurnId)
             notePending("停止", route: .stop, at: sentAt)
         case .resume:
-            if !appendLine(controlPath, ["cmd": "resume"]) {
-                // bridge/stop below is what lifts the stop; the control line only tells the Bridge at once
-                FileHandle.standardError.write("desktop-walkthrough HUD: \(controlPath) could not be written: the resume goes by bridge/stop alone\n".data(using: .utf8)!)
-            }
-            setStop(false)
+            setStop(false, at: sentAt)
             clearPendingStop()
         case .ignore:
             return

@@ -830,6 +830,156 @@ describe('Deterministic 4-step batch precedence (PreInvocation / PostInvocation 
   })
 })
 
+describe('A Stop after a typed Prompt (issue 83)', () => {
+  // Both hooks and the idle watcher must agree on the last typed Prompt even with a later card press.
+  for (const event of ['PreInvocation', 'PostInvocation', 'watch-claim'] as const) {
+    it(`${event} keeps a Stop pressed during output and delivers the Prompt once`, () => {
+      // Value: protects=issue 83, a Stop that reaches only the switch while stdout is written
+      //   fails_when=a later card lifts Stop or the Bridge replays a delivered Prompt; no_claim=real HUD timing
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', 300)
+      writeBridgeState(paths, { busy: false, stopped: false, sessionId: 'conv-owner', at: 300 })
+      commitOffset(paths.inboxOffset, 0)
+      fs.writeFileSync(paths.inbox, '{"at":200,"text":"continue"}\n{"at":202,"text":"ok","card":true}\n')
+      const outputs: string[] = []
+      const writeStdout = (text: string) => {
+        outputs.push(text)
+        atomicWrite(paths.stopAt, '201')
+        atomicWrite(paths.stop, 'on')
+      }
+
+      // Act
+      if (event === 'watch-claim') {
+        handleWatchClaim(paths, 'conv-owner', 'gen-1', writeStdout, () => 300)
+      } else {
+        handleHookEvent(event, { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+          now: () => 300,
+          writeStdout,
+        })
+      }
+
+      // Assert
+      expect(outputs).toHaveLength(1)
+      expect(outputs[0]).toContain('continue')
+      expect(readTrimmed(paths.stop)).toBe('on')
+      expect(Number(readTrimmed(paths.inboxOffset))).toBe(64)
+      expect(readJson(paths.ack)).toMatchObject({ kind: 'inbox', offset: 64 })
+      if (event !== 'watch-claim') expect(readBridgeState(paths)?.stopped).toBe(true)
+    })
+
+    it(`${event} lifts a Stop before the last typed Prompt but keeps a simultaneous Stop`, () => {
+      // Value: protects=issue 83, only a strictly newer typed Prompt can lift Stop
+      //   fails_when=the Bridge uses the first timestamp or the time of delivery; no_claim=clock skew
+      // Arrange
+      const { paths } = makeTempHome()
+      activateOwner(paths, 'conv-owner', 'gen-1', 300)
+      commitOffset(paths.inboxOffset, 0)
+      atomicWrite(paths.stopAt, '200')
+      atomicWrite(paths.stop, 'on')
+      const deliver = () => {
+        writeBridgeState(paths, { busy: false, stopped: true, sessionId: 'conv-owner', at: 300 })
+        if (event === 'watch-claim') {
+          handleWatchClaim(
+            paths,
+            'conv-owner',
+            'gen-1',
+            () => {},
+            () => 300,
+          )
+        } else {
+          handleHookEvent(event, { conversationId: 'conv-owner', invocationNum: 1 }, paths, {
+            now: () => 300,
+          })
+        }
+        return readTrimmed(paths.stop)
+      }
+
+      // Act
+      fs.writeFileSync(paths.inbox, '{"at":200,"text":"same"}\n')
+      const tied = deliver()
+      fs.appendFileSync(paths.inbox, '{"at":199,"text":"first"}\n{"at":201,"text":"last"}\n')
+      const newer = deliver()
+
+      // Assert
+      expect(tied).toBe('on')
+      expect(newer).toBe('off')
+    })
+  }
+
+  it('a first invocation with a queued Mirror Prompt keeps a later Stop', () => {
+    // Value: protects=issue 83, the time the person sent a Mirror Prompt even on invocation zero
+    //   fails_when=PreInvocation treats the queued Prompt as a chat Prompt sent later; no_claim=Reactive Wakeup
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 300)
+    commitOffset(paths.inboxOffset, 0)
+    fs.writeFileSync(paths.inbox, '{"at":200,"text":"continue"}\n')
+    atomicWrite(paths.stopAt, '201')
+    atomicWrite(paths.stop, 'on')
+
+    // Act
+    const result = handleHookEvent(
+      'PreInvocation',
+      { conversationId: 'conv-owner', invocationNum: 0 },
+      paths,
+      { now: () => 300 },
+    )
+
+    // Assert
+    expect(result.stdout).toHaveProperty('injectSteps')
+    expect(readTrimmed(paths.stop)).toBe('on')
+    expect(readBridgeState(paths)?.stopped).toBe(true)
+  })
+
+  it('a new Antigravity chat turn keeps Stop pressed since the hook began', () => {
+    // Value: protects=issue 83, a new turn with no Mirror Prompt compares the hook arrival time
+    //   fails_when=PreInvocation clears the switch unconditionally; no_claim=Antigravity startup time
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 200)
+    atomicWrite(paths.stopAt, '201')
+    atomicWrite(paths.stop, 'on')
+    const turn = { conversationId: 'conv-owner', invocationNum: 0 }
+
+    // Act
+    const earlier = handleHookEvent('PreInvocation', turn, paths, { now: () => 200 })
+    const after = handleHookEvent('PreInvocation', turn, paths, { now: () => 202 })
+
+    // Assert
+    expect(earlier.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(after.stdout).toEqual({})
+    expect(readTrimmed(paths.stop)).toBe('off')
+  })
+
+  it('a new Antigravity chat Prompt lifts an unread Stop only if the press came first', () => {
+    // Value: protects=issue 83, a timestamped Stop can precede a chat Prompt even if still unread
+    //   fails_when=an older control line stops the new turn or a concurrent Stop gets lost; no_claim=legacy lines
+    // Arrange
+    const { paths } = makeTempHome()
+    activateOwner(paths, 'conv-owner', 'gen-1', 300)
+    commitOffset(paths.controlOffset, 0)
+    const submit = (at: number) => {
+      fs.appendFileSync(paths.control, JSON.stringify({ cmd: 'stop', at }) + '\n')
+      atomicWrite(paths.stopAt, String(at))
+      atomicWrite(paths.stop, 'on')
+      return handleHookEvent('PreInvocation', { conversationId: 'conv-owner', invocationNum: 0 }, paths, {
+        promptAt: 200,
+        now: () => 300,
+      })
+    }
+
+    // Act
+    const before = submit(199)
+    const during = submit(201)
+
+    // Assert
+    expect(before.stdout).toEqual({})
+    expect(during.stdout).toMatchObject({ terminationBehavior: 'terminate' })
+    expect(readTrimmed(paths.stop)).toBe('on')
+  })
+})
+
 describe('A press on the Prompt card while Stop is set (issue 71)', () => {
   const CARD_LINE = '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n'
 

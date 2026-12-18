@@ -36,6 +36,8 @@ function resolvePaths(customHome) {
 		control: path.join(bridge, "control.jsonl"),
 		controlOffset: path.join(bridge, "control.offset"),
 		stop: path.join(bridge, "stop"),
+		stopAt: path.join(bridge, "stop-at"),
+		stopLock: path.join(bridge, "stop.lock"),
 		owner: path.join(bridge, "owner"),
 		harness: path.join(bridge, "harness"),
 		watchGen: path.join(bridge, "watch.gen"),
@@ -144,6 +146,41 @@ function isHudAlive(p, now = Date.now()) {
 /** True when `bridge/stop` is explicitly `"on"`. */
 function isStopOn(p) {
 	return readTrimmed(p.stop) === "on";
+}
+/**
+* Lift an earlier Stop after a typed Prompt reaches Antigravity or the idle watcher.
+*
+* The HUD takes stop.lock to write both files. Like hold_lock in scripts/dw, Perl locks an
+* inherited descriptor and this process keeps it open through the last write.
+* @param promptAt - Milliseconds since 1970. Missing times keep the older HUD's behavior.
+* @throws If the lock or the switch is unavailable. The caller keeps the delivered Prompt's ack.
+*/
+function liftStop(p, promptAt) {
+	if (!isStopOn(p)) return;
+	const fd = fs.openSync(p.stopLock, "a+", 384);
+	try {
+		execFileSync("perl", [
+			"-MFcntl=:flock",
+			"-e",
+			"open(my $held, \"+<&=\", 3) or die $!; flock($held, LOCK_EX) or die $!;"
+		], {
+			stdio: [
+				"ignore",
+				"ignore",
+				"pipe",
+				fd
+			],
+			timeout: 2e3
+		});
+		if (!isStopOn(p)) return;
+		if (promptAt !== void 0 && fs.existsSync(p.stopAt)) {
+			const at = Number(fs.readFileSync(p.stopAt, "utf8"));
+			if (!Number.isFinite(at) || at >= promptAt) return;
+		}
+		atomicWrite(p.stop, "off");
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 /** True while a live HUD holds the `typing` flag (user typing in the Mirror input box). */
 function shouldWait(p, now = Date.now()) {
@@ -3348,30 +3385,30 @@ function processControlBatch(p, now, runningTurn) {
 	if (batch.initializedToEnd) {
 		commitOffset(p.controlOffset, batch.nextOffset);
 		return {
-			freshStop: false,
+			freshStop: void 0,
 			hadControl: false
 		};
 	}
 	if (batch.records.length === 0) {
 		if (batch.consumedCompleteBytes) commitOffset(p.controlOffset, batch.nextOffset);
 		return {
-			freshStop: false,
+			freshStop: void 0,
 			hadControl: false
 		};
 	}
 	let stopOn = isStopOn(p);
-	let freshStop = false;
+	let freshStop;
 	let hadControl = false;
 	for (const record of batch.records) if (record.cmd === "stop") {
 		if (isStaleStopCommand(record.turnId, runningTurn, stopOn)) continue;
 		atomicWrite(p.stop, "on");
 		stopOn = true;
-		freshStop = true;
+		freshStop = { at: typeof record.at === "number" ? record.at : void 0 };
 		hadControl = true;
 	} else if (record.cmd === "resume") {
 		atomicWrite(p.stop, "off");
 		stopOn = false;
-		freshStop = false;
+		freshStop = void 0;
 		hadControl = true;
 	}
 	let offsetCommitted = false;
@@ -3428,15 +3465,15 @@ function isStopActiveForPreTool(p, runningTurn) {
 * @param records - The unread records of `inbox.jsonl`, in order.
 * @param spans - The byte span of each record's own line, in the same order as `records`.
 * @param stopOn - True while `bridge/stop` is `"on"`.
-* @returns The trimmed texts to deliver (empty texts are left out too), whether a typed Prompt is among them
-*   (only that lifts Stop), and the card presses left out because Stop is on. A press on the card delivered
+* @returns The trimmed texts to deliver (empty texts are left out too), the last typed Prompt's time
+*   (only typing lifts Stop), and the card presses left out because Stop is on. A press on the card delivered
 *   while Stop was off leaves `bridge/stop` as it is, so a Stop the user presses while the delivery is on its
 *   way stays set.
 */
 function deliverableTexts(records, spans, stopOn) {
 	const texts = [];
 	const dropped = [];
-	let typed = false;
+	let typed;
 	for (let index = 0; index < records.length; index += 1) {
 		const record = records[index];
 		if (record === void 0) continue;
@@ -3452,7 +3489,7 @@ function deliverableTexts(records, spans, stopOn) {
 			continue;
 		}
 		texts.push(text);
-		if (record.card !== true) typed = true;
+		if (record.card !== true) typed = { at: typeof record.at === "number" ? record.at : void 0 };
 	}
 	return {
 		texts,
@@ -3538,7 +3575,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 		logBridgeError(p, `${event} commitOffset`, err);
 	}
 	if (pending.typed) try {
-		atomicWrite(p.stop, "off");
+		liftStop(p, pending.typed.at);
 	} catch (err) {
 		logBridgeError(p, `${event} clearStop`, err);
 	}
@@ -3555,7 +3592,7 @@ function publishInboxDelivery(p, event, stdoutObj, pending, sid, turnId, prevSeq
 	tryWriteBridgeState(p, event, {
 		busy: true,
 		turnId,
-		stopped: pending.typed ? false : isStopOn(p),
+		stopped: isStopOn(p),
 		sessionId: sid,
 		at: now(),
 		...prevSeq === void 0 ? {} : { syncSeq: prevSeq }
@@ -3591,6 +3628,7 @@ var STOP_CONTINUE_REASON = "desktop-walkthrough: unread HUD prompt pending; cont
 */
 function handleHookEvent(event, payload, p, deps = {}) {
 	const now = deps.now ?? Date.now;
+	const promptAt = event === "PreInvocation" && payload.invocationNum === 0 ? deps.promptAt ?? now() : void 0;
 	const sleepMs = deps.sleepMs ?? defaultSleepMs;
 	const commitHud = deps.commitPreToolHudState ?? commitPreToolHudState;
 	const conversationId = payload.conversationId;
@@ -3827,11 +3865,16 @@ function handleHookEvent(event, payload, p, deps = {}) {
 		const activeTurnId = isNewTurn ? randomUUID() : existingTurnId ?? randomUUID();
 		const stopBeforeControl = isStopOn(p);
 		const control = processControlBatch(p, now(), activeTurnId);
-		if (isNewTurn && stopBeforeControl && !control.freshStop) {
-			atomicWrite(p.stop, "off");
+		const pendingInbox = peekInboxPrompts(p, now);
+		const priorStop = control.freshStop ? promptAt !== void 0 && control.freshStop.at !== void 0 && control.freshStop.at < promptAt : stopBeforeControl;
+		if (promptAt !== void 0 && !pendingInbox?.typed && priorStop) {
+			try {
+				liftStop(p, promptAt);
+			} catch (err) {
+				logBridgeError(p, `${event} clearStop`, err);
+			}
 			processControlBatch(p, now(), activeTurnId);
 		}
-		const pendingInbox = peekInboxPrompts(p, now);
 		confirmRulesTold(p, sid);
 		if (pendingInbox) {
 			const rules = dueRules(p, sid, now(), deps);
@@ -4038,7 +4081,7 @@ function handleWatchClaim(p, expectedOwner, expectedGen, writeStdout, now = Date
 	}
 	commitOffset(p.inboxOffset, batch.nextOffset);
 	if (typed) try {
-		atomicWrite(p.stop, "off");
+		liftStop(p, typed.at);
 	} catch (err) {
 		warnings.push(`watch-inbox: stop write failed: ${String(err)}`);
 	}
@@ -4079,7 +4122,7 @@ function readStdin() {
 		return "";
 	}
 }
-/** Parse `--flag value` pairs for `watch-claim`. */
+/** Parse `--flag value` pairs for PreInvocation and watch-claim. */
 function parseFlag(args, name) {
 	const idx = args.indexOf(name);
 	return idx !== -1 && typeof args[idx + 1] === "string" ? args[idx + 1] : "";
@@ -4105,6 +4148,7 @@ function main() {
 	}
 	if (!VALID_EVENTS.has(mode)) process.exit(0);
 	const event = mode;
+	const promptAt = Number.parseInt(parseFlag(args, "--prompt-at"), 10);
 	const raw = readStdin().trim();
 	let payload = {};
 	if (raw !== "") try {
@@ -4117,10 +4161,13 @@ function main() {
 	}
 	let stdoutStarted = false;
 	try {
-		const response = handleHookEvent(event, payload, p, { writeStdout: (text) => {
-			stdoutStarted = true;
-			writeAllSync(1, text);
-		} });
+		const response = handleHookEvent(event, payload, p, {
+			...Number.isSafeInteger(promptAt) ? { promptAt } : {},
+			writeStdout: (text) => {
+				stdoutStarted = true;
+				writeAllSync(1, text);
+			}
+		});
 		if (response.stdout !== null && !response.stdoutWritten) {
 			stdoutStarted = true;
 			writeAllSync(1, `${JSON.stringify(response.stdout)}\n`);
