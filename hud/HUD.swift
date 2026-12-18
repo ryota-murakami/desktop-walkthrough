@@ -1342,10 +1342,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
         var pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
-        if let line = answers.sentence(after: status?.mtime) {
-            pending = ("text.bubble.fill", line)
-        } else if pendingInput?.route == .message && !answers.preparing.isEmpty { pending = nil }
         let cardLine = openCardLine()
+        // Keep the receipt for a card press. An Answer can replace a typed Prompt's receipt.
+        if pending == nil || pendingInput?.isPrompt == true {
+            // A newer question takes the line while the unread Answer stays on its button.
+            let cardStamp = cardLine == nil ? nil : askStamp
+            if let line = answers.sentence(after: max(status?.mtime ?? .distantPast, cardStamp ?? .distantPast)) {
+                pending = ("text.bubble.fill", line)
+            } else if !answers.preparing.isEmpty {
+                pending = nil
+            }
+        }
         let noticeLine = layoutNoticeLine()
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
