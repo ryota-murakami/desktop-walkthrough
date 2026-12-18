@@ -103,6 +103,28 @@ extension ActingCheck {
             expect.equal(hud.inputBox.hasFirstResponder, false, "Esc released the box")
         }
 
+        // Value: protects=the next reading card when chat stays in front (#96)
+        //   fails_when=an earlier 質問 hides the new card's Answer; no_claim=a real Terminal activation
+        report.test("W254", "the chat hint from 質問 disappears when the next reading card replaces it") { expect in
+            // Arrange
+            let previousFront = hud.isClaudeInFront
+            hud.isClaudeInFront = { true }
+            defer {
+                hud.isClaudeInFront = previousFront
+                try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
+                hud.refresh()
+            }
+            hud.askQuestionTapped()
+            expect.equal(hud.askAnswerLine.isHidden, false, "chat hint on the original card")
+            // Act
+            let next = reading.replacingOccurrences(of: "questions", with: "next-reading")
+            try? next.write(toFile: askPath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            // Assert
+            expect.equal(hud.askID, "next-reading", "new card")
+            expect.equal(hud.askAnswerLine.isHidden, true, "no hint until another 質問")
+        }
+
         let prompts = ["並べ替えのやり方は？", "/tmp/grid.png", "この画像を Issue に登録して /tmp/gold.png"]
         var items: [[String: Any]] = []
         // Value: protects=in-flight local sends (#99, #128); fails_when=three Prompts need the next

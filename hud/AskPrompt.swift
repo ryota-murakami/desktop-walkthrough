@@ -273,6 +273,8 @@ extension HUD {
             // no longer on the desktop the last one was called to
             if id != askID {
                 if !askID.isEmpty { askNotifier.cancel(askID: askID) }
+                // The chat hint belongs to the card whose 質問 button was pressed.
+                answers.chatInFront = false
                 // A Playground press the HUD noted for this card before (a HUD started again) keeps its time
                 askPlaygroundSince = playgroundMark(for: id)
                 raiseAsk()
