@@ -47,7 +47,7 @@ claude plugin list --json | jq '.[] | select(.id | startswith("desktop-walkthrou
 
 Expect only `desktop-walkthrough@desktop-walkthrough`, enabled. Check that both old discovery links are absent. If the plugin fails to load, uninstall that marketplace entry and restore both links to their original folders.
 
-After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. Start `/desktop-walkthrough:desktop-walkthrough` and check that `dw go` prints `bridge:   connected`. Keep the two agent-desktop skills installed separately.
+After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. To check the hooks, run `scripts/dw start` in that session, check that it prints `bridge:   connected`, and end it with `scripts/dw end`. `dw go`, which the skill runs, returns before that line. Keep the two agent-desktop skills installed separately.
 
 For Antigravity, follow [Install in Antigravity](references/antigravity.md#install-in-antigravity). Wait for the HUD to close. Keep a backup of a previous copy and skip creating the link when it already points at this checkout.
 
