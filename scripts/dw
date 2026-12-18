@@ -1283,7 +1283,7 @@ take_signals_again() {
 # it read under the explainer's lock, whatever the pointer to the running walkthrough's record says
 # by then; without it (or empty), that record is the one
 record_page() {
-  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals="" earlier_files
+  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals="" earlier_files journal_failed=0
   dir="${6:-}"
   [ -n "$dir" ] || dir=$(record_dir)
   [ -n "$dir" ] || return 0
@@ -1448,7 +1448,7 @@ record_page() {
   fi
   for ((i = 0; i < ${#aside[@]}; i++)); do rm -f "$dir/pages/.$nn.aside.$$.$i"; done
   # In the journal of the record the page went into, written with the page: a Stop right after it loses no line
-  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md"
+  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md" || journal_failed=1
   take_signals_again "$signals"
   # Said when something of the earlier file was left behind, so once: the next save finds a file
   # that is its owner's alone already
@@ -1457,6 +1457,8 @@ record_page() {
   fi
   record_handbook "$dir"
   release_lock 8
+  # The page is saved. A journal that could not take its line makes the save fail, so its caller says how to save again
+  [ "$journal_failed" = 0 ]
 }
 
 # Empty the sections.tsv of the record in DIR (an index without rows): staged beside it and renamed
@@ -1480,6 +1482,13 @@ record_clear() {
   # An entry the archive could not hold (a link whose file is gone, a name with a line break) stops
   # the clear before anything is removed, at once and without waiting for the lock
   record_clear_odd "$dir" && return 1
+  # A page that an ended dw had moved aside is put back first, so it is archived with the rest: left under its
+  # hidden name it would come back as a page of the cleared record at the next save
+  if [ -d "$dir/pages" ]; then
+    hold_lock "$dir/pages/.dw-lock" 8 || return 1
+    record_sweep "$dir"
+    release_lock 8
+  fi
   listed=$(record_pages "$dir")
   # No pages: no archive, the sections stay as they are
   [ -n "$listed" ] || return 0
@@ -1574,7 +1583,7 @@ record_clear() {
 }
 
 # Set the caller's title and given for page N of the panel, from its index ENTRY and its source SRC, as dw explain
-# titled it. Called by cmd_record and record_match_panel
+# titled it. Called by cmd_record and record_pending_page
 panel_page_title() {
   local heading
   title=$(jq -r '(.title // "") | tostring' <<< "$1" 2>/dev/null)
@@ -1587,26 +1596,39 @@ panel_page_title() {
   if [ "$title" != "$heading" ] && { [ -n "$heading" ] || [ "$title" != "解説 $2" ]; }; then given="$title"; fi
 }
 
-# Put each page of the panel into the running record where the record lacks it or holds another version of it. A
-# prepared step that was ended by force between the panel and the record leaves the two apart, and dw record alone
-# never replaces a page the record holds. Called by run_prepared_step once such a step is gone
-record_match_panel() {
-  local dir rows entry n src kept title given
-  dir=$(record_dir)
-  [ -n "$dir" ] && [ -f "$EXPLAIN/index.json" ] || return 0
-  hold_lock "$EXPLAIN/.dw-lock" 7 2>/dev/null || return 0
-  rows=$(jq -c '.pages[]?' "$EXPLAIN/index.json" 2>/dev/null)
-  while IFS= read -r entry; do
-    n=$(jq -r '.n | if type == "number" and . == floor and . >= 1 and . <= 999999999 then floor else empty end' <<< "$entry" 2>/dev/null)
-    [ -n "$n" ] || continue
-    src="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
-    [ -f "$src" ] || continue
+# The mark of the page that dw explain is putting into the panel and then into the record: its number, the id of
+# its build and the record's folder, one a line. cmd_explain writes it under the explainer's lock before the page
+# is built and removes it once the record took the page, or said that it could not. A dw explain that is ended in
+# between (Stop on a prepared page, Ctrl-C) leaves it, and record_pending_page saves that page
+EXPLAIN_PENDING="$EXPLAIN/.recording"
+
+# Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
+# and only when the panel shows the build the mark names: text the panel never showed is not saved, and a page of
+# the record that was changed after the mark and is not the panel's text is someone's edit and stays. Saving the
+# page again when the record already holds it gives it its row and its line back. Called with the explainer's
+# lock held: by run_prepared_step once the step it ended is gone, and by cmd_explain before it numbers a page or
+# clears the panel
+record_pending_page() {
+  local n="" build="" dir="" entry src kept title given
+  [ -f "$EXPLAIN_PENDING" ] || return 0
+  { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } < "$EXPLAIN_PENDING" 2>/dev/null || n=""
+  # A mark that is not whole (its writer was ended inside it) names no page
+  case "$n" in
+    ''|*[!0-9]*|??????????*) rm -f "$EXPLAIN_PENDING"; return 0 ;;
+  esac
+  n=$((10#$n))
+  src="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
+  entry=$(jq -c --argjson n "$n" '.pages[]? | select(.n == $n)' "$EXPLAIN/index.json" 2>/dev/null)
+  if [ -n "$build" ] && [ -d "$dir" ] && [ -f "$src" ] && [ -n "$entry" ] && explain_page_matches_build "$n" "$build"; then
     kept=$(record_pages "$dir" 2>/dev/null | awk -F'\t' -v n="$n" '$1 == n { print $2; exit }')
-    if [ -n "$kept" ] && cmp -s "$src" "$kept"; then continue; fi
-    panel_page_title "$entry" "$n" "$src"
-    record_page "$n" "$title" "$src" "$given" quiet "$dir"
-  done <<< "$rows"
-  release_lock 7
+    if [ -z "$kept" ] || [ ! "$kept" -nt "$EXPLAIN_PENDING" ] || cmp -s "$src" "$kept"; then
+      panel_page_title "$entry" "$n" "$src"
+      rm -f "$EXPLAIN_PENDING"
+      record_page "$n" "$title" "$src" "$given" "" "$dir"
+      return 0
+    fi
+  fi
+  rm -f "$EXPLAIN_PENDING"
 }
 
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
@@ -2370,8 +2392,12 @@ run_prepared_step() {
   if [ "$result" != 0 ]; then
     prepared_step_error "$result" 'was interrupted'
     result=$?
-    # A page that was ended between the panel and the record goes into the record now
-    case "${1:-}" in explain|pause) record_match_panel ;; esac
+    # A page that was ended between the panel and the record goes into the record now. A lock that another dw
+    # explain holds is not waited for long: that command saved the page before it numbered its own
+    case "${1:-}" in
+      explain|pause)
+        if hold_lock "$EXPLAIN/.dw-lock" 7 2 2>/dev/null; then record_pending_page; release_lock 7; fi ;;
+    esac
     return "$result"
   fi
 }
@@ -4590,6 +4616,8 @@ cmd_explain() {
         # the last one (no new page takes an old one's number and replaces it)
         mkdir -p "$EXPLAIN"
         hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
+        # A page that an ended dw explain left unsaved is saved first, and archived with the rest
+        record_pending_page
         # The panel's empty index is staged before anything changes, in the record too: when it cannot
         # be written (the folder's permissions, a full disk) the clear stops with everything as it was
         if ! printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json.part.$$" 2>/dev/null; then
@@ -4719,6 +4747,8 @@ cmd_explain() {
   # From the page's number to its place in the record, one writer at a time: two calls at once would
   # take the same number and overwrite each other's page
   hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
+  # A page that an ended dw explain left unsaved is saved before this one takes a number
+  record_pending_page
   # The record this page goes into, read once under the lock (dw record names, renames and points at
   # a record under it too): the page is saved there whatever the pointer says once it is built (a
   # dw start in another terminal moves it). With --record it is still the record the page belongs
@@ -4773,9 +4803,13 @@ cmd_explain() {
   # --back with a page: the request is in place before the page is listed, so the panel takes the new
   # page and steps behind the app in the same moment
   [ "$request" = back ] && printf 'back' > "$EXPLAIN/visibility-request"
+  # From here to the record's answer the page has its mark: ended in between, this command leaves the panel ahead
+  # of the record, and the mark says which page to save (record_pending_page)
+  [ -z "$running" ] || printf '%s\n%s\n%s\n' "$n" "$build_id" "$running" > "$EXPLAIN_PENDING"
   explain_build "$n" "$title" "$step" "$md" "$(if [ -n "$page" ] && [ "$shown" != 0 ]; then printf '%s' "$shown"; else printf '%s' "$n"; fi)" hud /dev/null "$build_id"
   built=$?
   if [ "$built" != 0 ]; then
+    rm -f "$EXPLAIN_PENDING"
     release_lock 7
     [ "$built" = 3 ] && die "page $n was built, but the explainer's index ($EXPLAIN/index.json) could not be updated: run the command again"
     die "page $n could not be built (its HTML could not be written in $EXPLAIN/pages): the panel does not list it; run the command again"
@@ -4783,6 +4817,7 @@ cmd_explain() {
   printf '%s %s\n' "$(date +%H:%M:%S)" "explain: page $n ${title}" >> "$DW_HOME/narration.log"
   # The page is shown either way; a record that could not keep it is said, never passed over
   if ! record_page "$n" "$title" "$md" "$given" "" "$running"; then
+    rm -f "$EXPLAIN_PENDING"
     release_lock 7
     # Running the same command again would add another page: the retry rewrites this one in place,
     # and only while this record is still the one being recorded (--record). The record is the one
@@ -4795,6 +4830,7 @@ cmd_explain() {
     explain_code_print
     return 1
   fi
+  rm -f "$EXPLAIN_PENDING"
   release_lock 7
   # Read the code of the page's links now that the page is on screen and its lock is let go: a slow
   # read (gh) goes on while the reader has the page. What it found is the last thing printed, on every
@@ -6911,7 +6947,7 @@ cmd_start() {
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
-    "$EXPLAIN/progress.json"
+    "$EXPLAIN/progress.json" "$EXPLAIN_PENDING"
   # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
   # What was read for those pages' links goes too (under its own lock: a read may still be keeping one)
