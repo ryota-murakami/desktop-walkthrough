@@ -80,6 +80,8 @@
 #                                  resume unless --first, wait for a watched Pause there, show it without taking focus
 #   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
 #                                  run one prepared command on 次へ while this card still owns the wait
+#   wait-user --wait --until-answered --then pause|note|explain ARGS
+#                                  the same on the reading card that is still open, after a message ended its wait (76)
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
 #                                  (it ends with 77 when its card is gone: another dw start, dw end or a newer card)
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
@@ -2442,8 +2444,10 @@ cmd_ask() {
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
-  if [ -n "$has_step" ] && { [ "$reading" != true ] || [ "$text" = --wait ]; }; then
-    echo "dw wait-user: --then needs a new reading card. Fix: use --read before --then." >&2
+  # A prepared step belongs to a reading card: a new one (--read), or the one that is open (--wait). A message from
+  # the HUD (読んでいます, Playground, a question) ends the wait and leaves the card: --wait arms the step on it again
+  if [ -n "$has_step" ] && [ "$reading" != true ] && [ "$text" != --wait ]; then
+    echo "dw wait-user: --then needs a reading card. Fix: use --read before --then, or --wait for the card that is open." >&2
     return 2
   fi
   # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
@@ -2493,8 +2497,13 @@ cmd_ask() {
     # The words on the two answers, and whether it is a reading card, belong to the question still open
     ok_label=$(printf '%s' "$card" | jq -r '.ok // "続ける"'); no_label=$(printf '%s' "$card" | jq -r '.no // "キャンセル"')
     reading=$(printf '%s' "$card" | jq -r '.read == true')
-    # Return an answer already written for this open question before waiting again
-    take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
+    if [ -n "$has_step" ] && [ "$reading" != true ]; then
+      echo "dw wait-user: --then needs a reading card, and the card that is open is none. Fix: run the step after the answer yourself." >&2
+      return 2
+    fi
+    # Return an answer already written for this open question before waiting again. With a prepared step the
+    # answer is taken in the wait below, once this dw is the card's waiter: the step runs for its owner alone
+    [ -n "$has_step" ] || take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
     if [ -n "$DW_ACT_CONTEXT" ]; then id="act-$id"; fi

@@ -895,34 +895,98 @@ for action in press send; do
   fi
 done
 
-# Value: protects=issue 80: only a new reading card arms a prepared step;
-#   fails_when=--then is taken without --read or on --wait, so the answer of another card could run the step;
+# Value: protects=issue 80: only a reading card arms a prepared step: a new one, or the one that is open;
+#   fails_when=--then is taken on a card that is no reading card, so the answer of an approval or of a step the user
+#   does themselves could run the step; or a refusal leaves a card or a waiter behind;
 #   why_new=the refused rows below cover front, explain --clear and note --code alone;
-#   seam=cmd_ask up to its refusal, with this process as the HUD; no_claim=the refusal of a step that would read a terminal
+#   seam=cmd_ask up to its refusal, with this process as the HUD and, for the open card, an ask.json written as dw ask
+#   writes it; no_claim=the refusal of a step that would read a terminal
 then_without_card() {
+  local polls=0
   echo "$$" > "$DW_HOME/hud.pid"
+  # A refusal that is missing would start a wait without a limit: Stop ends it after a few looks
+  sleep() { polls=$((polls + 1)); [ "$polls" -lt 5 ] || echo on > "$BRIDGE/stop"; /bin/sleep 0.01; }
   DW_ASK_KIND=wait-user cmd_ask "$@"
 }
 then_refusals=0
-for then_case in plain wait; do
+for then_case in plain none-open not-reading; do
   # Arrange
   then_home="$scratch/then-$then_case"
   mkdir -p "$then_home/bridge"
-  # Act
-  if [ "$then_case" = plain ]; then
-    DW_HOME="$then_home" in_dw then_without_card "ログインしてください" --then note next
-  else
-    DW_HOME="$then_home" in_dw then_without_card --read --wait --then note next
+  then_card=""
+  if [ "$then_case" = not-reading ]; then
+    then_card='{"id": "1-1", "text": "続けますか", "ok": "続ける", "no": "キャンセル"}'
+    printf '%s\n' "$then_card" > "$then_home/ask.json"
   fi
+  # Act
+  case "$then_case" in
+    plain) DW_HOME="$then_home" in_dw then_without_card "ログインしてください" --then note next ;;
+    *) DW_HOME="$then_home" in_dw then_without_card --wait --until-answered --then note next ;;
+  esac
   # Assert
-  if [ "$code" = 2 ] && [[ "$out" == *"--then needs a new reading card"* ]] &&
-     [ ! -e "$then_home/ask.json" ] && [ ! -e "$then_home/ask-waiter" ]; then
+  case "$then_case:$code" in
+    plain:2) then_said="--then needs a reading card. Fix: use --read before --then" ;;
+    none-open:1) then_said="no pending question to wait for" ;;
+    not-reading:2) then_said="the card that is open is none" ;;
+    *) then_said="(a status that is not expected)" ;;
+  esac
+  if [[ "$out" == *"$then_said"* ]] && [ ! -e "$then_home/ask-waiter" ] && [ ! -e "$then_home/received" ] &&
+     [ "$(cat "$then_home/ask.json" 2>/dev/null)" = "$then_card" ]; then
     then_refusals=$((then_refusals + 1))
   else
-    fail "wait-user --then without a new reading card ($then_case, exit $code): $out"
+    fail "wait-user --then without a reading card ($then_case, exit $code): $out"
   fi
 done
-[ "$then_refusals" != 2 ] || pass "wait-user refuses --then without --read and on --wait before it opens a card"
+[ "$then_refusals" != 3 ] || pass "wait-user refuses --then without --read, with no card open and on an open card that is no reading card, and leaves the card as it was"
+
+# Value: protects=issue 80: after a message from the HUD ended the wait of a reading card (読んでいます, Playground, a
+#   question), wait-user --wait arms the prepared step again on the card that is still open, and 次へ runs it once;
+#   fails_when=--wait refuses --then, so the page written ahead is lost at the first 読んでいます and 次へ waits for the
+#   model again; or the step runs twice, or for the wait that the message ended;
+#   why_new=the cases above end at the message (76) and never go on to the card that stays open;
+#   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: an inbox line
+#   ends the first wait, a press written as the HUD writes it answers the second, during that wait or (an answer
+#   left for a waiter that was ended) before it;
+#   no_claim=a press that comes between the two waits with no waiter (the HUD sends it as a message: W86 to W89)
+rearm_after_message() {
+  local press_at="$1" polls=0 phase=first first second
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$phase:$polls" in
+      first:1) printf '%s\n' '{"text":"[HUD] フィードバック「読んでいます」"}' >> "$BRIDGE/inbox.jsonl" ;;
+      second:1) [ "$press_at" != during ] || answer_card "$DW_HOME" ok ;;
+      second:2|second:3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the message or the press.
+    esac
+  }
+  # Act: the message ends the first wait; the second takes the same step for the card that stayed open
+  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next ); first=$?
+  cp "$DW_HOME/ask.json" "$DW_HOME/card-between"
+  [ "$press_at" != before ] || answer_card "$DW_HOME" ok
+  phase=second
+  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note next ); second=$?
+  echo "first=$first second=$second"
+}
+rearmed=0
+for press_at in during before; do
+  rearm_home="$scratch/rearm-$press_at"
+  DW_HOME="$rearm_home" in_dw rearm_after_message "$press_at"
+  # Assert
+  if [[ "$out" == *"first=76 second=0"* ]] && [ "$(cat "$rearm_home/received" 2>/dev/null)" = "step note next" ] &&
+     [ -s "$rearm_home/card-between" ] && [ ! -e "$rearm_home/ask-waiter" ]; then
+    rearmed=$((rearmed + 1))
+  else
+    fail "a prepared step armed again after a message, the press $press_at the second wait (exit $code): $out | received: $(cat "$rearm_home/received" 2>/dev/null)"
+  fi
+done
+[ "$rearmed" != 2 ] || pass "wait-user --wait --then arms the prepared step again on the open reading card after a message, and 次へ runs it once"
 
 # Value: protects=issue 80: a press of 次へ, which takes ask.json away by rename, is never read as another card;
 #   fails_when=the wait looks at ask.json twice (there, then read): a rename between the two looks answers 77 and
