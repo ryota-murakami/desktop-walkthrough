@@ -519,6 +519,7 @@ extension HUD {
         let showsProgress = sender === preparingButton || (sender === askAnswerLine && answers.progressIsNewer)
         let target = showsProgress ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
         guard let id = target, !exists(mirrorSuspendPath) else { return }
+        inputBox.pendingAnswerFocus = nil
         if hudHidden { toggleHidden() }
         if !settings.isOn("mirror.visible") { settings.set("mirror.visible", 1) }
         answers.revealedOverChat = isClaudeInFront()

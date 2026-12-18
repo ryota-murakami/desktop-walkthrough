@@ -242,14 +242,7 @@ extension HUD {
         inputBox.onSend = { [unowned self] text in self.submitPrompt(text) }
         // Esc in an empty box stops the running turn (or re-sends an unacknowledged stop): never clears a stop
         inputBox.onInterrupt = { [unowned self] in self.requestStop() }
-        inputBox.focusAnswers = { [unowned self] in
-            guard self.mirrorPage.isReady, !self.mirrorPage.webView.isHidden else { return false }
-            self.mirror.makeFirstResponder(self.mirrorPage.webView)
-            self.mirrorPage.webView.evaluateJavaScript("document.querySelector('.answers')?.focus(); !!document.querySelector('.answers')") { [weak self] result, _ in
-                if result as? Bool != true, let self { self.mirror.makeFirstResponder(self.inputBox.textView) }
-            }
-            return true
-        }
+        inputBox.focusAnswers = { [unowned self] in self.focusAnswers() }
         inputBox.onRelease = { [unowned self] in self.returnMirrorFocus() }
         inputBox.onKeyboardChange = { [unowned self] hasKeyboard in
             // Read again each time the box takes the keyboard, also at a click: switching apps in between never
@@ -546,6 +539,7 @@ extension HUD {
     /// or dictation without clicking into the Mirror first. Called by {@link HUD.toggleStop}.
     func focusMirrorInput() {
         guard canFocusMirror() else { return }
+        inputBox.pendingAnswerFocus = nil
         // The page or the feed, whichever is there: the box is under both
         _ = updateMirrorPage()
         // Read before activating the HUD so Esc/Enter returns to the app the user was just in, never a
@@ -553,6 +547,33 @@ extension HUD {
         mirrorPreviousApp = currentOtherApp()
         activateMirror()
         mirror.makeFirstResponder(inputBox.textView)
+    }
+
+    /// Shift+Tab in the Input box leaves 質問 and typing intact until the page has an Answers area.
+    /// A later key, click or focus change cancels the transfer while WebKit checks the page.
+    ///
+    /// @returns True when the page handles the key, including an empty Answers area.
+    private func focusAnswers() -> Bool {
+        let web = mirrorPage.webView
+        guard mirrorPage.isReady, !web.isHidden else { return false }
+        let request = UUID()
+        inputBox.pendingAnswerFocus = request
+        web.evaluateJavaScript("!!document.querySelector('.answers')") { [weak self] result, _ in
+            guard let self, self.inputBox.pendingAnswerFocus == request else { return }
+            self.inputBox.pendingAnswerFocus = nil
+            guard result as? Bool == true, self.mirrorPage.isReady, !web.isHidden,
+                  self.mirrorIsKey(), self.inputBox.hasFirstResponder, !self.inputBox.textView.hasMarkedText(),
+                  self.mirror.isVisible, settings.isOn("mirror.visible"), !hudHidden, !exists(mirrorSuspendPath) else { return }
+            // Resigning the Input box updates visibility immediately, before makeFirstResponder returns.
+            let previous = self.answers.revealedOverChat
+            self.answers.revealedOverChat = self.isClaudeInFront()
+            guard self.mirror.makeFirstResponder(web) else {
+                self.answers.revealedOverChat = previous
+                return
+            }
+            web.evaluateJavaScript("document.querySelector('.answers')?.focus()")
+        }
+        return true
     }
 
     /// Bring the Mirror onto the user's active desktop and focus its Input box (global shortcut
@@ -565,6 +586,7 @@ extension HUD {
 
     /// Open the box for typing. A question or retry leaves every unread Answer unread.
     func showMirrorInput() {
+        inputBox.pendingAnswerFocus = nil
         // Capture whichever non-HUD app is frontmost right now so repeated summons from different
         // apps always return focus to the caller (never a stale earlier app)
         let front = NSWorkspace.shared.frontmostApplication
