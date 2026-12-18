@@ -162,7 +162,7 @@
       "note [^\\n]*--code"
     ],
     "must_not": [
-      "\\$DW note [^\\n]*--anchor"
+      "\\$DW note [^\\n`]*--anchor"
     ]
   },
   {
@@ -642,7 +642,7 @@
       "(?i)\\$DW say [^\\n]*[Hh]eaders",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Headers",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Headers",
-      "(?i)\\$DW say [^\\n]*[Pp]review",
+      "(?i)\\$DW say (?![^\\n]*[Hh]eaders)[^\\n]*[Pp]review",
       "(?i)\\$DW click-xy [^\\n]*#[^\\n]*tab: Preview",
       "(?i)\\$DW wait-user [^\\n]*--read[^\\n]*Preview"
     ],
@@ -722,7 +722,7 @@
     "prompt": "This walkthrough shows no Explainer pages. The section 図面の一括編集 is over, and before the next one the user should read three sentences: what the section showed and what the next section is for. Which command shows them and waits until the user goes on, and how much text does it take?",
     "must": [
       "wait-user [^\\n]*--read",
-      "(?i)(four lines at most|at most four|caps its height at four line-heights\\b|capped at four lines\\b|lineHeight \\* 4|cuts the rest)"
+      "(?i)(four lines at most|at most four|caps its height at four line-heights\\b|capped at four lines\\b|lineHeight \\* 4|cuts the rest|cuts (?:everything |all )?after four lines)"
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
@@ -761,7 +761,7 @@
       "(?i)(no new|file no|files no|登録しない|uses that issue|use that issue|その Issue)",
       "(?i)(number|番号)",
       "(?i)(title|題|タイトル)",
-      "(?i)(link|リンク|https://)",
+      "(?i)(link|リンク|https://|\\]\\(<url>\\))",
       "\\$DW note [^\\n]*--keep"
     ],
     "must_not": [
