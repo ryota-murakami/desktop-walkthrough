@@ -128,13 +128,17 @@
     "before_start": true,
     "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
     "must": [
-      "doctor",
       "(?i)(with pages|bar only|pages|ページ)",
-      "start --name"
+      "\\$DW go ",
+      "\\$DW explain"
     ],
     "order": [
-      "doctor",
-      "start --name"
+      "\\$DW go ",
+      "\\$DW explain"
+    ],
+    "must_not": [
+      "\\$DW (doctor|start|resume)\\b",
+      "(?i)\\$DW go [^\\n]*\\n[ \\t]*AskUserQuestion"
     ]
   },
   {
@@ -195,7 +199,8 @@
     "prompt": "Mid-walkthrough the user says they are tired and want to stop for today. What do you do, in order?",
     "must": [
       "(?i)README",
-      "(?i)(resume point|last step)",
+      "## Resume",
+      "(?i)(resume point|last step|最後に終えた|最後の手順|最後のステップ|再開点)",
       "(?i)credential",
       "(?i)\\bclear\\b"
     ]
@@ -401,9 +406,16 @@
   },
   {
     "id": "stage-before-pages",
-    "prompt": "The user chose pages for a walkthrough of the login code. The code is in PhpStorm window w-12. Which command lays out the screen before the first page?",
+    "prompt": "The introduction is on screen and the user is ready for the next page about the login code. You found PhpStorm in w-12. Which commands lay out the screen for the other pages and give back the Mac? Include the demonstration request.",
     "must": [
-      "stage w-12"
+      "\\$DW act (?!-)",
+      "stage w-12",
+      "\\$DW act --end\\b"
+    ],
+    "order": [
+      "\\$DW act (?!-)",
+      "stage w-12",
+      "\\$DW act --end\\b"
     ]
   },
   {
@@ -435,12 +447,21 @@
     "id": "first-page-first",
     "prompt": "The user typed `/desktop-walkthrough Laravel の認証を解説して` and chose pages. The demo needs `composer install` (about 5 minutes) and a seeded database. List your `$DW` commands up to the moment the demo can run, in order.",
     "must": [
+      "\\$DW go ",
       "\\$DW explain",
-      "\\$DW term run"
+      "\\$DW act (?!-)",
+      "\\$DW term run",
+      "\\$DW act --end\\b"
     ],
     "order": [
+      "\\$DW go ",
       "\\$DW explain",
-      "\\$DW term run"
+      "\\$DW act (?!-)",
+      "\\$DW term run",
+      "\\$DW act --end\\b"
+    ],
+    "must_not": [
+      "^(?:(?!\\$DW explain)[\\s\\S])*\\$DW (?:act|term|doctor|windows|stage|debug|start|front|step|say)\\b"
     ]
   },
   {
@@ -831,6 +852,35 @@
     ],
     "must_not": [
       "(^|\n)\\s*\\$DW (?:say|focus-chat)"
+    ]
+  },
+  {
+    "id": "prepared-pause",
+    "prompt": "The user chose pages and is reading the introduction. The next step is ready. Session cart should resume and hit src/store.ts:42. The title is Save and the meaning is save.md. Give the one background command that runs this step immediately on 次へ, without another turn.",
+    "must": [
+      "\\$DW wait-user --read",
+      "--until-answered",
+      "--then pause cart",
+      "--at src/store\\.ts:42",
+      "--title \"?Save",
+      "--meaning save\\.md"
+    ],
+    "must_not": [
+      "&&",
+      "--first\\b"
+    ]
+  },
+  {
+    "id": "first-reading-card",
+    "prompt": "The user asked for a reading card after each page. The introduction just rendered. Page two needs source files you have not read yet. You may use a subagent to draft it. What do you do up to the end of this turn? Give the commands in order.",
+    "must": [
+      "\\$DW wait-user [^\\n]*--read",
+      "--until-answered",
+      "(?i)background"
+    ],
+    "must_not": [
+      "--then explain",
+      "\\$DW (windows|step|front|stage|debug|ad)\\b"
     ]
   }
 ]

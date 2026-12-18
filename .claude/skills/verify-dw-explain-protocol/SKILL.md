@@ -72,6 +72,7 @@ Read every result with the pstack `/statechart` skill. For a violation it shows 
 |---|---|
 | `TakeLock`, `LockBusy` | `hold_lock "$EXPLAIN/.dw-lock" 7`, which gives up after `DW_LOCK_WAIT` ("being changed by another dw: nothing changed") |
 | `Number` | `n=$(jq -r '.current // 0' ...)`, then max + 1 for a new page. Under lock 7, `--page N` takes N or refuses the rewrite if the page is missing or its build no longer matches the expected Pause build |
+| `CancelPrepared` | A prepared page gives way to typing, a message, a replacement card or Stop before the first page write. The computed number stays local, and lock 7 is released. |
 | `RmRendered` | Pre-#10 mutant only (`Variant = "shared-rendered"`): `rm -f "$EXPLAIN/rendered.json"` before explain_build |
 | `Build` | `explain_build`: unique `buildId` embedded in `pages/NNN.html`; pages gains N; `.current` becomes N, or the shown page for a `--page` rewrite |
 | `Record` | `record_page "$n" ...` |

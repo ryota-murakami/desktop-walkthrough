@@ -61,7 +61,7 @@ finish_dw_check() {
 
 # == setup
 cd "$(dirname "$0")/.." || exit 1
-export DW_SKILL_DIR="$PWD"
+export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
@@ -304,6 +304,245 @@ files_but_lock() {
 
 # The first bytes of every Handout (packages/handout/src/contract.ts HANDOUT_HEAD)
 handout_head() { printf '<!doctype html>\n<html lang="ja">\n<head>\n<meta charset="utf-8">\n<meta name="dw-handout" content="1">'; }
+
+# Value: protects=issue 80: verify all Explainer libraries without starting shasum for each page;
+#   fails_when=a match still takes the slow path or a changed file keeps a stale library;
+#   seam=two files of known content, curl records a repair; no_claim=reachability of the CDN
+check_libraries() (
+  # Arrange
+  DW_HOME="$scratch/libraries"
+  # shellcheck source=/dev/null
+  source "$scratch/dwlib"
+  mkdir -p "$EXPLAIN/vendor"
+  EXPLAIN_VENDOR="a.js|one|ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb
+b.js|two|3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+  printf a > "$EXPLAIN/vendor/a.js"; printf b > "$EXPLAIN/vendor/b.js"
+  shasum() { echo slow >> "$DW_HOME/read"; command shasum "$@"; }
+  curl() { echo "$4" >> "$DW_HOME/repairs"; printf b > "${!#}"; }
+  # Act
+  explain_vendor
+  [ ! -e "$DW_HOME/read" ] && [ ! -e "$DW_HOME/repairs" ] || return 1
+  printf c > "$EXPLAIN/vendor/b.js"
+  explain_vendor
+  # Assert
+  [ "$(cat "$EXPLAIN/vendor/b.js")" = b ] && [ "$(cat "$DW_HOME/repairs")" = two ]
+)
+if check_libraries; then
+  pass "a page checks all Explainer digests at once and fetches only a library whose digest differs"
+else
+  fail "the page rechecked libraries one by one or missed the changed file"
+fi
+
+echo "== dw build"
+
+# Value: protects=issue 80: a SessionStart and dw go share one complete HUD build;
+#   fails_when=both run swiftc, a failed build removes the old HUD, or an incomplete binary runs;
+#   seam=a slow swiftc writes a provisional binary, then ends; no_claim=real Swift compiler diagnostics
+build_race() {
+  local first second
+  swiftc() {
+    echo compile >> "$DW_HOME/builds"
+    printf 'unfinished' > "${!#}"
+    /bin/sleep 0.2
+    if [ -f "$DW_HOME/broken" ]; then echo 'error: bad source' >&2; return 1; fi
+    printf 'complete' > "${!#}"
+    chmod +x "${!#}"
+  }
+  # Arrange
+  cmd_build & first=$!
+  # Act
+  hud_binary >/dev/null & second=$!
+  wait "$first" && wait "$second" || return 1
+  # Assert
+  [ "$(cat "$DW_HOME/builds")" = compile ] && [ "$(cat "$HUD_BIN")" = complete ] || return 1
+  touch "$DW_HOME/broken"
+  touch -t 200101010101 "$HUD_BIN"
+  cmd_build; [ "$?" = 3 ] && [ "$(cat "$HUD_BIN")" = complete ]
+}
+DW_HOME="$scratch/build-race" in_dw build_race
+if [ "$code" = 0 ] && [[ "$out" == *"error: bad source"* ]] && [[ "$out" == *"Fix:"* ]]; then
+  pass "dw build shares a build with a launch and keeps the last complete HUD on a compiler error"
+else
+  fail "concurrent dw build or compiler error (exit $code): $out"
+fi
+
+echo "== dw go"
+
+# Value: protects=issue 80: the first page can render before the 5 s IDE check ends;
+#   fails_when=a new record resumes another one, the IDE blocks launch or an old warning repeats;
+#   seam=the HUD renders when launched with a page, a slow IDE; no_claim=WebKit speed
+go_with_slow_ide() {
+  local i
+  # Arrange
+  doctor_tools() { :; }
+  hud_build() { :; }
+  launch_hud() {
+    if [ -s "$EXPLAIN/index.json" ]; then
+      grep -q '"buildId":"[[:alnum:]-]\{1,\}"' "$EXPLAIN/pages/001.html" && touch "$DW_HOME/rendered"
+    fi
+    echo "$$" > "$DW_HOME/hud.pid"
+    return 0
+  }
+  owner_pid() { :; }
+  hud_alive() { return 1; }
+  agent-desktop() { :; }
+  cmd_doctor() { echo "✗ clipboard helper unavailable"; return 1; }
+  cmd_windows() { echo "w-1"; }
+  doctor_debug() { /bin/sleep 5; echo '• PhpStorm debugger: not reachable'; }
+  # Act
+  cmd_go demo >"$DW_HOME/first" || return 1
+  [ -s "$RECORDS/demo/journal.md" ] || return 1
+  printf '# Back\n' > "$RECORDS/demo/pages/01-Back.md"
+  printf 'question\n' > "$BRIDGE/inbox.jsonl"
+  printf '\n## Resume\nPrevious step\n## Resume\n次は実行\n## Cleanup\nNot part of Resume\n' >> "$RECORDS/demo/README.md"
+  cmd_go demo >"$DW_HOME/second" || return 1
+  # Assert
+  grep -q '^resume:   次は実行$' "$DW_HOME/second" && ! grep -Eq 'Previous step|Not part' "$DW_HOME/second" || return 1
+  [ -f "$DW_HOME/rendered" ] && [ ! -e "$DW_HOME/go-report" ] &&
+    [ "$(cat "$BRIDGE/inbox.offset")" = 9 ] && grep -q '1 page' "$DW_HOME/second" || return 1
+  for ((i=0; i<140; i++)); do
+    [ ! -f "$DW_HOME/go-report" ] || break
+    /bin/sleep 0.05
+  done
+  go_notice 2>"$DW_HOME/notice"
+  go_notice 2>"$DW_HOME/again"
+  grep -q 'clipboard helper unavailable' "$DW_HOME/notice" && [ ! -s "$DW_HOME/again" ] &&
+    grep -q 'not reachable' "$DW_HOME/go-report" && grep -q 'windows: 1' "$DW_HOME/go-report"
+}
+DW_HOME="$scratch/go" DW_CONFIG="$scratch/go-records" in_dw go_with_slow_ide
+if [ "$code" = 0 ]; then
+  pass "dw go creates and restores the record before a 5 s IDE check ends, and tells the agent of a problem once"
+else
+  fail "dw go with a slow IDE (exit $code): $out"
+fi
+
+# Value: protects=issue 80: the last Resume section stays within 2000 bytes, on one line, without a partial character;
+#   fails_when=truncation cuts a Japanese character or includes a link target; no_claim=Markdown rendering
+go_resume_point() {
+  # Arrange
+  { printf '## Resume\n次\n'; perl -e 'print "あ" x 800'; } > "$DW_HOME/README.md"
+  ln -s "$DW_HOME/README.md" "$DW_HOME/link"
+  # Act
+  resume_point "$DW_HOME/README.md" > "$DW_HOME/point"
+  resume_point "$DW_HOME/link" > "$DW_HOME/linked"
+  # Assert
+  [ ! -s "$DW_HOME/linked" ] && [ "$(wc -c < "$DW_HOME/point")" -le 2000 ] &&
+    perl -e 'local $/; exit(<> eq "次 " . ("あ" x 665) ? 0 : 1)' "$DW_HOME/point"
+}
+in_dw go_resume_point
+if [ "$code" = 0 ]; then
+  pass "dw go gives a one-line Resume section within 2000 bytes, with whole characters from a plain README"
+else
+  fail "the Resume section could not be read intact (exit $code): $out"
+fi
+
+# Value: protects=issue 80: watching a restored page costs no helper per generation check;
+#   fails_when=each poll runs tr, or the next walkthrough inherits the previous page's render;
+#   seam=a render mark after a simulated tick; no_claim=WebKit launch or drawing time
+watch_restored_page() {
+  # Arrange
+  mkdir -p "$TIMING/pages"
+  tr() { echo tr >> "$DW_HOME/helpers"; command tr "$@"; }
+  timing_page_shown() { echo "$*" >> "$DW_HOME/pages"; }
+  sleep() {
+    if [ "$next" = 2 ]; then echo replacement > "$BRIDGE/watch.gen"; fi
+    touch "$TIMING/pages/$next"
+  }
+  echo original > "$BRIDGE/watch.gen"
+  # Act
+  local next=1
+  time_restored_page original 1
+  next=2
+  time_restored_page original 2
+  # Assert
+  [ "$(cat "$DW_HOME/pages")" = 'front 1.json' ] && [ ! -e "$DW_HOME/helpers" ]
+}
+DW_HOME="$scratch/restore-watch" in_dw watch_restored_page
+if [ "$code" = 0 ]; then
+  pass "dw go watches the current restored page without starting tr on every poll"
+else
+  fail "restored page measurements: $code $out"
+fi
+
+echo "== wait-user --then"
+
+# Value: protects=issue 80: 次へ runs one prepared command from its own card;
+#   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
+#   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
+prepared_wait() {
+  local action="$1" next="$scratch/step-$1" pid i id status sent=0 elapsed=0
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  cat > "$next/scripts/dw" <<'STEP'
+#!/bin/bash
+printf '%s\n' "$@" > "$DW_HOME/received"
+if [ -f "$DW_HOME/hold" ]; then
+  # A slow backend can ignore TERM. It must never get as far as publishing after Stop.
+  trap '' TERM
+  echo "$$" > "$DW_HOME/backend"
+  /bin/sleep 1
+  touch "$DW_HOME/published"
+fi
+STEP
+  chmod +x "$next/scripts/dw"
+  # Arrange
+  case "$action" in
+    clear|front|code)
+      local command=(front Safari)
+      [ "$action" != clear ] || command=(explain --clear)
+      [ "$action" != code ] || command=(note read.md --code a.ts:3 --in w-9)
+      DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
+      [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] && grep -q 'Fix:' "$next/out"
+      return ;;
+  esac
+  # A stub child shares scripts/tools but has no way to touch a real HUD.
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2 scripts/dw wait-user --read read --then note "one; two" >"$next/out" 2>&1 &
+  pid=$!
+  for ((i=0; i<80; i++)); do [ -s "$next/ask.json" ] && break; /bin/sleep 0.02; done
+  id=$(jq -r .id "$next/ask.json" 2>/dev/null)
+  # Act
+  case "$action" in
+    replaced) echo 'other card' > "$next/ask-waiter" ;;
+    new) echo second > "$next/bridge/watch.gen" ;;
+    typing) touch "$next/typing" ;;
+    stop) echo on > "$next/bridge/stop" ;;
+    question) echo new > "$next/bridge/inbox.jsonl" ;;
+    during|inbox) touch "$next/hold" ;;
+  esac
+  printf '%s ok\n' "$id" > "$next/ask-answer.$id"
+  # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
+  #   fails_when=a backend that ignores TERM outlives the wait; no_claim=physical button delivery time
+  if [ "$action" = during ] || [ "$action" = inbox ]; then
+    for ((i=0; i<60; i++)); do [ -s "$next/backend" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+    sent=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time')
+    if [ "$action" = during ]; then echo on > "$next/bridge/stop"
+    else echo new > "$next/bridge/inbox.jsonl"
+    fi
+  fi
+  wait "$pid"; status=$?
+  # Assert
+  [ ! -f "$next/bridge/acting" ] || return 1
+  case "$action" in
+    accepted) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two' ] && grep -q '✅ 次へ' "$next/out" ;;
+    during|inbox)
+      elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
+      if [ -s "$next/backend" ] && ! kill -0 "$(cat "$next/backend")" 2>/dev/null &&
+        [ "$status" = "$2" ] && [ ! -f "$next/published" ] && [ "$elapsed" -le 500 ]; then
+        return 0
+      fi
+      echo "$action took ${elapsed}ms, exit $status"; return 1 ;;
+    *) [ "$status" = "$2" ] && [ ! -e "$next/received" ] && grep -q 'the --then step did not run' "$next/out" ;;
+  esac
+}
+for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76'; do
+  if prepared_wait "${example% *}" "${example#* }"; then
+    pass "wait-user --then: ${example% *} (exit ${example#* })"
+  else
+    fail "wait-user --then: $example: $(head -3 "$scratch/step-${example% *}/out")"
+  fi
+done
 
 echo "== narration"
 in_dw cmd_say "準備ができました"
@@ -1463,7 +1702,7 @@ act_refused front w-11
 echo '{"busy":true,"turnId":"one","sessionId":"demo"}' > "$act_home/bridge/state.json"
 echo '{}' >> "$act_home/bridge/inbox.jsonl"
 act_refused front w-12
-for command in ask wait-user gate "debug wait" "term check" "ad wait"; do
+for command in ask wait-user gate pause "debug wait" "term check" "ad wait"; do
   cp "$act_home/bridge/demonstration-shown" "$act_home/bridge/demonstration"
   # shellcheck disable=SC2086
   act_checks $command
@@ -3193,9 +3432,10 @@ fi
 #   seam=HOME is a scratch folder that holds a copy for each harness; no_claim=that the copies on this Mac agree
 #   (dw doctor itself says that)
 # Arrange and Act: a copy that is older than this one, then one that is newer, then no copy at all
-mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin" "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin"
+mkdir -p "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin"
 printf '{"version":"0.0.1"}\n' > "$scratch/doctor-home/.gemini/config/plugins/desktop-walkthrough/.claude-plugin/plugin.json"
-cp .claude-plugin/plugin.json "$scratch/doctor-home/.claude/skills/desktop-walkthrough/.claude-plugin/plugin.json"
+# An absent Claude Code must still let the Antigravity checks run in isolation.
+claude() { return 127; }
 own_version=$(jq -r .version .claude-plugin/plugin.json)
 HOME="$scratch/doctor-home" in_dw doctor_installs
 differing="$out"
@@ -3211,11 +3451,53 @@ if [ "$differing" = "• Antigravity runs desktop-walkthrough 0.0.1 and this cop
 else
   fail "dw doctor beside a copy of another version: older elsewhere '$differing' | newer elsewhere '$newer_elsewhere' | without copies: '$out'"
 fi
+
+# Value: protects=#120. A versioned marketplace install can drift from the checkout
+#   fails_when=doctor looks in a skills folder, includes a disabled entry or splits installPath
+#   seam=the observed claude plugin list --json fields; no_claim=marketplace availability
+# Arrange
+marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
+mkdir -p "$marketplace/.claude-plugin"
+printf '{"version":"0.0.1"}\n' > "$marketplace/.claude-plugin/plugin.json"
+export marketplace
+cat > "$scratch/claude-list" <<'CLAUDE'
+#!/bin/bash
+  [ "$*" = "plugin list --json" ] || exit 1
+  jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
+    '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
+      {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
+        + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
+CLAUDE
+chmod +x "$scratch/claude-list"
+doctor_marketplace() { CLAUDE_BIN="$scratch/claude-list" doctor_installs; }
+
+# Act
+marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_marketplace
+installed="$out"
+# With a local marketplace, the session runs the checkout even when the cached copy is older.
+marketplace_source="$scratch/Claude Code/checkout"
+mkdir -p "$marketplace_source/.claude-plugin"
+cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
+export marketplace_source
+marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_marketplace
+live_version="$out"
+unset marketplace_source
+marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_marketplace
+export -n marketplace
+
+# Assert
+if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] && [ -z "$live_version" ] && [ -z "$out" ]; then
+  pass "dw doctor names the enabled Claude Code marketplace install, ignoring inline and disabled entries"
+else
+  fail "dw doctor missed the enabled Claude Code install or flagged an inactive one: $installed / $live_version / $out"
+fi
 rm -rf "$DW_HOME/explain"
 
 # dw doctor with only its look at agent-desktop and the tools: dw debug, the copies of the plugin, the cleared pages and
 # agy say nothing here. agent-desktop is the stand-in program the case puts first on PATH. Then "$@"
 doctor_of_agent_desktop() {
+  # The other apps need not be installed to check the launcher on CI.
+  doctor_tools() { need "$AGENT_DESKTOP_BIN"; }
   doctor_debug() { :; }
   doctor_installs() { :; }
   doctor_cleared() { :; }
@@ -3250,6 +3532,20 @@ if [ "$launcher" = 1 ] && [[ "$launcher_lines" == "✗ agent-desktop is the Node
   pass "dw doctor names an agent-desktop that is the Node launcher with the command that repairs it, and fails"
 else
   fail "dw doctor and the agent-desktop launcher: exit $launcher '$launcher_lines' | native '$native_line'"
+fi
+
+# Value: protects=issue 80: a program on PATH must not replace the one named in scripts/tools;
+#   fails_when=dw doctor runs another executable or omits the missing path;
+#   seam=DW_TOOLS with a missing agent-desktop beside one on PATH; no_claim=its live permissions
+# Arrange
+printf 'AGENT_DESKTOP_BIN="%s/no-agent-desktop"\n' "$scratch" > "$scratch/paths"
+# Act
+DW_TOOLS="$scratch/paths" PATH="$scratch/doctor-native:$PATH" in_dw cmd_doctor
+# Assert
+if [ "$code" = 3 ] && [[ "$out" == *"$scratch/no-agent-desktop"* ]] && [[ "$out" != *"native binary"* ]]; then
+  pass "dw doctor names the missing fixed path before invoking any copy on PATH"
+else
+  fail "dw doctor with a missing path (exit $code): $(printf '%s' "$out" | head -2)"
 fi
 
 # Without a scratch file dw explain reads and builds nothing, and says why
@@ -7323,6 +7619,27 @@ rm -rf "$RECORDS/timed" "$DW_HOME/timing" "$DW_HOME/timing-unfiled" "$DW_HOME"/t
   "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" "$DW_HOME/bridge/control.offset" \
   "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/agent_label" "$DW_HOME/agent_app" "$DW_HOME/last_record"
 
+# Value: protects=issue 80: count startup from the moment dw start began, even though it makes its own log later;
+#   fails_when=the bar's first 700 ms go under other tools, or startup keeps counting once dw start ends;
+#   seam=timing_begin and its exit trap with a HUD that draws 700 ms into startup; no_claim=a live HUD or model
+# Arrange
+startup="$scratch/startup"
+# Act
+(
+  source "$scratch/dwlib"
+  export TIMING="$startup"
+  timing_begin 1797340000000 sess-start gen-start
+  timing_mark dw.hud "" 1797340000700
+)
+startup_times=$(source "$scratch/dwlib"; timing_lines "$startup" | timing_measure)
+startup_marks=$(cut -f2 "$startup/dw.tsv" | tr '\n' ' ')
+# Assert
+if [ "$startup_times" = $'hud\t700\t700\t0\t700\t0\t0\t0' ] && [ "$startup_marks" = 'dw.start dw.in dw.hud dw.out ' ]; then
+  pass "dw timing counts startup under dw + HUD, from dw start until it exits"
+else
+  fail "the HUD's first 700 ms: '$startup_times' from '$startup_marks'"
+fi
+
 # Value: protects=issue 80: every millisecond of a stretch is one stage, the first that holds (WebKit, then dw, then
 #   a tool call, then the model), and the four add up to the total, as do commands and the rest. A tool call that
 #   began before the stretch counts only for the part inside (tools 800 ms, not the 500 ms it was already open).
@@ -7519,6 +7836,17 @@ if [ "$marker_code" = 2 ] && printf '%s\n' "$marker_run" | grep -q 'screen-check
 else
   fail "session mode with no marker: exit $marker_code, claude $([ -e "$marker_touched" ] && echo started || echo still), out $([ -e "$marker_out" ] && echo made || echo none): $marker_run"
 fi
+# Value: protects=issue 80: --pause cannot drive the live screen or launch a session;
+#   fails_when=the marker is bypassed or flags can be combined; no_claim=the VM latency
+pause_guard=$(HOME="$marker_home" "$DW_SKILL_DIR/scripts/dw-bench" --pause --out "$marker_out" 2>&1)
+pause_code=$?
+pause_session=$(HOME="$marker_home" "$DW_SKILL_DIR/scripts/dw-bench" --pause --session --out "$marker_out" 2>&1)
+if [ "$?" = 2 ] && [ "$pause_code" = 2 ] && [[ "$pause_guard" = *screen-checks-here* && "$pause_session" = *"cannot combine"* ]] \
+  && [ ! -e "$marker_out" ]; then
+  pass "an idle Pause needs a marked VM and never launches Claude"
+else
+  fail "the Pause benchmark did not refuse a missing marker or --session: $pause_guard / $pause_session"
+fi
 rm -rf "$marker_home" "$marker_stub" "$marker_touched"
 
 # Value: protects=issue 80: a session that never answers is ended with its group when the first card's limit is
@@ -7537,6 +7865,13 @@ limit_pid="$scratch/bench-limit.pid"
 cat > "$limit_stub/claude" <<EOF
 #!/bin/bash
 echo \$\$ > "$limit_pid"
+# The session may read the unexpanded diagnostic from scripts/dw before showing a page.
+echo 'echo "explainer: page \$n written, but the panel did not confirm it rendered (HUD closed?)"'
+mkdir -p "\$DW_HOME/timing"
+printf 'd1ad5422' > "\$DW_HOME/timing/walkthrough"
+printf '1797340000000\tprompt\tskill\n1797340000100\tturn.start\t\n' > "\$DW_HOME/timing/turn-d1ad5422-1797340000000-1.tsv"
+printf '1797340001000\tdw.start\t\n' > "\$DW_HOME/timing/dw.tsv"
+printf '1797340002000\thud.shown\t\n' > "\$DW_HOME/timing/hud.tsv"
 sleep 60
 EOF
 cat > "$limit_stub/agent-desktop" <<'EOF'
@@ -7565,6 +7900,21 @@ if [ "$limit_code" = 1 ] && [ "$limit_alive" = no ] && [ "$huds_before" = "$huds
   pass "a session that never answers is ended when its step limit is hit, and no HUD of the bench is left"
 else
   fail "the session that never answers: exit $limit_code, stand-in ${limit_alive}, HUDs before '${huds_before}' after '${huds_after}': $(printf '%s\n' "$limit_run" | tail -n 8 | tr '\n' ' ')"
+fi
+# Value: protects=issue 80: a failed run still records how far it got;
+#   fails_when=cleanup discards the first turn's timing log; no_claim=a successful run's samples
+if grep -q 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null; then
+  pass "dw-bench keeps the partial timing log when a session times out"
+else
+  fail "no timing log to diagnose the first card's timeout"
+fi
+# Value: protects=issue 80: a failed run shows the stages it reached but contributes no complete samples;
+#   fails_when=an empty table claims zero dw time or a partial run goes into the percentiles; no_claim=VM latency
+if [[ "$limit_run" = *"run 1 incomplete"* && "$limit_run" = *"hud 2.00 s"* && "$limit_run" = *"dw + HUD: not measured"* ]] \
+  && [ ! -s "$limit_out/bench.tsv" ]; then
+  pass "a timeout after the bar shows its latency without a false dw + HUD pass"
+else
+  fail "a timeout gave a misleading report: $limit_run"
 fi
 rm -rf "$limit_home" "$limit_stub" "$limit_pid" "$limit_out"
 
@@ -7688,7 +8038,7 @@ echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 #   fails_when=the line is missing, promises a hand-over no bridge can make (none is loaded, or the one that
 #   answers was loaded before the plugin handed rules over: the session then waits for a message that never comes),
 #   tells a session that holds the rules to expect them again, says "in your conversation" of a message that still
-#   waits for a request or that Antigravity's bridge hands over again (older than two hours), or dw end or dw start
+#   waits for a request, treats elapsed time as an Antigravity compaction, or dw end or dw start
 #   removes the record of the hand-over;
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
 #   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
@@ -7721,7 +8071,7 @@ CLAUDE_CODE_SESSION_ID=sess-rules in_dw rules_line connected sess-rules
 rules_waiting="$code:$out"
 printf '{"session":"conv-rules","state":"in force","at":%s,"why":"start","files":[],"missing":[]}\n' "$(( ($(date +%s) - 7260) * 1000 ))" > "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
-rules_old_on_antigravity="$code:$out"
+rules_old_on_antigravity="$code:${out%% since *}"
 printf '{"session":"conv-rules","state":"in force","at":%s000,"why":"start","files":[],"missing":[]}\n' "$(date +%s)" > "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
 rules_fresh_on_antigravity="$code:${out%% since *}"
@@ -7738,7 +8088,7 @@ if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next m
   && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
   && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
   && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
-  && [ "$rules_old_on_antigravity" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_old_on_antigravity" = "0:rules:    in your conversation" ] \
   && [ "$rules_fresh_on_antigravity" = "0:rules:    in your conversation" ] \
   && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $rules_names" ] \
   && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $rules_names" ]; then
@@ -14067,6 +14417,60 @@ if [ "$first" = "0:paused s a.ts:3 submit(), a.ts:3:1" ] && [ "$again" = "$first
 else
   fail "dw debug wait at a Pause: first $first | again $again | after resume $code:$out"
 fi
+
+# Value: protects=issue 80: a prepared explanation names exactly one source line;
+#   fails_when=--first resumes, a Pause changes focus, a cut Note passes, or another session is ignored;
+#   seam=the stand-in IDE, a window list and an id-matched Note; no_claim=the actual AppKit frame
+pause_stand_ins() {
+  windows_json() {
+    jq -nc --arg project "$(basename "$debug_web")" '[{id:"w-1", app_name:"PhpStorm", title:"other"}, {id:"w-9", app_name:"PhpStorm", title:($project + " – a.ts")}]'
+  }
+  cmd_front() { echo "front $1"; }
+  cmd_note() {
+    local id="1-$$-$RANDOM"
+    mkdir -p "$EXPLAIN"
+    printf '{"id":"%s"}' "$id" >"$EXPLAIN/note.json"
+    printf '{"id":"%s","whole":%s}' "$id" "${test_whole:-true}" >"$EXPLAIN/note-shown.json"
+  }
+  cmd_pause "$@" --no-page
+}
+pause_here() {
+  DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins pause_stand_ins "$@"
+}
+# Arrange
+debug_attached
+debug_pauses
+# Act
+pause_here s --first --at a.ts:3
+missing="$code:$out"
+pause_here s --first --at a.ts:4 --title "Next" --meaning "$debug_dir/m.md"
+wrong="$code:$out"
+pause_here s --first --at a.ts:3 --title "Next" --meaning "$debug_dir/m.md"
+first_pause="$code:$out"
+test_whole=false pause_here s --first --at a.ts:3 --title "Next" --meaning "$debug_dir/m.md"
+clipped="$code:$out"
+# Assert
+if [[ "$missing" == 2:*"--title and --meaning"* ]] && [[ "$wrong" == 4:*"a.ts:3, expected a.ts:4"* ]] &&
+  [[ "$wrong" != *"front"* ]] && [[ "$first_pause" == 0:*"pause 1 a.ts:3"* ]] && [[ "$first_pause" != *"front"* ]] &&
+  [[ "$clipped" == 4:*'"whole": false'* ]] && [ -z "$(debug_calls xdebug_control_session)" ]; then
+  pass "dw pause --first checks the place, reports a cut Note and leaves focus and the debugger alone"
+else
+  fail "dw pause: missing $missing | wrong $wrong | right $first_pause | clipped $clipped"
+fi
+# Arrange: session s can resume while a second watched session t waits at the desired line.
+debug_scene_change ide '.runConfigurations += ["Y"]'
+debug_dw attach t --ide phpstorm --project "$debug_web" --config Y
+debug_scene_change ide '.sessions["sess-2"] += {state:"paused",position:.sessions["sess-1"].position}'
+# Act
+pause_here s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
+# Assert
+if [ "$code" = 0 ] && grep -q '^t ' "$debug_home/debug/note-pause" &&
+   [ "$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME") | [.sessionId,.action]')" = '["sess-1","RESUME"]' ]; then
+  pass "dw pause resumes s once and shows the Pause reached by another watched session"
+else
+  fail "dw pause on another watched session ($code): $out"
+fi
+
 
 # Value: protects=issue 50, criterion 8: show writes a page into the record with the paused line's values on its row of
 #   the code (source: run) and a picture of the browser, a Note with the same values, and a journal line; and issue

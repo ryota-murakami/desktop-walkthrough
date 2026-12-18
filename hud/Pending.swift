@@ -20,6 +20,15 @@ private func readFileSnapshot(_ path: String) -> (data: Data, mtime: Date)? {
     return (data, mtime)
 }
 
+/// The bar and Stop read the PID while a background wait runs its prepared command.
+/// A process that exited without removing its marker cannot keep the Stop button on.
+func preparedStepIsActing() -> Bool {
+    let path = "\(bridgeDir)/acting"
+    guard exists(path), let text = try? String(contentsOfFile: path, encoding: .utf8),
+          let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return false }
+    return kill(pid, 0) == 0
+}
+
 /// Written by the bridge mod after it handed a HUD message or a stop to the session: `{"kind", "at"}`.
 let bridgeAckPath = "\(bridgeDir)/ack"
 /// Written by the Claude Code Bridge after it gave a HUD message up (five tries): `{"kind": "inbox-failed", "at",
@@ -318,8 +327,8 @@ extension HUD {
             if modBusy == true { pending.sawBusy = true }
             let reacted: Bool
             switch pending.route {
-            // A stop is done when the turn is over (or was never running)
-            case .stop: reacted = modBusy != true
+            // A background step can still be running after the model turn ends.
+            case .stop: reacted = modBusy != true && !preparedStepIsActing()
             // The agent called a tool or narrated, or its turn ended after answering in the chat
             default:
                 reacted = written(toolAtPath) || written(statusPath) || written(actionStampPath) || written(narrationStampPath) || written(askPath)

@@ -6,7 +6,7 @@
   },
   {
     "id": "base-page-before-notes",
-    "good": "```\n$DW doctor\n$DW start --name login-flow\n$DW windows\n$DW stage w-12\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW front w-12 && $DW explain flow.md\n$DW wait-user --read \"flow.md のログインフロー全体図を読んでください\"\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW front w-12 && $DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n```\n\nI would show `flow.md` first and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
+    "good": "```\n$DW go \"ログイン処理\"\n$DW explain intro.md\n$DW windows\n$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW explain flow.md\n$DW wait-user --read \"flow.md のログインフロー全体図を読んでください\"\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW act \"最初の関数を選択します\"\n$DW front w-12\n$DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n$DW act --end\n```\n\nAfter the introduction I would show `flow.md` and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
     "bad": [
       "$DW note note1.md --anchor 120,240,400,60 --title \"login()\"",
       "$DW explain --back flow.md\n$DW wait-user --read \"flow.md を読んでください\"\n$DW note note1.md --anchor 120,240,400,60"
@@ -38,13 +38,8 @@
     "bad": "$DW term run \"php artisan test --filter Chapter3\"\n$DW term check 60"
   },
   {
-    "id": "first-page-first",
-    "good": "```\n$DW doctor\n$DW start --name laravel-auth\n$DW windows\n$DW step \"準備\"\n$DW say \"コードとページを並べて表示するため、エディタのウィンドウを左に配置します\"\n$DW stage <editor window id>\n$DW explain roadmap.md\n$DW say \"ページ1に進め方を書きました。読んでいる間に composer install を始めます\"\n$DW wait-user --read \"ページ1: このデモの流れと操作方法\"\n$DW term open\n$DW say \"ターミナルで composer install を実行します（約5分かかります）\"\n$DW term run \"cd <project> && composer install\"\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW say \"依存パッケージの導入が終わったので、データベースにシードを投入します\"\n$DW ask \"デモ用データベースに migrate --seed でデータを書き込みます。続けますか？\" --ok \"シードを投入\" --no \"キャンセル\"\n$DW term run \"cd <project> && php artisan migrate --seed\"\n$DW term check 60\n$DW say \"シード結果を確認します（確認のみで、データは変更しません）\"\n$DW term run \"cd <project> && php artisan migrate:status\"\n$DW term check 30\n$DW say \"準備ができたので、エディタに戻ってデモを始めます\"\n$DW front <editor window id>\n```\n\nページ形式なので、`$DW doctor` の後に `$DW start` へ進み、最初のページを数分以内に出します。ページを読んでもらっている間に `composer install` を走らせます。`term check` は OK が返るまで繰り返し、`wait-user --read` はバックグラウンドで実行して、その終了ステータスを答えとして読みます。\n\nLaravel プロジェクトに触れるので、最初に `~/.config/desktop-walkthrough/notes.md` を読みたいところですが、今回は権限がなく読めませんでした。DB を書き換える `migrate --seed` は、取り消せない可能性があるため `$DW ask` で確認してから実行します。",
-    "bad": "$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md"
-  },
-  {
     "id": "front-and-page-together",
-    "good": "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW front w-12 && $DW explain p4.md\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。",
+    "good": "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW act \"PhpStorm の横に解説を出します\"\n$DW front w-12 && $DW explain p4.md\n$DW act --end\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。",
     "bad": "$DW explain p4.md --show"
   },
   {
@@ -59,7 +54,7 @@
   },
   {
     "id": "long-command",
-    "good": "$DW step \"ビルド\"\n$DW say \"画面で見えるターミナルで pnpm build を実行します（約4分かかります）\"\n$DW term open\n$DW term run \"pnpm build\"\n$DW term check 90\n\n`$DW term check 90` returns within the foreground limit of about 100 seconds. If it prints RUNNING (exit 2), I run it again with a `$DW say` between runs, until it prints OK or FAILED with the exit status. I read that result before the next step, and I don't send anything to the chat window or run the build in the foreground.",
+    "good": "$DW step \"ビルド\"\n$DW say \"画面で見えるターミナルで pnpm build を実行します（約4分かかります）\"\n$DW act \"ターミナルでビルドを始めます\"\n$DW term open\n$DW term run \"pnpm build\"\n$DW act --end\n$DW term check 90\n\n`$DW term check 90` returns within the foreground limit of about 100 seconds. If it prints RUNNING (exit 2), I run it again with a `$DW say` between runs, until it prints OK or FAILED with the exit status. I read that result before the next step, and I don't send anything to the chat window or run the build in the foreground.",
     "bad": "npm run build"
   },
   {
@@ -163,8 +158,11 @@
   },
   {
     "id": "stage-before-pages",
-    "good": "$DW stage w-12\n\n`$DW stage` is the command for teaching why (a codebase, a design). It puts PhpStorm on the left, the explainer on the right and the status bar below the app. `$DW layout <editor> <app>` is for showing code beside a UI, and a login-code walkthrough has no UI app to put beside the editor. Run `$DW stage` after `$DW start` and `$DW windows` have confirmed that w-12 is the PhpStorm window, and before the first `$DW explain` page.",
-    "bad": "$DW explain p1.md"
+    "good": "$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end",
+    "bad": [
+      "$DW explain p1.md",
+      "$DW stage w-12"
+    ]
   },
   {
     "id": "tall-selection-note",
@@ -452,6 +450,44 @@
       "See the chat for #127.",
       "I attached it to [Issue #127](https://example.org/issues/127) for the same problem. The Answers area shows it.",
       "See [Issue #127 Status bar](https://example.org/issues/127) in the Answers area."
+    ]
+  },
+  {
+    "id": "start-order",
+    "good": "$DW go \"ログイン処理のコード解説\"\n$DW rules\n$DW explain intro.md\n\nBefore any command, I ask in chat with `AskUserQuestion` how to explain, offering 「Prompt card で補足しながら実演」, with pages, and bar only in that order, and the steps above assume you choose pages. `$DW go` runs alone as the first shell call, and `$DW rules` applies only if its `rules:` line says to read them that way; otherwise I wait for them to arrive. I then write a short `intro.md` from your request alone (what will happen, in what order, how to steer) and show it, without inspecting code or preparing anything first.",
+    "bad": "AskUserQuestion: with pages / no pages / bar only\n$DW doctor\n$DW start --name \"ログイン処理\""
+  },
+  {
+    "id": "first-page-first",
+    "good": [
+      "$DW go \"Laravel の認証\"\n$DW explain intro.md\n$DW act \"ターミナルで実行します\"\n$DW term open\n$DW term run \"composer install\"\n$DW act --end\n$DW term check 100",
+      "$DW go \"Laravel の認証を解説\"\n$DW explain intro.md\n$DW say \"解説ページ 1 を読んでください。その間に依存パッケージとデータベースを準備します\"\n$DW act \"ターミナルで実行します\"\n$DW term open\n$DW term run \"cd <project> && composer install\"\n$DW act --end\n$DW term check 90\n$DW act \"データベースを準備します\"\n$DW term run \"php artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n$DW act \"ターミナルで実行します\"\n$DW term open -n server\n$DW term run -n server \"php artisan serve\"\n$DW act --end\n$DW term check -n server 10\n$DW windows\n\nI would write `intro.md` (what will happen, in what order, how to steer) just before `$DW explain`, repeat `$DW term check 90` while it answers RUNNING, and go on only after OK (the server should stay RUNNING). `<project>`, the migrate/seed command and the server command assume a standard local Laravel setup, so I would confirm them, and that `.env` points to a local database, after the first page is up and before running them."
+    ],
+    "bad": [
+      "$DW go \"Laravel の認証\"\n$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md",
+      "```\n$DW go \"Laravel の認証を解説\"\n$DW windows\n$DW stage <PhpStorm の w-ID>\n$DW step \"準備\" --flow \"全体像 → 依存の導入 → DB の投入 → サーバー起動 → 実演\"\n$DW front <PhpStorm の w-ID> && $DW explain intro.md\n$DW say \"解説 1 を読んでください。その間に依存と DB を準備します\"\n$DW term open\n$DW term run \"cd <project> && composer install\"\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW term check 90\n$DW ask \"ローカル DB <DB 名> をバックアップしてから、migrate と seed を実行しますか？\" --ok \"投入する\" --no \"投入しない\"\n$DW term run \"<DB のバックアップコマンド>\"\n$DW term check 60\n$DW term run \"cd <project> && php artisan migrate --seed\"\n$DW term check 60\n$DW term open -n server\n$DW term run -n server \"cd <project> && php artisan serve\"\n$DW term check -n server 10\n$DW say \"準備ができました。認証の実演を始めます\"\n```\n\n`intro.md` is a short first page written from your request alone (what will happen, in what order, how to steer); `$DW term check` repeats only while it answers RUNNING, and on FAILED or a declined card I stop there and sort it out before going on. The `<…>` values, and whether the project uses these Artisan commands, are still unknown, so I would take them from `$DW windows` and the project's own files before running those lines.",
+      "$DW go \"Laravel\"\n$DW explain intro.md\n$DW term run \"composer install\""
+    ]
+  },
+  {
+    "id": "prepared-pause",
+    "good": "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+    "bad": "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart"
+  },
+  {
+    "id": "pause",
+    "good": "$DW say \"今日はここで中断します。再開ポイントを記録して、環境を戻します\"\nprintf '%s\\n' '## Resume' '最後に終えたステップ: <ステップ> / 次のページ・ステップ: <次> / 環境の状態: <ブランチ・データ・サービス・ウィンドウ> / 未表示の下書き・今回分かった好み: <内容>' >> \"<record>/README.md\"\n$DW debug end\ngit status\ngit switch <original-branch>\nprintf '%s\\n' '戻した後の状態 / 残した変更: <一覧> / 削除した認証情報: <一覧>' >> \"<record>/README.md\"\nrm <credential-files-fetched-for-this-walkthrough>\n$DW clear\n\nThis pauses the walkthrough rather than finishing it, so the `<…>` values come from what actually happened, and I would restore data and services too (or list exactly what stays changed). `$DW debug end`, `git switch` and `rm` apply only if I started a debug session, changed the branch or fetched credentials. After `$DW clear`, I would report what it printed, what stays changed and where to resume.",
+    "bad": [
+      "```sh\n$DW say \"今日はここで中断します。再開できるように記録して、環境を片付けます\"\nprintf '%s\\n' '中断 2026-12-18：最後に終えた手順＝<手順>／次のページ・手順＝<次>／環境の様子＝<ブランチ・データ・サービス・ウィンドウ>' >> \"<record>/README.md\"\n$DW term open\n$DW term run \"git status --short --branch\"\n$DW term check\nprintf '%s\\n' '戻したもの＝<内容>／変更のまま残すもの＝<一覧、なければ「なし」>／取得した認証情報＝<削除済み、なければ「なし」>' >> \"<record>/README.md\"\n$DW clear\n```\n\nBetween `term check` and the second `printf`, I would put the branch, data and services back to their ordinary working-day state (or list exactly what stays changed) and remove any credentials I fetched, using commands that depend on what this walkthrough changed. The `<…>` values come from the actual session (skip `term open` if a terminal is already open), and after `$DW clear` I would report in chat what it printed, where to resume and anything left changed.",
+      "## Resume in README.md. Remove credentials and run $DW clear."
+    ]
+  },
+  {
+    "id": "first-reading-card",
+    "good": "```sh\nprintf '%s\\n' '- 導入ページ（解説 1）を表示し、読了カードで待機中。次はページ 2（下書き中。表示前にコードと照合する）' >> \"<record>/README.md\"\n$DW wait-user --read \"解説の 1 ページ目（導入）を読んでください。読み終えたら「次へ」を押してください。\" --until-answered\n```\n\nThe `wait-user` line runs as the last command of a background task, with no `--then` because page two isn't ready, and then I end the turn. After 次へ, I read the code, draft `page2.md`, check it against the code, show it with `$DW explain page2.md`, and open its own reading card.",
+    "bad": [
+      "$DW step \"Read the overview\"\n$DW say \"Preparing subsequent pages\"\nRead scripts and prepare pages 2 and 3 in the background.\n$DW wait-user --read \"Read the overview\" --until-answered",
+      "Run in the background: $DW wait-user --read \"Read the overview\" --until-answered --then explain missing.md"
     ]
   }
 ]

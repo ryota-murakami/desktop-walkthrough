@@ -333,6 +333,28 @@ extension ActingCheck {
             expect.equal(exists(notePath), true, "the Note's own file")
         }
 
+        // Value: protects=issue 80: dw pause can tell whether the Note fits without scrolling;
+        //   fails_when=a clipped Note says whole or a short Note says cut;
+        //   seam=the actual Note panel and receipt; no_claim=horizontal scrolling or folded steps
+        report.test("W241", "the Note reports whether all its text fits vertically") { expect in
+            // Arrange
+            clearNotes()
+            defer { clearNotes() }
+
+            // Act and assert on each fresh Note, matching the specific receipt.
+            for (id, height, fits) in [("short", 80, true), ("long", 4000, false)] {
+                plainNote(id, seq: height, title: id, height: height)
+                expect.equal(noteOpen(id, rows: 1), true, "open \(id)")
+                let reported = reach(within: 3) {
+                    guard let data = FileManager.default.contents(atPath: noteShownPath),
+                          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          object["id"] as? String == id else { return false }
+                    return object["whole"] as? Bool == fits
+                }
+                expect.equal(reported, true, "whole is \(fits) for \(id)")
+            }
+        }
+
         // Value: protects=issue 80: the frame dw note prints is the one the Note rests at, so the agent points at the
         //   Note without a screenshot: the first frame note-shown.json holds for a Note equals the panel's frame one
         //   second later, for a Note that opens the panel and for a longer one that takes its place. The pages are

@@ -9,6 +9,8 @@
 #   doctor                         check agent-desktop install, permissions, tools
 #   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
 #                                  by itself: the list and the last hand-over, or with NAME the text of one file
+#   build [--background]           prepare the HUD and the Explainer libraries before the first request
+#   go NAME                        start a record or restore it and check the environment in the background
 #   start [--name NAME]            build + launch the HUD, start an agent-desktop session, report the environment;
 #                                  the walkthrough is recorded under ~/.config/desktop-walkthrough/walkthroughs/NAME
 #   resume NAME                    take up a paused walkthrough: start, keep recording into NAME, and put its pages
@@ -67,6 +69,10 @@
 #                                  file opened, the selection reads back otherwise, the keyboard stays in the editor,
 #                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
+#   pause SESSION --at FILE:LINE --title TEXT --meaning FILE [--first] [--no-page]
+#                                  resume unless --first, wait for a watched Pause there, show it without taking focus
+#   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
+#                                  run one prepared command on 次へ while this card still owns the wait
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
 #                                  (it ends with 77 when its card is gone: another dw start, dw end or a newer card)
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
@@ -131,6 +137,17 @@
 set -u
 
 SKILL_DIR="${SKILL_DIR:-${DW_SKILL_DIR:-$(cd "$(dirname "$0")/.." && pwd)}}"
+# shellcheck source=/dev/null
+source "$SKILL_DIR/scripts/tools" || exit 1
+# Keep shell calls on the same path as the checks, also when a GUI app launches dw.
+jq() { "$JQ_BIN" "$@"; }
+agent-desktop() { "$AGENT_DESKTOP_BIN" "$@"; }
+swiftc() { "$SWIFTC_BIN" "$@"; }
+python3() { "$PYTHON_BIN" "$@"; }
+pgrep() { "$PGREP_BIN" "$@"; }
+ssh() { "$SSH_BIN" "$@"; }
+agy() { "$AGY_BIN" "$@"; }
+
 DW_HOME="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
 BRIDGE="$DW_HOME/bridge"
 HUD_BIN="$DW_HOME/bin/StatusHUD"
@@ -144,7 +161,7 @@ RECORDS="$DW_CONFIG/walkthroughs"
 mkdir -p "$BRIDGE" "$DW_HOME/bin" "$DW_HOME/term"
 
 die() { echo "dw: $*" >&2; exit 1; }
-need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed"; }
+need() { [ -x "$1" ] && [ -f "$1" ] || die "missing executable: $1 (check scripts/tools)"; }
 
 # agent-desktop bound to the walkthrough session (the session is what draws the cursor overlay)
 ad() {
@@ -291,6 +308,8 @@ timing_begin() {
   chmod 700 "$TIMING" 2>/dev/null || true
   ( umask 077; timing_tag "$2" "$3" > "$TIMING/walkthrough" ) 2>/dev/null || true
   timing_mark dw.start "" "$1"
+  # Include the work that preceded this log, with the same time as dw.start.
+  timing_command_begin "$1"
 }
 
 # Move the log into the record of the walkthrough it belongs to (<record>/timing/<when it began>, with -2, -3…
@@ -585,15 +604,17 @@ DW_ACT_CONTEXT=""
 # then dropped when the message was sent). Stop still ends it. Called by cmd_say, cmd_step, cmd_explain, and by
 # cmd_note without --code (with --code it sends keys to the IDE and takes the whole gate)
 stop_gate() {
+  prepared_step_gate
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   return 0
 }
 
 gate() {
+  prepared_step_gate
   local waited=0 limit="${DW_GATE_WAIT:-100}"
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   # Snapshot inbox size at gate entry so a message sent between later looks ends the command (exit 75)
-  DW_GATE_INBOX_SIZE=$(file_size "$BRIDGE/inbox.jsonl")
+  DW_GATE_INBOX_SIZE=${DW_INBOX_BASE:-$(file_size "$BRIDGE/inbox.jsonl")}
   # A new focus change ends the demonstration. Waiting here would act on a past approval.
   if [ -n "$DW_DEMONSTRATION" ]; then yield_to_user; return 0; fi
   # A flag left by a HUD that is gone is stale, so only a live HUD can make the agent wait
@@ -619,6 +640,7 @@ gate() {
 # hundreds of milliseconds to seconds, and a user who starts typing or sends a message meanwhile must
 # not lose focus or have another action run before the agent reads what they wrote.
 yield_to_user() {
+  prepared_step_gate
   if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
   # As in gate(): a flag left by a HUD that is gone is stale
   if hud_alive && [ -f "$DW_HOME/typing" ]; then
@@ -697,21 +719,8 @@ publish_line_end_offset() {
   [ ! -e "$2" ] && [ ! -L "$2" ]
 }
 
-# Locate Node even when invoked from a minimal GUI PATH (matches scripts/agy-hook).
-find_node() {
-  local candidate
-  if candidate=$(command -v node 2>/dev/null); then
-    printf '%s' "$candidate"
-    return 0
-  fi
-  for candidate in /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.vite-plus/bin/node" "$HOME/.volta/bin/node"; do
-    if [ -x "$candidate" ]; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
+# The debug and inbox commands both run Node from scripts/tools.
+find_node() { [ -x "$NODE_BIN" ] && printf '%s' "$NODE_BIN"; }
 
 # Execute "$@" while holding kernel flock(2) on $BRIDGE/bridge.lock with an optional lock wait
 # timeout in seconds ($1; 0 = wait indefinitely, >0 = exit 75 if the lock is not acquired in time).
@@ -1826,24 +1835,28 @@ cmd_act() {
   cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
 }
 
+# Both the dispatcher and a new reading card check whether this Note would use the keyboard.
+# Skip labels and other values that happen to say "--code", just as cmd_note does.
+note_opens_code() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --code) return 0 ;;
+      --title|--anchor|--width|--in|--match|--step|--replace|--place|--planned|--step-key|--step-expect)
+        shift ;;
+    esac
+    shift || return 1
+  done
+  return 1
+}
+
 # Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
 # of agent-desktop are exempt, and --headed in either position always requires the display.
 check_demonstration() {
   local word
   case "${1:-}" in
-    ask|wait-user|watch-inbox|gate) end_demonstration; return ;;
+    ask|wait-user|watch-inbox|gate|pause) end_demonstration; return ;;
     front|click-xy|press|focus-chat|code|layout|stage) ;;
-    note)
-      # Skip the values cmd_note consumes, so a title of "--code" never asks to take the Mac.
-      while [ "$#" -gt 0 ]; do
-        case "$1" in
-          --code) break ;;
-          --title|--anchor|--width|--in|--match|--step|--replace|--place|--planned|--step-key|--step-expect)
-            shift ;;
-        esac
-        shift || return 0
-      done
-      [ "$#" -gt 0 ] || return 0 ;;
+    note) note_opens_code "$@" || return 0 ;;
     term) case "${2:-}" in open|run|close) ;; check) end_demonstration; return ;; *) return 0 ;; esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
       end) debug_has_browser || return 0 ;; *) return 0 ;; esac ;;
@@ -1902,6 +1915,10 @@ take_ask_answer() {
     # The wait is over: what follows (the answer's own work) is dw again
     timing_user_back
     if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; fi
+    if [ -n "${has_step:-}" ]; then
+      run_prepared_step "${next_step[@]}"
+      exit $?
+    fi
     exit 0
   fi
   journal "  → 「${no_label}」"
@@ -1935,6 +1952,7 @@ playground_reminder() {
 # Remove ask-waiter if it still holds this dw's own line (ASK_WAITER_LINE, set by cmd_ask): a dw that opened
 # a card after this one wrote its own line there, and the HUD counts that dw as the waiter of its card
 release_ask_waiter() {
+  finish_prepared_step
   [ -n "${ASK_WAITER_LINE:-}" ] || return 0
   # Under the lock a dw publishes its card and its line under: looked at without it, the line could be another dw's by
   # the time it is removed, and that dw's answer would go to the session as one nobody waited for. A lock that cannot
@@ -1987,10 +2005,88 @@ publish_ask_waiter() {
   ASK_WAITER_LINE="$$ $1"
 }
 
+# The waiter owns a prepared step only while the same walkthrough and card own the wait.
+# A press removes ask.json. The waiter line survives that press, but not a replacement card.
+prepared_step_status() {
+  local owner="" generation=""
+  { IFS= read -r owner < "$DW_HOME/ask-waiter"; } 2>/dev/null || true
+  { IFS= read -r generation < "$BRIDGE/watch.gen"; } 2>/dev/null || true
+  if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] ||
+     { [ -f "$DW_HOME/ask.json" ] && ! ask_names "${owner#* }"; }; then return 77; fi
+  stop_on && return 130
+  if hud_alive && [ -f "$DW_HOME/typing" ]; then return 75; fi
+  if [ "$(file_size "$BRIDGE/inbox.jsonl")" != "$DW_INBOX_BASE" ]; then return 76; fi
+  return 0
+}
+
+# Explain why a step did not start. A stopped child may have acted already.
+prepared_step_error() {
+  local reason
+  case "$1" in
+    77) reason='⏭ superseded (newer card, another walkthrough or dw end)' ;;
+    130) reason='⏹ stopped by the user' ;;
+    75) reason='✍️ the user is typing in the HUD' ;;
+    76) reason='✍️ a new HUD message arrived' ;;
+    *) return "$1" ;;
+  esac
+  echo "$reason: the --then step ${2:-did not run}." >&2
+  return "$1"
+}
+
+# Used by the child at each gate. An ordinary command does not inherit a previous waiter.
+prepared_step_gate() {
+  [ -n "${DW_WAIT_OWNER:-}" ] || return 0
+  prepared_step_status || exit $?
+}
+
+# The step and its helpers run in their own process group. Stop can interrupt an IDE wait,
+# including a backend which still has many seconds left before the end of its timeout.
+finish_prepared_step() {
+  [ -n "${prepared_pid:-}" ] || return 0
+  if kill -0 "$prepared_pid" 2>/dev/null; then
+    local attempt
+    kill -TERM -- "-$prepared_pid" 2>/dev/null || kill -TERM "$prepared_pid" 2>/dev/null
+    # Give the prepared command time to run its cleanup. A helper ignoring TERM must
+    # neither hold Stop beyond 500 ms nor publish a result after the card changed.
+    for attempt in 1 2 3 4; do
+      if ! kill -0 -- "-$prepared_pid" 2>/dev/null && ! kill -0 "$prepared_pid" 2>/dev/null; then break; fi
+      /bin/sleep 0.025
+    done
+    # Only this command has its own process group. It can still contain a helper
+    # after its leader exits. Before setpgid the leader is the only possible child.
+    if kill -0 -- "-$prepared_pid" 2>/dev/null; then
+      kill -KILL -- "-$prepared_pid" 2>/dev/null || true
+    elif kill -0 "$prepared_pid" 2>/dev/null; then
+      kill -KILL "$prepared_pid" 2>/dev/null || true
+    fi
+    wait "$prepared_pid" 2>/dev/null || true
+  fi
+  if [ "$(read_trimmed "$BRIDGE/acting")" = "$prepared_pid" ]; then rm -f "$BRIDGE/acting"; fi
+  prepared_pid=""
+}
+
+# Pass argv directly to one dw command. The parent's baseline predates even a very fast reply.
+run_prepared_step() {
+  local result=0
+  prepared_step_status || { prepared_step_error "$?"; return $?; }
+  DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
+    perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" &
+  prepared_pid=$!
+  printf '%s\n' "$prepared_pid" > "$BRIDGE/acting.$$" && mv -f "$BRIDGE/acting.$$" "$BRIDGE/acting"
+  while kill -0 "$prepared_pid" 2>/dev/null; do
+    prepared_step_status || { result=$?; break; }
+    sleep 0.05
+  done
+  if [ "$result" = 0 ]; then wait "$prepared_pid"; result=$?; fi
+  finish_prepared_step
+  if [ "$result" != 0 ]; then prepared_step_error "$result" 'was interrupted'; return $?; fi
+}
+
 # A yes/no approval answered with one click on the HUD. After a timeout (75) or a HUD message (76),
 # an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
 # With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
+  local next_step=() has_step="" prepared_pid="" DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -2005,11 +2101,34 @@ cmd_ask() {
       # For a wait that runs as a background task: no time limit of its own. It ends with the answer, a message
       # from the HUD, stop, or a HUD that stays gone, and wakes the agent only then
       --until-answered) endless=1; shift ;;
+      --then)
+        shift
+        case "$kind:${1:-}" in
+          wait-user:pause|wait-user:note|wait-user:explain) has_step=1 ;;
+        esac
+        # 次へ cannot authorize keyboard input. Reject this before publishing an unusable card.
+        if [ "${1:-}" = note ] && note_opens_code "$@"; then
+          echo 'dw wait-user: --then note cannot open code. Fix: after the wait, run dw act before dw note --code.' >&2
+          return 2
+        fi
+        local flag
+        for flag in "$@"; do
+          case "$flag" in --clear|--clear-code|--rebuild|--hide|--show|--then) has_step="" ;; esac
+        done
+        if [ -z "$has_step" ]; then
+          printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$*" >&2
+          return 2
+        fi
+        next_step=("$@"); break ;;
       # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
       --step)   of_step=1; shift ;;
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
+  if [ -n "$has_step" ] && { [ "$reading" != true ] || [ "$text" = --wait ]; }; then
+    echo "dw wait-user: --then needs a new reading card. Fix: use --read before --then." >&2
+    return 2
+  fi
   # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
   # their own editor). Applied once every flag is read, so --ok wins and each --button comes after them,
   # whatever their order
@@ -2034,12 +2153,15 @@ cmd_ask() {
       | "ステップ \($n)" + (if $all >= $done and $all > 0 then "/\($all)" else "" end)
         + "「\([.steps[] | select(.n == $n) | .name][0])」のメモを読んでください"' <<< "$run")${text:+ $text}"
   fi
+  if [ -n "$has_step" ] && stop_on; then prepared_step_error 130; return 130; fi
   [ -n "$text" ] || die "usage: dw $kind \"<text>\" | dw $kind --wait"
   stop_on && { echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; }
   hud_alive || { echo "❓ the HUD is not running: ask in the chat instead" >&2; exit 3; }
   # Capture the inbox baseline BEFORE publishing ask.json or ask-waiter so feedback clicked as soon
   # as the card appears is detected (and tests waiting on ask-waiter can append safely).
   inbox_size=$(file_size "$BRIDGE/inbox.jsonl")
+  DW_WAIT_GENERATION=$(read_trimmed "$BRIDGE/watch.gen")
+  DW_INBOX_BASE="$inbox_size"
   if [ "$text" = "--wait" ]; then
     card=$(cat "$DW_HOME/ask.json" 2>/dev/null)
     id=$(printf '%s' "$card" | jq -r '.id // empty' 2>/dev/null)
@@ -2111,6 +2233,7 @@ cmd_ask() {
     [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" != "$id" ] || publish_ask_waiter "$id"
     release_lock 4
   fi
+  DW_WAIT_OWNER="${ASK_WAITER_LINE:-}"
   trap 'release_ask_waiter finished' EXIT
   # The card is published. Until the answer, a stop or the time limit, the user is reading and that time is
   # not dw's. --wait that already took an answer has exited above, so this wait is one that has not ended.
@@ -2118,6 +2241,15 @@ cmd_ask() {
   timing_user_away
   start_ms=$(now_ms)
   while :; do
+    if [ -n "$has_step" ]; then
+      local why=0
+      prepared_step_status || why=$?
+      if [ "$why" != 0 ]; then
+        if [ "$why" = 130 ] && ask_names "$id"; then rm -f "$DW_HOME/ask.json"; fi
+        timing_user_back
+        prepared_step_error "$why"; exit $?
+      fi
+    fi
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
     # A typed message or ⏹ wins over the pending question
     if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; timing_user_back; exit 130; fi
@@ -2305,7 +2437,7 @@ cmd_watch_inbox() {
     fi
   fi
   [ -f "$AGY_BRIDGE_DIST" ] || die "watch-inbox: bridge bundle missing at $AGY_BRIDGE_DIST (run pnpm build)"
-  node_bin=$(find_node) || die "watch-inbox: node is required but was not found on PATH"
+  node_bin=$(find_node) || die "watch-inbox: missing executable: $NODE_BIN (check scripts/tools)"
 
   start_ts=$(date +%s)
   while true; do
@@ -2935,27 +3067,57 @@ highlight.js|https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/highli
 highlight-http.js|https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/languages/http.min.js|b09b4afc1ce71f37f4434baccae5800e0812c6eb1db2cb8978fe9e4d668f45a6
 highlight.css|https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/styles/github-dark.min.css|9f208d022102b1d0c7aebfecd8e42ca7997d5de636649d2b31ea63093d809019"
 
+# Fast hook check for an existing installation. explain_vendor still verifies every digest.
+vendor_present() {
+  local name
+  while IFS='|' read -r name _; do
+    [ -z "$name" ] || [ -s "$EXPLAIN/vendor/$name" ] || return 1
+  done <<LIST
+$EXPLAIN_VENDOR
+LIST
+}
+
 sha256_of() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 
+# A Note and a page can follow in the same second. Hash the complete set in one process,
+# on every use, so a modified file with the original timestamp still triggers a repair.
+vendor_verified() {
+  perl -MDigest::SHA -e '
+    my $dir = shift;
+    while (<STDIN>) {
+      chomp;
+      next if $_ eq "";
+      my ($name, $url, $want) = split /\|/;
+      my $path = "$dir/$name";
+      exit 1 unless -f $path && !-l $path;
+      open my $input, "<:raw", $path or exit 1;
+      exit 1 unless Digest::SHA->new(256)->addfile($input)->hexdigest eq $want;
+    }
+  ' "$EXPLAIN/vendor" <<<"$EXPLAIN_VENDOR"
+}
+
 # Make sure every library is present and matches its digest; say which ones are not
-explain_vendor() {
+explain_vendor() (
   local name url sum target
-  mkdir -p "$EXPLAIN/vendor"
+  vendor_verified && return 0
+  mkdir -p "$EXPLAIN/vendor" || return 1
+  # SessionStart and a page can discover the same missing file. Only one repairs it.
+  hold_lock "$EXPLAIN/.vendor-lock" 3 120 || return 1
   while IFS='|' read -r name url sum; do
     [ -n "$name" ] || continue
     target="$EXPLAIN/vendor/$name"
-    [ "$(sha256_of "$target")" = "$sum" ] && continue
-    curl -sfL --max-time 60 "$url" -o "$target.part" 2>/dev/null
-    if [ "$(sha256_of "$target.part")" = "$sum" ]; then
-      mv "$target.part" "$target"
+    [ ! -L "$target" ] && [ -f "$target" ] && [ "$(sha256_of "$target")" = "$sum" ] && continue
+    curl -sfL --max-time 60 "$url" -o "$target.part.$$" 2>/dev/null
+    if [ "$(sha256_of "$target.part.$$")" = "$sum" ]; then
+      mv "$target.part.$$" "$target"
     else
-      rm -f "$target.part" "$target"
+      rm -f "$target.part.$$" "$target"
       echo "dw: note: could not fetch $name (or its digest changed): pages fall back to plain text or diagram sources" >&2
     fi
   done <<LIST
 $EXPLAIN_VENDOR
 LIST
-}
+)
 
 # What the reader marked as read, for the agent: one line per page, then the notes and achievements.
 # The HUD keeps it in progress.json (hud/Reading.swift)
@@ -3430,7 +3592,7 @@ code_git() {
   local dir="$1" limit
   shift
   limit=$(code_positive_seconds "${DW_CODE_GIT_WAIT:-5}" 5)
-  code_limited "$limit" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git -C "$dir" "$@" 2>/dev/null </dev/null
+  code_limited "$limit" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none "$GIT_BIN" -C "$dir" "$@" 2>/dev/null </dev/null
 }
 
 # Whether the clone in FOLDER was made with a filter: git records the remote that holds the rest as
@@ -3446,7 +3608,7 @@ code_ssh_host_is_github() {
   case "$host" in ''|-*|*[[:space:]]*) return 1 ;; esac
   lower=$(printf '%s' "$host" | LC_ALL=C tr 'A-Z' 'a-z')
   if [ "$lower" = github.com ] || [ "$lower" = ssh.github.com ]; then return 0; fi
-  command -v ssh >/dev/null 2>&1 || return 1
+  [ -x "$SSH_BIN" ] || return 1
   if [ -n "${DW_SSH_CONFIG:-}" ]; then
     resolved=$(ssh -F "$DW_SSH_CONFIG" -G "$host" 2>/dev/null | awk 'tolower($1) == "hostname" { print tolower($2); exit }')
   else
@@ -3608,7 +3770,7 @@ code_gh_commit_exists() {
   fi
   [ -z "${CODE_GH_STOPPED:-}" ] || return 1
   endpoint="repos/$(printf '%s' "$owner" | code_encode)/$(printf '%s' "$repo" | code_encode)/commits/$(printf '%s' "$ref" | code_encode)"
-  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com gh api "$endpoint" >/dev/null 2> "$err" </dev/null
+  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com "$GH_BIN" api "$endpoint" >/dev/null 2> "$err" </dev/null
   case $? in
     0)   printf '%s\tyes\n' "$key" >> "$CODE_WORK/gh-commits.tsv"; return 0 ;;
     124) CODE_GH_STOPPED=1; printf '%s\ttimeout\n' "$key" >> "$CODE_WORK/gh-commits.tsv"; return 2 ;;
@@ -3625,12 +3787,12 @@ code_read_gh() {
   if [ -n "${CODE_GH_STOPPED:-}" ]; then
     CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0
   fi
-  if ! command -v gh >/dev/null 2>&1; then
+  if [ ! -x "$GH_BIN" ]; then
     CODE_STATUS=unread; CODE_REASON="no local clone, and gh is not installed"; return 0
   fi
   # Every segment of the path and the ref percent-encoded: the endpoint holds nothing but what they name
   endpoint="repos/$(printf '%s' "$owner" | code_encode)/$(printf '%s' "$repo" | code_encode)/contents/$(printf '%s' "$path" | code_encode)?ref=$(printf '%s' "$ref" | code_encode)"
-  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com gh api "$endpoint" > "$out" 2> "$err" < /dev/null
+  code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com "$GH_BIN" api "$endpoint" > "$out" 2> "$err" < /dev/null
   case $? in
     0) ;;
     124) CODE_GH_STOPPED=1; CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0 ;;
@@ -3872,6 +4034,7 @@ explain_code_run() {
   fi
   trap 'rm -rf "$CODE_WORK"' EXIT
   CODE_GEN=$(code_gen)
+  [ -z "${RESTORE_GEN:-}" ] || [ "$CODE_GEN" = "$RESTORE_GEN" ] || return 0
   deadline="${CODE_DEADLINE:-$(code_deadline_now)}"
   printf '%s\n' "$links" > "$CODE_WORK/links.tsv"
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
@@ -4186,6 +4349,9 @@ cmd_explain() {
       rm -f "$staged"
       die "page $page no longer holds this Pause: leaving the page as it is"
     fi
+  fi
+  if [ -n "${DW_WAIT_OWNER:-}" ]; then
+    prepared_step_status || { local cancelled=$?; rm -f "$staged"; release_lock 7; return "$cancelled"; }
   fi
   if ! mv "$staged" "$md"; then rm -f "$staged"; die "the page could not be written to $md: page $n stays as it was"; fi
   # Title: the one given, else the first level-1 heading the HUD shows, else the page number
@@ -4670,6 +4836,9 @@ cmd_note() {
   # The run is written once the page and the Note's file are ready, and they are put in place once the run is
   # written: a step the run could not take shows no Note that counts it. The HUD loads the page when the Note's
   # file changes, so that file goes last
+  if [ -n "${DW_WAIT_OWNER:-}" ]; then
+    prepared_step_status || { local cancelled=$?; rm -f "$page.part" "$json.part"; release_lock 5; return "$cancelled"; }
+  fi
   if [ -n "$step" ] && ! steps_commit "$run" "$step_n" "$md"; then
     rm -f "$page.part" "$json.part"; release_lock 5; return 1
   fi
@@ -4772,14 +4941,44 @@ code_title_shows() {
   return 1
 }
 
-# The HUD's program, built first when it is missing or older than a source: dw code runs its windowless modes
-# (StatusHUD --editor-state, --selection-band). An older build would take the mode for no state folder and
-# start a HUD on the real one
-hud_binary() {
-  if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
-    need swiftc
-    swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || return 1
+# Sessions on this Mac share the HUD binary. Skip the lock when no source changed.
+hud_current() {
+  local source
+  [ -x "$HUD_BIN" ] || return 1
+  for source in "$SKILL_DIR"/hud/*.swift; do [ ! "$source" -nt "$HUD_BIN" ] || return 1; done
+}
+
+# A launch and both SessionStart hooks can race. Recheck after the other compiler finishes,
+# then replace the binary in one rename. The previous HUD survives an interrupted build.
+hud_build() (
+  hud_current && return 0
+  hold_lock "$DW_HOME/build.lock" 5 120 || return 3
+  hud_current && return 0
+  local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$"
+  trap 'rm -f "$part"' EXIT
+  if ! swiftc -O -target arm64-apple-macos15.0 -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
+     ! mv -f "$part" "$HUD_BIN" 2>>"$log"; then
+    { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
+    printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2
+    return 3
   fi
+)
+
+# Start before the first request. Never leave a child's pipes connected to the hook.
+cmd_build() {
+  if [ "$#" = 1 ] && [ "$1" = --background ]; then
+    if hud_current && vendor_present; then return 0; fi
+    nohup "$SKILL_DIR/scripts/dw" build </dev/null >"$DW_HOME/build.log" 2>&1 &
+    return 0
+  fi
+  if [ "$#" != 0 ]; then echo "usage: dw build [--background]" >&2; return 2; fi
+  hud_build || return 3
+  explain_vendor
+}
+
+# The HUD's windowless modes share the binary used for a launch.
+hud_binary() {
+  hud_build || return 3
   printf '%s' "$HUD_BIN"
 }
 
@@ -5129,7 +5328,7 @@ debug_node() {
 # standard output, a failure as "dw: DEBUG_<CODE> …" on standard error; the status is its own
 debug_run() {
   local node
-  node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer on PATH (node --version says which one runs)" >&2; return 1; }
+  node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer at $NODE_BIN (check scripts/tools)" >&2; return 1; }
   [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the skill folder" >&2; return 1; }
   DW_DEBUG_STATE_DIR="$DEBUG_HOME" "$node" "$DEBUG_DIST" "$@"
 }
@@ -5550,10 +5749,13 @@ debug_show() {
     rm -rf "$scratch"; return 1
   fi
   n=$(jq -r '.n' <<< "$shown"); file=$(jq -r '.shownFile' <<< "$shown"); line=$(jq -r '.line' <<< "$shown")
+  if [ -n "${pause_expected:-}" ] && ! pause_place "$name" "$file:$line" "$pause_expected"; then
+    rm -rf "$scratch"; return 4
+  fi
   # Reading the IDE took a while: a stop pressed, or a message sent, meanwhile ends the command before a
   # picture is kept (measured against what the gate saw at the start, so that message is not passed over)
   ( yield_to_user ); part=$?
-  case "$part" in 75|130) rm -rf "$scratch"; return "$part" ;; esac
+  case "$part" in 75|76|77|130) rm -rf "$scratch"; return "$part" ;; esac
   # Only the page holds the picture: without a page none is taken (it would lie in the record unseen)
   [ -n "$no_shot" ] || [ -n "$no_page" ] || picture=$(debug_picture "$n" "$shot" "$name")
   # The Pause is a step of the section's run (issue 81): its name the title, its place the paused line. The run with
@@ -5592,7 +5794,7 @@ debug_show() {
     # The picture and the Markdown took a moment: what the user sent meanwhile is seen here, before
     # dw explain's own gate takes a new measure of the inbox
     ( yield_to_user ); part=$?
-    case "$part" in 75|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
+    case "$part" in 75|76|77|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
     debug_page_for_readers "$scratch" || { debug_drop_picture "$picture"; rm -rf "$scratch"; return 1; }
     # Keep the number and build assigned under the page lock. Another writer may correct the same page.
     (
@@ -5602,7 +5804,7 @@ debug_show() {
     ); part=$?
     # The gate ended it (the user sent a message or is still typing, 75; the stop button, 130): nothing more
     # is shown and no Pause is journaled, as for any command the gate ends
-    case "$part" in 75|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
+    case "$part" in 75|76|77|130) debug_drop_picture "$picture"; rm -rf "$scratch"; return "$part" ;; esac
     # dw explain failed: when it made no page that holds the picture (its text did not pass), the picture
     # goes; a page that was written (the HUD closed, the record not written) keeps it
     [ "$part" = 0 ] || [ -z "$picture" ] || grep -rqsF "$picture" "$EXPLAIN/pages" || debug_drop_picture "$picture"
@@ -5622,7 +5824,7 @@ debug_show() {
       width=$(jq -r '.note.width' "$DEBUG_HOME/layout.json" 2>/dev/null)
     fi
     ( yield_to_user ); part=$?
-    case "$part" in 75|130) rm -rf "$scratch"; return "$part" ;; esac
+    case "$part" in 75|76|77|130) rm -rf "$scratch"; return "$part" ;; esac
     note_before=$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)
     if [ -z "$no_step" ]; then
       ( cmd_note "$scratch/note.md" --title "$title" ${anchor:+--anchor "$anchor"} ${width:+--width "$width"} \
@@ -5630,7 +5832,7 @@ debug_show() {
     else
       ( cmd_note "$scratch/note.md" --title "$title" ${anchor:+--anchor "$anchor"} ${width:+--width "$width"} ); part=$?
     fi
-    case "$part" in 75|130) rm -rf "$scratch"; return "$part" ;; esac
+    case "$part" in 75|76|77|130) rm -rf "$scratch"; return "$part" ;; esac
     # The Note could not add the step its page lists: the page is shown again without the list, so that the
     # record does not count a step the run never got
     if [ -z "$no_step" ] && [ "$part" != 0 ] && [ -n "$page_n" ] && [ -n "$page_build" ] \
@@ -5648,7 +5850,9 @@ debug_show() {
     case "$note_now" in
       "$note_before"|"") ;;
       # Session and Note id on the first line, the place alone on the second: a file's name keeps every byte
-      *-"$$"-*) ( umask 077; printf '%s %s\n%s\n' "$name" "$note_now" "$file:$line" > "$DEBUG_HOME/note-pause" ) ;;
+      *-"$$"-*)
+        pause_note_id="$note_now"
+        ( umask 077; printf '%s %s\n%s\n' "$name" "$note_now" "$file:$line" > "$DEBUG_HOME/note-pause" ) ;;
     esac
     [ "$part" = 0 ] || [ "$status" != 0 ] || status=$part
   fi
@@ -5817,6 +6021,65 @@ debug_end() {
   return "$status"
 }
 
+# A prepared explanation is for one line only. Check the wait result, then check again
+# when debug_show has read the current frame: the user may have resumed in the meantime.
+pause_place() {
+  [ "$2" = "$3" ] && return 0
+  printf 'dw pause %s: paused at %s, expected %s; no Note shown.\nFix: write the Note for %s, or dw pause %s --first --at … again.\n' "$1" "$2" "$3" "$2" "$1" >&2
+  return 4
+}
+
+# A frontend step may stop in another watched session. Use the paused session, and
+# check the receipt for this Note alone. The folded rows and horizontal scrolling do not count.
+cmd_pause() {
+  local name="${1:-}" at="" title="" meaning="" first="" no_page="" result paused place status=0
+  local pause_note_id="" pause_expected=""
+  [ "$#" = 0 ] || shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --first) first=1; shift ;;
+      --no-page) no_page=--no-page; shift ;;
+      --at|--title|--meaning)
+        if [ "$#" -lt 2 ]; then echo "dw pause: $1 needs a value. Fix: supply it before continuing." >&2; return 2; fi
+        case "$1" in --at) at="$2" ;; --title) title="$2" ;; --meaning) meaning="$2" ;; esac
+        shift 2 ;;
+      *) echo "dw pause: unexpected argument $1. Fix: run dw for usage." >&2; return 2 ;;
+    esac
+  done
+  if [ -z "$name" ] || [ -z "$title" ] || [ -z "$meaning" ]; then
+    echo 'dw pause: --title and --meaning are needed (dw debug show needs both).' >&2
+    echo 'Fix: dw pause <session> --at <file>:<line> --title "<name>" --meaning <file>.' >&2
+    return 2
+  fi
+  if ! [[ "$at" =~ ^.+:[1-9][0-9]*$ ]] || [ ! -s "$meaning" ] || [ ! -f "$meaning" ]; then
+    echo "dw pause: invalid place ($at) or empty meaning file ($meaning). Fix: check --at <file>:<line> and --meaning <file>." >&2
+    return 2
+  fi
+  gate
+  [ -n "$first" ] || debug_resume "$name" || return $?
+  result=$(debug_wait_sliced --json) || status=$?
+  if [ "$status" = 75 ] && [[ "$result" == running\ * ]]; then
+    printf 'dw pause %s: no Pause of %s within 60 s (the IDE reports it running).\nFix: check the request was sent, then dw pause %s --first.\n' "$name" "$name" "$name" >&2
+    return 3
+  fi
+  if [ "$status" != 0 ]; then [ -z "$result" ] || echo "$result" >&2; return "$status"; fi
+  paused=$(jq -er '.name' <<<"$result") || return 1
+  place=$(jq -er '.place' <<<"$result") || return 1
+  pause_place "$paused" "$place" "$at" || return 4
+  # A reading card ends any demonstration. Show the Pause without bringing the IDE forward.
+  yield_to_user
+  pause_expected="$at"
+  debug_show "$paused" --title "$title" --meaning "$meaning" ${no_page:+"$no_page"} || return $?
+  if [ -z "$pause_note_id" ] || ! jq -e --arg id "$pause_note_id" '.id == $id and (.whole | type == "boolean")' "$EXPLAIN/note-shown.json" >/dev/null 2>&1; then
+    echo "dw pause $paused: no matching Note receipt. Fix: check the HUD and run dw debug show $paused." >&2
+    return 4
+  fi
+  if ! jq -e --arg id "$pause_note_id" '.id == $id and .whole' "$EXPLAIN/note-shown.json" >/dev/null; then
+    printf 'dw pause %s: the Note is cut ("whole": false in note-shown.json).\nFix: shorten the meaning file, then dw debug show %s --title … --meaning ….\n' "$paused" "$paused" >&2
+    return 4
+  fi
+}
+
 cmd_debug() {
   local sub="${1:-}"
   [ $# -eq 0 ] || shift
@@ -5900,9 +6163,7 @@ prepare_assets() {
   # The Mirror's page is built from packages/mirror and committed: the HUD loads this copy
   cp "$SKILL_DIR/packages/mirror/dist/index.html" "$DW_HOME/mirror/index.html" 2>/dev/null
   if [ -f "$DW_HOME/sounds/sounds.json" ] && [ ! "$SKILL_DIR/sounds/synth.py" -nt "$DW_HOME/sounds/sounds.json" ]; then return 0; fi
-  if ! command -v python3 >/dev/null 2>&1; then
-    echo "dw: note: python3 is missing: the HUD's sound effects are not rendered" >&2; return 0
-  fi
+  need "$PYTHON_BIN"
   rm -rf "$DW_HOME/sounds.part"
   if python3 -I "$SKILL_DIR/sounds/synth.py" "$DW_HOME/sounds.part" >/dev/null 2>"$DW_HOME/sounds-build.log"; then
     rm -rf "$DW_HOME/sounds"; mv "$DW_HOME/sounds.part" "$DW_HOME/sounds"
@@ -5926,11 +6187,7 @@ hud_heartbeat_matches() {
 # Build the HUD when its source is newer, then start it detached (owner pid and chat window come from files)
 launch_hud() {
   prepare_assets
-  # Rebuild when the binary is missing or any source is newer than it
-  if [ ! -x "$HUD_BIN" ] || [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$HUD_BIN" 2>/dev/null | head -1)" ]; then
-    need swiftc
-    swiftc -O -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$HUD_BIN" 2> "$DW_HOME/hud-build.log" || die "HUD build failed: $DW_HOME/hud-build.log"
-  fi
+  hud_build || return 3
   # Drop any heartbeat or place request left behind by an earlier HUD
   rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
   # Close fd 6 (bridge.lock) in the detached HUD process so the lock ends with cmd_start.
@@ -5992,8 +6249,67 @@ cmd_effort() {
   echo "effort: $(effort_setting)"
 }
 
+# A delayed doctor must not delay the first page, or report a previous walkthrough's problems.
+# The generation is checked while holding the same lock as cmd_start and cmd_end.
+go_checks() (
+  local generation="$1" tmp doctor windows ide
+  tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  ( doctor_debug() { :; }; cmd_doctor ) >"$tmp/doctor" 2>&1 & doctor=$!
+  cmd_windows >"$tmp/windows" 2>/dev/null & windows=$!
+  doctor_debug >"$tmp/ide" 2>&1 & ide=$!
+  wait "$doctor"; wait "$windows"; wait "$ide"
+  {
+    printf 'windows: %s\n' "$(awk 'END {print NR}' "$tmp/windows")"
+    grep -E 'PhpStorm|debugger|^✗' "$tmp/ide" | head -2
+    grep -E '^✗|^• permission' "$tmp/doctor" | head -4
+  } >"$tmp/report"
+  hold_lock "$BRIDGE/bridge.lock" 6 || return 1
+  [ "$(read_trimmed "$BRIDGE/watch.gen")" = "$generation" ] || return 0
+  # Publish the report last. A caller seeing it can immediately claim the warning.
+  if grep -E '^✗|^• permission' "$tmp/report" >"$tmp/notice"; then
+    mv -f "$tmp/notice" "$DW_HOME/go-notice" || return 1
+  fi
+  mv -f "$tmp/report" "$DW_HOME/go-report"
+)
+
+# Claim a warning by rename. A concurrent command cannot show it again.
+go_notice() {
+  local claimed="$DW_HOME/.go-notice.$$" warning
+  [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null || return 0
+  while IFS= read -r warning; do
+    printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
+  done < "$claimed"
+  rm -f "$claimed"
+}
+
+# The Explainer reports a restored page just as it reports a new one. A closed panel stays
+# closed, and in that case its missing render mark must never count as a first page.
+time_restored_page() {
+  local generation="$1" build="$2" i current
+  for ((i=0; i<200; i++)); do
+    # cmd_start writes one line. Read it in this shell while WebKit starts.
+    { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null || return 0
+    [ "$current" = "$generation" ] || return 0
+    if [ -f "$TIMING/pages/$build" ]; then timing_page_shown front "$build.json"; return 0; fi
+    sleep 0.05
+  done
+}
+
+# The only start choice the agent needs. Validate paths and build before touching a live HUD.
+cmd_go() {
+  local name="${1:-}" go=1
+  if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
+    echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
+  fi
+  doctor_tools || return 3
+  hud_build || return 3
+  vendor_present || explain_vendor
+  if [ -f "$RECORDS/$name/journal.md" ]; then cmd_resume "$name"; else cmd_start --name "$name"; fi
+}
+
 cmd_start() {
-  need agent-desktop; need jq
+  need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
   local owner tty chat session sid i bridge="" name="" record restore="" hud_started=0
   local harness agent_label agent_app watch_gen now_ms began_ms old_hud
   began_ms=$(now_ms)
@@ -6030,6 +6346,7 @@ cmd_start() {
   fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
@@ -6047,8 +6364,10 @@ cmd_start() {
   end_ad_session
   # 6>&-: agent-desktop starts a process for the session that outlives this command. With the bridge lock's
   # descriptor it would hold the lock from then on, and no later dw end could take it
-  session=$(agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null 6>&- | jq -r '.data.session_id // empty')
-  echo "$session" > "$DW_HOME/ad_session"
+  # Session startup can run while the HUD opens. Collect its id before releasing bridge.lock.
+  local session_job
+  (agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq -r '.data.session_id // empty') >"$DW_HOME/ad_session" 6>&- &
+  session_job=$!
   harness=$(detect_harness)
   if [ "$harness" = "antigravity" ]; then
     agent_label="Antigravity"
@@ -6096,10 +6415,41 @@ cmd_start() {
   printf '%s' "$agent_label" > "$DW_HOME/agent_label"
   printf '%s' "$agent_app" > "$DW_HOME/agent_app"
   if launch_hud; then hud_started=1; fi
+  wait "$session_job" || true
+  session=$(read_trimmed "$DW_HOME/ad_session")
   # Every walkthrough is recorded; without a name the folder is named after the time it started
   record="$RECORDS/${name:-$(date +%Y-%m-%d-%H%M)}"
   record_init "$record"
   set_record_dir "$record"
+  if [ "${go:-}" = 1 ]; then
+    if [ "$hud_started" != 1 ]; then
+      release_lock 6
+      echo "dw go: the HUD did not start. Fix: see $DW_HOME/hud.log." >&2; return 3
+    fi
+    echo "hud:      running (pid $(read_trimmed "$DW_HOME/hud.pid"))"
+    echo "record:   $record"
+    if [ -z "$restore" ]; then echo "new:      no pages restored"; fi
+    echo "owner:    ${owner:-unknown} ${chat:+chat window w-$chat (never send input there)}"
+    [ -n "$session" ] || echo "session:  agent-desktop did not start. Fix: run dw doctor."
+    if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
+    if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
+      echo "rules:    bridge loaded, wait for the rules before acting"
+    else
+      rules_line "$bridge" "$sid"
+    fi
+    echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
+    go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
+    if [ -n "$restore" ]; then
+      if [ -n "${RESTORED_BUILD:-}" ]; then
+        time_restored_page "$watch_gen" "$RESTORED_BUILD" </dev/null >/dev/null 2>&1 6>&- &
+      fi
+      local RESTORE_GEN
+      RESTORE_GEN="$(code_gen)"
+      explain_restore_code </dev/null >/dev/null 2>&1 6>&- &
+    fi
+    release_lock 6
+    return 0
+  fi
   # Release bridge.lock (fd 6) only after HUD launch and record initialization complete so a concurrent
   # cmd_end cannot remove ownership or record_dir mid-startup.
   release_lock 6
@@ -6154,7 +6504,7 @@ cmd_start() {
 # current. Sets RESTORED_COUNT and RESTORED_LAST. Called by start (for resume) before the HUD launches.
 explain_restore() {
   local dir="$1" page n title step problems stand_in sections restored=""
-  RESTORED_COUNT=0; RESTORED_LAST=0
+  RESTORED_COUNT=0; RESTORED_LAST=0; RESTORED_BUILD=""
   explain_vendor
   mkdir -p "$EXPLAIN/pages"
   printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json"
@@ -6179,7 +6529,8 @@ explain_restore() {
     title=$(record_title "$dir" "$n" "$page" hud "$page" "$sections")
     step=$(record_section "$dir" "$n" "$sections")
     : > "$problems"
-    if ! explain_build "$n" "$title" "$step" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")" "$n" hud "$problems"; then
+    RESTORED_BUILD=$(/usr/bin/uuidgen)
+    if ! explain_build "$n" "$title" "$step" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")" "$n" hud "$problems" "$RESTORED_BUILD"; then
       # Named by number: the file name comes from the page's title, which is not printed unchecked
       explain_problems "page $n" "$problems" >&2
       # The page keeps its number and its place in the index with a stand-in saying what is wrong:
@@ -6187,7 +6538,7 @@ explain_restore() {
       # Headed by its number: the title (a given one may hold a marker) stays the page's title only
       printf '# 解説 %s\n\nこのページは、目印（`<!-- hud-only -->` など）の対応が崩れているため表示できません。直したページを `dw explain <file> --page %s` で表示し直します。\n' \
         "$n" "$n" > "$stand_in"
-      if ! explain_build "$n" "$title" "$step" "$stand_in" "$n"; then
+      if ! explain_build "$n" "$title" "$step" "$stand_in" "$n" hud /dev/null "$RESTORED_BUILD"; then
         # Not even the stand-in could be built: the number is listed all the same
         jq --argjson n "$n" --arg title "$title" --arg step "$step" --arg file "$(printf 'pages/%03d.html' "$n")" \
           '.pages = ([.pages[] | select(.n != $n)] + [{n: $n, title: $title, step: $step, file: $file}] | sort_by(.n)) | .current = $n' \
@@ -6242,6 +6593,26 @@ explain_restore_code() {
   RESTORED_PAGES=""
 }
 
+# Give dw go the latest Resume section without a separate read before the first page.
+# A heading ends the previous section. Keep the summary on one line even for long records.
+resume_point() {
+  read_plain "$1" | perl -MEncode=encode,decode,FB_QUIET -e '
+    my ($active, $point) = (0, "");
+    while (<STDIN>) {
+      if (/^#{1,2}\s/) {
+        $active = /^##[ \t]+Resume\s*$/;
+        $point = "" if $active;
+        next;
+      }
+      next unless $active && length($point) < 2000;
+      s/[\x00-\x20\x7f]+/ /g; s/^ //; s/ $//;
+      $point .= (length($point) ? " " : "") . $_ if length;
+    }
+    # A UTF-8 character whose last byte would be over the limit stays out in full.
+    my $prefix = substr($point, 0, 2000);
+    print encode("UTF-8", decode("UTF-8", $prefix, FB_QUIET));'
+}
+
 # Take up a paused walkthrough: the same record goes on, and its pages return to the explainer under
 # their numbers, so new pages continue the count and the reader can page back to the earlier days.
 # The pages are not news: the panel comes back open or closed, as the user left it.
@@ -6250,11 +6621,15 @@ cmd_resume() {
   [ -n "$name" ] || die "usage: dw resume <record name> (dw records lists them)"
   dir="$RECORDS/$name"
   [ -f "$dir/journal.md" ] || die "no such record: $dir (dw records lists them)"
-  cmd_start --name "$name" --pages-of "$dir" || return 1
+  cmd_start --name "$name" --pages-of "$dir" || return $?
   journal_writable "$dir" && printf '\n## 再開 %s\n\n' "$(date '+%Y-%m-%d %H:%M')" >> "$dir/journal.md"
   journal "⏯ 再開：解説 ${RESTORED_COUNT} 枚をパネルに戻した（次のページは $((RESTORED_LAST + 1))）"
   echo "resumed:  $RESTORED_COUNT page(s) back in the explainer (open or closed as the user left it); the next page is $((RESTORED_LAST + 1))"
-  echo "          read $dir/README.md for where it stopped and what to prepare"
+  local point=""
+  if [ "${go:-}" = 1 ]; then point=$(resume_point "$dir/README.md"); fi
+  if [ -n "$point" ]; then echo "resume:   $point"
+  else echo "          read $dir/README.md for where it stopped and what to prepare"
+  fi
 }
 
 cmd_end() {
@@ -6292,6 +6667,7 @@ cmd_end() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
@@ -6528,7 +6904,7 @@ handout_renderer() {
   if [ -x "$HANDOUT_BIN" ] && [ -z "$(find "$SKILL_DIR/handout" -name '*.swift' -newer "$HANDOUT_BIN" 2>/dev/null | head -1)" ]; then
     return 0
   fi
-  command -v swiftc >/dev/null 2>&1 || return 1
+  [ -x "$SWIFTC_BIN" ] || return 1
   (
     mkdir -p "$DW_HOME/locks" "$DW_HOME/bin"
     hold_lock "$DW_HOME/locks/handout-build.lock" 9 120 2>/dev/null || exit 1
@@ -6548,7 +6924,7 @@ handout_renderer() {
 
 # dw handout [<record>] [--out <path>]. In a subshell: its scratch folder goes with it, however it ends
 cmd_handout() (
-  need jq
+  need "$JQ_BIN"
   # tmp is not local: the EXIT trap that removes the scratch folder runs after an exit has left the
   # function's scope, where a local would be unset (the folder holds copies of the pages)
   local name="" out="" dir listing attempt n page copy listed duplicate title section problems result status \
@@ -6882,7 +7258,7 @@ cmd_rules() {
     fi
   done < <(rules_list)
   # The last hand-over, as a bridge recorded it (only a bridge writes the record)
-  [ ! -s "$BRIDGE/rules.json" ] || need jq
+  [ ! -s "$BRIDGE/rules.json" ] || need "$JQ_BIN"
   if [ -s "$BRIDGE/rules.json" ] && record_sid=$(jq -r '.session // empty' "$BRIDGE/rules.json" 2>/dev/null) && [ -n "$record_sid" ]; then
     sid=$(session_id)
     state=$(jq -r '.state // "?"' "$BRIDGE/rules.json")
@@ -6911,10 +7287,8 @@ rules_line() {
   # answers too, and hands over nothing (Antigravity's bridge is started anew for every hook)
   elif [ "$harness" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
-  # The record says the conversation holds them only when a request carried the message ("in force"), and on
-  # Antigravity only for two hours (RULES_AGE_LIMIT_MS of hooks/rules.ts): after that its bridge hands them over again
-  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --arg harness "$harness" \
-      '.session == $sid and .state == "in force" and ($harness != "antigravity" or (now * 1000 - (.at // 0)) <= 7200000)' \
+  # Both bridges keep a hand-over until the conversation changes. Elapsed time says nothing about compaction.
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' \
       "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
@@ -6941,10 +7315,26 @@ doctor_rules() {
   return "$status"
 }
 
+# Fail before starting a tool. Read the names from scripts/tools so the list stays in one place.
+doctor_tools() {
+  local key paths="$SKILL_DIR/scripts/tools"
+  # The VM checks only the programs used by its test runners.
+  if [ "${DW_TOOLS:-}" = "$SKILL_DIR/scripts/test-tools" ]; then paths="$DW_TOOLS"; fi
+  while IFS='=' read -r key _; do
+    case "$key" in
+      *_BIN)
+        if [ "$paths" = "$SKILL_DIR/scripts/test-tools" ] && [ "$key" = AGY_BIN ] && [ -z "$AGY_BIN" ]; then continue; fi
+        if [ ! -f "${!key}" ] || [ ! -x "${!key}" ]; then
+          printf 'dw: missing %s (%s in scripts/tools).\nFix: restore that executable or update scripts/tools.\n' "${!key}" "$key" >&2
+          return 3
+        fi ;;
+    esac
+  done < "$paths"
+}
+
 cmd_doctor() {
-  need jq
-  local bin real ok=0
-  bin=$(command -v agent-desktop) || die "agent-desktop is not installed (npm i -g agent-desktop)"
+  doctor_tools || return 3
+  local bin="$AGENT_DESKTOP_BIN" real ok=0
   real=$(readlink -f "$bin" 2>/dev/null || echo "$bin")
   # The npm launcher (a script) spawns a platform-named binary: the cursor overlay then draws
   # nothing while reporting success, and the clipboard helper is rejected
@@ -6954,19 +7344,15 @@ cmd_doctor() {
   else echo "✓ agent-desktop native binary ($(agent-desktop version 2>/dev/null | jq -r '.data.version'))"; fi
   agent-desktop permissions 2>/dev/null | jq -r '.data | to_entries[] | "\(if .value.state == "granted" then "✓" else "•" end) permission \(.key): \(.value.state)"'
   if agent-desktop clipboard-get >/dev/null 2>&1; then echo "✓ clipboard helper"; else echo "✗ clipboard helper unavailable (same postinstall fix)"; ok=1; fi
-  if command -v swiftc >/dev/null 2>&1; then echo "✓ swiftc (the HUD and the Handout renderer can be built)"; else echo "✗ swiftc missing: install Xcode Command Line Tools"; ok=1; fi
+  echo "✓ swiftc (the HUD and the Handout renderer can be built)"
   if [ -f "$HANDOUT_DIST/builder.html" ] && [ -f "$HANDOUT_DIST/purify.js" ]; then echo "✓ handout builder (packages/handout/dist)"; else echo "✗ handout builder missing: run pnpm build in the skill folder"; ok=1; fi
-  if command -v python3 >/dev/null 2>&1; then echo "✓ python3 (sound effects can be rendered)"; else echo "• python3 missing: the HUD works, without its sound effects"; fi
+  echo "✓ python3 (sound effects can be rendered)"
   if [ -f "$AGY_BRIDGE_DIST" ] && find_node >/dev/null 2>&1; then
     echo "✓ antigravity bridge (packages/agy-bridge/dist/bridge.mjs + node)"
   else
     echo "• antigravity bridge not ready (needs node + pnpm build; only required for Antigravity)"
   fi
-  if command -v agy >/dev/null 2>&1; then
-    echo "✓ agy CLI ($(agy --version 2>/dev/null | head -n 1))"
-  else
-    echo "• agy CLI not installed (only required for Antigravity plugin validation)"
-  fi
+  [ -z "$AGY_BIN" ] || echo "✓ agy CLI ($(agy --version 2>/dev/null | head -n 1))"
   doctor_debug || ok=1
   doctor_rules || ok=1
   doctor_installs
@@ -6980,11 +7366,18 @@ cmd_doctor() {
 # dw doctor: Claude Code and Antigravity each run a copy of this plugin, and both copies keep their state in one
 # folder. A copy of another version is named: an older one cannot read what a newer one wrote
 doctor_installs() {
-  local own other install harness dir older
+  local own other install harness dir older claude_dir=""
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
-  for install in "Claude Code:$HOME/.claude/skills/desktop-walkthrough" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
+  # Claude Code reads a local marketplace in place, even with an older version in its cache.
+  if [ -x "$CLAUDE_BIN" ]; then
+    claude_dir=$("$CLAUDE_BIN" plugin list --json 2>/dev/null | jq -r '
+      first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
+        | (.readFromFolder // .installPath) | strings) // empty' 2>/dev/null) || claude_dir=""
+  fi
+  for install in "Claude Code:$claude_dir" "Antigravity:$HOME/.gemini/config/plugins/desktop-walkthrough"; do
     harness=${install%%:*}
     dir=${install#*:}
+    [ -n "$dir" ] || continue
     # No copy for that harness, or one without a version: nothing to compare
     other=$(jq -r '.version // empty' "$dir/.claude-plugin/plugin.json" 2>/dev/null) || other=""
     if [ -n "$other" ] && [ "$other" != "$own" ]; then
@@ -7022,7 +7415,7 @@ timing_command_end() {
 timing_command_begin() {
   [ -d "$TIMING" ] || return 0
   timing_command_open=1
-  timing_mark dw.in
+  timing_mark dw.in "" "${1:-}"
   # A command that sets its own EXIT trap goes through trap() below, which keeps this mark on it.
   # The saved status is the command's: timing_command_end || true would otherwise leave the shell at 0
   builtin trap 'timing_status=$?; timing_command_end || true; exit $timing_status' EXIT
@@ -7101,7 +7494,9 @@ trap() {
 # Only when this file is the program: scripts/dw-check sources everything above the dispatcher as a
 # library, and a library must not write a mark or take the EXIT trap. The if leaves status 0 when sourced
 # (a failing test as the file's last command would fail the source under set -e)
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+# Start and resume open their own log. Never start a new interval in the previous one.
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
+  go_notice
   timing_command_begin
 fi
 # The CLI can also run under source. Every route except the grant itself goes through preflight.
@@ -7110,8 +7505,10 @@ case "${1:-}" in
   *) check_demonstration "$@" || exit $? ;;
 esac
 case "${1:-}" in
+  build)    shift; cmd_build "$@" ;;
   doctor)   cmd_doctor ;;
   rules)    shift; cmd_rules "$@" ;;
+  go)       shift; cmd_go "$@" ;;
   start)    shift; cmd_start "$@" ;;
   resume)   shift; cmd_resume "$@" ;;
   record)   shift; cmd_record "$@" ;;
@@ -7145,6 +7542,7 @@ case "${1:-}" in
   click-xy) shift; cmd_click_xy "$@" ;;
   layout)   shift; cmd_layout "$@" ;;
   stage)    shift; cmd_stage "$@" ;;
+  pause)    shift; cmd_pause "$@" ;;
   debug)    shift; cmd_debug "$@" ;;
   term)   shift; cmd_term "$@" ;;
   *)        awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 2 ;;

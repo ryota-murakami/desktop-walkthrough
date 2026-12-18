@@ -43,7 +43,7 @@ export interface RulesMessage {
  *
  * `start`: the session began or took up a walkthrough. `before acting`: a command that acts came first.
  * `compaction`: the conversation was compacted. `lost`: the conversation no longer held them (a rewind, a restart
- * that lost the waiting message). `age`: on Antigravity, the last hand-over was older than {@link RULES_AGE_LIMIT_MS}.
+ * that lost the waiting message). `age`: an older version of the Antigravity bridge renewed on a timer.
  */
 export type RulesWhy = 'start' | 'before acting' | 'compaction' | 'lost' | 'age'
 
@@ -67,6 +67,10 @@ export interface RulesRecord {
   missing: string[]
   /** Claude Code: the id of the appended row, by which the Bridge asks the conversation where the row stands. */
   row?: string
+  /** Antigravity: the latest completed CHECKPOINT covered by this hand-over. */
+  checkpoint?: number
+  /** Antigravity: created_at in milliseconds, when supplied, to distinguish a reused step_index. */
+  checkpointAt?: number
 }
 
 /** How the rules message begins. */
@@ -95,9 +99,6 @@ export function isRulesMessage(text: string): boolean {
 
 /** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
 export const RULES_FAILURE_LIMIT = 3
-
-/** On Antigravity, whose hooks report no compaction: the rules are handed over again when the last time is older. */
-export const RULES_AGE_LIMIT_MS = 2 * 60 * 60 * 1000
 
 /**
  * Read `scripts/rules`.
@@ -250,6 +251,12 @@ export function parseRulesRecord(text: string): RulesRecord | undefined {
     why: 'why' in value && isRulesWhy(value.why) ? value.why : 'start',
     files: 'files' in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
     missing: 'missing' in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === 'string') : [],
+    ...('checkpoint' in value && typeof value.checkpoint === 'number' && Number.isSafeInteger(value.checkpoint) && value.checkpoint >= 0
+      ? { checkpoint: value.checkpoint }
+      : {}),
+    ...('checkpointAt' in value && typeof value.checkpointAt === 'number' && Number.isFinite(value.checkpointAt)
+      ? { checkpointAt: value.checkpointAt }
+      : {}),
     ...('row' in value && typeof value.row === 'string' ? { row: value.row } : {}),
   }
 }

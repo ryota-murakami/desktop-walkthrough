@@ -87,7 +87,7 @@ TypeOK ==
     /\ renderedLatest \in {<<0, 0>>} \cup (PageIds \X (1..MaxPages))
     /\ builds \in 0..MaxPages
     /\ pageBuild \in [PageIds -> 0..MaxPages]
-    /\ exitCode \in [Calls -> {-1, 0, 1, 3}]
+    /\ exitCode \in [Calls -> {-1, 0, 1, 3, 75, 76, 77, 130}]
 
 Init ==
     /\ lock7 = NoCall
@@ -152,6 +152,15 @@ Number(c) ==
                  /\ UNCHANGED <<lostAck, staleAck, lock7, exitCode>>
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, myBuild>>
+
+(* A --then command gives way before publishing a page. The page number was
+   computed locally: no page or record changed, and lock 7 is released. *)
+CancelPrepared(c) ==
+    /\ pc[c] = "number"
+    /\ \E reason \in {75, 76, 77, 130}: Finish(c, reason)
+    /\ lock7' = NoCall
+    /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
+                   pageBuild, loaded, reported, num, shown, myBuild>>
 
 (* The unlock-early mutant: release_lock 7 right after the number is taken *)
 UnlockEarly(c) ==
@@ -282,7 +291,7 @@ PanelReports ==
 
 Next ==
     \/ \E c \in Calls :
-         \/ TakeLock(c) \/ LockBusy(c) \/ Number(c) \/ UnlockEarly(c)
+         \/ TakeLock(c) \/ LockBusy(c) \/ Number(c) \/ CancelPrepared(c) \/ UnlockEarly(c)
          \/ RmRendered(c) \/ Build(c) \/ Record(c) \/ Unlock(c)
          \/ CodeRead(c) \/ Confirmed(c) \/ TimedOut(c)
          \/ ClearRecord(c) \/ ClearIndex(c) \/ ClearRendered(c)

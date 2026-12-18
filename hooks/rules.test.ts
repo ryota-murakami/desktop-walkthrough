@@ -274,7 +274,7 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
   const commands = [
     '$DW start --name demo',
     '$DW doctor && $DW resume demo',
-    '~/.claude/skills/desktop-walkthrough/scripts/dw start --name demo; $DW front w-42',
+    '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw start --name demo; $DW front w-42',
     'command "$DW" start; "$DW" front w-42',
     'command "$DW" "start" --name demo',
     'bash -c "dw start --name demo && dw front w-42"',
@@ -352,4 +352,25 @@ test('a substitution is read by itself, and the words behind it stay with the co
     // A parenthesis inside a substitution does not end it
     [['date'], ['echo', '$(…) x', 'y']],
   ])
+})
+
+// Value: protects=issue 80: rules reach the agent before a prepared step can act;
+//   fails_when=a deferred Pause slips past the rules or a label alone holds a reading card;
+//   no_claim=which Pause the debugger reaches
+test('starting a Pause or arming a prepared step needs the rules, reading alone does not', () => {
+  // Arrange
+  const commands = [
+    '$DW pause s --at src/a.ts:10',
+    '$DW wait-user --read page --then pause s --at src/a.ts:10',
+    '$DW wait-user --read page --then note chapter.md',
+    "echo 'dw wait-user --read page --then pause s' | sh",
+    '$DW wait-user --read page --button "--then"',
+    '$DW wait-user --read page',
+  ]
+
+  // Act
+  const actions = commands.map((command) => actsOnAnApp(command))
+
+  // Assert
+  expect(actions).toEqual([true, true, true, true, false, false])
 })

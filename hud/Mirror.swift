@@ -354,7 +354,7 @@ extension HUD {
                                   of: restoringBar ?? panel.frame, minHeight: 220, inLayout: restoringBar == nil && isInDefaultLayout)
     }
 
-    /// The frame saved by the last drag, if it still fits on a connected screen, cleared of a Default
+    /// The frame saved by the last drag, if it still fits on screen, cleared of a Default
     /// Layout bar so a restored mirror never starts with its header behind the bar.
     func savedMirrorFrame(on screen: NSScreen) -> NSRect? {
         guard let s = try? String(contentsOfFile: mirrorFramePath, encoding: .utf8) else { return nil }
@@ -362,7 +362,7 @@ extension HUD {
         guard v.count == 4 else { return nil }
         let r = NSRect(x: v[0], y: v[1], width: v[2], height: v[3])
         // A display that is no longer attached would leave the mirror unreachable
-        guard NSScreen.screens.contains(where: { $0.frame.intersects(r) }) else { return nil }
+        guard NSScreen.main?.frame.intersects(r) == true else { return nil }
         return isInDefaultLayout ? LayoutRule.cleared(r, of: panel.frame, minHeight: 220, inLayout: true) : r
     }
 

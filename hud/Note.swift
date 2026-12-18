@@ -13,7 +13,7 @@ import WebKit
 let notePath = "\(explainDir)/note.json"
 /// The Note without `--keep` rendered as a page (from `explainer/note.html`), beside the explainer's `vendor/` libraries.
 let notePagePath = "\(explainDir)/note.html"
-/// Where the HUD says the Note without `--keep` is on screen (`{"id", "frame"}`): `dw note` waits for it.
+/// Where the HUD says the Note without `--keep` is on screen (`{"id", "frame", "whole"}`): `dw note` waits for it.
 let noteShownPath = "\(explainDir)/note-shown.json"
 /// The kept Notes (`dw note --keep`), each in files of its own so that `dw` and the HUD never write the
 /// same one: `<id>.json` (as `note.json`, and `closed`: the title of the oldest Note a sixth one closed)
@@ -44,7 +44,7 @@ struct HeldNote: Equatable {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = object["id"].map({ "\($0)" }), !id.isEmpty else { return nil }
         var anchor: NSRect?
-        if let v = (object["anchor"] as? [NSNumber])?.map({ CGFloat($0.doubleValue) }), v.count == 4, let primary = NSScreen.screens.first {
+        if let v = (object["anchor"] as? [NSNumber])?.map({ CGFloat($0.doubleValue) }), v.count == 4, let primary = NSScreen.main {
             // Accessibility and screenshots count from the top left; AppKit from the bottom left
             anchor = NSRect(x: v[0], y: primary.frame.height - v[1] - v[3], width: v[2], height: v[3])
         }
@@ -256,6 +256,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The frame last written to each Note's shown file: the same frame is not written again (a write
     /// into the kept Notes' folder makes the HUD read it again).
     private var lastShown: [String: NSRect] = [:]
+    private var lastWhole: [String: Bool] = [:]
     /// True from a Note's arrival until it is placed beside its anchor.
     private var placesBesideAnchor = false
     /// The Note that arrived and is not on screen yet: its first moment on screen goes into the timing log.
@@ -437,6 +438,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             headers[id] = nil
             heights[id] = nil
             lastShown[id] = nil
+            lastWhole[id] = nil
         }
         for (index, row) in rows.enumerated() {
             let header = headers[row.id] ?? makeHeader(row.id)
@@ -571,7 +573,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private func placeBesideAnchor() {
         guard let id = openID, let held = note(id) else { return }
         placementAnchor = held.anchor
-        guard let screen = held.anchor.flatMap({ a in NSScreen.screens.first { $0.frame.intersects(a) } }) ?? NSScreen.main else { return }
+        guard let screen = NSScreen.main else { return }
         let visible = usableFrame(screen)
         let height = NoteRule.panelHeight(content: Double(heights[id] ?? 0), rows: rows.count, usableHeight: Double(visible.height))
         let size = NSSize(width: held.width, height: height)
@@ -759,13 +761,18 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         refresh()
     }
 
-    /// Tell `dw note` where the open Note is: `{"id", "frame"}` in its own file.
+    /// Tell `dw note` where the open Note is: `{"id", "frame", "whole"}` in its own file.
     ///
     /// @param f - The panel's frame, the one a fold that runs ends at.
     private func reportShown(_ f: NSRect) {
-        guard let open = openID, let held = note(open), lastShown[open] != f || !exists(held.shownPath) else { return }
+        guard let open = openID, let held = note(open), let content = heights[open], content > 0,
+              let page = rowFrames(in: f.size).page else { return }
+        // The page reports its text height in points after zoom. Only vertical clipping matters.
+        let whole = content <= page.height + 1
+        guard lastShown[open] != f || lastWhole[open] != whole || !exists(held.shownPath) else { return }
         lastShown[open] = f
-        let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height]]
+        lastWhole[open] = whole
+        let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height], "whole": whole]
         if let data = try? JSONSerialization.data(withJSONObject: report) {
             try? data.write(to: URL(fileURLWithPath: held.shownPath), options: .atomic)
         }

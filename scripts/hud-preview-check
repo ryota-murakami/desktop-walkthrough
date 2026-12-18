@@ -49,6 +49,7 @@ for argument in "$@"; do
 done
 SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
 cd "$SKILL_DIR" || exit 1
+export DW_TOOLS="$PWD/scripts/test-tools"
 
 # The check's last line counts the time from here, the build included
 HUD_CHECK_STARTED=$(date +%s)

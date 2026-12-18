@@ -510,10 +510,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastBadgeActivity: Activity?
     /// When the narrow-bar `.preparing` badge's raw state first diverged from `lastBadgeActivity` across `.thinking`/`.other`.
     var badgeDiffersSince: Date?
-    /// One border window per screen, shown while the agent has the Mac (see Border.swift).
-    var performingBorders: [NSPanel] = []
-    /// What each border window's image was built for, by the window's index; nil before its first image.
-    var performingBorderImages: [BorderImageKey?] = []
+    /// Screen border while the agent has the Mac. Created on first use.
+    var performingBorder: NSPanel?
+    /// The last image drawn into the Screen border, for reuse on refresh.
+    var performingBorderImage: BorderImageKey?
     /// Opacity the border is wanted at: 1 while it shows, 0 otherwise (set by {@link HUD.updatePerformingBorder}).
     var borderTarget = 0.0
     /// Opacity the border has now; {@link HUD.stepBorderFade} moves it toward the target.
@@ -1102,7 +1102,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         syncModState()
         updatePending()
         let stopAcknowledged = pendingInput?.route == .stop && pendingInput?.delivered != nil
-        let action = StopControlRule.action(trigger: trigger, stopOn: isStopOn(), modBusy: modBusy, stopAcknowledged: stopAcknowledged)
+        // A second press must leave Stop set until the prepared child has had a chance to see it.
+        let acting = preparedStepIsActing()
+        let action = StopControlRule.action(trigger: trigger, stopOn: isStopOn(), modBusy: acting ? true : modBusy,
+                                            stopAcknowledged: stopAcknowledged && !acting)
         switch action {
         case .stop, .resendStop:
             // A quick 解除 before the next refresh must not revive permission.
@@ -1478,7 +1481,7 @@ extension HUD {
             screensChangedDuringMove = true
             return
         }
-        guard positioned, let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        guard positioned, let screen = NSScreen.main else { return }
         if barInDefaultLayout {
             let target = defaultBarFrame(on: screen)
             if !LayoutRule.isIn(panel.frame, layout: target) {
@@ -1490,8 +1493,8 @@ extension HUD {
                 clearSurfaces(of: target, movingBar: false, animated: false,
                               persist: !barShownForSavedFrameOffScreen && !framesOwed) { _ in }
             }
-        } else if !LayoutRule.isOnScreen(panel.frame, screens: NSScreen.screens.map(\.frame)) {
-            // A custom-placed bar's display went away: show it in Default Layout without touching its saved files
+        } else if !LayoutRule.isOnScreen(panel.frame, screen: screen.frame) {
+            // A scale change left a custom-placed bar off screen: show it in Default Layout without touching its saved files
             let target = defaultBarFrame(on: screen)
             setBarFrameSilently(target)
             barShownForSavedFrameOffScreen = true
@@ -1613,9 +1616,7 @@ extension HUD {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         settingsCard.dismiss()
         let sets = [layoutLastDir, layoutBeforeDir]
-        let screens = NSScreen.screens
-        let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen),
-                                      screens: screens.map(\.frame), layouts: screens.map { defaultBarFrame(on: $0) })
+        let plan = LayoutRule.offPlan(sets: sets.map { keptFrames(in: $0) }, screen: screen.frame, layout: defaultBarFrame(on: screen))
         // A default surface takes the space under the menu bar again. Use the final bar position
         // for every target so no completion handler has to move a window a second time.
         let visible = usableFrame(of: screen, ignoringBar: true)
@@ -1912,7 +1913,7 @@ extension HUD {
     }
 
     /// Write `layout.json` ({@link layoutPath}) when what it says changed since it was last written (the
-    /// bar's frame, its screen, which display is the primary one, or whether the bar is in Default
+    /// bar's frame, its screen, or whether the bar is in Default
     /// Layout, which a change of the layout's own frame decides too), and show the change in the
     /// `Layout` row.
     ///
@@ -1923,8 +1924,8 @@ extension HUD {
     func writeLayoutFile() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         let bar = panel.frame, frame = screen.frame
-        // The primary display is the first screen, the one with the menu bar at the origin
-        let primary = NSScreen.screens.first == screen
+        // Keep layout.json compatible with dw stage and dw layout.
+        let primary = true
         let record = LayoutRule.record(name: LayoutRule.name(for: settings.value("layout.name")),
                                        pid: Int(ProcessInfo.processInfo.processIdentifier), screen: frame, visible: usableFrame(of: screen, ignoringBar: true),
                                        bar: bar, primary: primary, layout: defaultBarFrame(on: screen))

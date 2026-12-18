@@ -31,9 +31,9 @@ Only the status bar and screen border show on every Space; other surfaces stay o
 
 ## Whose turn the Mac is
 
-The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `<Agent> using Mac` (`Claude` or `Antigravity`) beside 停止 and a blue border surrounds each screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
+The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `<Agent> using Mac` (`Claude` or `Antigravity`) beside 停止 and a blue border surrounds the screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
 
-The user has the Mac while the agent narrates or prepares. `<Agent> preparing` means other work or thinking after a step in this turn. The other badges read 待機中 (waiting), スキル更新中 (editing this skill), 考え中 (thinking) and その他作業中 (other tool).
+The user has the Mac while the agent narrates or prepares. During a step started by 次へ (`dw wait-user --read … --then …`), 停止 stays available until the step ends. The step leaves focus alone. `<Agent> preparing` means other work or thinking after a step in this turn. The other badges read 待機中 (waiting), スキル更新中 (editing this skill), 考え中 (thinking) and その他作業中 (other tool).
 
 ## A draft in the Mirror
 
@@ -53,7 +53,7 @@ Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the op
 
 ## Layouts
 
-In Default Layout on the primary display (the line `$DW start` prints ends with `status bar under the menu bar`), the bar stays under the menu bar and both `$DW stage` and `$DW layout` start windows below it down to the Dock (on another display, windows place as before and the bar stays there).
+In Default Layout the bar stays under the menu bar. During a demonstration, `$DW stage` and `$DW layout` place windows between the bar and the Dock.
 
 During a demonstration, `$DW front`, `$DW term open`, `$DW term run`, `$DW code`, `$DW note --code` and `$DW debug attach` fit the window they show between the bar and the Dock on that display. Windows already clear of both edges keep their frames. 解除 stops this adjustment and leaves app windows where they are.
 

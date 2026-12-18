@@ -79,10 +79,8 @@ final class ActingCheck {
 
     // MARK: readings
 
-    /// The border windows of the screens that are connected now.
-    var borders: [NSPanel] { Array(hud.performingBorders.prefix(NSScreen.screens.count)) }
-    /// How many border windows are on screen.
-    var bordersOnScreen: Int { hud.performingBorders.filter { $0.isVisible }.count }
+    /// Whether the Screen border is visible during a state transition.
+    var bordersOnScreen: Int { hud.performingBorder?.isVisible == true ? 1 : 0 }
     /// The state badge's name for assistive tools ("状態：待機中").
     var badgeName: String { hud.stateBadge.accessibilityLabel() ?? "" }
     /// Width of the trailing slot, in points.
@@ -120,8 +118,8 @@ final class ActingCheck {
     }
 
     /// The image a border window stretches over its screen, as pixels.
-    func borderImage(_ index: Int) -> PixelGrid? {
-        guard index < hud.performingBorders.count, let contents = hud.performingBorders[index].contentView?.layer?.contents else { return nil }
+    func borderImage() -> PixelGrid? {
+        guard let contents = hud.performingBorder?.contentView?.layer?.contents else { return nil }
         let object = contents as CFTypeRef
         guard CFGetTypeID(object) == CGImage.typeID else { return nil }
         return PixelGrid(image: object as! CGImage)
@@ -208,10 +206,10 @@ final class ActingCheck {
         var w2 = Expectation()
         w2.isTrue(acting, found: "state \(String(describing: hud.lastActivity)), plate hidden: \(hud.actingLabel.isHidden)", expected: "performing with the plate shown")
         w2.equal(hud.borderTarget, 1, "border wanted")
-        w2.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen (one per screen)")
+        w2.equal(bordersOnScreen, 1, "border windows on screen (one on this display)")
         w2.equal(hud.stopButton.isHidden, false, "stop button hidden")
         w2.equal(hud.stateBadge.isHidden, true, "badge hidden")
-        report.record("W2", "the agent takes the Mac: a border window on every screen, the plate and the stop button on the bar", w2)
+        report.record("W2", "the agent takes the Mac: a border window on the display, the plate and the stop button on the bar", w2)
 
         // W3. Act and assert: the fade in, a quarter for every 0.05 s of the clock
         var w3 = Expectation()
@@ -220,13 +218,13 @@ final class ActingCheck {
         } else {
             // With the check's clock standing, nothing may have moved in those ticks
             w3.equal(hud.borderOpacity, 0, "opacity while the clock stands")
-            w3.equal(borders.map { Double($0.alphaValue) }, borders.map { _ in 0 }, "the windows' opacity while the clock stands")
+            w3.equal(Double(hud.performingBorder?.alphaValue ?? -1), 0, "the border's opacity while the clock stands")
             let steps = stepFade()
             w3.isTrue(zip(steps, [0.25, 0.5, 0.75, 1]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after four steps of 0.05 s: \(steps)", expected: "[0.25, 0.5, 0.75, 1.0]")
             clock.now += 0.05
             spin(0.1)
         }
-        w3.equal(borders.map { Double($0.alphaValue) }, borders.map { _ in 1 }, "the windows' opacity at the end")
+        w3.equal(Double(hud.performingBorder?.alphaValue ?? -1), 1, "the border's opacity at the end")
         report.record("W3", "the border fades in over 0.2 seconds in equal steps (at once with Reduce motion)", w3)
 
         // W11, first half. Assert: the handoff was said once
@@ -245,32 +243,33 @@ final class ActingCheck {
 
         // W12. Assert: the border's windows let everything through and stretch one small image
         var w12 = Expectation()
-        for (index, screen) in NSScreen.screens.enumerated() where index < hud.performingBorders.count {
-            let window = hud.performingBorders[index]
+        if let screen = NSScreen.main, let window = hud.performingBorder {
             let scale = max(1, Int(screen.backingScaleFactor.rounded(.up)))
-            w12.equal(window.ignoresMouseEvents, true, "screen \(index): ignores the mouse")
-            w12.equal(window.isOpaque, false, "screen \(index): opaque")
-            w12.equal(window.hasShadow, false, "screen \(index): has a shadow")
-            w12.equal(window.level, .statusBar, "screen \(index): level")
-            w12.equal(window.frame, screen.frame, "screen \(index): frame")
+            w12.equal(window.ignoresMouseEvents, true, "ignores the mouse")
+            w12.equal(window.isOpaque, false, "opaque")
+            w12.equal(window.hasShadow, false, "has a shadow")
+            w12.equal(window.level, .statusBar, "level")
+            w12.equal(window.frame, screen.frame, "frame")
             let layer = window.contentView?.layer
-            let image = borderImage(index)
-            w12.equal([image?.width ?? 0, image?.height ?? 0], [129 * scale, 129 * scale], "screen \(index): pixels of the image")
+            let image = borderImage()
+            w12.equal([image?.width ?? 0, image?.height ?? 0], [129 * scale, 129 * scale], "pixels of the image")
             let centre = layer?.contentsCenter ?? .zero
             let wanted = CGRect(x: 64.0 / 129, y: 64.0 / 129, width: 1.0 / 129, height: 1.0 / 129)
             w12.isTrue(abs(centre.minX - wanted.minX) < 1e-9 && abs(centre.minY - wanted.minY) < 1e-9 && abs(centre.width - wanted.width) < 1e-9
-                && abs(centre.height - wanted.height) < 1e-9, found: "screen \(index): centre rectangle \(centre)", expected: "\(wanted)")
-            w12.equal(layer?.contentsGravity, .resize, "screen \(index): gravity")
-            w12.equal(layer?.contentsScale, CGFloat(scale), "screen \(index): scale of the contents")
+                && abs(centre.height - wanted.height) < 1e-9, found: "centre rectangle \(centre)", expected: "\(wanted)")
+            w12.equal(layer?.contentsGravity, .resize, "gravity")
+            w12.equal(layer?.contentsScale, CGFloat(scale), "scale of the contents")
+        } else {
+            w12.isTrue(false, found: "no display or border", expected: "the Screen border")
         }
-        report.record("W12", "the border is a click-through overlay that stretches one image of 129 points over each screen", w12)
+        report.record("W12", "the border is a click-through overlay that stretches one image of 129 points over the display", w12)
 
         // W13. Assert: the forms the display settings select
         var w13 = Expectation()
         w13.equal(hud.actingLabel.animates, !reduceMotion, "label animates (Reduce motion is \(reduceMotion ? "on" : "off"))")
         w13.equal(hud.preparingLabel.animates, !reduceMotion, "preparing label animates (Reduce motion is \(reduceMotion ? "on" : "off"))")
-        let scale = max(1, Int((NSScreen.screens.first?.backingScaleFactor ?? 1).rounded(.up)))
-        let glow = borderImage(0)?.pixel(64 * scale, 10 * scale).alpha ?? 0
+        let scale = max(1, Int((NSScreen.main?.backingScaleFactor ?? 1).rounded(.up)))
+        let glow = borderImage()?.pixel(64 * scale, 10 * scale).alpha ?? 0
         w13.equal(glow > 0, glowExpected, "the image has a glow 10 pt in (Reduce transparency is \(reduceTransparency ? "on" : "off"), Increase contrast is \(increaseContrast ? "on" : "off"))")
         w13.equal(hud.actingLabel.increaseContrast, increaseContrast, "label in its Increase contrast form")
         w13.equal(hud.preparingLabel.increaseContrast, increaseContrast, "preparing label in its Increase contrast form")
@@ -289,9 +288,9 @@ final class ActingCheck {
         let lastRowOfWidest = 8 * scale - 1
         // Act
         let storedWidth = settings.value("border.width")
-        let onTheLine = Int(borderImage(0)?.pixel(64 * scale, lastRowOfWidest).alpha ?? 0)
-        let justInside = Int(borderImage(0)?.pixel(64 * scale, lastRowOfWidest + 1).alpha ?? 255)
-        let middle = Int(borderImage(0)?.pixel(64 * scale, 64 * scale).alpha ?? 255)
+        let onTheLine = Int(borderImage()?.pixel(64 * scale, lastRowOfWidest).alpha ?? 0)
+        let justInside = Int(borderImage()?.pixel(64 * scale, lastRowOfWidest + 1).alpha ?? 255)
+        let middle = Int(borderImage()?.pixel(64 * scale, 64 * scale).alpha ?? 255)
         // Assert: settings.json held 64, clamped to 8 on load by SettingsStore.init
         w27.equal(storedWidth, 8, "border.width clamped on load from hand-edited 64")
         w27.equal(onTheLine, 255, "opacity of pixel row \(lastRowOfWidest), the last of an 8 pt line")
@@ -300,8 +299,8 @@ final class ActingCheck {
         w27.equal(middle, 0, "opacity of the image's middle, stretched over the screen")
         // Act: back to the usual 2 pt for the rest of the run, the way the settings card sets it
         settings.set("border.width", 2)
-        let rebuilt = reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255 }
-        w27.isTrue(rebuilt, found: "opacity of pixel row \(2 * scale) after setting 2 pt: \(borderImage(0)?.pixel(64 * scale, 2 * scale).alpha ?? 255)",
+        let rebuilt = reach(within: 1) { (self.borderImage()?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255 }
+        w27.isTrue(rebuilt, found: "opacity of pixel row \(2 * scale) after setting 2 pt: \(borderImage()?.pixel(64 * scale, 2 * scale).alpha ?? 255)",
                    expected: "below 255 (a line of 2 pt)")
         report.record("W27", "a border width edited by hand far above the slider's top is drawn as an 8-point line, and the screen's middle stays clear", w27)
 
@@ -453,17 +452,17 @@ final class ActingCheck {
         Session.act()
         reach(within: 1) { self.hud.borderTarget == 1 }
         finishFade()
-        w18.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen with border.performing on again")
+        w18.equal(bordersOnScreen, 1, "border windows on screen with border.performing on again")
         // Act: the line's width. A pixel 3 pt in is on a line of 4 pt and in the glow of a line of 2 pt
-        let scale = max(1, Int((NSScreen.screens.first?.backingScaleFactor ?? 1).rounded(.up)))
+        let scale = max(1, Int((NSScreen.main?.backingScaleFactor ?? 1).rounded(.up)))
         let row = Int(3.25 * Double(scale))
         settings.set("border.width", 4)
-        reach(within: 1) { self.borderImage(0)?.pixel(64 * scale, row).alpha == 255 }
+        reach(within: 1) { self.borderImage()?.pixel(64 * scale, row).alpha == 255 }
         // Assert
-        w18.equal(Int(borderImage(0)?.pixel(64 * scale, row).alpha ?? 0), 255, "opacity of the image 3 pt in with a line of 4 pt")
+        w18.equal(Int(borderImage()?.pixel(64 * scale, row).alpha ?? 0), 255, "opacity of the image 3 pt in with a line of 4 pt")
         settings.set("border.width", 2)
-        reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, row).alpha ?? 255) < 255 }
-        let inside = Int(borderImage(0)?.pixel(64 * scale, row).alpha ?? 255)
+        reach(within: 1) { (self.borderImage()?.pixel(64 * scale, row).alpha ?? 255) < 255 }
+        let inside = Int(borderImage()?.pixel(64 * scale, row).alpha ?? 255)
         w18.isTrue(glowExpected ? (inside > 0 && inside < 255) : inside == 0, found: "opacity of the image 3 pt in with a line of 2 pt: \(inside)",
                    expected: glowExpected ? "the glow, between 1 and 254" : "0 (Reduce transparency or Increase contrast: no glow)")
         report.record("W18", "the border's settings reach it at once: its switch takes it away and brings it back, its width builds a new image", w18)
@@ -480,27 +479,27 @@ final class ActingCheck {
         var w28 = Expectation()
         // Act: past the slider's top, the way the settings card sets the width
         settings.set("border.width", 20)
-        reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0) == 255 }
+        reach(within: 1) { (self.borderImage()?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0) == 255 }
         // Assert
         w28.equal(settings.value("border.width"), 8, "border.width stored after asking for 20")
-        w28.equal(Int(borderImage(0)?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0), 255, "opacity of pixel row \(8 * scale - 1), the last of an 8 pt line")
-        let pastTheTop = Int(borderImage(0)?.pixel(64 * scale, 8 * scale).alpha ?? 255)
+        w28.equal(Int(borderImage()?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0), 255, "opacity of pixel row \(8 * scale - 1), the last of an 8 pt line")
+        let pastTheTop = Int(borderImage()?.pixel(64 * scale, 8 * scale).alpha ?? 255)
         w28.isTrue(pastTheTop < 255, found: "opacity of pixel row \(8 * scale), just inside an 8 pt line: \(pastTheTop)", expected: "below 255")
         // Act: the slider's bottom. One physical pixel on a Retina screen (0.5 pt) and on a 1x screen (1 pt) alike,
         // two points with Increase contrast
         settings.set("border.width", 0.5)
         let solidRows = increaseContrast ? 2 * scale : 1
-        reach(within: 1) { (self.borderImage(0)?.pixel(64 * scale, solidRows).alpha ?? 255) < 255 }
+        reach(within: 1) { (self.borderImage()?.pixel(64 * scale, solidRows).alpha ?? 255) < 255 }
         // Assert
         w28.equal(settings.value("border.width"), 0.5, "border.width stored after asking for 0.5")
-        w28.equal(Int(borderImage(0)?.pixel(64 * scale, solidRows - 1).alpha ?? 0), 255, "opacity of pixel row \(solidRows - 1), the last of the thinnest line")
-        let pastTheBottom = Int(borderImage(0)?.pixel(64 * scale, solidRows).alpha ?? 255)
+        w28.equal(Int(borderImage()?.pixel(64 * scale, solidRows - 1).alpha ?? 0), 255, "opacity of pixel row \(solidRows - 1), the last of the thinnest line")
+        let pastTheBottom = Int(borderImage()?.pixel(64 * scale, solidRows).alpha ?? 255)
         w28.isTrue(pastTheBottom < 255, found: "opacity of pixel row \(solidRows), after the thinnest line: \(pastTheBottom)",
                    expected: "below 255: the line is \(solidRows) pixel row(s) wide")
         // Act: back to 2 pt for the rest of the run
         settings.set("border.width", 2)
         let restored = reach(within: 1) {
-            (self.borderImage(0)?.pixel(64 * scale, 2 * scale - 1).alpha ?? 0) == 255 && (self.borderImage(0)?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255
+            (self.borderImage()?.pixel(64 * scale, 2 * scale - 1).alpha ?? 0) == 255 && (self.borderImage()?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255
         }
         w28.isTrue(restored, found: "pixel rows \(2 * scale - 1) and \(2 * scale) did not show a line of 2 pt", expected: "a line of 2 pt again")
         report.record("W28", "the border's width setting stops at 8 pt, and its thinnest line is one physical pixel (two points with Increase contrast)", w28)
@@ -542,7 +541,7 @@ final class ActingCheck {
         // Assert
         w7.isTrue(back, found: release,
                   expected: "no typing file, the mode running, the plate and the border back")
-        w7.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen after typing")
+        w7.equal(bordersOnScreen, 1, "border windows on screen after typing")
         report.record("W7", "while the user types in the Mirror neither the border nor the plate shows, and a new demonstration needs a new approval", w7)
 
         // W11, in between. Assert: typing takes the Mac away in the mode's own line; when it ends
@@ -890,9 +889,9 @@ final class ActingCheck {
             w25.equal(hud.borderOpacity, 0, "opacity with Reduce motion, before any step of the clock")
         } else {
             let halfway = stepFade(steps: 2)
-            // Assert: halfway out, and still on every screen
+            // Assert: halfway out, and still on the display
             w25.isTrue(zip(halfway, [0.75, 0.5]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after two steps of 0.05 s: \(halfway)", expected: "[0.75, 0.5]")
-            w25.equal(bordersOnScreen, NSScreen.screens.count, "border windows on screen halfway through the fade out")
+            w25.equal(bordersOnScreen, 1, "border windows on screen halfway through the fade out")
         }
         // Act: the agent acts again before the fade has ended
         Session.busy(true)
