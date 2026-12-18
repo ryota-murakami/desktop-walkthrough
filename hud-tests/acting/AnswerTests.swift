@@ -257,6 +257,7 @@ extension ActingCheck {
             writeAnswer()
             expect.equal(hud.preparingButton.isHidden, false, "preparing")
             expect.equal(hud.askAnswerLine.title.hasPrefix("質問の回答を準備中"), true, "on the card")
+            expect.equal(hud.lastActivity, .other, "the open reading card no longer says waiting while a tool runs")
             settings.set("mirror.visible", 0)
             items.append([
                 "kind": "reply",
@@ -269,6 +270,7 @@ extension ActingCheck {
             expect.equal(sounds.isEmpty, true, "no sound until the Yield")
             answer["end"] = ["reason": "wait", "at": Date().timeIntervalSince1970 * 1000]
             writeAnswer()
+            expect.equal(hud.lastActivity, .waiting, "the reading card waits again after the Answer")
             spin(2)
             expect.equal(hud.mirror.isVisible, false, "Mirror stays off")
             expect.equal(sounds, ["answer"], "sound once")

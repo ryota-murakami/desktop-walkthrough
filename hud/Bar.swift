@@ -1130,7 +1130,8 @@ extension HUD {
         let toolClass = runningInfo?.isEmpty == false ? runningInfo ?? "" : fallbackClass
         let raw = ActivityRule.raw(stopped: isStopOn(), busy: modBusy, toolRunning: toolRunning,
                                    toolClass: toolClass.trimmingCharacters(in: .whitespacesAndNewlines),
-                                   demonstrating: demonstration != nil, askOpen: exists(askPath))
+                                   demonstrating: demonstration != nil, askOpen: exists(askPath),
+                                   answering: askIsReadingCard && !answers.preparing.isEmpty)
         // A queued turn starting within one refresh of the previous turn's end carries a new turnId
         // even though no refresh tick saw busy == false: end the previous turn's acting hold cleanly
         let turnChanged = lastActivityTurnId != nil && modTurnId != nil && lastActivityTurnId != modTurnId

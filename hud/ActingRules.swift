@@ -313,11 +313,12 @@ enum ActivityRule {
     ///   - toolClass: Trimmed contents of `bridge/tool-class` (`"skill"`, `"waiting"`, `"other"`, or `""`).
     ///   - demonstrating: A current demonstration request from dw act.
     ///   - askOpen: True when a Prompt card is open.
+    ///   - answering: The reading card stayed open after a Prompt ended the wait.
     static func raw(stopped: Bool, busy: Bool?, toolRunning: Bool?, toolClass: String,
-                    demonstrating: Bool, askOpen: Bool) -> Activity {
+                    demonstrating: Bool, askOpen: Bool, answering: Bool = false) -> Activity {
         if stopped { return .stopped }
-        if askOpen || busy == false { return .waiting }
-        if demonstrating { return .performing }
+        if busy == false || (askOpen && !(answering && busy == true)) { return .waiting }
+        if demonstrating && !askOpen { return .performing }
         guard busy == true else { return .other }
         if toolRunning == false { return .thinking }
         if toolClass == "skill" { return .skill }
