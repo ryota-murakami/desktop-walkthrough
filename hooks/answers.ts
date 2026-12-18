@@ -51,6 +51,11 @@ export function screenContext(line: Record<string, unknown>) {
     : '\n[HUD] On screen when this was written: ' + fields.join(', ').replace(/[\r\n]+/g, ' ')
 }
 
+/** Keep the HUD's live document readable when a Prompt or reply limit falls inside a surrogate pair. */
+function answerText(text: string, limit: number): string {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
+}
+
 /**
  * Stage an idle submission just before calling the engine. It may already start the
  * first request before it returns. The inbox poll clears a rejected attempt.
@@ -61,7 +66,7 @@ export function stagePrompt(id: number, text: string, line: Record<string, unkno
   submitted = {
     kind: 'prompt',
     id,
-    text: (typeof line.typed === 'string' ? line.typed : text).slice(0, 2000),
+    text: answerText(typeof line.typed === 'string' ? line.typed : text, 2000),
     deliveredAt: Date.now(),
     ...(context ? { context } : {}),
     ...(typeof line.at === 'number' ? { sentAt: line.at } : {}),
@@ -107,7 +112,7 @@ export function writeReply(request: AnswerRequest | undefined, text: string) {
   if (answer !== answers.at(-1) || answer.end || answer.isCut || !text.trim()) return
   const remaining =
     12000 - answer.items.reduce((sum, item) => sum + (item.kind === 'reply' ? item.text.length : 0), 0)
-  const kept = text.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, '')
+  const kept = answerText(text, remaining)
   if (kept.length < text.length) answer.isCut = true
   if (!kept) return
   // Prompt IDs are inbox byte offsets. Two deliveries can share a timestamp.
