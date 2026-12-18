@@ -5489,10 +5489,14 @@ place_window() {
                 else ((.width - $w) | fabs) <= 2 and ((.height - $h) | fabs) <= 2 end) then "ok"
          else "\(.width | floor)x\(.height | floor) at \(.x | floor),\(.y | floor)" end') || frame=""
     yield_to_user
-    [ -n "$frame" ] || die "cannot read the frame of $id"
+    # A busy app may be missing right after the move. Retry within the same placement budget.
     [ "$frame" = ok ] && return 0
     [ "$attempt" = 3 ] || sleep 0.3
   done
+  if [ -z "$frame" ]; then
+    echo "dw: cannot read the frame of $id" >&2
+    return 1
+  fi
   echo "$mode: $id is $frame, not ${width}x${height} at $x,$y: the app did not take that place and size$fit_hint" >&2
   return 1
 }

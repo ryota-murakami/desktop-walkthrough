@@ -1715,7 +1715,7 @@ act_checks clear
 if [ "$code" = 0 ]; then pass "dw clear accepts the owning Claude Code session during a demonstration"
 else fail "dw clear refused its owner: $code $out"; fi
 touch "$act_home/bridge/demonstration-shown"
-CLAUDE_CODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID=demo DW_HOME="$act_home" in_dw check_demonstration debug end demo
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=demo DW_HOME="$act_home" in_dw check_demonstration debug end demo
 if [ "$code" = 0 ]; then pass "dw debug end accepts the owning Antigravity conversation during a demonstration"
 else fail "dw debug end refused its owner: $code $out"; fi
 rm -f "$act_home/debug/browser.json"
@@ -9165,6 +9165,8 @@ measured_windows() {
             partial-after) cat "$scratch/windows"; return 1 ;;
             rejected-after) jq '.ok = false' "$scratch/windows"; return ;;
             duplicate-after) jq '.data += .data' "$scratch/windows"; return ;;
+            busy-once) if [ "$(grep -c '^move-window' "$scratch/stage-moves")" = 1 ]; then return 1; fi ;;
+            busy-always) return 1 ;;
           esac
         fi
         case "$scenario" in
@@ -9320,6 +9322,19 @@ if [ "$code" = 0 ] && [ "$(jq -c '.data[0].bounds' "$scratch/windows")" = '{"x":
   pass "a window at its minimum height fits under the Status bar on the first move"
 else
   fail "a window at its minimum height (exit $code): $out | $(cat "$scratch/windows" "$scratch/stage-moves")"
+fi
+
+# Value: protects=issue 104: a busy app can miss the first frame after a move;
+#   fails_when=placement stops at the first missing frame or succeeds without ever reading it;
+#   seam=measured_windows drops the inventory after placement
+in_dw measured_windows busy-once cmd_front w-42
+recovered="$code $(grep -c '^move-window' "$scratch/stage-moves")"
+in_dw measured_windows busy-always cmd_front w-42
+if [ "$recovered" = "0 2" ] && [ "$code" = 1 ] && [[ "$out" == *"cannot read the frame of w-42"* ]] \
+    && [ "$(grep -c '^move-window' "$scratch/stage-moves")" = 3 ]; then
+  pass "dw front retries a missing frame and refuses placement after three unreadable frames"
+else
+  fail "dw front after a missing frame: recovered $recovered, persistent failure $code $out | $(cat "$scratch/stage-moves")"
 fi
 
 # Start w-7 behind the Dock. The placement checks below pass its top and height, then the command to run.
