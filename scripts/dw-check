@@ -8848,6 +8848,44 @@ else
 fi
 rm -rf "$bench_records"
 
+# Value: protects=issue 80: each session waits for its own question to leave the Mirror;
+#   fails_when=an old question or an incomplete send starts the wait for a reply;
+#   seam=the bench's two input modes with a stand-in for the click; no_claim=keyboard delivery
+# Arrange: keep the inbox across sessions, as dw start does.
+bench_input="$scratch/bench-input"
+mkdir -p "$bench_input"
+sed -n '/^QUESTION=/p; /^now_ms() /p; /^put_question() {$/,/^}$/p; /^question_left() {$/,/^}$/p' \
+  scripts/dw-bench > "$bench_input/questions"
+# Act
+bench_sends=$(
+  DW_HOME="$bench_input"
+  # shellcheck source=/dev/null
+  source "$bench_input/questions"
+  press='file' put_question && question_left && echo first
+  # A successful press helper says only that it posted the events.
+  bench_huds() { echo 123; }
+  bounded() { :; }
+  printf '2000\thud.shown\t\n' > "$DW_HOME/timing/hud.tsv"
+  press=click run_log="$bench_input/log" put_question || exit 1
+  if question_left; then echo "earlier question"; fi
+  printf '2010\tmirror.sent\t\n' >> "$DW_HOME/timing/hud.tsv"
+  if question_left; then echo "earlier question with a new mirror.sent"; fi
+  printf '{"text":"%s","card":true}\n{"text":"%s"}' "$QUESTION" "$QUESTION" >> "$DW_HOME/bridge/inbox.jsonl"
+  if question_left; then echo "card or incomplete line"; fi
+  printf '2000\thud.shown\t\n' > "$DW_HOME/timing/hud.tsv"
+  printf '\n' >> "$DW_HOME/bridge/inbox.jsonl"
+  if question_left; then echo "question without mirror.sent"; fi
+  printf '2010\tmirror.sent\t\n' >> "$DW_HOME/timing/hud.tsv"
+  question_left && echo second
+)
+# Assert
+if [ "$bench_sends" = $'first\nsecond' ]; then
+  pass "each benchmark session waits for a new Prompt and its mirror.sent before waiting for a reply"
+else
+  fail "the benchmark accepted these sends across two sessions: $bench_sends"
+fi
+rm -rf "$bench_input"
+
 # Value: protects=issue 80: a session that never answers is ended with its group when the first card's limit is
 #   hit, no HUD of the bench is left, and the bench ends with 1;
 #   fails_when=the stand-in is still running after the bench, a StatusHUD the bench started is still running, or

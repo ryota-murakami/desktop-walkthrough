@@ -411,8 +411,14 @@ card_is_new() {
   id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2> /dev/null) || return 1
   [ -n "$id" ] && [ "$id" != "$last_card" ]
 }
+# Before waiting for a reply, session_run needs this run's send time and the complete Prompt.
 question_left() {
-  [ -f "$DW_HOME/bridge/inbox.jsonl" ] && grep -F -q "$QUESTION" "$DW_HOME/bridge/inbox.jsonl"
+  local inbox="$DW_HOME/bridge/inbox.jsonl"
+  [ -f "$inbox" ] && grep -Fq $'\tmirror.sent\t' "$DW_HOME/timing/hud.tsv" 2> /dev/null || return 1
+  # The Bridge reads only lines that end in a newline. A Prompt card can append a line too.
+  tail -c "+$((question_offset + 1))" "$inbox" | jq -Rse --arg question "$QUESTION" '
+    split("\n")[:-1] | any(.[] | fromjson? | objects; .card != true and (.typed // .text) == $question)
+  ' > /dev/null
 }
 answer_began() {
   [ -d "$DW_HOME/timing" ] || return 1
@@ -494,7 +500,12 @@ press_and_confirm() {
 }
 # The question, through the Input box, or written as the HUD writes it when --press file
 put_question() {
-  local hud
+  local hud inbox="$DW_HOME/bridge/inbox.jsonl"
+  # Sessions share an inbox and ask the same question. Only bytes appended after this point can count.
+  question_offset=0
+  if [ -e "$inbox" ]; then
+    question_offset=$(stat -f%z "$inbox") || return 1
+  fi
   if [ "$press" = click ]; then
     hud=$(bench_huds | head -n 1)
     [ -n "$hud" ] || { echo "the bench's HUD is not running" >> "$run_log"; return 1; }
@@ -505,7 +516,7 @@ put_question() {
   else
     mkdir -p "$DW_HOME/bridge" "$DW_HOME/timing"
     printf '%s\tmirror.sent\t\n' "$(now_ms)" >> "$DW_HOME/timing/hud.tsv"
-    jq -cn --arg text "$QUESTION" '{text:$text}' >> "$DW_HOME/bridge/inbox.jsonl"
+    jq -cn --arg text "$QUESTION" '{text:$text}' >> "$inbox"
   fi
 }
 # Preserve the last timing log before dw end archives it into the disposable state folder.
