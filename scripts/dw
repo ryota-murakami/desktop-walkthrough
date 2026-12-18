@@ -1816,14 +1816,13 @@ end_demonstration() {
 # Called only by the live waiter taking an affirmative answer. Wait through the border fade before
 # returning success, so even a command chained directly to dw act sees the display first.
 begin_demonstration() {
-  local i request="$DW_ACT_CONTEXT/$1"
+  local i request="$DW_ACT_CONTEXT/$1" pending="$BRIDGE/demonstration-pending.$1"
   stop_gate
-  # Rename only this card's request. Another card may have replaced it after the press.
+  # The HUD can check the 30 s limit as soon as mv publishes the request. Never recreate a withdrawn one.
   [ "$(demonstration_context)" = "$DW_ACT_CONTEXT" ] &&
-    mv "$BRIDGE/demonstration-pending.$1" "$BRIDGE/demonstration" 2>/dev/null ||
+    touch -c "$pending" && mv "$pending" "$BRIDGE/demonstration" 2>/dev/null ||
     die 'the demonstration is no longer current. Run dw act "<what to show>" for a new one'
   DW_DEMONSTRATION="$request"
-  touch -c "$BRIDGE/demonstration"
   for ((i = 0; i < 50; i++)); do
     stop_gate
     [ "$(read_trimmed "$BRIDGE/demonstration")" = "$request" ] || break
@@ -1903,7 +1902,7 @@ check_demonstration() {
         *) return 0 ;;
       esac ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
-      end) debug_has_browser || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
+      end) debug_has_browser "${@:3}" || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
     clear|end)
       # Closing a running Debug browser or Terminal can change focus. Refuse before shutdown.
       if debug_has_browser; then
@@ -2433,7 +2432,13 @@ cmd_watch_inbox() {
 
 # ---- windows and focus ---------------------------------------------------------------------------
 
-windows_json() { ad list-windows 2>/dev/null | jq -c '[.data[]? | select(.bounds.height > 100)]'; }
+# Report only a complete inventory. A failed list-windows can still write partial results.
+windows_json() {
+  local inventory
+  inventory=$(ad list-windows 2>/dev/null) || return 1
+  jq -cs 'select(length == 1) | .[0] | select(.ok != false and (.data | type == "array"))
+    | [.data[] | select(.bounds.height > 100)]' <<< "$inventory"
+}
 
 # True when the given window id (w-N) or app name owns the focused window right now
 is_focused() {
@@ -2774,21 +2779,24 @@ fit_window() {
   edges=$(layout_top "" edges) || return 0
   [[ "$edges" == *" "* ]] || return 0
   read -r top bottom width height <<< "$edges"
-  # An already clear window stays where it is. Keep x, width and the lower edge up to the Dock.
+  # Only an explicit skip means the window can stay where it is.
   frame=$(windows_json | jq -r --arg target "$1" --arg mode "${2:-}" \
     --argjson top "$top" --argjson bottom "$bottom" --argjson w "$width" --argjson h "$height" '
-    [.[] | select(if $mode == "focused" then .is_focused and (.id == $target or .app_name == $target) else .id == $target end)]
-    | if length != 1 then "missing" else .[0] end
-    | if . == "missing" then . else
-        select(.visible and (.id | test("^w-[0-9]+$"))) | .id as $id | .bounds
-        | select(.x + .width/2 >= 0 and .x + .width/2 < $w and .y >= 0 and .y < $h)
-        | select(.y < $top or .y + .height > $bottom)
-        | ([.y, $top] | max | ceil) as $y
-        | ([.y + .height, $bottom] | min | floor) as $end
-        | [$id, (.x | floor), $y, (.width | floor), ($end - $y)] | join(" ")
-      end') || die "cannot read the frame of $1"
+    [.[] | select(if $mode == "focused" then .is_focused == true and (.id == $target or .app_name == $target) else .id == $target end)]
+    | if length != 1 then "missing"
+      elif .[0].visible == false then "skip"
+      else .[0] | select(.visible == true and (.id | test("^w-[0-9]+$"))) | .id as $id | .bounds
+        | select(all(.x, .y, .width, .height; type == "number" and isfinite) and .width >= 1 and .height > 0)
+        | if .x + .width/2 < 0 or .x + .width/2 >= $w or .y < 0 or .y >= $h
+             or (.y >= $top and .y + .height <= $bottom) then "skip"
+          else ([.y, $top] | max | ceil) as $y
+            | ([.y + .height, $bottom] | min | floor) as $end
+            | [$id, (.x | floor), $y, (.width | floor), ($end - $y)] | join(" ")
+          end
+      end') || frame=""
   yield_to_user
-  [ -n "$frame" ] || return 0
+  [ -n "$frame" ] || die "cannot read the frame of $1"
+  [ "$frame" != skip ] || return 0
   [ "$frame" != missing ] || die "cannot locate $1 for Default Layout"
   id=${frame%% *}
   place_window "$id" "${frame#* }" "$edges" layout "$bottom" || exit 1
@@ -5909,16 +5917,25 @@ debug_status() {
   debug_run status
 }
 
-# Detect a Debug browser the IDE or dw may close when a session ends.
+# Check only the session that debug end targets. Without a name, shutdown can close any browser.
 debug_has_browser() {
-  [ -f "$DEBUG_HOME/browser.json" ] ||
-    { [ -f "$DEBUG_HOME/sessions.json" ] && jq -e 'any(.[]; .ideBrowserProfile != null)' "$DEBUG_HOME/sessions.json" >/dev/null 2>&1; }
+  local name="" arg managed=false closes
+  # --forget can precede or follow the name. debug_end rejects invalid arguments before any action.
+  for arg in "$@"; do [ "$arg" = --forget ] || name="$arg"; done
+  [ ! -f "$DEBUG_HOME/browser.json" ] || managed=true
+  if [ ! -f "$DEBUG_HOME/sessions.json" ]; then [ "$managed" = true ]; return; fi
+  # browser.json can belong to a different session. Keep approval for an unknown owner or failed read.
+  closes=$(jq -r --arg name "$name" --argjson managed "$managed" '
+    def has_browser: .ideBrowser != null or .ideBrowserProfile != null;
+    if $name != "" and (.[$name] | type == "object") then .[$name] | has_browser
+    else $managed or any(.[]; has_browser) end' "$DEBUG_HOME/sessions.json" 2>/dev/null) || return 0
+  [ "$closes" != false ]
 }
 
 # End one session (its own breakpoints removed, the session stopped, the run configuration dw wrote
 # deleted), or with no name every session and the state files. A session the IDE could not be told
 # to end keeps its record, so the command can be run again; --forget drops the record as it is. No
-# gate: ending is never held up by the HUD
+# typing gate for IDE cleanup. check_demonstration requires approval when a browser may close.
 debug_end() {
   local name="" forget_record="" status=0
   while [ $# -gt 0 ]; do
@@ -6418,6 +6435,10 @@ cmd_end() {
   # Only after shutdown owns the Bridge can clear close windows. The demonstration is still visible.
   if [ "${1:-}" = clear ]; then
     clear_terminals || { interrupted=$?; release_lock 6; return "$interrupted"; }
+  fi
+  # The last Terminal or Debug browser close can outlast its demonstration. Keep the HUD on interruption.
+  if [ -n "$DW_DEMONSTRATION" ]; then
+    ( yield_to_user ) || { interrupted=$?; release_lock 6; return "$interrupted"; }
   fi
   journal "■ ウォークスルーを終了"
   end_demonstration
