@@ -6912,6 +6912,37 @@ if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next m
 else
   fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | Antigravity after two hours '$rules_old_on_antigravity' | Antigravity now '$rules_fresh_on_antigravity' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
 fi
+# Value: protects=the Antigravity rules line after a compaction during this conversation
+#   fails_when=dw start reports rules as delivered before the latest checkpoint reaches the model
+#   seam=rules_line, synthetic Bridge records; no_claim=actual delivery by Antigravity
+# Arrange
+mkdir -p "$DW_HOME/bridge"
+printf '%s\n' '{"session":"conv-rules","state":"in force","checkpoint":11,"checkpointAt":1000,"at":1797476642664}' > "$DW_HOME/bridge/rules.json"
+# Act: the hand-over failed, then the transcript reused a step index, then the records agree
+printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":14}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_pending="$code:$out"
+printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11,"checkpointAt":2000}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_reused="$code:$out"
+printf '%s\n' '{"sessionId":"conv-rules","latest":{"checkpoint":11,"checkpointAt":1000}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_delivered="$code:${out%% since *}"
+printf '%s\n' '{"sessionId":"other","latest":{"checkpoint":14}}' > "$DW_HOME/bridge/rules-checkpoint.json"
+CLAUDE_CODE_SESSION_ID='' ANTIGRAVITY_CONVERSATION_ID=conv-rules in_dw rules_line connected conv-rules
+rules_foreign="$code:${out%% since *}"
+# Assert
+if [ "$rules_pending" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_reused" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_delivered" = "0:rules:    in your conversation" ] \
+  && [ "$rules_foreign" = "0:rules:    in your conversation" ]; then
+  pass "dw start reports a pending hand-over after compaction until this conversation has the latest checkpoint"
+else
+  fail "Antigravity rules after compaction: pending '$rules_pending' | reused '$rules_reused' | delivered '$rules_delivered' | other conversation '$rules_foreign'"
+fi
+rm "$DW_HOME/bridge/rules-checkpoint.json" "$DW_HOME/bridge/rules.json"
+# End of the Antigravity rules line
+
 rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/rules.json" \
   "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/harness" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
   "$DW_HOME/bridge/control.offset" "$DW_HOME/bridge/state.json" "$DW_HOME/status.txt" "$DW_HOME/owner.pid" "$DW_HOME/chat_window" \

@@ -49,14 +49,7 @@ Expect only `desktop-walkthrough@desktop-walkthrough`, enabled. Check that both 
 
 After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. Start `/desktop-walkthrough:desktop-walkthrough` and check that `dw start` prints `bridge:   connected`. Keep the two agent-desktop skills installed separately.
 
-```sh
-# Antigravity reads the same checkout as Claude Code.
-mkdir -p ~/.gemini/config/plugins
-ln -s ~/repository/desktop-walkthrough ~/.gemini/config/plugins/desktop-walkthrough
-agy plugin validate ~/.gemini/config/plugins/desktop-walkthrough --json
-agy plugin enable desktop-walkthrough
-test ~/.gemini/config/plugins/desktop-walkthrough -ef ~/repository/desktop-walkthrough
-```
+For Antigravity, follow [Install in Antigravity](references/antigravity.md#install-in-antigravity). Wait for the HUD to close. Keep a backup of a previous copy and skip creating the link when it already points at this checkout.
 
 ## Repo Map
 

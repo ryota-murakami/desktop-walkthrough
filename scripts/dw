@@ -6313,20 +6313,29 @@ cmd_rules() {
 # dw start's line about the rules: who gives them to the agent, and when.
 # $1 = "connected" when a bridge of this session answers, $2 = the session's id.
 rules_line() {
-  local bridge="$1" sid="$2" count names harness
+  local bridge="$1" sid="$2" count names harness cursor=/dev/null
   [ -f "$SKILL_DIR/scripts/rules" ] || { echo "rules:    the list of rule files is missing ($SKILL_DIR/scripts/rules): dw doctor"; return 0; }
   count=$(rules_list | awk 'END { print NR }')
   names=$(rules_list | cut -f1 | paste -sd, - | sed 's/,/, /g')
   harness=$(detect_harness)
+  # Only Antigravity keeps a transcript checkpoint. Claude Code tracks compaction in its own Bridge.
+  if [ "$harness" = antigravity ] && [ -f "$BRIDGE/rules-checkpoint.json" ]; then
+    cursor="$BRIDGE/rules-checkpoint.json"
+  fi
   if [ "$bridge" != connected ]; then
     echo "rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $names"
   # Claude Code's bridge runs inside the session and stays as it was loaded: one from before the hand-over
   # answers too, and hands over nothing (Antigravity's bridge is started anew for every hook)
   elif [ "$harness" != antigravity ] && ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
-  # Both bridges keep a hand-over until the conversation changes. Elapsed time says nothing about compaction.
-  elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' \
-      "$BRIDGE/rules.json" >/dev/null 2>&1; then
+  # Match isNewCheckpoint in the Bridge. A failed renewal leaves the previous hand-over on disk.
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --slurpfile cursor "$cursor" '
+      $cursor[0] as $saved | $saved.latest as $latest |
+      .session == $sid and .state == "in force" and
+      ($saved.sessionId != $sid or $latest == null or
+        (.checkpoint == $latest.checkpoint and
+          (.checkpointAt == null or $latest.checkpointAt == null or .checkpointAt == $latest.checkpointAt)))
+    ' "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
     echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"
