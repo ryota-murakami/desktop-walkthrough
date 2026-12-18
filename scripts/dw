@@ -1869,7 +1869,21 @@ prepared_step_gate() {
 finish_prepared_step() {
   [ -n "${prepared_pid:-}" ] || return 0
   if kill -0 "$prepared_pid" 2>/dev/null; then
+    local attempt
     kill -TERM -- "-$prepared_pid" 2>/dev/null || kill -TERM "$prepared_pid" 2>/dev/null
+    # Give the prepared command time to run its cleanup. A helper ignoring TERM must
+    # neither hold Stop beyond 500 ms nor publish a result after the card changed.
+    for attempt in 1 2 3 4; do
+      if ! kill -0 -- "-$prepared_pid" 2>/dev/null && ! kill -0 "$prepared_pid" 2>/dev/null; then break; fi
+      /bin/sleep 0.025
+    done
+    # Only this command has its own process group. It can still contain a helper
+    # after its leader exits. Before setpgid the leader is the only possible child.
+    if kill -0 -- "-$prepared_pid" 2>/dev/null; then
+      kill -KILL -- "-$prepared_pid" 2>/dev/null || true
+    elif kill -0 "$prepared_pid" 2>/dev/null; then
+      kill -KILL "$prepared_pid" 2>/dev/null || true
+    fi
     wait "$prepared_pid" 2>/dev/null || true
   fi
   if [ "$(read_trimmed "$BRIDGE/acting")" = "$prepared_pid" ]; then rm -f "$BRIDGE/acting"; fi

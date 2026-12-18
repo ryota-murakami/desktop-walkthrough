@@ -442,14 +442,20 @@ echo "== wait-user --then"
 #   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
 prepared_wait() {
-  local action="$1" next="$scratch/step-$1" pid i id status
+  local action="$1" next="$scratch/step-$1" pid i id status sent=0 elapsed=0
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
   echo first > "$next/bridge/watch.gen"
   cat > "$next/scripts/dw" <<'STEP'
 #!/bin/bash
 printf '%s\n' "$@" > "$DW_HOME/received"
-if [ -f "$DW_HOME/hold" ]; then /bin/sleep 20; fi
+if [ -f "$DW_HOME/hold" ]; then
+  # A slow backend can ignore TERM. It must never get as far as publishing after Stop.
+  trap '' TERM
+  echo "$$" > "$DW_HOME/backend"
+  /bin/sleep 1
+  touch "$DW_HOME/published"
+fi
 STEP
   chmod +x "$next/scripts/dw"
   # Arrange
@@ -474,23 +480,34 @@ STEP
     typing) touch "$next/typing" ;;
     stop) echo on > "$next/bridge/stop" ;;
     question) echo new > "$next/bridge/inbox.jsonl" ;;
-    during) touch "$next/hold" ;;
+    during|inbox) touch "$next/hold" ;;
   esac
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
-  if [ "$action" = during ]; then
-    for ((i=0; i<60; i++)); do [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
-    echo on > "$next/bridge/stop"
+  # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
+  #   fails_when=a backend that ignores TERM outlives the wait; no_claim=physical button delivery time
+  if [ "$action" = during ] || [ "$action" = inbox ]; then
+    for ((i=0; i<60; i++)); do [ -s "$next/backend" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+    sent=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time')
+    if [ "$action" = during ]; then echo on > "$next/bridge/stop"
+    else echo new > "$next/bridge/inbox.jsonl"
+    fi
   fi
   wait "$pid"; status=$?
   # Assert
   [ ! -f "$next/bridge/acting" ] || return 1
   case "$action" in
     accepted) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two' ] && grep -q '✅ 次へ' "$next/out" ;;
-    during) [ "$status" = 130 ] ;;
+    during|inbox)
+      elapsed=$(perl -MTime::HiRes=time -e 'printf "%.0f", 1000*time - $ARGV[0]' "$sent")
+      if [ -s "$next/backend" ] && ! kill -0 "$(cat "$next/backend")" 2>/dev/null &&
+        [ "$status" = "$2" ] && [ ! -f "$next/published" ] && [ "$elapsed" -le 500 ]; then
+        return 0
+      fi
+      echo "$action took ${elapsed}ms, exit $status"; return 1 ;;
     *) [ "$status" = "$2" ] && [ ! -e "$next/received" ] && grep -q 'the --then step did not run' "$next/out" ;;
   esac
 }
-for example in 'front 2' 'clear 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130'; do
+for example in 'front 2' 'clear 2' 'accepted 0' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
