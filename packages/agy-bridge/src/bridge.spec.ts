@@ -1216,7 +1216,7 @@ describe('A Stop after a typed Prompt (issue 83)', () => {
     // Act
     const stdout = execFileSync(AGY_HOOK, ['PreInvocation'], {
       input: JSON.stringify({ conversationId: 'conv-owner', invocationNum: 0 }),
-      env: { ...process.env, DW_HOME: home },
+      env: { ...process.env, DW_TOOLS, DW_HOME: home },
       encoding: 'utf8',
     })
 
