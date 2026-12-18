@@ -39,16 +39,16 @@ import {
   confirmRulesTold,
   countRulesTry,
   defaultRulesRoots,
-  failedRulesCheckpoint,
   holdForRules,
   noteRulesFailure,
   noteRulesReason,
+  rulesCheckpoint,
   rulesDue,
   rulesNeed,
   subagentMayNotAct,
   type RulesRoots,
 } from './rules'
-import { latestCheckpoint, syncTranscript } from './transcript'
+import { syncTranscript } from './transcript'
 import type { AntigravityHookPayload, BridgePaths, HookEventName, HookResponse, InjectedStep } from './types'
 
 /** Maximum seconds `PreToolUse` waits while the user is typing in the HUD (leaves margin under 120 s hook timeout). */
@@ -72,16 +72,6 @@ interface DueRules {
   commit: () => void
   /** Say why the hand-over did not reach Antigravity (its try is counted already). */
   failed: (error: unknown) => void
-}
-
-/** Recover a pending checkpoint from the current walkthrough if the cursor could not be saved. */
-function rulesCheckpoint(
-  p: BridgePaths,
-  sid: string,
-  transcriptPath: string | undefined,
-  mode: 'peek' | 'save',
-) {
-  return latestCheckpoint(p, sid, transcriptPath, mode, failedRulesCheckpoint(p, sid))
 }
 
 /**
@@ -137,7 +127,6 @@ function checkPreToolRules(
   p: BridgePaths,
   sessionId: string,
   transcriptPath: string | undefined,
-  generation: string,
   timeoutSec: number,
 ): string | undefined {
   // A first hand-over with no checkpoint needs no cursor, even in a read-only state folder.
@@ -149,10 +138,7 @@ function checkPreToolRules(
     return withPreToolRulesLock(p, timeoutSec, () => {
       // A takeover ends this check. The same conversation after a restart still needs its rules.
       if (!isAntigravityOwner(p, sessionId)) return undefined
-      const checkpoint =
-        readTrimmed(p.watchGen) === generation
-          ? latestCheckpoint(p, sessionId, transcriptPath, 'save', observed)
-          : rulesCheckpoint(p, sessionId, transcriptPath, 'save')
+      const checkpoint = rulesCheckpoint(p, sessionId, transcriptPath, 'save', observed)
       return holdForRules(p, sessionId, checkpoint)
     })
   } catch (err) {
@@ -675,7 +661,7 @@ export function handleHookEvent(
     // PreInvocation injects them, and the command runs when it is sent again. Whether a HUD runs or not: a
     // walkthrough whose HUD did not start needs its rules all the more
     if (actsOnAnApp(commandOfTool(toolName, args))) {
-      const held = checkPreToolRules(p, sid, payload.transcriptPath, initialGen, remainingLockTimeoutSec())
+      const held = checkPreToolRules(p, sid, payload.transcriptPath, remainingLockTimeoutSec())
       if (held !== undefined) return { stdout: { decision: 'deny', reason: held }, exitCode: 0 }
     }
     // The stop could not be confirmed: the call passes as it did, now that the rules were asked about

@@ -3,11 +3,12 @@
  *
  * Why it exists: a rule file the agent must choose to read is skipped. On Antigravity the bridge puts every rule
  * file into the conversation as one injected user message at `PreInvocation`, so the model request that follows
- * holds them. This module decides when that is due, reads the files, and keeps the two small files that remember
- * it: `bridge/rules.json` (the last hand-over) and `bridge/rules-failed.json` (failed tries in a row).
+ * holds them. This module keeps `bridge/rules.json` (the last Hand-over), `bridge/rules-failed.json` (tries
+ * in this Walkthrough) and one pending CHECKPOINT per Session, independent of the shared transcript cursor.
  * The message's text and the record's shape are the shared ones of hooks/rules.ts, which Claude Code's Bridge uses
  * too. Called by `handleHookEvent` in hooks.ts.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -32,7 +33,7 @@ import {
   type RulesWhy,
 } from '../../../hooks/rules'
 import { atomicWrite, logBridgeError, readJson, readTrimmed } from './fs'
-import type { RulesCheckpoint } from './transcript'
+import { latestCheckpoint, type RulesCheckpoint } from './transcript'
 import type { BridgePaths } from './types'
 
 /** The plugin's name in the lines an agent reads, as Claude Code's Bridge writes it. */
@@ -130,17 +131,68 @@ function readRulesFailures(p: BridgePaths, sessionId: string, checkpoint?: Rules
   }
 }
 
-/**
- * Find the checkpoint for dueRules and holdForRules even if the last cursor write failed.
- * Only the current walkthrough's failed try or held action can supply a missing observation.
- */
-export function failedRulesCheckpoint(p: BridgePaths, sessionId: string): RulesCheckpoint | undefined {
-  const { checkpoint, checkpointAt } = readRulesFailures(p, sessionId)
+/** Extract only the completed CHECKPOINT. Never carry a retry count or warning into a new Walkthrough. */
+function checkpointOf(record?: Partial<RulesCheckpoint>): RulesCheckpoint | undefined {
+  const { checkpoint, checkpointAt } = record ?? {}
   if (checkpoint === undefined || !Number.isSafeInteger(checkpoint) || checkpoint < 0) return undefined
   return {
     checkpoint,
     ...(checkpointAt !== undefined && Number.isFinite(checkpointAt) ? { checkpointAt } : {}),
   }
+}
+
+/**
+ * Keep the Session's latest compaction even if the next hook omits transcriptPath.
+ *
+ * PreToolUse records its observation before waiting for bridge.lock. A different Session can replace
+ * both shared files while that wait runs. PreInvocation also saves a new observation before writing
+ * stdout. Only the successful Hand-over supersedes it, even if a stale cursor remains readable.
+ *
+ * @param observed - The action's first read, in case its transcript vanished while waiting for the lock.
+ */
+export function rulesCheckpoint(
+  p: BridgePaths,
+  sessionId: string,
+  transcriptPath: string | undefined,
+  mode: 'peek' | 'save',
+  observed?: RulesCheckpoint,
+): RulesCheckpoint | undefined {
+  const key = createHash('sha256').update(sessionId).digest('hex')
+  const file = path.join(p.bridge, `rules-checkpoint-${key}.json`)
+  const saved = readJson<RulesCheckpoint & { cursor?: string; sourcePath?: string }>(file)
+  const shared = readJson<{ sessionId: string; latest?: RulesCheckpoint; sourcePath?: string }>(
+    p.rulesCheckpoint,
+  )
+  const cursor = shared?.sessionId === sessionId ? shared : undefined
+  // Only supersede the cursor this hook read. An untimed checkpoint can rotate to a lower index.
+  const version = cursor && createHash('sha256').update(JSON.stringify(cursor)).digest('hex')
+  const remembered = !cursor || saved?.cursor === version ? checkpointOf(saved) : undefined
+  const record = readRulesRecord(p)
+  const covered = record?.session === sessionId ? checkpointOf(record) : undefined
+  // Older Bridges stored their only copy in the failure record. Its generation limits tries only.
+  const failures = readJson<Partial<RulesFailures>>(p.rulesFailed)
+  const failed = failures?.session === sessionId ? checkpointOf(failures) : undefined
+  const pending = isNewCheckpoint(covered ?? {}, remembered) ? remembered : failed
+  // A read-only state folder may have prevented every write. Recheck this Session's own source
+  // on recovery, even if the caller omitted it. An unchanged cursor needs no transcript read.
+  const source = cursor?.sourcePath ?? saved?.sourcePath
+  const fallback = !pending && !observed && typeof source === 'string' ? source : undefined
+  const latest = latestCheckpoint(
+    p,
+    sessionId,
+    transcriptPath ?? fallback,
+    mode,
+    pending ?? observed ?? remembered ?? (cursor?.latest ? undefined : covered),
+  )
+  if (latest && isNewCheckpoint(saved ?? {}, latest)) {
+    try {
+      atomicWrite(file, JSON.stringify({ cursor: version, sourcePath: transcriptPath ?? source, ...latest }))
+    } catch (err) {
+      // The locked cursor and retry record can still retain the observation independently.
+      logBridgeError(p, 'rules checkpoint for Session', err)
+    }
+  }
+  return latest
 }
 
 /**

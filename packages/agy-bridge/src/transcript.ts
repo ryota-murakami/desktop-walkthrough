@@ -880,6 +880,8 @@ interface CheckpointCursor extends Pick<
   boundary: string
   /** Recheck the batch with an unfinished compaction when the file next changes. */
   pendingFrom?: number
+  /** Device and inode of transcripts replaced by a new path in this session. */
+  retired?: string[]
   latest: RulesCheckpoint | undefined
 }
 
@@ -989,25 +991,29 @@ export function latestCheckpoint(
     if (offset > 0 && sameSource?.boundary !== checkpointBoundary(fd, offset)) offset = 0
     // A pending CHECKPOINT can become DONE in place while a later line is appended.
     // Revisit that batch on change, while keeping the unchanged-file fast path above.
-    const pending = sameSource?.pendingFrom
-    const start = isNonNegativeSafeInt(pending) && pending < offset ? pending : offset
+    const pendingFrom = sameSource?.pendingFrom
+    const start = isNonNegativeSafeInt(pendingFrom) && pendingFrom < offset ? pendingFrom : offset
     const delta = readCompleteDeltaFromFd(fd, start, current.size)
     const step = delta.steps.findLast(isCheckpoint)
+    const at = step && parseOptionalTimestamp(step.created_at)
+    const retired = new Set(Array.isArray(previous?.retired) ? previous.retired : [])
+    const file = `${current.dev}:${current.ino}`
+    // A rewrite at the same path can restore an earlier checkpoint between peek and save.
+    if (at !== undefined && latest?.checkpointAt !== undefined && at !== latest.checkpointAt) {
+      if (at < latest.checkpointAt) return latest
+    } else if (!sameSource) {
+      // An untimed index can restart in a new file. Reject delayed hooks from known old files.
+      if (retired.has(file)) return latest
+      const tied = at !== undefined && at === latest?.checkpointAt
+      if (tied && step && latest && step.step_index < latest.checkpoint) return latest
+    }
     if (step) {
-      // A delayed hook with a different, older transcript cannot undo the active conversation.
-      // In the active file itself a step_index can restart at zero after rotation.
-      const at = parseOptionalTimestamp(step.created_at)
-      if (!sameSource && latest) {
-        // Across paths the clock can order two checkpoints even after the index restarts.
-        const older =
-          at !== undefined && latest.checkpointAt !== undefined && at !== latest.checkpointAt
-            ? at < latest.checkpointAt
-            : step.step_index < latest.checkpoint
-        if (older) return latest
-      }
       latest = { checkpoint: step.step_index, ...(at === undefined ? {} : { checkpointAt: at }) }
     }
     if (mode === 'save') {
+      // A newer timestamp can make a previously used file current again.
+      if (previous && !sameSource) retired.add(`${previous.dev}:${previous.ino}`)
+      retired.delete(file)
       const lastCheckpoint = delta.steps.findLast((s) => s.type === 'CHECKPOINT' && s.source === 'SYSTEM')
       const unfinished =
         lastCheckpoint && lastCheckpoint.status !== 'DONE' && !isInterruptedStatus(lastCheckpoint.status)
@@ -1019,6 +1025,7 @@ export function latestCheckpoint(
         offset: delta.nextOffset,
         boundary: checkpointBoundary(fd, delta.nextOffset),
         ...(unfinished ? { pendingFrom: start } : {}),
+        ...(retired.size ? { retired: [...retired] } : {}),
         mtimeMs: current.mtimeMs,
         latest,
       }
