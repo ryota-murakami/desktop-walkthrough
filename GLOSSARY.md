@@ -87,7 +87,7 @@ The words on the Status bar, beside the stop button, that say the agent is opera
 _Avoid_: spinner, shimmer (that is how it is drawn)
 
 **Preparing label**:
-The Acting label reads `Claude preparing` between demonstrations, followed by the Stop shortcut while it is on (`（⌃⌥⌘S で停止）`). The user has the Mac while Claude prepares the next step. The Screen border and Stop button are hidden.
+The Acting label reads `Claude preparing` between two stretches of a walkthrough, followed by the Stop shortcut while it is on (`（⌃⌥⌘S で停止）`). The user has the Mac while Claude prepares the next step. The Screen border and Stop button are hidden.
 _Avoid_: spinner, loading
 
 **Navigation**:
@@ -162,7 +162,7 @@ _Avoid_: unsent message, pending input (that is a press on its way to the Sessio
 ### Machinery
 
 **Bridge**:
-The connection between a Session and the HUD. `hooks/register.ts` sends the user's input to the Session and updates `bridge/tool-running` and `state.json` (`tools: true`) so the Status bar distinguishes thinking from running a tool.
+The connection between a Session and the HUD. `hooks/register.ts` tells the HUD what the Session shows, sends the user's input to the Session and updates `bridge/tool-running` and `state.json` (`tools: true`) so the Status bar distinguishes thinking from running a tool.
 _Avoid_: mod, hooks (those are how it is built)
 
 **Rule file**:
@@ -170,11 +170,11 @@ A file whose text a walkthrough's agent must have: `SKILL.md`, the guides under 
 _Avoid_: reference (a guide is one kind of Rule file), doc
 
 **Rules message**:
-The one message in which a Bridge hands every Rule file to the agent, whole: right after a start (`dw go`, `dw start` or `dw resume`) in a conversation that does not hold them yet, and again when the conversation lost them (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
+The one message in which the Bridge hands every Rule file to the agent, whole: right after a start (`dw go`, `dw start` or `dw resume`) in a conversation that does not hold them yet, and again when the conversation lost them (`hooks/rules.ts`). A Rule file that cannot be read is named in it as missing.
 _Avoid_: context injection, system prompt (it is a message of the conversation)
 
 **Hand-over**:
-A Bridge putting the Rules message into the Session's conversation; `bridge/rules.json` records the last one.
+The Bridge putting the Rules message into the Session's conversation; `bridge/rules.json` records the last one.
 _Avoid_: handoff (a Handout is something else), load, read
 
 **Checked release**:
