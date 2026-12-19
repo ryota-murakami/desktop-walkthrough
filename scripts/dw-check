@@ -945,11 +945,12 @@ done
 #   model again; or the step runs twice, or for the wait that the message ended;
 #   why_new=the cases above end at the message (76) and never go on to the card that stays open;
 #   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: an inbox line
-#   ends the first wait, a press written as the HUD writes it answers the second, during that wait or (an answer
-#   left for a waiter that was ended) before it;
-#   no_claim=a press that comes between the two waits with no waiter (the HUD sends it as a message: W86 to W89)
+#   ends the first wait, a press written as the HUD writes it answers the second during that wait;
+#   no_claim=a press that comes between the two waits with no waiter (the HUD sends it as a message: W86 to W89), and
+#   an answer left with the card still open, which the HUD never leaves (it writes an answer only for a live waiter and
+#   removes ask.json with it)
 rearm_after_message() {
-  local press_at="$1" polls=0 phase=first first second
+  local polls=0 phase=first first second
   # Arrange: run only a stand-in child, and make this process the live HUD.
   SKILL_DIR="$DW_HOME"
   mkdir -p "$SKILL_DIR/scripts"
@@ -961,7 +962,7 @@ rearm_after_message() {
     polls=$((polls + 1))
     case "$phase:$polls" in
       first:1) printf '%s\n' '{"text":"[HUD] フィードバック「読んでいます」"}' >> "$BRIDGE/inbox.jsonl" ;;
-      second:1) [ "$press_at" != during ] || answer_card "$DW_HOME" ok ;;
+      second:1) answer_card "$DW_HOME" ok ;;
       second:2|second:3) ;;
       *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the message or the press.
     esac
@@ -969,24 +970,19 @@ rearm_after_message() {
   # Act: the message ends the first wait; the second takes the same step for the card that stayed open
   ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next ); first=$?
   cp "$DW_HOME/ask.json" "$DW_HOME/card-between"
-  [ "$press_at" != before ] || answer_card "$DW_HOME" ok
   phase=second
   ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note next ); second=$?
   echo "first=$first second=$second"
 }
-rearmed=0
-for press_at in during before; do
-  rearm_home="$scratch/rearm-$press_at"
-  DW_HOME="$rearm_home" in_dw rearm_after_message "$press_at"
-  # Assert
-  if [[ "$out" == *"first=76 second=0"* ]] && [ "$(cat "$rearm_home/received" 2>/dev/null)" = "step note next" ] &&
-     [ -s "$rearm_home/card-between" ] && [ ! -e "$rearm_home/ask-waiter" ]; then
-    rearmed=$((rearmed + 1))
-  else
-    fail "a prepared step armed again after a message, the press $press_at the second wait (exit $code): $out | received: $(cat "$rearm_home/received" 2>/dev/null)"
-  fi
-done
-[ "$rearmed" != 2 ] || pass "wait-user --wait --then arms the prepared step again on the open reading card after a message, and 次へ runs it once"
+rearm_home="$scratch/rearm-during"
+DW_HOME="$rearm_home" in_dw rearm_after_message
+# Assert
+if [[ "$out" == *"first=76 second=0"* ]] && [ "$(cat "$rearm_home/received" 2>/dev/null)" = "step note next" ] &&
+   [ -s "$rearm_home/card-between" ] && [ ! -e "$rearm_home/ask-waiter" ]; then
+  pass "wait-user --wait --then arms the prepared step again on the open reading card after a message, and 次へ runs it once"
+else
+  fail "a prepared step armed again after a message, the press during the second wait (exit $code): $out | received: $(cat "$rearm_home/received" 2>/dev/null)"
+fi
 
 # Value: protects=issue 80: after Playground, a step armed again on the open reading card does not run at 次へ: the
 #   answer prints the Playground reminder and a line that says the step did not run, so the agent checks what the
@@ -4160,6 +4156,26 @@ else
   fail "default record: newest=$newest pointed=$pointed running=$running"
 fi
 rm -f "$DW_HOME/record_dir" "$DW_HOME/last_record"
+
+# Value: protects=issue 80: with no DW_CONFIG, dw keeps its records under ~/.config/desktop-walkthrough, even when
+#   XDG_CONFIG_HOME names another folder;
+#   fails_when=the default reads XDG_CONFIG_HOME again: dw records lists, and dw go writes, another folder than the Bridge
+#   and the rule files use;
+#   why_new=every other case sets DW_CONFIG, so none reads the default; the probe that checked it was run by hand;
+#   seam=none (cmd_records over scratch folders: HOME and XDG_CONFIG_HOME set, DW_CONFIG empty);
+#   no_claim=the owner's own folders (scratch ones only), and any command but dw records
+# Arrange: one record under the home folder's ~/.config, another under the folder XDG_CONFIG_HOME names
+xdg_home="$scratch/xdg-home"
+xdg_other="$scratch/xdg-other"
+mkdir -p "$xdg_home/.config/desktop-walkthrough/walkthroughs/in-home-config" "$xdg_other/desktop-walkthrough/walkthroughs/in-xdg-config"
+# Act
+DW_CONFIG='' HOME="$xdg_home" XDG_CONFIG_HOME="$xdg_other" in_dw cmd_records
+# Assert
+if [ "$out" = "$(printf 'in-home-config\t0 pages\t%s' "$xdg_home/.config/desktop-walkthrough/walkthroughs/in-home-config")" ]; then
+  pass "dw records lists the folder under ~/.config/desktop-walkthrough, though XDG_CONFIG_HOME names another"
+else
+  fail "dw records with XDG_CONFIG_HOME set and no DW_CONFIG (exit $code): $out"
+fi
 
 dir="$RECORDS/tabs"
 mkdir -p "$dir/pages"
@@ -12167,6 +12183,23 @@ exit 1' ] \
   pass "scripts/check passes rule files that name dw go alone, and names a line that shows dw start or dw resume as a command"
 else
   fail "one_start_command: clean '$start_clean' / dw start listed '$start_listed' / dw resume named '$resume_named' / dw start in a fenced block '$start_fenced' / this repository '$start_here'"
+fi
+
+echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
+# Value: protects=issue 80: dw go is the one start command an agent is given: no message of dw names dw start or dw resume
+#   as a command to run;
+#   fails_when=a line of scripts/dw that is no comment names dw start or dw resume again, as nine messages did (a die, an
+#   echo or a printf);
+#   why_new=the message cases quote the messages they check; one_start_command reads the rule files, not dw's own lines;
+#   seam=none (grep over scripts/dw: a message is the text of its line);
+#   no_claim=the help text, whose header comment lists start and resume as commands, and a command named by a variable
+# Act: every line that names dw start or dw resume, except a comment line and the usage line of the inner command itself
+dw_names_inner_steps=$(grep -nE '(^|[^[:alnum:]_-])dw (start|resume)([^[:alnum:]_-]|$)' scripts/dw | grep -vE '^[0-9]+:[[:space:]]*#' | grep -v 'usage:')
+# Assert
+if [ -z "$dw_names_inner_steps" ]; then
+  pass "no line of scripts/dw outside its comments tells the agent to run dw start or dw resume"
+else
+  fail "scripts/dw names dw start or dw resume outside a comment: $dw_names_inner_steps"
 fi
 
 echo "== scripts/check: HUD.usableFrame is the one reader of a screen's visible frame"

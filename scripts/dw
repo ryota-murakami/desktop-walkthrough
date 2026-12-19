@@ -52,7 +52,7 @@
 #                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
 #                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
 #   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
-#                                  remove only the note without --keep; dw start and dw end remove all)
+#                                  remove only the note without --keep; dw go and dw end remove all)
 #   note … --local <GitHub-blob-URL> <file>   open this copy of a dependency from a Code preview
 #                                  (also on explain, repeat per file). A relative path starts here.
 #   note … --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]
@@ -83,7 +83,7 @@
 #   wait-user --wait --until-answered --then pause|note|explain ARGS
 #                                  the same on the reading card that is still open, after a message ended its wait (76)
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
-#                                  (it ends with 77 when its card is gone: another dw start, dw end or a newer card)
+#                                  (it ends with 77 when its card is gone: another dw go, dw end or a newer card)
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
