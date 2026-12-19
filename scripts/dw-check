@@ -423,6 +423,31 @@ else
   fail "concurrent dw build or compiler error (exit $code): $out"
 fi
 
+# Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
+#   one line says the program is missing, or older than its source, before the build's wait of about 30 s;
+#   fails_when=the build runs with no line before it, the line comes after the compiler, or a current program is
+#   announced too (every dw command would print it);
+#   seam=hud_build with a swiftc of the case's own that writes to standard output, which in_dw reads with standard error
+#   in one stream (the build sends the compiler's standard error to its log); no_claim=how long the real build takes
+build_announced() {
+  swiftc() { echo "swiftc ran"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  # Act: no program yet, then one older than its source, then a current one
+  hud_build || return 1
+  touch -t 200101010101 "$HUD_BIN"
+  hud_build || return 1
+  hud_build
+}
+DW_HOME="$scratch/build-announced" in_dw build_announced
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "dw: the HUD's program is missing: building it first (about 30 s)
+swiftc ran
+dw: the HUD's program is older than its source: building it first (about 30 s)
+swiftc ran" ]; then
+  pass "a missing or older HUD is built after one line that says so, and a current one is not announced"
+else
+  fail "the line before a HUD build (exit $code): $out"
+fi
+
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=issue 80: dw builds the HUD and the Handout renderer for macOS 26, the target their type checks
 #   use, so the HUD's direct NSGlassEffectView compiles;

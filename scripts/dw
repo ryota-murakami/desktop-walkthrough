@@ -5345,6 +5345,12 @@ hud_current() {
 # then replace the binary in one rename. The previous HUD survives an interrupted build.
 hud_build() (
   hud_current && return 0
+  # Said before the wait (this build, or one another dw runs): the command prints nothing else until the build ends
+  if [ -x "$HUD_BIN" ]; then
+    echo "dw: the HUD's program is older than its source: building it first (about 30 s)" >&2
+  else
+    echo "dw: the HUD's program is missing: building it first (about 30 s)" >&2
+  fi
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
   hud_current && return 0
   local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$"
