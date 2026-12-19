@@ -125,12 +125,12 @@ one_start_command() {
 #   (#available, #unavailable, or NSGlassEffectView looked up by name) or reads Light Mode, Reduce motion or Increase
 #   contrast: by an AppKit name (a high-contrast appearance too), the AppleInterfaceStyle default, the universalaccess
 #   defaults (reduceMotion, increaseContrast), a CSS media feature, light-dark() or a color-scheme that names light, in
-#   a file whose name is not ASCII too;
+#   a file whose name is not ASCII or holds a quote too;
 #   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings), the tests, the
 #   files git does not track, and the forms it does not name (isOperatingSystemAtLeast, .vibrantLight)
 # ROOT: the tree to read (this repository when left out)
 macos26_dark_mode_only() {
-  local root="${1:-.}" paths=(scripts/dw hooks hud handout explainer) dir files file hits
+  local root="${1:-.}" paths=(scripts/dw hooks hud handout explainer) dir file hits
   local patterns=(-e '#(un)?available\(' -e 'NSClassFromString\("NSGlassEffectView"\)'
     -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' -e '[Aa]ccessibilityHighContrast'
     -e 'AppleInterfaceStyle' -e 'NSAppearanceNameAqua\b' -e 'prefers-(reduced-motion|contrast|color-scheme)'
@@ -139,18 +139,19 @@ macos26_dark_mode_only() {
     case "$dir" in */packages/handout/src) continue ;; esac
     [ -d "$dir" ] && paths+=("${dir#"$root"/}")
   done
-  # The files git tracks there: a log git ignores (.turbo) is no code. With core.quotePath off a name that is not
-  # ASCII comes as it is, not quoted, so grep can open it
-  files=$(git -C "$root" -c core.quotePath=false ls-files -- "${paths[@]}") || return 1
+  # The files git tracks there: a log git ignores (.turbo) is no code. -z hands each name as it is, never quoted, so
+  # grep opens a name with a quote or a byte that is not ASCII too. $( ) drops NUL bytes: the loop reads git itself,
+  # after one call that stops on a failure of git
+  git -C "$root" ls-files -z -- "${paths[@]}" > /dev/null || return 1
   # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too
-  hits=$(cd "$root" && while IFS= read -r file; do
+  hits=$(cd "$root" && while IFS= read -r -d '' file; do
     case "$file" in
-      (''|*.test.ts|*.spec.ts|*.spec.tsx) ;;
+      (*.test.ts|*.spec.ts|*.spec.tsx) ;;
       # .aqua is Light Mode's appearance in Swift; in TS or CSS a name can end in it (palette.aqua)
       (*.swift) grep -HnE "${patterns[@]}" -e '\.aqua\b' "$file" ;;
       (*) grep -HnE "${patterns[@]}" "$file" ;;
     esac
-  done <<< "$files")
+  done < <(git ls-files -z -- "${paths[@]}"))
   [ -n "$hits" ] || return 0
   printf '%s\n' "$hits"
   echo "The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Reduce motion and Increase contrast off (references/this-mac.md)"

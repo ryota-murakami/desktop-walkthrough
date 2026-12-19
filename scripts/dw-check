@@ -12252,7 +12252,8 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 #   fails_when=a tree with #available( or #unavailable(, with NSGlassEffectView looked up by name, or with the AppKit
 #   name, the user default or the CSS of Reduce motion, of Increase contrast or of Light Mode, passes (the appearances
 #   .aqua, NSAppearanceNameAqua and the high-contrast ones included, light-dark() and a color-scheme that names light
-#   too, in hud/, handout/, hooks/ and scripts/dw alike, and in a file whose name is not ASCII), or the step fails on
+#   too, in hud/, handout/, hooks/ and scripts/dw alike, and in files named in Japanese, one with a quote), or the
+#   step fails on
 #   .darkAqua, on color-scheme: dark, on the settings' names in a comment, on packages/handout, on a test (*.test.ts,
 #   *.spec.ts, *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the step (added
 #   by the coverage audit of /gstack-ship);
@@ -12265,7 +12266,8 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 # features, three tests that read media features, a log of turbo's that git ignores and a TS name that ends in .aqua),
 # and one tree for each family: the macOS version, Reduce motion, Increase contrast and Light Mode, each by its AppKit
 # name in hud/ and the last three by a CSS media feature too. The macOS version also by #unavailable in handout/ and
-# by the Liquid Glass class looked up by name, and in a hud/ file named in Japanese; Reduce motion also in hooks/ and
+# by the Liquid Glass class looked up by name, and in two hud/ files named in Japanese, one with a quote in its name;
+# Reduce motion also in hooks/ and
 # scripts/dw, and by its universalaccess default; Increase contrast also by a high-contrast appearance, as a Swift name
 # and as a string, and by its universalaccess default; Light Mode also by NSAppearanceNameAqua, by
 # AppleInterfaceStyle in scripts/dw, by light-dark(), by a color-scheme that names light and by a read of
@@ -12294,6 +12296,7 @@ printf '%s\n' 'if #available(macOS 26, *) { useGlass() }' >> "$scratch/dark-vers
 printf '%s\n' 'let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type' > "$scratch/dark-version/hud/Bar.swift"
 printf '%s\n' 'if #unavailable(macOS 26) { exit(1) }' >> "$scratch/dark-version/handout/main.swift"
 printf '%s\n' 'if #available(macOS 27, *) { glass() }' > "$scratch/dark-version/hud/表示.swift"
+printf '%s\n' 'if #available(macOS 25, *) { glass() }' > "$scratch/dark-version/hud/表示\"例.swift"
 printf '%s\n' 'let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion' >> "$scratch/dark-motion/hud/Appearance.swift"
 printf '%s\n' '@media (prefers-reduced-motion: reduce) { .answers { animation: none; } }' >> "$scratch/dark-motion/packages/mirror/src/answers.css"
 printf '%s\n' "const still = matchMedia('(prefers-reduced-motion: reduce)').matches" >> "$scratch/dark-motion/hooks/mirror.ts"
@@ -12331,6 +12334,7 @@ if [ "$dark_clean" = "exit 0" ] \
   && [ "$dark_version" = 'handout/main.swift:3:if #unavailable(macOS 26) { exit(1) }
 hud/Appearance.swift:3:if #available(macOS 26, *) { useGlass() }
 hud/Bar.swift:1:let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type
+hud/表示"例.swift:1:if #available(macOS 25, *) { glass() }
 hud/表示.swift:1:if #available(macOS 27, *) { glass() }
 '"${dark_rule}"'
 exit 1' ] \
