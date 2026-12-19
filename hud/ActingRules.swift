@@ -385,7 +385,7 @@ enum ActivityRule {
 ///
 /// Why it exists: the numbers were measured from the owner's reference capture, and a check must be
 /// able to ask "what shows 1.2 seconds in" without a screen or a clock. Read by {@link ActingLabel}
-/// for every drawing; U1 to U8 and U19 in hud-tests/unit hold each value.
+/// for every drawing; U1 to U7 in hud-tests/unit hold its timing, and V1, V2, V6 and V7 its colours.
 enum ActingTiming {
     /// The label's words; the dots follow them without a space.
     static let words = "Claude using Mac"
