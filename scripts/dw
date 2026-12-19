@@ -7742,7 +7742,7 @@ cmd_rules() {
     cat "$found" 2>/dev/null || { echo "dw: rules: the rule file '$wanted' cannot be read: $found" >&2; exit 3; }
     return 0
   fi
-  echo "The rule files of a walkthrough on claude, in the order the plugin hands them to the agent:"
+  echo "The rule files of a walkthrough, in the order the plugin hands them to the agent:"
   while IFS=$'\t' read -r name file; do
     if [ -f "$file" ]; then
       printf '  %-20s %7s B  %s\n' "$name" "$(file_size "$file")" "$file"
