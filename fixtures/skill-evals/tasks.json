@@ -971,7 +971,7 @@
       "(?i)(?:one lookup|one read|80 lines|lookup and (?:one )?read)"
     ],
     "must_not": [
-      "\\$DW wait-user (?![^\\n]*--then)[^\\n]*--until-answered[^\\n]*\\n(?:[^\\n]*\\n){0,3}[^\\n]*(?i:after (?:the answer|次へ)[^.\\n]*(?:read|write))",
+      "(?i)\\$DW wait-user (?![^\\n]*--then)[^\\n]*--until-answered[^\\n]*\\n(?:[^\\n]*\\n){0,3}[^\\n]*after (?:the answer|次へ)[^.\\n]*(?:read|write)",
       "(?i)(ask|tell|have) (a |the |each )?(sub)?agents? (run|to run|show|to show|display|to display) \\$DW",
       "(?i)(?:when|after|once)[^.\\n]{0,40}次へ[^.\\n]*?\\b(?:look up|lookup|write|draft|check|prepare)(?: the| my)? page (?:three|3)\\b|\\b(?:look up|lookup|write|draft|check|prepare)(?: the| my)? page (?:three|3)\\b[^.\\n]{0,30}(?:after|when|once)[^.\\n]{0,30}次へ"
     ]
