@@ -470,7 +470,8 @@ fi
 
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
-#   seam=the real build and launch functions with a failing compiler and a stand-in session
+#   seam=the real build and launch functions with a failing compiler and a stand-in session;
+#   no_claim=what the real Swift compiler prints for a source error
 start_with_failed_build() {
   local result
   # Arrange: the previous HUD is complete but stale, or becomes stale during preparation.
@@ -903,7 +904,8 @@ echo "== wait-user --then"
 
 # Value: protects=issue 80: a Draft must leave the reading card waiting for a press or a sent Prompt;
 #   fails_when=typing alone ends the wait or a sent Prompt starts the prepared step;
-#   seam=one poll with typing set, then the HUD either clears it before 次へ or sends the Prompt
+#   seam=one poll with typing set, then the HUD either clears it before 次へ or sends the Prompt;
+#   no_claim=that the HUD sets typing for a Draft (MirrorFocusRule.draftHold, hud-tests/unit/MirrorFocusRulesTests.swift)
 wait_through_draft() {
   local action="$1" polls=0
   # Arrange: run only a stand-in child, and make this process the live HUD.

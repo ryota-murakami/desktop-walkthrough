@@ -1819,7 +1819,9 @@ describe('the numbers the HUD sizes the panel by, as the stylesheet states them'
     expect(num['text-align']).toBe('right')
   })
 
-  // Value: protects=a row number has 4.5:1+ contrast on the page and on a linked row's tint
+  // Value: protects=a row number has 4.5:1+ contrast on the page and on a linked row's tint;
+  // fails_when=the page's --muted colour, its background or the linked row's tint changes so that
+  // either ratio falls under 4.5:1; no_claim=a row number on a selection, nor the colours a display shows
   test('a row number has a contrast of 4.5:1 or more', () => {
     // Arrange: the linked row's tint over the page colour
     const pageColour = channelsOf('#0d1117')
