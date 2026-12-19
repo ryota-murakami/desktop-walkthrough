@@ -2166,6 +2166,11 @@ take_ask_answer() {
     timing_user_back
     if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; fi
     if [ -n "${has_step:-}" ]; then
+      # After Playground the agent checks the setup first: a --then pause would resume the Debug session before it
+      if [ -n "${PLAYGROUND_SINCE:-}" ]; then
+        echo "↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself." >&2
+        exit 0
+      fi
       run_prepared_step "${next_step[@]}"
       exit $?
     fi
@@ -2189,14 +2194,17 @@ take_ask_answer() {
 
 # After the answer to card ID, the line that reminds the agent of a Playground press on that card, used up once
 # printed. The HUD writes ask-playground ("<card id> <epoch>") at the first press of a reading card's Playground
-# button: the user went to try things in their own editor, and what the walkthrough set up may be gone
+# button: the user went to try things in their own editor, and what the walkthrough set up may be gone.
+# PLAYGROUND_SINCE keeps the press's time once the line is printed: a step prepared for this card must not run then
 playground_reminder() {
   local mark_id="" since=""
+  PLAYGROUND_SINCE=""
   { read -r mark_id since < "$DW_HOME/ask-playground"; } 2>/dev/null
   # A mark of another card, or one of another shape, carries no reminder for this answer
   [ "$mark_id" = "$1" ] && [[ "$since" =~ ^[0-9]+$ ]] || return 0
   echo "↩ Playground since $(date -r "$since" +%H:%M): check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step"
   rm -f "$DW_HOME/ask-playground"
+  PLAYGROUND_SINCE="$since"
 }
 
 # Remove ask-waiter if it still holds this dw's own line (ASK_WAITER_LINE, set by cmd_ask): a dw that opened

@@ -988,6 +988,52 @@ for press_at in during before; do
 done
 [ "$rearmed" != 2 ] || pass "wait-user --wait --then arms the prepared step again on the open reading card after a message, and 次へ runs it once"
 
+# Value: protects=issue 80: after Playground, a step armed again on the open reading card does not run at 次へ: the
+#   answer prints the Playground reminder and a line that says the step did not run, so the agent checks what the
+#   walkthrough set up before it runs the step itself;
+#   fails_when=the step runs right after the reminder (a --then pause resumes the Debug session before the check the
+#   manual asks for), or no line says that it did not run;
+#   why_new=--wait takes --then since this issue, so a step can be armed again after a Playground press (found by the
+#   second review of its pull request);
+#   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: the Playground
+#   mark and its inbox line, written as the HUD writes them, end the first wait; a press answers the second;
+#   no_claim=the HUD's writing of the mark (W96 in hud-acting-check)
+playground_then_rearm() {
+  local polls=0 phase=first first second
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$phase:$polls" in
+      first:1) printf '%s %s' "$(jq -r '.id' "$DW_HOME/ask.json")" "$(date +%s)" > "$DW_HOME/ask-playground"
+               printf '%s\n' '{"text":"[HUD] フィードバック「Playground」"}' >> "$BRIDGE/inbox.jsonl" ;;
+      second:1) answer_card "$DW_HOME" ok ;;
+      second:2|second:3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the message or the press.
+    esac
+  }
+  # Act: Playground ends the first wait; the second arms the same step for the card that stayed open
+  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next ); first=$?
+  phase=second
+  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note next ); second=$?
+  echo "first=$first second=$second"
+}
+pg_home="$scratch/rearm-playground"
+DW_HOME="$pg_home" in_dw playground_then_rearm
+# Assert
+if [[ "$out" == *"first=76 second=0"* ]] && [[ "$out" == *"↩ Playground since "* ]] &&
+   [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
+   [ ! -e "$pg_home/received" ] && [ ! -e "$pg_home/ask-playground" ]; then
+  pass "a step armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run"
+else
+  fail "a step armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: a press of 次へ, which takes ask.json away by rename, is never read as another card;
 #   fails_when=the wait looks at ask.json twice (there, then read): a rename between the two looks answers 77 and
 #   the prepared step of the card just pressed does not run; why_new=the rows below change the files between polls,
