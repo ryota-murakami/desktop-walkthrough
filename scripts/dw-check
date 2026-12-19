@@ -567,9 +567,11 @@ done
 #   is told too, before it sends a key (keys sent one by one go through the input method: references/pitfalls.md,
 #   "A file path was typed as garbled Japanese"); fails_when=dw go ends before that line, as it did when it came;
 #   why_new=the dw go cases read its timing and its refusals, none its summary under an input method;
-#   seam=cmd_go with start_stand_ins and a stand-in for defaults that names an input method, then a keyboard layout;
+#   seam=cmd_go with start_stand_ins, no check of the tool paths (a hosted Mac has no agent-desktop), and a
+#   stand-in for defaults that names an input method, then a keyboard layout;
 #   no_claim=what the agent does with the line (skill-eval: input-method-text)
 go_names_the_input_method() {
+  doctor_tools() { :; }
   go_checks() { :; }
   defaults() { [ "$1" = read ] && printf '%s\n' "$2: $IME_SOURCES"; }
   cmd_go "$1"
