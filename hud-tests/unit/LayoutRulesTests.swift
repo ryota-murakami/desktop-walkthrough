@@ -2,7 +2,7 @@
 // the Status bar's frame in Default Layout (U111 to U113), a surface moved out from under the bar's
 // strip (U114 to U118), the area left to the other surfaces (U119 and U120), the height of the bar's
 // controls (U121 to U124), when the bar is in the layout and the `top` dw reads (U125, U126 and U134),
-// where the bar starts at launch from its saved files
+// how long the surfaces take to move (U483), where the bar starts at launch from its saved files
 // (U128 to U133 and U135), and when layout.json is written again (U136); whether a saved bar is on a
 // connected screen (U137); where turning Default Layout off puts the surfaces (U290 to U296, issue 75).
 // Each test is named by what the user sees and compares with hard-coded values.
@@ -316,7 +316,7 @@ func barControlHeightTests(_ report: TestReport) {
     }
 }
 
-/// U125, U126 and U134: when the bar is in the layout, and the `top` dw reads.
+/// U125, U126, U134 and U483: when the bar is in the layout, the `top` dw reads, and how long the surfaces move.
 func layoutStateTests(_ report: TestReport) {
     // Value: protects=issue 14: the bar counts as in Default Layout within 0.5 pt of each of its four numbers, which
     //   is the test the Layout row's title and checkmark, `top` in layout.json and the usable frame share;
@@ -364,6 +364,21 @@ func layoutStateTests(_ report: TestReport) {
         let inLayout = [moved, narrowed, raised].map { LayoutRule.isIn($0, layout: layoutBar) }
         // Assert
         expect.equal(inLayout, [false, false, false], "in the layout: left edge 1 pt right, width 1 pt less, height 1 pt more")
+    }
+
+    // Written by the coverage audit of /gstack-ship.
+    // Value: protects=issue 14: a chosen layout and 解除 move the surfaces in 0.25 s, the time references/developing.md and
+    //   W36's name give;
+    //   fails_when=LayoutRule.moveSeconds changes: 0.6 s passes every other unit case, and W36 fails only on a jump or on a
+    //   move of 1 s or more;
+    //   why_new=U127 held 0.25 s and went with Reduce motion; W36 allows any move under 1 s and runs only in a VM or CI;
+    //   seam=none;
+    //   no_claim=that moveSurfaces hands it to NSAnimationContext (W36 times the real move), and the ease-out's curve
+    report.test("U483", "a chosen layout moves the surfaces in 0.25 s") { expect in
+        // Arrange and act: the time HUD.moveSurfaces gives the move
+        let seconds = LayoutRule.moveSeconds
+        // Assert
+        expect.near(seconds, 0.25, within: 1e-9, "seconds the surfaces take to reach a layout's places")
     }
 }
 

@@ -423,6 +423,51 @@ else
   fail "concurrent dw build or compiler error (exit $code): $out"
 fi
 
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 80: dw builds the HUD and the Handout renderer for macOS 26, the target their type checks
+#   use, so the HUD's direct NSGlassEffectView compiles;
+#   fails_when=hud_build or handout_renderer builds for another macOS or with no target (main's macos15.0 stops
+#   every dw build on NSGlassEffectView);
+#   why_new=the type checks pass their own -target, build_race's swiftc reads no argument, and the GUI checks build
+#   StatusHUD with their own swiftc line;
+#   seam=a swiftc of the case's own that writes which program it builds and the target after -target;
+#   no_claim=what the real compiler says of the sources for macOS 26 (the type checks of scripts/check)
+build_target() {
+  # Arrange: dw's own handout_renderer (in_dw stands in for it), no HUD and no renderer built yet, and a swiftc that
+  # writes down what it was asked for and leaves a program
+  eval "$(sed -n '/^handout_renderer() {$/,/^}$/p' "$scratch/dwlib")"
+  # Read by dw's functions sourced in in_dw: the renderer's path, and a compiler path its look for one passes
+  # shellcheck disable=SC2034
+  HANDOUT_BIN="$DW_HOME/bin/HandoutRenderer"
+  # shellcheck disable=SC2034
+  SWIFTC_BIN=/bin/echo
+  swiftc() {
+    local program=other target=none previous='' argument
+    case "$*" in
+      *'/hud/HUD.swift'*) program=HUD ;;
+      *'/handout/main.swift'*) program=renderer ;;
+    esac
+    for argument in "$@"; do
+      if [ "$previous" = -target ]; then target=$argument; fi
+      previous=$argument
+    done
+    printf '%s %s\n' "$program" "$target" >> "$DW_HOME/targets"
+    printf 'built' > "${!#}"
+    chmod +x "${!#}"
+  }
+  # Act
+  hud_build || return 1
+  handout_renderer || return 1
+  # Assert
+  [ "$(cat "$DW_HOME/targets")" = "$(printf '%s\n' 'HUD arm64-apple-macos26.0' 'renderer arm64-apple-macos26.0')" ]
+}
+DW_HOME="$scratch/build-target" in_dw build_target
+if [ "$code" = 0 ]; then
+  pass "dw builds the HUD and the Handout renderer for macOS 26, the target their type checks use"
+else
+  fail "the targets of dw's builds (exit $code): $out; swiftc was asked for: $(tr '\n' ',' < "$scratch/build-target/targets" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session
@@ -12209,9 +12254,10 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 #   .aqua, NSAppearanceNameAqua and the high-contrast ones included, light-dark() and a color-scheme that names light
 #   too, in hud/, handout/, hooks/ and scripts/dw alike), or the step fails on .darkAqua, on color-scheme: dark, on the
 #   settings' names in a comment, on packages/handout, on a test (*.test.ts, *.spec.ts, *.spec.tsx), on a log git
-#   ignores or on .aqua in TS;
+#   ignores or on .aqua in TS; or scripts/check no longer runs the step (added by the coverage audit of /gstack-ship);
 #   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own (each a git
-#   repository with its files added, as the step reads what git tracks), and over this repository;
+#   repository with its files added, as the step reads what git tracks), and over this repository; the step's run line
+#   read from scripts/check;
 #   no_claim=how the HUD looks in Dark Mode (scripts/hud-unit and the acting check), and the forms the step does not
 #   name (isOperatingSystemAtLeast, .vibrantLight)
 # Arrange: a tree as the rule wants it (Dark Aqua by name, the settings named in a comment, the Handout's own media
@@ -12272,6 +12318,8 @@ dark_motion=$(dark_lint "$scratch/dark-motion")
 dark_contrast=$(dark_lint "$scratch/dark-contrast")
 dark_light=$(dark_lint "$scratch/dark-light")
 dark_here=$(dark_lint .)
+# The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
+dark_runs=$(grep -cFx 'run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only' scripts/check)
 # Assert
 dark_rule="The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Reduce motion and Increase contrast off (references/this-mac.md)"
 if [ "$dark_clean" = "exit 0" ] \
@@ -12301,10 +12349,10 @@ packages/mirror/src/answers.css:2::root { color-scheme: light dark; }
 scripts/dw:3:style=$(defaults read -g AppleInterfaceStyle 2>/dev/null)
 '"${dark_rule}"'
 exit 1' ] \
-  && [ "$dark_here" = "exit 0" ]; then
-  pass "scripts/check passes a tree drawn for Dark Mode alone with the Handout's media features, three tests, a log git ignores and .aqua in TS, and names each line that checks the macOS version, looks Liquid Glass up by name or reads Light Mode, Reduce motion or Increase contrast"
+  && [ "$dark_here" = "exit 0" ] && [ "$dark_runs" = 1 ]; then
+  pass "scripts/check passes a tree drawn for Dark Mode alone with the Handout's media features, three tests, a log git ignores and .aqua in TS, and names each line that checks the macOS version, looks Liquid Glass up by name or reads Light Mode, Reduce motion or Increase contrast, and scripts/check runs the step"
 else
-  fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / this repository '$dark_here'"
+  fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / this repository '$dark_here' / lines of scripts/check that run it: $dark_runs (1)"
 fi
 
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"

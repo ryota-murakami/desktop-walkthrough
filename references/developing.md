@@ -616,7 +616,7 @@ The check programs count as migrated: `hud-tests/acting/main.swift` and `hud-tes
 | U455 | Every menu bar item state gives a place and next move | `NavigationRules.swift` |
 | U456 | The Navigation tables match the HUD | Regenerate them with `scripts/hud-unit --write-navigation`. |
 | U121 to U124 | the height of the bar's controls: 20 pt on a bar of 22 or 24, 30 on one of 38, 36 on one of 60 (`barControlHeight`) | the same |
-| U125, U126, U134 | in the layout within 0.5 pt, and out of it 1 pt off in the lower edge, the left edge, the width or the height (`LayoutRule.isIn`), and the `top` of `layout.json` rounded up (`LayoutRule.top`) | the same |
+| U125, U126, U134, U483 | in the layout within 0.5 pt, and out of it 1 pt off in the lower edge, the left edge, the width or the height (`LayoutRule.isIn`), the `top` of `layout.json` rounded up (`LayoutRule.top`), and 0.25 s for the move (`LayoutRule.moveSeconds`) | the same |
 | U128 to U133, U135 | where the bar starts at launch from its saved files: a saved place as a version before layouts gave it (the saved width or min(1240, screen width − 40), the saved height or 60), no saved place at Default Layout's top-left corner, hanging from the menu bar's lower edge whatever height was saved (`LayoutRule.launchFrame`) | the same |
 | U136 | `layout.json` is written again, without `top`, when the bar did not move but Default Layout's frame moved away from it: the HUD compares what the file says (`LayoutRecord`, with `top`), not the bar's frame alone (`LayoutRule.record`) | the same |
 | U410 | A change to the Dock updates `bottom` even when the Status bar stays put | the same |
