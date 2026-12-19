@@ -1,12 +1,12 @@
 # dw debug: pause the IDE's debugger and explain each Pause
 
-`dw debug` drives PhpStorm's own debugger. At each breakpoint it shows the Pause in the IDE, the browser and a Note with what the line does and the values it holds. With pages, `show` also adds an Explainer page and closes the panel if it still shows that Pause. Selecting another page or correcting the Pause keeps the panel open. `dw debug` needs Node 22 or newer. `dw doctor` says whether Node and the IDE's debugger answer.
+`dw debug` drives PhpStorm's own debugger and shows each Pause in the IDE, the browser and a Note; with pages, `show` adds an Explainer page and closes the panel if it shows that Pause. `dw doctor` says whether the IDE's debugger answers.
 
-Opening and placing the Debug browser or bringing the IDE forward are demonstrations. Start with `dw act "<what to show>"`. End with `dw act --end` after the last GUI action. Ending a session that closes a Debug browser needs a demonstration too.
+Opening and placing the Debug browser, bringing the IDE forward and ending a session that closes a Debug browser are demonstrations: `dw act "<what to show>"` first, `dw act --end` after the last GUI action.
 
-For a prepared Pause, `dw pause <session> --at <file>:<line> --title "<title>" --meaning <file>` resumes that session, then waits for any watched session to pause. `--first` only waits. It checks the line again in `dw debug show`. It leaves focus alone. To bring the IDE forward, ask for a demonstration separately. Add `--no-page` for a Note alone. A different line shows nothing. A cut Note stays on screen. Both exit 4. A 60 s wait that finds only running sessions exits 3. Check the request and wait again with `--first`.
+For a prepared Pause, `dw pause <session> --at <file>:<line> --title "<title>" --meaning <file>` resumes that session, waits for any watched session to pause (`--first` only waits) and shows it as `dw debug show` does (`--no-page`: a Note alone), leaving focus alone (bring the IDE forward in a demonstration). Exit 4: another line (nothing shown) or a cut Note (it stays). Exit 3: still running after 60 s; check the request, then wait again with `--first`.
 
-If the next Pause is ready when a page renders, run one background wait.
+Once a page renders, a prepared Pause is one background wait:
 
 ```sh
 $DW wait-user --read "Read the introduction" --until-answered --then pause cart --at src/store.ts:42 --title "Save" --meaning save.md
@@ -15,23 +15,23 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 ## The rhythm of one Pause
 
 1. `dw say` what you are about to do in the browser. Show it in a demonstration.
-2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again. Exit 130: the user pressed stop. Exit 75 without that line: the user is typing or sent a message. Do what the command's line says (`dw gate` waits for them), read the message if one came, then wait again.
-3. Start a demonstration for `dw front <the IDE window of the paused session>` and end it once the IDE is in front.
-4. Show the Pause according to the user's choice at the start.
+2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again; without it, the user is typing or sent a message: do what its line says (`dw gate` waits for them), read any message, then wait again. Exit 130: stop pressed.
+3. In a demonstration, `dw front <the IDE window of the paused session>`; end it once the IDE is in front.
+4. Show the Pause as the user chose at the start.
    - **「Prompt card で補足しながら実演」** (no pages) — `dw debug show <name> --title "<what runs here>" --meaning <file.md> --no-page` keeps the Note and skips the Explainer page.
    - **With pages** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` shows the Note and adds the page.
 
-   Explain in a few sentences what the line does, why it runs now and what changes on screen next. Each Pause is a step in the Note's Stepper. Leave the count out of the title. `--no-step` shows a Pause outside the run. Showing the same Pause again rewrites its step.
+   In a few sentences: what the line does, why it runs now, what changes on screen next. Each Pause is a step of the Note's Stepper: leave the count out of the title. `--no-step` shows a Pause outside the run; showing a Pause again rewrites its step.
 5. `dw say` where to look, then `dw wait-user --read --step`. After `--no-step`: `dw wait-user --read "<what to read>"`.
 6. `dw debug resume <name>`, then step 2. The Note of that Pause goes with it (`--keep-note` leaves it).
 
-`dw debug status` lists the sessions. `dw debug wait <name>` waits for one. `dw debug end` and `dw end` normally end every session so no program stays paused. If a session cannot end, `dw end` names it and exits 1.
+`dw debug status` lists the sessions; `dw debug wait <name>` waits for one. `dw debug end` and `dw end` end every session, so no program stays paused, and remove dw's breakpoints and files (`~/.local/state/desktop-walkthrough/debug/`, `.idea/runConfigurations/dw_debug_page.xml`). `dw end` names a session that cannot end and exits 1.
 
-If the user declines to close the Debug browser and wants to end the walkthrough, use `dw end --keep-debug` in the owning session. It leaves the browser, IDE sessions and their records intact. Check `dw debug status` and tell the user about any paused program so they can resume it in the IDE. To close the browser later, wait for a requested walkthrough and get approval with `dw act` before `dw debug end`.
+If the user ends the walkthrough but keeps the Debug browser, run `dw end --keep-debug` in the owning session (the browser, IDE sessions and records stay) and tell them about any paused program in `dw debug status`, to resume it in the IDE. Close the browser later only in a requested walkthrough, with approval (`dw act`) before `dw debug end`.
 
 ## Preparing a session
 
-The project is open in the IDE (File → Open in a demonstration). A session has a name you choose (`fe`, `be`).
+Open the project in the IDE first (File → Open, in a demonstration). Name each session (`fe`, `be`).
 
 ### JavaScript in the browser
 
@@ -42,12 +42,11 @@ $DW debug attach fe --ide phpstorm --project <dir> --config @chrome --url http:/
 $DW debug layout <browser w-ID> <ide w-ID>      # the browser's w-ID is in attach's last line
 ```
 
-- **Name a page's breakpoints at `attach`**, one `--break <file>:<line>` each. One added later with `dw debug break` pauses only in code the page loads afterwards. When a Pause does not come: `dw debug end <name>`, then attach again with the point as `--break`.
-- PhpStorm debugs a Chrome it opens itself, with a profile per origin (a login survives). One session per origin and per run configuration: a second is refused (`DEBUG_STATE`).
-- Give `--url` an address without a credential in it: it is written into `.idea/runConfigurations/dw_debug_page.xml` while the session runs.
-- **The IDE asks before it starts ("Confirm Command Execution"), and the user answers.** Never press it: `dw say` that PhpStorm asks, and let the user press Allow (`attach` waits up to 75 s). Brave mode (Settings | Tools | MCP Server) is theirs to choose.
-- The IDE's MCP server must be on (Settings | Tools | MCP Server). `DEBUG_AUTH`: copy the HTTP Stream config from there, its url into `DW_DEBUG_MCP_URL`, its headers as one JSON object into a file of mode 0600 named by `DW_DEBUG_MCP_HEADERS_FILE`.
-- WebStorm has no Debugger MCP Toolset: use PhpStorm.
+- **Name a page's breakpoints at `attach`** (one `--break <file>:<line>` each): one added later with `dw debug break` pauses only in code loaded afterwards. No Pause: `dw debug end <name>`, then attach again with the point as `--break`.
+- PhpStorm debugs a Chrome it opens itself, with a profile per origin (a login survives).
+- Give `--url` an address without a credential: it is written into `.idea/runConfigurations/dw_debug_page.xml` while the session runs.
+- **The IDE asks before it starts ("Confirm Command Execution"): the user answers.** Never press it: `dw say` that PhpStorm asks and let the user press Allow (`attach` waits up to 75 s). Brave mode is theirs to choose.
+- The IDE's MCP server must be on (Settings | Tools | MCP Server). `DEBUG_AUTH`: copy the HTTP Stream config from there, its url into `DW_DEBUG_MCP_URL`, its headers as one JSON object into a mode 0600 file named by `DW_DEBUG_MCP_HEADERS_FILE`.
 
 ### PHP on the server
 
@@ -57,42 +56,34 @@ $DW debug attach be --ide phpstorm --project <dir> --config "<the PHP Remote Deb
 $DW debug cookie XDEBUG_SESSION=<IDE key> --url http://localhost:8080
 ```
 
-- The user makes the "PHP Remote Debug" run configuration once. dw does not install or configure Xdebug.
-- The cookie's value is the configuration's IDE key (`PHPSTORM` by default). It is set in the Chrome the requests come from, so attach the page session first. With page sessions on two origins and an address of neither, name the session: `--session <name>`.
-- A cookie whose value is a credential: give its name alone and the value on standard input (`printf '%s' "$value" | $DW debug cookie SID --url …`).
-- After a `resume` the session stays `running` when the request ends: it listens for the next request.
+- The user makes the "PHP Remote Debug" run configuration once; dw does not set up Xdebug.
+- The cookie's value is the configuration's IDE key (`PHPSTORM` by default), set in the Chrome the requests come from: attach the page session first. With page sessions on two origins and an address of neither, name the session: `--session <name>`.
+- A cookie whose value is a credential: its name alone, the value on standard input (`printf '%s' "$value" | $DW debug cookie SID --url …`).
+- After a `resume` the session stays `running` past the request's end: it listens for the next one.
 
 ## Values
 
-`show` puts at most six values on the Note and the page: first each `--values` entry (a name, a dotted path like `cart.items`, or an expression, separated by commas), then the names on the paused line. PhpStorm lists no values for a JavaScript frame, so dw evaluates the names on the line: name what matters with `--values`. A Pause in a file outside the session's project lists its values under its position.
+`show` puts at most six values on the Note and the page: each `--values` entry (a name, a dotted path like `cart.items`, or an expression, comma-separated), then the names on the paused line. For a JavaScript frame PhpStorm lists none and dw evaluates the line's names: name what matters with `--values`.
 
-The Note and the page show every value as it is. For a Handout, a value whose name sounds like a secret (`token`, `password`, `session` and the like), every secret-shaped text, and `$_ENV`, `$_SERVER`, `$_COOKIE` and `$_SESSION` are `•••`: the page then holds both forms, in a `hud-only` and a `handout-only` block. **The picture is not masked**: it shows what the page shows, so look at each one before a Handout is shared. A browser window that is not on screen, and a `show --no-page`, get no picture.
+A Handout shows secret-shaped values as `•••`. **The picture is not masked**: look at each one before a Handout is shared. A browser window off screen, and `show --no-page`, get no picture.
 
 ## The Hold limit
 
-A paused server holds its request, and what stands in front of it gives up after a while (nginx: 60 s). Tell `attach` with `--hold-limit SECONDS`: `show` then prints how long is left, and a `resume` that comes too late warns with `DEBUG_HOLD`. Raise the timeout for the walkthrough, or `dw debug resume <name> --keep-note` within the limit and let the user read afterwards.
+A paused server holds its request, and a proxy in front gives up after a while (nginx: 60 s). Give `attach` `--hold-limit SECONDS`: `show` prints the time left and a late `resume` warns with `DEBUG_HOLD`. Raise that timeout, or `dw debug resume <name> --keep-note` within the limit and let the user read after.
 
 ## The browser beside the IDE
 
-`dw debug layout` gives the browser 42% of the screen's width (`--browser PERCENT`) and leaves a strip under it for the Note (`--note PERCENT`). An app that turns to its phone layout at that width keeps its desktop layout zoomed out (`⌘-`). A window that did not take its frame is named and the command exits 1: try another `--browser` percent. If a `dw ad click` by ref does not return while its handler is paused, send the click with `dw click-xy`.
+`dw debug layout` gives the browser 42% of the screen's width (`--browser PERCENT`) and a strip under it to the Note (`--note PERCENT`). Zoom out (`⌘-`) an app that turns to its phone layout at that width. A window that did not take its frame is named (exit 1): try another `--browser` percent. A `dw ad click` by ref that does not return while its handler is paused: click with `dw click-xy`.
 
 ## Exit statuses and error codes
 
-`0` done, `75` not yet (see step 2), `130` the user pressed stop, `3` the HUD is closed, `1` failed: `dw: DEBUG_<CODE> <what and how to fix it>`, a usage error, or `stopped <name>` from a `wait` on a session that has ended.
+`0` done, `75` not yet (step 2), `130` stop pressed, `3` the HUD is closed, `1` failed: `dw: DEBUG_<CODE> <what and how to fix it>`, a usage error, or `stopped <name>` from a `wait` on an ended session.
 
-| Code | Cause |
-| --- | --- |
-| `DEBUG_NODE` | no Node 22 or newer, or `packages/debug/dist/debug.mjs` is missing |
-| `DEBUG_IDE` | the IDE's API does not answer, refused the request, or lacks a tool the command sends (the message names it) |
-| `DEBUG_AUTH` | the IDE's API answered 401 or 403, or the headers file is not mode 0600 |
-| `DEBUG_CONFIG` | the run configuration does not exist, the IDE started no session (its dialog was not answered), or `dw_debug_page.xml` is not as dw wrote it |
-| `DEBUG_BREAKPOINT` | a file is missing, a line is past the end of its file, or the IDE refused a breakpoint; at `dw debug end <name> --forget`: the breakpoints that may be left in the IDE (remove them there) |
-| `DEBUG_STATE` | the session is not paused, its name is unknown or taken, its record has no debugger session (run `dw debug end <name>`), or a session already debugs that origin or runs that configuration |
-| `DEBUG_BROWSER` | the command needs a Debug browser (or `--url`) and has none, or `dw debug cookie` cannot tell which session's Chrome is meant (`--session <name>`) |
-| `DEBUG_HOLD` | a warning, not a failure: the session stayed paused longer than its Hold limit |
-
-## What it leaves behind
-
-- `~/.local/state/desktop-walkthrough/debug/`: the sessions' state, removed by `dw debug end`.
-- In a project where `dw debug end` did not run: `.idea/runConfigurations/dw_debug_page.xml`. Run `dw debug end`: it removes the file as dw wrote it and keeps one the user changed. dw removes only the breakpoints it set.
-- The Pauses' pictures are in the record's `images/`.
+- `DEBUG_NODE`: no Node 22 or newer, or no `packages/debug/dist/debug.mjs`
+- `DEBUG_IDE`: the IDE's API does not answer, refused, or lacks a tool the command sends
+- `DEBUG_AUTH`: the API answered 401 or 403, or the headers file is not mode 0600
+- `DEBUG_CONFIG`: no such run configuration, no session started (its dialog was not answered), or `dw_debug_page.xml` changed
+- `DEBUG_BREAKPOINT`: a missing file, a line past its end, or a refused breakpoint; at `dw debug end <name> --forget`: breakpoints that may be left in the IDE (remove them there)
+- `DEBUG_STATE`: not paused, an unknown or taken name, a record with no debugger session (run `dw debug end <name>`), or a session already on that origin or configuration
+- `DEBUG_BROWSER`: no Debug browser (or `--url`) for a command that needs one, or `dw debug cookie` cannot tell which session's Chrome (`--session <name>`)
+- `DEBUG_HOLD`: a warning: paused past the Hold limit
