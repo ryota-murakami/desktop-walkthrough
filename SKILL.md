@@ -75,7 +75,7 @@ Link each implementation and file range the reader needs in a Note. Use full com
 
 Use one selection and Note per idea. Move both as you go. A new Note or page replaces the current Note.
 
-**Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. The note then shows the steps so far above its text, the current one highlighted, and the user presses an earlier step to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
+**Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. Its Stepper lists the steps so far; the user presses one to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
 
 **Answer on the HUD.** In Claude Code the Mirror's Answers area shows your text. A question's turn starts with text, never with a tool call: one sentence at once that says what you understood and, if you must check something, what. Then check it, and give the verified result in two to five sentences before waiting again. Include what you did or declined and why, and link each Issue or PR by number and exact title in Markdown, e.g. `[Issue #127 Status bar](https://example.org/issues/127)`. A line on the bar alone is too short.
 
@@ -113,7 +113,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 - Before a long wait, append to the record's `README.md` before any `$DW` line (`printf '%s\n' '<note>' >> "<record>/README.md"`), then run `$DW wait-user --read "…" --until-answered` last in a background task. It has no time limit; the task's exit status is the answer. Read it in a call that does nothing else, then act. After 76, resume an open card with `$DW wait-user --wait --until-answered`, with its `--then …` appended again: the step went with the wait. Once it runs, end the turn.
 - Only for a prepared step, append `--then note …` (no `--code`), `--then explain …` or `--then pause …`. 次へ starts it without taking the Mac. A new card, Stop, typing or a message interrupts it, and it does not run when 次へ brings back the Playground reminder. Check the result: `did not run` shows nothing, and after `was interrupted` look at what is shown before you show it again. For a Pause, 3 means still running after 60 s. On 4, check the reported line or shorten the Note.
 - Run a walkthrough in its own session. In Claude Code `$DW effort` sets how hard you think during it (`medium` by default).
-- The Status bar shows when a Prompt card press leaves the HUD and when it arrives. Your first tool call completes its line. If the Prompt card stays open, follow the feedback rule above. Once it closes, acknowledge the press with a quick `$DW say` before any long preparation.
+- After a Prompt card press, if the card stays open, follow the feedback rule above. Once it closes, acknowledge the press with a quick `$DW say` before any long preparation.
 
 ## Rules for acting
 
@@ -144,7 +144,7 @@ Offer a Handout at Finish when pages were shown, or when the user asks for somet
 
 ## Debug
 
-To show a line while the program runs, pause the IDE's own debugger there with `$DW debug`. Each Pause shows the IDE at the paused line, the browser at that moment, and a Note with the line's real values.
+To show a line while the program runs, pause the IDE's own debugger there with `$DW debug`.
 
 ## What you learn
 
