@@ -8,7 +8,7 @@ argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 
 The user watches the screen, not the chat. Every action is visible, announced before it happens, and checked after. GUI primitives come from the `agent-desktop` skill; this skill adds the HUD, the safety checks and the rhythm.
 
-`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`. Run `$DW` without arguments to list every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot.
+`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`, and `references/` is `${CLAUDE_PLUGIN_ROOT}/references/`. Run `$DW` without arguments to list every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot.
 
 Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. Only during a running walkthrough, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying a close that needs approval. After `$DW end` or a HUD quit, tell the user they can close the remaining windows in Terminal. Wait for a new walkthrough request before starting again. Report the result and stop.
 
