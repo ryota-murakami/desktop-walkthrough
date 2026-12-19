@@ -109,12 +109,8 @@ extension ActingCheck {
             r4.isTrue(button.red >= 150 && button.green <= 110 && button.blue <= 110, found: "8 pt inside the stop button: \(button)", expected: "red")
             // Assert: the band where the clock puts it
             let fifths = zones(of: picture, plate: plate, scale: scale)
-            if reduceMotion {
-                r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths with Reduce motion: \(fifths)", expected: "195 or less each")
-            } else {
-                r6.isTrue(fifths[2] >= 235 && fifths[0] <= 195 && fifths[4] <= 195, found: "brightness of the five fifths at 0.6 s: \(fifths)",
-                          expected: "235 or more in the middle, 195 or less in the first and the last")
-            }
+            r6.isTrue(fifths[2] >= 235 && fifths[0] <= 195 && fifths[4] <= 195, found: "brightness of the five fifths at 0.6 s: \(fifths)",
+                      expected: "235 or more in the middle, 195 or less in the first and the last")
         } else {
             r4.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
             r6.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")

@@ -38,10 +38,10 @@ extension HUD {
         // change is never charged to the new fade's first tick
         if nextTarget != borderTarget { borderFadeTick = actingClock() }
         borderTarget = nextTarget
-        // Hidden or shown with the HUD's shortcut, or "Reduce motion": the border goes and comes at once
+        // Hidden or shown with the HUD's shortcut: the border goes and comes at once
         let hiddenChanged = hudHidden != borderHudHidden
         borderHudHidden = hudHidden
-        if BorderGlow.fadeDuration(reduceMotion: DisplayOptions.reduceMotion, hudHidden: hudHidden || hiddenChanged) == 0 {
+        if BorderGlow.fadeDuration(hudHidden: hudHidden || hiddenChanged) == 0 {
             borderOpacity = borderTarget
         }
         // Neither wanted nor on its way out: no window stays on screen
@@ -69,7 +69,7 @@ extension HUD {
         let passed = now - (borderFadeTick ?? now)
         borderFadeTick = now
         guard borderOpacity != borderTarget else { return }
-        let duration = BorderGlow.fadeDuration(reduceMotion: DisplayOptions.reduceMotion, hudHidden: hudHidden)
+        let duration = BorderGlow.fadeDuration(hudHidden: hudHidden)
         borderOpacity = BorderGlow.fadeStep(current: borderOpacity, target: borderTarget, dt: passed, duration: duration)
         performingBorder?.alphaValue = CGFloat(borderOpacity)
         // Faded out: the window leaves the screen. Not at the start of a fade in, which is at 0 too

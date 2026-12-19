@@ -1,9 +1,9 @@
 /* The Handout's own look: the Explainer panel of the HUD, as a page in a browser. page.html's CSS
    comes first (text, code, tables, diagrams); these rules add the panel around the pages and win over
    page.html's `body` rules by being more specific (`body.handout`). */
-/* The page's text, code and tables for a reader who asked the system for more contrast. page.html is
-   drawn for the one Mac the HUD runs on, where Increase contrast is off; a Handout is read anywhere, so
-   these rules come first here, as they came last in page.html's CSS */
+/* The page's text, code, tables and hover links for a reader who asked the system for more contrast or
+   less motion. page.html is drawn for the one Mac the HUD runs on, where Increase contrast and Reduce
+   motion are off; a Handout is read anywhere, so these rules come here, right after page.html's CSS */
 @media (prefers-contrast: more) {
   :root {
     --val-fg: #e6edf3;
@@ -34,6 +34,16 @@
   }
   .dw-dim {
     opacity: 0.3 !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dw-ease,
+  [data-dw-keys],
+  tr[data-dw-keys] > td,
+  #section,
+  .dw-pin {
+    transition: none;
+    animation: none;
   }
 }
 html,

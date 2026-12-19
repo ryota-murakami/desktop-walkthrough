@@ -181,19 +181,17 @@ func borderGlowTests(_ report: TestReport) {
         expect.equal(pixel(64, 64), [0, 0, 0, 0], "pixel in the middle")
     }
 
-    report.test("U17", "the border fades in 0.2 seconds in equal steps, and at once under Reduce motion or while the HUD is hidden") { expect in
+    report.test("U17", "the border fades in 0.2 seconds in equal steps, and at once while the HUD is hidden") { expect in
         // Arrange
         let tick = 0.03
         // Act
-        let durations = [BorderGlow.fadeDuration(reduceMotion: false, hudHidden: false),
-                         BorderGlow.fadeDuration(reduceMotion: true, hudHidden: false),
-                         BorderGlow.fadeDuration(reduceMotion: false, hudHidden: true)]
+        let durations = [BorderGlow.fadeDuration(hudHidden: false), BorderGlow.fadeDuration(hudHidden: true)]
         let firstStep = BorderGlow.fadeStep(current: 0, target: 1, dt: tick, duration: 0.2)
         let lastStep = BorderGlow.fadeStep(current: 0.9, target: 1, dt: tick, duration: 0.2)
         let downward = BorderGlow.fadeStep(current: 0.1, target: 0, dt: tick, duration: 0.2)
         let atOnce = BorderGlow.fadeStep(current: 0.4, target: 1, dt: tick, duration: 0)
         // Assert
-        expect.equal(durations, [0.2, 0, 0], "fade lengths: as usual, with Reduce motion, while hidden")
+        expect.equal(durations, [0.2, 0], "fade lengths: as usual, while hidden")
         expect.near(firstStep, 0.15, within: 1e-9, "opacity one tick after 0")
         expect.near(lastStep, 1, within: 1e-9, "opacity one tick after 0.9")
         expect.near(downward, 0, within: 1e-9, "opacity one tick after 0.1 on the way out")

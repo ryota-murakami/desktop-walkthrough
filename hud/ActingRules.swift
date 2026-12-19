@@ -459,18 +459,6 @@ enum ActingTiming {
         return max(0, 1 - abs(x - centre) / bandHalfWidth)
     }
 
-    /// True when the light and the dots run.
-    ///
-    /// The motion is the one repeating animation on the HUD, so two switches stop it: the setting
-    /// `bar.shimmer`, and the system's "Reduce motion".
-    ///
-    /// @param settingOn - The value of the setting `bar.shimmer`.
-    /// @param reduceMotion - The system's "Reduce motion" display setting.
-    /// @returns False when either switch asks for a label that stands still.
-    static func animates(settingOn: Bool, reduceMotion: Bool) -> Bool {
-        settingOn && !reduceMotion
-    }
-
     /// The label's colour at rest as sRGB bytes: the reference's dim blue-grey.
     static let restingColour: (red: UInt8, green: UInt8, blue: UInt8) = (150, 159, 180)
 }

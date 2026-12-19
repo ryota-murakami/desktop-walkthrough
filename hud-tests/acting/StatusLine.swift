@@ -554,14 +554,13 @@ extension ActingCheck {
         //   sentence flashes in the neutral colour and a change to Stop flashes red;
         //   fails_when=a new sentence does not flash, the age mark flashes or fades, or Stop flashes in the sentence's colour;
         //   seam=status.txt written a second apart, its time set 300 s back, bridge/stop, and the animations on the bar;
-        //   no_claim=the durations the rule returns (U328). Reduce motion adds no flash, as the rule says
+        //   no_claim=the durations the rule returns (U328)
         report.test("W182", "two sentences a second apart each flash, the same sentence and the age mark do not, and Stop flashes red") { expect in
             // Arrange: the fixture bar, the setting on
             if abs(hud.panel.frame.width - home.width) > 1 {
                 placeBar(x: home.minX, y: home.minY, width: home.width)
             }
             settings.set("bar.flash", 1)
-            let flashes = !reduceMotion
             func showed(_ text: String) -> (line: Bool, flash: CABasicAnimation?) {
                 writeStatus(text)
                 let effects = refreshEffects()
@@ -593,13 +592,11 @@ extension ActingCheck {
             // Assert
             expect.equal(first.line, true, "the first sentence showed")
             expect.equal(second.line, true, "the second sentence showed")
-            expect.equal(first.flash != nil, flashes, "a flash for the first sentence (Reduce motion \(reduceMotion))")
-            expect.equal(second.flash != nil, flashes, "a flash for the second sentence")
-            if flashes {
-                for flash in [first.flash, second.flash] {
-                    expect.equal(flashMatches(flash, NSColor.labelColor.withAlphaComponent(0.28)), true, "neutral sentence flash")
-                    expect.near(flash?.duration ?? -1, 0.3, within: 0.01, "sentence flash duration")
-                }
+            expect.equal(first.flash != nil, true, "a flash for the first sentence")
+            expect.equal(second.flash != nil, true, "a flash for the second sentence")
+            for flash in [first.flash, second.flash] {
+                expect.equal(flashMatches(flash, NSColor.labelColor.withAlphaComponent(0.28)), true, "neutral sentence flash")
+                expect.near(flash?.duration ?? -1, 0.3, within: 0.01, "sentence flash duration")
             }
             expect.equal(same.flash != nil, false, "a flash when the same sentence is written again")
             expect.equal(same.fade, false, "a fade when the same sentence is written again")
@@ -610,11 +607,9 @@ extension ActingCheck {
             expect.equal(offFirst.flash != nil, false, "a flash for a new sentence with bar.flash off")
             expect.equal(offSecond.flash != nil, false, "a flash for the next sentence with bar.flash off")
             expect.equal(stopped, true, "Stop's line showed")
-            expect.equal(stop.flash != nil, flashes, "a flash for Stop")
-            if flashes {
-                expect.equal(flashMatches(stop.flash, NSColor.systemRed.withAlphaComponent(0.45)), true, "Stop's flash is red")
-                expect.near(stop.flash?.duration ?? -1, 0.3, within: 0.01, "Stop flash duration")
-            }
+            expect.equal(stop.flash != nil, true, "a flash for Stop")
+            expect.equal(flashMatches(stop.flash, NSColor.systemRed.withAlphaComponent(0.45)), true, "Stop's flash is red")
+            expect.near(stop.flash?.duration ?? -1, 0.3, within: 0.01, "Stop flash duration")
             expect.equal(resumed, true, "the bar left Stop's line")
         }
 
@@ -640,11 +635,9 @@ extension ActingCheck {
             expect.equal(shown, true, "the sentence showed")
             expect.equal(marked, true, "the age mark showed")
             expect.equal(replaced, true, "the flow replaced the old sentence")
-            expect.equal(flash != nil, !reduceMotion, "a flash when the sentence gives way to the flow (Reduce motion \(reduceMotion))")
-            if !reduceMotion {
-                expect.equal(flashMatches(flash, NSColor.labelColor.withAlphaComponent(0.28)), true, "neutral flow flash")
-                expect.near(flash?.duration ?? -1, 0.3, within: 0.01, "flow flash duration")
-            }
+            expect.equal(flash != nil, true, "a flash when the sentence gives way to the flow")
+            expect.equal(flashMatches(flash, NSColor.labelColor.withAlphaComponent(0.28)), true, "neutral flow flash")
+            expect.near(flash?.duration ?? -1, 0.3, within: 0.01, "flow flash duration")
         }
 
         // Value: protects=a narration's age when dw say replaces it during a refresh;

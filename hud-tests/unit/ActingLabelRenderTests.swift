@@ -15,7 +15,7 @@ private final class Clock { var value = 0.0 }
 
 /// Make a label as the HUD does, on a clock that stands at 0.
 ///
-/// @param animates - False for the static form (the setting off, or Reduce motion).
+/// @param animates - False for the static form (the setting off).
 /// @param preparing - True for the preparing label ("Claude preparing"), false for the acting label.
 /// @param height - The plate's height in points: the height of the bar's controls on a bar of the default height unless given.
 /// @returns The label and the clock that drives it.
@@ -354,11 +354,11 @@ func actingLabelFollowupRenderTests(_ report: TestReport) {
     }
 
     // Value: protects=hiding and unhiding ActingLabel restarts shownAt and keeps a hidden or still
-    //   label (Reduce Motion / bar.shimmer off) from requesting further redraws as the clock moves on;
+    //   label (bar.shimmer off) from requesting further redraws as the clock moves on;
     //   fails_when=advance() requests redraws while hidden or still, or unhide forgets to restart shownAt;
     //   no_claim=AppKit window display scheduling (covered by W24 and W8 in hud-acting-check)
     report.test("U241", "hide and unhide restarts shownAt, and hidden or still labels never request redraws from advance()") { expect in
-        // Arrange: animated label and still (Reduce Motion / shimmer off) label both start at t=100
+        // Arrange: animated label and still (shimmer off) label both start at t=100
         let animated = makeLabel(animates: true)
         animated.clock.value = 100
         animated.label.restart()

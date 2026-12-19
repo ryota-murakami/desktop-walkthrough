@@ -1267,13 +1267,11 @@ extension HUD {
     }
 
     /// Give the acting label and the preparing label their form: whether their light and dots run
-    /// (the setting `bar.shimmer`, "Reduce motion").
+    /// (the setting `bar.shimmer`).
     ///
-    /// Called when the bar is built, when the setting changes ({@link HUD.applySetting}) and when a
-    /// display setting changes ({@link HUD.applyDisplayOptions}).
+    /// Called when the bar is built and when the setting changes ({@link HUD.applySetting}).
     func applyActingLabelLook() {
-        let animates = ActingTiming.animates(settingOn: settings.isOn("bar.shimmer"), reduceMotion: DisplayOptions.reduceMotion)
-        for plate in [actingLabel, preparingLabel] { plate.animates = animates }
+        for plate in [actingLabel, preparingLabel] { plate.animates = settings.isOn("bar.shimmer") }
     }
 
     /// The chat button: bring the mirror here when it is open on another desktop, otherwise show or hide it.
@@ -1299,7 +1297,7 @@ extension HUD {
     ///
     /// The line changes many times a minute at the edge of the user's vision, all day. A new sentence
     /// fades in, and flashes when `bar.flash` is on. A new mode flashes in that mode's colour. The age
-    /// mark is not a change: this is not called for it. Nothing flashes while "Reduce motion" is on.
+    /// mark is not a change: this is not called for it.
     ///
     /// @param modeChanged - True when the mode changed.
     /// @param sentenceChanged - True when the sentence changed. False for the first line after launch.
@@ -1309,8 +1307,7 @@ extension HUD {
         guard let layer = box.layer else { return }
         // Which animations play is the rule's (BarChangeEffectRule): this applies them
         let animations = BarChangeEffectRule.animations(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
-                                                        flashSettingOn: settings.isOn("bar.flash"),
-                                                        reduceMotion: DisplayOptions.reduceMotion)
+                                                        flashSettingOn: settings.isOn("bar.flash"))
         // The new line and its symbol fade in
         for case let .fade(seconds) in animations {
             let fade = CATransition()

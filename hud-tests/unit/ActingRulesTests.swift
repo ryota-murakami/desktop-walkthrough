@@ -1,10 +1,10 @@
-// Unit tests of hud/ActingRules.swift: the label's dots and band (U1 to U8), the end of the bar
+// Unit tests of hud/ActingRules.swift: the label's dots and band (U1 to U7), the end of the bar
 // (U9, U10), what shows and what is said while the walkthrough acts (U18, U20 and U21), and which state
 // the bar shows between two stretches of a walkthrough (U71 to U77).
 // Each test is named by what the user sees and compares with hard-coded values.
 import Foundation
 
-/// U1 to U8: how the acting label's dots and light run.
+/// U1 to U7: how the acting label's dots and light run.
 func actingTimingTests(_ report: TestReport) {
     report.test("U1", "the acting label starts with no dots and gains one every 0.4 seconds up to three") { expect in
         // Arrange
@@ -79,15 +79,6 @@ func actingTimingTests(_ report: TestReport) {
         expect.near(under, 1, within: 1e-9, "light at 0.5")
         expect.near(away, 0, within: 1e-9, "light at 0.71")
         expect.near(between, 0.5, within: 1e-9, "light at 0.605")
-    }
-
-    report.test("U8", "the label stands still under Reduce motion and when its setting is off") { expect in
-        // Arrange
-        let cases: [(settingOn: Bool, reduceMotion: Bool)] = [(true, true), (false, false), (true, false)]
-        // Act
-        let animates = cases.map { ActingTiming.animates(settingOn: $0.settingOn, reduceMotion: $0.reduceMotion) }
-        // Assert
-        expect.equal(animates, [false, false, true], "animates with Reduce motion, with the setting off, with neither")
     }
 }
 

@@ -189,9 +189,6 @@
   #rd-rail i.read { background: var(--accent); }
   #rd-rail i.cur { transform: scale(2.2); background: #fff; box-shadow: 0 0 6px var(--accent); }
   .rd-ring { position: absolute; border-radius: 50%; box-sizing: border-box; border: 2px solid var(--accent); pointer-events: none; transform: translate(-50%, -50%); }
-  @media (prefers-reduced-motion: reduce) {
-    .rd-block, #rd-frame, #rd-go, #rd-rail i, .rd-mark path, body.rd-on .rd-block::after { transition: none; }
-  }
   /* handout: reading marks end */
   /* Hover links (the script below): all but the text under the pointer and what it names steps back.
      Opacity alone changes, so nothing moves */
@@ -217,9 +214,6 @@
   .dw-pin.dw-out { opacity: 0; }
   .dw-pin svg { display: block; max-width: none !important; }
   @keyframes dw-pin-in { from { opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) {
-    .dw-ease, [data-dw-keys], tr[data-dw-keys] > td, #section, #rd-rail, .dw-pin { transition: none; animation: none; }
-  }
   @media print {
     .dw-dim { opacity: 1 !important; }
     .dw-pin { display: none; }
@@ -1489,7 +1483,6 @@ function startCodeLinks(post, valuesByAddress) {
       return wrap;
     });
     if (!blocks.length) return;
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const read = new Set();
     /** The block the frame rests on; -1 once every block is read. */
     let focus = 0;
@@ -1548,9 +1541,8 @@ function startCodeLinks(post, valuesByAddress) {
       go.style.right = hasBottomCopy || belowHasTopCopy ? '96px' : '20px';
       if (scroll) {
         const view = document.scrollingElement;
-        const behavior = reduced ? 'auto' : 'smooth';
-        if (top < view.scrollTop + 20) view.scrollTo({ top: Math.max(0, top - 50), behavior });
-        else if (top + height > view.scrollTop + innerHeight - 50) view.scrollTo({ top: top + height - innerHeight + 80, behavior });
+        if (top < view.scrollTop + 20) view.scrollTo({ top: Math.max(0, top - 50), behavior: 'smooth' });
+        else if (top + height > view.scrollTop + innerHeight - 50) view.scrollTo({ top: top + height - innerHeight + 80, behavior: 'smooth' });
       }
     }
 
@@ -1569,7 +1561,6 @@ function startCodeLinks(post, valuesByAddress) {
 
     /** The press of a mark: it gives a little, and a ring leaves it. */
     function press(mark) {
-      if (reduced) return;
       mark.animate([{ transform: 'scale(.86)' }, { transform: 'scale(1.18)', offset: 0.55 }, { transform: 'scale(1)' }], { duration: 300, easing: 'cubic-bezier(.3, 1.4, .5, 1)' });
       const ring = document.createElement('div');
       ring.className = 'rd-ring';

@@ -1,16 +1,14 @@
 // Look shared by every surface of the HUD: the dark appearance this Mac runs in, the colours each
 // surface is known by, the materials behind translucent surfaces (including optional Liquid Glass),
-// and the user's accessibility display settings.
+// and the user's Reduce transparency setting.
 import AppKit
 
-/// The user's display settings under System Settings → Accessibility → Display.
+/// The user's display setting under System Settings → Accessibility → Display that the HUD follows.
 ///
-/// Why it exists: the HUD is on screen all day, over every app, so it follows these settings the way
+/// Why it exists: the HUD is on screen all day, over every app, so it follows the setting the way
 /// a part of the system would. Read wherever a surface decides how to draw; {@link HUD.applyDisplayOptions}
-/// redraws the surfaces when one of them changes.
+/// redraws the surfaces when it changes.
 enum DisplayOptions {
-    /// "Reduce motion": no slides, sweeps or repeating animations.
-    static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// "Reduce transparency": every surface is opaque.
     static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
 }

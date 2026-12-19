@@ -920,7 +920,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
         settingsCard.attach(to: self)
         menuBarItem.attach(to: self)
-        // Transparency and motion: follow them as they change
+        // Reduce transparency: follow it as it changes
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in self?.applyDisplayOptions() }
         // Follow display connect/disconnect, arrangement and scaling changes while the HUD runs
@@ -1004,8 +1004,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
     }
 
-    /// Redraw the surfaces that follow the accessibility display settings ({@link DisplayOptions}).
-    /// Called whenever the user changes one of them.
+    /// Redraw the surfaces that follow Reduce transparency ({@link DisplayOptions}).
+    /// Called whenever the user changes an accessibility display setting.
     func applyDisplayOptions() {
         applyBarMaterial()
         applyBarColor()
@@ -1013,7 +1013,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         applyAskLook()
         settingsCard.applyLook()
         updatePerformingBorder()
-        applyActingLabelLook()
     }
 
     /// Hand the key display what `dw` wrote since the last tick, with the bar's place so that its
@@ -1561,8 +1560,7 @@ extension HUD {
     /// first: it hangs on the bar and would jump under the pointer. Called when `Default Layout` is
     /// chosen in the `Layout` menu, and once at the first launch ({@link HUD.applyLayoutAtFirstLaunch}).
     ///
-    /// @param animated - True: the surfaces move in 0.25 s, ease-out, and are at their new places at
-    ///   once with Reduce motion. False at launch: they are there at once.
+    /// @param animated - True: the surfaces move in 0.25 s, ease-out. False at launch: they are there at once.
     /// @returns True when the screen existed and every required frame write succeeded (meaningful for
     ///   synchronous `animated: false` launches).
     @discardableResult
@@ -1652,7 +1650,7 @@ extension HUD {
     /// Why it exists: the owner leaves the layout from the settings card, where it is applied (issue 75).
     /// The settings card closes first, as when the layout is applied. Every target is worked out before
     /// anything moves ({@link LayoutRule.offPlan}, from `layout-last/`, then `layout-before/`); the surfaces
-    /// move in one group ({@link HUD.moveSurfaces}: 0.25 s, at once with Reduce motion); once they are
+    /// move in one group ({@link HUD.moveSurfaces}: 0.25 s); once they are
     /// there the files are written: the bar's three as its set kept them (a place alone stays a place
     /// alone), `hud-layout` removed, each other surface's file written back or removed, then the HUD's
     /// own state, and `layout.json` last. Called by the `Layout` menu's last item (`layout.name.off`),
@@ -1767,7 +1765,7 @@ extension HUD {
     ///
     /// @param bar - The bar's frame the surfaces keep clear of: where it goes, or where it is.
     /// @param movingBar - True: the bar's own window goes to `bar` in the same move.
-    /// @param animated - True: in {@link LayoutRule.moveDuration}; false: at once.
+    /// @param animated - True: in {@link LayoutRule.moveSeconds}; false: at once.
     /// @param persist - True to write updated saved frames to disk; false when preserving off-screen files.
     /// @param done - Called once every window is at its frame; receives whether every required write succeeded.
     func clearSurfaces(of bar: NSRect, movingBar: Bool, animated: Bool, persist: Bool = true, then done: @escaping (Bool) -> Void) {
@@ -1813,15 +1811,14 @@ extension HUD {
         }
     }
 
-    /// Move windows to new frames: in {@link LayoutRule.moveDuration} with an ease-out, or at once.
+    /// Move windows to new frames: in {@link LayoutRule.moveSeconds} with an ease-out, or at once.
     ///
     /// @param moves - Each window and the frame it goes to.
-    /// @param animated - False: at once, whatever Reduce motion says.
+    /// @param animated - False: at once.
     /// @param done - Called once every window is at its frame.
     func moveSurfaces(_ moves: [(window: NSWindow, frame: NSRect)], animated: Bool, then done: @escaping () -> Void) {
-        let duration = LayoutRule.moveDuration(reduceMotion: DisplayOptions.reduceMotion)
-        // At once: at launch, with Reduce motion, or when nothing moves
-        guard !moves.isEmpty, animated, duration > 0 else {
+        // At once: at launch, or when nothing moves
+        guard !moves.isEmpty, animated else {
             explainer.suppressMoveSave = true
             suppressMirrorMoveSave = true
             suppressBarMoveSave = true
@@ -1837,7 +1834,7 @@ extension HUD {
         suppressMirrorMoveSave = true
         suppressBarMoveSave = true
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = duration
+            context.duration = LayoutRule.moveSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             for move in moves { move.window.animator().setFrame(move.frame, display: true) }
         }, completionHandler: { [weak self] in

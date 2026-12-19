@@ -72,13 +72,11 @@ extension ActingCheck {
         guard let choice = layoutRow?.choice else { return false }
         // If opening the card takes a whole animation, choosing in the same display update
         // can make AppKit jump straight to the end. Wait for the menu before the click.
-        if !reduceMotion {
-            let frame = LayoutMenuFrame()
-            let link = choice.displayLink(target: frame, selector: #selector(LayoutMenuFrame.displayed))
-            link.add(to: .main, forMode: .common)
-            defer { link.invalidate() }
-            guard reach({ frame.ready }), hud.settingsCard.isOpen else { return false }
-        }
+        let frame = LayoutMenuFrame()
+        let link = choice.displayLink(target: frame, selector: #selector(LayoutMenuFrame.displayed))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        guard reach({ frame.ready }), hud.settingsCard.isOpen else { return false }
         guard let menu = choice.menu, let index = choice.itemArray.firstIndex(where: { $0.title == name && $0 !== choice.itemArray.first }) else { return false }
         menu.performActionForItem(at: index)
         return true
@@ -97,11 +95,10 @@ extension ActingCheck {
     }
 
     /// Observe the bar while choosing Default Layout or restoring the previous frames.
-    private func observeLayoutChoice(_ name: String) -> (chose: Bool, closedAtOnce: Bool, atOnce: NSRect, seen: [NSRect]) {
+    private func observeLayoutChoice(_ name: String) -> (chose: Bool, closedAtOnce: Bool, seen: [NSRect]) {
         let panel = hud.panel
         let chose = chooseLayout(name)
         let closedAtOnce = !hud.settingsCard.isOpen
-        let atOnce = panel.frame
         var seen: [NSRect] = []
         let deadline = ProcessInfo.processInfo.systemUptime + 0.3
         let stopObserving = observeLayoutFrames(of: [panel]) {
@@ -114,7 +111,7 @@ extension ActingCheck {
             seen.append(panel.frame)
             spin(0.01)
         }
-        return (chose, closedAtOnce, atOnce, seen)
+        return (chose, closedAtOnce, seen)
     }
 
     /// Wait until the bar is in Default Layout and no layout moves the surfaces any more.
@@ -271,17 +268,14 @@ extension ActingCheck {
         //   no_claim=a display with a notch and its 38 pt menu bar (the VM's menu bar is smaller, and has no notch:
         //   U107, U109 and U111 hold the rule there), a menu bar that hides itself, a screen other than the main one
         // W36. Value: protects=issue 14: the choice closes the settings card, and the bar moves to its new place in steps
-        //   (it is seen between the old and the new place within 0.3 s), or at once with Reduce motion;
-        //   fails_when=the card stays open on a bar that moved away, the bar jumps with Reduce motion off, or moves in
-        //   steps with it on;
+        //   (it is seen between the old and the new place within 0.3 s);
+        //   fails_when=the card stays open on a bar that moved away, or the bar jumps;
         //   why_new=nothing moved the surfaces on its own before;
-        //   seam=the bar's frame read on each resize and every 10 ms while AppKit animates the window; the form that
-        //   this Mac's Reduce motion selects is asserted (U127 holds both durations);
-        //   no_claim=the other form of Reduce motion than the VM's (off), the ease-out's curve, and the frames the window
-        //   server draws (the window's own frame is read)
+        //   seam=the bar's frame read on each resize and every 10 ms while AppKit animates the window;
+        //   no_claim=the ease-out's curve, and the frames the window server draws (the window's own frame is read)
         // W35 and W36. Act: choose Default Layout and watch the bar for 0.3 s
         let target = layoutFrame
-        let (chose, closedAtOnce, atOnce, seen) = observeLayoutChoice("Default Layout")
+        let (chose, closedAtOnce, seen) = observeLayoutChoice("Default Layout")
         let arrived = reachLayout()
         hud.box.layoutSubtreeIfNeeded()
         let bar = hud.panel.frame
@@ -297,16 +291,12 @@ extension ActingCheck {
         w35.equal([bar.minX, bar.width], [screen?.frame.minX ?? -1, screen?.frame.width ?? -1], "the bar's left edge and width against the screen's")
         w35.equal(hud.stopButton.frame.height, CGFloat(barControlHeight(Double(bar.height))), "the controls laid out for the bar's height (the stop button)")
         report.record("W35", "choosing Default Layout puts the Status bar directly under the menu bar, across the screen, as high as the menu bar", w35)
-        // Assert (W36): the card closed with the choice; the bar was seen between its two places, or there at once
+        // Assert (W36): the card closed with the choice; the bar was seen between its two places
         w36.equal(closedAtOnce, true, "the settings card closed when the option was chosen")
-        if reduceMotion {
-            w36.isTrue(same(atOnce, target), found: "the bar at \(atOnce) right after the choice", expected: "at \(target) at once with Reduce motion")
-        } else {
-            let between = seen.filter { !same($0, before) && !same($0, target) && $0.minY > min(before.minY, target.minY) && $0.minY < max(before.minY, target.minY) }
-            w36.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: \(Set(seen.map { "\($0)" }).count) different, none between \(before) and \(target)",
-                       expected: "one or more frames between the old and the new place (Reduce motion is off)")
-        }
-        report.record("W36", "choosing a layout closes the settings card and moves the bar through places between the old and the new one in 0.25 s (at once with Reduce motion)", w36)
+        let between = seen.filter { !same($0, before) && !same($0, target) && $0.minY > min(before.minY, target.minY) && $0.minY < max(before.minY, target.minY) }
+        w36.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: \(Set(seen.map { "\($0)" }).count) different, none between \(before) and \(target)",
+                   expected: "one or more frames between the old and the new place")
+        report.record("W36", "choosing a layout closes the settings card and moves the bar through places between the old and the new one in 0.25 s", w36)
 
         // W37. Value: protects=issue 14: layout.json says where the bar is for dw: name, this HUD's pid, the screen's and
         //   the bar's four numbers, primary, and top (the bar's lower edge under the screen's top, rounded up) only while
@@ -997,7 +987,7 @@ extension ActingCheck {
     /// The acting check runs this after its earlier restore cases so their kept sets stay intact.
     func restoreDefaultSurfaces() {
         // Value: protects=issue 83: the default surfaces travel with the bar in a single move;
-        //   fails_when=the default frames first appear in the completion handler; no_claim=motion with Reduce motion
+        //   fails_when=the default frames first appear in the completion handler; no_claim=the ease-out's curve
         report.test("W215", "解除 moves the default Explainer, Mirror and Prompt card with the bar, with no jump at the end") { expect in
             // Arrange
             guard let screen = NSScreen.main else {
@@ -1041,7 +1031,7 @@ extension ActingCheck {
                 for (edge, value) in [(atEnd[i].minX, final.minX), (atEnd[i].minY, final.minY), (atEnd[i].maxX, final.maxX), (atEnd[i].maxY, final.maxY)] {
                     expect.near(Double(edge), Double(value), within: 2, "\(name) stayed put after 解除")
                 }
-                if !reduceMotion && !same(before[i], final) {
+                if !same(before[i], final) {
                     let moved = observations.contains { !same($0[i], before[i]) && !same($0[i], final) }
                     expect.isTrue(moved, found: "\(name) from \(before[i]) directly to \(final)", expected: "an intermediate frame while the bar moves")
                 }
@@ -1108,7 +1098,7 @@ extension ActingCheck {
         var w72 = Expectation(), w73 = Expectation()
         // W72. Value: protects=issue 75: with the bar in Default Layout, 解除（前の配置に戻す） closes the settings card and
         //   moves the bar, the Explainer, the Mirror and a placed Prompt card back to the frames they had before the layout
-        //   was chosen in the menu, in steps within 0.3 s (at once with Reduce motion); the choice kept the six frame files
+        //   was chosen in the menu, in steps within 0.3 s; the choice kept the six frame files
         //   in layout-last/ with its mark .kept first, and the files are written back as they were kept; hud-layout is
         //   removed and layout.json has no top; the status line says Default Layout を解除しました（設定 → Layout） and
         //   VoiceOver hears Default Layout を解除しました;
@@ -1118,7 +1108,7 @@ extension ActingCheck {
         //   why_new=nothing turned the layout off before: the menu could only apply it;
         //   seam=the HUD's own toggleSettings opens the card; the items are chosen with the menu's performActionForItem, as a
         //   click calls it; the frames saved as a drag, a resize and dw ask leave them; the check holds the voice;
-        //   no_claim=the menu drawn and clicked with the real pointer, the ease-out's curve, and the other form of Reduce motion
+        //   no_claim=the menu drawn and clicked with the real pointer, and the ease-out's curve
         // W73. Value: protects=issue 75: with no failed write pending, 解除（前の配置に戻す） follows the bar: disabled
         //   with the bar out of it, enabled once the layout is applied, disabled again once it is turned off;
         //   fails_when=the item is enabled with nothing to turn off, or stays disabled with the bar in the layout;
@@ -1156,7 +1146,7 @@ extension ActingCheck {
         reach { self.hud.settingsCard.isOpen }
         let enabledIn = layoutOffItem?.isEnabled
         let spokenBefore = spoken.count
-        let (chose, closedAtOnce, atOnce, seen) = observeLayoutChoice(Self.offItem)
+        let (chose, closedAtOnce, seen) = observeLayoutChoice(Self.offItem)
         let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
         let cardBack = reach { self.hud.askPanel.frame.origin == cardStart }
         let said = reach { self.hud.label.stringValue == Self.offLine }
@@ -1181,13 +1171,9 @@ extension ActingCheck {
         w72.equal(hud.barInDefaultLayout, false, "the HUD's barInDefaultLayout after 解除")
         w72.isTrue(said, found: "the status line: \(hud.label.stringValue)", expected: Self.offLine)
         w72.equal(Array(spoken.dropFirst(spokenBefore)).filter { $0 == Self.offSpoken }.count, 1, "times VoiceOver heard \(Self.offSpoken)")
-        if reduceMotion {
-            w72.isTrue(same(atOnce, before[0]), found: "the bar at \(atOnce) right after the choice", expected: "at \(before[0]) at once with Reduce motion")
-        } else {
-            let between = seen.filter { !same($0, inLayout[0]) && !same($0, before[0]) && $0.minY > min(before[0].minY, inLayout[0].minY) && $0.minY < max(before[0].minY, inLayout[0].minY) }
-            w72.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: none between \(inLayout[0]) and \(before[0])",
-                       expected: "one or more frames between the layout and the place before it (Reduce motion is off)")
-        }
+        let between = seen.filter { !same($0, inLayout[0]) && !same($0, before[0]) && $0.minY > min(before[0].minY, inLayout[0].minY) && $0.minY < max(before[0].minY, inLayout[0].minY) }
+        w72.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: none between \(inLayout[0]) and \(before[0])",
+                   expected: "one or more frames between the layout and the place before it")
         report.record("W72", "解除（前の配置に戻す） puts the bar, the Explainer, the Mirror and a placed Prompt card back where they were before the layout was chosen, and writes their files back as kept", w72)
         // Assert (W73): the item follows the bar
         w73.equal([enabledOut, enabledIn], [false, true], "解除 enabled with the bar out of the layout, then in it")
@@ -1246,8 +1232,7 @@ extension ActingCheck {
         //   seam=the items chosen with performActionForItem; during the move the check calls the HUD's own refresh and
         //   screenParametersChanged, as a tick and a change of the displays call them, writes place.json as dw stage does,
         //   and reads the HUD's screensChangedDuringMove;
-        //   no_claim=a real change of the displays (the runner has one), and the moves with Reduce motion on (they are at once:
-        //   nothing can happen during them)
+        //   no_claim=a real change of the displays (the runner has one)
         report.test("W75", "applying and turning off twice gives the same frames, and during the move layout.json, a place request and a change of screens wait") { expect in
             // Arrange: the surfaces where W74 put them back
             let before = surfaceFrames
@@ -1259,20 +1244,17 @@ extension ActingCheck {
             let applied = applyFromMenu()
             let layoutBytes = FileManager.default.contents(atPath: layoutPath)
             let chose = chooseInCard(Self.offItem)
-            var during: (moving: Bool, layoutKept: Bool, placeWaits: Bool, notPulledBack: Bool, deferred: Bool)?
-            if !reduceMotion {
-                // AppKit can take more than 80 ms to draw the first frame on a busy runner.
-                // Send the change while the bar is moving, after it has left Default Layout.
-                let moving = reach {
-                    !self.hud.isMovingSurfaces || !self.same(self.hud.panel.frame, self.layoutFrame)
-                } && hud.isMovingSurfaces
-                Session.placeBar(x: before[0].minX, y: before[0].minY, width: before[0].width)
-                hud.refresh()
-                let layoutKept = FileManager.default.contents(atPath: layoutPath) == layoutBytes
-                let placeWaits = exists(placeRequestPath)
-                hud.screenParametersChanged()
-                during = (moving, layoutKept, placeWaits, !same(hud.panel.frame, layoutFrame), hud.screensChangedDuringMove)
-            }
+            // AppKit can take more than 80 ms to draw the first frame on a busy runner.
+            // Send the change while the bar is moving, after it has left Default Layout.
+            let moving = reach {
+                !self.hud.isMovingSurfaces || !self.same(self.hud.panel.frame, self.layoutFrame)
+            } && hud.isMovingSurfaces
+            Session.placeBar(x: before[0].minX, y: before[0].minY, width: before[0].width)
+            hud.refresh()
+            let layoutKept = FileManager.default.contents(atPath: layoutPath) == layoutBytes
+            let placeWaits = exists(placeRequestPath)
+            hud.screenParametersChanged()
+            let notPulledBack = !same(hud.panel.frame, layoutFrame), deferred = hud.screensChangedDuringMove
             let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
             let changeTaken = !hud.screensChangedDuringMove
             let placeTaken = reach { !exists(placeRequestPath) }
@@ -1283,14 +1265,12 @@ extension ActingCheck {
             expect.equal([firstRound, applied, chose, left], [true, true, true, true], "the first round, and the second's choices")
             expect.isTrue(zip(once, before).allSatisfy { same($0, $1) }, found: "after the first round \(once)", expected: "the frames before it, \(before)")
             expect.isTrue(zip(twice, once).allSatisfy { same($0, $1) }, found: "after the second round \(twice)", expected: "the frames after the first, \(once)")
-            if let during {
-                expect.equal(during.moving, true, "the bar leaving Default Layout before the move ends")
-                expect.equal(during.layoutKept, true, "layout.json as it was before the move, after a refresh during it")
-                expect.equal(during.placeWaits, true, "place.json still there after a refresh during the move")
-                expect.equal(during.notPulledBack, true, "the bar off the layout's frame right after a change of screens during the move")
-                expect.equal(during.deferred, true, "the change of screens kept for the end of the move")
-                expect.equal(changeTaken, true, "the change of screens taken once the move was over")
-            }
+            expect.equal(moving, true, "the bar leaving Default Layout before the move ends")
+            expect.equal(layoutKept, true, "layout.json as it was before the move, after a refresh during it")
+            expect.equal(placeWaits, true, "place.json still there after a refresh during the move")
+            expect.equal(notPulledBack, true, "the bar off the layout's frame right after a change of screens during the move")
+            expect.equal(deferred, true, "the change of screens kept for the end of the move")
+            expect.equal(changeTaken, true, "the change of screens taken once the move was over")
             expect.equal(placeTaken, true, "place.json taken at a tick after the move")
             expect.isTrue((file["bar"] as? [Double]) == [twice[0].minX, twice[0].minY, twice[0].width, twice[0].height].map { Double($0) } && file["top"] == nil,
                           found: "layout.json \(file)", expected: "the bar at \(twice[0]), no top")

@@ -1155,34 +1155,28 @@ func askStageRuleTests(_ report: TestReport) {
 /// U328: what the Status bar plays when its line changes (`BarChangeEffectRule`).
 func barChangeEffectTests(_ report: TestReport) {
     // Value: protects=issue 84 and issue 123: a new sentence fades in (0.2 s) and flashes (0.3 s) when bar.flash is
-    //   on; a change of mode flashes in the mode's colour; the first line fades and does not flash; with Reduce
-    //   motion the fade is 0.15 s and nothing flashes; with bar.flash off nothing flashes;
-    //   fails_when=a changed sentence does not flash, a flash plays under Reduce motion or with bar.flash off,
-    //   the first line flashes, or the fade goes;
+    //   on; a change of mode flashes in the mode's colour; the first line fades and does not flash; with bar.flash
+    //   off nothing flashes;
+    //   fails_when=a changed sentence does not flash, a flash plays with bar.flash off, the first line flashes, or
+    //   the fade goes;
     //   why_new=the choice lived in HUD.playChangeEffect, which no case ran; issue 123 adds the sentence;
     //   seam=the inputs HUD.playChangeEffect hands over; it plays exactly the list returned;
     //   no_claim=Core Animation's drawing of the fade and the flash, and the age mark, which is not a change
-    report.test("U328", "a changed sentence and a changed mode flash when bar.flash is on, the first line only fades, and nothing flashes under Reduce motion or with bar.flash off") { expect in
+    report.test("U328", "a changed sentence and a changed mode flash when bar.flash is on, the first line only fades, and nothing flashes with bar.flash off") { expect in
         // Arrange & Act & Assert
-        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: false, flashSettingOn: true, reduceMotion: false),
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: false, flashSettingOn: true),
                      [.fade(seconds: 0.2)], "the first line")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true, reduceMotion: false),
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true),
                      [.fade(seconds: 0.2), .flash(seconds: 0.3)], "a new sentence in the same mode")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: false, reduceMotion: false),
+        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: false),
                      [.fade(seconds: 0.2)], "a new sentence with bar.flash off")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true, reduceMotion: true),
-                     [.fade(seconds: 0.15)], "a new sentence with Reduce motion")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: true, reduceMotion: false),
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: true),
                      [.fade(seconds: 0.2), .flash(seconds: 0.3)], "a change of mode")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: true, reduceMotion: false),
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: true),
                      [.fade(seconds: 0.2), .flash(seconds: 0.3)], "a change of mode and of sentence")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: true, reduceMotion: true),
-                     [.fade(seconds: 0.15)], "a change of mode with Reduce motion")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: false, reduceMotion: false),
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: false, flashSettingOn: false),
                      [.fade(seconds: 0.2)], "a change of mode with bar.flash off")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: true, reduceMotion: true),
-                     [.fade(seconds: 0.15)], "a mode and sentence change with Reduce motion")
-        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: false, reduceMotion: false),
+        expect.equal(BarChangeEffectRule.animations(modeChanged: true, sentenceChanged: true, flashSettingOn: false),
                      [.fade(seconds: 0.2)], "a mode and sentence change with bar.flash off")
         expect.equal(BarChangeEffectRule.flashColor(modeChanged: true), .mode, "a mode's flash colour")
         expect.equal(BarChangeEffectRule.flashColor(modeChanged: false), .sentence, "a sentence's flash colour")

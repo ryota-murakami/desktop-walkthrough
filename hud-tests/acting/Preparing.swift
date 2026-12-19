@@ -31,12 +31,12 @@ extension ActingCheck {
         let appeared = hud.preparingLabel.shownAt
         for moment in [(at: 0.2, dots: 0), (at: 0.4, dots: 1), (at: 0.8, dots: 2)] {
             clock.now = appeared + moment.at
-            let dots = reduceMotion ? ActingTiming.dotLimit : moment.dots
+            let dots = moment.dots
             reach(within: 1) { self.hud.preparingLabel.drawn?.dots == dots }
             // Assert
             w33.equal(hud.preparingLabel.drawn?.dots ?? -1, dots, "dots drawn \(moment.at) s after the preparing label appeared")
         }
-        report.record("W33", "the live preparing label draws its dots one by one, 0.4 seconds each (three still dots with Reduce motion)", w33)
+        report.record("W33", "the live preparing label draws its dots one by one, 0.4 seconds each", w33)
 
         // The border's fade out runs to its end before the layout and the screen are read
         finishFade()

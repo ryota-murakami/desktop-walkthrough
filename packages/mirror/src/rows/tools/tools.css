@@ -38,13 +38,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tool-running > .marker {
-    animation: none;
-    color: var(--text) !important;
-  }
-}
-
 /* Result tones */
 .tool-error {
   color: var(--error);

@@ -171,11 +171,10 @@ enum BorderGlow {
 
     /// Seconds a fade of the border lasts.
     ///
-    /// @param reduceMotion - The system's "Reduce motion" display setting.
     /// @param hudHidden - The user has hidden the HUD with its shortcut: it goes and comes at once.
     /// @returns {@link BorderGlow.fade}, or 0 when the border must appear and go at once.
-    static func fadeDuration(reduceMotion: Bool, hudHidden: Bool) -> Double {
-        reduceMotion || hudHidden ? 0 : fade
+    static func fadeDuration(hudHidden: Bool) -> Double {
+        hudHidden ? 0 : fade
     }
 
     /// The border's opacity one timer tick later.

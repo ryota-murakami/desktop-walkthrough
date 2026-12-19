@@ -118,20 +118,12 @@ jobs:
       # The real HUD in the runner's screen session, made to act and read from inside its own
       # process (the W assertions). The captures (the R assertions) are left out here. It is the
       # last check of the job: when it fails, every step above has still run. The program it builds
-      # ends itself after 270 s at the latest (was 180; the sentence, age mark and flow cases need the rest)
+      # ends itself after 270 s at the latest (was 180; the sentence, age mark and flow cases need the rest).
+      # The runner's image has Reduce motion on; the HUD does not read it, so the surfaces move here as on this Mac
       - name: The acting check, read from inside the HUD
         run: scripts/hud-acting-check --no-screen
       - name: Check Navigation on all eight HUD surfaces
         run: scripts/hud-acting-check --phase navigation --no-screen
-
-      # The runner's image has Reduce motion on: no surface then moves in steps, and nothing that can meet
-      # such a move (a place request from dw, a change of screens, the layout file) is seen. Once more with it off
-      - name: The acting check with Reduce motion off
-        run: |
-          defaults write com.apple.universalaccess reduceMotion -bool false
-          sleep 2
-          test "$(swift -e 'import AppKit; print(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)')" = false
-          scripts/hud-acting-check --no-screen
 
       # A failed acting check keeps its scratch folder and names it. What the HUD under test wrote to
       # standard error is in that folder, which goes with the runner: print it here

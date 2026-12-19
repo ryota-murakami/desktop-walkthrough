@@ -436,7 +436,7 @@ final class ReadChip: NSView {
         applyLook()
         isHidden = false
         width?.constant = ceil(label.intrinsicContentSize.width) + 18
-        guard animated, !DisplayOptions.reduceMotion, let layer else { return }
+        guard animated, let layer else { return }
         // A small bounce about the centre (a view's layer scales about its corner unless told otherwise)
         let centre = CGPoint(x: bounds.midX, y: bounds.midY)
         func scaled(_ scale: CGFloat) -> NSValue {
@@ -493,7 +493,7 @@ final class ProgressLine: NSView {
         fraction = max(0, min(1, value))
         fill.backgroundColor = explainAccent.hudCG
         CATransaction.begin()
-        if animated, !DisplayOptions.reduceMotion {
+        if animated {
             CATransaction.setAnimationDuration(0.5)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.3, 1.5, 0.5, 1))
         } else {

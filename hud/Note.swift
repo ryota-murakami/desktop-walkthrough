@@ -548,11 +548,11 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.isHidden = frames.page == nil
     }
 
-    /// Set the panel's frame and its rows', in one fold of 0.2 s (none with Reduce motion).
+    /// Set the panel's frame and its rows', in one fold of 0.2 s.
     private func setFrame(_ frame: NSRect, animated: Bool) {
         let frames = rowFrames(in: frame.size)
         webView.isHidden = frames.page == nil
-        guard animated, !DisplayOptions.reduceMotion, panel.isVisible else {
+        guard animated, panel.isVisible else {
             isPlacing = true
             panel.setFrame(frame, display: true)
             isPlacing = false
@@ -731,7 +731,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Mark the open Note as understood: a badge in its header, and (animated) the outline swelling once.
     func showUnderstood(animated: Bool) {
         if let open = openID { headers[open]?.showDone(true) }
-        guard animated, !DisplayOptions.reduceMotion, let layer = root.layer else { return }
+        guard animated, let layer = root.layer else { return }
         let swell = CAKeyframeAnimation(keyPath: "borderWidth")
         swell.values = [surfaceBorderWidth, 4, surfaceBorderWidth]
         swell.keyTimes = [0, 0.3, 1]
@@ -751,7 +751,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let id = openID else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.note(id) != nil else { return }
-            guard self.rows.count == 1, self.panel.isVisible, !DisplayOptions.reduceMotion else {
+            guard self.rows.count == 1, self.panel.isVisible else {
                 self.close(id)
                 return
             }

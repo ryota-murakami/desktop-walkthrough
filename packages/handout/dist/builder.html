@@ -78,9 +78,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 <meta name="dw-handout" content="1">`,wc={page:V().int().positive().optional(),line:V().int().positive().optional(),diagram:V().int().positive().optional()},Tc=U({code:Sc,message:z().min(1),...wc,pattern:z().optional()}),Ec=U({message:z().min(1),...wc}),Dc=U({n:V().int().positive(),title:z(),section:z(),markdown:z(),built:z().min(1)}),Oc=U({pageMs:V().int().positive(),runMs:V().int().positive(),parentMs:V().int().positive().optional()}),kc=U({v:W(1),record:U({name:z().min(1),dir:z().min(1)}),explainDir:z().min(1),template:z().min(1),out:z().min(1),log:z().min(1),limits:Oc,parentPid:V().int().positive().optional(),pages:H(Dc).min(1)});U({n:V().int().positive(),title:z(),step:z(),markdown:z(),mode:W(`handout`).optional()});var Ac=Ls([`marked`,`highlight`,`highlight-http`,`mermaid`,`purify`]),jc=U({type:W(`rendered`),page:V().int().positive(),diagrams:V().int().nonnegative(),errors:H(z()),libs:H(Ac).optional()});Ns(`type`,[U({type:W(`render`),page:V().int().positive(),probe:z().min(1)}),U({type:W(`read`),path:z().min(1)}),U({type:W(`verify`),html:z().min(1),probe:z().min(1)})]);var Mc=Ns(`type`,[U({type:W(`rendered`),report:jc,probe:Ts()}),U({type:W(`file`),base64:z()}),U({type:W(`unreadable`),message:z()}),U({type:W(`verified`),probe:Ts()})]);Ns(`ok`,[U({ok:W(!0),html:z().min(1),pages:V().int().positive(),diagrams:V().int().nonnegative(),warnings:H(Ec)}),U({ok:W(!1),diagnostics:H(Tc).min(1)})]),Ns(`ok`,[U({v:W(1),ok:W(!0),path:z().min(1),pages:V().int().positive(),diagrams:V().int().nonnegative(),warnings:H(Ec)}),U({v:W(1),ok:W(!1),diagnostics:H(Tc).min(1),log:z().min(1)})]);var Nc=`/* The Handout's own look: the Explainer panel of the HUD, as a page in a browser. page.html's CSS
    comes first (text, code, tables, diagrams); these rules add the panel around the pages and win over
    page.html's \`body\` rules by being more specific (\`body.handout\`). */
-/* The page's text, code and tables for a reader who asked the system for more contrast. page.html is
-   drawn for the one Mac the HUD runs on, where Increase contrast is off; a Handout is read anywhere, so
-   these rules come first here, as they came last in page.html's CSS */
+/* The page's text, code, tables and hover links for a reader who asked the system for more contrast or
+   less motion. page.html is drawn for the one Mac the HUD runs on, where Increase contrast and Reduce
+   motion are off; a Handout is read anywhere, so these rules come here, right after page.html's CSS */
 @media (prefers-contrast: more) {
   :root {
     --val-fg: #e6edf3;
@@ -111,6 +111,16 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   }
   .dw-dim {
     opacity: 0.3 !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dw-ease,
+  [data-dw-keys],
+  tr[data-dw-keys] > td,
+  #section,
+  .dw-pin {
+    transition: none;
+    animation: none;
   }
 }
 html,

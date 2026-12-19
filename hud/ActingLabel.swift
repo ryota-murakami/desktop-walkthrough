@@ -22,7 +22,7 @@ import AppKit
 /// ```swift
 /// let label = ActingLabel.acting()
 /// label.frame = NSRect(x: 0, y: 0, width: label.plateWidth, height: 36)
-/// label.animates = ActingTiming.animates(settingOn: true, reduceMotion: false)
+/// label.animates = true
 /// ```
 final class ActingLabel: NSView {
     /// The label's type: the state badge's, at every bar height, so the status line stays the larger text.
@@ -74,7 +74,7 @@ final class ActingLabel: NSView {
     var plateWidth: CGFloat { CGFloat(TrailingSlot.plateWidth(textWidth: layout.width)) }
 
     /// False while the label stands still: three dots, the resting colour, no redraw on the timer
-    /// (the setting `bar.shimmer` is off, or "Reduce motion" is on).
+    /// (the setting `bar.shimmer` is off).
     var animates = true { didSet { if oldValue != animates { needsDisplay = true } } }
     /// The clock the light and the dots run on, in seconds. {@link HUD.buildStatusBar} gives it the
     /// HUD's own ({@link HUD.actingClock}); a test replaces it to draw a chosen moment.

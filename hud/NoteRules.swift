@@ -32,7 +32,7 @@ enum NoteRule {
     static let keptLimit = 5
     /// Points a press on a header moves before it drags the panel instead of opening the row.
     static let dragDistance = 3.0
-    /// Seconds a fold takes (none with Reduce motion).
+    /// Seconds a fold takes.
     static let foldSeconds = 0.2
     /// Seconds the bar says that the oldest kept Note was closed, unless a narration replaces it sooner.
     static let noticeSeconds = 4.0

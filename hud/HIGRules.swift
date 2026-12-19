@@ -1272,7 +1272,7 @@ enum BarFlashColor: Equatable {
 ///
 /// Why it exists: the bar is at the edge of the user's vision all day and its line changes many times a
 /// minute. Every change fades in. The bar also flashes when the mode changes or the sentence changes,
-/// and nothing flashes while "Reduce motion" is on or `bar.flash` is off. The age mark is not a change.
+/// and nothing flashes while `bar.flash` is off. The age mark is not a change.
 /// Read by `HUD.playChangeEffect`, which plays exactly what this returns.
 enum BarChangeEffectRule {
     /// The animations of one change of the line, in the order `HUD.playChangeEffect` adds them (they start together).
@@ -1280,19 +1280,18 @@ enum BarChangeEffectRule {
     /// @param modeChanged - True when the mode changed (stopped, the user typing).
     /// @param sentenceChanged - True when the sentence on the label changed. The age mark is not part of it.
     /// @param flashSettingOn - The setting `bar.flash`.
-    /// @param reduceMotion - The system's "Reduce motion".
-    /// @returns A fade always (0.2 s, 0.15 s with Reduce motion). A flash of 0.3 s with it when the setting
-    ///   is on, Reduce motion is off, and the mode or the sentence changed. The first line (both false) fades only.
+    /// @returns A fade of 0.2 s always. A flash of 0.3 s with it when the setting is on and the mode or the
+    ///   sentence changed. The first line (both false) fades only.
     ///
     /// @example
     /// ```swift
-    /// BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true, reduceMotion: false)
+    /// BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true)
     /// // [.fade(seconds: 0.2), .flash(seconds: 0.3)]
     /// ```
-    static func animations(modeChanged: Bool, sentenceChanged: Bool, flashSettingOn: Bool, reduceMotion: Bool) -> [BarChangeAnimation] {
-        var animations: [BarChangeAnimation] = [.fade(seconds: reduceMotion ? 0.15 : 0.2)]
-        // A flash moves the whole bar: a new sentence or a new mode, never the age mark, never with Reduce motion
-        if (modeChanged || sentenceChanged), flashSettingOn, !reduceMotion { animations.append(.flash(seconds: 0.3)) }
+    static func animations(modeChanged: Bool, sentenceChanged: Bool, flashSettingOn: Bool) -> [BarChangeAnimation] {
+        var animations: [BarChangeAnimation] = [.fade(seconds: 0.2)]
+        // A flash moves the whole bar: a new sentence or a new mode, never the age mark
+        if (modeChanged || sentenceChanged), flashSettingOn { animations.append(.flash(seconds: 0.3)) }
         return animations
     }
 

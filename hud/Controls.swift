@@ -253,8 +253,7 @@ final class CapsuleButton: NSButton {
             glow.shadowBlurRadius = 10
             glow.shadowOffset = .zero
             shadow = glow
-            // "Reduce motion": the light stays, steady
-            guard !DisplayOptions.reduceMotion, let layer else { return }
+            guard let layer else { return }
             let pulse = CABasicAnimation(keyPath: "shadowOpacity")
             pulse.fromValue = 0.2
             pulse.toValue = 1
@@ -505,8 +504,6 @@ func sectionHeading(_ title: String) -> NSTextField {
 final class SettingRow: NSView {
     let setting: Setting
     private let store: SettingsStore
-    private let baseTitle: String
-    private let titleLabel = NSTextField(labelWithString: "")
     private var toggle: HUDSwitch?
     private var slider: NSSlider?
     private var valueLabel: NSTextField?
@@ -523,7 +520,6 @@ final class SettingRow: NSView {
     init(_ setting: Setting, store: SettingsStore, compact: Bool, useShortTitle: Bool = false) {
         self.setting = setting
         self.store = store
-        self.baseTitle = useShortTitle ? (setting.short ?? setting.title) : setting.title
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -534,8 +530,7 @@ final class SettingRow: NSView {
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
 
-        let title = titleLabel
-        title.stringValue = baseTitle
+        let title = NSTextField(labelWithString: useShortTitle ? (setting.short ?? setting.title) : setting.title)
         title.font = NSFont.systemFont(ofSize: 13)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
@@ -659,14 +654,7 @@ final class SettingRow: NSView {
     /// Show the stored value; called after any setting changed (from here or elsewhere).
     func sync() {
         toggle?.isOn = store.isOn(setting.id)
-        if setting.id == "bar.shimmer" {
-            // "Reduce Motion" in macOS System Settings overrides bar.shimmer: show why it stands still
-            let overridden = DisplayOptions.reduceMotion
-            toggle?.isEnabled = !overridden
-            titleLabel.stringValue = overridden ? "\(baseTitle)（Reduce Motion で停止中）" : baseTitle
-            titleLabel.textColor = overridden ? .secondaryLabelColor : .labelColor
-            toolTip = overridden ? "macOS の System Settings → Accessibility → Display → Reduce Motion がオンのため停止しています" : nil
-        } else if setting.id == "bar.liquidGlass" {
+        if setting.id == "bar.liquidGlass" {
             toggle?.isEnabled = !DisplayOptions.reduceTransparency
             toggle?.toolTip = DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil
         }
