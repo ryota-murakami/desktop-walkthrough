@@ -535,7 +535,7 @@ cmd_timing() {
     [ -d "$from" ] || from="$RECORDS/$from"
     dir=$(timing_of_record "$from")
   fi
-  [ -n "$dir" ] && [ -d "$dir" ] || die "there is no timing log here: it is written while a walkthrough runs (dw start to dw end) and kept in its record under timing/"
+  [ -n "$dir" ] && [ -d "$dir" ] || die "there is no timing log here: it is written while a walkthrough runs (dw go to dw end) and kept in its record under timing/"
   measured=$(timing_lines "$dir" | timing_measure)
   if [ -n "$tsv" ]; then
     [ -z "$measured" ] || printf '%s\n' "$measured"
@@ -754,7 +754,7 @@ ensure_hud() {
   sync_mirror_page
   hud_alive && return 0
   if [ -f "$DW_HOME/hud-closed-by-user" ]; then
-    echo "dw: note: the user quit the HUD from its settings; it stays closed until 'dw start'" >&2; return 0
+    echo "dw: note: the user quit the HUD from its settings; it stays closed until 'dw go'" >&2; return 0
   fi
   local launch=0
   launch_hud || launch=$?
@@ -2008,7 +2008,7 @@ cmd_act() {
     ensure_hud || exit 3
     stop_gate
   fi
-  DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Check dw start and the current turn"
+  DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Run dw go first, then check the current turn"
   end_demonstration
   cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
 }
@@ -2037,7 +2037,7 @@ approval_needs_start() {
 # A failed Debug browser close leaves the records but dw end removes the HUD.
 # Both shutdown and a later retry explain where to collect the next approval.
 debug_close_retry() {
-  echo 'The Debug browser may still be open. When the user requests a new walkthrough, run dw start, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
+  echo 'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
 }
 
 # Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
@@ -2122,7 +2122,7 @@ check_demonstration() {
   # Only the current owner can ask this HUD to approve a window close.
   if { [ "$closing_browser" = 1 ] || [ "$1" = clear ]; } &&
     [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" != "$(session_id)" ]; then
-    die 'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw start, then dw act and retry after approval.'
+    die 'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act and retry after approval.'
   fi
   DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
   demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
@@ -2660,7 +2660,7 @@ cmd_ask() {
       if [ "$lost" -ge 3 ]; then
         release_ask_waiter
         take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
-        echo "⏭ the card of this wait is gone (another dw start, dw end or a newer card took its place): do not wait for it again" >&2
+        echo "⏭ the card of this wait is gone (another dw go, dw end or a newer card took its place): do not wait for it again" >&2
         timing_user_back
         exit 77
       fi
@@ -2838,7 +2838,7 @@ release_modifiers() {
   if ! grep -qF -- '--release-modifiers' "$HUD_BIN" 2>/dev/null; then
     local why="was built before --release-modifiers"
     [ -f "$HUD_BIN" ] || why="is missing"
-    echo "dw: the modifiers of the action just sent were not released: $HUD_BIN $why (dw start builds it anew); a Shift or Command it left set changes every click and key until then" >&2
+    echo "dw: the modifiers of the action just sent were not released: $HUD_BIN $why (dw go builds it anew); a Shift or Command it left set changes every click and key until then" >&2
     return 1
   fi
   "$HUD_BIN" --release-modifiers
@@ -6815,7 +6815,7 @@ cmd_start() {
   # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
   if ! rm -f "$DW_HOME/flow.txt"; then
     release_lock 6
-    echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw start again" >&2
+    echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw go again" >&2
     return 1
   fi
   # The log of where this walkthrough's time goes: what an earlier walkthrough left goes into its record now, and
@@ -7793,7 +7793,7 @@ rules_line() {
     echo "rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $names"
   # A Bridge loaded before this feature can answer without delivering rules.
   elif ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
-    echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
+    echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $names"
   elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else

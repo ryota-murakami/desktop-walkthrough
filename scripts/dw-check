@@ -1931,7 +1931,7 @@ closed="$code:$(grep -c '' "$scratch/launches"):$out"
 if [ "$said" = "0:4242:1:dw: the HUD was not running: relaunched it" ] \
   && [ "$acted" = '0:2:dw: the HUD was not running: relaunched it
 {"ok":true}' ] \
-  && [ "$closed" = "0:2:dw: note: the user quit the HUD from its settings; it stays closed until 'dw start'" ]; then
+  && [ "$closed" = "0:2:dw: note: the user quit the HUD from its settings; it stays closed until 'dw go'" ]; then
   pass "dw say writes the agent's current pid into owner.pid, and dw say and dw ad start a HUD that is gone, but not one the user quit"
 else
   fail "dw say and dw ad with a HUD that is gone: say '$said' | ad '$acted' | after the user quit it '$closed'"
@@ -3205,8 +3205,8 @@ missing_release="$code $out"
 if [ "$failed_release" = "0 ad click @e3 --modifiers shift;StatusHUD --release-modifiers; {\"ok\":true}
 StatusHUD --release-modifiers: Shift stays set (stand-in)" ] \
   && [ "$old_release" = "0 ad click @e3 --modifiers shift; {\"ok\":true}
-dw: the modifiers of the action just sent were not released: $scratch/old-hud was built before --release-modifiers (dw start builds it anew); a Shift or Command it left set changes every click and key until then" ] \
-  && [ "$missing_release" = "1 dw: the modifiers of the action just sent were not released: $scratch/no-such-hud is missing (dw start builds it anew); a Shift or Command it left set changes every click and key until then" ]; then
+dw: the modifiers of the action just sent were not released: $scratch/old-hud was built before --release-modifiers (dw go builds it anew); a Shift or Command it left set changes every click and key until then" ] \
+  && [ "$missing_release" = "1 dw: the modifiers of the action just sent were not released: $scratch/no-such-hud is missing (dw go builds it anew); a Shift or Command it left set changes every click and key until then" ]; then
   pass "a release that did not take is said in the program's words, an old or missing StatusHUD is not run and dw says so"
 else
   fail "release_modifiers when it cannot release: $failed_release | $old_release | $missing_release"
@@ -10392,7 +10392,7 @@ if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next m
   && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
   && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
   && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
-  && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $rules_names" ] \
+  && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $rules_names" ] \
   && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $rules_names" ]; then
   pass "dw start says who hands the rules to the agent: the plugin with its next message, the conversation that already holds them, or dw rules with an older bridge or none"
 else
@@ -14262,7 +14262,7 @@ else
 fi
 
 # Value: protects=issue 80: a wait without a limit ends when nobody can answer its card any more: once ask.json is
-#   gone for three looks in a row (another dw start or dw end removed it) the wait ends with exit 77 and says so; a
+#   gone for three looks in a row (another dw go or dw end removed it) the wait ends with exit 77 and says so; a
 #   press that takes ask.json away for a moment and puts it back does not end it;
 #   fails_when=the background task of a walkthrough that was replaced waits for ever (found in the first review of
 #   pull request 92: with the limit the wait ended at it), or a card the HUD took for one call ends the wait;
