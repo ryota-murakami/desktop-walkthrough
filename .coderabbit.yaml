@@ -115,8 +115,8 @@ reviews:
         The HUD and the Handout renderer are built with `swiftc` from the Xcode Command Line
         Tools: no Swift package, no Xcode project. They are built for macOS 26
         (`-target arm64-apple-macos26.0`) and run on one Mac.
-        - Use macOS 26 APIs such as `NSGlassEffectView` directly. Flag `#available(` and a class
-          looked up by name at run time.
+        - Use macOS 26 APIs such as `NSGlassEffectView` directly. Flag `#available(`,
+          `#unavailable(` and a class looked up by name at run time.
         - `HUD.usableFrame(of:)` is the only reader of `screen.visibleFrame`. Flag another one.
         - A new `hud/*Rules.swift` must be listed in scripts/hud-unit and in both lists of
           `*Rules.swift` in scripts/dw-check.
