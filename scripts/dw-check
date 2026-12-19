@@ -12394,23 +12394,25 @@ sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 #   program of scripts/tools from its path without asking whether it is there (dw go and dw doctor name a missing one);
 #   fails_when=command -v put back as code in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json
 #   too), hud/ (in a file named in Japanese with a quote too), explainer/ or packages/*/src passes, as it did in all but
-#   the first two; a test of a fixed path
-#   (-x, -f, -e, with braces too) put back in scripts/dw passes; a launcher that does not read scripts/tools passes; or
-#   the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code), on a test (*.test.ts,
-#   *.spec.ts, *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the
-#   HUD's own program), or on this repository; or scripts/check no longer runs the step;
+#   the first two; a test of a fixed path (-x, -f, -e, with braces too) put back in scripts/dw passes; a scripts/dw or a
+#   scripts/dw-bench that does not read scripts/tools passes; or the step fails on a comment that names command -v (#,
+#   //, ///, /*, *, <!--, after code) or a test of a fixed path, on a test (*.test.ts, *.spec.ts, *.spec.tsx), on a
+#   workspace task in package.json, on a test of a path scripts/tools does not hold (the HUD's own program), or on this
+#   repository; or scripts/check no longer runs the step. Each line the step must pass names command -v and a word, as
+#   code does, so the step names that line once any one of its skips is gone;
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
 #   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
 #   scripts/check;
 #   no_claim=that the programs exist (dw doctor checks each one), and other ways to search PATH (which, type -P)
-# Arrange: a tree as the rule wants it, with each kind of comment that names command -v, three tests that hold it, two
-# workspace tasks that run it and a test of the HUD's own program; then the same tree with command -v put back as code
-# in each folder, with tests of fixed paths put back in scripts/dw, and with a scripts/dw-bench that reads no list
-for tree in tools-clean tools-lookup tools-tested tools-unread; do
+# Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
+# test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
+# program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in
+# scripts/dw, with a scripts/dw that reads no list, and with a scripts/dw-bench that reads none
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
   mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud" "$scratch/$tree/explainer" \
     "$scratch/$tree/packages/mirror/src"
   printf '%s\n' 'JQ_BIN=/opt/homebrew/bin/jq' 'GH_BIN=/opt/homebrew/bin/gh' > "$scratch/$tree/scripts/tools"
-  printf '%s\n' '#!/bin/bash' 'source "$SKILL_DIR/scripts/tools"' '# Every program from its path: no command -v here' \
+  printf '%s\n' '#!/bin/bash' 'source "$SKILL_DIR/scripts/tools"' '# Every program from its path: no command -v here, no [ -x "$JQ_BIN" ] either' \
     'jq() { "$JQ_BIN" "$@"; }' '[ -x "$HUD_BIN" ] || echo "the HUD'"'"'s own program is built, not fixed"' > "$scratch/$tree/scripts/dw"
   printf '%s\n' '#!/bin/bash' 'source "$repo/scripts/tools" || exit 1' > "$scratch/$tree/scripts/dw-bench"
   printf '%s\n' '// `command -v agent-desktop` asks where a program is: it runs nothing' \
@@ -12420,12 +12422,12 @@ for tree in tools-clean tools-lookup tools-tested tools-unread; do
   printf '%s\n' "const lookup = 'command -v agent-desktop'" > "$scratch/$tree/hooks/rules.test.ts"
   printf '%s\n' '{ "scripts": { "typecheck": "sh -c '"'"'command -v swiftc >/dev/null && swiftc -typecheck *.swift'"'"'" } }' \
     > "$scratch/$tree/hud/package.json"
-  printf '%s\n' '/// Each program runs from its path; a `command -v` would look one up' 'let jq = "/opt/homebrew/bin/jq"' \
+  printf '%s\n' '/// Each program runs from its path; a `command -v jq` would look one up' 'let jq = "/opt/homebrew/bin/jq"' \
     > "$scratch/$tree/hud/HUD.swift"
-  printf '%s\n' '<!-- No command -v: the page runs no program -->' '<p>page</p>' > "$scratch/$tree/explainer/page.html"
+  printf '%s\n' '<!-- No command -v jq: the page runs no program -->' '<p>page</p>' > "$scratch/$tree/explainer/page.html"
   printf '%s\n' '/* command -v is a shell'"'"'s lookup: the page runs none */' '/**' ' * command -v is never run here' ' */' \
     "export const shell = 'zsh'" > "$scratch/$tree/packages/mirror/src/terminal.ts"
-  printf '%s\n' "expect(text).not.toContain('command -v')" > "$scratch/$tree/packages/mirror/src/terminal.spec.ts"
+  printf '%s\n' "expect(text).not.toContain('command -v jq')" > "$scratch/$tree/packages/mirror/src/terminal.spec.ts"
   printf '%s\n' "const lookup = 'command -v node'" > "$scratch/$tree/packages/mirror/src/Row.spec.tsx"
   printf '%s\n' "const found = 'command -v node'" > "$scratch/$tree/packages/mirror/src/terminal.test.ts"
 done
@@ -12439,15 +12441,17 @@ printf '%s\n' "<script>run('command -v jq') // looks it up</script>" >> "$scratc
 printf '%s\n' "const which = 'command -v node'" >> "$scratch/tools-lookup/packages/mirror/src/terminal.ts"
 printf '%s\n' '[ -x "$GH_BIN" ] || return 1' 'if [ ! -f "${JQ_BIN}" ]; then exit 1; fi' '[ -e "$JQ_BIN" ] && echo there' \
   >> "$scratch/tools-tested/scripts/dw"
-printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-unread/scripts/dw-bench"
-for tree in tools-clean tools-lookup tools-tested tools-unread; do
+printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-dw-unread/scripts/dw"
+printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-bench-unread/scripts/dw-bench"
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
   gitx -C "$scratch/$tree" init -q . && gitx -C "$scratch/$tree" add -A
 done
 # Act
 tools_clean=$(tools_lint "$scratch/tools-clean")
 tools_lookup=$(tools_lint "$scratch/tools-lookup")
 tools_tested=$(tools_lint "$scratch/tools-tested")
-tools_unread=$(tools_lint "$scratch/tools-unread")
+tools_dw_unread=$(tools_lint "$scratch/tools-dw-unread")
+tools_bench_unread=$(tools_lint "$scratch/tools-bench-unread")
 tools_here=$(tools_lint .)
 # The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
 tools_runs=$(grep -cFx 'run "only this Mac: use the fixed paths in scripts/tools" fixed_tools' scripts/check)
@@ -12468,12 +12472,14 @@ scripts/dw:7:if [ ! -f "${JQ_BIN}" ]; then exit 1; fi
 scripts/dw:8:[ -e "$JQ_BIN" ] && echo there
 '"${tools_rule}"'
 exit 1' ] \
-  && [ "$tools_unread" = 'scripts/dw-bench must read scripts/tools
+  && [ "$tools_dw_unread" = 'scripts/dw must read scripts/tools
+exit 1' ] \
+  && [ "$tools_bench_unread" = 'scripts/dw-bench must read scripts/tools
 exit 1' ] \
   && [ "$tools_here" = "exit 0" ] && [ "$tools_runs" = 1 ]; then
-  pass "scripts/check passes a tree whose comments, tests and workspace tasks name command -v, and names each line that looks a program up in scripts/dw, scripts/dw-bench, hooks/, hud/, explainer/ or packages/*/src, each test of a fixed path in scripts/dw and a launcher that reads no scripts/tools, and scripts/check runs the step"
+  pass "scripts/check passes a tree whose comments, tests and workspace tasks name command -v, and names each line that looks a program up in scripts/dw, scripts/dw-bench, hooks/, hud/, explainer/ or packages/*/src, each test of a fixed path in scripts/dw and either launcher that reads no scripts/tools, and scripts/check runs the step"
 else
-  fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / no scripts/tools '$tools_unread' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
+  fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / scripts/dw without scripts/tools '$tools_dw_unread' / scripts/dw-bench without it '$tools_bench_unread' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
 fi
 
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"

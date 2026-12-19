@@ -80,7 +80,7 @@ fixed_tools() {
     case "$file" in
       (*.test.ts|*.spec.ts|*.spec.tsx|*/package.json) ;;
       (scripts/*) perl -ne '(my $code = $_) =~ s/#.*//; print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
-      (*) perl -ne 'next if m{^\s*(//|/\*|\*|<!--)}; (my $code = $_) =~ s{//.*}{};
+      (*) perl -ne 'next if m{^\s*(/\*|\*|<!--)}; (my $code = $_) =~ s{//.*}{};
         print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
     esac
   done < <(git ls-files -z -- "${paths[@]}"))
