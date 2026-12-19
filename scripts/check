@@ -54,17 +54,43 @@ bash_syntax() {
 }
 
 # The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
-# Value: protects=issue 80: only this Mac; fails_when=a launcher searches PATH;
-#   no_claim=that the programs still exist (dw doctor checks each one)
+# Value: protects=issue 80: only this Mac: a program runs from its path in scripts/tools, nothing looks one up, and
+#   nothing asks whether one is installed (dw go and dw doctor name a missing path at once);
+#   fails_when=scripts/dw or scripts/dw-bench does not read scripts/tools; a line that is no comment runs command -v in
+#   scripts/dw, scripts/dw-bench, hooks/, hud/, explainer/ or packages/*/src (in a file whose name is not ASCII or holds
+#   a quote too); or scripts/dw tests whether a path of scripts/tools exists (-x, -f, -e) instead of running it;
+#   no_claim=that the programs still exist (dw doctor checks each one), the tests (*.test.ts, *.spec.ts, *.spec.tsx),
+#   the workspace's tasks in package.json (CI's Ubuntu jobs have no swiftc or claude), and other ways to search PATH
+#   (which, type -P)
+# ROOT: the tree to read (this repository when left out)
 fixed_tools() {
-  local file
+  local root="${1:-.}" paths=(scripts/dw scripts/dw-bench hooks hud explainer) file dir names lookups tests
   for file in scripts/dw scripts/dw-bench; do
-    grep -q 'source ".*scripts/tools"' "$file" || { echo "$file must read scripts/tools"; return 1; }
-    if grep -nE '^[^#]*command[[:space:]]+-v([[:space:]]|$)' "$file"; then
-      echo "$file must use the paths in scripts/tools"
-      return 1
-    fi
+    grep -q 'source ".*scripts/tools"' "$root/$file" || { echo "$file must read scripts/tools"; return 1; }
   done
+  for dir in "$root"/packages/*/src; do
+    [ -d "$dir" ] && paths+=("${dir#"$root"/}")
+  done
+  # The files git tracks there, each name as it is (see macos26_dark_mode_only); one call first that stops on a
+  # failure of git
+  git -C "$root" ls-files -z -- "${paths[@]}" > /dev/null || return 1
+  # A comment is no lookup: in a shell script it starts at #; elsewhere at //, or the line opens a comment (/*, *, <!--)
+  lookups=$(cd "$root" && while IFS= read -r -d '' file; do
+    case "$file" in
+      (*.test.ts|*.spec.ts|*.spec.tsx|*.json) ;;
+      (scripts/*) perl -ne '(my $code = $_) =~ s/#.*//; print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
+      (*) perl -ne 'next if m{^\s*(//|/\*|\*|<!--)}; (my $code = $_) =~ s{//.*}{};
+        print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
+    esac
+  done < <(git ls-files -z -- "${paths[@]}"))
+  # A test of a fixed path in scripts/dw: the names of scripts/tools, after -x, -f or -e
+  names=$(sed -n 's/^\([A-Z_]*_BIN\)=.*/\1/p' "$root/scripts/tools" | paste -sd '|' -)
+  tests=$(NAMES="$names" perl -ne '(my $code = $_) =~ s/#.*//; print "scripts/dw:$.:$_" if $code =~ /-[xfe]\s+"?\$\{?(?:$ENV{NAMES})\b/' "$root/scripts/dw")
+  [ -n "$lookups$tests" ] || return 0
+  [ -z "$lookups" ] || printf '%s\n' "$lookups"
+  [ -z "$tests" ] || printf '%s\n' "$tests"
+  echo "Run each program from its path in scripts/tools: never look one up or ask whether it is there (dw go and dw doctor name a missing path)"
+  return 1
 }
 
 # Value: protects=issue 80: the built-in display is the only target;
