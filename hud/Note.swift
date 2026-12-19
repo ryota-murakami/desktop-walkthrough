@@ -171,8 +171,7 @@ final class NoteRowHeader: HoverCursorView {
         doneBadgeWidth?.constant = shown ? 50 : 0
     }
 
-    /// Colours: the open row's title in the Note's yellow, a folded one's dimmer. Called by {@link show}
-    /// and when the appearance changes ({@link NotePopup.applyLook}).
+    /// Colours: the open row's title in the Note's yellow, a folded one's dimmer. Called by {@link show}.
     func applyLook() {
         let colour = isOpen ? noteHeadingColor : NSColor.secondaryLabelColor
         titleLabel.textColor = colour
@@ -334,7 +333,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         root.layer?.cornerRadius = surfaceCornerRadius
         root.layer?.masksToBounds = true
         // Opaque: the note lies over code, and code under text makes both hard to read
-        applyLook()
+        root.layer?.backgroundColor = NSColor(rgba: AppearanceRule.noteBackground).cgColor
+        root.layer?.borderColor = noteAccent.hudCG
+        root.layer?.borderWidth = surfaceBorderWidth
 
         webView.navigationDelegate = self
         webView.configuration.userContentController.add(self, name: "dw")
@@ -350,15 +351,6 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if exists(page) {
             preload = webView.loadFileURL(URL(fileURLWithPath: page), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         }
-    }
-
-    /// Background, headings and outline: follows system Light/Dark appearance, stronger yellow outline
-    /// under "Increase contrast". Called at launch and when appearance/display settings change.
-    func applyLook() {
-        root.layer?.backgroundColor = NSColor(rgba: AppearanceRule.noteBackground(isDark: isDarkAppearance)).cgColor
-        root.layer?.borderColor = noteAccent.hudCG
-        root.layer?.borderWidth = surfaceBorderWidth
-        for header in headers.values { header.applyLook() }
     }
 
     /// The Note with this id, kept or not.

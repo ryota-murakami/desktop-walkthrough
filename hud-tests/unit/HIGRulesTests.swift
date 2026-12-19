@@ -2,7 +2,7 @@
 // - Menu bar NSStatusItem state presentation (U245 to U247)
 // - Stop shortcut move, summon-Mirror default, and macOS HIG shortcut conflict detection (U248 to U250)
 // - System notifications for out-of-sight / unanswered Prompt cards, safe backend selection, and verb defaults (U251 to U254)
-// - System Light/Dark appearance palettes, TUI Mirror protection, and Mermaid theme choice (U255 to U259)
+// - The surfaces' dark palettes and the Mirror's tint, under Reduce transparency too (U256 and U257)
 // - Optional Liquid Glass gating and dark dimming scrim (U260 to U261)
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
 // - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
@@ -395,67 +395,32 @@ func answerRouteTests(_ report: TestReport) {
     }
 }
 
-/// U255 to U259: system Light/Dark appearance palettes, TUI Mirror protection, and Mermaid theme choice.
+/// U256 and U257: the surfaces' dark palettes, and the Mirror's tint, opaque under Reduce transparency.
 func appearanceRuleTests(_ report: TestReport) {
-    report.test("U255", "appearance helper classifies Light and Dark Aqua and resolves Increase contrast variants") { expect in
-        // Arrange & Act & Assert
-        expect.equal(AppearanceRule.isDark(appearanceName: "NSAppearanceNameDarkAqua"), true, "DarkAqua is dark")
-        expect.equal(AppearanceRule.isDark(appearanceName: "NSAppearanceNameAqua"), false, "Aqua is light")
-        expect.equal(AppearanceRule.isDark(appearanceName: nil), true, "nil falls back to dark")
-        expect.equal(AppearanceRule.resolvedAppearanceName(isDark: true, increaseContrast: false), "NSAppearanceNameDarkAqua", "dark normal")
-        expect.equal(AppearanceRule.resolvedAppearanceName(isDark: true, increaseContrast: true), "NSAppearanceNameAccessibilityHighContrastDarkAqua", "dark high contrast")
-        expect.equal(AppearanceRule.resolvedAppearanceName(isDark: false, increaseContrast: false), "NSAppearanceNameAqua", "light normal")
-        expect.equal(AppearanceRule.resolvedAppearanceName(isDark: false, increaseContrast: true), "NSAppearanceNameAccessibilityHighContrastAqua", "light high contrast")
-    }
-
-    report.test("U256", "reading and floating surfaces switch to light backgrounds in Light Mode and stay opaque under Reduce transparency") { expect in
+    report.test("U256", "reading and floating surfaces have dark backgrounds, and the translucent ones go opaque under Reduce transparency") { expect in
         // Arrange & Act
-        let explainerLight = AppearanceRule.explainerBackground(isDark: false)
-        let explainerDark = AppearanceRule.explainerBackground(isDark: true)
-        let noteLight = AppearanceRule.noteBackground(isDark: false)
-        let settingsLight = AppearanceRule.settingsBackground(isDark: false, reduceTransparency: false)
-        let settingsOpaque = AppearanceRule.settingsBackground(isDark: false, reduceTransparency: true)
-        let askLight = AppearanceRule.askBackground(isDark: false, reduceTransparency: false)
-        let askDark = AppearanceRule.askBackground(isDark: true, reduceTransparency: false)
+        let explainer = AppearanceRule.explainerBackground
+        let note = AppearanceRule.noteBackground
+        let settings = AppearanceRule.settingsBackground(reduceTransparency: false)
+        let settingsOpaque = AppearanceRule.settingsBackground(reduceTransparency: true)
+        let ask = AppearanceRule.askBackground(reduceTransparency: false)
+        let askOpaque = AppearanceRule.askBackground(reduceTransparency: true)
         // Assert
-        expect.equal(explainerLight, .white(0.98), "light explainer background")
-        expect.equal(explainerDark, .white(0.07), "dark explainer background")
-        expect.equal(noteLight, .white(0.98), "light note background")
-        expect.equal(settingsLight, .white(0.96, alpha: 0.97), "light translucent settings background")
-        expect.equal(settingsOpaque, .white(0.96, alpha: 1.0), "light opaque settings under Reduce transparency")
-        expect.equal(askLight, .white(0.98, alpha: 0.96), "light prompt card background")
-        expect.equal(askDark, .white(0.08, alpha: 0.96), "dark prompt card background")
+        expect.equal(explainer, .white(0.07), "explainer background")
+        expect.equal(note, .white(0.09), "note background")
+        expect.equal(settings, .white(0.09, alpha: 0.97), "translucent settings background")
+        expect.equal(settingsOpaque, .white(0.09, alpha: 1.0), "opaque settings background under Reduce transparency")
+        expect.equal(ask, .white(0.08, alpha: 0.96), "prompt card background")
+        expect.equal(askOpaque, .white(0.08, alpha: 1.0), "opaque prompt card background under Reduce transparency")
     }
 
-    report.test("U257", "Mirror tint follows Light Mode for the plain feed but stays dark while hosting dark terminal TUI MirrorPage") { expect in
+    report.test("U257", "the Mirror's tint is dark at the chosen opacity, and opaque under Reduce transparency") { expect in
         // Arrange & Act
-        let feedLight = AppearanceRule.mirrorTint(isDark: false, isPagedTUI: false, opacity: 0.72, reduceTransparency: false)
-        let tuiLight = AppearanceRule.mirrorTint(isDark: false, isPagedTUI: true, opacity: 0.72, reduceTransparency: false)
-        let tuiOpaque = AppearanceRule.mirrorTint(isDark: false, isPagedTUI: true, opacity: 0.72, reduceTransparency: true)
+        let tint = AppearanceRule.mirrorTint(opacity: 0.72, reduceTransparency: false)
+        let tintOpaque = AppearanceRule.mirrorTint(opacity: 0.72, reduceTransparency: true)
         // Assert
-        expect.equal(feedLight, .white(0.96, alpha: 0.72), "plain feed uses light tint in Light Mode")
-        expect.equal(tuiLight, .white(0.07, alpha: 0.72), "dark TUI Mirror stays dark in Light Mode")
-        expect.equal(tuiOpaque, .white(0.07, alpha: 1.0), "Reduce transparency makes TUI Mirror opaque")
-    }
-
-    report.test("U258", "Explainer Mermaid theme switches to default in Light Mode for live HUD pages while Handouts always stay dark") { expect in
-        // Arrange & Act & Assert
-        expect.equal(AppearanceRule.mermaidTheme(isDark: false, isHandout: false), "default", "live HUD Light Mode uses default Mermaid theme")
-        expect.equal(AppearanceRule.mermaidTheme(isDark: true, isHandout: false), "dark", "live HUD Dark Mode uses dark Mermaid theme")
-        expect.equal(AppearanceRule.mermaidTheme(isDark: false, isHandout: true), "dark", "Handout stays dark even in Light Mode")
-    }
-
-    report.test("U259", "Explainer accent and Note heading darken in Light Mode so they stay legible on light panels") { expect in
-        // Arrange & Act
-        let darkAccent = AppearanceRule.explainAccent(isDark: true, increaseContrast: false)
-        let lightAccent = AppearanceRule.explainAccent(isDark: false, increaseContrast: false)
-        let lightContrastAccent = AppearanceRule.explainAccent(isDark: false, increaseContrast: true)
-        let darkNote = AppearanceRule.noteHeadingColor(isDark: true)
-        let lightNote = AppearanceRule.noteHeadingColor(isDark: false)
-        // Assert
-        expect.isTrue(lightAccent.green < darkAccent.green, found: "\(lightAccent.green) vs \(darkAccent.green)", expected: "darker green in Light Mode")
-        expect.isTrue(lightContrastAccent.green < lightAccent.green, found: "\(lightContrastAccent.green) vs \(lightAccent.green)", expected: "even darker green under Light Mode + Increase contrast")
-        expect.isTrue(lightNote.green < darkNote.green, found: "\(lightNote.green) vs \(darkNote.green)", expected: "deep amber heading in Light Mode")
+        expect.equal(tint, .white(0.07, alpha: 0.72), "the Mirror's tint at mirror.opacity 0.72")
+        expect.equal(tintOpaque, .white(0.07, alpha: 1.0), "Reduce transparency makes the Mirror opaque")
     }
 }
 
@@ -468,19 +433,17 @@ func liquidGlassRuleTests(_ report: TestReport) {
         expect.equal(LiquidGlassRule.usesGlass(settingOn: true, reduceTransparency: false), true, "active with the setting on and Reduce transparency off")
     }
 
-    report.test("U261", "Liquid Glass dimming scrim keeps dark backing for legible white text and strengthens for stopped and Increase contrast") { expect in
+    report.test("U261", "Liquid Glass dimming scrim keeps dark backing for legible white text and strengthens while stopped") { expect in
         // Arrange & Act
-        let lowOpacity = LiquidGlassRule.dimmingAlpha(barOpacity: 0.2, stopped: false, increaseContrast: false)
-        let defaultOpacity = LiquidGlassRule.dimmingAlpha(barOpacity: 0.72, stopped: false, increaseContrast: false)
-        let stoppedAlpha = LiquidGlassRule.dimmingAlpha(barOpacity: 0.4, stopped: true, increaseContrast: false)
-        let contrastAlpha = LiquidGlassRule.dimmingAlpha(barOpacity: 0.5, stopped: false, increaseContrast: true)
+        let lowOpacity = LiquidGlassRule.dimmingAlpha(barOpacity: 0.2, stopped: false)
+        let defaultOpacity = LiquidGlassRule.dimmingAlpha(barOpacity: 0.72, stopped: false)
+        let stoppedAlpha = LiquidGlassRule.dimmingAlpha(barOpacity: 0.4, stopped: true)
         let runningTint = LiquidGlassRule.tintRGBA(stopped: false)
         let stoppedTint = LiquidGlassRule.tintRGBA(stopped: true)
         // Assert
         expect.near(lowOpacity, 0.32, within: 0.001, "minimum dimming floor")
         expect.near(defaultOpacity, 0.612, within: 0.001, "calibrated dimming at 0.72 bar opacity")
         expect.near(stoppedAlpha, 0.66, within: 0.001, "stronger red dimming while stopped")
-        expect.near(contrastAlpha, 0.72, within: 0.001, "stronger dimming under Increase contrast")
         expect.isTrue(stoppedTint.red > runningTint.red, found: "stopped red \(stoppedTint.red) vs running \(runningTint.red)", expected: "red glass tint while stopped")
     }
 

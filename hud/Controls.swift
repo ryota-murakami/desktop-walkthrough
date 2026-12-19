@@ -115,7 +115,6 @@ final class IconButton: NSButton {
         isPressed = false
     }
 
-    // The contrast setting changes the app's appearance: outlines and fills follow
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateLook()
@@ -185,17 +184,10 @@ final class IconButton: NSButton {
     }
 
     private func updateLook() {
-        let dark = isDarkEffectiveAppearance
-        let contrast = DisplayOptions.increaseContrast
-        let base: NSColor = dark ? .white : .black
-        let activeDefault = base.withAlphaComponent(dark ? 0.18 : 0.12)
-        let fill: NSColor = isPressed ? base.withAlphaComponent(dark ? 0.30 : 0.22)
-            : isActive ? (activeFill ?? activeDefault)
-            : base.withAlphaComponent(isHovered ? (dark ? 0.14 : 0.10) : (contrast ? (dark ? 0.20 : 0.16) : 0.06))
+        let fill: NSColor = isPressed ? NSColor.white.withAlphaComponent(0.30)
+            : isActive ? (activeFill ?? NSColor.white.withAlphaComponent(0.18))
+            : NSColor.white.withAlphaComponent(isHovered ? 0.14 : 0.06)
         layer?.backgroundColor = fill.resolvedCG(for: effectiveAppearance)
-        // "Increase contrast": the button's outline shows, not only its faint fill
-        layer?.borderWidth = contrast ? 1 : 0
-        layer?.borderColor = base.withAlphaComponent(0.6).resolvedCG(for: effectiveAppearance)
         badge.layer?.backgroundColor = badgeColor?.resolvedCG(for: effectiveAppearance)
         // A flash's symbol over the button's own, which is the active one while it is active
         shownSymbol = flashing?.symbol ?? (isActive ? (activeSymbol ?? symbol) : symbol)
@@ -333,21 +325,13 @@ final class CapsuleButton: NSButton {
     }
 
     private func updateLook() {
-        let dark = isDarkEffectiveAppearance
-        let contrast = DisplayOptions.increaseContrast
         switch style {
         case .primary:
             let fill = isPressed ? primaryFill.withSystemEffect(.pressed) : (isHovered ? primaryFill.withSystemEffect(.rollover) : primaryFill)
             layer?.backgroundColor = fill.resolvedCG(for: effectiveAppearance)
-            layer?.borderWidth = 0
         case .secondary:
-            let base: NSColor = dark ? .white : .black
-            let alpha: CGFloat = dark
-                ? (isPressed ? 0.30 : (isHovered ? 0.22 : 0.14))
-                : (isPressed ? 0.22 : (isHovered ? 0.15 : 0.09))
-            layer?.backgroundColor = base.withAlphaComponent(alpha).resolvedCG(for: effectiveAppearance)
-            layer?.borderWidth = contrast ? 1 : 0
-            layer?.borderColor = base.withAlphaComponent(0.6).resolvedCG(for: effectiveAppearance)
+            let alpha: CGFloat = isPressed ? 0.30 : (isHovered ? 0.22 : 0.14)
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(alpha).resolvedCG(for: effectiveAppearance)
         }
         // A card parked at the screen edge cannot be answered, and a feedback button rests after a press
         alphaValue = isEnabled ? 1 : 0.45
@@ -459,21 +443,14 @@ final class HUDSwitch: NSControl {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let dark = isDarkEffectiveAppearance
         let radius = bounds.height / 2
-        let offTrack = dark ? NSColor.white.withAlphaComponent(0.24) : NSColor.black.withAlphaComponent(0.18)
+        let offTrack = NSColor.white.withAlphaComponent(0.24)
         (isOn ? primaryFill : offTrack).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         let knob = bounds.height - 4
         let knobRect = NSRect(x: isOn ? bounds.maxX - knob - 2 : 2, y: 2, width: knob, height: knob)
         NSColor.white.setFill()
         NSBezierPath(ovalIn: knobRect).fill()
-        if !dark {
-            NSColor.black.withAlphaComponent(0.16).setStroke()
-            let ring = NSBezierPath(ovalIn: knobRect.insetBy(dx: 0.5, dy: 0.5))
-            ring.lineWidth = 0.5
-            ring.stroke()
-        }
     }
 
     // Swallow the press so a click on the switch never starts dragging the window
@@ -1062,10 +1039,7 @@ final class StateBadge: NSView {
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
         icon.contentTintColor = look.tint
         text.stringValue = look.label
-        let contrast = DisplayOptions.increaseContrast
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(contrast ? 0.20 : 0.10).cgColor
-        layer?.borderWidth = contrast ? 1 : 0
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
         toolTip = "セッションの状態：\(look.label)" + (settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でいつでも止められます）" : "")
         setAccessibilityLabel("状態：\(look.label)")
     }
@@ -1570,17 +1544,15 @@ final class ShortcutRecorder: NSView {
 
     /// Text and outline for the state: the shortcut, or what the recorder waits for.
     private func updateLook() {
-        let dark = isDarkEffectiveAppearance
-        let base: NSColor = dark ? .white : .black
         if isRecording {
             label.stringValue = hint ?? (heldKeys != 0 ? ModifierKeys.display(heldKeys) + "…" : "キーを押す…")
         } else {
             label.stringValue = shortcut?.display ?? "なし"
         }
         label.textColor = isRecording || shortcut == nil ? .secondaryLabelColor : .labelColor
-        layer?.backgroundColor = base.withAlphaComponent(isRecording ? (dark ? 0.2 : 0.14) : (dark ? 0.12 : 0.08)).resolvedCG(for: effectiveAppearance)
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(isRecording ? 0.2 : 0.12).resolvedCG(for: effectiveAppearance)
         layer?.borderWidth = isRecording ? 1.5 : 1
-        layer?.borderColor = isRecording ? primaryFill.resolvedCG(for: effectiveAppearance) : base.withAlphaComponent(0.22).resolvedCG(for: effectiveAppearance)
+        layer?.borderColor = isRecording ? primaryFill.resolvedCG(for: effectiveAppearance) : NSColor.white.withAlphaComponent(0.22).resolvedCG(for: effectiveAppearance)
         setAccessibilityValue(label.stringValue)
     }
 

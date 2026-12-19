@@ -63,7 +63,7 @@ extension ActingCheck {
         let object = value as CFTypeRef
         guard CFGetTypeID(object) == CGColor.typeID else { return false }
         let found = object as! CGColor
-        let a = srgbParts(found), b = srgbParts(wanted.resolvedCG(for: hudDarkAppearance))
+        let a = srgbParts(found), b = srgbParts(wanted.hudCG)
         guard a.count == 4, b.count == 4 else { return false }
         return zip(a, b).allSatisfy { abs($0 - $1) < 0.04 }
     }

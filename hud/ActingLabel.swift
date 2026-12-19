@@ -15,8 +15,8 @@ import AppKit
 /// {@link ActingLabel.preparing} between two stretches of a walkthrough, so a ⚙ その他作業中 badge
 /// does not read as "Claude stopped". Built by {@link HUD.buildStatusBar}; {@link HUD.applyActivity}
 /// shows and hides them on every refresh tick, and {@link HUD.updateActingLabel} asks them for the
-/// next frame on the fast timer. The HUD hands them what they need to know (whether they animate,
-/// "Increase contrast"); they read no setting themselves.
+/// next frame on the fast timer. The HUD hands them what they need to know (whether they animate);
+/// they read no setting themselves.
 ///
 /// @example
 /// ```swift
@@ -27,10 +27,10 @@ import AppKit
 final class ActingLabel: NSView {
     /// The label's type: the state badge's, at every bar height, so the status line stays the larger text.
     static let font = NSFont.systemFont(ofSize: CGFloat(TrailingSlot.typeSize), weight: .semibold)
-    /// Opacity of the white rim around the plate: the strength of the bar's own outline, or the
-    /// state badge's with "Increase contrast". Over a dark page the bar is as dark as the plate, and
-    /// without a rim the plate's shape is gone; the reference's pill has one too.
-    static let rim: (plain: CGFloat, increaseContrast: CGFloat) = (0.14, 0.6)
+    /// Opacity of the white rim around the plate: the strength of the bar's own outline. Over a dark
+    /// page the bar is as dark as the plate, and without a rim the plate's shape is gone; the
+    /// reference's pill has one too.
+    static let rim: CGFloat = 0.14
 
     /// Build the Acting label when the HUD creates its Status bar.
     static func acting() -> ActingLabel {
@@ -76,8 +76,6 @@ final class ActingLabel: NSView {
     /// False while the label stands still: three dots, the resting colour, no redraw on the timer
     /// (the setting `bar.shimmer` is off, or "Reduce motion" is on).
     var animates = true { didSet { if oldValue != animates { needsDisplay = true } } }
-    /// True with "Increase contrast": white letters and a strong rim around the plate.
-    var increaseContrast = false { didSet { if oldValue != increaseContrast { needsDisplay = true } } }
     /// The clock the light and the dots run on, in seconds. {@link HUD.buildStatusBar} gives it the
     /// HUD's own ({@link HUD.actingClock}); a test replaces it to draw a chosen moment.
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -121,10 +119,9 @@ final class ActingLabel: NSView {
     var elapsed: TimeInterval { now() - shownAt }
     /// Dots after the words right now: 0 to 3 while it animates, all three while it stands still.
     var dotCount: Int { animates ? ActingTiming.dotCount(elapsed: elapsed) : ActingTiming.dotLimit }
-    /// Centre of the band right now as a fraction of the label's width; nil between two passes,
-    /// while the label stands still, or under "Increase contrast" (where resting letters are already
-    /// white so the band cannot be seen).
-    var bandCentre: Double? { (animates && !increaseContrast) ? ActingTiming.bandCentre(elapsed: elapsed) : nil }
+    /// Centre of the band right now as a fraction of the label's width; nil between two passes or
+    /// while the label stands still.
+    var bandCentre: Double? { animates ? ActingTiming.bandCentre(elapsed: elapsed) : nil }
 
     /// The light starts over whenever the label appears, whatever had hidden it.
     override var isHidden: Bool {
@@ -142,9 +139,8 @@ final class ActingLabel: NSView {
     /// Ask for a new drawing when the dots or the band have moved since the last one.
     ///
     /// Why it exists: the label has no timer of its own. {@link HUD.updateActingLabel} calls this on
-    /// the fast timer while the label can be seen; between two passes of the band (or under Increase
-    /// contrast where the band is invisible) only the dots change, and nothing is drawn again until
-    /// they do.
+    /// the fast timer while the label can be seen; between two passes of the band only the dots change,
+    /// and nothing is drawn again until they do.
     ///
     /// @returns True when a redraw was requested.
     @discardableResult
@@ -163,7 +159,7 @@ final class ActingLabel: NSView {
         let clock = now()
         let moment = clock - shownAt
         let dots = animates ? ActingTiming.dotCount(elapsed: moment) : ActingTiming.dotLimit
-        let centre = (animates && !increaseContrast) ? ActingTiming.bandCentre(elapsed: moment) : nil
+        let centre = animates ? ActingTiming.bandCentre(elapsed: moment) : nil
         drawn = (dots, centre, clock)
 
         // The plate: an opaque capsule as high as the bar's controls
@@ -171,15 +167,14 @@ final class ActingLabel: NSView {
         let radius = bounds.height / 2
         Self.color(plate.red, plate.green, plate.blue).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        // The rim: one point of white inside the plate's edge, faint as the bar's own outline, and as
-        // strong as the state badge's with "Increase contrast"
-        NSColor.white.withAlphaComponent(increaseContrast ? Self.rim.increaseContrast : Self.rim.plain).setStroke()
+        // The rim: one point of white inside the plate's edge, faint as the bar's own outline
+        NSColor.white.withAlphaComponent(Self.rim).setStroke()
         let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
         outline.lineWidth = 1
         outline.stroke()
 
         // The words and their dots, each character in its own colour
-        let resting = ActingTiming.restingColour(increaseContrast: increaseContrast)
+        let resting = ActingTiming.restingColour
         let lit = ActingTiming.litColour
         let string = words + String(repeating: ".", count: dots)
         let text = NSMutableAttributedString(string: string, attributes: [.font: Self.font])
@@ -219,8 +214,6 @@ final class ActingLabel: NSView {
 final class CompactOwnershipMark: NSView {
     /// Width of the compact pill in points (leaves the 132 pt slot unchanged: 28 + 8 + 88 = 124 <= 132).
     static let width: CGFloat = 28
-    /// True with "Increase contrast": stronger rim around the pill.
-    var increaseContrast = false { didSet { if oldValue != increaseContrast { needsDisplay = true } } }
 
     /// The HUD builds the mark with the Acting label so both can announce the same state.
     init() {
@@ -239,7 +232,7 @@ final class CompactOwnershipMark: NSView {
         NSColor(srgbRed: CGFloat(plate.red) / 255, green: CGFloat(plate.green) / 255,
                 blue: CGFloat(plate.blue) / 255, alpha: 1).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        NSColor.white.withAlphaComponent(increaseContrast ? ActingLabel.rim.increaseContrast : ActingLabel.rim.plain).setStroke()
+        NSColor.white.withAlphaComponent(ActingLabel.rim).setStroke()
         let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
         outline.lineWidth = 1
         outline.stroke()

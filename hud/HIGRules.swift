@@ -2,7 +2,7 @@
 // - Menu bar NSStatusItem state presentation (SF Symbols and menu labels)
 // - Stop and summon-Mirror shortcuts plus macOS standard shortcut conflict detection
 // - System notifications for out-of-sight / unanswered prompt cards (trigger, urgency, safe backend, verb defaults)
-// - Light and dark system appearance resolution, surface palettes, and Mermaid theme choice
+// - Surface palettes in the dark appearance
 // - Optional Liquid Glass gating and dimming alpha
 // - Parked prompt card strip click and hand-button reveal state machine
 // - One line appended to a file that dw and the Bridge write too (the journal, the inbox, the control file)
@@ -1013,14 +1013,14 @@ enum AskNotificationRule {
     }
 }
 
-// MARK: - System Light / Dark Appearance & Surface Palettes
+// MARK: - Surface Palettes
 
-/// Pure rules for following the system's Light and Dark appearance across HUD surfaces and pages.
+/// The colours of the HUD's surfaces in its one appearance, Dark Aqua (this Mac runs in Dark Mode).
 ///
-/// Why it exists: the HUD used to pin every window to `.darkAqua`. Dropping the pin requires each
-/// surface to pick a balanced light or dark background, border, and accent while keeping the status
-/// bar and TUI Mirror readable. Read by `Appearance.swift`, `SettingsCard.swift`, `AskPrompt.swift`,
-/// `Mirror.swift`, `Explainer.swift`, `Note.swift`, and `Controls.swift`.
+/// Why it exists: each surface keeps a balanced dark background, border and accent, and a translucent
+/// one goes opaque under "Reduce transparency"; as plain values they are unit-tested without AppKit.
+/// Read by `Appearance.swift`, `SettingsCard.swift`, `AskPrompt.swift`, `Mirror.swift`, `Explainer.swift`
+/// and `Note.swift`.
 enum AppearanceRule {
     /// Device-independent sRGB colour value used by pure rules and unit tests.
     struct RGBAColor: Equatable {
@@ -1035,83 +1035,37 @@ enum AppearanceRule {
         }
     }
 
-    /// Whether an `NSAppearance.Name` raw value represents a dark appearance.
-    ///
-    /// Defaults to dark when unknown so fallback rendering stays high-contrast.
-    static func isDark(appearanceName: String?) -> Bool {
-        guard let name = appearanceName, !name.isEmpty else { return true }
-        return name.localizedCaseInsensitiveContains("dark")
-    }
-
-    /// `NSAppearance.Name` raw value matching the system light/dark mode and Increase contrast setting.
-    static func resolvedAppearanceName(isDark: Bool, increaseContrast: Bool) -> String {
-        switch (isDark, increaseContrast) {
-        case (true, true): return "NSAppearanceNameAccessibilityHighContrastDarkAqua"
-        case (true, false): return "NSAppearanceNameDarkAqua"
-        case (false, true): return "NSAppearanceNameAccessibilityHighContrastAqua"
-        case (false, false): return "NSAppearanceNameAqua"
-        }
-    }
-
-    /// Mermaid theme name for explainer pages.
-    ///
-    /// Handouts always keep the dark theme because `handout.css` paints a dark `#121212` panel.
-    static func mermaidTheme(isDark: Bool, isHandout: Bool) -> String {
-        (!isHandout && !isDark) ? "default" : "dark"
-    }
-
     /// Surface opacity obeying "Reduce transparency".
     static func surfaceAlpha(_ wanted: Double, reduceTransparency: Bool) -> Double {
         reduceTransparency ? 1.0 : wanted
     }
 
     /// Opaque background of the Explainer panel.
-    static func explainerBackground(isDark: Bool) -> RGBAColor {
-        isDark ? .white(0.07) : .white(0.98)
-    }
+    static let explainerBackground = RGBAColor.white(0.07)
 
     /// Opaque background of the Note popup.
-    static func noteBackground(isDark: Bool) -> RGBAColor {
-        isDark ? .white(0.09) : .white(0.98)
-    }
+    static let noteBackground = RGBAColor.white(0.09)
 
     /// Background of the Settings card.
-    static func settingsBackground(isDark: Bool, reduceTransparency: Bool) -> RGBAColor {
-        let alpha = surfaceAlpha(0.97, reduceTransparency: reduceTransparency)
-        return isDark ? .white(0.09, alpha: alpha) : .white(0.96, alpha: alpha)
+    static func settingsBackground(reduceTransparency: Bool) -> RGBAColor {
+        .white(0.09, alpha: surfaceAlpha(0.97, reduceTransparency: reduceTransparency))
     }
 
     /// Background of the Prompt card.
-    static func askBackground(isDark: Bool, reduceTransparency: Bool) -> RGBAColor {
-        let alpha = surfaceAlpha(0.96, reduceTransparency: reduceTransparency)
-        return isDark ? .white(0.08, alpha: alpha) : .white(0.98, alpha: alpha)
+    static func askBackground(reduceTransparency: Bool) -> RGBAColor {
+        .white(0.08, alpha: surfaceAlpha(0.96, reduceTransparency: reduceTransparency))
     }
 
-    /// Tint over the Mirror's material.
-    ///
-    /// When the Mirror renders `MirrorPage` (Claude Code's dark terminal TUI with white text), the
-    /// tint stays dark so terminal output never turns white-on-white in Light Mode.
-    static func mirrorTint(isDark: Bool, isPagedTUI: Bool, opacity: Double, reduceTransparency: Bool) -> RGBAColor {
-        let alpha = surfaceAlpha(opacity, reduceTransparency: reduceTransparency)
-        return (isDark || isPagedTUI) ? .white(0.07, alpha: alpha) : .white(0.96, alpha: alpha)
+    /// Tint over the Mirror's material, under its plain feed and under the terminal page (`MirrorPage`) alike.
+    static func mirrorTint(opacity: Double, reduceTransparency: Bool) -> RGBAColor {
+        .white(0.07, alpha: surfaceAlpha(opacity, reduceTransparency: reduceTransparency))
     }
 
-    /// Accent colour of the Explainer panel, with higher contrast in Light Mode and under Increase contrast.
-    static func explainAccent(isDark: Bool, increaseContrast: Bool) -> RGBAColor {
-        switch (isDark, increaseContrast) {
-        case (true, true): return RGBAColor(red: 0.53, green: 0.92, blue: 0.77, alpha: 1)
-        case (true, false): return RGBAColor(red: 0.36, green: 0.80, blue: 0.62, alpha: 1)
-        case (false, true): return RGBAColor(red: 0.05, green: 0.43, blue: 0.28, alpha: 1)
-        case (false, false): return RGBAColor(red: 0.10, green: 0.56, blue: 0.39, alpha: 1)
-        }
-    }
+    /// Accent colour of the Explainer panel.
+    static let explainAccent = RGBAColor(red: 0.36, green: 0.80, blue: 0.62, alpha: 1)
 
-    /// Heading colour for the Note popup (systemYellow is legible on dark surfaces; light needs deep amber).
-    static func noteHeadingColor(isDark: Bool) -> RGBAColor {
-        isDark
-            ? RGBAColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
-            : RGBAColor(red: 0.62, green: 0.42, blue: 0.0, alpha: 1)
-    }
+    /// Heading colour of the Note popup (the system's yellow is legible on its dark surface).
+    static let noteHeadingColor = RGBAColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
 }
 
 // MARK: - Optional Liquid Glass
@@ -1135,12 +1089,9 @@ enum LiquidGlassRule {
     ///
     /// @param barOpacity - Stored `bar.opacity` setting (0.2…1.0).
     /// @param stopped - True while stopped (red state needs stronger backing).
-    /// @param increaseContrast - System "Increase contrast" display setting.
-    static func dimmingAlpha(barOpacity: Double, stopped: Bool, increaseContrast: Bool) -> Double {
+    static func dimmingAlpha(barOpacity: Double, stopped: Bool) -> Double {
         let clamped = min(1.0, max(0.2, barOpacity))
         if stopped { return max(0.66, clamped) }
-        // Under Increase contrast, strengthen dimming so white text meets high contrast over bright glass
-        if increaseContrast { return max(0.72, clamped) }
         // Keep enough dark scrim for legible white text while letting glass refraction show through
         return max(0.32, min(0.75, clamped * 0.85))
     }

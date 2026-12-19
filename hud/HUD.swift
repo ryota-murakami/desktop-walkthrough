@@ -428,9 +428,8 @@ func startHUD() -> HUD {
     // thread QoS so the Input box and the input method can exchange replies under load (issue 108).
     // The command-line modes that never show a HUD do not enter startHUD.
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
-    // Follow the system's Light and Dark appearance (HIG: Dark Mode); surfaces that need to stay
-    // dark (the status bar, dark TUI Mirror, Code preview) set hudDarkAppearance on their own panel.
-    app.appearance = nil
+    // Dark Aqua for every window, as this Mac runs in Dark Mode
+    app.appearance = hudAppearance
     allowCursorInBackground()
     installEditMenu()
     startActivationObserver()
@@ -451,8 +450,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     lazy var deliverAskNotification: (AskNotificationPayload) -> Void = { [unowned self] payload in
         self.askNotifier.deliver(payload)
     }
-    /// Observes system Light/Dark appearance changes on `NSApp.effectiveAppearance`.
-    var appearanceObserver: NSKeyValueObservation?
 
     // Status bar
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -923,15 +920,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
         settingsCard.attach(to: self)
         menuBarItem.attach(to: self)
-        // Contrast, transparency, motion, and system Light/Dark mode: follow them as they change
+        // Transparency and motion: follow them as they change
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in self?.applyDisplayOptions() }
         // Follow display connect/disconnect, arrangement and scaling changes while the HUD runs
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in self?.screenParametersChanged() }
-        appearanceObserver = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.applyDisplayOptions() }
-        }
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.refresh() }
         Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
             self?.updateClickThrough()
@@ -1010,20 +1004,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
     }
 
-    /// Redraw every surface for system Light/Dark mode and accessibility display settings ({@link DisplayOptions}).
-    /// Called whenever the user changes system appearance or an accessibility display option.
+    /// Redraw the surfaces that follow the accessibility display settings ({@link DisplayOptions}).
+    /// Called whenever the user changes one of them.
     func applyDisplayOptions() {
-        // Follow system Light/Dark appearance globally; the Status bar stays dark over every app
-        NSApp.appearance = nil
-        panel.appearance = hudDarkAppearance
         applyBarMaterial()
         applyBarColor()
         applyMirrorOpacity()
-        inputBox.applyLook()
         applyAskLook()
-        explainer.applyLook()
-        notePopup.applyLook()
-        codePreviews.applyLook()
         settingsCard.applyLook()
         updatePerformingBorder()
         applyActingLabelLook()

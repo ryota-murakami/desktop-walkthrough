@@ -150,10 +150,6 @@ final class KeyCast {
         line.bezel.wantsLayer = true
         line.bezel.layer?.cornerRadius = 12
         line.bezel.layer?.backgroundColor = NSColor.black.withAlphaComponent(surfaceAlpha(0.8)).cgColor
-        if DisplayOptions.increaseContrast {
-            line.bezel.layer?.borderWidth = surfaceBorderWidth
-            line.bezel.layer?.borderColor = NSColor.white.withAlphaComponent(0.7).cgColor
-        }
         line.label.attributedStringValue = KeyCast.text(line.glyphs, count: 1)
         line.label.lineBreakMode = .byClipping
         line.bezel.addSubview(line.label)

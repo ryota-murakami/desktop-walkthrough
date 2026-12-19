@@ -252,7 +252,7 @@ final class InputSurface: HoverCursorView {
         textView.setSelectedRange(NSRange(location: textView.characterIndexForInsertion(at: nearest), length: 0))
     }
 
-    /// Colours are read here, where AppKit has set the view's appearance, so they follow Light, Dark and Increase Contrast.
+    /// Colours are read here, where AppKit has set the view's appearance.
     override func updateLayer() {
         guard let layer else { return }
         layer.cornerRadius = 8
@@ -263,7 +263,7 @@ final class InputSurface: HoverCursorView {
             layer.borderColor = accent.cgColor
         } else {
             layer.borderWidth = 1
-            layer.borderColor = (DisplayOptions.increaseContrast ? NSColor.labelColor : NSColor.separatorColor).cgColor
+            layer.borderColor = NSColor.separatorColor.cgColor
         }
     }
 }
@@ -912,7 +912,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         switch hint {
         case .notSent, .imageTooLarge, .imageNotSaved: colour = Self.notSentColour
         case .draftNotSaved: colour = Self.draftNotSavedColour
-        default: colour = DisplayOptions.increaseContrast ? .labelColor : .secondaryLabelColor
+        default: colour = .secondaryLabelColor
         }
         hintLabel.textColor = colour
         guard hint != shownHint else { return }
@@ -921,29 +921,10 @@ final class InputBox: NSView, NSTextViewDelegate {
         if let words = hint.announcement { announce(words) }
     }
 
-    /// The colour of the words of a Prompt that was not sent, and of a Draft that was not saved.
-    static let notSentColour = failureColour(.systemRed)
-    static let draftNotSavedColour = failureColour(.systemOrange)
-
-    /// A system colour for 12 pt words on the box's ground: as it is in the dark appearance, and darker by two
-    /// fifths in the light one.
-    ///
-    /// Why it exists: the box's ground is white there, and the system's orange has 2.3 : 1 against it, its red
-    /// 3.6 : 1, with Increase Contrast too (measured on macOS 26): too weak for the two lines that say something
-    /// went wrong (issue 98's design review of the built box). Darkened they have 5.0 : 1 and 7.1 : 1.
-    ///
-    /// @param base - `NSColor.systemRed` or `NSColor.systemOrange`.
-    private static func failureColour(_ base: NSColor) -> NSColor {
-        NSColor(name: nil) { appearance in
-            // Dark, with or without Increase Contrast: the system's colour is strong enough on the dark ground
-            guard appearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua else { return base }
-            var darker = base
-            appearance.performAsCurrentDrawingAppearance {
-                darker = base.usingColorSpace(.sRGB)?.blended(withFraction: 0.4, of: .black) ?? base
-            }
-            return darker
-        }
-    }
+    /// The colour of the words of a Prompt that was not sent, and of a Draft that was not saved: the system's red
+    /// and orange, strong enough for 12 pt words on the box's dark ground.
+    static let notSentColour = NSColor.systemRed
+    static let draftNotSavedColour = NSColor.systemOrange
 
     /// Mark the whole text while the box waits for the second Esc, and take the mark off when the wait is over.
     /// The selection and the caret stay where they are: what the user types next goes there and replaces nothing.
@@ -1265,15 +1246,6 @@ final class InputBox: NSView, NSTextViewDelegate {
         }
         let origin = textView.textContainerOrigin
         return scrollView.contentView.bounds.intersects(line.offsetBy(dx: origin.x, dy: origin.y))
-    }
-
-    /// The display options changed (Increase Contrast, Light or Dark): the border and the hint follow.
-    /// Called by {@link HUD.applyDisplayOptions}.
-    func applyLook() {
-        surface.needsDisplay = true
-        sendButton.needsDisplay = true
-        grip.needsDisplay = true
-        refresh()
     }
 
     /// The lines the text wraps to, from the layout manager's used rectangle (a trailing empty line counts).

@@ -1,5 +1,5 @@
 // Unit tests of hud/ActingRules.swift: the label's dots and band (U1 to U8), the end of the bar
-// (U9, U10), what shows and what is said while the walkthrough acts (U18 to U21), and which state
+// (U9, U10), what shows and what is said while the walkthrough acts (U18, U20 and U21), and which state
 // the bar shows between two stretches of a walkthrough (U71 to U77).
 // Each test is named by what the user sees and compares with hard-coded values.
 import Foundation
@@ -164,17 +164,6 @@ func actingRuleTests(_ report: TestReport) {
         expect.equal([labelWhileTyping, label, labelWithoutRoom, labelUnderNotch, labelAtRest], [false, true, false, false, false],
                      "label while typing, acting, without room, under the notch, at rest")
         expect.equal(handoffs, [true, false, false], "the agent has the Mac while acting, while the user types, at rest")
-    }
-
-    report.test("U19", "with Increase contrast the label is white at rest") { expect in
-        // Arrange
-        let contrast = true
-        // Act
-        let white = ActingTiming.restingColour(increaseContrast: contrast)
-        let dim = ActingTiming.restingColour(increaseContrast: false)
-        // Assert
-        expect.equal([white.red, white.green, white.blue], [255, 255, 255], "resting colour with Increase contrast")
-        expect.equal([dim.red, dim.green, dim.blue], [150, 159, 180], "resting colour without it")
     }
 
     report.test("U20", "the plate hides when any part of it lies under the notch or within 10 points of it, and shows below it") { expect in

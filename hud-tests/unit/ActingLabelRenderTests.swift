@@ -16,17 +16,15 @@ private final class Clock { var value = 0.0 }
 /// Make a label as the HUD does, on a clock that stands at 0.
 ///
 /// @param animates - False for the static form (the setting off, or Reduce motion).
-/// @param increaseContrast - True for the Increase contrast form.
 /// @param preparing - True for the preparing label ("Claude preparing"), false for the acting label.
 /// @param height - The plate's height in points: the height of the bar's controls on a bar of the default height unless given.
 /// @returns The label and the clock that drives it.
-private func makeLabel(animates: Bool = true, increaseContrast: Bool = false, preparing: Bool = false,
+private func makeLabel(animates: Bool = true, preparing: Bool = false,
                        height: CGFloat = controlHeight) -> (label: ActingLabel, clock: Clock) {
     let clock = Clock()
     let label = preparing ? ActingLabel.preparing() : ActingLabel.acting()
     label.frame = NSRect(x: 0, y: 0, width: label.plateWidth, height: height)
     label.animates = animates
-    label.increaseContrast = increaseContrast
     label.now = { clock.value }
     label.restart()
     return (label, clock)
@@ -125,19 +123,15 @@ func actingLabelRenderTests(_ report: TestReport) {
         expect.isTrue(brightest <= 180, found: "brightest zone of the static form: \(brightest)", expected: "180 or less")
     }
 
-    report.test("V5", "with Increase contrast the label is white at rest and the plate's rim is strong; without it the rim is faint") { expect in
+    report.test("V5", "the plate's rim is faint, as strong as the bar's own outline") { expect in
         // Arrange
-        let contrast = makeLabel(increaseContrast: true)
         let plain = makeLabel()
         // Act
-        let grid = draw(contrast, at: 1.7)
         let plainGrid = draw(plain, at: 1.7)
         // Assert
-        guard let grid, let plainGrid else { return expect.isTrue(false, found: "no drawing", expected: "bitmaps of the label") }
-        expect.equal(zones(grid), [255, 255, 255, 255, 255], "brightness of the five zones at rest")
-        let edge = grid.pixel(1, grid.height / 2), plainEdge = plainGrid.pixel(1, plainGrid.height / 2)
-        expect.isTrue(edge.red >= 120, found: "red of the plate's left edge with Increase contrast: \(edge.red)", expected: "120 or more (a strong rim)")
-        expect.isTrue((45...75).contains(Int(plainEdge.red)), found: "red of the plate's left edge without it: \(plainEdge.red)",
+        guard let plainGrid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of the label") }
+        let plainEdge = plainGrid.pixel(1, plainGrid.height / 2)
+        expect.isTrue((45...75).contains(Int(plainEdge.red)), found: "red of the plate's left edge: \(plainEdge.red)",
                       expected: "45 to 75 (a faint rim of white at 14% over the plate's 25)")
     }
 
@@ -329,36 +323,26 @@ func actingLabelRenderTests(_ report: TestReport) {
     }
 }
 
-/// U240 and U241: Increase contrast skips invisible shimmer redraws, CompactOwnershipMark draws the
+/// U240 and U241: the band's steps redraw the label within a dot step, CompactOwnershipMark draws the
 /// dark pill with blue dot, and hide/unhide restarts shownAt without leaking extra redraws while still.
 func actingLabelFollowupRenderTests(_ report: TestReport) {
-    // Value: protects=under Increase contrast, advance() redraws only on dot steps (not every 30 ms shimmer tick)
-    //   and CompactOwnershipMark draws the #409CFF dot inside the dark capsule;
-    //   fails_when=Increase contrast keeps invalidating on invisible band steps or CompactOwnershipMark draws blank;
-    //   no_claim=real macOS DisplayOptions.increaseContrast notification
-    report.test("U240", "under Increase contrast ActingLabel stops redrawing between dot steps, and CompactOwnershipMark draws its blue dot") { expect in
+    // Value: protects=while the band crosses the label, advance() redraws within a dot step, and
+    //   CompactOwnershipMark draws the #409CFF dot inside the dark capsule;
+    //   fails_when=advance() waits for the next dot while the band moves, or CompactOwnershipMark draws blank;
+    //   no_claim=how often the fast timer calls advance()
+    report.test("U240", "ActingLabel redraws between dot steps while its band moves, and CompactOwnershipMark draws its blue dot") { expect in
         // Arrange
-        let contrast = makeLabel(animates: true, increaseContrast: true)
-        _ = draw(contrast, at: 0.1)
-        let plain = makeLabel(animates: true, increaseContrast: false)
+        let plain = makeLabel(animates: true)
         _ = draw(plain, at: 0.1)
-        // Act: advance within same dot step (0.1 -> 0.2 s, both 0 dots), then across dot step (0.4 s, 1 dot)
-        contrast.clock.value = 0.2
-        let contrastRedrawWithinStep = contrast.label.advance()
-        let centreUnderContrast = contrast.label.bandCentre
+        // Act: advance within the same dot step (0.1 -> 0.2 s, both 0 dots)
         plain.clock.value = 0.2
         let plainRedrawWithinStep = plain.label.advance()
-        contrast.clock.value = 0.4
-        let contrastRedrawAtNextDot = contrast.label.advance()
 
         let mark = CompactOwnershipMark()
         mark.frame = NSRect(x: 0, y: 0, width: CompactOwnershipMark.width, height: controlHeight)
         let markGrid = PixelGrid.drawing(of: mark, scale: scale)
         // Assert
-        expect.isTrue(centreUnderContrast == nil, found: "bandCentre=\(String(describing: centreUnderContrast))", expected: "nil under Increase contrast")
-        expect.equal(contrastRedrawWithinStep, false, "no redraw at 0.2 s under Increase contrast when dotCount is still 0")
-        expect.equal(plainRedrawWithinStep, true, "plain label still redraws at 0.2 s as shimmer band moves")
-        expect.equal(contrastRedrawAtNextDot, true, "redraws at 0.4 s under Increase contrast when dotCount advances to 1")
+        expect.equal(plainRedrawWithinStep, true, "the label redraws at 0.2 s as the band moves, with dotCount still 0")
         guard let markGrid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of CompactOwnershipMark") }
         let centrePixel = markGrid.pixel(markGrid.width / 2, markGrid.height / 2)
         expect.equal([centrePixel.red, centrePixel.green, centrePixel.blue, centrePixel.alpha],

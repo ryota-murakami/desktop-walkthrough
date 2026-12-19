@@ -471,14 +471,8 @@ enum ActingTiming {
         settingOn && !reduceMotion
     }
 
-    /// The label's colour at rest as sRGB bytes.
-    ///
-    /// @param increaseContrast - The system's "Increase contrast" display setting.
-    /// @returns The reference's dim blue-grey, or the lit colour with "Increase contrast": the
-    ///   label is then white, the band cannot be seen, and the dots still run.
-    static func restingColour(increaseContrast: Bool) -> (red: UInt8, green: UInt8, blue: UInt8) {
-        increaseContrast ? litColour : (150, 159, 180)
-    }
+    /// The label's colour at rest as sRGB bytes: the reference's dim blue-grey.
+    static let restingColour: (red: UInt8, green: UInt8, blue: UInt8) = (150, 159, 180)
 }
 
 /// What shows, and what is said, while the walkthrough acts.

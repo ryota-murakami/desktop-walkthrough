@@ -110,7 +110,7 @@ final class EdgeResizeHandle: HoverCursorView {
     override func draw(_ dirtyRect: NSRect) {
         // Only the bottom-right corner shows grip lines; the other handles are invisible borders
         guard edges == [.right, .bottom] else { return }
-        (isDarkEffectiveAppearance ? NSColor.white : NSColor.black).withAlphaComponent(0.55).setStroke()
+        NSColor.white.withAlphaComponent(0.55).setStroke()
         let path = NSBezierPath()
         path.lineWidth = 1.5
         for d in [4.0, 8.0, 12.0] {
@@ -486,20 +486,15 @@ extension HUD {
         holdMirrorLeastHeight()
     }
 
-    /// Tint and outline of the mirror: follows system Light/Dark appearance for the plain feed,
-    /// keeps dark appearance when hosting the dark terminal TUI `MirrorPage`, opaque while
-    /// "Reduce transparency" is on, and a stronger outline with "Increase contrast".
+    /// Tint and outline of the mirror: dark under the plain feed and under the terminal page
+    /// (`MirrorPage`) alike, opaque while "Reduce transparency" is on.
     func applyMirrorOpacity() {
-        let isPaged = !mirrorPage.webView.isHidden
-        mirror.appearance = isPaged ? hudDarkAppearance : nil
         let tint = AppearanceRule.mirrorTint(
-            isDark: isDarkAppearance,
-            isPagedTUI: isPaged,
             opacity: settings.value("mirror.opacity"),
             reduceTransparency: DisplayOptions.reduceTransparency
         )
         mirrorTint.layer?.backgroundColor = NSColor(rgba: tint).cgColor
-        mirrorRoot.layer?.borderColor = accent.resolvedCG(for: isPaged ? hudDarkAppearance : hudAppearance)
+        mirrorRoot.layer?.borderColor = accent.hudCG
         mirrorRoot.layer?.borderWidth = surfaceBorderWidth
     }
 

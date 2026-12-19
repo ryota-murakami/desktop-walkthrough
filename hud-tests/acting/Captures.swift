@@ -8,7 +8,7 @@ import AppKit
 private let pixelTests: [(id: String, name: String)] = [
     ("R0", "a capture of the check's own magenta window is magenta: later assertions look at real captures"),
     ("R1", "on screen the border is an opaque blue line at the screen's edge"),
-    ("R2", "on screen the border's glow is there 10 points in and gone 70 points in (no glow with Reduce transparency or Increase contrast)"),
+    ("R2", "on screen the border's glow is there 10 points in and gone 70 points in (no glow with Reduce transparency)"),
     ("R3", "on screen the border's corner is rounded: nothing is drawn in the screen's own corner"),
     ("R4", "on screen the plate is opaque and dark, 145 points wide, and ends 8 points before the red stop button"),
     ("R6", "on screen the live label follows the clock: the band in the middle at 0.6 seconds, nothing lit at 1.7 seconds"),
@@ -67,7 +67,7 @@ extension ActingCheck {
             r1.isTrue(line.blue - line.red >= 100, found: "colour 1 pt in: \(line)", expected: "blue above red by 100 or more")
             let glow = picture.colour(column(10), middle), beyond = picture.colour(column(70), middle)
             if !glowExpected {
-                r2.equal(glow.alpha, 0, "opacity 10 pt in with Reduce transparency or Increase contrast")
+                r2.equal(glow.alpha, 0, "opacity 10 pt in with Reduce transparency")
             } else {
                 r2.isTrue((20...40).contains(glow.alpha) && glow.blue > glow.red, found: "colour 10 pt in: \(glow)", expected: "an opacity of 20 to 40 with blue above red")
             }
@@ -109,9 +109,7 @@ extension ActingCheck {
             r4.isTrue(button.red >= 150 && button.green <= 110 && button.blue <= 110, found: "8 pt inside the stop button: \(button)", expected: "red")
             // Assert: the band where the clock puts it
             let fifths = zones(of: picture, plate: plate, scale: scale)
-            if increaseContrast {
-                r6.isTrue(fifths.allSatisfy { $0 >= 235 }, found: "brightness of the five fifths with Increase contrast: \(fifths)", expected: "235 or more each (white letters)")
-            } else if reduceMotion {
+            if reduceMotion {
                 r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths with Reduce motion: \(fifths)", expected: "195 or less each")
             } else {
                 r6.isTrue(fifths[2] >= 235 && fifths[0] <= 195 && fifths[4] <= 195, found: "brightness of the five fifths at 0.6 s: \(fifths)",
@@ -121,17 +119,14 @@ extension ActingCheck {
             r4.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
             r6.isTrue(false, found: "no capture of the bar's window", expected: "a picture of the bar")
         }
-        // Act: a moment between two passes. With Increase contrast the letters are white at every
-        // moment, and the frame above has said so
-        if !increaseContrast {
-            if let resting = showLabel(atPhase: 1.7) {
-                let fifths = zones(of: resting.picture, plate: plate, scale: resting.scale)
-                // Assert
-                r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths at 1.7 s: \(fifths)", expected: "195 or less each")
-            } else {
-                // A capture that did not come back is a failure, never a frame that passed unseen
-                r6.isTrue(false, found: "no capture of the bar's window at 1.7 s", expected: "a picture of the bar between two passes")
-            }
+        // Act: a moment between two passes
+        if let resting = showLabel(atPhase: 1.7) {
+            let fifths = zones(of: resting.picture, plate: plate, scale: resting.scale)
+            // Assert
+            r6.isTrue(fifths.allSatisfy { $0 <= 195 }, found: "brightness of the five fifths at 1.7 s: \(fifths)", expected: "195 or less each")
+        } else {
+            // A capture that did not come back is a failure, never a frame that passed unseen
+            r6.isTrue(false, found: "no capture of the bar's window at 1.7 s", expected: "a picture of the bar between two passes")
         }
         report.record(pixelTests[4].id, pixelTests[4].name, r4)
         report.record(pixelTests[5].id, pixelTests[5].name, r6)
@@ -237,7 +232,7 @@ extension ActingCheck {
         clock.now = appeared + phase + periods * ActingTiming.period
         let elapsed = clock.now - appeared
         let dots = hud.actingLabel.animates ? ActingTiming.dotCount(elapsed: elapsed) : ActingTiming.dotLimit
-        let centre = (hud.actingLabel.animates && !hud.actingLabel.increaseContrast) ? ActingTiming.bandCentre(elapsed: elapsed) : nil
+        let centre = hud.actingLabel.animates ? ActingTiming.bandCentre(elapsed: elapsed) : nil
         reach(within: 1) { self.labelDrew(dots: dots, centre: centre) }
         // The window server shows the new frame a moment after it was drawn
         spin(0.3)

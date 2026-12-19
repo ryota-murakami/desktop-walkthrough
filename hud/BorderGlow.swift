@@ -33,8 +33,8 @@ enum BorderGlow {
     static let side = 129.0
     /// Seconds the border takes to fade in or out.
     static let fade = 0.2
-    /// Width of the dark keyline inside the border when the glow is off (Increase contrast / Reduce
-    /// transparency), in points: lifts contrast on white pages past 3:1 (the blue line alone is 2.8:1).
+    /// Width of the dark keyline inside the border when the glow is off (Reduce transparency), in
+    /// points: lifts contrast on white pages past 3:1 (the blue line alone is 2.8:1).
     static let keylineWidth = 1.0
     /// Opacity of the dark inner keyline (black at 60%: 5.7:1 against white, and < 255 alpha so it
     /// stays distinct from the solid outer line).
@@ -64,7 +64,7 @@ enum BorderGlow {
     ///
     /// @param depth - Points inside the outline; negative is outside.
     /// @param lineWidth - Width of the opaque line, in points.
-    /// @param glow - False with "Reduce transparency" or "Increase contrast": the line alone.
+    /// @param glow - False with "Reduce transparency": the line alone.
     /// @returns 1 across the line, the glow inside it up to {@link BorderGlow.reach}, 0 elsewhere.
     static func alpha(depth: Double, lineWidth: Double, glow: Bool) -> Double {
         // Outside the outline nothing is drawn
@@ -86,20 +86,17 @@ enum BorderGlow {
     ///
     /// @param chosen - The setting `border.width`, in points, as it is stored.
     /// @param scale - Pixels per point of the screen; one physical pixel is the thinnest line drawn.
-    /// @param increaseContrast - The system's "Increase contrast": the line is at least two points.
-    /// @returns The chosen width, at least one physical pixel (two points with "Increase contrast"),
-    ///   and at most {@link BorderGlow.widestLine}.
+    /// @returns The chosen width, at least one physical pixel and at most {@link BorderGlow.widestLine}.
     ///
     /// @example
     /// ```swift
-    /// BorderGlow.lineWidth(chosen: 64, scale: 2, increaseContrast: false)  // 8
+    /// BorderGlow.lineWidth(chosen: 64, scale: 2)  // 8
     /// ```
-    static func lineWidth(chosen: Double, scale: Double, increaseContrast: Bool) -> Double {
+    static func lineWidth(chosen: Double, scale: Double) -> Double {
         // Thinner than one physical pixel is drawn as a faint blur
         let visible = max(chosen, 1 / max(1, scale))
-        let wanted = increaseContrast ? max(2, visible) : visible
         // Above the slider's top (a settings.json edited by hand): the widest line the image is built for
-        return min(widestLine, wanted)
+        return min(widestLine, visible)
     }
 
     /// The stretchable image of the border.
@@ -109,7 +106,7 @@ enum BorderGlow {
     ///
     /// @param scale - Pixels per point of the screen the image is for.
     /// @param lineWidth - Width of the opaque line, in points.
-    /// @param glow - False with "Reduce transparency" or "Increase contrast".
+    /// @param glow - False with "Reduce transparency".
     /// @returns Premultiplied RGBA bytes in sRGB, `side · scale` pixels square, rows from the top.
     ///
     /// @example
@@ -144,7 +141,7 @@ enum BorderGlow {
                     blueOpacity = lineFrac + glowFrac * glowAlpha
                     totalOpacity = blueOpacity
                 } else {
-                    // Without the glow (Increase contrast / Reduce transparency), a 1 pt dark inner
+                    // Without the glow (Reduce transparency), a 1 pt dark inner
                     // keyline right inside the line keeps non-text contrast >= 3:1 over white pages
                     let keyHi = min(hi, lineWidth + keylineWidth)
                     let keyFrac = max(0, keyHi - afterLineLo) * Double(scale)
@@ -163,15 +160,13 @@ enum BorderGlow {
 
     /// True when the border has its glow, false when it is the line alone.
     ///
-    /// "Reduce transparency" asks for no see-through glow. "Increase contrast" asks for a crisp
-    /// edge: over a light page the glow beside the line softens it (2.8:1 down to about 2:1).
-    /// Called by {@link HUD.updatePerformingBorder} for every screen's image.
+    /// "Reduce transparency" asks for no see-through glow. Called by {@link HUD.updatePerformingBorder}
+    /// for every screen's image.
     ///
     /// @param reduceTransparency - The system's "Reduce transparency" display setting.
-    /// @param increaseContrast - The system's "Increase contrast" display setting.
-    /// @returns False when either setting is on.
-    static func glows(reduceTransparency: Bool, increaseContrast: Bool) -> Bool {
-        !(reduceTransparency || increaseContrast)
+    /// @returns False when the setting is on.
+    static func glows(reduceTransparency: Bool) -> Bool {
+        !reduceTransparency
     }
 
     /// Seconds a fade of the border lasts.

@@ -27,9 +27,8 @@ final class ActingCheck {
     // one of them names the form for the setting on and for the setting off
     let reduceMotion = DisplayOptions.reduceMotion
     let reduceTransparency = DisplayOptions.reduceTransparency
-    let increaseContrast = DisplayOptions.increaseContrast
-    /// The border has its glow unless "Reduce transparency" or "Increase contrast" asks for the line alone.
-    var glowExpected: Bool { !(reduceTransparency || increaseContrast) }
+    /// The border has its glow unless "Reduce transparency" asks for the line alone.
+    var glowExpected: Bool { !reduceTransparency }
     /// The bar's frame at the start: 1000 pt wide, low on the main screen, clear of the notch.
     let home: NSRect
     /// Frames read while nothing acts, compared again while acting (W4).
@@ -271,10 +270,8 @@ final class ActingCheck {
         w13.equal(hud.preparingLabel.animates, !reduceMotion, "preparing label animates (Reduce motion is \(reduceMotion ? "on" : "off"))")
         let scale = max(1, Int((NSScreen.main?.backingScaleFactor ?? 1).rounded(.up)))
         let glow = borderImage()?.pixel(64 * scale, 10 * scale).alpha ?? 0
-        w13.equal(glow > 0, glowExpected, "the image has a glow 10 pt in (Reduce transparency is \(reduceTransparency ? "on" : "off"), Increase contrast is \(increaseContrast ? "on" : "off"))")
-        w13.equal(hud.actingLabel.increaseContrast, increaseContrast, "label in its Increase contrast form")
-        w13.equal(hud.preparingLabel.increaseContrast, increaseContrast, "preparing label in its Increase contrast form")
-        report.record("W13", "the border and both labels follow Reduce motion, Reduce transparency and Increase contrast as this Mac has them", w13)
+        w13.equal(glow > 0, glowExpected, "the image has a glow 10 pt in (Reduce transparency is \(reduceTransparency ? "on" : "off"))")
+        report.record("W13", "the border and both labels follow Reduce motion and Reduce transparency as this Mac has them", w13)
 
         // W27. Written by the coverage audit of /gstack-ship.
         // Value: protects=the live HUD started on a settings.json with border.width 64 draws an 8 pt line and keeps the
@@ -343,7 +340,7 @@ final class ActingCheck {
         ]
         for moment in moments {
             clock.now = appeared + moment.at
-            let dots = reduceMotion ? 3 : moment.dots, centre = (reduceMotion || increaseContrast) ? nil : moment.centre
+            let dots = reduceMotion ? 3 : moment.dots, centre = reduceMotion ? nil : moment.centre
             reach(within: 1) { self.labelDrew(dots: dots, centre: centre) }
             let drawn = hud.actingLabel.drawn
             if [0.2, 0.4, 0.8, 1.2, 1.6, 2.0].contains(moment.at) {
@@ -422,7 +419,7 @@ final class ActingCheck {
         reach(within: 1) { self.hud.actingLabel.animates == !self.reduceMotion }
         clock.now += 0.4
         let dots = reduceMotion ? 3 : ActingTiming.dotCount(elapsed: clock.now - hud.actingLabel.shownAt)
-        let centre = (reduceMotion || increaseContrast) ? nil : ActingTiming.bandCentre(elapsed: clock.now - hud.actingLabel.shownAt)
+        let centre = reduceMotion ? nil : ActingTiming.bandCentre(elapsed: clock.now - hud.actingLabel.shownAt)
         reach(within: 1) { self.labelDrew(dots: dots, centre: centre) }
         // Assert
         w8.equal(hud.actingLabel.animates, !reduceMotion, "label animates with the setting on (Reduce motion is \(reduceMotion ? "on" : "off"))")
@@ -464,18 +461,17 @@ final class ActingCheck {
         reach(within: 1) { (self.borderImage()?.pixel(64 * scale, row).alpha ?? 255) < 255 }
         let inside = Int(borderImage()?.pixel(64 * scale, row).alpha ?? 255)
         w18.isTrue(glowExpected ? (inside > 0 && inside < 255) : inside == 0, found: "opacity of the image 3 pt in with a line of 2 pt: \(inside)",
-                   expected: glowExpected ? "the glow, between 1 and 254" : "0 (Reduce transparency or Increase contrast: no glow)")
+                   expected: glowExpected ? "the glow, between 1 and 254" : "0 (Reduce transparency: no glow)")
         report.record("W18", "the border's settings reach it at once: its switch takes it away and brings it back, its width builds a new image", w18)
 
         // W28. Written by the coverage audit of /gstack-ship.
         // Value: protects=the width setting stops at 8 pt, the widest line drawn, and its thinnest line is one physical
-        //   pixel on this screen (two points with Increase contrast);
+        //   pixel on this screen;
         //   fails_when=the slider's top goes back to a literal other than BorderGlow.widestLine (a dead zone above 8), or
-        //   performingBorderWidth hands lineWidth a scale of 1 on a Retina screen, or Increase contrast fixed on;
+        //   performingBorderWidth hands lineWidth a scale of 1 on a Retina screen;
         //   why_new=W18 sets 4 and 2 pt only; Settings.swift and Border.swift are not in the unit build;
         //   seam=none;
-        //   no_claim=how NSSlider draws its knob; on a Retina screen with Increase contrast off, the 0.5 pt half also
-        //   passes with no scale floor at all and with Increase contrast fixed off
+        //   no_claim=how NSSlider draws its knob; on a Retina screen the 0.5 pt half also passes with no scale floor at all
         var w28 = Expectation()
         // Act: past the slider's top, the way the settings card sets the width
         settings.set("border.width", 20)
@@ -485,10 +481,9 @@ final class ActingCheck {
         w28.equal(Int(borderImage()?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0), 255, "opacity of pixel row \(8 * scale - 1), the last of an 8 pt line")
         let pastTheTop = Int(borderImage()?.pixel(64 * scale, 8 * scale).alpha ?? 255)
         w28.isTrue(pastTheTop < 255, found: "opacity of pixel row \(8 * scale), just inside an 8 pt line: \(pastTheTop)", expected: "below 255")
-        // Act: the slider's bottom. One physical pixel on a Retina screen (0.5 pt) and on a 1x screen (1 pt) alike,
-        // two points with Increase contrast
+        // Act: the slider's bottom. One physical pixel on a Retina screen (0.5 pt) and on a 1x screen (1 pt) alike
         settings.set("border.width", 0.5)
-        let solidRows = increaseContrast ? 2 * scale : 1
+        let solidRows = 1
         reach(within: 1) { (self.borderImage()?.pixel(64 * scale, solidRows).alpha ?? 255) < 255 }
         // Assert
         w28.equal(settings.value("border.width"), 0.5, "border.width stored after asking for 0.5")
@@ -502,7 +497,7 @@ final class ActingCheck {
             (self.borderImage()?.pixel(64 * scale, 2 * scale - 1).alpha ?? 0) == 255 && (self.borderImage()?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255
         }
         w28.isTrue(restored, found: "pixel rows \(2 * scale - 1) and \(2 * scale) did not show a line of 2 pt", expected: "a line of 2 pt again")
-        report.record("W28", "the border's width setting stops at 8 pt, and its thinnest line is one physical pixel (two points with Increase contrast)", w28)
+        report.record("W28", "the border's width setting stops at 8 pt, and its thinnest line is one physical pixel", w28)
     }
 
     // MARK: D, typing
