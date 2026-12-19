@@ -13015,6 +13015,57 @@ else
   fail "unknown command exited $unknown_code, lost usage or changed the walkthrough"
 fi
 
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=#165: the check dw makes of its first word, before it makes any state, lets through every verb its
+#   dispatcher routes (and act, and the debugger's --check-demonstration), and answers no word at all (SKILL.md: $DW
+#   alone lists the commands) and the names of dw's inner commands (term-open, term_open, click_xy) with the usage
+#   and exit 2;
+#   fails_when=a verb is routed to a function not named cmd_<verb>, or is spelled with a character the check refuses,
+#   so that dw <verb> prints the usage and runs nothing; or the check takes an inner command's name for a verb, which
+#   then makes the state folder and logs a command before it gets the usage;
+#   why_new=the case before runs one unknown word, and the suites run dw as a program with ask, wait-user, gate,
+#   effort, handout, ad, act, say, note, explain and debug only: a check that refused go, start, step or end left them
+#   all green;
+#   seam=none;
+#   no_claim=what a verb does once through: an exported mkdir function ends dw at its first state write, right after
+#   the check, and PATH holds awk alone, so no verb runs
+# Arrange: the verbs as dw's dispatcher routes them. act is routed before them, and the Node debugger runs
+# dw --check-demonstration (packages/debug/src/demonstration.ts)
+verb_check_home="$scratch/verb-check"
+mkdir -p "$verb_check_home/bin"
+ln -s /usr/bin/awk "$verb_check_home/bin/awk"
+# Every label of every arm but the last one (*), whatever its characters: an arm the check refuses must show here
+dispatched=$(sed -n '/^DW_DISPATCHED=1$/,/^esac$/p' scripts/dw | sed -n 's/^  \([^ #*)][^)]*\)).*/\1/p' | tr '|' '\n')
+dispatched_core=$(for verb in go step explain end; do grep -qx -- "$verb" <<< "$dispatched" && printf '%s ' "$verb"; done)
+# What dw makes of its arguments as a program: "through" once it reaches its first state write, "usage" for the
+# usage text with exit 2, else its exit status and the first line it printed
+verb_check() {
+  local said status
+  said=$(
+    mkdir() { echo "through the verb check"; exit 0; }
+    export -f mkdir
+    env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID PATH="$verb_check_home/bin" HOME="$verb_check_home/home" \
+      DW_HOME="$verb_check_home/state" DW_CONFIG="$verb_check_home/config" /bin/bash scripts/dw "$@" 2>&1
+  )
+  status=$?
+  if [ "$status:$said" = "0:through the verb check" ]; then printf 'through'
+  elif [ "$status" = 2 ] && grep -q '^Usage: dw <command>' <<< "$said"; then printf 'usage'
+  else printf '%s %s' "$status" "$(head -n 1 <<< "$said")"; fi
+}
+# Act
+refused_verbs=""
+for verb in act --check-demonstration $dispatched; do
+  verb_result=$(verb_check "$verb")
+  [ "$verb_result" = through ] || refused_verbs="$refused_verbs $verb ($verb_result)"
+done
+no_verbs="(none) $(verb_check) | term-open $(verb_check term-open) | term_open $(verb_check term_open) | click_xy $(verb_check click_xy)"
+# Assert
+if [ -z "$refused_verbs" ] && [ "$dispatched_core" = "go step explain end " ] \
+  && [ "$no_verbs" = "(none) usage | term-open usage | term_open usage | click_xy usage" ] && [ ! -e "$verb_check_home/state" ]; then
+  pass "dw lets every verb of its dispatcher through its first check, and gives the usage for no word and for an inner command's name"
+else
+  fail "dw's first check: refused${refused_verbs:- none} | core verbs found in the dispatcher: '$dispatched_core' | no verb: $no_verbs | state folder made: $([ -e "$verb_check_home/state" ] && echo yes || echo no)"
+fi
 
 echo "== The checks' arguments"
 # Written by the coverage audit of /gstack-ship.
