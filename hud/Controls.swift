@@ -16,7 +16,7 @@ final class IconButton: NSButton {
     /// the button stands for, so the fill behind it can stay quiet.
     var activeSymbol: String? { didSet { updateLook() } }
     var activeTint: NSColor? { didSet { updateLook() } }
-    /// Background while `isActive` (nil uses a translucent neutral plate adapted to dark/light appearance).
+    /// Background while `isActive` (nil uses a translucent white plate).
     var activeFill: NSColor? = nil { didSet { updateLook() } }
     /// Colour of a dot at the button's corner, nil for none: what the button stands for waits out of
     /// sight (the hand button while an open question is not before the user).
