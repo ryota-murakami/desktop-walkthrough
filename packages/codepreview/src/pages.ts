@@ -14,6 +14,9 @@ export const NOTE_PAGE = resolve(SKILL_ROOT, 'explainer/note.html')
 /** The Explainer's page template: its code links script is the other thing these specs load. */
 export const EXPLAINER_PAGE = resolve(SKILL_ROOT, 'explainer/page.html')
 
+/** The Handout's own stylesheet: after page.html's CSS, with the page's rules for a reader who asked for more contrast. */
+export const HANDOUT_CSS = resolve(SKILL_ROOT, 'packages/handout/src/controller/handout.css')
+
 /** The one list of links that dw, the HUD and the page read the same way. */
 export const LINKS_FIXTURE = resolve(SKILL_ROOT, 'fixtures/code-links/links.tsv')
 

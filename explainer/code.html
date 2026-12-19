@@ -139,20 +139,6 @@
 
   #note.val-note { color: var(--val-fg); }
   #note + #rows { margin-top: var(--note-height, 20px); }
-
-  /* System setting "Increase contrast": lift greys, hairlines, linked tint, selection and accent to match HUD */
-  @media (prefers-contrast: more) {
-    :root {
-      --muted: #b1bac4;
-      --accent: #87ebc4;
-      --accent-tint: rgba(135, 235, 196, .20);
-      --rule: rgba(240, 246, 252, .35);
-      --selection-bg: rgba(88, 166, 255, .52);
-      --val-fg: #e6edf3;
-      --val-border: rgba(255, 255, 255, .6);
-    }
-    .notice-hint { color: #e6edf3; }
-  }
 </style>
 </head>
 <body>

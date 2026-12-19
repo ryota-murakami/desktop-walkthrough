@@ -124,11 +124,6 @@
     height: 1lh;
   }
 }
-@media (prefers-contrast: more) {
-  .answers {
-    border-top: 2px solid var(--inactive);
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
   .answer-text {
     animation: answer-appear 0.2s ease-out;
