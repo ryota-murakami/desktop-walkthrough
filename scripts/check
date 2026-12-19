@@ -123,8 +123,9 @@ one_start_command() {
 # Value: protects=issue 80: the HUD and the Handout renderer are built for macOS 26, and the HUD is drawn for this Mac
 #   alone, in Dark Mode with Reduce motion and Increase contrast off; fails_when=product code checks the macOS version
 #   (#available, #unavailable, or NSGlassEffectView looked up by name) or reads Light Mode, Reduce motion or Increase
-#   contrast: by an AppKit name (a high-contrast appearance too), the AppleInterfaceStyle default, a CSS media feature,
-#   light-dark() or a color-scheme that names light;
+#   contrast: by an AppKit name (a high-contrast appearance too), the AppleInterfaceStyle default, the universalaccess
+#   defaults (reduceMotion, increaseContrast), a CSS media feature, light-dark() or a color-scheme that names light, in
+#   a file whose name is not ASCII too;
 #   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings), the tests, the
 #   files git does not track, and the forms it does not name (isOperatingSystemAtLeast, .vibrantLight)
 # ROOT: the tree to read (this repository when left out)
@@ -133,13 +134,14 @@ macos26_dark_mode_only() {
   local patterns=(-e '#(un)?available\(' -e 'NSClassFromString\("NSGlassEffectView"\)'
     -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' -e '[Aa]ccessibilityHighContrast'
     -e 'AppleInterfaceStyle' -e 'NSAppearanceNameAqua\b' -e 'prefers-(reduced-motion|contrast|color-scheme)'
-    -e 'light-dark\(' -e 'color-scheme[[:space:]]*:[^;]*\blight\b')
+    -e '\b(reduceMotion|increaseContrast)\b' -e 'light-dark\(' -e 'color-scheme[[:space:]]*:[^;]*\blight\b')
   for dir in "$root"/packages/*/src; do
     case "$dir" in */packages/handout/src) continue ;; esac
     [ -d "$dir" ] && paths+=("${dir#"$root"/}")
   done
-  # The files git tracks there: a log git ignores (.turbo) is no code
-  files=$(git -C "$root" ls-files -- "${paths[@]}") || return 1
+  # The files git tracks there: a log git ignores (.turbo) is no code. With core.quotePath off a name that is not
+  # ASCII comes as it is, not quoted, so grep can open it
+  files=$(git -C "$root" -c core.quotePath=false ls-files -- "${paths[@]}") || return 1
   # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too
   hits=$(cd "$root" && while IFS= read -r file; do
     case "$file" in

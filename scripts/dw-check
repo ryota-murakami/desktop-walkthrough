@@ -12252,9 +12252,10 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 #   fails_when=a tree with #available( or #unavailable(, with NSGlassEffectView looked up by name, or with the AppKit
 #   name, the user default or the CSS of Reduce motion, of Increase contrast or of Light Mode, passes (the appearances
 #   .aqua, NSAppearanceNameAqua and the high-contrast ones included, light-dark() and a color-scheme that names light
-#   too, in hud/, handout/, hooks/ and scripts/dw alike), or the step fails on .darkAqua, on color-scheme: dark, on the
-#   settings' names in a comment, on packages/handout, on a test (*.test.ts, *.spec.ts, *.spec.tsx), on a log git
-#   ignores or on .aqua in TS; or scripts/check no longer runs the step (added by the coverage audit of /gstack-ship);
+#   too, in hud/, handout/, hooks/ and scripts/dw alike, and in a file whose name is not ASCII), or the step fails on
+#   .darkAqua, on color-scheme: dark, on the settings' names in a comment, on packages/handout, on a test (*.test.ts,
+#   *.spec.ts, *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the step (added
+#   by the coverage audit of /gstack-ship);
 #   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own (each a git
 #   repository with its files added, as the step reads what git tracks), and over this repository; the step's run line
 #   read from scripts/check;
@@ -12264,8 +12265,9 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 # features, three tests that read media features, a log of turbo's that git ignores and a TS name that ends in .aqua),
 # and one tree for each family: the macOS version, Reduce motion, Increase contrast and Light Mode, each by its AppKit
 # name in hud/ and the last three by a CSS media feature too. The macOS version also by #unavailable in handout/ and
-# by the Liquid Glass class looked up by name; Reduce motion also in hooks/ and scripts/dw; Increase contrast also by
-# a high-contrast appearance, as a Swift name and as a string; Light Mode also by NSAppearanceNameAqua, by
+# by the Liquid Glass class looked up by name, and in a hud/ file named in Japanese; Reduce motion also in hooks/ and
+# scripts/dw, and by its universalaccess default; Increase contrast also by a high-contrast appearance, as a Swift name
+# and as a string, and by its universalaccess default; Light Mode also by NSAppearanceNameAqua, by
 # AppleInterfaceStyle in scripts/dw, by light-dark(), by a color-scheme that names light and by a read of
 # prefers-color-scheme in hooks/ that names dark
 for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
@@ -12291,14 +12293,17 @@ done
 printf '%s\n' 'if #available(macOS 26, *) { useGlass() }' >> "$scratch/dark-version/hud/Appearance.swift"
 printf '%s\n' 'let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type' > "$scratch/dark-version/hud/Bar.swift"
 printf '%s\n' 'if #unavailable(macOS 26) { exit(1) }' >> "$scratch/dark-version/handout/main.swift"
+printf '%s\n' 'if #available(macOS 27, *) { glass() }' > "$scratch/dark-version/hud/表示.swift"
 printf '%s\n' 'let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion' >> "$scratch/dark-motion/hud/Appearance.swift"
 printf '%s\n' '@media (prefers-reduced-motion: reduce) { .answers { animation: none; } }' >> "$scratch/dark-motion/packages/mirror/src/answers.css"
 printf '%s\n' "const still = matchMedia('(prefers-reduced-motion: reduce)').matches" >> "$scratch/dark-motion/hooks/mirror.ts"
 printf '%s\n' "css='@media (prefers-reduced-motion: reduce) { * { animation: none; } }'" >> "$scratch/dark-motion/scripts/dw"
+printf '%s\n' 'still=$(defaults read com.apple.universalaccess reduceMotion 2>/dev/null)' >> "$scratch/dark-motion/scripts/dw"
 printf '%s\n' 'let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast' >> "$scratch/dark-contrast/hud/Appearance.swift"
 printf '%s\n' '  @media (prefers-contrast: more) { body { color: #fff; } }' >> "$scratch/dark-contrast/explainer/page.html"
 printf '%s\n' 'let high = NSAppearance(named: .accessibilityHighContrastDarkAqua)' >> "$scratch/dark-contrast/hud/Appearance.swift"
 printf '%s\n' 'let name = NSAppearance.Name("NSAppearanceNameAccessibilityHighContrastAqua")' > "$scratch/dark-contrast/hud/Bar.swift"
+printf '%s\n' 'let strongToo = CFPreferencesCopyAppValue("increaseContrast" as CFString, "com.apple.universalaccess" as CFString)' >> "$scratch/dark-contrast/hud/Bar.swift"
 printf '%s\n' 'let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])' >> "$scratch/dark-light/hud/Appearance.swift"
 printf '%s\n' '  @media (prefers-color-scheme: light) { body { color: #000; } }' >> "$scratch/dark-light/explainer/page.html"
 printf '%s\n' 'let light = NSAppearance(named: NSAppearance.Name("NSAppearanceNameAqua"))' > "$scratch/dark-light/hud/Bar.swift"
@@ -12326,18 +12331,21 @@ if [ "$dark_clean" = "exit 0" ] \
   && [ "$dark_version" = 'handout/main.swift:3:if #unavailable(macOS 26) { exit(1) }
 hud/Appearance.swift:3:if #available(macOS 26, *) { useGlass() }
 hud/Bar.swift:1:let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type
+hud/表示.swift:1:if #available(macOS 27, *) { glass() }
 '"${dark_rule}"'
 exit 1' ] \
   && [ "$dark_motion" = 'hooks/mirror.ts:3:const still = matchMedia('"'"'(prefers-reduced-motion: reduce)'"'"').matches
 hud/Appearance.swift:3:let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 packages/mirror/src/answers.css:2:@media (prefers-reduced-motion: reduce) { .answers { animation: none; } }
 scripts/dw:3:css='"'"'@media (prefers-reduced-motion: reduce) { * { animation: none; } }'"'"'
+scripts/dw:4:still=$(defaults read com.apple.universalaccess reduceMotion 2>/dev/null)
 '"${dark_rule}"'
 exit 1' ] \
   && [ "$dark_contrast" = 'explainer/page.html:4:  @media (prefers-contrast: more) { body { color: #fff; } }
 hud/Appearance.swift:3:let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 hud/Appearance.swift:4:let high = NSAppearance(named: .accessibilityHighContrastDarkAqua)
 hud/Bar.swift:1:let name = NSAppearance.Name("NSAppearanceNameAccessibilityHighContrastAqua")
+hud/Bar.swift:2:let strongToo = CFPreferencesCopyAppValue("increaseContrast" as CFString, "com.apple.universalaccess" as CFString)
 '"${dark_rule}"'
 exit 1' ] \
   && [ "$dark_light" = 'explainer/note.html:2:  #more { background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%); }
