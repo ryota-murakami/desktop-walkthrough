@@ -424,28 +424,40 @@ else
 fi
 
 # Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
-#   one line says the program is missing, or older than its source, before the build's wait of about 30 s;
-#   fails_when=the build runs with no line before it, the line comes after the compiler, or a current program is
-#   announced too (every dw command would print it);
-#   seam=hud_build with a swiftc of the case's own that writes to standard output, which in_dw reads with standard error
-#   in one stream (the build sends the compiler's standard error to its log); no_claim=how long the real build takes
+#   one line on standard error says the program is missing, or older than its source, before the build's wait of about
+#   30 s, also when the wait is for another dw's build;
+#   fails_when=the build runs with no line before it, the line comes after the compiler or after the wait for the
+#   build's lock (a dw that waits up to 120 s on another dw's build would say nothing until it ends), the line goes to
+#   standard output (hud=$(hud_binary) would hold it with the path), or a current program is announced too (every dw
+#   command would print it);
+#   seam=hud_build's standard error appended to a file that a swiftc of the case's own appends to as well, so the file
+#   holds both in order, and its standard output in a file of its own; hold_like_another_dw holds the build's lock, with
+#   DW_LOCK_WAIT=0 so the wait gives up at once; no_claim=how long the real build takes
 build_announced() {
-  swiftc() { echo "swiftc ran"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  swiftc() { echo "swiftc ran" >> "$DW_HOME/stderr"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
   # Act: no program yet, then one older than its source, then a current one
-  hud_build || return 1
-  touch -t 200101010101 "$HUD_BIN"
-  hud_build || return 1
-  hud_build
+  { hud_build && touch -t 200101010101 "$HUD_BIN" && hud_build && hud_build; } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
 }
-DW_HOME="$scratch/build-announced" in_dw build_announced
+announced="$scratch/build-announced"
+DW_HOME="$announced" in_dw build_announced
+announced_code=$code
+# The same with no program while another dw holds the build's lock
+announced_locked="$scratch/build-announced-locked"
+mkdir -p "$announced_locked"
+holder=$(hold_like_another_dw "$announced_locked/build.lock")
+DW_LOCK_WAIT=0 DW_HOME="$announced_locked" in_dw build_announced
+kill "$holder" 2>/dev/null || true
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "dw: the HUD's program is missing: building it first (about 30 s)
+if [ "$announced_code" = 0 ] && [ "$(cat "$announced/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
 swiftc ran
 dw: the HUD's program is older than its source: building it first (about 30 s)
-swiftc ran" ]; then
-  pass "a missing or older HUD is built after one line that says so, and a current one is not announced"
+swiftc ran" ] && [ ! -s "$announced/stdout" ] \
+  && [ "$code" = 3 ] && [ "$(cat "$announced_locked/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
+dw: $announced_locked is being changed by another dw: nothing changed; run the command again" ] \
+  && [ ! -s "$announced_locked/stdout" ]; then
+  pass "a missing or older HUD is built after one line on standard error that says so, also while another dw holds the build, and a current one is not announced"
 else
-  fail "the line before a HUD build (exit $code): $out"
+  fail "the line before a HUD build (exit $announced_code, then $code with the lock held): standard error '$(cat "$announced/stderr")' / standard output '$(cat "$announced/stdout")' / with the lock held '$(cat "$announced_locked/stderr")' / '$(cat "$announced_locked/stdout")'"
 fi
 
 # Written by the coverage audit of /gstack-ship.
