@@ -436,11 +436,9 @@ build_target() {
   # Arrange: dw's own handout_renderer (in_dw stands in for it), no HUD and no renderer built yet, and a swiftc that
   # writes down what it was asked for and leaves a program
   eval "$(sed -n '/^handout_renderer() {$/,/^}$/p' "$scratch/dwlib")"
-  # Read by dw's functions sourced in in_dw: the renderer's path, and a compiler path its look for one passes
+  # Read by dw's functions sourced in in_dw: the renderer's path
   # shellcheck disable=SC2034
   HANDOUT_BIN="$DW_HOME/bin/HandoutRenderer"
-  # shellcheck disable=SC2034
-  SWIFTC_BIN=/bin/echo
   swiftc() {
     local program=other target=none previous='' argument
     case "$*" in
@@ -7243,17 +7241,9 @@ panel_renders() {
 }
 
 
-# Like dw_in, with no gh on PATH: the system's folders, and jq, perl and the git wrapper beside them
-dw_in_without_gh() {
-  local dir="$1" tool
-  shift
-  rm -rf "$cw/bin-without-gh"
-  mkdir -p "$cw/bin-without-gh"
-  cp "$cw/bin/git" "$cw/bin-without-gh/git"
-  for tool in jq perl; do ln -s "$(command -v "$tool")" "$cw/bin-without-gh/$tool"; done
-  PATH="$cw/bin-without-gh:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$cw/tmp" DW_SSH_CONFIG="$cw/ssh_config" DW_CHECK_REAL_GIT="$real_git" DW_CHECK_GIT_CALLS="$cw/git-calls" \
-    in_dw in_folder "$dir" "$@"
-}
+# "$@" with GH_BIN set to $1 after scripts/tools set it: the case names where gh is, or is not. Read by dw's code_read_gh
+# shellcheck disable=SC2034
+gh_at() { GH_BIN="$1"; shift; "$@"; }
 
 # "path=status" for each PATH the arguments after the key prefix name, in that order, each followed by a space
 statuses_of() {
@@ -7587,20 +7577,22 @@ explain_code_cases_gh() {
   local gh_endpoint="" git_blobs lacking_made lacking_before lacking_after
 
   # Value: protects=a file with no clone, or in a clone that lacks the commit, is read with gh (the contents API, prompts
-  #   off, the path and the ref percent-encoded) and kept as source gh; with neither a clone nor gh the entry is unread,
-  #   says why, and the page is shown as before;
+  #   off, the path and the ref percent-encoded) and kept as source gh; with no clone and nothing at gh's fixed path the
+  #   entry is unread and names that path (issue 80: a fixed path that is missing names itself), and the page is shown
+  #   as before;
   #   fails_when=gh is not asked, is asked with prompts on or without the ref, the clone that lacks the commit is read
-  #   anyway (git cat-file blob), or a missing gh stops the command or removes the page;
+  #   anyway (git cat-file blob), a missing gh stops the command or removes the page, or its entry does not name the
+  #   path (as "gh is not installed" did);
   #   why_new=dw made no gh call before explain_code, and no case ran without gh;
   #   seam=PATH: a gh stand-in script that answers from files (it is not GitHub's API), the git wrapper on scratch
-  #   repositories, a PATH of the system's folders with jq, perl and the wrapper for the run without gh; in_dw's no-op gate,
-  #   ensure_hud and sleep, so dw explain ends with 3 (the render is not confirmed);
-  #   no_claim=a live read of a public file (done by hand, not here), gh's own authentication, a gh in the system's folders
-  #   (the run without gh is not checked then), and what the HUD does with an unread entry;
+  #   repositories; GH_BIN set to a path where nothing is for the run without gh; in_dw's no-op gate, ensure_hud and
+  #   sleep, so dw explain ends with 3 (the render is not confirmed);
+  #   no_claim=a live read of a public file (done by hand, not here), gh's own authentication, and what the HUD does with
+  #   an unread entry;
   #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
-  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); dw_in_without_gh (a PATH of the
-  #   system's folders with jq, perl and the git wrapper only); in_dw's no-op gate, note_owner, ensure_hud,
-  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); gh_at (GH_BIN named by the
+  #   case); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor
+  #   files, no renderer, no pause)
   # Arrange (1): a link to a repository with no clone anywhere
   fresh_state
   link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
@@ -7632,23 +7624,20 @@ explain_code_cases_gh() {
   else
     fail "clone without the commit (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300) / git: $(cut -f2- "$cw/git-calls" | tr '\n' ';') / gh: $(cat "$cw/gh-calls")"
   fi
-  # Arrange (3): no clone and no gh on PATH. A gh in the system's folders would make this run another one
+  # Arrange (3): no clone, and nothing at gh's fixed path
   fresh_state
   link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
-  if PATH="/usr/bin:/bin:/usr/sbin:/sbin" command -v gh > /dev/null 2>&1; then
-    unchecked "dw explain without gh (a gh sits in the system's folders)"
+  # Act
+  dw_in "$cw/empty" gh_at "$cw/no-gh" cmd_explain "$cw/page.md"
+  # Assert (3): unread with the path named, reported, no gh asked, the page built and listed, the exit status that of an
+  # unconfirmed render
+  if [ "$code" = 3 ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = unread ] \
+    && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" reason)" = "missing $cw/no-gh (GH_BIN in scripts/tools)" ] \
+    && grep -Fxq "  - lib/Parser.php#L1-L2: missing $cw/no-gh (GH_BIN in scripts/tools)" <<< "$out" && [ ! -s "$cw/gh-calls" ] \
+    && [ -f "$DW_HOME/explain/pages/001.html" ] && [ "$(jq -r '[.pages[].n] | join(",")' "$DW_HOME/explain/index.json")" = 1 ]; then
+    pass "with no clone and nothing at gh's fixed path the entry is unread and names the path, and the page is built and listed as before"
   else
-    # Act
-    dw_in_without_gh "$cw/empty" cmd_explain "$cw/page.md"
-    # Assert (3): unread with its reason, reported, the page built and listed, the exit status that of an unconfirmed render
-    if [ "$code" = 3 ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = unread ] \
-      && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" reason)" = "no local clone, and gh is not installed" ] \
-      && grep -Fxq "  - lib/Parser.php#L1-L2: no local clone, and gh is not installed" <<< "$out" \
-      && [ -f "$DW_HOME/explain/pages/001.html" ] && [ "$(jq -r '[.pages[].n] | join(",")' "$DW_HOME/explain/index.json")" = 1 ]; then
-      pass "with no clone and no gh the entry is unread and says so, and the page is built and listed as before"
-    else
-      fail "no clone, no gh (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
-    fi
+    fail "no clone, nothing at gh's path (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
   fi
 
   # Value: protects=a clone made with a filter (git clone --filter=blob:none), which holds a commit without all its files, is
@@ -18628,7 +18617,9 @@ exec node "$@"
 NODE
 chmod +x "$debug_dir/logged-node"
 : > "$debug_dir/node-arguments"; : > "$debug_dir/chrome/requests.jsonl"
-debug_with_logged_node() { find_node() { printf '%s' "$debug_dir/logged-node"; }; "$@"; }
+# Read by dw's debug_node
+# shellcheck disable=SC2034
+debug_with_logged_node() { NODE_BIN="$debug_dir/logged-node"; "$@"; }
 # Act
 DW_HOME="$debug_home" in_dw debug_stand_ins debug_with_logged_node cmd_debug cookie SID --url http://localhost:8080 <<< 'value-s7d'
 from_input="$code:$out"

@@ -714,9 +714,6 @@ publish_line_end_offset() {
   [ ! -e "$2" ] && [ ! -L "$2" ]
 }
 
-# The debugger uses the Node executable in scripts/tools.
-find_node() { [ -x "$NODE_BIN" ] && printf '%s' "$NODE_BIN"; }
-
 # The agent CLI/app can restart under the same session (model or effort change, update) with a new pid.
 # Record the current one so the HUD follows it instead of quitting with the old process.
 note_owner() {
@@ -3903,7 +3900,6 @@ code_ssh_host_is_github() {
   case "$host" in ''|-*|*[[:space:]]*) return 1 ;; esac
   lower=$(printf '%s' "$host" | LC_ALL=C tr 'A-Z' 'a-z')
   if [ "$lower" = github.com ] || [ "$lower" = ssh.github.com ]; then return 0; fi
-  [ -x "$SSH_BIN" ] || return 1
   if [ -n "${DW_SSH_CONFIG:-}" ]; then
     resolved=$(ssh -F "$DW_SSH_CONFIG" -G "$host" 2>/dev/null | awk 'tolower($1) == "hostname" { print tolower($2); exit }')
   else
@@ -4099,15 +4095,14 @@ code_read_gh() {
   if [ -n "${CODE_GH_STOPPED:-}" ]; then
     CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0
   fi
-  if [ ! -x "$GH_BIN" ]; then
-    CODE_STATUS=unread; CODE_REASON="no local clone, and gh is not installed"; return 0
-  fi
   # Every segment of the path and the ref percent-encoded: the endpoint holds nothing but what they name
   endpoint="repos/$(printf '%s' "$owner" | code_encode)/$(printf '%s' "$repo" | code_encode)/contents/$(printf '%s' "$path" | code_encode)?ref=$(printf '%s' "$ref" | code_encode)"
   code_limited "$(code_wait)" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com "$GH_BIN" api "$endpoint" > "$out" 2> "$err" < /dev/null
   case $? in
     0) ;;
     124) CODE_GH_STOPPED=1; CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0 ;;
+    # env found no program at the fixed path: say which path, as dw go and dw doctor do
+    127) CODE_STATUS=unread; CODE_REASON="missing $GH_BIN (GH_BIN in scripts/tools)"; return 0 ;;
     *)
       # GitHub's default contents media type returns HTTP 403 with code "too_large" for blobs over 1 MiB
       if jq -e '(.errors // []) | any(.code == "too_large")' "$out" >/dev/null 2>&1 \
@@ -5727,14 +5722,13 @@ cmd_code() {
 DEBUG_DIST="$SKILL_DIR/packages/debug/dist/debug.mjs"
 DEBUG_HOME="$DW_HOME/debug"
 
-# Node 22 or newer, which dw debug runs on: prints its path; status 1 when there is none
+# The Node of scripts/tools when it runs and is 22 or newer, which dw debug needs: prints its path; status 1 otherwise
 debug_node() {
-  local node major
-  node=$(find_node) || return 1
-  major=$("$node" -p 'process.versions.node.split(".")[0]' 2>/dev/null) || return 1
+  local major
+  major=$("$NODE_BIN" -p 'process.versions.node.split(".")[0]' 2>/dev/null) || return 1
   case "$major" in ''|*[!0-9]*) return 1 ;; esac
   [ "$major" -ge 22 ] || return 1
-  printf '%s' "$node"
+  printf '%s' "$NODE_BIN"
 }
 
 # Run one subcommand of packages/debug with the state folder it keeps. Its lines (or its JSON) are on
@@ -7426,7 +7420,6 @@ handout_renderer() {
   if [ -x "$HANDOUT_BIN" ] && [ -z "$(find "$SKILL_DIR/handout" -name '*.swift' -newer "$HANDOUT_BIN" 2>/dev/null | head -1)" ]; then
     return 0
   fi
-  [ -x "$SWIFTC_BIN" ] || return 1
   (
     mkdir -p "$DW_HOME/locks" "$DW_HOME/bin"
     hold_lock "$DW_HOME/locks/handout-build.lock" 9 120 2>/dev/null || exit 1
@@ -7871,7 +7864,7 @@ doctor_installs() {
   local own other dir older plugins
   own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
   # A stalled plugin list must not delay the remaining checks.
-  if [ -x "$CLAUDE_BIN" ] && plugins=$(code_limited 5 "$CLAUDE_BIN" plugin list --json </dev/null 2>/dev/null); then
+  if plugins=$(code_limited 5 "$CLAUDE_BIN" plugin list --json </dev/null 2>/dev/null); then
     # Claude Code reads a local marketplace in place, even with an older version in its cache.
     dir=$(jq -r '
       first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
