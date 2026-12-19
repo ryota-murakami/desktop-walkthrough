@@ -12206,21 +12206,26 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 #   contrast again;
 #   fails_when=a tree with #available(, or with the AppKit name or the CSS media feature of Reduce motion, of Increase
 #   contrast or of Light Mode, passes, or the step fails on .darkAqua, on the settings' names in a comment, on
-#   packages/handout or on a spec;
-#   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own, and over this
-#   repository;
+#   packages/handout, on a spec, on a log git ignores or on .aqua in TS;
+#   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own (each a git
+#   repository with its files added, as the step reads what git tracks), and over this repository;
 #   no_claim=how the HUD looks in Dark Mode (scripts/hud-unit and the acting check)
 # Arrange: a tree as the rule wants it (Dark Aqua by name, the settings named in a comment, the Handout's own media
-# features and a spec that reads them), and one tree for each family: the macOS version, Reduce motion, Increase
-# contrast and Light Mode, each by its AppKit name in hud/ and the last three by a CSS media feature too
+# features, a spec that reads them, a log of turbo's that git ignores and a TS name that ends in .aqua), and one tree
+# for each family: the macOS version, Reduce motion, Increase contrast and Light Mode, each by its AppKit name in hud/
+# and the last three by a CSS media feature too
 for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
-  mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud" "$scratch/$tree/explainer" \
+  mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud/.turbo" "$scratch/$tree/explainer" \
     "$scratch/$tree/packages/mirror/src" "$scratch/$tree/packages/handout/src"
+  printf '%s\n' '.turbo/' > "$scratch/$tree/.gitignore"
   printf '%s\n' '#!/bin/bash' 'echo dw' > "$scratch/$tree/scripts/dw"
   printf '%s\n' '// Dark Aqua alone: Reduce motion and Increase contrast stay off on this Mac' \
     'app.appearance = NSAppearance(named: .darkAqua)' > "$scratch/$tree/hud/Appearance.swift"
+  printf '%s\n' 'Appearance.swift:3:7: note: if #available(macOS 27, *) {' > "$scratch/$tree/hud/.turbo/turbo-typecheck.log"
   printf '%s\n' '<style>' '  :root { color-scheme: dark; }' '</style>' > "$scratch/$tree/explainer/page.html"
   printf '%s\n' '.answers { border-top: 1px solid var(--subtle); }' > "$scratch/$tree/packages/mirror/src/answers.css"
+  printf '%s\n' "export const palette = { aqua: '#00c8c8' }" 'export const accent = palette.aqua' \
+    > "$scratch/$tree/packages/mirror/src/colors.ts"
   printf '%s\n' '@media (prefers-contrast: more) { .panel { border-color: #fff; } }' \
     '@media (prefers-reduced-motion: reduce) { .progress > i { transition: none; } }' > "$scratch/$tree/packages/handout/src/handout.css"
   printf '%s\n' 'const readers = /@media \(prefers-contrast: more\)/' > "$scratch/$tree/packages/mirror/src/answers.spec.ts"
@@ -12232,6 +12237,10 @@ printf '%s\n' 'let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreas
 printf '%s\n' '  @media (prefers-contrast: more) { body { color: #fff; } }' >> "$scratch/dark-contrast/explainer/page.html"
 printf '%s\n' 'let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])' >> "$scratch/dark-light/hud/Appearance.swift"
 printf '%s\n' '  @media (prefers-color-scheme: light) { body { color: #000; } }' >> "$scratch/dark-light/explainer/page.html"
+# Each tree a git repository with its files added, the log left out by .gitignore
+for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
+  gitx -C "$scratch/$tree" init -q . && gitx -C "$scratch/$tree" add -A
+done
 # Act
 dark_clean=$(dark_lint "$scratch/dark-clean")
 dark_version=$(dark_lint "$scratch/dark-version")
@@ -12249,16 +12258,16 @@ exit 1' ] \
 packages/mirror/src/answers.css:2:@media (prefers-reduced-motion: reduce) { .answers { animation: none; } }
 '"${dark_rule}"'
 exit 1' ] \
-  && [ "$dark_contrast" = 'hud/Appearance.swift:3:let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-explainer/page.html:4:  @media (prefers-contrast: more) { body { color: #fff; } }
+  && [ "$dark_contrast" = 'explainer/page.html:4:  @media (prefers-contrast: more) { body { color: #fff; } }
+hud/Appearance.swift:3:let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 '"${dark_rule}"'
 exit 1' ] \
-  && [ "$dark_light" = 'hud/Appearance.swift:3:let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
-explainer/page.html:4:  @media (prefers-color-scheme: light) { body { color: #000; } }
+  && [ "$dark_light" = 'explainer/page.html:4:  @media (prefers-color-scheme: light) { body { color: #000; } }
+hud/Appearance.swift:3:let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
 '"${dark_rule}"'
 exit 1' ] \
   && [ "$dark_here" = "exit 0" ]; then
-  pass "scripts/check passes a tree drawn for Dark Mode alone, the Handout's media features and a spec, and names each line that checks the macOS version or reads Light Mode, Reduce motion or Increase contrast"
+  pass "scripts/check passes a tree drawn for Dark Mode alone with the Handout's media features, a spec, a log git ignores and .aqua in TS, and names each line that checks the macOS version or reads Light Mode, Reduce motion or Increase contrast"
 else
   fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / this repository '$dark_here'"
 fi

@@ -123,20 +123,28 @@ one_start_command() {
 # Value: protects=issue 80: the HUD is built for macOS 26 and drawn for this Mac alone, in Dark Mode with Reduce motion
 #   and Increase contrast off; fails_when=product code checks the macOS version (#available) or reads Light Mode, Reduce
 #   motion or Increase contrast, by its AppKit name or its CSS media feature;
-#   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings) and the tests
+#   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings), the tests and
+#   the files git does not track
 # ROOT: the tree to read (this repository when left out)
 macos26_dark_mode_only() {
-  local root="${1:-.}" paths=(scripts/dw hooks hud explainer) dir hits
+  local root="${1:-.}" paths=(scripts/dw hooks hud explainer) dir files file hits
+  local patterns=(-e '#available\(' -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)'
+    -e 'prefers-(reduced-motion|contrast|color-scheme)' -e 'NSAppearanceNameAqua\b')
   for dir in "$root"/packages/*/src; do
     case "$dir" in */packages/handout/src) continue ;; esac
     [ -d "$dir" ] && paths+=("${dir#"$root"/}")
   done
-  hits=$(cd "$root" && grep -rnE --exclude='*.test.ts' --exclude='*.spec.ts' --exclude='*.spec.tsx' \
-    -e '#available\(' \
-    -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' \
-    -e 'prefers-(reduced-motion|contrast|color-scheme)' \
-    -e '\.aqua\b|NSAppearanceNameAqua\b' \
-    "${paths[@]}" 2>/dev/null)
+  # The files git tracks there: a log git ignores (.turbo) is no code
+  files=$(git -C "$root" ls-files -- "${paths[@]}") || return 1
+  # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too
+  hits=$(cd "$root" && while IFS= read -r file; do
+    case "$file" in
+      (''|*.test.ts|*.spec.ts|*.spec.tsx) ;;
+      # .aqua is Light Mode's appearance in Swift; in TS or CSS a name can end in it (palette.aqua)
+      (*.swift) grep -HnE "${patterns[@]}" -e '\.aqua\b' "$file" ;;
+      (*) grep -HnE "${patterns[@]}" "$file" ;;
+    esac
+  done <<< "$files")
   [ -n "$hits" ] || return 0
   printf '%s\n' "$hits"
   echo "The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Reduce motion and Increase contrast off (references/this-mac.md)"
