@@ -642,8 +642,8 @@ test('an unknown word in the effort file sends a walkthrough step at medium', ()
 })
 
 // Value: protects=a person's Prompt that quotes the first line of the Rules message stays a human Prompt in the Mirror;
-//   fails_when=buildRow tells the Rules message from a Prompt by its words, as the removed Antigravity reader did
-//   with isRulesMessage, and drops or relabels the person's question;
+//   fails_when=buildRow drops or relabels a Prompt because it begins with the Rules message's first line (a match on
+//   the first words alone);
 //   no_claim=how the terminal draws the Rules row itself (the Bridge appends it under its own name)
 test('a question that quotes the Rules message stays in the Mirror as a human Prompt', () => {
   // Arrange
