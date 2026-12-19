@@ -12194,6 +12194,75 @@ else
   fail "one_start_command: clean '$start_clean' / dw start listed '$start_listed' / dw resume named '$resume_named' / dw start in a fenced block '$start_fenced' / dw start chained in a code span '$start_chained' / this repository '$start_here'"
 fi
 
+echo "== scripts/check: only this Mac: macOS 26 and Dark Mode only (issue 80)"
+# macos26_dark_mode_only cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
+dark_lint() {
+  # shellcheck source=/dev/null
+  (source "$scratch/dark-mode-only.sh" && macos26_dark_mode_only "$1" 2>&1; printf 'exit %s' "$?")
+}
+sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mode-only.sh"
+# Value: protects=issue 80: the HUD is built for macOS 26 and drawn for this Mac alone (Dark Mode, Reduce motion and
+#   Increase contrast off): no product code checks the macOS version or reads Light Mode, Reduce motion or Increase
+#   contrast again;
+#   fails_when=a tree with #available(, or with the AppKit name or the CSS media feature of Reduce motion, of Increase
+#   contrast or of Light Mode, passes, or the step fails on .darkAqua, on the settings' names in a comment, on
+#   packages/handout or on a spec;
+#   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own, and over this
+#   repository;
+#   no_claim=how the HUD looks in Dark Mode (scripts/hud-unit and the acting check)
+# Arrange: a tree as the rule wants it (Dark Aqua by name, the settings named in a comment, the Handout's own media
+# features and a spec that reads them), and one tree for each family: the macOS version, Reduce motion, Increase
+# contrast and Light Mode, each by its AppKit name in hud/ and the last three by a CSS media feature too
+for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
+  mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud" "$scratch/$tree/explainer" \
+    "$scratch/$tree/packages/mirror/src" "$scratch/$tree/packages/handout/src"
+  printf '%s\n' '#!/bin/bash' 'echo dw' > "$scratch/$tree/scripts/dw"
+  printf '%s\n' '// Dark Aqua alone: Reduce motion and Increase contrast stay off on this Mac' \
+    'app.appearance = NSAppearance(named: .darkAqua)' > "$scratch/$tree/hud/Appearance.swift"
+  printf '%s\n' '<style>' '  :root { color-scheme: dark; }' '</style>' > "$scratch/$tree/explainer/page.html"
+  printf '%s\n' '.answers { border-top: 1px solid var(--subtle); }' > "$scratch/$tree/packages/mirror/src/answers.css"
+  printf '%s\n' '@media (prefers-contrast: more) { .panel { border-color: #fff; } }' \
+    '@media (prefers-reduced-motion: reduce) { .progress > i { transition: none; } }' > "$scratch/$tree/packages/handout/src/handout.css"
+  printf '%s\n' 'const readers = /@media \(prefers-contrast: more\)/' > "$scratch/$tree/packages/mirror/src/answers.spec.ts"
+done
+printf '%s\n' 'if #available(macOS 26, *) { useGlass() }' >> "$scratch/dark-version/hud/Appearance.swift"
+printf '%s\n' 'let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion' >> "$scratch/dark-motion/hud/Appearance.swift"
+printf '%s\n' '@media (prefers-reduced-motion: reduce) { .answers { animation: none; } }' >> "$scratch/dark-motion/packages/mirror/src/answers.css"
+printf '%s\n' 'let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast' >> "$scratch/dark-contrast/hud/Appearance.swift"
+printf '%s\n' '  @media (prefers-contrast: more) { body { color: #fff; } }' >> "$scratch/dark-contrast/explainer/page.html"
+printf '%s\n' 'let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])' >> "$scratch/dark-light/hud/Appearance.swift"
+printf '%s\n' '  @media (prefers-color-scheme: light) { body { color: #000; } }' >> "$scratch/dark-light/explainer/page.html"
+# Act
+dark_clean=$(dark_lint "$scratch/dark-clean")
+dark_version=$(dark_lint "$scratch/dark-version")
+dark_motion=$(dark_lint "$scratch/dark-motion")
+dark_contrast=$(dark_lint "$scratch/dark-contrast")
+dark_light=$(dark_lint "$scratch/dark-light")
+dark_here=$(dark_lint .)
+# Assert
+dark_rule="The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Reduce motion and Increase contrast off (references/this-mac.md)"
+if [ "$dark_clean" = "exit 0" ] \
+  && [ "$dark_version" = 'hud/Appearance.swift:3:if #available(macOS 26, *) { useGlass() }
+'"${dark_rule}"'
+exit 1' ] \
+  && [ "$dark_motion" = 'hud/Appearance.swift:3:let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+packages/mirror/src/answers.css:2:@media (prefers-reduced-motion: reduce) { .answers { animation: none; } }
+'"${dark_rule}"'
+exit 1' ] \
+  && [ "$dark_contrast" = 'hud/Appearance.swift:3:let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+explainer/page.html:4:  @media (prefers-contrast: more) { body { color: #fff; } }
+'"${dark_rule}"'
+exit 1' ] \
+  && [ "$dark_light" = 'hud/Appearance.swift:3:let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+explainer/page.html:4:  @media (prefers-color-scheme: light) { body { color: #000; } }
+'"${dark_rule}"'
+exit 1' ] \
+  && [ "$dark_here" = "exit 0" ]; then
+  pass "scripts/check passes a tree drawn for Dark Mode alone, the Handout's media features and a spec, and names each line that checks the macOS version or reads Light Mode, Reduce motion or Increase contrast"
+else
+  fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / this repository '$dark_here'"
+fi
+
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
 # Value: protects=issue 80: dw go is the one start command an agent is given: no message of dw names dw start or dw resume
 #   as a command to run;

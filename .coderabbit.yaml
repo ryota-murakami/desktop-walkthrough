@@ -71,6 +71,12 @@ reviews:
         Pause's Handout form. Flag a credential-shaped literal in any file, also in a test:
         tests build such values at run time (`'a1B2c3D4'.repeat(2)`).
 
+        Look: the HUD draws for this Mac alone, on macOS 26 or later in Dark Mode with Reduce
+        motion and Increase contrast off. Do not ask for Light Mode, Reduce motion, Increase
+        contrast or an older macOS: flag code that adds one (scripts/check fails on it in the step
+        "only this Mac: macOS 26 and Dark Mode only"). A Handout keeps its readers' settings
+        (packages/handout).
+
         Tests: many tests carry a `Value:` comment with `protects=`, `fails_when=` and
         `no_claim=`. It is wanted: do not ask to shorten or remove it. Where a test has one, check
         it against the test: flag a test that would still pass on the failure `fails_when` names.

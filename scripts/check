@@ -120,6 +120,29 @@ one_start_command() {
   fi
 }
 
+# Value: protects=issue 80: the HUD is built for macOS 26 and drawn for this Mac alone, in Dark Mode with Reduce motion
+#   and Increase contrast off; fails_when=product code checks the macOS version (#available) or reads Light Mode, Reduce
+#   motion or Increase contrast, by its AppKit name or its CSS media feature;
+#   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings) and the tests
+# ROOT: the tree to read (this repository when left out)
+macos26_dark_mode_only() {
+  local root="${1:-.}" paths=(scripts/dw hooks hud explainer) dir hits
+  for dir in "$root"/packages/*/src; do
+    case "$dir" in */packages/handout/src) continue ;; esac
+    [ -d "$dir" ] && paths+=("${dir#"$root"/}")
+  done
+  hits=$(cd "$root" && grep -rnE --exclude='*.test.ts' --exclude='*.spec.ts' --exclude='*.spec.tsx' \
+    -e '#available\(' \
+    -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' \
+    -e 'prefers-(reduced-motion|contrast|color-scheme)' \
+    -e '\.aqua\b|NSAppearanceNameAqua\b' \
+    "${paths[@]}" 2>/dev/null)
+  [ -n "$hits" ] || return 0
+  printf '%s\n' "$hits"
+  echo "The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Reduce motion and Increase contrast off (references/this-mac.md)"
+  return 1
+}
+
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
   perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
@@ -638,6 +661,7 @@ run "bash syntax (/bin/bash 3.2)" bash_syntax
 run "only this Mac: use the fixed paths in scripts/tools" fixed_tools
 run "only this Mac: one display" one_display
 run "only this Mac: dw go is the one start command the rule files name" one_start_command
+run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only
 if command -v shellcheck >/dev/null 2>&1; then
   run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check
 else
