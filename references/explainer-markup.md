@@ -18,7 +18,7 @@ Pointing at text highlights what it names in the diagram and dims the rest:
 
 ## Images
 
-Prepare screenshots and verify links before showing a page (delegate to subagents while the user reads when slow).
+Prepare screenshots and verify links before showing a page, yourself: no subagent prepares a page.
 - Store each picture in the record's `images/`, copy it to `<state>/explain/images/` (make the folder first: `mkdir -p`), and embed with `<img src="../images/<file>" alt="…" width="860">` (the HUD reads pictures only under `<state>/explain/`, and the same relative path works in Handout).
 - Give any replaced picture a new file name (the panel goes on showing a picture it has loaded under the old one), show the page again, then look at the HUD itself before you say it is done: `$DW front <window> && $DW explain --show`, and a `screencapture` of the panel. A look at the page in another browser shows nothing about the HUD.
 
