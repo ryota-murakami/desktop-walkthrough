@@ -77,7 +77,8 @@ one_display() {
 }
 
 # Value: protects=issue 80: dw go is the one start command a walkthrough's agent is given; fails_when=a rule file
-#   shows dw start or dw resume as a command to run; no_claim=the two inner commands themselves (dw go runs them)
+#   shows dw start or dw resume as a command to run, in a code span or as a line of a fenced block;
+#   no_claim=the two inner commands themselves (dw go runs them)
 # ROOT: the tree to read (this repository when left out). A file under ~ is not the plugin's and is not read
 one_start_command() {
   local root="${1:-.}" name file rest hits found=0
@@ -85,7 +86,13 @@ one_start_command() {
     case "$name" in ''|'#'*) continue ;; esac
     case "$file" in '~'*) continue ;; esac
     [ -f "$root/$file" ] || continue
-    hits=$(grep -nE '`(\$DW|dw) (start|resume)([ `]|$)' "$root/$file") || continue
+    # A fenced block shows its lines as commands without a code span: read it by the command alone
+    hits=$(awk '
+      /^[[:space:]]*(```|~~~)/ { fenced = !fenced; next }
+      fenced && /(^|[^[:alnum:]_-])(\$DW|dw) (start|resume)([[:space:]]|$)/ { print FNR ":" $0; next }
+      !fenced && /`(\$DW|dw) (start|resume)([ `]|$)/ { print FNR ":" $0 }
+    ' "$root/$file")
+    [ -n "$hits" ] || continue
     # Each line under its file's name, as grep prints several files
     printf '%s\n' "$hits" | sed "s|^|$file:|"
     found=1
