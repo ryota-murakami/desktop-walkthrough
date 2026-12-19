@@ -28,7 +28,7 @@ SessionStart runs `scripts/dw build --background` to compile the HUD and fetch t
 
 ### Status bar, Prompt card & Key display
 
-Default Layout bar (Light/Dark, Liquid Glass, Menu bar item), Prompt cards (parked hover/click + notifications), and Key display.
+Default Layout bar (Dark Mode, Liquid Glass, Menu bar item), Prompt cards (parked hover/click + notifications), and Key display.
 
 ![HUD overview](docs/images/hud-overview.jpg)
 

@@ -4,6 +4,7 @@ The skill is used on one machine by one person, so what was learned about that m
 
 ## Screen and shell
 
+- macOS 27.3, in Dark Mode. Reduce motion and Increase contrast are off (System Settings → Accessibility → Display). The HUD draws for this alone and reads neither setting.
 - One display, 1728 × 1117 points (Retina 2x). The Dock hides itself.
 - The display has a notch (built-in Liquid Retina XDR, 3456 × 2234): x 771.5–956.5 points, 32 points high (`NSScreen.safeAreaInsets.top`, `auxiliaryTopLeftArea`, `auxiliaryTopRightArea`). The user keeps the status bar directly under the menu bar, across the whole screen (Default Layout); a screenshot does not show the notch, so judge by coordinates.
 - Terminal.app opens `fish`. `dw term` installs its exit-status hook for it.
