@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import { actionRefusal, actsOnAnApp, simpleCommands, startsAWalkthrough } from './commands'
-import { isRulesMessage, parseRulesList, parseRulesRecord, rulePath, rulesFor, rulesMessage, rulesState } from './rules'
+import { parseRulesList, parseRulesRecord, rulePath, rulesMessage } from './rules'
 
-// Value: protects=issue 101: the message the bridges hand to the agent holds every rule file whole, each under the
+// Value: protects=issue 101: the Rules message holds every Rule file whole, each under the
 //   line that names it, in the list's order, between the plugin's own first and last line;
 //   fails_when=a file is cut, two files change places, a file's line names another file, or the last line counts
 //   wrongly;
@@ -61,38 +61,15 @@ test('a rule file that could not be read is named in the message, and the others
   })
 })
 
-// Value: protects=issue 101: a text is taken for the rules message only when it begins as the message does and ends
-//   with its last line, so the Mirror hides the message a bridge handed over and nothing a person wrote;
-//   fails_when=a person's prompt that begins with the message's first words (a question about that line) is taken
-//   for the message and dropped from the Mirror (CodeRabbit on the pull request), or the message itself is not
-//   recognised, with every file or with one missing;
-//   no_claim=that the Antigravity bridge asks this function (packages/agy-bridge's bridge.spec.ts)
-test('the rules message is told from a prompt of the person that begins with its first words', () => {
-  // Arrange
-  const whole = rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }]).text
-  const withOneMissing = rulesMessage([
-    { file: { name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' }, text: undefined },
-    { file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' },
-  ]).text
-  const question = '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. What does this line mean?'
-
-  // Act
-  const answers = [isRulesMessage(whole), isRulesMessage(withOneMissing), isRulesMessage(question), isRulesMessage('次へ')]
-
-  // Assert
-  expect(answers).toEqual([true, true, false, false])
-})
-
-// Value: protects=issue 101: scripts/rules is read as it is written: a name, a path and the harness of a file one
-//   harness alone is given, with comments and blank lines passed over;
-//   fails_when=a comment line becomes a rule file, a file loses its harness, or the order changes;
+// Value: protects=issue 101: the Bridge reads the names and paths from scripts/rules in order.
+//   fails_when=a comment or a name without a path becomes a Rule file, or the order changes.
 //   no_claim=that scripts/dw reads the same list the same way (scripts/dw-check)
-test('the list of rule files is read line by line: a name, a path and a harness, comments passed over', () => {
+test('the Bridge reads Rule files in order and skips comments, blank lines and names without paths', () => {
   // Arrange
   const list = [
     '# The rule files of a walkthrough',
     'skill                SKILL.md',
-    'antigravity          references/antigravity.md                        antigravity',
+    'hud                  references/hud.md',
     '',
     'notes                ~/.config/desktop-walkthrough/notes.md   # private',
     'nameonly',
@@ -104,53 +81,41 @@ test('the list of rule files is read line by line: a name, a path and a harness,
   // Assert
   expect(files).toEqual([
     { name: 'skill', path: 'SKILL.md' },
-    { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' },
+    { name: 'hud', path: 'references/hud.md' },
     { name: 'notes', path: '~/.config/desktop-walkthrough/notes.md' },
   ])
 })
 
-// Value: protects=issue 101: references/antigravity.md is handed to an Antigravity agent and to no other, and a
-//   path of the list is found under the home folder or under the plugin's folder;
-//   fails_when=a Claude Code agent is handed Antigravity's file, Antigravity is not, or ~ is read as a folder
-//   named "~" inside the plugin;
+// Value: protects=issue 101: Rule files resolve under the plugin or the home folder.
+//   fails_when=the Bridge reads ~ as a folder inside the plugin.
 //   no_claim=that the files exist there (dw doctor)
-test('a file for Antigravity alone goes to Antigravity only, and a path under ~ is under the home folder', () => {
+test('the Bridge reads guides from the plugin and private notes from the home folder', () => {
   // Arrange
-  const files = parseRulesList('skill SKILL.md\nantigravity references/antigravity.md antigravity\nnotes ~/.config/desktop-walkthrough/notes.md\n')
+  const files = parseRulesList('skill SKILL.md\nhud references/hud.md\nnotes ~/.config/desktop-walkthrough/notes.md\n')
 
   // Act
-  const forClaude = rulesFor(files, 'claude').map((file) => file.name)
-  const forAntigravity = rulesFor(files, 'antigravity').map((file) => file.name)
   const paths = files.map((file) => rulePath(file, '/plugin', '/Users/owner'))
 
   // Assert
-  expect(forClaude).toEqual(['skill', 'notes'])
-  expect(forAntigravity).toEqual(['skill', 'antigravity', 'notes'])
   expect(paths).toEqual([
     '/plugin/SKILL.md',
-    '/plugin/references/antigravity.md',
+    '/plugin/references/hud.md',
     '/Users/owner/.config/desktop-walkthrough/notes.md',
   ])
 })
 
-// Value: protects=issue 101: bridge/rules.json is the one memory of a hand-over: its own session reads its state,
-//   and another session's record, a broken file and no file all mean that nothing was handed over;
-//   fails_when=a session takes another session's hand-over for its own (it would act without the rules), or a
-//   broken record stops the bridge;
-//   no_claim=when the bridge writes the record (hooks/register.test.ts)
-test('a record of another session, a broken record and no record count as nothing handed over', () => {
+// Value: protects=issue 101: the Bridge reads older records and keeps the Row when present.
+//   fails_when=a broken record counts as a Hand-over or a valid record loses its Row.
+//   no_claim=when a Session can reuse the record (hooks/register.test.ts)
+test('a Hand-over survives unknown fields and a missing Row id, while a broken record counts as no Hand-over', () => {
   // Arrange
-  const written = '{"session":"sess-1","state":"in force","at":1700000000000,"why":"compaction","files":[{"name":"hud","chars":10}],"missing":["notes"]}'
+  const written = '{"session":"sess-1","state":"in force","at":1700000000000,"why":"compaction","files":[{"name":"hud","chars":10}],"missing":["notes"],"row":"row-1","extra":2}'
 
   // Act
   const record = parseRulesRecord(written)
-  const states = [
-    rulesState(record, 'sess-1'),
-    rulesState(record, 'sess-2'),
-    rulesState(parseRulesRecord('{"session":"sess-1","state":"read"'), 'sess-1'),
-    rulesState(parseRulesRecord('{"session":"sess-1","state":"read","at":1}'), 'sess-1'),
-    rulesState(undefined, 'sess-1'),
-  ]
+  const earlier = parseRulesRecord('{"session":"sess-1","state":"handed","at":1700000000000}')
+  const truncated = parseRulesRecord('{"session":"sess-1","state":"read"')
+  const invalid = parseRulesRecord('{"session":"sess-1","state":"read","at":1}')
 
   // Assert
   expect(record).toEqual({
@@ -160,8 +125,11 @@ test('a record of another session, a broken record and no record count as nothin
     why: 'compaction',
     files: [{ name: 'hud', chars: 10 }],
     missing: ['notes'],
+    row: 'row-1',
   })
-  expect(states).toEqual(['in force', 'none', 'none', 'none', 'none'])
+  expect(earlier).toEqual({ session: 'sess-1', state: 'handed', at: 1700000000000, why: 'start', files: [], missing: [] })
+  expect(truncated).toBeUndefined()
+  expect(invalid).toBeUndefined()
 })
 
 // Value: protects=issue 101: the rules hold the commands that act on another app and never the ones that begin or

@@ -2,11 +2,9 @@
  * A shell command of a walkthrough, read the way the shell reads it: which program each simple command runs, and
  * with which words.
  *
- * Why it is a file of its own: both bridges decide from a command's text whether it acts on another app (and so
- * waits while the user types). A pattern over the raw text took words inside a quoted sentence for a command
- * (`dw say "use dw press next"` waited) and missed a program called by its path (`/opt/homebrew/bin/agent-desktop`).
- * The Claude Code hooks (register.ts) and the Antigravity bridge (packages/agy-bridge, which bundles this file at
- * build time) read commands with the one scanner here, so both follow one rule.
+ * Claude Code's `tool.call` hook needs to know whether the command acts on another app while the user
+ * types. Matching the raw text held quoted examples (`dw say "use dw press next"`) and missed programs
+ * called by path (`/opt/homebrew/bin/agent-desktop`).
  */
 
 /** One simple shell command, as the quote-aware scanner found it. */
@@ -839,13 +837,13 @@ function namesAgentDesktop(word: string): boolean {
 }
 
 /** True when the program's word runs `dw`: by its name, by its path, or by the manual's `$DW` / `${DW}`. */
-export function isDwExecutable(cmd: SimpleCommand): boolean {
+function isDwExecutable(cmd: SimpleCommand): boolean {
   if (cmd.exeSingleQuoted) return baseName(cmd.exe) === 'dw'
   return namesDw(cmd.exe)
 }
 
 /** True when the program's word runs `agent-desktop`, by its name or by its path. */
-export function isAgentDesktopExecutable(cmd: SimpleCommand): boolean {
+function isAgentDesktopExecutable(cmd: SimpleCommand): boolean {
   return namesAgentDesktop(cmd.exe)
 }
 
@@ -1293,7 +1291,7 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
 }
 
 /**
- * Both Bridges check the owner's shell command after Stop and before dispatch. Looping a GUI action
+ * The Bridge checks the owner's shell command after Stop and before dispatch. Looping a GUI action
  * or discarding dw output hides failures such as the paste that stayed in the Name Box (#136).
  *
  * @returns How to retry, or undefined when the call can proceed. Never echo command arguments.
@@ -1317,7 +1315,7 @@ export function actionRefusal(command: string): string | undefined {
  * (`dw say`), a page (`dw explain`), a Note (`dw note`) and even a file written into the record folder waited while
  * the user typed, and the answer to their question was not shown (issue 96; 41 s and 7 s of a 64 s wait measured
  * on 2026-12-16). What only shows something on the HUD takes no keyboard and does not wait.
- * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`, before a command runs.
+ * The `tool.call` hook in register.ts checks this before a command runs.
  *
  * @param command - The command's text.
  * @returns
@@ -1345,11 +1343,11 @@ export function waitsWhileTyping(command: string): boolean {
 /**
  * True for a shell command that acts on another app: what the rules of a walkthrough must be in force for.
  *
- * Why it exists: the bridges hand the rules of a walkthrough to the agent as a message (issue 101), and a command
+ * The Bridge sends the Rules message to the agent (issue 101), and a command
  * that acts is held until the request that carries that message was sent. {@link waitsWhileTyping} also holds the
  * commands that begin or end a walkthrough (`dw start`, `dw resume`, `dw end`, `dw clear`): those must run without
  * the rules, or a walkthrough could neither begin nor be closed.
- * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`, before a command runs.
+ * The `tool.call` hook in register.ts checks this before a command runs.
  *
  * @param command - The command's text.
  * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough.
@@ -1372,8 +1370,8 @@ export function actsOnAnApp(command: string): boolean {
  * True for a shell command that begins a walkthrough: `dw go`, `dw start` or `dw resume` among its simple commands.
  *
  * Why it exists: the session that runs it becomes the walkthrough's owner inside that call, so a command that acts
- * in the same call is checked before anyone owns the walkthrough. The bridges refuse the two together.
- * Called by the `tool.call` hook of register.ts and by the Antigravity bridge's `PreToolUse`.
+ * in the same call is checked before anyone owns the walkthrough. The `tool.call` hook in register.ts
+ * refuses the two together.
  *
  * @param command - The command's text.
  * @returns True when one of its simple commands is `dw go`, `dw start` or `dw resume`, also behind a program that runs the

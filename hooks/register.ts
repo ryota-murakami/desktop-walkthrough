@@ -8,7 +8,6 @@ import {
   parseRulesList,
   rulePath,
   rulesFailedLine,
-  rulesFor,
   rulesHandedLine,
   rulesMessage,
   rulesOwnCallLine,
@@ -45,8 +44,7 @@ import {
  * - `bridge/state.json`    mod → HUD, dw  `{ busy, turnId, stopped, sessionId, at, tools, rules }`; `rules: true` tells
  *                                    `dw start` that this Bridge hands the rules of a walkthrough over (issue 101)
  * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row }`
- *                                    (rulesRecord.ts keeps it; `dw rules` and `dw start` read it; on Antigravity its
- *                                    bridge writes the same file, and `bridge/rules-failed.json` beside it)
+ *                                    (rulesRecord.ts keeps it for `dw rules` and `dw start`)
  * - `bridge/inbox.jsonl`   HUD → mod  `{"at": ms, "text": "..."}` lines typed in the HUD's message box, and `{"at": ms, "text": "...", "card": true}`
  *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
  * - `bridge/control.jsonl` HUD → mod  `{"at": ms, "cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
@@ -355,7 +353,7 @@ function appendError($: EngineInterface, errorPath: string, message: string): Pr
 async function composeRules($: EngineInterface): Promise<RulesMessage> {
   const home = (await $.env.get('HOME')) ?? ''
   const root = $.plugin.root
-  const files = rulesFor(parseRulesList(String(await $.fs.read(`${root}/scripts/rules`))), 'claude')
+  const files = parseRulesList(String(await $.fs.read(`${root}/scripts/rules`)))
   const texts: RuleText[] = []
   for (const file of files) {
     let text: string | undefined

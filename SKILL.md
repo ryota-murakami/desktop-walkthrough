@@ -1,6 +1,6 @@
 ---
 name: desktop-walkthrough
-description: Only Work with Claude Code and Antigravity.
+description: Only Work with Claude Code.
 argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 ---
 
@@ -8,7 +8,7 @@ argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 
 The user watches the screen, not the chat. Every action is visible, announced before it happens, and checked after. GUI primitives come from the `agent-desktop` skill; this skill adds the HUD, the safety checks and the rhythm.
 
-`DW` is `scripts/dw` in this plugin's folder (`${CLAUDE_PLUGIN_ROOT}` on Claude Code, `~/.gemini/config/plugins/desktop-walkthrough` on Antigravity); `references/` is in the same folder. `$DW` with no arguments lists every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot. On Antigravity, read `references/antigravity.md` before anything else.
+`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`, and `references/` is `${CLAUDE_PLUGIN_ROOT}/references/`. Run `$DW` without arguments to list every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot.
 
 Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. Only during a running walkthrough, ask with `$DW act "実演用のウィンドウを閉じます"` before retrying a close that needs approval. After `$DW end` or a HUD quit, tell the user they can close the remaining windows in Terminal. Wait for a new walkthrough request before starting again. Report the result and stop.
 
@@ -24,7 +24,7 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
 | Mirror | the conversation, Answers area and Input box | nothing: the bridge fills it |
 
-- **Whose turn.** During a demonstration the bar shows `Claude using Mac`, `Antigravity using Mac` or the compact mark, a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
+- **Whose turn.** During a demonstration the bar shows `Claude using Mac` or the compact mark, a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
 - **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
 - **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD stays hidden and keeps running, and `dw` notes when output is out of sight: leave it hidden and mention urgent prompts in chat.
@@ -77,7 +77,7 @@ Use one selection and Note per idea. Move both as you go. A new Note or page rep
 
 **Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. The note then shows the steps so far above its text, the current one highlighted, and the user presses an earlier step to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
 
-**Answer on the HUD.** In Claude Code the Mirror's Answers area shows your text. Answer a question in text first, in two to five sentences, before any command. Start with what you understood. If you must check something, say what, then check it. Give the verified result in text before waiting again. Include what you did or declined and why, and link each Issue or PR by number and exact title in Markdown, e.g. `[Issue #127 Status bar](https://example.org/issues/127)`. A line on the bar alone is too short. In Antigravity show the answer in a Note with `$DW note <answer.md> --keep`.
+**Answer on the HUD.** In Claude Code the Mirror's Answers area shows your text. Answer a question in text first, in two to five sentences, before any command. Start with what you understood. If you must check something, say what, then check it. Give the verified result in text before waiting again. Include what you did or declined and why, and link each Issue or PR by number and exact title in Markdown, e.g. `[Issue #127 Status bar](https://example.org/issues/127)`. A line on the bar alone is too short.
 
 For code questions, save the pasted lines. Announce the file, get `$DW act` approval, run `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>`, then `$DW act --end`. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
 

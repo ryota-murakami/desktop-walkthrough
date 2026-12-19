@@ -93,6 +93,6 @@ A paused server holds its request, and what stands in front of it gives up after
 
 ## What it leaves behind
 
-- `~/.local/state/desktop-walkthrough/debug/`: the sessions' state, removed by `dw debug end`. The Claude Code plugin and the Antigravity plugin share it: update them together.
+- `~/.local/state/desktop-walkthrough/debug/`: the sessions' state, removed by `dw debug end`.
 - In a project where `dw debug end` did not run: `.idea/runConfigurations/dw_debug_page.xml`. Run `dw debug end`: it removes the file as dw wrote it and keeps one the user changed. dw removes only the breakpoints it set.
 - The Pauses' pictures are in the record's `images/`.

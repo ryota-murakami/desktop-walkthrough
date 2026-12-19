@@ -378,9 +378,9 @@ test('a lock left by a killed command is taken over, by one command at a time', 
   expect(fs.existsSync(path.join(dir, 'state.lock'))).toBe(false)
 }, 20_000)
 
-// Value: protects=#59 row 18: a state folder says which format its files have, and a copy of dw that finds a higher one refuses the folder with the reason and what to do (update this copy; dw doctor names the copies that differ): the Claude Code and the Antigravity copies share the folder;
-//   fails_when=an older copy reads records a newer one wrote as if it knew them: it fails on a field it does not expect, or writes the record back without what the newer copy needs;
-//   no_claim=a copy older than this one (it knows no format file, and is named by dw doctor alone)
+// Value: protects=#59 row 18: dw debug writes the format it uses and asks for an update before reading a newer one.
+//   fails_when=an older dw reads a newer session and could drop fields when it saves it.
+//   no_claim=versions of dw that predate the format file
 test('a state folder a newer dw wrote is refused, and this copy says its own format in the folder', () => {
   // Arrange
   new DebugState(dir).updateSession('fe', () => SESSION)
@@ -401,7 +401,7 @@ test('a state folder a newer dw wrote is refused, and this copy says its own for
   expect(String(failure)).toContain(
     'was written by a newer desktop-walkthrough (format 3, this copy reads up to 2)',
   )
-  expect(String(failure)).toContain('update this copy (dw doctor names the copies that differ)')
+  expect(String(failure)).toContain('update desktop-walkthrough before opening this session')
 })
 
 // Value: protects=#59 row 9: a lock is taken over when its holder is gone in any of the three ways a kill leaves behind: the folder left empty (killed between removing a dead holder's entry and placing its own, or between the two steps of a release), a holder whose pid no process has, and a holder whose pid another program has by now (its start differs from the one in the entry); no folder is left that only a person can remove;

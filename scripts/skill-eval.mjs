@@ -4,8 +4,8 @@
 // fail with the new one.
 //
 // What the Claude is given is what a walkthrough's agent has with that copy (issue 101):
-// - a copy with scripts/rules: the rules message its bridges hand over after dw start (SKILL.md and every rule
-//   file of the list, whole), built by the copy's own hooks/rules.ts for the question's harness. It has no tool.
+// - a copy with scripts/rules: the rules message its Bridge hands over after dw start (SKILL.md and every rule
+//   file of the list, whole), built by the copy's own hooks/rules.ts. It has no tool.
 //   A question marked "before_start" is about what happens before dw start: it gets SKILL.md alone.
 // - a copy without scripts/rules (the manual before issue 101): SKILL.md, references/ and GLOSSARY.md as files,
 //   and tools to read them: it chooses what to read, as an agent then had to.
@@ -137,12 +137,12 @@ function ask(cwd, prompt, model, given) {
 /**
  * What a walkthrough's agent has with a copy of the manual whose rules the plugin hands over (issue 101).
  *
- * The rules message is built by the copy's own hooks/rules.ts from its own scripts/rules, as its bridges build it:
+ * The rules message is built by the copy's own hooks/rules.ts from its own scripts/rules, as its Bridge builds it:
  * so the evaluation reads the list, the order and the message's wording of the copy it judges. A path under ~ (the
  * private notes, the agent-desktop skill) is read from this Mac.
  *
  * @param skillDir - The copy of the manual (a checkout).
- * @returns For a task, the text its Claude is given: the rules message of the task's harness, or SKILL.md alone
+ * @returns For a task, the text its Claude is given: the Claude Code rules message, or SKILL.md alone
  *   for a task about what happens before `dw start`.
  */
 async function handedTexts(skillDir) {
@@ -153,13 +153,12 @@ async function handedTexts(skillDir) {
     throw new Error(`${skillDir}/hooks/rules.ts could not be loaded (it takes a Node that runs TypeScript: 22.18, 23.6 or newer)`, { cause: error })
   }
   const list = rules.parseRulesList(readFileSync(path.join(skillDir, 'scripts/rules'), 'utf8'))
-  const messageFor = (harness) => rules.rulesMessage(rules.rulesFor(list, harness).map((file) => {
+  const message = rules.rulesMessage(list.map((file) => {
     const at = rules.rulePath(file, skillDir, os.homedir())
     return { file, text: existsSync(at) ? readFileSync(at, 'utf8') : undefined }
   })).text
-  const byHarness = { claude: messageFor('claude'), antigravity: messageFor('antigravity') }
   const manual = `The skill's manual (SKILL.md), which you have before \`dw start\` has run:\n\n${readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')}`
-  return (task) => (task.before_start ? manual : byHarness[task.harness ?? 'claude'])
+  return (task) => (task.before_start ? manual : message)
 }
 
 /**

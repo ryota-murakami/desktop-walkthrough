@@ -2780,8 +2780,8 @@ var DebugState = class {
 		fs.renameSync(staged, target);
 	}
 	/**
-	* Refuses a state folder a newer copy of dw wrote: its records may hold what this copy would misread
-	* or write back without. The Claude Code and the Antigravity copies share the folder.
+	* Check the format before reading or writing a Debug session. An older dw could misread
+	* a field or drop it on the next write.
 	*
 	* @throws {@link DebugError} `DEBUG_STATE` naming the folder's format and this copy's.
 	*/
@@ -2794,7 +2794,7 @@ var DebugState = class {
 		} catch {
 			return;
 		}
-		if (Number.isSafeInteger(written) && written > 2) throw new DebugError("DEBUG_STATE", `${this.dir} was written by a newer desktop-walkthrough (format ${written}, this copy reads up to 2): update this copy (dw doctor names the copies that differ)`);
+		if (Number.isSafeInteger(written) && written > 2) throw new DebugError("DEBUG_STATE", `${this.dir} was written by a newer desktop-walkthrough (format ${written}, this copy reads up to 2): update desktop-walkthrough before opening this session`);
 	}
 	/**
 	* Waits for `state.lock` and takes it. A lock whose holder is gone (killed while it held the lock, or

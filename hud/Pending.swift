@@ -34,8 +34,6 @@ let bridgeAckPath = "\(bridgeDir)/ack"
 /// Written by the Claude Code Bridge after it gave a HUD message up (five tries): `{"kind": "inbox-failed", "at",
 /// "text", "card"}`. A file of its own: the ack of the message behind it would write over it at once (issue 126).
 let bridgeInboxFailedPath = "\(bridgeDir)/inbox-failed.json"
-/// Active harness written by `scripts/dw start` (`"claude"` or `"antigravity"`).
-let bridgeHarnessPath = "\(bridgeDir)/harness"
 /// Rewritten by the bridge mod at every tool call of the owning session: the agent is doing something.
 let toolAtPath = "\(bridgeDir)/tool-at"
 
@@ -253,7 +251,7 @@ extension HUD {
         if let notSent = notSentStatus() { return notSent }
         guard let pending = pendingInput, pending.done == nil, pending.route != .stop else { return nil }
         if pending.delivered != nil {
-            return ("tray.and.arrow.down.fill", .labelColor, NavigationRule.delivered(pending.label, app: agentIdentity.app))
+            return ("tray.and.arrow.down.fill", .labelColor, NavigationRule.delivered(pending.label))
         }
         // Long on its way: the session is probably busy with something that cannot be interrupted
         if Date().timeIntervalSince(pending.at) > 20 {
@@ -294,39 +292,20 @@ extension HUD {
         let stageBefore = (pending.delivered != nil, pending.done != nil)
 
         if pending.delivered == nil {
-            let harness = (try? String(contentsOfFile: bridgeHarnessPath, encoding: .utf8))?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let isAntigravity = harness == "antigravity"
             let taken: Bool
             switch pending.route {
             // The waiting process takes the answer file away when it has read it
             case .answer: taken = !askAnswersOut.contains { pending.id.belongsToAnswer($0.cardID) }
-            // Only the Bridge's ack of a message proves that it handed the line over, on both harnesses, and only
-            // an ack that says the Bridge has read through this very line. The feed gets rows for other reasons
-            // (the conversation's own, and the row of a delivery that was given up), and a new row was once taken
-            // for the delivery: the bar said that a dropped message had arrived (issue 126)
+            // A feed row can also report a failed delivery. Only the inbox ack proves the Bridge took this line.
             case .message:
                 taken = BridgeAckRule.matches(
                     ackData: messageAck?.data,
                     ackMtime: messageAck?.mtime,
                     since: pending.at,
-                    expectedKind: BridgeAckRule.expectedAckKind(isStop: false),
                     through: pending.inboxEnd
                 )
-            // Under Antigravity, transcript sync rewrites feed.jsonl on every tool call, so only a matching
-            // bridge/ack proves that a stop was taken; Claude Code keeps the feed's row of the stop as well
-            case .stop:
-                if isAntigravity {
-                    let ack = readFileSnapshot(bridgeAckPath)
-                    taken = BridgeAckRule.matches(
-                        ackData: ack?.data,
-                        ackMtime: ack?.mtime,
-                        since: pending.at,
-                        expectedKind: BridgeAckRule.expectedAckKind(isStop: true)
-                    ) || modBusy == false
-                } else {
-                    taken = written(bridgeAckPath) || written(feedPath) || modBusy == false
-                }
+            // The Bridge can report Stop in the feed or ack file. An idle Session has already stopped.
+            case .stop: taken = written(bridgeAckPath) || written(feedPath) || modBusy == false
             }
             if taken { pending.delivered = now }
         }

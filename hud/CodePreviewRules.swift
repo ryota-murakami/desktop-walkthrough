@@ -248,7 +248,6 @@ struct CodeEditor {
         CodeEditor(name: "Zed", bundleID: "dev.zed.Zed", launcher: .zed),
         CodeEditor(name: "Cursor", bundleID: "com.todesktop.230313mzl4w4u92", launcher: .goto("cursor")),
         CodeEditor(name: "Devin Desktop", bundleID: "com.exafunction.windsurf", launcher: .goto("devin-desktop")),
-        CodeEditor(name: "Antigravity IDE", bundleID: "com.google.antigravity-ide", launcher: .goto("antigravity-ide")),
         CodeEditor(name: "WebStorm", bundleID: "com.jetbrains.WebStorm", launcher: .jetBrains("webstorm")),
         CodeEditor(name: "PhpStorm", bundleID: "com.jetbrains.PhpStorm", launcher: .jetBrains("phpstorm")),
     ]

@@ -619,7 +619,7 @@ extension HUD {
         statusIcon.symbolConfiguration = .init(pointSize: label.font.pointSize, weight: .semibold)
         // Measure the wider of the two plates so neither acting nor preparing ever overflows the slot,
         // and keep the stop button, icon buttons and status line clear of any display notch
-        preparingLabel.showPreparing(agent: agentIdentity.label, shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
+        preparingLabel.showPreparing(shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
         let plate = Double(max(actingLabel.plateWidth, preparingLabel.plateWidth))
         let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate,
                                           hasAskButton: !askButton.isHidden, notches: notchRects())
@@ -1175,10 +1175,9 @@ extension HUD {
             // A question already tells VoiceOver the agent is waiting. An older card can stay
             // open through another turn, whose handoff still needs its own announcement.
             if !announcedQuestion {
-                pendingGiveBack = (ActingRule.givesBackLine(for: agentIdentity.label), actingClock() + ActingRule.giveBackDelay)
+                pendingGiveBack = (ActingRule.givesBackLine, actingClock() + ActingRule.giveBackDelay)
             }
-        } else if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine,
-                                                   agent: agentIdentity.label, hudHidden: false) {
+        } else if let line = ActingRule.spokenLine(before: lastHandoff, after: handoff, modeLine: modeLine) {
             // A takeover or mode change supersedes any delayed give-back still waiting
             pendingGiveBack = nil
             announce(line)

@@ -1,16 +1,10 @@
 /**
- * The rules of a walkthrough as one message (issue 101).
+ * The Rules message for a Walkthrough (issue 101).
  *
- * Why it exists: a rule file the agent must choose to read is skipped, and what `dw` prints can be piped away or
- * arrive as a preview. Only the harness can put a text into the agent's context for certain, so the plugin's two
- * bridges hand every rule file to the agent as a message. This module holds what both of them share: the list's
- * reader, the message's text, the record of a hand-over and the lines the agent reads when a command is held.
- * It reads no file itself: each bridge reads with its own harness's means and passes the texts in.
- * Called by hooks/register.ts (Claude Code) and by packages/agy-bridge (Antigravity), which bundles it.
+ * An agent might skip a Rule file or see only a preview of a command's output. The Bridge hands
+ * it every file in one message at startup and after compaction. hooks/register.ts reads the files
+ * and calls this module to build the message and explain why a command has to wait.
  */
-
-/** The harness an agent runs in. */
-export type Harness = 'claude' | 'antigravity'
 
 /** One line of `scripts/rules`: a rule file, by the name the message gives it. */
 export interface RuleFile {
@@ -18,8 +12,6 @@ export interface RuleFile {
   name: string
   /** The path as the list writes it: of the plugin's folder, or under `~`. */
   path: string
-  /** Set for a file one harness alone is given. */
-  harness?: Harness
 }
 
 /** A rule file and its text; `text` is undefined for a file that could not be read. */
@@ -43,9 +35,9 @@ export interface RulesMessage {
  *
  * `start`: the session began or took up a walkthrough. `before acting`: a command that acts came first.
  * `compaction`: the conversation was compacted. `lost`: the conversation no longer held them (a rewind, a restart
- * that lost the waiting message). `age`: an older version of the Antigravity bridge renewed on a timer.
+ * that lost the waiting message).
  */
-export type RulesWhy = 'start' | 'before acting' | 'compaction' | 'lost' | 'age'
+export type RulesWhy = 'start' | 'before acting' | 'compaction' | 'lost'
 
 /**
  * Where the rules of a session stand.
@@ -55,7 +47,7 @@ export type RulesWhy = 'start' | 'before acting' | 'compaction' | 'lost' | 'age'
  */
 export type RulesState = 'none' | 'handed' | 'in force'
 
-/** `bridge/rules.json`: the one memory of a hand-over. Only a bridge writes it; `dw` and the checks read it. */
+/** The Bridge writes the latest Hand-over to `bridge/rules.json` for `dw` and the checks. */
 export interface RulesRecord {
   /** The session the message was handed to. */
   session: string
@@ -65,75 +57,35 @@ export interface RulesRecord {
   why: RulesWhy
   files: { name: string; chars: number }[]
   missing: string[]
-  /** Claude Code: the id of the appended row, by which the Bridge asks the conversation where the row stands. */
+  /** The Bridge looks up this Row in the conversation to check whether a request carried it. */
   row?: string
-  /** Antigravity: the latest completed CHECKPOINT covered by this hand-over. */
-  checkpoint?: number
-  /** Antigravity: created_at in milliseconds, when supplied, to distinguish a reused step_index. */
-  checkpointAt?: number
 }
 
 /** How the rules message begins. */
 const RULES_MESSAGE_START = '[desktop-walkthrough] The rules of this walkthrough'
 
-/** The rules message's last line. */
-const RULES_MESSAGE_END = /\n\[desktop-walkthrough\] End of the rules: \d+ files?\.\s*$/
-
-/**
- * True for a text that is the rules message a bridge handed over: its first words and its last line, both.
- *
- * Why both: a person's own prompt may begin with the message's first words (a question about that very line), and
- * a bridge that hid every such text from the Mirror hid the person's prompt. Called by the Antigravity bridge's
- * transcript reader, which shows no row for the message.
- *
- * @param text - A user message of the conversation.
- * @returns True when the text begins as the rules message does and ends with its last line.
- *
- * @example
- * isRulesMessage(rulesMessage(texts).text)                                         // => true
- * isRulesMessage('[desktop-walkthrough] The rules of this walkthrough: what is this line?') // => false
- */
-export function isRulesMessage(text: string): boolean {
-  return text.startsWith(`${RULES_MESSAGE_START}, handed to you by the plugin.`) && RULES_MESSAGE_END.test(text)
-}
-
 /** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
 export const RULES_FAILURE_LIMIT = 3
 
 /**
- * Read `scripts/rules`.
+ * Read `scripts/rules` when the Bridge prepares the Rules message.
  *
- * @param list - The file's text: one rule file a line, as `<name> <path> [<harness>]`; `#` begins a comment.
+ * @param list - Each line gives a name and a path. A `#` starts a comment.
  * @returns The rule files in the list's order. A line without a path is passed over.
  *
  * @example
- * parseRulesList('skill SKILL.md\nantigravity references/antigravity.md antigravity\n')
- * // => [{ name: 'skill', path: 'SKILL.md' }, { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' }]
+ * parseRulesList('skill SKILL.md\nhud references/hud.md\n')
+ * // => [{ name: 'skill', path: 'SKILL.md' }, { name: 'hud', path: 'references/hud.md' }]
  */
 export function parseRulesList(list: string): RuleFile[] {
   const files: RuleFile[] = []
   for (const line of list.split('\n')) {
-    const [name, path, harness] = line.replace(/#.*$/, '').trim().split(/\s+/)
-    // A blank line, a comment, or a name without its path
-    if (name === undefined || name === '' || path === undefined) continue
-    files.push(harness === 'antigravity' || harness === 'claude' ? { name, path, harness } : { name, path })
+    const [name, path] = line.replace(/#.*$/, '').trim().split(/\s+/)
+    // Skip comments, blank lines and names without a path.
+    if (!name || !path) continue
+    files.push({ name, path })
   }
   return files
-}
-
-/**
- * The rule files one harness is given.
- *
- * @param files - Every file of the list.
- * @param harness - The harness the agent runs in.
- * @returns The files without those another harness alone is given.
- *
- * @example
- * rulesFor([{ name: 'skill', path: 'SKILL.md' }, { name: 'antigravity', path: 'references/antigravity.md', harness: 'antigravity' }], 'claude')
- * // => [{ name: 'skill', path: 'SKILL.md' }]
- */
-export function rulesFor(files: readonly RuleFile[], harness: Harness): RuleFile[] {
-  return files.filter((file) => file.harness === undefined || file.harness === harness)
 }
 
 /**
@@ -191,23 +143,6 @@ export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
   return { text: parts.join('\n\n'), files, missing }
 }
 
-/**
- * Where a session's rules stand, from the record on disk.
- *
- * @param record - `bridge/rules.json` as it was read, or undefined when there is none or it cannot be read.
- * @param session - The session that asks.
- * @returns
- * - The record's state, for the session the record names
- * - `none` for another session's record and for no record
- *
- * @example
- * rulesState({ session: 'a', state: 'handed', at: 1, why: 'start', files: [], missing: [] }, 'a') // => 'handed'
- * rulesState({ session: 'a', state: 'handed', at: 1, why: 'start', files: [], missing: [] }, 'b') // => 'none'
- */
-export function rulesState(record: RulesRecord | undefined, session: string): RulesState {
-  return record !== undefined && record.session === session ? record.state : 'none'
-}
-
 /** True for a value that is one entry of a record's `files`. */
 function isFileEntry(value: unknown): value is RulesRecord['files'][number] {
   return (
@@ -218,7 +153,7 @@ function isFileEntry(value: unknown): value is RulesRecord['files'][number] {
 
 /** True for a value that is a {@link RulesWhy}. */
 function isRulesWhy(value: unknown): value is RulesWhy {
-  return value === 'start' || value === 'before acting' || value === 'compaction' || value === 'lost' || value === 'age'
+  return value === 'start' || value === 'before acting' || value === 'compaction' || value === 'lost'
 }
 
 /**
@@ -251,12 +186,6 @@ export function parseRulesRecord(text: string): RulesRecord | undefined {
     why: 'why' in value && isRulesWhy(value.why) ? value.why : 'start',
     files: 'files' in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
     missing: 'missing' in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === 'string') : [],
-    ...('checkpoint' in value && typeof value.checkpoint === 'number' && Number.isSafeInteger(value.checkpoint) && value.checkpoint >= 0
-      ? { checkpoint: value.checkpoint }
-      : {}),
-    ...('checkpointAt' in value && typeof value.checkpointAt === 'number' && Number.isFinite(value.checkpointAt)
-      ? { checkpointAt: value.checkpointAt }
-      : {}),
     ...('row' in value && typeof value.row === 'string' ? { row: value.row } : {}),
   }
 }
@@ -264,7 +193,7 @@ export function parseRulesRecord(text: string): RulesRecord | undefined {
 /**
  * The answer to a command that acts and is held: the rules were handed over just now, or wait for the next request.
  *
- * @param plugin - The plugin's name, as the harness shows it.
+ * @param plugin - The plugin's name in Claude Code.
  * @returns The line.
  *
  * @example
@@ -316,22 +245,6 @@ export function rulesSubagentLine(plugin: string): string {
  */
 export function rulesRetryLine(plugin: string, reason: string): string {
   return `${plugin}: the rules of this walkthrough could not be handed to you yet (${reason}). Run this command again.`
-}
-
-/**
- * The answer to a command that acts when a bridge can neither hand the rules over nor remember that it tried: it
- * cannot tell the agent once and then let the commands run, so the commands stay held and the person is asked.
- *
- * @param plugin - The plugin's name.
- * @param reason - What cannot be written.
- * @returns The line.
- *
- * @example
- * rulesBlockedLine('desktop-walkthrough', 'EISDIR: illegal operation on a directory')
- * // => 'desktop-walkthrough: the plugin cannot hand you the rules of this walkthrough, and cannot keep count of its tries (EISDIR: illegal operation on a directory). Do not act: tell the user that the state folder of desktop-walkthrough cannot be written.'
- */
-export function rulesBlockedLine(plugin: string, reason: string): string {
-  return `${plugin}: the plugin cannot hand you the rules of this walkthrough, and cannot keep count of its tries (${reason}). Do not act: tell the user that the state folder of desktop-walkthrough cannot be written.`
 }
 
 /**

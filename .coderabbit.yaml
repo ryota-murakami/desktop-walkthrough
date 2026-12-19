@@ -43,7 +43,7 @@ reviews:
   path_instructions:
     - path: '**'
       instructions: |
-        This repository is desktop-walkthrough: a plugin for Claude Code and for Antigravity that
+        This repository is desktop-walkthrough: a plugin for Claude Code that
         lets an agent show its work on a Mac. It has one user, ryotamurakami, on one Mac: do not
         ask for support of other users, other machines or other setups. Its parts:
         - SKILL.md: the manual the agent follows. For this product it is code.
@@ -145,12 +145,12 @@ reviews:
       instructions: |
         TypeScript, ESM, strict. A walkthrough runs without node_modules: what ships is the committed
         bundle of each package (packages/mirror/dist/index.html, packages/handout/dist/*,
-        packages/agy-bridge/dist/bridge.mjs, packages/debug/dist/debug.mjs).
-        - A change to the sources of packages/mirror, packages/handout, packages/agy-bridge,
+        packages/debug/dist/debug.mjs).
+        - A change to the sources of packages/mirror, packages/handout,
           packages/debug or packages/protocol must come with the rebuilt bundle. The bundles are
           filtered from this review: look at the pull request's list of changed files, and flag a
           source change with no bundle change.
-        - The bundles of agy-bridge and debug run on Node 22 with nothing installed. Flag an
+        - The debug bundle runs on Node 22 with nothing installed. Flag an
           import that the bundler leaves for run time.
 
     - path: 'packages/debug/**'
@@ -179,10 +179,8 @@ reviews:
 
     - path: '{SKILL.md,skills/**}'
       instructions: |
-        SKILL.md is the manual an agent follows in Claude Code and in Antigravity
+        SKILL.md is the manual an agent follows in Claude Code
         (skills/desktop-walkthrough/SKILL.md is its symlink). Review it as code.
-        - It must stay at or under 24,000 bytes: Antigravity refuses a longer one. When a change
-          adds text, say what could move to a file in references/.
         - Every command, flag and file it names must exist as written in scripts/dw.
         - It is written to an agent: flag a step the agent cannot carry out, a step that
           depends on something the manual does not say, and two steps that contradict each other.
@@ -195,9 +193,9 @@ reviews:
         references/this-mac.md, references/pitfalls.md and references/incidents.md except for
         facts the diff changes: they are notes of what was seen.
 
-    - path: '{.claude-plugin/**,.antigravity-plugin/**,hooks.json}'
+    - path: '{.claude-plugin/**,hooks/hooks.json}'
       instructions: |
-        Plugin manifests for Claude Code and Antigravity. Every path a manifest names must exist
+        Plugin manifests for Claude Code. Every path a manifest names must exist
         in the repository. A hook added here runs on every matching event of the user's session:
         say what it costs when it does nothing.
 
@@ -215,7 +213,5 @@ knowledge_base:
         applyTo: packages/handout/**,handout/**,scripts/handout-check
       - files: references/explainer-markup.md
         applyTo: explainer/**,packages/codepreview/**,scripts/dw
-      - files: references/antigravity.md
-        applyTo: packages/agy-bridge/**,scripts/agy-hook,hooks.json,.antigravity-plugin/**
       - files: references/records.md
         applyTo: scripts/dw,scripts/dw-check

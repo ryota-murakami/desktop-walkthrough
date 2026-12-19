@@ -3,9 +3,9 @@
   "owner": {
     "name": "Ryota Murakami"
   },
-  "description": "Narrated macOS desktop walkthrough plugin for Claude Code and Antigravity (Gemini)",
+  "description": "Narrated macOS desktop walkthrough plugin for Claude Code",
   "metadata": {
-    "description": "Narrated macOS desktop walkthrough plugin for Claude Code and Antigravity (Gemini)"
+    "description": "Narrated macOS desktop walkthrough plugin for Claude Code"
   },
   "plugins": [
     {

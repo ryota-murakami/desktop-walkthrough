@@ -128,6 +128,23 @@ test('shows Read as the number of lines and Grep as the number of files found', 
   expect(grepText).toBe('⏺Search(pattern: "foo", path: "src")  ⎿  Found 1 file (ctrl+o to expand)')
 })
 
+test('shortens home paths in Read, Edit and Write titles and keeps the requested pages', () => {
+  // Arrange
+  const read = tool('r', 'Read', { file_path: '/Users/dev/project/guide.pdf', pages: '10-12' })
+  const edit = tool('e', 'Edit', { file_path: '/Users/dev/project/app.ts', old_string: 'x', new_string: 'y' })
+  const write = tool('w', 'Write', { file_path: '/Users/dev/project/new.ts', content: 'export {}' })
+
+  // Act
+  const titles = [read, edit, write].map((row) => draw(row).text)
+
+  // Assert
+  expect(titles).toEqual([
+    '⏺Read(~/project/guide.pdf · pages 10-12)',
+    '⏺Update(~/project/app.ts)',
+    '⏺Write(~/project/new.ts)',
+  ])
+})
+
 test('shows an Edit as added and removed line counts with numbered diff rows', () => {
   // Arrange
   const patch = [
@@ -204,6 +221,19 @@ test('draws nothing for the todo, tool search and task tools', () => {
   expect(texts).toEqual(['', '', ''])
 })
 
+test('keeps AskUserQuestion hidden while it waits for an answer', () => {
+  // Arrange
+  const input = { questions: [{ question: 'Which format?' }] }
+  const waiting = tool('q', 'AskUserQuestion', input, undefined, { isRunning: true })
+  const withoutResult = tool('q', 'AskUserQuestion', input)
+
+  // Act
+  const texts = [waiting, withoutResult].map((row) => draw(row).text)
+
+  // Assert
+  expect(texts).toEqual(['', ''])
+})
+
 test('shows an answered question as a bullet row with one dim line per answer', () => {
   // Arrange
   const row = tool(
@@ -218,6 +248,24 @@ test('shows an answered question as a bullet row with one dim line per answer', 
 
   // Assert
   expect(text).toBe("⏺Answered Claude's questions:  ⎿  · Which format? → YAML")
+})
+
+test('shows the WebSearch query and the Agent type and description in their titles', () => {
+  // Arrange
+  const search = tool('s', 'WebSearch', { query: 'SwiftUI NSPanel' })
+  const agent = tool('a', 'Agent', {
+    subagent_type: 'Explore',
+    description: 'Find the HUD layout rules',
+    prompt: 'Read the Swift files and list the relevant functions.',
+  })
+
+  // Act
+  const searchTitle = draw(search).text
+  const agentTitle = draw(agent).text
+
+  // Assert
+  expect(searchTitle).toBe('⏺Web Search("SwiftUI NSPanel")')
+  expect(agentTitle).toBe('⏺Explore(Find the HUD layout rules)')
 })
 
 test('names an MCP call after its server and tool and lists its arguments', () => {
@@ -240,6 +288,17 @@ test('shows a tool the terminal has no name for as its name with its arguments',
 
   // Assert
   expect(text).toBe('⏺FrobnicateTool(target: "alpha")')
+})
+
+test('keeps a saved tool name, its arguments and its result visible after support ends', () => {
+  // Arrange
+  const row = tool('legacy', 'saved_action', { task: 'Build' }, { result: 'Done' })
+
+  // Act
+  const { text } = draw(row)
+
+  // Assert
+  expect(text).toBe('⏺saved_action(task: "Build")  ⎿  Done')
 })
 
 test('folds finished searches and reads into one dim line', () => {
@@ -388,94 +447,4 @@ test('draws nothing for a call whose input has not arrived yet', () => {
 
   // Assert
   expect(text).toBe('')
-})
-
-test('formats Antigravity run_command with command summary', () => {
-  // Value: protects=Mirror shows readable Run(<cmd>) titles for Antigravity shell calls; fails_when=run_command falls back to raw key:value JSON; no_claim=shell output clipping
-  // Arrange
-  const row = tool('agy-run', 'run_command', { CommandLine: 'pnpm test', WaitMsBeforeAsync: 5000 })
-
-  // Act
-  const { text } = draw(row)
-
-  // Assert
-  expect(text).toBe('⏺Run(pnpm test)')
-})
-
-test('formats Antigravity read_file with display path and line range', () => {
-  // Value: protects=Mirror shows concise Read(path · range) for Antigravity read_file calls including EndLine-only ranges; fails_when=Path or line range is omitted or raw object is dumped; no_claim=file content body rendering
-  // Arrange
-  const readRow = tool('agy-read', 'read_file', {
-    Path: '/Users/dev/project/src/app.ts',
-    StartLine: 10,
-    EndLine: 40,
-  })
-  const startOnly = tool('agy-read-start', 'read_file', {
-    Path: '/Users/dev/project/src/app.ts',
-    StartLine: 25,
-  })
-  const endOnly = tool('agy-read-end', 'read_file', {
-    Path: '/Users/dev/project/src/app.ts',
-    EndLine: 40,
-  })
-
-  // Act & Assert
-  expect(draw(readRow).text).toBe('⏺Read(~/project/src/app.ts · L10-40)')
-  expect(draw(startOnly).text).toBe('⏺Read(~/project/src/app.ts · L25+)')
-  expect(draw(endOnly).text).toBe('⏺Read(~/project/src/app.ts · through L40)')
-})
-
-test('formats Antigravity edit_file and write_file with display paths', () => {
-  // Value: protects=Mirror shows Update/Write titles for Antigravity file edits and writes; fails_when=Path is omitted or raw tool names appear; no_claim=diff body rendering
-  // Arrange
-  const editRow = tool('agy-edit', 'edit_file', { Path: '/Users/dev/project/src/app.ts' })
-  const writeRow = tool('agy-write', 'write_file', { Path: '/Users/dev/project/src/new.ts' })
-
-  // Act & Assert
-  expect(draw(editRow).text).toBe('⏺Update(~/project/src/app.ts)')
-  expect(draw(writeRow).text).toBe('⏺Write(~/project/src/new.ts)')
-})
-
-test('formats Antigravity search_web and invoke_subagent titles', () => {
-  // Value: protects=Mirror renders Antigravity web search and subagent calls with clear names; fails_when=titles fall back to generic raw tool names; no_claim=subagent output formatting
-  // Arrange
-  const webRow = tool('agy-web', 'search_web', { query: 'SwiftUI NSPanel' })
-  const subRow = tool('agy-sub', 'invoke_subagent', {
-    Role: 'Codebase Researcher',
-    TypeName: 'research',
-    Prompt: 'Inspect the HUD layout rules',
-  })
-
-  // Act & Assert
-  expect(draw(webRow).text).toBe('⏺Web Search("SwiftUI NSPanel")')
-  expect(draw(subRow).text).toBe('⏺Codebase Researcher(Inspect the HUD layout rules)')
-})
-
-test('formats Antigravity call_mcp_tool as Server - Tool (MCP) with argument summary', () => {
-  // Value: protects=Mirror formats Antigravity call_mcp_tool the same way as Claude MCP calls; fails_when=call_mcp_tool dumps raw ServerName/ToolName/Arguments keys; no_claim=MCP payload truncation UI
-  // Arrange
-  const mcpRow = tool('agy-mcp', 'call_mcp_tool', {
-    ServerName: 'context7',
-    ToolName: 'query-docs',
-    Arguments: { libraryId: '/apple/swift' },
-  })
-
-  // Act
-  const { text } = draw(mcpRow)
-
-  // Assert
-  expect(text).toBe('⏺context7 - query-docs (MCP)(libraryId: "/apple/swift")')
-})
-
-test('draws no row for Antigravity internal UI and question tools', () => {
-  // Value: protects=Antigravity bookkeeping tools (update_focus, update_steps, ask_question) stay hidden in the Mirror like TodoWrite/AskUserQuestion; fails_when=rowless tools clutter the transcript; no_claim=other Antigravity tools
-  // Arrange
-  const focusRow = tool('agy-focus', 'update_focus', { focus: 'Running tests' })
-  const stepsRow = tool('agy-steps', 'update_steps', { steps: [] })
-  const askRow = tool('agy-ask', 'ask_question', { questions: [] })
-
-  // Act & Assert
-  expect(draw(focusRow).text).toBe('')
-  expect(draw(stepsRow).text).toBe('')
-  expect(draw(askRow).text).toBe('')
 })

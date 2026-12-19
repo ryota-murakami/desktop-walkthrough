@@ -7,7 +7,7 @@
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
 // - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
 // - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
-// - One line appended to a file dw and the Bridges write too: whole, never through a link or into a pipe (U278 to U280)
+// - One line appended to a file dw and the Bridge write too: whole, never through a link or into a pipe (U278 to U280)
 // - ask.json taken by rename at a press, a card not pressed put back, a newer card left in place (U281)
 // - Which dw waits for which card, and an answer whose dw is gone taken back (U282 and U283)
 // - The reading card's Playground button: its message, its mark, its button and its reminder (U284 to U287)
@@ -21,7 +21,7 @@ func menuBarStateRuleTests(_ report: TestReport) {
         // Arrange
         let activity: Activity = .performing
         // Act
-        let shown = MenuBarStateRule.presentation(activity: activity, stopped: false, hudHidden: false, agentLabel: "Claude")
+        let shown = MenuBarStateRule.presentation(activity: activity, stopped: false, hudHidden: false)
         // Assert
         expect.equal(shown.symbol, "cursorarrow.motionlines", "SF Symbol while acting")
         expect.equal(shown.statusTitle, "状態：Claude が Mac を操作中", "menu status title while acting")
@@ -34,7 +34,7 @@ func menuBarStateRuleTests(_ report: TestReport) {
         // Arrange
         let activity: Activity = .performing
         // Act
-        let shown = MenuBarStateRule.presentation(activity: activity, stopped: true, hudHidden: false, agentLabel: "Antigravity")
+        let shown = MenuBarStateRule.presentation(activity: activity, stopped: true, hudHidden: false)
         // Assert
         expect.equal(shown.symbol, "stop.circle.fill", "SF Symbol while stopped")
         expect.equal(shown.statusTitle, "状態：停止中", "menu status title while stopped")
@@ -43,14 +43,14 @@ func menuBarStateRuleTests(_ report: TestReport) {
 
     report.test("U247", "hidden HUD appends hidden note in menu bar and maps every non-acting activity to a distinct SF Symbol") { expect in
         // Arrange & Act
-        let preparing = MenuBarStateRule.presentation(activity: .preparing, stopped: false, hudHidden: true, agentLabel: "Antigravity")
+        let preparing = MenuBarStateRule.presentation(activity: .preparing, stopped: false, hudHidden: true)
         let waiting = MenuBarStateRule.presentation(activity: .waiting, stopped: false, hudHidden: false)
         let thinking = MenuBarStateRule.presentation(activity: .thinking, stopped: false, hudHidden: false)
         let skill = MenuBarStateRule.presentation(activity: .skill, stopped: false, hudHidden: false)
         let other = MenuBarStateRule.presentation(activity: .other, stopped: false, hudHidden: false)
         // Assert
         expect.equal(preparing.symbol, "ellipsis.circle", "preparing SF Symbol")
-        expect.equal(preparing.statusTitle, "状態：Antigravity が次の操作を準備中（HUD 非表示）", "hidden preparing status title")
+        expect.equal(preparing.statusTitle, "状態：Claude が次の操作を準備中（HUD 非表示）", "hidden preparing status title")
         expect.equal(waiting.symbol, "pause.circle.fill", "waiting SF Symbol")
         expect.equal(thinking.symbol, "brain", "thinking SF Symbol")
         expect.equal(skill.symbol, "hammer.fill", "skill SF Symbol")
@@ -593,7 +593,7 @@ private func lines(of path: String) -> [String] {
     ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
 }
 
-/// U278 to U280: one line appended to a file that `dw` and the Bridges write too (issue 71).
+/// U278 to U280: one line appended to a file that `dw` and the Bridge write too (issue 71).
 func sharedFileTests(_ report: TestReport) {
     // Value: protects=issue 71: a journal line the HUD writes while dw appends its own lines with >> overwrites none of
     //   them: 100 lines from each writer, all 200 are in the file;
@@ -709,10 +709,10 @@ func sharedFileTests(_ report: TestReport) {
     // Value: protects=a press pressed again after a write that stored only a part of its line (a full disk) reaches the
     //   Bridge: the part is ended first, so the new line is a line of its own, and a file that ends with a newline (or
     //   is empty) gets no empty line;
-    //   fails_when=SharedFile.append writes the line right after the part: both Bridges then read one line they cannot
-    //   parse and skip it, while the HUD says the press was sent and closes the card;
+    //   fails_when=SharedFile.append writes the line right after the part: the Bridge reads one invalid line
+    //   and skips it, while the HUD says the press was sent and closes the card;
     //   seam=an inbox whose last line has no newline, as a short write leaves it; the file's bytes read back;
-    //   no_claim=that a short write happens (a full disk is not made here), and the Bridges' reading of the lines
+    //   no_claim=that a short write happens (a full disk is not made here), and how the Bridge reads the lines
     //   (hooks/register.test.ts)
     report.test("U319", "a line appended after a part of a line starts on a line of its own") { expect in
         // Arrange

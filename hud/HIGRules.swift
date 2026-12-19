@@ -5,7 +5,7 @@
 // - Light and dark system appearance resolution, surface palettes, and Mermaid theme choice
 // - Optional Liquid Glass gating and dimming alpha on macOS 26+
 // - Parked prompt card strip click and hand-button reveal state machine
-// - One line appended to a file that dw and the Bridges write too (the journal, the inbox, the control file)
+// - One line appended to a file that dw and the Bridge write too (the journal, the inbox, the control file)
 // - The Prompt card's ask.json taken by rename at a press, and a card that was not pressed put back
 // - The Prompt card's row of buttons: on two rows the feedback buttons under the text, the answers at the right
 //
@@ -299,10 +299,8 @@ enum MenuBarStateRule {
     /// @param activity - Current session activity from {@link ActivityRule}.
     /// @param stopped - True when `bridge/stop` is `"on"`.
     /// @param hudHidden - True while the user hid HUD surfaces with their shortcut.
-    /// @param agentLabel - Active harness name (e.g. `"Claude"` or `"Antigravity"`).
     /// @returns The SF Symbol, VoiceOver label, status line, and stop item configuration.
-    static func presentation(activity: Activity, stopped: Bool, hudHidden: Bool,
-                             agentLabel: String = AgentIdentity.defaultLabel) -> MenuBarStatePresentation {
+    static func presentation(activity: Activity, stopped: Bool, hudHidden: Bool) -> MenuBarStatePresentation {
         let effective: Activity = stopped ? .stopped : activity
         let symbol: String
         let baseStatus: String
@@ -312,10 +310,10 @@ enum MenuBarStateRule {
             baseStatus = "状態：停止中"
         case .performing:
             symbol = "cursorarrow.motionlines"
-            baseStatus = "状態：\(agentLabel) が Mac を操作中"
+            baseStatus = ActingTiming.spokenActingName
         case .preparing:
             symbol = "ellipsis.circle"
-            baseStatus = "状態：\(agentLabel) が次の操作を準備中"
+            baseStatus = ActingTiming.spokenPreparingName
         case .skill:
             symbol = "hammer.fill"
             baseStatus = "状態：スキル更新中"

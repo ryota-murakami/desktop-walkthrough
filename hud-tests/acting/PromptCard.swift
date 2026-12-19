@@ -448,13 +448,13 @@ extension ActingCheck {
         // Value: protects=issue 71, point 2: while Stop is set, a press on the card's answers or on a feedback button
         //   sends nothing and writes nothing, and the card goes at the HUD's next look, its ask.json with it, so no press
         //   of a question asked before the Stop reaches the agent; a card the HUD had not shown is left for after the
-        //   Stop; the inbox line of a card's press carries "card": true for the Bridges, and a Prompt's does not;
+        //   Stop; the inbox line of a card's press carries "card": true for the Bridge, and a Prompt's does not;
         //   fails_when=answerAsk or askExtraTapped do not look at bridge/stop (the press goes to the inbox, and a Bridge
         //   that does not drop it lifts Stop), updateAsk keeps the card on screen while stopped or removes a card it never
         //   showed, or the card's record lacks the mark;
         //   seam=bridge/stop written as the Stop button does, the buttons pressed before the HUD's next refresh;
         //   inbox.jsonl read back as records;
-        //   no_claim=what the Bridges do with the mark (hooks/register.test.ts and packages/agy-bridge's specs)
+        //   no_claim=how the Bridge handles the mark (hooks/register.test.ts)
         report.test("W95", "while Stop is set the Prompt card's buttons send nothing, and the card goes with its ask.json") { expect in
             // Arrange: no dw process waits; a reading card is on screen
             for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
@@ -713,7 +713,7 @@ extension ActingCheck {
         //   ack (a message) or after dw took the answer file (an answer), or keeps its line after the agent reacted;
         //   why_new=only Stop's delivery was read (W70, W71);
         //   seam=bridge/ack and bridge/tool-at written as the Bridge writes them; the card's own button; the bar's line read back;
-        //   no_claim=the progress line's width and colour, and Antigravity's ack of a matching kind (U141)
+        //   no_claim=the progress line's width and colour, or rejection of a control ack for a message (U141)
         report.test("W122", "after 次へ the bar says the press is on its way, then that it arrived, and the line goes at the agent's first reaction") { expect in
             // Arrange: no dw waits for the card
             for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
@@ -757,13 +757,13 @@ extension ActingCheck {
             expect.equal(opened, true, "the reading card came up with both answers enabled")
             expect.equal(way, "message", "how 次へ travels with no dw waiting")
             expect.equal(sending, "「次へ」を送信中…", "the bar's line right after 次へ")
-            expect.equal(arrived, "「次へ」が \(hud.agentIdentity.app) に届きました。応答を待っています…", "the bar's line once the session took the press")
+            expect.equal(arrived, "「次へ」が Claude Code に届きました。応答を待っています…", "the bar's line once the session took the press")
             expect.equal(gone, true, "the press is done once the agent called a tool")
             expect.isTrue(!after.hasPrefix("「次へ」"), found: "the bar's line after the agent's first tool call: \(after)", expected: "the agent's own line again")
             expect.equal(openedWaited, true, "the second reading card came up with both answers enabled")
             expect.equal(wayWaited, "answer", "how 次へ travels with a dw waiting")
             expect.equal(sendingWaited, "「次へ」を送信中…", "the bar's line right after 次へ with a dw waiting")
-            expect.equal(arrivedWaited, "「次へ」が \(hud.agentIdentity.app) に届きました。応答を待っています…", "the bar's line once dw took the answer")
+            expect.equal(arrivedWaited, "「次へ」が Claude Code に届きました。応答を待っています…", "the bar's line once dw took the answer")
             expect.equal(goneWaited, true, "the answer is done once the agent called a tool")
         }
 

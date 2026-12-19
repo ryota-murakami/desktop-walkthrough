@@ -708,7 +708,7 @@ extension HUD {
             let (tag, tagColor, bodyColor, bodyFont): (String, NSColor, NSColor, NSFont) = {
                 switch role {
                 case "you": return ("あなた ", NSColor.systemGreen, NSColor.labelColor, NSFont.systemFont(ofSize: size, weight: .semibold))
-                case "agent": return ("\(agentIdentity.label) ", accent, NSColor.labelColor, NSFont.systemFont(ofSize: size))
+                case "agent": return ("\(AgentIdentity.label) ", accent, NSColor.labelColor, NSFont.systemFont(ofSize: size))
                 case "tool": return ("  ▸ ", NSColor.systemGray, NSColor.systemGray, NSFont.monospacedSystemFont(ofSize: size * 0.85, weight: .regular))
                 default: return ("HUD ", NSColor.systemOrange, NSColor.systemOrange, NSFont.systemFont(ofSize: size, weight: .semibold))
                 }
@@ -790,7 +790,7 @@ extension HUD {
     /// @returns False when the inbox line could not be written: the bar says so ({@link HUD.noteNotSent}).
     @discardableResult
     func submitPrompt(_ text: String) -> Bool {
-        // Capture send time before publishing so an immediate ack from watch-inbox or a hook is not rejected as stale
+        // Capture the send time before publishing so an immediate Bridge ack counts.
         let sentAt = Date()
         // The first Prompt after a Playground press on the open card carries the reminder to check the state
         let playgroundSince = playgroundMarkForPrompt().map { AskNotificationRule.clock($0) }

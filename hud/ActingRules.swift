@@ -22,57 +22,23 @@ enum StatusLineLayoutRule {
     }
 }
 
-/// Identity of the agent harness driving the walkthrough (`Claude` / `Claude Code` by default, or
-/// `Antigravity` / `Antigravity` when `DW_AGENT_LABEL` / `DW_AGENT_APP` are passed by `scripts/dw`).
-///
-/// Why it exists: the Status bar plates, VoiceOver handoff lines, Mirror header, and delivery status
-/// reflect the active harness while keeping byte-for-byte Claude defaults when env vars are unset.
-struct AgentIdentity: Equatable {
-    static let defaultLabel = "Claude"
-    static let defaultApp = "Claude Code"
-
-    let label: String
-    let app: String
-
-    init(label: String? = nil, app: String? = nil) {
-        let trimmedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let trimmedApp = app?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.label = trimmedLabel.isEmpty ? Self.defaultLabel : trimmedLabel
-        self.app = trimmedApp.isEmpty ? Self.defaultApp : trimmedApp
-    }
-
-    /// Resolve agent identity from an environment dictionary (defaults to `ProcessInfo.processInfo.environment`).
-    static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> AgentIdentity {
-        AgentIdentity(label: env["DW_AGENT_LABEL"], app: env["DW_AGENT_APP"])
-    }
-
-    /// Active identity for this HUD process.
-    static let current = AgentIdentity.fromEnvironment()
+/// The HUD names Claude on the Status bar and Claude Code in the Mirror and delivery notices.
+enum AgentIdentity {
+    static let label = "Claude"
+    static let app = "Claude Code"
 }
 
-/// Rules for validating delivery acknowledgement (`bridge/ack`) across harnesses.
-///
-/// Why it exists: under Antigravity, transcript sync rewrites `feed.jsonl` on every tool call, so
-/// `feed.jsonl` mtime cannot prove an inbox prompt or stop was delivered. Antigravity requires
-/// `bridge/ack` written after the press with a matching `kind` (`"inbox"` or `"control"`).
+/// The HUD checks the Bridge's inbox ack and list of failed deliveries when refreshing a pending input.
 enum BridgeAckRule {
-    /// Expected `kind` value inside `bridge/ack` for a pending message vs stop.
-    static func expectedAckKind(isStop: Bool) -> String {
-        isStop ? "control" : "inbox"
-    }
-
-    /// True when `ackData` written at `ackMtime` (strictly after `since`) matches `expectedKind`, and, for a
-    /// message, says that the Bridge has read the inbox through that message's line.
+    /// Only an inbox ack newer than the press can show that the Bridge took the message.
     ///
-    /// @param lineEnd - For a message: where its line ends in the inbox. An ack that says how far the Bridge has
-    ///   read (`offset`) counts only from there on: the ack of an earlier line is not this one's (a button pressed
-    ///   right after a message was said to have arrived when the message had). Nil, or an ack without `offset`:
-    ///   the kind and the time decide.
-    static func matches(ackData: Data?, ackMtime: Date?, since: Date, expectedKind: String, through lineEnd: Int? = nil) -> Bool {
+    /// @param lineEnd - The offset just after the message. An earlier ack cannot cover it.
+    ///   For older acks without an offset, the kind and time decide.
+    static func matches(ackData: Data?, ackMtime: Date?, since: Date, through lineEnd: Int? = nil) -> Bool {
         guard let ackMtime, ackMtime > since else { return false }
         guard let ackData,
               let obj = try? JSONSerialization.jsonObject(with: ackData) as? [String: Any],
-              let kind = obj["kind"] as? String, kind == expectedKind else { return false }
+              obj["kind"] as? String == "inbox" else { return false }
         if let lineEnd, let readThrough = obj["offset"] as? Int { return readThrough >= lineEnd }
         return true
     }
@@ -425,14 +391,9 @@ enum ActingTiming {
     static let words = "Claude using Mac"
     /// The words of the preparing label, which runs the same way between two stretches of a walkthrough.
     static let preparingWords = "Claude preparing"
-    /// Acting plate words for the given agent label (e.g. `"Antigravity using Mac"`).
-    static func words(for agentLabel: String) -> String { "\(agentLabel) using Mac" }
-    /// Preparing plate words for the given agent label (e.g. `"Antigravity preparing"`).
-    static func preparingWords(for agentLabel: String) -> String { "\(agentLabel) preparing" }
-    /// VoiceOver label for the acting plate.
-    static func spokenActingName(for agentLabel: String) -> String { "状態：\(agentLabel) が Mac を操作中" }
-    /// VoiceOver label for the preparing plate.
-    static func spokenPreparingName(for agentLabel: String) -> String { "状態：\(agentLabel) が次の操作を準備中" }
+    /// VoiceOver reads the same names on the plates and in the menu bar.
+    static let spokenActingName = "状態：Claude が Mac を操作中"
+    static let spokenPreparingName = "状態：Claude が次の操作を準備中"
     /// Seconds from the start of one pass of the band to the start of the next.
     static let period = 2.2
     /// Seconds the band takes to cross the label; nothing is lit for the rest of the period.
@@ -530,10 +491,6 @@ enum ActingRule {
     static let takesLine = "Claude が Mac を操作します"
     /// What VoiceOver hears when the agent gives the Mac back.
     static let givesBackLine = "Claude の操作が終わりました"
-    /// What VoiceOver hears when `agentLabel` takes the Mac.
-    static func takesLine(for agentLabel: String) -> String { "\(agentLabel) が Mac を操作します" }
-    /// What VoiceOver hears when `agentLabel` gives the Mac back.
-    static func givesBackLine(for agentLabel: String) -> String { "\(agentLabel) の操作が終わりました" }
     /// Points kept clear on either side of the display notch (the status line's hole uses it too).
     static let notchMargin = 10.0
     /// Seconds to hold a VoiceOver give-back line so a question arriving in the same or next refresh
@@ -723,7 +680,6 @@ extension ActingRule {
     /// @param before - {@link ActingRule.handoff} at the previous refresh.
     /// @param after - {@link ActingRule.handoff} now.
     /// @param modeLine - The status line of a mode that changed in this refresh; nil when the mode did not change.
-    /// @param agent - Agent name for the announcement.
     /// @param hudHidden - True while the HUD is hidden with its shortcut: stay silent so announcements
     ///   never talk over "HUD を隠しました" or fire out of sight.
     /// @returns The line to announce, or nil when there is nothing to say.
@@ -733,19 +689,16 @@ extension ActingRule {
     /// ActingRule.spokenLine(before: false, after: true, modeLine: "Safari を開きます")
     /// // "Claude が Mac を操作します。Safari を開きます"
     /// ```
-    static func spokenLine(before: Bool, after: Bool, modeLine: String?, agent: String = AgentIdentity.defaultLabel,
-                           hudHidden: Bool = false) -> String? {
+    static func spokenLine(before: Bool, after: Bool, modeLine: String?, hudHidden: Bool = false) -> String? {
         guard !hudHidden else { return nil }
         let takes = !before && after
-        let takesText = takesLine(for: agent)
-        let givesBackText = givesBackLine(for: agent)
         // The mode did not change: only a change of hands is said
         guard let modeLine else {
-            if takes { return takesText }
-            return before && !after ? givesBackText : nil
+            if takes { return takesLine }
+            return before && !after ? givesBackLine : nil
         }
         // The mode changed and the agent takes the Mac: the takeover first, then the mode's line
-        if takes { return modeLine.isEmpty ? takesText : takesText + "。" + modeLine }
+        if takes { return modeLine.isEmpty ? takesLine : takesLine + "。" + modeLine }
         // The mode changed otherwise: its own line says what happened
         return modeLine.isEmpty ? nil : modeLine
     }

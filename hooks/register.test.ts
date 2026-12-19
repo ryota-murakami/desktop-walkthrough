@@ -3708,8 +3708,7 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
 //   fails_when=the wait matches every command with dw or desktop-walkthrough in its text again (the answer to a
 //   question was held back while its reader typed the next message), words inside a quoted sentence count as a
 //   command, or a command that sends keys stops waiting;
-//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check); the same rule on Antigravity
-//   (packages/agy-bridge/src/bridge.spec.ts)
+//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check)
 test('only the commands that act on another app are named as waiting while the person types', () => {
   // Arrange
   const acting = [
@@ -3744,6 +3743,8 @@ test('only the commands that act on another app are named as waiting while the p
     'AD="npx -y agent-desktop@1.4.1"; $AD mouse-click --xy 1,2',
     'bash -c "dw front w-42"',
     'echo "$(dw press cmd+return --in w-42)"',
+    // The subshell ends before the click, but the command substitution continues.
+    'echo "$( (pwd); dw ad click @e4 )"',
     // The manual's $DW behind a program that runs its words
     'command "$DW" front w-42',
     'time $DW ad click @e1',
@@ -3782,6 +3783,7 @@ test('only the commands that act on another app are named as waiting while the p
     '$DW note /tmp/a.md --title "--code の使い方"',
     '$DW explain /tmp/a.md --title "dw front と agent-desktop の違い"',
     'echo "agent-desktop click @e1"',
+    'echo "$DW_HOME"',
     "printf '%s\\n' 'dw ad click @e1'",
     'command "$DW" say "答えを右のページに出しました"',
     '$DW say "答えを出しました" \\\n  && $DW step "答えの節"',
@@ -4724,7 +4726,7 @@ test('the feed shows a token as it is, and a tool call leaves status.txt unchang
 
 /**
  * Put a list of rule files and their texts where the Bridge reads them: `scripts/rules` of the plugin's folder,
- * one file of the plugin and one under the home folder (`/virtual` in the harness), and one for Antigravity alone.
+ * one file of the plugin and one under the home folder (`/virtual` in the harness).
  */
 function writeRuleFiles(h: TestHarness) {
   h.writePluginFile(
@@ -4732,13 +4734,11 @@ function writeRuleFiles(h: TestHarness) {
     [
       '# The rule files of a walkthrough',
       'skill        SKILL.md',
-      'antigravity  references/antigravity.md   antigravity',
       'notes        ~/.config/desktop-walkthrough/notes.md',
       '',
     ].join('\n'),
   )
   h.writePluginFile('SKILL.md', '# Desktop Walkthrough\n')
-  h.writePluginFile('references/antigravity.md', '# Antigravity\n')
   h.writeFile('/virtual/.config/desktop-walkthrough/notes.md', '# Notes\n')
 }
 
@@ -4762,8 +4762,7 @@ const RULES_HANDED_LINE =
 // Value: protects=issue 101: the rules of a walkthrough reach the agent without the agent choosing to read them.
 //   Right after the call that ran dw start, the Bridge appends one message that holds every rule file of Claude
 //   Code whole, and records the hand-over;
-//   fails_when=nothing is appended after dw start, a file is left out or cut, Antigravity's file is handed to a
-//   Claude Code session, or the record is not written;
+//   fails_when=the Bridge skips or cuts a file, appends no message after dw start or leaves no record.
 //   seam=the Bridge's own hooks: tool.call raised as the engine raises it, session.append and the files are the
 //   test's bottom hooks;
 //   no_claim=that the model follows the rules (scripts/rules-live-check asks a real model)
@@ -4795,6 +4794,45 @@ test('right after dw start the session is handed every rule file as one message'
     ],
     missing: [],
   })
+})
+
+// Value: protects=the first request after dw start carries both the Rules message and the queued Prompt.
+//   fails_when=the Bridge skips or repeats the Prompt, or its arrival lets an action run before that request.
+//   no_claim=when the real engine sends the next request.
+test('dw start hands over the rules and a queued Mirror Prompt once before the first action', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.files.delete(`${h.bridge}/owner`)
+  await h.setRunningTurn($, 'turn-1')
+  h.toolRunBehavior.set(async () => {
+    // The HUD accepts a Prompt before the Bridge first checks the inbox.
+    h.writeFile(`${h.bridge}/inbox.offset`, '0\n')
+    h.writeFile(`${h.bridge}/owner`, 'sess-15\n')
+    h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"Show the layout"}\n')
+    return { result: 'started' }
+  })
+
+  // Act
+  await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
+  h.toolRunBehavior.set(undefined)
+  await h.clock.advance(600)
+  await h.clock.advance(100)
+  const held = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  await sendStep($, { turnId: 'turn-1' })
+  await h.clock.advance(100)
+  await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+
+  // Assert
+  expect(h.appended).toHaveLength(2)
+  expect(h.conversation[0]).toMatchObject({ name: 'desktop-walkthrough.rules', isWaiting: false })
+  expect(h.conversation[1]).toMatchObject({
+    text: 'The user sent this message from the HUD while you were working:\nShow the layout',
+    isWaiting: false,
+  })
+  expect(h.submitted).toEqual([])
+  expect(refusalOf(held)).toBe(RULES_HANDED_LINE)
+  expect(h.ran).toEqual(['$DW start --name demo', '$DW front w-42'])
 })
 
 // Value: protects=issue 101: no command acts on another app before the model was sent the rules. The first such

@@ -554,7 +554,7 @@ extension ActingCheck {
         }
 
         // Value: protects=an older Bridge without Answers (#96); fails_when=the first idle refresh
-        // erases the unread Answer or reopening repeats the signal; no_claim=Antigravity itself
+        // erases the unread Answer or reopening repeats the signal; no_claim=the current Bridge, which supplies Answers directly
         report.test("W213", "legacy delivery waits for idle and the unread Answer survives another refresh") { expect in
             for path in [bridgeAckPath, inboxPath, toolClassPath, mirrorLivePath] {
                 try? FileManager.default.removeItem(atPath: path)

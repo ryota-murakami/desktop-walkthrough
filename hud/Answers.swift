@@ -143,7 +143,7 @@ final class Answers {
         do { data = try Data(contentsOf: URL(fileURLWithPath: "\(bridgeDir)/inbox.offset")) }
         catch CocoaError.fileReadNoSuchFile { data = Data() }
         catch { return }
-        // The Bridges skip earlier Prompts when dw start could not publish a valid offset.
+        // The Bridge skips earlier Prompts when dw start could not publish a valid offset.
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.utf8.allSatisfy({ (48...57).contains($0) }), let start = Int(text), start <= size {
             offset = start
@@ -366,14 +366,14 @@ final class Answers {
             var state = view["state"] as? String ?? ""
             var label = ""
             if state == "failed" {
-                label = "⚠ \(hud.agentIdentity.app) に渡せませんでした"
+                label = "⚠ \(AgentIdentity.app) に渡せませんでした"
             } else if end?["reason"] as? String == "stop" {
                 state = "stopped"
                 label = "停止しました（返事は途中までです）"
             } else if end != nil {
                 if replies || !links.isEmpty || legacy {
                     state = "there"
-                    label = legacy ? "\(hud.agentIdentity.label) が答えました（ミラーの会話にあります）" : "回答が届きました"
+                    label = legacy ? "\(AgentIdentity.label) が答えました（ミラーの会話にあります）" : "回答が届きました"
                     if inPager && !receipts.read.contains(id) {
                         unread.append(id)
                         // Older unread Answers keep their place without dating a later arrival.
@@ -395,9 +395,9 @@ final class Answers {
                 label = "回答を復元できませんでした。チャットを確認してください"
             } else if lost {
                 state = "lost"
-                label = "\(hud.agentIdentity.app) との接続が切れました。チャットを確認してください"
+                label = "\(AgentIdentity.app) との接続が切れました。チャットを確認してください"
             } else if state == "sending" {
-                label = elapsed >= 8 ? "まだ届いていません（\(hud.agentIdentity.app) が別の処理中かもしれません）" : "送信中…"
+                label = elapsed >= 8 ? "まだ届いていません（\(AgentIdentity.app) が別の処理中かもしれません）" : "送信中…"
                 if elapsed < 8 { reconsider = min(reconsider, Date(timeIntervalSince1970: sent + 8)) }
             } else {
                 state = replies ? "writing" : "preparing"
@@ -435,7 +435,7 @@ final class Answers {
         }
         let rows: [Fields] = prompts.map { p in
             // Closing or paging past an Answer must not turn a failed send into a delivery receipt.
-            let fallback = failed.contains(p.end) ? "⚠ \(hud.agentIdentity.app) に渡せませんでした"
+            let fallback = failed.contains(p.end) ? "⚠ \(AgentIdentity.app) に渡せませんでした"
                 : (receipts.replied.contains(p.id) ? "回答済み" : "届きました")
             return [
                 "id": p.id, "at": p.at, "text": p.text,
