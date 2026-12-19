@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { acceptPrompt, anchorAnswers, answerState, endAnswer, restoreAnswers, screenContext, stagePrompt, waitForAnswer } from './answers'
-import { flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
+import { HUD_STALE_MS, flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
 import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsForUser, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
@@ -19,6 +19,7 @@ import { forgetRules, lookAgainAtRules, mainLoopRequests, readRulesState, resetR
 import {
   awaitTimingReply,
   dropTimingPrompt,
+  isSkillCommand,
   forgetTimingReply,
   noteTimingTool,
   noteTimingTurnEnd,
@@ -77,8 +78,6 @@ import {
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
  */
 const FEED_LIMIT = 300
-/** A heartbeat older than this means the HUD is gone and its typing flag is stale. */
-const HUD_STALE_MS = 8000
 /** Maximum consecutive delivery failures for one inbox line before skipping it. */
 const MAX_INBOX_RETRIES = 5
 
@@ -167,6 +166,8 @@ const S = {
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
   wasActive: false,
+  /** True from the submission of /desktop-walkthrough until the turn it starts begins, or another prompt is submitted. */
+  commandPromptStaged: false,
   polling: false,
   controlPolling: false,
   inboxPolling: false,
@@ -187,6 +188,7 @@ const S = {
 /** Reset in-memory session state on session start or reload. */
 function resetSessionState() {
   S.paths = undefined
+  S.commandPromptStaged = false
   S.feed = []
   S.seenMessage = undefined
   S.inboxOffset = -1
@@ -1793,7 +1795,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       S.abort = undefined
       S.runningTurn = e.turnId
-      noteTurnStart(e.turnId)
+      noteTurnStart(e.turnId, S.commandPromptStaged)
+      S.commandPromptStaged = false
       // For dw timing: the turn's lines begin (timing.ts)
       noteTimingTurnStart($)
       if (await isActive($)) {
@@ -1874,17 +1877,24 @@ export const register: Register = on => {
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
+    // The turn this prompt starts takes the walkthrough's effort from its first step (mirror.ts). Said before the
+    // prompt is handed on, for the same reason as the line above
+    // Another prompt takes a mark that a command left without starting a turn (typed over a running turn)
+    const isCommand = isSkillCommand(e.command)
+    S.commandPromptStaged = isCommand
     if (ownerKey !== undefined && boundary !== undefined) S.pendingPrompts.set(boundary, ownerKey)
     try {
       const result = await next(e)
       const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
       if (dropped) dropTimingPrompt(staged)
+      if (dropped && isCommand) S.commandPromptStaged = false
       if (!dropped && ownerKey !== undefined && boundary !== undefined) {
         await liftStopIfSuperseded($, p, boundary, ownerKey, false)
       }
       return result
     } catch (err: unknown) {
       dropTimingPrompt(staged)
+      if (isCommand) S.commandPromptStaged = false
       throw err
     } finally {
       if (boundary !== undefined) S.pendingPrompts.delete(boundary)

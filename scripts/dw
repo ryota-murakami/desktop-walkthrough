@@ -3,7 +3,8 @@
 #
 # Why it exists: every command here encodes a failure seen in real runs (keys typed into the wrong
 # window, a session blocked on a slow command, a HUD nobody could dismiss). Called by the agent
-# following SKILL.md; nothing is hardcoded — window ids, shells and owners are detected at run time.
+# following SKILL.md. The programs it runs are the fixed paths of scripts/tools; window ids, shells and owners
+# are read at run time.
 #
 # Usage: dw <command> [args]
 #   doctor                         check agent-desktop install, permissions, tools
@@ -51,7 +52,7 @@
 #                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
 #                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
 #   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
-#                                  remove only the note without --keep; dw start and dw end remove all)
+#                                  remove only the note without --keep; dw go and dw end remove all)
 #   note … --local <GitHub-blob-URL> <file>   open this copy of a dependency from a Code preview
 #                                  (also on explain, repeat per file). A relative path starts here.
 #   note … --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]
@@ -79,8 +80,10 @@
 #                                  resume unless --first, wait for a watched Pause there, show it without taking focus
 #   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
 #                                  run one prepared command on 次へ while this card still owns the wait
+#   wait-user --wait --until-answered --then pause|note|explain ARGS
+#                                  the same on the reading card that is still open, after a message ended its wait (76)
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
-#                                  (it ends with 77 when its card is gone: another dw start, dw end or a newer card)
+#                                  (it ends with 77 when its card is gone: another dw go, dw end or a newer card)
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
@@ -160,7 +163,7 @@ HUD_BIN="$DW_HOME/bin/StatusHUD"
 EXPLAIN="$DW_HOME/explain"
 # Records: one folder per walkthrough under the skill's own config folder. A record outlives the
 # walkthrough: its pages, a journal of what was done and a handbook to share, enough to perform it again.
-DW_CONFIG="${DW_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/desktop-walkthrough}"
+DW_CONFIG="${DW_CONFIG:-$HOME/.config/desktop-walkthrough}"
 RECORDS="$DW_CONFIG/walkthroughs"
 
 die() { echo "dw: $*" >&2; exit 1; }
@@ -532,7 +535,7 @@ cmd_timing() {
     [ -d "$from" ] || from="$RECORDS/$from"
     dir=$(timing_of_record "$from")
   fi
-  [ -n "$dir" ] && [ -d "$dir" ] || die "there is no timing log here: it is written while a walkthrough runs (dw start to dw end) and kept in its record under timing/"
+  [ -n "$dir" ] && [ -d "$dir" ] || die "there is no timing log here: it is written while a walkthrough runs (dw go to dw end) and kept in its record under timing/"
   measured=$(timing_lines "$dir" | timing_measure)
   if [ -n "$tsv" ]; then
     [ -z "$measured" ] || printf '%s\n' "$measured"
@@ -751,7 +754,7 @@ ensure_hud() {
   sync_mirror_page
   hud_alive && return 0
   if [ -f "$DW_HOME/hud-closed-by-user" ]; then
-    echo "dw: note: the user quit the HUD from its settings; it stays closed until 'dw start'" >&2; return 0
+    echo "dw: note: the user quit the HUD from its settings; it stays closed until 'dw go'" >&2; return 0
   fi
   local launch=0
   launch_hud || launch=$?
@@ -2005,7 +2008,7 @@ cmd_act() {
     ensure_hud || exit 3
     stop_gate
   fi
-  DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Check dw start and the current turn"
+  DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Run dw go first, then check the current turn"
   end_demonstration
   cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
 }
@@ -2034,7 +2037,7 @@ approval_needs_start() {
 # A failed Debug browser close leaves the records but dw end removes the HUD.
 # Both shutdown and a later retry explain where to collect the next approval.
 debug_close_retry() {
-  echo 'The Debug browser may still be open. When the user requests a new walkthrough, run dw start, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
+  echo 'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
 }
 
 # Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
@@ -2119,7 +2122,7 @@ check_demonstration() {
   # Only the current owner can ask this HUD to approve a window close.
   if { [ "$closing_browser" = 1 ] || [ "$1" = clear ]; } &&
     [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" != "$(session_id)" ]; then
-    die 'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw start, then dw act and retry after approval.'
+    die 'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act and retry after approval.'
   fi
   DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
   demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
@@ -2163,6 +2166,11 @@ take_ask_answer() {
     timing_user_back
     if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; fi
     if [ -n "${has_step:-}" ]; then
+      # After Playground the agent checks the setup first: a --then pause would resume the Debug session before it
+      if [ -n "${PLAYGROUND_SINCE:-}" ]; then
+        echo "↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself." >&2
+        exit 0
+      fi
       run_prepared_step "${next_step[@]}"
       exit $?
     fi
@@ -2186,14 +2194,17 @@ take_ask_answer() {
 
 # After the answer to card ID, the line that reminds the agent of a Playground press on that card, used up once
 # printed. The HUD writes ask-playground ("<card id> <epoch>") at the first press of a reading card's Playground
-# button: the user went to try things in their own editor, and what the walkthrough set up may be gone
+# button: the user went to try things in their own editor, and what the walkthrough set up may be gone.
+# PLAYGROUND_SINCE keeps the press's time once the line is printed: a step prepared for this card must not run then
 playground_reminder() {
   local mark_id="" since=""
+  PLAYGROUND_SINCE=""
   { read -r mark_id since < "$DW_HOME/ask-playground"; } 2>/dev/null
   # A mark of another card, or one of another shape, carries no reminder for this answer
   [ "$mark_id" = "$1" ] && [[ "$since" =~ ^[0-9]+$ ]] || return 0
   echo "↩ Playground since $(date -r "$since" +%H:%M): check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step"
   rm -f "$DW_HOME/ask-playground"
+  PLAYGROUND_SINCE="$since"
 }
 
 # Remove ask-waiter if it still holds this dw's own line (ASK_WAITER_LINE, set by cmd_ask): a dw that opened
@@ -2441,8 +2452,10 @@ cmd_ask() {
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
-  if [ -n "$has_step" ] && { [ "$reading" != true ] || [ "$text" = --wait ]; }; then
-    echo "dw wait-user: --then needs a new reading card. Fix: use --read before --then." >&2
+  # A prepared step belongs to a reading card: a new one (--read), or the one that is open (--wait). A message from
+  # the HUD (読んでいます, Playground, a question) ends the wait and leaves the card: --wait arms the step on it again
+  if [ -n "$has_step" ] && [ "$reading" != true ] && [ "$text" != --wait ]; then
+    echo "dw wait-user: --then needs a reading card. Fix: use --read before --then, or --wait for the card that is open." >&2
     return 2
   fi
   # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
@@ -2492,8 +2505,13 @@ cmd_ask() {
     # The words on the two answers, and whether it is a reading card, belong to the question still open
     ok_label=$(printf '%s' "$card" | jq -r '.ok // "続ける"'); no_label=$(printf '%s' "$card" | jq -r '.no // "キャンセル"')
     reading=$(printf '%s' "$card" | jq -r '.read == true')
-    # Return an answer already written for this open question before waiting again
-    take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
+    if [ -n "$has_step" ] && [ "$reading" != true ]; then
+      echo "dw wait-user: --then needs a reading card, and the card that is open is none. Fix: run the step after the answer yourself." >&2
+      return 2
+    fi
+    # Return an answer already written for this open question before waiting again. With a prepared step the
+    # answer is taken in the wait below, once this dw is the card's waiter: the step runs for its owner alone
+    [ -n "$has_step" ] || take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
   else
     id="$(date +%s)-$$"
     if [ -n "$DW_ACT_CONTEXT" ]; then id="act-$id"; fi
@@ -2650,7 +2668,7 @@ cmd_ask() {
       if [ "$lost" -ge 3 ]; then
         release_ask_waiter
         take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
-        echo "⏭ the card of this wait is gone (another dw start, dw end or a newer card took its place): do not wait for it again" >&2
+        echo "⏭ the card of this wait is gone (another dw go, dw end or a newer card took its place): do not wait for it again" >&2
         timing_user_back
         exit 77
       fi
@@ -2828,7 +2846,7 @@ release_modifiers() {
   if ! grep -qF -- '--release-modifiers' "$HUD_BIN" 2>/dev/null; then
     local why="was built before --release-modifiers"
     [ -f "$HUD_BIN" ] || why="is missing"
-    echo "dw: the modifiers of the action just sent were not released: $HUD_BIN $why (dw start builds it anew); a Shift or Command it left set changes every click and key until then" >&2
+    echo "dw: the modifiers of the action just sent were not released: $HUD_BIN $why (dw go builds it anew); a Shift or Command it left set changes every click and key until then" >&2
     return 1
   fi
   "$HUD_BIN" --release-modifiers
@@ -6805,7 +6823,7 @@ cmd_start() {
   # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
   if ! rm -f "$DW_HOME/flow.txt"; then
     release_lock 6
-    echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw start again" >&2
+    echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw go again" >&2
     return 1
   fi
   # The log of where this walkthrough's time goes: what an earlier walkthrough left goes into its record now, and
@@ -6903,6 +6921,7 @@ cmd_start() {
     else
       rules_line "$bridge" "$sid"
     fi
+    ime_line
     echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
     go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
     if [ -n "$restore" ]; then
@@ -6951,10 +6970,15 @@ cmd_start() {
   if [ "$bridge" = connected ]; then
     echo "effort:   $(effort_setting) during this walkthrough (dw effort low|medium|high|session)"
   fi
+  ime_line
+  echo "focused:  $(focused_brief)"
+}
+
+# Say that an input method is active: keys sent one by one would go through it. Called by cmd_start, for dw go too
+ime_line() {
   if defaults read com.apple.HIToolbox AppleSelectedInputSources 2>/dev/null | grep -q inputmethod; then
     echo "ime:      an input method is active: enter text by ref (type / set-value) or clipboard, never key by key"
   fi
-  echo "focused:  $(focused_brief)"
 }
 
 # Put the pages of the record in DIR back into the explainer under their numbers, the newest one
@@ -7777,7 +7801,7 @@ rules_line() {
     echo "rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $names"
   # A Bridge loaded before this feature can answer without delivering rules.
   elif ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
-    echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw start again, or run 'dw rules <name>' for each of: $names"
+    echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $names"
   elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
