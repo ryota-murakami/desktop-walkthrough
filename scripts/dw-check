@@ -12392,8 +12392,9 @@ tools_lint() {
 sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 # Value: protects=issue 80: only this Mac: no product code looks a program up with command -v, and scripts/dw runs each
 #   program of scripts/tools from its path without asking whether it is there (dw go and dw doctor name a missing one);
-#   fails_when=command -v put back as code in scripts/dw, scripts/dw-bench, hooks/, hud/ (in a file named in Japanese
-#   with a quote too), explainer/ or packages/*/src passes, as it did in all but the first two; a test of a fixed path
+#   fails_when=command -v put back as code in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json
+#   too), hud/ (in a file named in Japanese with a quote too), explainer/ or packages/*/src passes, as it did in all but
+#   the first two; a test of a fixed path
 #   (-x, -f, -e, with braces too) put back in scripts/dw passes; a launcher that does not read scripts/tools passes; or
 #   the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code), on a test (*.test.ts,
 #   *.spec.ts, *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the
@@ -12431,6 +12432,8 @@ done
 printf '%s\n' 'jq_path=$(command -v jq)' >> "$scratch/tools-lookup/scripts/dw"
 printf '%s\n' 'command -v claude > /dev/null || exit 2' >> "$scratch/tools-lookup/scripts/dw-bench"
 printf '%s\n' "const found = execSync('command -v agent-desktop')" > "$scratch/tools-lookup/hooks/register.ts"
+printf '%s\n' '{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }' \
+  > "$scratch/tools-lookup/hooks/hooks.json"
 printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-lookup/hud/表示\"例.swift"
 printf '%s\n' "<script>run('command -v jq') // looks it up</script>" >> "$scratch/tools-lookup/explainer/page.html"
 printf '%s\n' "const which = 'command -v node'" >> "$scratch/tools-lookup/packages/mirror/src/terminal.ts"
@@ -12452,6 +12455,7 @@ tools_runs=$(grep -cFx 'run "only this Mac: use the fixed paths in scripts/tools
 tools_rule="Run each program from its path in scripts/tools: never look one up or ask whether it is there (dw go and dw doctor name a missing path)"
 if [ "$tools_clean" = "exit 0" ] \
   && [ "$tools_lookup" = 'explainer/page.html:3:<script>run('"'"'command -v jq'"'"') // looks it up</script>
+hooks/hooks.json:1:{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }
 hooks/register.ts:1:const found = execSync('"'"'command -v agent-desktop'"'"')
 hud/表示"例.swift:1:let found = shell("command -v jq")
 packages/mirror/src/terminal.ts:6:const which = '"'"'command -v node'"'"'

@@ -57,8 +57,9 @@ bash_syntax() {
 # Value: protects=issue 80: only this Mac: a program runs from its path in scripts/tools, nothing looks one up, and
 #   nothing asks whether one is installed (dw go and dw doctor name a missing path at once);
 #   fails_when=scripts/dw or scripts/dw-bench does not read scripts/tools; a line that is no comment runs command -v in
-#   scripts/dw, scripts/dw-bench, hooks/, hud/, explainer/ or packages/*/src (in a file whose name is not ASCII or holds
-#   a quote too); or scripts/dw tests whether a path of scripts/tools exists (-x, -f, -e) instead of running it;
+#   scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json too), hud/, explainer/ or packages/*/src
+#   (in a file whose name is not ASCII or holds a quote too); or scripts/dw tests whether a path of scripts/tools exists
+#   (-x, -f, -e) instead of running it;
 #   no_claim=that the programs still exist (dw doctor checks each one), the tests (*.test.ts, *.spec.ts, *.spec.tsx),
 #   the workspace's tasks in package.json (CI's Ubuntu jobs have no swiftc or claude), and other ways to search PATH
 #   (which, type -P)
@@ -77,7 +78,7 @@ fixed_tools() {
   # A comment is no lookup: in a shell script it starts at #; elsewhere at //, or the line opens a comment (/*, *, <!--)
   lookups=$(cd "$root" && while IFS= read -r -d '' file; do
     case "$file" in
-      (*.test.ts|*.spec.ts|*.spec.tsx|*.json) ;;
+      (*.test.ts|*.spec.ts|*.spec.tsx|*/package.json) ;;
       (scripts/*) perl -ne '(my $code = $_) =~ s/#.*//; print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
       (*) perl -ne 'next if m{^\s*(//|/\*|\*|<!--)}; (my $code = $_) =~ s{//.*}{};
         print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
