@@ -25,7 +25,7 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 5. `dw say` where to look, then `dw wait-user --read --step`. After `--no-step`: `dw wait-user --read "<what to read>"`.
 6. `dw debug resume <name>`, then step 2. The Note of that Pause goes with it (`--keep-note` leaves it).
 
-`dw debug status` lists the sessions; `dw debug wait <name>` waits for one. `dw debug end` and `dw end` end every session, so no program stays paused, and remove dw's breakpoints and files (`~/.local/state/desktop-walkthrough/debug/`, `.idea/runConfigurations/dw_debug_page.xml`). `dw end` names a session that cannot end and exits 1.
+`dw debug status` lists the sessions; `dw debug wait <name>` waits for one. `dw debug end` and `dw end` end every session, so no program stays paused, and remove dw's breakpoints, its state in `~/.local/state/desktop-walkthrough/debug/` and `.idea/runConfigurations/dw_debug_page.xml` if unchanged. The Debug browser's profile and login stay. `dw end` names a session that cannot end and exits 1.
 
 If the user ends the walkthrough but keeps the Debug browser, run `dw end --keep-debug` in the owning session (the browser, IDE sessions and records stay) and tell them about any paused program in `dw debug status`, to resume it in the IDE. Close the browser later only in a requested walkthrough, with approval (`dw act`) before `dw debug end`.
 
@@ -43,8 +43,8 @@ $DW debug layout <browser w-ID> <ide w-ID>      # the browser's w-ID is in attac
 ```
 
 - **Name a page's breakpoints at `attach`** (one `--break <file>:<line>` each): one added later with `dw debug break` pauses only in code loaded afterwards. No Pause: `dw debug end <name>`, then attach again with the point as `--break`.
-- PhpStorm debugs a Chrome it opens itself, with a profile per origin (a login survives).
-- Give `--url` an address without a credential: it is written into `.idea/runConfigurations/dw_debug_page.xml` while the session runs.
+- PhpStorm debugs a Chrome it opens itself, with a profile per origin.
+- Give `--url` an address without a credential: it is written into `dw_debug_page.xml` while the session runs.
 - **The IDE asks before it starts ("Confirm Command Execution"): the user answers.** Never press it: `dw say` that PhpStorm asks and let the user press Allow (`attach` waits up to 75 s). Brave mode is theirs to choose.
 - The IDE's MCP server must be on (Settings | Tools | MCP Server). `DEBUG_AUTH`: copy the HTTP Stream config from there, its url into `DW_DEBUG_MCP_URL`, its headers as one JSON object into a mode 0600 file named by `DW_DEBUG_MCP_HEADERS_FILE`.
 
