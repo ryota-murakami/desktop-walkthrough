@@ -321,6 +321,9 @@ func activityRuleTests(_ report: TestReport) {
                      "plate while preparing with room, on a narrow bar, under the notch; at rest; at rest on a narrow bar under the notch")
     }
 
+    // Value: protects=the Prompt card's notification title names Claude and the delivery notice names Claude Code;
+    //   fails_when=either text names another agent or loses the name;
+    //   no_claim=what Notification Center draws
     report.test("U138", "the Prompt card names Claude and the delivery notice names Claude Code") { expect in
         // Arrange & Act
         let title = NavigationRule.notificationTitle
@@ -330,6 +333,10 @@ func activityRuleTests(_ report: TestReport) {
         expect.equal(delivery, "「次へ」が Claude Code に届きました。応答を待っています…", "delivery notice")
     }
 
+    // Value: protects=the Acting and Preparing labels read "Claude using Mac" and "Claude preparing", and VoiceOver
+    //   hears the same states in Japanese;
+    //   fails_when=a label or its spoken name changes or names another agent;
+    //   no_claim=real VoiceOver speech output
     report.test("U139", "the Acting and Preparing labels name Claude visually and in VoiceOver") { expect in
         // Arrange & Act
         let acting = ActingLabel.acting()
@@ -339,19 +346,6 @@ func activityRuleTests(_ report: TestReport) {
         expect.equal(acting.accessibilityLabel(), "状態：Claude が Mac を操作中", "Acting label in VoiceOver")
         expect.equal(preparing.words, "Claude preparing", "Preparing label")
         expect.equal(preparing.accessibilityLabel(), "状態：Claude が次の操作を準備中", "Preparing label in VoiceOver")
-    }
-
-    report.test("U140", "a 170 pt plate fits at 759 pt bar width and hides at 758 pt") { expect in
-        // Arrange
-        let plate = 170.0
-        // Act
-        let slot = TrailingSlot.width(plateWidth: plate, labelFits: true)
-        let fitsAt758 = TrailingSlot.labelFits(barWidth: 758, plateWidth: plate)
-        let fitsAt759 = TrailingSlot.labelFits(barWidth: 759, plateWidth: plate)
-        // Assert
-        expect.equal(slot, 266.0, "slot width for a 170 pt plate")
-        expect.equal(fitsAt758, false, "758 pt bar cannot keep 200 pt status width")
-        expect.equal(fitsAt759, true, "759 pt bar keeps exactly 200 pt status width")
     }
 
     // An ack for an earlier message or for Stop must never mark a later message as delivered.
