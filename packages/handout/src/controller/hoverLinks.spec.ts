@@ -1,5 +1,8 @@
 // Tables, text nodes and tree walkers as a browser has them
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { recordBlock, startHoverLinks, tieTexts } from 'virtual:hover-links'
@@ -448,4 +451,45 @@ test('turning the page of a Handout by a key brings back what was dimmed', () =>
   // Assert
   expect(dimmedBefore).toBeGreaterThan(0)
   expect(document.querySelectorAll('.dw-dim, .dw-on')).toHaveLength(0)
+})
+
+// Written by the coverage audit of /gstack-ship.
+// Value: protects=issue 80: a Handout is read on other machines and keeps its readers' Reduce motion: its hover links
+//   and their pin stop easing;
+//   fails_when=handout.css loses its Reduce motion block or one of .dw-ease, [data-dw-keys], tr[data-dw-keys] > td,
+//   .dw-pin, or leaves them motion;
+//   why_new=values.spec reads two colours of the Increase contrast block only; scripts/check's step skips
+//   packages/handout;
+//   seam=none;
+//   no_claim=how a browser applies prefers-reduced-motion, #section (no Handout has one), and the progress bar's block
+test('a Handout stops easing its hover links for a reader who asked the system for less motion', () => {
+  // Arrange: the Handout's style sheet, which the builder carries into every Handout, read rule by rule as a
+  // browser reads it (from disk: vitest hands a spec an empty string for a CSS file imported with ?raw)
+  const style = document.createElement('style')
+  style.textContent = readFileSync(resolve(import.meta.dirname, 'handout.css'), 'utf8')
+  document.head.append(style)
+
+  // Act: the selectors that the rules for less motion leave without a transition, and without an animation
+  const reducedMotionRules = Array.from(style.sheet?.cssRules ?? []).flatMap((rule) =>
+    rule instanceof CSSMediaRule && rule.media.mediaText === '(prefers-reduced-motion: reduce)'
+      ? Array.from(rule.cssRules)
+      : [],
+  )
+  const selectorsWithout = (property: string) =>
+    reducedMotionRules.flatMap((rule) =>
+      rule instanceof CSSStyleRule && rule.style.getPropertyValue(property) === 'none'
+        ? rule.selectorText.split(/\s*,\s*/)
+        : [],
+    )
+  const withoutTransition = selectorsWithout('transition')
+  const withoutAnimation = selectorsWithout('animation')
+  style.remove()
+
+  // Assert
+  expect(withoutTransition).toEqual(
+    expect.arrayContaining(['.dw-ease', '[data-dw-keys]', 'tr[data-dw-keys] > td', '.dw-pin']),
+  )
+  expect(withoutAnimation).toEqual(
+    expect.arrayContaining(['.dw-ease', '[data-dw-keys]', 'tr[data-dw-keys] > td', '.dw-pin']),
+  )
 })

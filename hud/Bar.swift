@@ -313,7 +313,6 @@ extension HUD {
         // Not .screenSaver: windows at screen-saver level make macOS refuse Space switching (3-finger swipe)
         panel.level = .statusBar
         panel.collectionBehavior = hudCollectionBehavior
-        panel.appearance = hudDarkAppearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -352,7 +351,7 @@ extension HUD {
         // Each toggle wears the colour of the surface it stands for and is lit while that surface is
         // before the user; the hand, orange like its card, also gets an orange plate
         explainButton.activeSymbol = "book.fill"
-        explainButton.activeTint = explainDarkAccent
+        explainButton.activeTint = explainAccent
         mirrorButton.activeSymbol = "bubble.left.and.text.bubble.right.fill"
         mirrorButton.activeTint = accent
         askButton.activeSymbol = "hand.raised.fill"
@@ -522,7 +521,7 @@ extension HUD {
                 handle === barTopHandle ? handle.topAnchor.constraint(equalTo: edge) : handle.bottomAnchor.constraint(equalTo: edge),
             ])
         }
-        // The backdrop lies under the box (standard NSVisualEffectView, or optional Liquid Glass on macOS 26+)
+        // The backdrop lies under the box (standard NSVisualEffectView, or optional Liquid Glass)
         panel.contentView = barContent
         applyBarMaterial()
         placeStatusBar()
@@ -535,12 +534,11 @@ extension HUD {
     }
 
     /// Switch the bar's backdrop between standard `NSVisualEffectView` and optional Liquid Glass
-    /// (`NSGlassEffectView` on macOS 26+). Falls back to standard material under Reduce transparency
-    /// or on earlier macOS versions ({@link LiquidGlassRule.usesGlass}).
+    /// (`NSGlassEffectView`). Falls back to standard material under Reduce transparency
+    /// ({@link LiquidGlassRule.usesGlass}).
     func applyBarMaterial() {
         let wantGlass = LiquidGlassRule.usesGlass(
             settingOn: settings.isOn("bar.liquidGlass"),
-            macOS26OrLater: isLiquidGlassRuntimeAvailable,
             reduceTransparency: DisplayOptions.reduceTransparency
         )
         let radius = barCornerRadius
@@ -556,9 +554,7 @@ extension HUD {
 
         // Detach existing backdrop cleanly before remounting `box`
         if let oldGlass = barGlass {
-            if oldGlass.responds(to: Selector(("setContentView:"))) {
-                oldGlass.setValue(nil, forKey: "contentView")
-            }
+            oldGlass.contentView = nil
             oldGlass.removeFromSuperview()
             barGlass = nil
         }
@@ -569,7 +565,8 @@ extension HUD {
         box.autoresizingMask = [.width, .height]
         box.frame = barContent.bounds
 
-        if wantGlass, let glass = makeBarGlassView(cornerRadius: radius, tintColor: tint, contentView: box) {
+        if wantGlass {
+            let glass = makeBarGlassView(cornerRadius: radius, tintColor: tint, contentView: box)
             glass.frame = barContent.bounds
             barContent.addSubview(glass)
             barGlass = glass
@@ -637,11 +634,7 @@ extension HUD {
     /// dimming scrim so white text stays legible over bright windows or wallpapers.
     func barColor(stopped: Bool) -> NSColor {
         if barUsesGlass {
-            let alpha = CGFloat(LiquidGlassRule.dimmingAlpha(
-                barOpacity: settings.value("bar.opacity"),
-                stopped: stopped,
-                increaseContrast: DisplayOptions.increaseContrast
-            ))
+            let alpha = CGFloat(LiquidGlassRule.dimmingAlpha(barOpacity: settings.value("bar.opacity"), stopped: stopped))
             return stopped
                 ? NSColor(calibratedRed: 0.70, green: 0.08, blue: 0.10, alpha: alpha)
                 : NSColor(calibratedRed: 0.03, green: 0.04, blue: 0.08, alpha: alpha)
@@ -653,15 +646,12 @@ extension HUD {
     }
 
     /// Tint and outline of the bar. The outline carries no colour: on the bar colour is kept for
-    /// the stop button. With "Increase contrast" it is a full line.
+    /// the stop button.
     func applyBarColor() {
-        let contrast = DisplayOptions.increaseContrast
         let stopped = isStopOn()
         box.layer?.backgroundColor = barColor(stopped: stopped).cgColor
         box.layer?.borderWidth = surfaceBorderWidth
-        box.layer?.borderColor = NSColor.white.withAlphaComponent(contrast ? 1 : 0.14).cgColor
-        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(contrast ? 1 : 0.35).cgColor
-        explainButton.activeTint = explainDarkAccent
+        box.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
         if let glass = barGlass, barUsesGlass {
             updateBarGlassView(glass, cornerRadius: barCornerRadius, tintColor: barGlassTintColor(stopped: stopped))
         }
@@ -1277,17 +1267,11 @@ extension HUD {
     }
 
     /// Give the acting label and the preparing label their form: whether their light and dots run
-    /// (the setting `bar.shimmer`, "Reduce motion"), and "Increase contrast".
+    /// (the setting `bar.shimmer`).
     ///
-    /// Called when the bar is built, when the setting changes ({@link HUD.applySetting}) and when a
-    /// display setting changes ({@link HUD.applyDisplayOptions}).
+    /// Called when the bar is built and when the setting changes ({@link HUD.applySetting}).
     func applyActingLabelLook() {
-        let animates = ActingTiming.animates(settingOn: settings.isOn("bar.shimmer"), reduceMotion: DisplayOptions.reduceMotion)
-        for plate in [actingLabel, preparingLabel] {
-            plate.animates = animates
-            plate.increaseContrast = DisplayOptions.increaseContrast
-        }
-        compactActingMark.increaseContrast = DisplayOptions.increaseContrast
+        for plate in [actingLabel, preparingLabel] { plate.animates = settings.isOn("bar.shimmer") }
     }
 
     /// The chat button: bring the mirror here when it is open on another desktop, otherwise show or hide it.
@@ -1313,7 +1297,7 @@ extension HUD {
     ///
     /// The line changes many times a minute at the edge of the user's vision, all day. A new sentence
     /// fades in, and flashes when `bar.flash` is on. A new mode flashes in that mode's colour. The age
-    /// mark is not a change: this is not called for it. Nothing flashes while "Reduce motion" is on.
+    /// mark is not a change: this is not called for it.
     ///
     /// @param modeChanged - True when the mode changed.
     /// @param sentenceChanged - True when the sentence changed. False for the first line after launch.
@@ -1323,8 +1307,7 @@ extension HUD {
         guard let layer = box.layer else { return }
         // Which animations play is the rule's (BarChangeEffectRule): this applies them
         let animations = BarChangeEffectRule.animations(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
-                                                        flashSettingOn: settings.isOn("bar.flash"),
-                                                        reduceMotion: DisplayOptions.reduceMotion)
+                                                        flashSettingOn: settings.isOn("bar.flash"))
         // The new line and its symbol fade in
         for case let .fade(seconds) in animations {
             let fade = CATransition()
@@ -1346,7 +1329,7 @@ extension HUD {
         }
         for case let .flash(seconds) in animations {
             let flash = CABasicAnimation(keyPath: "backgroundColor")
-            flash.fromValue = flashColor.resolvedCG(for: hudDarkAppearance)
+            flash.fromValue = flashColor.hudCG
             flash.toValue = base.cgColor
             flash.duration = seconds
             flash.timingFunction = CAMediaTimingFunction(name: .easeOut)

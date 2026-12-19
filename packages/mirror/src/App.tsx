@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { AnswersArea, withPrompts } from './answers/AnswersArea'
 import { LiveArea } from './live/LiveArea'
-import { useReducedMotion } from './live/useReducedMotion'
 import { Transcript } from './rows/Transcript'
 import { useAnswers, useLive, useTranscript } from './store'
 import { isAtBottom, useStickToBottom } from './terminal'
@@ -62,7 +61,6 @@ export function App() {
     [scrollRef],
   )
   const [newRows, setNewRows] = useState(false)
-  const reducedMotion = useReducedMotion()
   const animation = useRef<number | null>(null)
   const cancelReturn = useCallback(() => {
     if (animation.current !== null) cancelAnimationFrame(animation.current)
@@ -96,15 +94,14 @@ export function App() {
     }
   }, [transcript, pin, cancelReturn])
 
-  // Rejoin the Transcript after the reader requests it. Honor Reduce motion.
+  // Rejoin the Transcript after the reader requests it, in 200 ms
   const reveal = useCallback(() => {
     const target = element.current
     if (!target) return
     const start = performance.now()
     const from = target.scrollTop
-    const duration = reducedMotion ? 0 : 200
     const move = () => {
-      const fraction = duration ? (performance.now() - start) / duration : 1
+      const fraction = (performance.now() - start) / 200
       if (fraction >= 1) {
         pin()
         setNewRows(false)
@@ -116,7 +113,7 @@ export function App() {
     }
     cancelReturn()
     move()
-  }, [cancelReturn, pin, reducedMotion])
+  }, [cancelReturn, pin])
 
   useEffect(() => {
     const end = (event: KeyboardEvent) => {

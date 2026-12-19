@@ -67,6 +67,7 @@
         "$TURBO_ROOT$/explainer/note.html",
         "$TURBO_ROOT$/explainer/page.html",
         "$TURBO_ROOT$/fixtures/code-links/links.tsv",
+        "$TURBO_ROOT$/packages/handout/src/controller/handout.css",
         "$TURBO_ROOT$/scripts/dw"
       ]
     }

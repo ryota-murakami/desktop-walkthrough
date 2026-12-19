@@ -120,6 +120,44 @@ one_start_command() {
   fi
 }
 
+# Value: protects=issue 80: the HUD and the Handout renderer are built for macOS 26, and the HUD is drawn for this Mac
+#   alone, in Dark Mode with Reduce motion and Increase contrast off; fails_when=product code checks the macOS version
+#   (#available, #unavailable, or NSGlassEffectView looked up by name) or reads Light Mode, Reduce motion or Increase
+#   contrast: by an AppKit name (a high-contrast appearance too), the AppleInterfaceStyle default, the universalaccess
+#   defaults (reduceMotion, increaseContrast), a CSS media feature, light-dark() or a color-scheme that names light, in
+#   a file whose name is not ASCII or holds a quote too;
+#   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings), the tests, the
+#   files git does not track, and the forms it does not name (isOperatingSystemAtLeast, .vibrantLight)
+# ROOT: the tree to read (this repository when left out)
+macos26_dark_mode_only() {
+  local root="${1:-.}" paths=(scripts/dw hooks hud handout explainer) dir file hits
+  local patterns=(-e '#(un)?available\(' -e 'NSClassFromString\("NSGlassEffectView"\)'
+    -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' -e '[Aa]ccessibilityHighContrast'
+    -e 'AppleInterfaceStyle' -e 'NSAppearanceNameAqua\b' -e 'prefers-(reduced-motion|contrast|color-scheme)'
+    -e '\b(reduceMotion|increaseContrast)\b' -e 'light-dark\(' -e 'color-scheme[[:space:]]*:[^;]*\blight\b')
+  for dir in "$root"/packages/*/src; do
+    case "$dir" in */packages/handout/src) continue ;; esac
+    [ -d "$dir" ] && paths+=("${dir#"$root"/}")
+  done
+  # The files git tracks there: a log git ignores (.turbo) is no code. -z hands each name as it is, never quoted, so
+  # grep opens a name with a quote or a byte that is not ASCII too. $( ) drops NUL bytes: the loop reads git itself,
+  # after one call that stops on a failure of git
+  git -C "$root" ls-files -z -- "${paths[@]}" > /dev/null || return 1
+  # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too
+  hits=$(cd "$root" && while IFS= read -r -d '' file; do
+    case "$file" in
+      (*.test.ts|*.spec.ts|*.spec.tsx) ;;
+      # .aqua is Light Mode's appearance in Swift; in TS or CSS a name can end in it (palette.aqua)
+      (*.swift) grep -HnE "${patterns[@]}" -e '\.aqua\b' "$file" ;;
+      (*) grep -HnE "${patterns[@]}" "$file" ;;
+    esac
+  done < <(git ls-files -z -- "${paths[@]}"))
+  [ -n "$hits" ] || return 0
+  printf '%s\n' "$hits"
+  echo "The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Reduce motion and Increase contrast off (references/this-mac.md)"
+  return 1
+}
+
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
   perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
@@ -638,13 +676,14 @@ run "bash syntax (/bin/bash 3.2)" bash_syntax
 run "only this Mac: use the fixed paths in scripts/tools" fixed_tools
 run "only this Mac: one display" one_display
 run "only this Mac: dw go is the one start command the rule files name" one_start_command
+run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only
 if command -v shellcheck >/dev/null 2>&1; then
   run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
 run "bash 3.2: brace a variable followed by a multibyte character" multibyte_after_variable
-run "HUD: swiftc -typecheck" swiftc -typecheck hud/*.swift
+run "HUD: swiftc -typecheck for macOS 26" swiftc -typecheck -target arm64-apple-macos26.0 hud/*.swift
 run "HUD: surfaces keep to HUD.usableFrame, which is the one reader of a screen's visible frame" usable_frame_only
 run "HUD acting check: swiftc -typecheck" acting_check_types
 run "HUD preview check: swiftc -typecheck" preview_check_types
@@ -668,7 +707,7 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "== skill-evals: skipped (node is not installed)"
 fi
-run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
+run "Handout renderer: swiftc -typecheck for macOS 26" swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 run "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
   run "sounds: synth.py parses" python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' sounds/synth.py

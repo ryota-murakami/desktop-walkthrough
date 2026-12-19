@@ -126,6 +126,31 @@ test('a Record whose page numbers have gaps is still addressed page 1, 2, 3 in t
   ])
 })
 
+// Written by the coverage audit of /gstack-ship.
+// Value: protects=issue 80: the Handout's CSS follows page.html's in its one <style>, so its rules for a reader's
+//   setting beat page.html's of the same weight;
+//   fails_when=assembleHandout puts the Handout's CSS before page.html's;
+//   why_new=those rules ended page.html's own CSS before issue 80, so where they took effect did not hang on the order
+//   of the sheets; no spec reads that order;
+//   seam=none;
+//   no_claim=how a browser weighs two rules, and what the real sheets hold (values.spec and hoverLinks.spec read handout.css)
+test('the Handout’s CSS comes after page.html’s, so its rule for a reader’s setting beats the page’s rule for the same part', () => {
+  // Arrange: page.html's colour for the text, and the Handout's for a reader who asked for more contrast
+  const readersContrast = {
+    ...parts,
+    pageCss: 'body { color: #e6e6e6; }',
+    handoutCss: '@media (prefers-contrast: more) { body { color: #fff; } }',
+  }
+
+  // Act
+  const style = /<style>([\s\S]*?)<\/style>/.exec(assembleHandout(readersContrast))?.[1] ?? ''
+
+  // Assert: of two rules of the same weight, the later one wins
+  expect(style).toMatch(
+    /body \{ color: #e6e6e6; \}[\s\S]*@media \(prefers-contrast: more\) \{ body \{ color: #fff; \} \}/,
+  )
+})
+
 test('a style sheet that would end the style element early is refused, so no CSS text turns into page markup', () => {
   // Arrange
   const broken = { ...parts, highlightCss: '.hljs { color: red } </style><p>外</p>' }

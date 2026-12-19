@@ -34,7 +34,7 @@ final class KeyCast {
 
     /// Seconds a line stays before it fades.
     static let linger: TimeInterval = 2.5
-    /// Seconds of the fade ("Reduce motion": {@link KeyCast.fadeSeconds}).
+    /// Seconds of the fade.
     static let fade: TimeInterval = 0.4
     /// A line written longer ago than this is not shown: the HUD was hidden or busy when it was sent.
     static let staleAfter: TimeInterval = 5
@@ -74,8 +74,6 @@ final class KeyCast {
     private static func fileSize() -> UInt64? {
         ((try? FileManager.default.attributesOfItem(atPath: keyCastPath))?[.size] as? NSNumber)?.uint64Value
     }
-
-    private var fadeSeconds: TimeInterval { DisplayOptions.reduceMotion ? 0.15 : KeyCast.fade }
 
     // MARK: reading what dw wrote
 
@@ -150,10 +148,6 @@ final class KeyCast {
         line.bezel.wantsLayer = true
         line.bezel.layer?.cornerRadius = 12
         line.bezel.layer?.backgroundColor = NSColor.black.withAlphaComponent(surfaceAlpha(0.8)).cgColor
-        if DisplayOptions.increaseContrast {
-            line.bezel.layer?.borderWidth = surfaceBorderWidth
-            line.bezel.layer?.borderColor = NSColor.white.withAlphaComponent(0.7).cgColor
-        }
         line.label.attributedStringValue = KeyCast.text(line.glyphs, count: 1)
         line.label.lineBreakMode = .byClipping
         line.bezel.addSubview(line.label)
@@ -178,7 +172,7 @@ final class KeyCast {
     /// Size the panel to its lines and put each line in its place: the newest at the bottom, the
     /// earlier ones above it.
     ///
-    /// @param animated - True when a new line pushes the others up (they slide, unless "Reduce motion" is on).
+    /// @param animated - True when a new line pushes the others up (they slide).
     private func layout(animated: Bool) {
         guard let screen = NSScreen.main else { return }
         let sizes = lines.map { line -> NSSize in
@@ -197,7 +191,7 @@ final class KeyCast {
         var y: CGFloat = 0
         for (line, size) in zip(lines, sizes).reversed() {
             let frame = NSRect(x: 0, y: y, width: size.width, height: size.height)
-            if animated, !DisplayOptions.reduceMotion, line.bezel.frame.width > 0 {
+            if animated, line.bezel.frame.width > 0 {
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.15
                     line.bezel.animator().frame = frame
@@ -218,7 +212,7 @@ final class KeyCast {
         for line in lines where !line.fading && now >= line.expires {
             line.fading = true
             NSAnimationContext.runAnimationGroup({ context in
-                context.duration = fadeSeconds
+                context.duration = KeyCast.fade
                 line.bezel.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
                 guard let self else { return }

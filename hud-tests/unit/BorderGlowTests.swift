@@ -4,15 +4,15 @@
 // 0.0005, other decimals within 1e-9 unless a test says otherwise.
 import Foundation
 
-/// U22: the display settings that ask for the line alone. Printed after U21.
+/// U22: the display setting that asks for the line alone. Printed after U21.
 func borderGlowFormTests(_ report: TestReport) {
-    report.test("U22", "with Reduce transparency or Increase contrast the border is the line alone") { expect in
+    report.test("U22", "with Reduce transparency the border is the line alone") { expect in
         // Arrange
-        let cases: [(reduceTransparency: Bool, increaseContrast: Bool)] = [(false, false), (true, false), (false, true), (true, true)]
+        let cases = [false, true]
         // Act
-        let glows = cases.map { BorderGlow.glows(reduceTransparency: $0.reduceTransparency, increaseContrast: $0.increaseContrast) }
+        let glows = cases.map { BorderGlow.glows(reduceTransparency: $0) }
         // Assert
-        expect.equal(glows, [true, false, false, false], "glow with neither setting, Reduce transparency, Increase contrast, both")
+        expect.equal(glows, [true, false], "glow without Reduce transparency, with it")
     }
 }
 
@@ -52,32 +52,28 @@ func borderGlowRetinaTests(_ report: TestReport) {
 /// U24 and U25: how wide the line may be. Printed after U23.
 func borderGlowWidthTests(_ report: TestReport) {
     // Value: protects=a settings.json edited by hand to a border.width far above the slider's 8 pt draws an 8-point
-    //   line, and the thin and "Increase contrast" floors still hold;
+    //   line, and the thin floor still holds;
     //   fails_when=lineWidth() loses its upper bound (the screen is faintly tinted (1/255) from about 18 pt,
     //   visibly blue from about 40 pt, solid from about 65 pt) or one of its floors;
     //   why_new=the store hands a stored number over as it is and only the slider clamps, so nothing else bounds it;
     //   seam=none;
     //   no_claim=what the settings card prints for such a value (the stored number)
-    report.test("U24", "a border width far above the slider's top is drawn as an 8-point line, and the thin and Increase contrast floors hold") { expect in
+    report.test("U24", "a border width far above the slider's top is drawn as an 8-point line, and the thin floor holds") { expect in
         // Arrange
         let handEdited = 64.0
         let absurd = 1_000_000.0
         // Act
-        let fromHandEdited = BorderGlow.lineWidth(chosen: handEdited, scale: 2, increaseContrast: false)
-        let fromAbsurd = BorderGlow.lineWidth(chosen: absurd, scale: 1, increaseContrast: false)
-        let fromHandEditedWithContrast = BorderGlow.lineWidth(chosen: handEdited, scale: 2, increaseContrast: true)
-        let inRange = BorderGlow.lineWidth(chosen: 4, scale: 2, increaseContrast: false)
-        let thinOnRetina = BorderGlow.lineWidth(chosen: 0.1, scale: 2, increaseContrast: false)
-        let thinOnOneX = BorderGlow.lineWidth(chosen: 0.1, scale: 1, increaseContrast: false)
-        let thinWithContrast = BorderGlow.lineWidth(chosen: 1, scale: 2, increaseContrast: true)
+        let fromHandEdited = BorderGlow.lineWidth(chosen: handEdited, scale: 2)
+        let fromAbsurd = BorderGlow.lineWidth(chosen: absurd, scale: 1)
+        let inRange = BorderGlow.lineWidth(chosen: 4, scale: 2)
+        let thinOnRetina = BorderGlow.lineWidth(chosen: 0.1, scale: 2)
+        let thinOnOneX = BorderGlow.lineWidth(chosen: 0.1, scale: 1)
         // Assert
         expect.near(fromHandEdited, 8, within: 1e-9, "width for a stored 64 pt")
         expect.near(fromAbsurd, 8, within: 1e-9, "width for a stored 1,000,000 pt")
-        expect.near(fromHandEditedWithContrast, 8, within: 1e-9, "width for a stored 64 pt with Increase contrast")
         expect.near(inRange, 4, within: 1e-9, "width for a stored 4 pt")
         expect.near(thinOnRetina, 0.5, within: 1e-9, "width for a stored 0.1 pt on a Retina screen (one physical pixel)")
         expect.near(thinOnOneX, 1, within: 1e-9, "width for a stored 0.1 pt on a 1x screen (one physical pixel)")
-        expect.near(thinWithContrast, 2, within: 1e-9, "width for a stored 1 pt with Increase contrast")
     }
 
     // Value: protects=the image's unstretched margin holds the widest line and its whole glow, so the stretched middle
@@ -89,7 +85,7 @@ func borderGlowWidthTests(_ report: TestReport) {
     //   no_claim=the slider's top itself (Settings.swift reads BorderGlow.widestLine)
     report.test("U25", "the border's image keeps its middle clear for the widest line the setting allows") { expect in
         // Arrange
-        let widest = BorderGlow.lineWidth(chosen: 64, scale: 1, increaseContrast: false)
+        let widest = BorderGlow.lineWidth(chosen: 64, scale: 1)
         // Act
         let bytes = BorderGlow.pixels(scale: 1, lineWidth: widest, glow: true)
         func pixel(_ column: Int, _ row: Int) -> [Int] {
@@ -185,19 +181,17 @@ func borderGlowTests(_ report: TestReport) {
         expect.equal(pixel(64, 64), [0, 0, 0, 0], "pixel in the middle")
     }
 
-    report.test("U17", "the border fades in 0.2 seconds in equal steps, and at once under Reduce motion or while the HUD is hidden") { expect in
+    report.test("U17", "the border fades in 0.2 seconds in equal steps, and at once while the HUD is hidden") { expect in
         // Arrange
         let tick = 0.03
         // Act
-        let durations = [BorderGlow.fadeDuration(reduceMotion: false, hudHidden: false),
-                         BorderGlow.fadeDuration(reduceMotion: true, hudHidden: false),
-                         BorderGlow.fadeDuration(reduceMotion: false, hudHidden: true)]
+        let durations = [BorderGlow.fadeDuration(hudHidden: false), BorderGlow.fadeDuration(hudHidden: true)]
         let firstStep = BorderGlow.fadeStep(current: 0, target: 1, dt: tick, duration: 0.2)
         let lastStep = BorderGlow.fadeStep(current: 0.9, target: 1, dt: tick, duration: 0.2)
         let downward = BorderGlow.fadeStep(current: 0.1, target: 0, dt: tick, duration: 0.2)
         let atOnce = BorderGlow.fadeStep(current: 0.4, target: 1, dt: tick, duration: 0)
         // Assert
-        expect.equal(durations, [0.2, 0, 0], "fade lengths: as usual, with Reduce motion, while hidden")
+        expect.equal(durations, [0.2, 0], "fade lengths: as usual, while hidden")
         expect.near(firstStep, 0.15, within: 1e-9, "opacity one tick after 0")
         expect.near(lastStep, 1, within: 1e-9, "opacity one tick after 0.9")
         expect.near(downward, 0, within: 1e-9, "opacity one tick after 0.1 on the way out")
@@ -241,10 +235,10 @@ func borderGlowFollowupTests(_ report: TestReport) {
                       expected: "strictly increasing alpha from 2.0 to 2.5 to 3.0 pt")
     }
 
-    // Value: protects=without glow (Increase contrast / Reduce transparency), a 1 pt dark inner keyline lifts
+    // Value: protects=without glow (Reduce transparency), a 1 pt dark inner keyline lifts
     //   contrast on white past 3:1 while staying < 255 alpha and clearing to transparent past lineWidth + 1 pt;
     //   fails_when=keyline is missing, opaque (breaking solid-line width checks), or leaks past lineWidth + 1 pt;
-    //   no_claim=live Increase contrast display setting (verified manually)
+    //   no_claim=the live Reduce transparency display setting
     report.test("U231", "without glow a 1 pt dark keyline sits right inside the blue line and clears past lineWidth + 1 pt") { expect in
         // Arrange
         let side = 258

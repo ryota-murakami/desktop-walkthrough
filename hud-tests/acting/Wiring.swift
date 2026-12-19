@@ -23,13 +23,11 @@ final class ActingCheck {
     var spoken: [String] = []
     /// How many times the HUD asked to activate the Mirror for keyboard focus.
     var mirrorActivations = 0
-    // The display settings, read once before the first assertion: each assertion that depends on
-    // one of them names the form for the setting on and for the setting off
-    let reduceMotion = DisplayOptions.reduceMotion
+    // The display setting, read once before the first assertion: each assertion that depends on
+    // it names the form for the setting on and for the setting off
     let reduceTransparency = DisplayOptions.reduceTransparency
-    let increaseContrast = DisplayOptions.increaseContrast
-    /// The border has its glow unless "Reduce transparency" or "Increase contrast" asks for the line alone.
-    var glowExpected: Bool { !(reduceTransparency || increaseContrast) }
+    /// The border has its glow unless "Reduce transparency" asks for the line alone.
+    var glowExpected: Bool { !reduceTransparency }
     /// The bar's frame at the start: 1000 pt wide, low on the main screen, clear of the notch.
     let home: NSRect
     /// Frames read while nothing acts, compared again while acting (W4).
@@ -214,19 +212,15 @@ final class ActingCheck {
 
         // W3. Act and assert: the fade in, a quarter for every 0.05 s of the clock
         var w3 = Expectation()
-        if reduceMotion {
-            w3.equal(hud.borderOpacity, 1, "opacity with Reduce motion, before any step of the clock")
-        } else {
-            // With the check's clock standing, nothing may have moved in those ticks
-            w3.equal(hud.borderOpacity, 0, "opacity while the clock stands")
-            w3.equal(Double(hud.performingBorder?.alphaValue ?? -1), 0, "the border's opacity while the clock stands")
-            let steps = stepFade()
-            w3.isTrue(zip(steps, [0.25, 0.5, 0.75, 1]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after four steps of 0.05 s: \(steps)", expected: "[0.25, 0.5, 0.75, 1.0]")
-            clock.now += 0.05
-            spin(0.1)
-        }
+        // With the check's clock standing, nothing may have moved in those ticks
+        w3.equal(hud.borderOpacity, 0, "opacity while the clock stands")
+        w3.equal(Double(hud.performingBorder?.alphaValue ?? -1), 0, "the border's opacity while the clock stands")
+        let steps = stepFade()
+        w3.isTrue(zip(steps, [0.25, 0.5, 0.75, 1]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after four steps of 0.05 s: \(steps)", expected: "[0.25, 0.5, 0.75, 1.0]")
+        clock.now += 0.05
+        spin(0.1)
         w3.equal(Double(hud.performingBorder?.alphaValue ?? -1), 1, "the border's opacity at the end")
-        report.record("W3", "the border fades in over 0.2 seconds in equal steps (at once with Reduce motion)", w3)
+        report.record("W3", "the border fades in over 0.2 seconds in equal steps", w3)
 
         // W11, first half. Assert: the handoff was said once
         handoffSpoken.equal(Array(spoken[spokenBefore...]), [ActingRule.takesLine], "lines spoken when the agent took the Mac")
@@ -265,16 +259,14 @@ final class ActingCheck {
         }
         report.record("W12", "the border is a click-through overlay that stretches one image of 129 points over the display", w12)
 
-        // W13. Assert: the forms the display settings select
+        // W13. Assert: both labels animate, and the border takes the form Reduce transparency selects
         var w13 = Expectation()
-        w13.equal(hud.actingLabel.animates, !reduceMotion, "label animates (Reduce motion is \(reduceMotion ? "on" : "off"))")
-        w13.equal(hud.preparingLabel.animates, !reduceMotion, "preparing label animates (Reduce motion is \(reduceMotion ? "on" : "off"))")
+        w13.equal(hud.actingLabel.animates, true, "label animates")
+        w13.equal(hud.preparingLabel.animates, true, "preparing label animates")
         let scale = max(1, Int((NSScreen.main?.backingScaleFactor ?? 1).rounded(.up)))
         let glow = borderImage()?.pixel(64 * scale, 10 * scale).alpha ?? 0
-        w13.equal(glow > 0, glowExpected, "the image has a glow 10 pt in (Reduce transparency is \(reduceTransparency ? "on" : "off"), Increase contrast is \(increaseContrast ? "on" : "off"))")
-        w13.equal(hud.actingLabel.increaseContrast, increaseContrast, "label in its Increase contrast form")
-        w13.equal(hud.preparingLabel.increaseContrast, increaseContrast, "preparing label in its Increase contrast form")
-        report.record("W13", "the border and both labels follow Reduce motion, Reduce transparency and Increase contrast as this Mac has them", w13)
+        w13.equal(glow > 0, glowExpected, "the image has a glow 10 pt in (Reduce transparency is \(reduceTransparency ? "on" : "off"))")
+        report.record("W13", "both labels animate, and the border follows Reduce transparency as this Mac has it", w13)
 
         // W27. Written by the coverage audit of /gstack-ship.
         // Value: protects=the live HUD started on a settings.json with border.width 64 draws an 8 pt line and keeps the
@@ -343,7 +335,7 @@ final class ActingCheck {
         ]
         for moment in moments {
             clock.now = appeared + moment.at
-            let dots = reduceMotion ? 3 : moment.dots, centre = (reduceMotion || increaseContrast) ? nil : moment.centre
+            let dots = moment.dots, centre = moment.centre
             reach(within: 1) { self.labelDrew(dots: dots, centre: centre) }
             let drawn = hud.actingLabel.drawn
             if [0.2, 0.4, 0.8, 1.2, 1.6, 2.0].contains(moment.at) {
@@ -354,8 +346,8 @@ final class ActingCheck {
                           expected: "band at \(centre.map { String(format: "%.3f", $0) } ?? "none")")
             }
         }
-        report.record("W5", "the live label draws its dots one by one, 0.4 seconds each, and starts over (three still dots with Reduce motion)", w5)
-        report.record("W6", "the live label draws the band across in 1.2 seconds, rests, and starts again at 2.2 seconds (no band with Reduce motion)", w6)
+        report.record("W5", "the live label draws its dots one by one, 0.4 seconds each, and starts over", w5)
+        report.record("W6", "the live label draws the band across in 1.2 seconds, rests, and starts again at 2.2 seconds", w6)
 
         // Written by the coverage audit of /gstack-ship.
         // Value: protects=hiding the HUD removes the border at once and stops drawing the label.
@@ -419,13 +411,13 @@ final class ActingCheck {
         w8.equal(hud.actingLabel.drawn?.at, drawnAt, "clock value of the last drawing after the clock moved on (drawn again?)")
         // Act: back on
         settings.set("bar.shimmer", 1)
-        reach(within: 1) { self.hud.actingLabel.animates == !self.reduceMotion }
+        reach(within: 1) { self.hud.actingLabel.animates }
         clock.now += 0.4
-        let dots = reduceMotion ? 3 : ActingTiming.dotCount(elapsed: clock.now - hud.actingLabel.shownAt)
-        let centre = (reduceMotion || increaseContrast) ? nil : ActingTiming.bandCentre(elapsed: clock.now - hud.actingLabel.shownAt)
+        let dots = ActingTiming.dotCount(elapsed: clock.now - hud.actingLabel.shownAt)
+        let centre = ActingTiming.bandCentre(elapsed: clock.now - hud.actingLabel.shownAt)
         reach(within: 1) { self.labelDrew(dots: dots, centre: centre) }
         // Assert
-        w8.equal(hud.actingLabel.animates, !reduceMotion, "label animates with the setting on (Reduce motion is \(reduceMotion ? "on" : "off"))")
+        w8.equal(hud.actingLabel.animates, true, "label animates with the setting on")
         w8.isTrue(labelDrew(dots: dots, centre: centre), found: "drawn after the setting came back: \(labelDrawing)", expected: "the clock's frame")
         // The setting's entry: with the border's two rows (the three rows of the acting UI sit
         // together, after the bar's own two), in the bar's section, a toggle that is on
@@ -464,18 +456,17 @@ final class ActingCheck {
         reach(within: 1) { (self.borderImage()?.pixel(64 * scale, row).alpha ?? 255) < 255 }
         let inside = Int(borderImage()?.pixel(64 * scale, row).alpha ?? 255)
         w18.isTrue(glowExpected ? (inside > 0 && inside < 255) : inside == 0, found: "opacity of the image 3 pt in with a line of 2 pt: \(inside)",
-                   expected: glowExpected ? "the glow, between 1 and 254" : "0 (Reduce transparency or Increase contrast: no glow)")
+                   expected: glowExpected ? "the glow, between 1 and 254" : "0 (Reduce transparency: no glow)")
         report.record("W18", "the border's settings reach it at once: its switch takes it away and brings it back, its width builds a new image", w18)
 
         // W28. Written by the coverage audit of /gstack-ship.
         // Value: protects=the width setting stops at 8 pt, the widest line drawn, and its thinnest line is one physical
-        //   pixel on this screen (two points with Increase contrast);
+        //   pixel on this screen;
         //   fails_when=the slider's top goes back to a literal other than BorderGlow.widestLine (a dead zone above 8), or
-        //   performingBorderWidth hands lineWidth a scale of 1 on a Retina screen, or Increase contrast fixed on;
+        //   performingBorderWidth hands lineWidth a scale of 1 on a Retina screen;
         //   why_new=W18 sets 4 and 2 pt only; Settings.swift and Border.swift are not in the unit build;
         //   seam=none;
-        //   no_claim=how NSSlider draws its knob; on a Retina screen with Increase contrast off, the 0.5 pt half also
-        //   passes with no scale floor at all and with Increase contrast fixed off
+        //   no_claim=how NSSlider draws its knob; on a Retina screen the 0.5 pt half also passes with no scale floor at all
         var w28 = Expectation()
         // Act: past the slider's top, the way the settings card sets the width
         settings.set("border.width", 20)
@@ -485,10 +476,9 @@ final class ActingCheck {
         w28.equal(Int(borderImage()?.pixel(64 * scale, 8 * scale - 1).alpha ?? 0), 255, "opacity of pixel row \(8 * scale - 1), the last of an 8 pt line")
         let pastTheTop = Int(borderImage()?.pixel(64 * scale, 8 * scale).alpha ?? 255)
         w28.isTrue(pastTheTop < 255, found: "opacity of pixel row \(8 * scale), just inside an 8 pt line: \(pastTheTop)", expected: "below 255")
-        // Act: the slider's bottom. One physical pixel on a Retina screen (0.5 pt) and on a 1x screen (1 pt) alike,
-        // two points with Increase contrast
+        // Act: the slider's bottom. One physical pixel on a Retina screen (0.5 pt) and on a 1x screen (1 pt) alike
         settings.set("border.width", 0.5)
-        let solidRows = increaseContrast ? 2 * scale : 1
+        let solidRows = 1
         reach(within: 1) { (self.borderImage()?.pixel(64 * scale, solidRows).alpha ?? 255) < 255 }
         // Assert
         w28.equal(settings.value("border.width"), 0.5, "border.width stored after asking for 0.5")
@@ -502,7 +492,7 @@ final class ActingCheck {
             (self.borderImage()?.pixel(64 * scale, 2 * scale - 1).alpha ?? 0) == 255 && (self.borderImage()?.pixel(64 * scale, 2 * scale).alpha ?? 255) < 255
         }
         w28.isTrue(restored, found: "pixel rows \(2 * scale - 1) and \(2 * scale) did not show a line of 2 pt", expected: "a line of 2 pt again")
-        report.record("W28", "the border's width setting stops at 8 pt, and its thinnest line is one physical pixel (two points with Increase contrast)", w28)
+        report.record("W28", "the border's width setting stops at 8 pt, and its thinnest line is one physical pixel", w28)
     }
 
     // MARK: D, typing
@@ -832,7 +822,7 @@ final class ActingCheck {
         hud.resizeBarHeight(to: NSRect(x: home.minX, y: home.minY, width: home.width, height: home.height))
         hud.box.layoutSubtreeIfNeeded()
         settings.set("bar.shimmer", 1)
-        reach(within: 1) { self.hud.actingLabel.animates == !self.reduceMotion }
+        reach(within: 1) { self.hud.actingLabel.animates }
 
         // W17. The notch, as this display has it
         var w17 = Expectation()
@@ -884,27 +874,18 @@ final class ActingCheck {
         // Act: the turn ends, and the fade out takes two of its four steps
         Session.busy(false)
         reach { self.hud.lastActivity == .waiting && self.hud.borderTarget == 0 }
-        if reduceMotion {
-            // Assert: nothing fades with Reduce motion, so there is nothing to turn around
-            w25.equal(hud.borderOpacity, 0, "opacity with Reduce motion, before any step of the clock")
-        } else {
-            let halfway = stepFade(steps: 2)
-            // Assert: halfway out, and still on the display
-            w25.isTrue(zip(halfway, [0.75, 0.5]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after two steps of 0.05 s: \(halfway)", expected: "[0.75, 0.5]")
-            w25.equal(bordersOnScreen, 1, "border windows on screen halfway through the fade out")
-        }
+        let halfway = stepFade(steps: 2)
+        // Assert: halfway out, and still on the display
+        w25.isTrue(zip(halfway, [0.75, 0.5]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after two steps of 0.05 s: \(halfway)", expected: "[0.75, 0.5]")
+        w25.equal(bordersOnScreen, 1, "border windows on screen halfway through the fade out")
         // Act: the agent acts again before the fade has ended
         Session.busy(true)
         Session.act()
         reach { self.hud.lastActivity == .performing && self.hud.borderTarget == 1 }
-        if reduceMotion {
-            w25.equal(hud.borderOpacity, 1, "opacity with Reduce motion after the agent acted again")
-        } else {
-            let turned = stepFade(steps: 1)
-            // Assert: the fade turns around from where it is
-            w25.isTrue(abs((turned.first ?? -1) - 0.75) < 1e-6, found: "opacity one step after the agent acted again: \(turned)", expected: "[0.75]: up from 0.5, not from 0")
-        }
-        report.record("W25", "a border on its way out stays on screen while it fades, and turns around from where it is when the agent acts again (at once with Reduce motion)", w25)
+        let turned = stepFade(steps: 1)
+        // Assert: the fade turns around from where it is
+        w25.isTrue(abs((turned.first ?? -1) - 0.75) < 1e-6, found: "opacity one step after the agent acted again: \(turned)", expected: "[0.75]: up from 0.5, not from 0")
+        report.record("W25", "a border on its way out stays on screen while it fades, and turns around from where it is when the agent acts again", w25)
         finishFade()
 
         // Arrange
@@ -918,14 +899,10 @@ final class ActingCheck {
         w9.equal(hud.actingLabel.isHidden, true, "plate hidden after the turn ended")
         w9.equal(hud.stateBadge.isHidden, false, "badge hidden after the turn ended")
         w9.equal(badgeName, "状態：待機中", "badge after the turn ended")
-        if reduceMotion {
-            w9.equal(hud.borderOpacity, 0, "opacity with Reduce motion, before any step of the clock")
-        } else {
-            spin(0.15)
-            w9.equal(hud.borderOpacity, 1, "opacity while the clock stands")
-            let steps = stepFade()
-            w9.isTrue(zip(steps, [0.75, 0.5, 0.25, 0]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after four steps of 0.05 s: \(steps)", expected: "[0.75, 0.5, 0.25, 0.0]")
-        }
+        spin(0.15)
+        w9.equal(hud.borderOpacity, 1, "opacity while the clock stands")
+        let steps = stepFade()
+        w9.isTrue(zip(steps, [0.75, 0.5, 0.25, 0]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after four steps of 0.05 s: \(steps)", expected: "[0.75, 0.5, 0.25, 0.0]")
         w9.equal(bordersOnScreen, 0, "border windows on screen after the fade")
         report.record("W9", "the agent gives the Mac back: the border fades out in equal steps and leaves the screen, the badge takes the plate's place", w9)
 

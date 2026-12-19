@@ -428,9 +428,8 @@ func startHUD() -> HUD {
     // thread QoS so the Input box and the input method can exchange replies under load (issue 108).
     // The command-line modes that never show a HUD do not enter startHUD.
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
-    // Follow the system's Light and Dark appearance (HIG: Dark Mode); surfaces that need to stay
-    // dark (the status bar, dark TUI Mirror, Code preview) set hudDarkAppearance on their own panel.
-    app.appearance = nil
+    // Dark Aqua for every window, as this Mac runs in Dark Mode
+    app.appearance = hudAppearance
     allowCursorInBackground()
     installEditMenu()
     startActivationObserver()
@@ -451,8 +450,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     lazy var deliverAskNotification: (AskNotificationPayload) -> Void = { [unowned self] payload in
         self.askNotifier.deliver(payload)
     }
-    /// Observes system Light/Dark appearance changes on `NSApp.effectiveAppearance`.
-    var appearanceObserver: NSKeyValueObservation?
 
     // Status bar
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -607,8 +604,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let barContent = NSView()
     /// Material under the bar's tint: it blurs what the bar covers (see {@link makeHUDMaterial}).
     let barMaterial = makeHUDMaterial(cornerRadius: 14)
-    /// Optional Liquid Glass view (`NSGlassEffectView` on macOS 26+) when `bar.liquidGlass` is on.
-    var barGlass: NSView?
+    /// Optional Liquid Glass view when `bar.liquidGlass` is on.
+    var barGlass: NSGlassEffectView?
     /// True while the bar is currently backed by `barGlass` rather than `barMaterial`.
     var barUsesGlass = false
     /// Symbol before the status line (stopped, typing, a press on its way); empty for the agent's narration.
@@ -923,15 +920,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
         settingsCard.attach(to: self)
         menuBarItem.attach(to: self)
-        // Contrast, transparency, motion, and system Light/Dark mode: follow them as they change
+        // Reduce transparency: follow it as it changes
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in self?.applyDisplayOptions() }
         // Follow display connect/disconnect, arrangement and scaling changes while the HUD runs
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in self?.screenParametersChanged() }
-        appearanceObserver = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.applyDisplayOptions() }
-        }
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.refresh() }
         Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
             self?.updateClickThrough()
@@ -1010,23 +1004,15 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
     }
 
-    /// Redraw every surface for system Light/Dark mode and accessibility display settings ({@link DisplayOptions}).
-    /// Called whenever the user changes system appearance or an accessibility display option.
+    /// Redraw the surfaces that follow Reduce transparency ({@link DisplayOptions}).
+    /// Called whenever the user changes an accessibility display setting.
     func applyDisplayOptions() {
-        // Follow system Light/Dark appearance globally; the Status bar stays dark over every app
-        NSApp.appearance = nil
-        panel.appearance = hudDarkAppearance
         applyBarMaterial()
         applyBarColor()
         applyMirrorOpacity()
-        inputBox.applyLook()
         applyAskLook()
-        explainer.applyLook()
-        notePopup.applyLook()
-        codePreviews.applyLook()
         settingsCard.applyLook()
         updatePerformingBorder()
-        applyActingLabelLook()
     }
 
     /// Hand the key display what `dw` wrote since the last tick, with the bar's place so that its
@@ -1574,8 +1560,7 @@ extension HUD {
     /// first: it hangs on the bar and would jump under the pointer. Called when `Default Layout` is
     /// chosen in the `Layout` menu, and once at the first launch ({@link HUD.applyLayoutAtFirstLaunch}).
     ///
-    /// @param animated - True: the surfaces move in 0.25 s, ease-out, and are at their new places at
-    ///   once with Reduce motion. False at launch: they are there at once.
+    /// @param animated - True: the surfaces move in 0.25 s, ease-out. False at launch: they are there at once.
     /// @returns True when the screen existed and every required frame write succeeded (meaningful for
     ///   synchronous `animated: false` launches).
     @discardableResult
@@ -1665,7 +1650,7 @@ extension HUD {
     /// Why it exists: the owner leaves the layout from the settings card, where it is applied (issue 75).
     /// The settings card closes first, as when the layout is applied. Every target is worked out before
     /// anything moves ({@link LayoutRule.offPlan}, from `layout-last/`, then `layout-before/`); the surfaces
-    /// move in one group ({@link HUD.moveSurfaces}: 0.25 s, at once with Reduce motion); once they are
+    /// move in one group ({@link HUD.moveSurfaces}: 0.25 s); once they are
     /// there the files are written: the bar's three as its set kept them (a place alone stays a place
     /// alone), `hud-layout` removed, each other surface's file written back or removed, then the HUD's
     /// own state, and `layout.json` last. Called by the `Layout` menu's last item (`layout.name.off`),
@@ -1780,7 +1765,7 @@ extension HUD {
     ///
     /// @param bar - The bar's frame the surfaces keep clear of: where it goes, or where it is.
     /// @param movingBar - True: the bar's own window goes to `bar` in the same move.
-    /// @param animated - True: in {@link LayoutRule.moveDuration}; false: at once.
+    /// @param animated - True: in {@link LayoutRule.moveSeconds}; false: at once.
     /// @param persist - True to write updated saved frames to disk; false when preserving off-screen files.
     /// @param done - Called once every window is at its frame; receives whether every required write succeeded.
     func clearSurfaces(of bar: NSRect, movingBar: Bool, animated: Bool, persist: Bool = true, then done: @escaping (Bool) -> Void) {
@@ -1826,15 +1811,14 @@ extension HUD {
         }
     }
 
-    /// Move windows to new frames: in {@link LayoutRule.moveDuration} with an ease-out, or at once.
+    /// Move windows to new frames: in {@link LayoutRule.moveSeconds} with an ease-out, or at once.
     ///
     /// @param moves - Each window and the frame it goes to.
-    /// @param animated - False: at once, whatever Reduce motion says.
+    /// @param animated - False: at once.
     /// @param done - Called once every window is at its frame.
     func moveSurfaces(_ moves: [(window: NSWindow, frame: NSRect)], animated: Bool, then done: @escaping () -> Void) {
-        let duration = LayoutRule.moveDuration(reduceMotion: DisplayOptions.reduceMotion)
-        // At once: at launch, with Reduce motion, or when nothing moves
-        guard !moves.isEmpty, animated, duration > 0 else {
+        // At once: at launch, or when nothing moves
+        guard !moves.isEmpty, animated else {
             explainer.suppressMoveSave = true
             suppressMirrorMoveSave = true
             suppressBarMoveSave = true
@@ -1850,7 +1834,7 @@ extension HUD {
         suppressMirrorMoveSave = true
         suppressBarMoveSave = true
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = duration
+            context.duration = LayoutRule.moveSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             for move in moves { move.window.animator().setFrame(move.frame, display: true) }
         }, completionHandler: { [weak self] in

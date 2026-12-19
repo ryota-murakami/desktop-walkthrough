@@ -2,8 +2,8 @@
 // - Menu bar NSStatusItem state presentation (SF Symbols and menu labels)
 // - Stop and summon-Mirror shortcuts plus macOS standard shortcut conflict detection
 // - System notifications for out-of-sight / unanswered prompt cards (trigger, urgency, safe backend, verb defaults)
-// - Light and dark system appearance resolution, surface palettes, and Mermaid theme choice
-// - Optional Liquid Glass gating and dimming alpha on macOS 26+
+// - Surface palettes in the dark appearance
+// - Optional Liquid Glass gating and dimming alpha
 // - Parked prompt card strip click and hand-button reveal state machine
 // - One line appended to a file that dw and the Bridge write too (the journal, the inbox, the control file)
 // - The Prompt card's ask.json taken by rename at a press, and a card that was not pressed put back
@@ -1013,14 +1013,14 @@ enum AskNotificationRule {
     }
 }
 
-// MARK: - System Light / Dark Appearance & Surface Palettes
+// MARK: - Surface Palettes
 
-/// Pure rules for following the system's Light and Dark appearance across HUD surfaces and pages.
+/// The colours of the HUD's surfaces in its one appearance, Dark Aqua (this Mac runs in Dark Mode).
 ///
-/// Why it exists: the HUD used to pin every window to `.darkAqua`. Dropping the pin requires each
-/// surface to pick a balanced light or dark background, border, and accent while keeping the status
-/// bar and TUI Mirror readable. Read by `Appearance.swift`, `SettingsCard.swift`, `AskPrompt.swift`,
-/// `Mirror.swift`, `Explainer.swift`, `Note.swift`, and `Controls.swift`.
+/// Why it exists: each surface keeps a balanced dark background, border and accent, and a translucent
+/// one goes opaque under "Reduce transparency"; as plain values they are unit-tested without AppKit.
+/// Read by `Appearance.swift`, `SettingsCard.swift`, `AskPrompt.swift`, `Mirror.swift`, `Explainer.swift`
+/// and `Note.swift`.
 enum AppearanceRule {
     /// Device-independent sRGB colour value used by pure rules and unit tests.
     struct RGBAColor: Equatable {
@@ -1035,105 +1035,53 @@ enum AppearanceRule {
         }
     }
 
-    /// Whether an `NSAppearance.Name` raw value represents a dark appearance.
-    ///
-    /// Defaults to dark when unknown so fallback rendering stays high-contrast.
-    static func isDark(appearanceName: String?) -> Bool {
-        guard let name = appearanceName, !name.isEmpty else { return true }
-        return name.localizedCaseInsensitiveContains("dark")
-    }
-
-    /// `NSAppearance.Name` raw value matching the system light/dark mode and Increase contrast setting.
-    static func resolvedAppearanceName(isDark: Bool, increaseContrast: Bool) -> String {
-        switch (isDark, increaseContrast) {
-        case (true, true): return "NSAppearanceNameAccessibilityHighContrastDarkAqua"
-        case (true, false): return "NSAppearanceNameDarkAqua"
-        case (false, true): return "NSAppearanceNameAccessibilityHighContrastAqua"
-        case (false, false): return "NSAppearanceNameAqua"
-        }
-    }
-
-    /// Mermaid theme name for explainer pages.
-    ///
-    /// Handouts always keep the dark theme because `handout.css` paints a dark `#121212` panel.
-    static func mermaidTheme(isDark: Bool, isHandout: Bool) -> String {
-        (!isHandout && !isDark) ? "default" : "dark"
-    }
-
     /// Surface opacity obeying "Reduce transparency".
     static func surfaceAlpha(_ wanted: Double, reduceTransparency: Bool) -> Double {
         reduceTransparency ? 1.0 : wanted
     }
 
     /// Opaque background of the Explainer panel.
-    static func explainerBackground(isDark: Bool) -> RGBAColor {
-        isDark ? .white(0.07) : .white(0.98)
-    }
+    static let explainerBackground = RGBAColor.white(0.07)
 
     /// Opaque background of the Note popup.
-    static func noteBackground(isDark: Bool) -> RGBAColor {
-        isDark ? .white(0.09) : .white(0.98)
-    }
+    static let noteBackground = RGBAColor.white(0.09)
 
     /// Background of the Settings card.
-    static func settingsBackground(isDark: Bool, reduceTransparency: Bool) -> RGBAColor {
-        let alpha = surfaceAlpha(0.97, reduceTransparency: reduceTransparency)
-        return isDark ? .white(0.09, alpha: alpha) : .white(0.96, alpha: alpha)
+    static func settingsBackground(reduceTransparency: Bool) -> RGBAColor {
+        .white(0.09, alpha: surfaceAlpha(0.97, reduceTransparency: reduceTransparency))
     }
 
     /// Background of the Prompt card.
-    static func askBackground(isDark: Bool, reduceTransparency: Bool) -> RGBAColor {
-        let alpha = surfaceAlpha(0.96, reduceTransparency: reduceTransparency)
-        return isDark ? .white(0.08, alpha: alpha) : .white(0.98, alpha: alpha)
+    static func askBackground(reduceTransparency: Bool) -> RGBAColor {
+        .white(0.08, alpha: surfaceAlpha(0.96, reduceTransparency: reduceTransparency))
     }
 
-    /// Tint over the Mirror's material.
-    ///
-    /// When the Mirror renders `MirrorPage` (Claude Code's dark terminal TUI with white text), the
-    /// tint stays dark so terminal output never turns white-on-white in Light Mode.
-    static func mirrorTint(isDark: Bool, isPagedTUI: Bool, opacity: Double, reduceTransparency: Bool) -> RGBAColor {
-        let alpha = surfaceAlpha(opacity, reduceTransparency: reduceTransparency)
-        return (isDark || isPagedTUI) ? .white(0.07, alpha: alpha) : .white(0.96, alpha: alpha)
+    /// Tint over the Mirror's material, under its plain feed and under the terminal page (`MirrorPage`) alike.
+    static func mirrorTint(opacity: Double, reduceTransparency: Bool) -> RGBAColor {
+        .white(0.07, alpha: surfaceAlpha(opacity, reduceTransparency: reduceTransparency))
     }
 
-    /// Accent colour of the Explainer panel, with higher contrast in Light Mode and under Increase contrast.
-    static func explainAccent(isDark: Bool, increaseContrast: Bool) -> RGBAColor {
-        switch (isDark, increaseContrast) {
-        case (true, true): return RGBAColor(red: 0.53, green: 0.92, blue: 0.77, alpha: 1)
-        case (true, false): return RGBAColor(red: 0.36, green: 0.80, blue: 0.62, alpha: 1)
-        case (false, true): return RGBAColor(red: 0.05, green: 0.43, blue: 0.28, alpha: 1)
-        case (false, false): return RGBAColor(red: 0.10, green: 0.56, blue: 0.39, alpha: 1)
-        }
-    }
+    /// Accent colour of the Explainer panel.
+    static let explainAccent = RGBAColor(red: 0.36, green: 0.80, blue: 0.62, alpha: 1)
 
-    /// Heading colour for the Note popup (systemYellow is legible on dark surfaces; light needs deep amber).
-    static func noteHeadingColor(isDark: Bool) -> RGBAColor {
-        isDark
-            ? RGBAColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
-            : RGBAColor(red: 0.62, green: 0.42, blue: 0.0, alpha: 1)
-    }
+    /// Heading colour of the Note popup (the system's yellow is legible on its dark surface).
+    static let noteHeadingColor = RGBAColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
 }
 
-// MARK: - Optional Liquid Glass (macOS 26+)
+// MARK: - Optional Liquid Glass
 
-/// Pure rules for opting the Status bar into `NSGlassEffectView` on macOS 26+.
+/// Pure rules for opting the Status bar into `NSGlassEffectView`.
 ///
 /// Why it exists: Liquid Glass belongs only to the control layer (never content surfaces like the
 /// Explainer, Note, or Mirror), is opt-in, and falls back to opaque standard material under
-/// "Reduce transparency" or on macOS versions prior to 26. Read by `Appearance.swift` and `Bar.swift`.
+/// "Reduce transparency". Read by `Bar.swift`.
 enum LiquidGlassRule {
-    /// Raw value of `NSGlassEffectViewStyleRegular` (`NSGlassEffectView.Style.regular`).
-    static let regularStyleRawValue = 0
-
     /// True when the Status bar should mount `NSGlassEffectView` instead of `NSVisualEffectView`.
     ///
     /// @param settingOn - Value of `bar.liquidGlass`.
-    /// @param macOS26OrLater - Runtime OS version check (`#available(macOS 26, *)`).
     /// @param reduceTransparency - System "Reduce transparency" display setting.
-    /// @param glassClassAvailable - Whether `NSClassFromString("NSGlassEffectView")` resolved.
-    static func usesGlass(settingOn: Bool, macOS26OrLater: Bool, reduceTransparency: Bool,
-                          glassClassAvailable: Bool = true) -> Bool {
-        settingOn && macOS26OrLater && !reduceTransparency && glassClassAvailable
+    static func usesGlass(settingOn: Bool, reduceTransparency: Bool) -> Bool {
+        settingOn && !reduceTransparency
     }
 
     /// Opacity of the dark dimming layer placed over Liquid Glass so white status text stays readable
@@ -1141,12 +1089,9 @@ enum LiquidGlassRule {
     ///
     /// @param barOpacity - Stored `bar.opacity` setting (0.2…1.0).
     /// @param stopped - True while stopped (red state needs stronger backing).
-    /// @param increaseContrast - System "Increase contrast" display setting.
-    static func dimmingAlpha(barOpacity: Double, stopped: Bool, increaseContrast: Bool) -> Double {
+    static func dimmingAlpha(barOpacity: Double, stopped: Bool) -> Double {
         let clamped = min(1.0, max(0.2, barOpacity))
         if stopped { return max(0.66, clamped) }
-        // Under Increase contrast, strengthen dimming so white text meets high contrast over bright glass
-        if increaseContrast { return max(0.72, clamped) }
         // Keep enough dark scrim for legible white text while letting glass refraction show through
         return max(0.32, min(0.75, clamped * 0.85))
     }
@@ -1327,7 +1272,7 @@ enum BarFlashColor: Equatable {
 ///
 /// Why it exists: the bar is at the edge of the user's vision all day and its line changes many times a
 /// minute. Every change fades in. The bar also flashes when the mode changes or the sentence changes,
-/// and nothing flashes while "Reduce motion" is on or `bar.flash` is off. The age mark is not a change.
+/// and nothing flashes while `bar.flash` is off. The age mark is not a change.
 /// Read by `HUD.playChangeEffect`, which plays exactly what this returns.
 enum BarChangeEffectRule {
     /// The animations of one change of the line, in the order `HUD.playChangeEffect` adds them (they start together).
@@ -1335,19 +1280,18 @@ enum BarChangeEffectRule {
     /// @param modeChanged - True when the mode changed (stopped, the user typing).
     /// @param sentenceChanged - True when the sentence on the label changed. The age mark is not part of it.
     /// @param flashSettingOn - The setting `bar.flash`.
-    /// @param reduceMotion - The system's "Reduce motion".
-    /// @returns A fade always (0.2 s, 0.15 s with Reduce motion). A flash of 0.3 s with it when the setting
-    ///   is on, Reduce motion is off, and the mode or the sentence changed. The first line (both false) fades only.
+    /// @returns A fade of 0.2 s always. A flash of 0.3 s with it when the setting is on and the mode or the
+    ///   sentence changed. The first line (both false) fades only.
     ///
     /// @example
     /// ```swift
-    /// BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true, reduceMotion: false)
+    /// BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: true)
     /// // [.fade(seconds: 0.2), .flash(seconds: 0.3)]
     /// ```
-    static func animations(modeChanged: Bool, sentenceChanged: Bool, flashSettingOn: Bool, reduceMotion: Bool) -> [BarChangeAnimation] {
-        var animations: [BarChangeAnimation] = [.fade(seconds: reduceMotion ? 0.15 : 0.2)]
-        // A flash moves the whole bar: a new sentence or a new mode, never the age mark, never with Reduce motion
-        if (modeChanged || sentenceChanged), flashSettingOn, !reduceMotion { animations.append(.flash(seconds: 0.3)) }
+    static func animations(modeChanged: Bool, sentenceChanged: Bool, flashSettingOn: Bool) -> [BarChangeAnimation] {
+        var animations: [BarChangeAnimation] = [.fade(seconds: 0.2)]
+        // A flash moves the whole bar: a new sentence or a new mode, never the age mark
+        if (modeChanged || sentenceChanged), flashSettingOn { animations.append(.flash(seconds: 0.3)) }
         return animations
     }
 

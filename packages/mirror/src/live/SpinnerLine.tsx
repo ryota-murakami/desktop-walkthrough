@@ -6,7 +6,6 @@ import { Dim, displayWidth, themeColor, useColumns } from '../terminal'
 import { ClockContext, useNow, useTurnClocks } from './clock'
 import {
   BRACKET_AFTER_MS,
-  REDUCED_MOTION_GLYPH,
   breathe,
   canStall,
   formatTokens,
@@ -23,7 +22,6 @@ import {
   tickPeriodMs,
   tokensOfLength,
 } from './spinnerRules'
-import { useReducedMotion } from './useReducedMotion'
 
 /**
  * A CSS colour that is `from` blended toward `to`.
@@ -42,18 +40,17 @@ function blend(from: string, to: string, amount: number): string {
  * counts up instead of jumping.
  *
  * @param target - The length the HUD reported.
- * @param isStill - True in reduced motion: no animation, the figure is the reported one.
  * @returns The length to show.
  */
-function useShownLength(target: number, isStill: boolean): number {
+function useShownLength(target: number): number {
   const clock = useContext(ClockContext)
   const [shown, setShown] = useState(target)
   const isCaughtUp = shown === target
   useEffect(() => {
-    if (isCaughtUp || isStill) return
+    if (isCaughtUp) return
     return clock.every(50, () => setShown((current) => stepShownLength(current, target)))
-  }, [clock, isCaughtUp, isStill, target])
-  return isStill ? target : shown
+  }, [clock, isCaughtUp, target])
+  return shown
 }
 
 /** The word with its ellipsis: the data's suffix, unless the word already ends in one. */
@@ -78,12 +75,11 @@ export function SpinnerLine({
 }) {
   const { spinner } = live
   const mode = spinner.mode
-  const isStill = useReducedMotion()
   const columns = useColumns()
   const clocks = useTurnClocks(live)
-  const shownLength = useShownLength(live.responseLength ?? 0, isStill)
+  const shownLength = useShownLength(live.responseLength ?? 0)
   const isCounting = shownLength !== (live.responseLength ?? 0)
-  const now = useNow(isStill ? 500 : isCounting ? 50 : tickPeriodMs(mode))
+  const now = useNow(isCounting ? 50 : tickPeriodMs(mode))
 
   const verb = verbText(spinner.word, spinner.suffix)
   const verbWidth = displayWidth(verb)
@@ -95,7 +91,7 @@ export function SpinnerLine({
   // Thinking: the wording by how long, its pulse and its tint toward the warning colour
   const thinking = thinkingState(now, clocks.thinking)
   const thinkingMs = thinking.kind === 'thinking' ? thinking.thinkingMs : 0
-  const tint = !isStill && thinking.kind === 'thinking' ? thinkingTint(thinkingMs) : 0
+  const tint = thinking.kind === 'thinking' ? thinkingTint(thinkingMs) : 0
 
   // The base colour of the glyph and the verb: red by stall, yellow by long thinking
   const baseColour =
@@ -132,7 +128,7 @@ export function SpinnerLine({
 
   // The thinking text is not dim: pulse between two greys, then tint toward the warning colour
   const thinkingColour =
-    thinking.kind === 'thinking' && !isStill
+    thinking.kind === 'thinking'
       ? blend(
           blend(themeColor('inactive'), themeColor('inactiveShimmer'), thinkingPulse(now, thinkingMs)),
           themeColor('warning'),
@@ -143,15 +139,11 @@ export function SpinnerLine({
 
   return (
     <div className="spinner-line" data-mode={mode} data-stall={stall}>
-      <span
-        className={isStill ? 'spinner-glyph spinner-pulse' : 'spinner-glyph'}
-        style={isStill ? ({ '--spinner-base': baseColour } as CSSProperties) : glyphStyle}
-        aria-hidden
-      >
-        {isStill ? REDUCED_MOTION_GLYPH : glyphAt(now)}
+      <span className="spinner-glyph" style={glyphStyle} aria-hidden>
+        {glyphAt(now)}
       </span>
       <div className="spinner-text">
-        <Verb text={verb} mode={mode} now={now} baseColour={baseColour} hasLight={!isStill && stall === 0} />{' '}
+        <Verb text={verb} mode={mode} now={now} baseColour={baseColour} hasLight={stall === 0} />{' '}
         {layout.thinking !== undefined || parts.length > 0 ? (
           <>
             <span className="dim dim-inactive" style={layout.isThinkingAlone ? thinkingStyle : undefined}>
@@ -188,7 +180,7 @@ export function SpinnerLine({
  * @param props.mode - The spinner's mode: which way the light travels.
  * @param props.now - Milliseconds since 1970; the light's place is absolute, not from the turn's start.
  * @param props.baseColour - The colour of the cells the light is not on.
- * @param props.hasLight - False while stalled or in reduced motion.
+ * @param props.hasLight - False while stalled.
  */
 function Verb({
   text,

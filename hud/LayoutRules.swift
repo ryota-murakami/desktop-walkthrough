@@ -368,13 +368,6 @@ enum LayoutRule {
         else if reading.maxY + 8 + h <= visible.maxY { frame.origin.y = reading.maxY + 8 }
         return frame
     }
-
-    /// How long the surfaces take to reach the places of a layout that was chosen.
-    ///
-    /// @param reduceMotion - The system's "Reduce motion".
-    /// @returns {@link LayoutRule.moveSeconds} (0.25 s, ease-out); 0 with Reduce motion: they are at
-    ///   their places at once.
-    static func moveDuration(reduceMotion: Bool) -> Double { reduceMotion ? 0 : moveSeconds }
 }
 
 /// What `layout.json` says about the Status bar, as plain values: the HUD writes the file again

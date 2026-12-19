@@ -385,7 +385,7 @@ enum ActivityRule {
 ///
 /// Why it exists: the numbers were measured from the owner's reference capture, and a check must be
 /// able to ask "what shows 1.2 seconds in" without a screen or a clock. Read by {@link ActingLabel}
-/// for every drawing; U1 to U8 and U19 in hud-tests/unit hold each value.
+/// for every drawing; U1 to U7 in hud-tests/unit hold its timing, and V1, V2, V6 and V7 its colours.
 enum ActingTiming {
     /// The label's words; the dots follow them without a space.
     static let words = "Claude using Mac"
@@ -459,26 +459,8 @@ enum ActingTiming {
         return max(0, 1 - abs(x - centre) / bandHalfWidth)
     }
 
-    /// True when the light and the dots run.
-    ///
-    /// The motion is the one repeating animation on the HUD, so two switches stop it: the setting
-    /// `bar.shimmer`, and the system's "Reduce motion".
-    ///
-    /// @param settingOn - The value of the setting `bar.shimmer`.
-    /// @param reduceMotion - The system's "Reduce motion" display setting.
-    /// @returns False when either switch asks for a label that stands still.
-    static func animates(settingOn: Bool, reduceMotion: Bool) -> Bool {
-        settingOn && !reduceMotion
-    }
-
-    /// The label's colour at rest as sRGB bytes.
-    ///
-    /// @param increaseContrast - The system's "Increase contrast" display setting.
-    /// @returns The reference's dim blue-grey, or the lit colour with "Increase contrast": the
-    ///   label is then white, the band cannot be seen, and the dots still run.
-    static func restingColour(increaseContrast: Bool) -> (red: UInt8, green: UInt8, blue: UInt8) {
-        increaseContrast ? litColour : (150, 159, 180)
-    }
+    /// The label's colour at rest as sRGB bytes: the reference's dim blue-grey.
+    static let restingColour: (red: UInt8, green: UInt8, blue: UInt8) = (150, 159, 180)
 }
 
 /// What shows, and what is said, while the walkthrough acts.

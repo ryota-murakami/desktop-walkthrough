@@ -71,6 +71,12 @@ reviews:
         Pause's Handout form. Flag a credential-shaped literal in any file, also in a test:
         tests build such values at run time (`'a1B2c3D4'.repeat(2)`).
 
+        Look: the HUD draws for this Mac alone, on macOS 26 or later in Dark Mode with Reduce
+        motion and Increase contrast off. Do not ask for Light Mode, Reduce motion, Increase
+        contrast or an older macOS: flag code that adds one (scripts/check fails on it in the step
+        "only this Mac: macOS 26 and Dark Mode only"). A Handout keeps its readers' settings
+        (packages/handout).
+
         Tests: many tests carry a `Value:` comment with `protects=`, `fails_when=` and
         `no_claim=`. It is wanted: do not ask to shorten or remove it. Where a test has one, check
         it against the test: flag a test that would still pass on the failure `fails_when` names.
@@ -107,9 +113,10 @@ reviews:
     - path: '{hud,handout}/**/*.swift'
       instructions: |
         The HUD and the Handout renderer are built with `swiftc` from the Xcode Command Line
-        Tools: no Swift package, no Xcode project. They must run on macOS 15 and later.
-        - `NSGlassEffectView` is reached by a class lookup at run time only. Flag a direct
-          reference: the binary would not start on macOS 15.
+        Tools: no Swift package, no Xcode project. They are built for macOS 26
+        (`-target arm64-apple-macos26.0`) and run on one Mac.
+        - Use macOS 26 APIs such as `NSGlassEffectView` directly. Flag `#available(`,
+          `#unavailable(` and a class looked up by name at run time.
         - `HUD.usableFrame(of:)` is the only reader of `screen.visibleFrame`. Flag another one.
         - A new `hud/*Rules.swift` must be listed in scripts/hud-unit and in both lists of
           `*Rules.swift` in scripts/dw-check.

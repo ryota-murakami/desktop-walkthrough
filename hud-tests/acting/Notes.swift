@@ -6,7 +6,7 @@
 // sixth kept Note (W112); the frame the HUD reports for a Note is where the panel rests (W129, issue 80).
 // The pages are the check's own: each reports its height to the HUD as dw's note page does
 // (`{type: "size"}`). With HUD_ACTING_NOTE_CAPTURES set to a folder, it also captures the
-// panel there (one Note, three with the second open, a long title with lines), in the system's appearance.
+// panel there (one Note, three with the second open, a long title with lines), in Dark Mode.
 import AppKit
 
 extension ActingCheck {
@@ -492,9 +492,8 @@ extension ActingCheck {
     }
 
     /// With HUD_ACTING_NOTE_CAPTURES set, capture the panel: one Note, three with the second open, and a
-    /// long title with lines, in the system's appearance (the HUD sets its own appearance back to the
-    /// system's whenever it changes, so Light and Dark Mode are two runs). Pages from explainer/note.html,
-    /// with the libraries of HUD_ACTING_NOTE_VENDOR when it names a folder of them.
+    /// long title with lines, in Dark Mode (the HUD draws in Dark Aqua alone). Pages from
+    /// explainer/note.html, with the libraries of HUD_ACTING_NOTE_VENDOR when it names a folder of them.
     private func captureNotes() {
         guard let folder = ProcessInfo.processInfo.environment["HUD_ACTING_NOTE_CAPTURES"], !folder.isEmpty,
               let template = try? String(contentsOfFile: "explainer/note.html", encoding: .utf8) else { return }

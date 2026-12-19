@@ -12,7 +12,7 @@ struct BorderImageKey: Equatable {
     let scale: Int
     /// Width of the opaque line, in points.
     let lineWidth: Double
-    /// False with "Reduce transparency" or "Increase contrast": the line alone.
+    /// False with "Reduce transparency": the line alone.
     let glow: Bool
 }
 
@@ -38,10 +38,10 @@ extension HUD {
         // change is never charged to the new fade's first tick
         if nextTarget != borderTarget { borderFadeTick = actingClock() }
         borderTarget = nextTarget
-        // Hidden or shown with the HUD's shortcut, or "Reduce motion": the border goes and comes at once
+        // Hidden or shown with the HUD's shortcut: the border goes and comes at once
         let hiddenChanged = hudHidden != borderHudHidden
         borderHudHidden = hudHidden
-        if BorderGlow.fadeDuration(reduceMotion: DisplayOptions.reduceMotion, hudHidden: hudHidden || hiddenChanged) == 0 {
+        if BorderGlow.fadeDuration(hudHidden: hudHidden || hiddenChanged) == 0 {
             borderOpacity = borderTarget
         }
         // Neither wanted nor on its way out: no window stays on screen
@@ -69,7 +69,7 @@ extension HUD {
         let passed = now - (borderFadeTick ?? now)
         borderFadeTick = now
         guard borderOpacity != borderTarget else { return }
-        let duration = BorderGlow.fadeDuration(reduceMotion: DisplayOptions.reduceMotion, hudHidden: hudHidden)
+        let duration = BorderGlow.fadeDuration(hudHidden: hudHidden)
         borderOpacity = BorderGlow.fadeStep(current: borderOpacity, target: borderTarget, dt: passed, duration: duration)
         performingBorder?.alphaValue = CGFloat(borderOpacity)
         // Faded out: the window leaves the screen. Not at the start of a fade in, which is at 0 too
@@ -85,8 +85,7 @@ extension HUD {
     private func applyBorderImage(to window: NSPanel, on screen: NSScreen) {
         let key = BorderImageKey(scale: max(1, Int(screen.backingScaleFactor.rounded(.up))),
                                  lineWidth: Double(performingBorderWidth(on: screen)),
-                                 glow: BorderGlow.glows(reduceTransparency: DisplayOptions.reduceTransparency,
-                                                        increaseContrast: DisplayOptions.increaseContrast))
+                                 glow: BorderGlow.glows(reduceTransparency: DisplayOptions.reduceTransparency))
         guard performingBorderImage != key, let layer = window.contentView?.layer else { return }
         let side = Int(BorderGlow.side) * key.scale
         let bytes = Data(BorderGlow.pixels(scale: key.scale, lineWidth: key.lineWidth, glow: key.glow))
@@ -102,15 +101,14 @@ extension HUD {
 
     /// Width of the line on one screen, in points.
     ///
-    /// Why it exists: the setting, the screen and "Increase contrast" are read here, and
-    /// {@link BorderGlow.lineWidth} bounds the width. Called by {@link HUD.applyBorderImage}
+    /// Why it exists: the setting and the screen are read here, and {@link BorderGlow.lineWidth}
+    /// bounds the width. Called by {@link HUD.applyBorderImage}
     /// on every refresh tick and when the setting changes.
     ///
     /// @param screen - The screen the line surrounds; its scale gives the size of one physical pixel.
     /// @returns The width {@link BorderGlow.lineWidth} gives for the setting on this screen.
     private func performingBorderWidth(on screen: NSScreen) -> CGFloat {
-        CGFloat(BorderGlow.lineWidth(chosen: settings.value("border.width"), scale: Double(screen.backingScaleFactor),
-                                     increaseContrast: DisplayOptions.increaseContrast))
+        CGFloat(BorderGlow.lineWidth(chosen: settings.value("border.width"), scale: Double(screen.backingScaleFactor)))
     }
 
     /// A transparent window that only shows the border's image and lets every click through.

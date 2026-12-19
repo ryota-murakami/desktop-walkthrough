@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test } from 'vitest'
 
-import { EXPLAINER_PAGE, declarationsOf, readText, styleOf } from './pages'
+import { EXPLAINER_PAGE, HANDOUT_CSS, declarationsOf, readText, styleOf } from './pages'
 import { loadValues } from './values'
 
 const { parseValues, valuesByRow, drawValues, codeText } = loadValues()
@@ -515,8 +515,8 @@ describe('drawValues and codeText', () => {
 describe('explainer/page.html value stylesheet contracts', () => {
   const css = styleOf(readText(EXPLAINER_PAGE))
 
-  // Value: protects=issue 16, design decisions 1, 4 and criterion 16: .val is upright and unselectable, pre.has-values moves コピー to bottom: 6px, --val-fg has >= 4.5:1 contrast on --val-bg over #0d1117, and value styles stay outside reading-marks markers so Handout inherits them;
-  //   fails_when=.val becomes italic or selectable, copy button stays at top on blocks with values, contrast drops below 4.5:1, or rules land inside the stripped reading-marks section;
+  // Value: protects=issue 16, design decisions 1, 4 and criterion 16: .val is upright and unselectable, pre.has-values moves コピー to bottom: 6px, --val-fg has >= 4.5:1 contrast on --val-bg over #0d1117, value styles stay outside reading-marks markers so Handout inherits them, and the Handout lifts --val-fg for a reader who asked for more contrast;
+  //   fails_when=.val becomes italic or selectable, copy button stays at top on blocks with values, contrast drops below 4.5:1, rules land inside the stripped reading-marks section, or the Handout's CSS loses the lifted --val-fg;
   //   no_claim=rendered pixels in WKWebView
   test('declares upright unselectable .val, bottom copy button on has-values, >= 4.5:1 contrast, and keeps rules outside reading marks', () => {
     // Arrange
@@ -528,6 +528,8 @@ describe('explainer/page.html value stylesheet contracts', () => {
     const rootDecl = declarationsOf(handoutCss, ':root')
     const valDecl = declarationsOf(handoutCss, '.val')
     const copyWithVal = declarationsOf(handoutCss, 'pre.has-values > .copy')
+    const readersContrast =
+      /@media \(prefers-contrast: more\) \{([\s\S]*?)\n\}/.exec(readText(HANDOUT_CSS))?.[1] ?? ''
     const fg = channelsOf(rootDecl['--val-fg'] ?? '')
     const bg = parseRgba(rootDecl['--val-bg'] ?? '')
     const chipOnCode = tinted(channelsOf('#0d1117'), bg.rgb, bg.alpha)
@@ -544,9 +546,8 @@ describe('explainer/page.html value stylesheet contracts', () => {
     expect(contrastOf(fg, chipOnCode)).toBeGreaterThanOrEqual(4.5)
     expect(handoutCss).toContain('.val-source')
     expect(handoutCss).toContain('.val-block')
-    expect(handoutCss).toMatch(
-      /@media \(prefers-contrast: more\) \{\s*:root \{ --val-fg: #e6edf3; --val-border: rgba\(255, 255, 255, \.6\); \}/,
-    )
+    expect(declarationsOf(readersContrast, ':root')['--val-fg']).toBe('#e6edf3')
+    expect(declarationsOf(readersContrast, ':root')['--val-border']).toBe('rgba(255, 255, 255, 0.6)')
   })
 
   // Value: protects=an @ header that is not a valid GitHub blob URL reports a values: error and renders no Handout card or byAddress entry;

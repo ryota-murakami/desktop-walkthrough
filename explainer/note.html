@@ -11,7 +11,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'unsafe-inline'; style-src file: 'unsafe-inline'; img-src file: data:; font-src file: data:">
 <link rel="stylesheet" href="vendor/highlight.css">
 <style>
-  :root { color-scheme: light dark; --accent: #ffc74d; --secondary: #b8b8b8; }
+  :root { color-scheme: dark; --accent: #ffc74d; --secondary: #b8b8b8; }
   html { background: transparent; }
   body {
     margin: 0; padding: 4px 14px 12px; color: #ececec;
@@ -21,7 +21,7 @@
   #more {
     position: fixed; bottom: 0; inset-inline: 0; pointer-events: none; text-align: center;
     font-size: 11px; line-height: 24px; color: var(--secondary);
-    background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%);
+    background: linear-gradient(transparent, #282522 42%);
   }
   #content > :first-child { margin-top: 0; }
   #content > :last-child { margin-bottom: 0; }
@@ -103,66 +103,6 @@
   }
   #understood button:active { transform: scale(.96); }
   #understood.done button { background: var(--accent); border-color: var(--accent); color: #2a1d00; cursor: default; }
-  /* System setting "Increase contrast": full-strength text, visible lines, links told apart by more than colour */
-  @media (prefers-contrast: more) {
-    :root { --secondary: #fff; }
-    body { color: #fff; }
-    th, td { border-color: rgba(255, 255, 255, .55); }
-    code { background: rgba(255, 255, 255, .18); }
-    pre { border-color: rgba(255, 255, 255, .5); }
-    hr { border-top-color: rgba(255, 255, 255, .5); }
-    a { text-decoration: underline; }
-  }
-  /* Follow system Light Mode */
-  @media (prefers-color-scheme: light) {
-    :root { --accent: #b07800; --secondary: #5a5a5a; }
-    #stepper { border-bottom-color: rgba(176, 120, 0, .45); }
-    /* White on the accent itself is 3.8:1: the number sits on a darker amber (6.9:1) */
-    .step.current .n { background: #7a5200; color: #fff; }
-    #viewing { background: rgba(212, 167, 44, .14); }
-    #viewing button { border-color: rgba(176, 120, 0, .55); }
-    body { color: #1f2328; }
-    strong { color: #111827; }
-    a { color: #0969da; }
-    hr { border-top-color: rgba(31, 35, 40, .16); }
-    code { background: rgba(175, 184, 193, .22); color: #1f2328; }
-    pre { background: #f6f8fa; border-color: rgba(31, 35, 40, .15); }
-    pre code, pre code.hljs { background: none; color: #24292e; }
-    th, td { border-color: rgba(31, 35, 40, .16); }
-    th { background: rgba(176, 120, 0, .12); }
-    blockquote { border-left-color: #bf8700; background: rgba(212, 167, 44, .12); }
-    #understood button {
-      border-color: rgba(176, 120, 0, .55); background: rgba(212, 167, 44, .12); color: #7a5200;
-    }
-    #understood.done button { background: #d4a017; border-color: #d4a017; color: #1c1300; }
-    /* GitHub Light syntax colours for highlight.js */
-    .hljs { color: #24292e; background: transparent; }
-    .hljs-doctag, .hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag,
-    .hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: #d73a49; }
-    .hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_ { color: #6f42c1; }
-    .hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number, .hljs-operator,
-    .hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id { color: #005cc5; }
-    .hljs-regexp, .hljs-string, .hljs-meta .hljs-string { color: #032f62; }
-    .hljs-built_in, .hljs-symbol { color: #e36209; }
-    .hljs-comment, .hljs-code, .hljs-formula { color: #6a737d; }
-    .hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo { color: #22863a; }
-    .hljs-subst { color: #24292e; }
-    .hljs-section { color: #005cc5; font-weight: bold; }
-    .hljs-bullet { color: #735c0f; }
-    .hljs-emphasis { color: #24292e; font-style: italic; }
-    .hljs-strong { color: #24292e; font-weight: bold; }
-    .hljs-addition { color: #22863a; background-color: #f0fff4; }
-    .hljs-deletion { color: #b31d28; background-color: #ffeef0; }
-  }
-  @media (prefers-color-scheme: light) and (prefers-contrast: more) {
-    :root { --accent: #7a5200; --secondary: #000; }
-    body { color: #000; }
-    th, td { border-color: rgba(0, 0, 0, .5); }
-    code { background: rgba(0, 0, 0, .12); }
-    pre { border-color: rgba(0, 0, 0, .45); }
-    hr { border-top-color: rgba(0, 0, 0, .45); }
-    a { text-decoration: underline; }
-  }
 </style>
 </head>
 <body>

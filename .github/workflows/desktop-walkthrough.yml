@@ -61,12 +61,13 @@ jobs:
 
   hud:
     name: HUD (Swift) and bash 3.2
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: The HUD type-checks
-        run: swiftc -typecheck hud/*.swift
+      # The HUD is built for macOS 26 (hud_build in scripts/dw): an API newer than that stops the type check
+      - name: The HUD type-checks for macOS 26
+        run: swiftc -typecheck -target arm64-apple-macos26.0 hud/*.swift
 
       # Every surface is placed inside HUD.usableFrame(of:), the one reader of a screen's visible frame (issue
       # 14): scripts/check's own check, cut out of it, so the rule has one copy. It names each other read.
@@ -100,8 +101,8 @@ jobs:
       - name: The HUD's unit and render tests
         run: scripts/hud-unit
 
-      - name: The Handout renderer type-checks
-        run: swiftc -typecheck handout/*.swift
+      - name: The Handout renderer type-checks for macOS 26
+        run: swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
@@ -117,20 +118,12 @@ jobs:
       # The real HUD in the runner's screen session, made to act and read from inside its own
       # process (the W assertions). The captures (the R assertions) are left out here. It is the
       # last check of the job: when it fails, every step above has still run. The program it builds
-      # ends itself after 270 s at the latest (was 180; the sentence, age mark and flow cases need the rest)
+      # ends itself after 270 s at the latest (was 180; the sentence, age mark and flow cases need the rest).
+      # The runner's image has Reduce motion on; the HUD does not read it, so the surfaces move here as on this Mac
       - name: The acting check, read from inside the HUD
         run: scripts/hud-acting-check --no-screen
       - name: Check Navigation on all eight HUD surfaces
         run: scripts/hud-acting-check --phase navigation --no-screen
-
-      # The runner's image has Reduce motion on: no surface then moves in steps, and nothing that can meet
-      # such a move (a place request from dw, a change of screens, the layout file) is seen. Once more with it off
-      - name: The acting check with Reduce motion off
-        run: |
-          defaults write com.apple.universalaccess reduceMotion -bool false
-          sleep 2
-          test "$(swift -e 'import AppKit; print(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)')" = false
-          scripts/hud-acting-check --no-screen
 
       # A failed acting check keeps its scratch folder and names it. What the HUD under test wrote to
       # standard error is in that folder, which goes with the runner: print it here

@@ -29,26 +29,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Reduced motion: a still dot that pulses between the base colour and its half-dark self, every two seconds */
-.spinner-pulse {
-  animation: spinner-pulse 2s ease-in-out infinite alternate;
-}
-
-@keyframes spinner-pulse {
-  from {
-    color: color-mix(in srgb, var(--spinner-base) 50%, black);
-  }
-  to {
-    color: var(--spinner-base);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner-pulse {
-    animation-duration: 1s;
-  }
-}
-
 /* The footer: hint row at the left, mode labels at the right, two columns in */
 .footer {
   display: flex;

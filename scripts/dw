@@ -5354,7 +5354,7 @@ hud_build() (
   hud_current && return 0
   local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$"
   trap 'rm -f "$part"' EXIT
-  if ! swiftc -O -target arm64-apple-macos15.0 -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
+  if ! swiftc -O -target arm64-apple-macos26.0 -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
      ! mv -f "$part" "$HUD_BIN" 2>>"$log"; then
     { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
     printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2
@@ -7435,7 +7435,7 @@ handout_renderer() {
     fi
     echo "handout: building the renderer (once, a few seconds)…" >&2
     # Built beside, then renamed: an interrupted build never leaves a half-written renderer newer than its source
-    if swiftc -O -swift-version 5 "$SKILL_DIR"/handout/*.swift -o "$HANDOUT_BIN.$$" 2> "$DW_HOME/handout-build.log"; then
+    if swiftc -O -target arm64-apple-macos26.0 -swift-version 5 "$SKILL_DIR"/handout/*.swift -o "$HANDOUT_BIN.$$" 2> "$DW_HOME/handout-build.log"; then
       mv -f "$HANDOUT_BIN.$$" "$HANDOUT_BIN"
     else
       rm -f "$HANDOUT_BIN.$$"

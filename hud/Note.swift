@@ -171,8 +171,7 @@ final class NoteRowHeader: HoverCursorView {
         doneBadgeWidth?.constant = shown ? 50 : 0
     }
 
-    /// Colours: the open row's title in the Note's yellow, a folded one's dimmer. Called by {@link show}
-    /// and when the appearance changes ({@link NotePopup.applyLook}).
+    /// Colours: the open row's title in the Note's yellow, a folded one's dimmer. Called by {@link show}.
     func applyLook() {
         let colour = isOpen ? noteHeadingColor : NSColor.secondaryLabelColor
         titleLabel.textColor = colour
@@ -334,7 +333,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         root.layer?.cornerRadius = surfaceCornerRadius
         root.layer?.masksToBounds = true
         // Opaque: the note lies over code, and code under text makes both hard to read
-        applyLook()
+        root.layer?.backgroundColor = NSColor(rgba: AppearanceRule.noteBackground).cgColor
+        root.layer?.borderColor = noteAccent.hudCG
+        root.layer?.borderWidth = surfaceBorderWidth
 
         webView.navigationDelegate = self
         webView.configuration.userContentController.add(self, name: "dw")
@@ -350,15 +351,6 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if exists(page) {
             preload = webView.loadFileURL(URL(fileURLWithPath: page), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         }
-    }
-
-    /// Background, headings and outline: follows system Light/Dark appearance, stronger yellow outline
-    /// under "Increase contrast". Called at launch and when appearance/display settings change.
-    func applyLook() {
-        root.layer?.backgroundColor = NSColor(rgba: AppearanceRule.noteBackground(isDark: isDarkAppearance)).cgColor
-        root.layer?.borderColor = noteAccent.hudCG
-        root.layer?.borderWidth = surfaceBorderWidth
-        for header in headers.values { header.applyLook() }
     }
 
     /// The Note with this id, kept or not.
@@ -556,11 +548,11 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.isHidden = frames.page == nil
     }
 
-    /// Set the panel's frame and its rows', in one fold of 0.2 s (none with Reduce motion).
+    /// Set the panel's frame and its rows', in one fold of 0.2 s.
     private func setFrame(_ frame: NSRect, animated: Bool) {
         let frames = rowFrames(in: frame.size)
         webView.isHidden = frames.page == nil
-        guard animated, !DisplayOptions.reduceMotion, panel.isVisible else {
+        guard animated, panel.isVisible else {
             isPlacing = true
             panel.setFrame(frame, display: true)
             isPlacing = false
@@ -739,7 +731,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Mark the open Note as understood: a badge in its header, and (animated) the outline swelling once.
     func showUnderstood(animated: Bool) {
         if let open = openID { headers[open]?.showDone(true) }
-        guard animated, !DisplayOptions.reduceMotion, let layer = root.layer else { return }
+        guard animated, let layer = root.layer else { return }
         let swell = CAKeyframeAnimation(keyPath: "borderWidth")
         swell.values = [surfaceBorderWidth, 4, surfaceBorderWidth]
         swell.keyTimes = [0, 0.3, 1]
@@ -759,7 +751,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let id = openID else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.note(id) != nil else { return }
-            guard self.rows.count == 1, self.panel.isVisible, !DisplayOptions.reduceMotion else {
+            guard self.rows.count == 1, self.panel.isVisible else {
                 self.close(id)
                 return
             }

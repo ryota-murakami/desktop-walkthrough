@@ -1819,20 +1819,15 @@ describe('the numbers the HUD sizes the panel by, as the stylesheet states them'
     expect(num['text-align']).toBe('right')
   })
 
-  // Value: protects=a row number has 4.5:1+ contrast in default and Increase contrast modes, and
-  // Increase contrast lifts accent (#87ebc4), linked tint, hairline, selection, and hint together
-  test('a row number has a contrast of 4.5:1 or more in default and Increase contrast modes', () => {
-    // Arrange: default and high-contrast linked row tints over the page colour
+  // Value: protects=a row number has 4.5:1+ contrast on the page and on a linked row's tint
+  test('a row number has a contrast of 4.5:1 or more', () => {
+    // Arrange: the linked row's tint over the page colour
     const pageColour = channelsOf('#0d1117')
     const linkedRow = tinted(pageColour, [92, 204, 158], 0.13)
-    const highContrastLinked = tinted(pageColour, [135, 235, 196], 0.2)
 
     // Act
     const root = declarationsOf(css, ':root')
-    const contrastBlock = /@media \(prefers-contrast: more\) \{([\s\S]*?)\n  \}/.exec(css)?.[1] ?? ''
-    const contrastRoot = declarationsOf(contrastBlock, ':root')
     const colour = root['--muted'] ?? ''
-    const more = contrastRoot['--muted'] ?? ''
 
     // Assert
     expect(declarationsOf(css, 'html, body')['background']).toBe('var(--bg)')
@@ -1840,11 +1835,6 @@ describe('the numbers the HUD sizes the panel by, as the stylesheet states them'
     expect(contrastOf(channelsOf(colour), pageColour)).toBeGreaterThanOrEqual(4.5)
     expect(contrastOf(channelsOf(colour), linkedRow)).toBeGreaterThanOrEqual(4.5)
     expect(colour).toBe('#8b949e')
-    expect(more).toBe('#b1bac4')
-    expect(contrastOf(channelsOf(more), highContrastLinked)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRoot['--accent']).toBe('#87ebc4')
-    expect(contrastRoot['--accent-tint']).toBe('rgba(135, 235, 196, .20)')
-    expect(contrastRoot['--rule']).toBe('rgba(240, 246, 252, .35)')
     expect(declarationsOf(css, '::selection')['background']).toBe('var(--selection-bg)')
   })
 

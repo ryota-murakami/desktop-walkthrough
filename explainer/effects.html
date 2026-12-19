@@ -50,10 +50,6 @@
   .toast .t { font-size: 14px; font-weight: 700; line-height: 1.4; }
   .toast .g { color: #ffd34d; margin-right: 8px; font-variant-numeric: tabular-nums; }
   .toast .d { color: #c9ced6; font-weight: 500; margin-left: 8px; }
-  @media (prefers-contrast: more) {
-    .toast { border-color: rgba(255, 255, 255, .7); }
-    .toast .k, .toast .d { color: #fff; }
-  }
 </style>
 </head>
 <body>
@@ -61,7 +57,6 @@
 <script>
 (() => {
   'use strict';
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || new URLSearchParams(location.search).has('reduced');
   // The HUD listens on this channel; opened in a plain browser the layer still draws
   const post = message => { try { window.webkit.messageHandlers.dw.postMessage(message); } catch (_) { /* no HUD */ } };
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -94,9 +89,8 @@
   fit();
   addEventListener('resize', fit);
 
-  /** Throw sparks from a point. Nothing moves while "Reduce motion" is on. */
+  /** Throw sparks from a point. */
   function burst({ x, y, count = 12, colors = ['#5ccc9e'], speed = 200, gravity = 520, life = 650, size = 4, shape = 'dot', spread = Math.PI * 2, angle = -Math.PI / 2 } = {}) {
-    if (reduced) { settle(); return; }
     const now = performance.now();
     for (let i = 0; i < count; i++) {
       const a = angle + (Math.random() - 0.5) * spread;
@@ -129,7 +123,6 @@
 
   /** A ring that grows out of a point and fades: the echo of a press. */
   function ring({ x, y, color = '#5ccc9e', from = 14, to = 46, ms = 420, width = 2 } = {}) {
-    if (reduced) { settle(); return; }
     begin();
     const el = document.createElement('div');
     el.className = 'ring';
@@ -163,8 +156,8 @@
     box.append(dim, strip);
     document.body.appendChild(box);
     dim.animate([{ opacity: 0 }, { opacity: compact ? 0.6 : 1 }], { duration: 260, fill: 'forwards' });
-    strip.animate(reduced ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'translateX(-102%)' }, { transform: 'translateX(0)' }],
-      { duration: reduced ? 200 : 420, easing: 'cubic-bezier(.2, .9, .3, 1)', fill: 'both' });
+    strip.animate([{ transform: 'translateX(-102%)' }, { transform: 'translateX(0)' }],
+      { duration: 420, easing: 'cubic-bezier(.2, .9, .3, 1)', fill: 'both' });
     await wait(430);
     const r = strip.getBoundingClientRect();
     const colors = ['#5ccc9e', '#ffffff', '#ffd98a'];
@@ -172,7 +165,7 @@
     burst({ x: r.left + 30, y: r.top + r.height / 2, count, colors, speed: compact ? 180 : 260, angle: -0.9, spread: 1.4, life: 900 });
     burst({ x: r.right - 30, y: r.top + r.height / 2, count, colors, speed: compact ? 180 : 260, angle: -2.25, spread: 1.4, life: 900 });
     await wait(compact ? 1000 : 1500);
-    strip.animate(reduced ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: 'translateX(0)' }, { transform: 'translateX(102%)' }], { duration: 300, easing: 'ease-in', fill: 'forwards' });
+    strip.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(102%)' }], { duration: 300, easing: 'ease-in', fill: 'forwards' });
     dim.animate([{ opacity: compact ? 0.6 : 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' });
     await wait(320);
     box.remove();
@@ -200,20 +193,13 @@
     el.append(node('ico', '🏆'), body);
     document.body.appendChild(el);
     const open = 52 + body.scrollWidth;
-    if (reduced) {
-      el.style.width = `${open}px`;
-      await el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, fill: 'both' }).finished;
-      await wait(2600);
-      await el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'both' }).finished;
-    } else {
-      await el.animate([{ opacity: 0, transform: 'translateX(-50%) translateY(-34px) scale(.6)' }, { opacity: 1, transform: 'translateX(-50%) translateY(4px) scale(1.08)', offset: 0.7 }, { opacity: 1, transform: 'translateX(-50%) translateY(0) scale(1)' }],
-        { duration: 240, easing: 'ease-out', fill: 'both' }).finished;
-      ring({ x: cx, y: top + 26, color: '#ffd34d', from: 50, to: 96, ms: 520 });
-      await el.animate([{ width: '52px' }, { width: `${open}px` }], { duration: 340, easing: 'cubic-bezier(.2, .9, .3, 1)', fill: 'forwards' }).finished;
-      await wait(2300);
-      await el.animate([{ width: `${open}px` }, { width: '52px' }], { duration: 240, easing: 'ease-in', fill: 'forwards' }).finished;
-      await el.animate([{ opacity: 1, transform: 'translateX(-50%) translateY(0)' }, { opacity: 0, transform: 'translateX(-50%) translateY(-20px)' }], { duration: 180, fill: 'forwards' }).finished;
-    }
+    await el.animate([{ opacity: 0, transform: 'translateX(-50%) translateY(-34px) scale(.6)' }, { opacity: 1, transform: 'translateX(-50%) translateY(4px) scale(1.08)', offset: 0.7 }, { opacity: 1, transform: 'translateX(-50%) translateY(0) scale(1)' }],
+      { duration: 240, easing: 'ease-out', fill: 'both' }).finished;
+    ring({ x: cx, y: top + 26, color: '#ffd34d', from: 50, to: 96, ms: 520 });
+    await el.animate([{ width: '52px' }, { width: `${open}px` }], { duration: 340, easing: 'cubic-bezier(.2, .9, .3, 1)', fill: 'forwards' }).finished;
+    await wait(2300);
+    await el.animate([{ width: `${open}px` }, { width: '52px' }], { duration: 240, easing: 'ease-in', fill: 'forwards' }).finished;
+    await el.animate([{ opacity: 1, transform: 'translateX(-50%) translateY(0)' }, { opacity: 0, transform: 'translateX(-50%) translateY(-20px)' }], { duration: 180, fill: 'forwards' }).finished;
     el.remove();
   }
 

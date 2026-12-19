@@ -224,17 +224,15 @@ extension PreviewCheck {
     private func drawsOneOutlineWidth() {
         // Value: protects=issue 84, the outlines of the panels were two or three points thick and each one different: the
         //   bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code preview draw their
-        //   outline one point wide, two with Increase contrast;
-        //   fails_when=the outline of one of these surfaces is not one point wide, or not two with Increase contrast;
+        //   outline one point wide;
+        //   fails_when=the outline of one of these surfaces is not one point wide;
         //   why_new=no case read an outline's width;
-        //   seam=the layers of the surfaces' own root views, as their applyLook set them;
-        //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (an outline with Increase
-        //   contrast only)
-        report.test("W51", "every surface draws its outline one point wide, two with Increase contrast") { expect in
+        //   seam=the layers of the surfaces' own root views, as the surfaces set them;
+        //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (no outline)
+        report.test("W51", "every surface draws its outline one point wide") { expect in
             // Arrange: a code preview made, so its panel exists
             startOver()
             _ = hover(Fixture.board)
-            let wanted: CGFloat = DisplayOptions.increaseContrast ? 2 : 1
             let layers: [(String, CALayer?)] = [("the bar", hud.box.layer), ("the Explainer", explainer.panel.contentView?.layer),
                                                 ("the Note panel", hud.notePopup.panel.contentView?.layer), ("the Mirror", hud.mirrorRoot.layer),
                                                 ("the Prompt card", hud.askPanel.contentView?.layer),
@@ -246,7 +244,7 @@ extension PreviewCheck {
             // Assert
             expect.equal(widths.count, 7, "surfaces read")
             for (name, width) in widths {
-                expect.equal(width, wanted, "the width of \(name)'s outline (Increase contrast is \(DisplayOptions.increaseContrast ? "on" : "off"))")
+                expect.equal(width, 1, "the width of \(name)'s outline")
             }
         }
     }

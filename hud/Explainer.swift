@@ -436,7 +436,7 @@ final class ReadChip: NSView {
         applyLook()
         isHidden = false
         width?.constant = ceil(label.intrinsicContentSize.width) + 18
-        guard animated, !DisplayOptions.reduceMotion, let layer else { return }
+        guard animated, let layer else { return }
         // A small bounce about the centre (a view's layer scales about its corner unless told otherwise)
         let centre = CGPoint(x: bounds.midX, y: bounds.midY)
         func scaled(_ scale: CGFloat) -> NSValue {
@@ -451,17 +451,13 @@ final class ReadChip: NSView {
         layer.add(bounce, forKey: "bounce")
     }
 
-    /// Re-apply light/dark and contrast colours for the chip.
+    /// The chip's colours: filled in the accent once every block is read.
     func applyLook() {
         guard lastTotal > 0 else { return }
         let complete = lastRead >= lastTotal
-        if isDarkAppearance {
-            label.textColor = complete
-                ? NSColor(calibratedRed: 0.05, green: 0.10, blue: 0.08, alpha: 1)
-                : NSColor(calibratedRed: 0.65, green: 0.90, blue: 0.79, alpha: 1)
-        } else {
-            label.textColor = complete ? .white : explainAccent
-        }
+        label.textColor = complete
+            ? NSColor(calibratedRed: 0.05, green: 0.10, blue: 0.08, alpha: 1)
+            : NSColor(calibratedRed: 0.65, green: 0.90, blue: 0.79, alpha: 1)
         layer?.backgroundColor = (complete ? explainAccent : explainAccent.withAlphaComponent(0.16)).hudCG
     }
 }
@@ -477,16 +473,11 @@ final class ProgressLine: NSView {
         layer?.masksToBounds = true
         fill.anchorPoint = .zero
         layer?.addSublayer(fill)
-        applyLook()
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+        fill.backgroundColor = explainAccent.hudCG
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    /// Re-apply track and fill colours for the current Light/Dark appearance.
-    func applyLook() {
-        layer?.backgroundColor = (isDarkAppearance ? NSColor.white : NSColor.black).withAlphaComponent(0.08).cgColor
-        fill.backgroundColor = explainAccent.hudCG
-    }
 
     override func layout() {
         super.layout()
@@ -502,7 +493,7 @@ final class ProgressLine: NSView {
         fraction = max(0, min(1, value))
         fill.backgroundColor = explainAccent.hudCG
         CATransaction.begin()
-        if animated, !DisplayOptions.reduceMotion {
+        if animated {
             CATransaction.setAnimationDuration(0.5)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.3, 1.5, 0.5, 1))
         } else {
@@ -624,16 +615,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         root.wantsLayer = true
         root.layer?.cornerRadius = surfaceCornerRadius
         root.layer?.masksToBounds = true
-        // A page is read for minutes: opaque light or dark backing following the system appearance
-        applyLook()
+        // A page is read for minutes: opaque dark backing, outlined in the explainer's green
+        root.layer?.backgroundColor = NSColor(rgba: AppearanceRule.explainerBackground).cgColor
+        root.layer?.borderColor = explainAccent.hudCG
+        root.layer?.borderWidth = surfaceBorderWidth
 
         webView.navigationDelegate = self
         webView.configuration.userContentController.add(self, name: "dw")
-        // Signal the explainer page that it runs in the live HUD so Mermaid diagrams follow system
-        // Light/Dark mode (HandoutRenderer --hud omits this flag to keep dark golden snapshots intact)
-        webView.configuration.userContentController.addUserScript(
-            WKUserScript(source: "window.__dwFollowSystemMermaidTheme = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        )
         // Before the first page loads: its script goes into the pages loaded after this
         _ = selection
         _ = pointer
@@ -859,16 +847,6 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
         if !wanted, panel.isVisible { panel.orderOut(nil) }
         onChange?(false)
-    }
-
-    /// Background and outline of the panel: follows system Light/Dark appearance, with a stronger
-    /// green outline under "Increase contrast". Called at launch and when appearance/display settings change.
-    func applyLook() {
-        root.layer?.backgroundColor = NSColor(rgba: AppearanceRule.explainerBackground(isDark: isDarkAppearance)).cgColor
-        root.layer?.borderColor = explainAccent.hudCG
-        root.layer?.borderWidth = surfaceBorderWidth
-        readChip.applyLook()
-        progressLine.applyLook()
     }
 
     // MARK: stacking

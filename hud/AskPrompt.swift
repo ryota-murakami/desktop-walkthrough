@@ -248,10 +248,9 @@ extension HUD {
         for v in [askGripMark, askIcon, askLabel] as [NSView] { askGrip.addSubview(v) }
     }
 
-    /// Background and outline of the card: follows system Light/Dark appearance, opaque while
-    /// "Reduce transparency" is on, a stronger outline with "Increase contrast".
+    /// Background and outline of the card: dark, opaque while "Reduce transparency" is on.
     func applyAskLook() {
-        let bg = AppearanceRule.askBackground(isDark: isDarkAppearance, reduceTransparency: DisplayOptions.reduceTransparency)
+        let bg = AppearanceRule.askBackground(reduceTransparency: DisplayOptions.reduceTransparency)
         // The Caption carries the Prompt card's frame, with no icon, controls or drag handle.
         for panel in [askPanel, caption.panel] {
             guard let layer = panel.contentView?.layer else { continue }

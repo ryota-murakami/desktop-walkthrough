@@ -15,9 +15,6 @@ import type { SpinnerMode } from '@dw/protocol'
 /** The glyph frames the terminal cycles through, from the smallest to the largest. */
 export const SPINNER_FRAMES = ['·', '✢', '✳', '✶', '✻', '✽'] as const
 
-/** The single glyph that replaces the frames when the user asks for reduced motion. */
-export const REDUCED_MOTION_GLYPH = '●'
-
 /** Silence, in milliseconds, after which the Spinner line starts to turn red. */
 export const STALL_AFTER_MS = 10_000
 

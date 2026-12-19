@@ -239,7 +239,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private let icon = NSImageView()
     private let pathControl = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .regular), colour: CodePreviewPalette.path,
                                                 breakMode: .byTruncatingMiddle, yields: true)
-    private let linesControl = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .semibold), colour: explainDarkAccent,
+    private let linesControl = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .semibold), colour: explainAccent,
                                                  breakMode: .byClipping, yields: false)
     private lazy var pinButton = IconButton(symbol: "pin", label: Self.pinLabel, pointSize: 12, target: self, action: #selector(pinTapped))
     private lazy var closeButton = IconButton(symbol: "xmark", label: "コードを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
@@ -316,10 +316,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private func build() {
         panel.delegate = self
         // Like the note: above the app it lies beside, on that app's desktop only.
-        // Pinned dark to match explainer/code.html's fixed dark GitHub code theme.
         panel.level = .floating
         panel.collectionBehavior = stageCollectionBehavior
-        panel.appearance = hudDarkAppearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -330,6 +328,9 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         root.layer?.masksToBounds = true
         // The colour the page paints: while the page draws, the panel already looks as it will
         root.layer?.backgroundColor = CodePreviewPalette.page.cgColor
+        // Outlined in the explainer's green, which stays legible over `#161b22`
+        root.layer?.borderColor = explainAccent.hudCG
+        root.layer?.borderWidth = surfaceBorderWidth
         strip.wantsLayer = true
         strip.layer?.backgroundColor = CodePreviewPalette.header.cgColor
         rule.wantsLayer = true
@@ -345,6 +346,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
 
         icon.image = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: nil)
         icon.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
+        icon.contentTintColor = explainAccent
+        pinButton.activeTint = explainAccent
         repoRefLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         repoRefLabel.textColor = CodePreviewPalette.muted
         repoRefLabel.lineBreakMode = .byTruncatingTail
@@ -442,21 +445,6 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         ])
         loading.install(over: webView)
         panel.contentView = root
-        applyLook()
-    }
-
-    /// Outline and accents of the panel: the explainer's dark green (to stay legible over `#161b22`),
-    /// stronger with "Increase contrast". Called when the panel is made and when a display setting changes.
-    func applyLook() {
-        panel.appearance = hudDarkAppearance
-        let accentColour = explainDarkAccent
-        root.layer?.borderColor = accentColour.resolvedCG(for: hudDarkAppearance)
-        root.layer?.borderWidth = surfaceBorderWidth
-        rule.layer?.backgroundColor = CodePreviewPalette.rule.resolvedCG(for: hudDarkAppearance)
-        repoRefLabel.textColor = CodePreviewPalette.muted
-        icon.contentTintColor = accentColour
-        linesControl.colour = accentColour
-        pinButton.activeTint = accentColour
     }
 
     /// Rebuild the row on reuse. Each editor gets its own icon and a VoiceOver action.
@@ -737,7 +725,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         guard let copyable else { return }
         let feedback = CopyFeedback(wrote: onCopy?(copyable) ?? false)
         // The checkmark in the explainer's dark accent; the triangle of a failure in the system's yellow
-        copyButton.flash(symbol: feedback.symbol, tint: feedback == .copied ? explainDarkAccent : .systemYellow, toolTip: feedback.label,
+        copyButton.flash(symbol: feedback.symbol, tint: feedback == .copied ? explainAccent : .systemYellow, toolTip: feedback.label,
                          seconds: CopyFeedback.seconds, keepToolTip: feedback == .failed)
         onAnnounce?(feedback.label)
     }
@@ -1121,8 +1109,6 @@ final class CodePreviews {
             panel.place(frame(for: content, in: panel))
         }
     }
-
-    func applyLook() { for panel in panels { panel.applyLook() } }
 
     /// A mouse button went down somewhere, in any app: outside the preview that follows the pointer, that closes it.
     /// Concealed previews (`dw click-xy`, hidden HUD) are never closed by clicks performed while out of sight.
