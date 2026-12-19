@@ -77,7 +77,7 @@ one_display() {
 }
 
 # Value: protects=issue 80: dw go is the one start command a walkthrough's agent is given; fails_when=a rule file
-#   shows dw start or dw resume as a command to run, in a code span or as a line of a fenced block;
+#   shows dw start or dw resume as a command to run, anywhere in a code span or on a line of a fenced block;
 #   no_claim=the two inner commands themselves (dw go runs them)
 # ROOT: the tree to read (this repository when left out). A file under ~ is not the plugin's and is not read
 one_start_command() {
@@ -86,11 +86,28 @@ one_start_command() {
     case "$name" in ''|'#'*) continue ;; esac
     case "$file" in '~'*) continue ;; esac
     [ -f "$root/$file" ] || continue
-    # A fenced block shows its lines as commands without a code span: read it by the command alone
+    # A fenced block shows its lines as commands without a code span: read it by the command alone. Outside one,
+    # each code span is read whole, so a command after && in it counts too
     hits=$(awk '
+      BEGIN { cmd = "(^|[^[:alnum:]_-])(\\$DW|dw) (start|resume)([[:space:]]|$)" }
+      # The code spans of a line as CommonMark reads them: a run of n backticks opens one and the next run of
+      # exactly n closes it. An opening run that nothing closes is plain text
+      function span_names_start(line,    at, n, body, rest, closed) {
+        while (match(line, /`+/)) {
+          at = RSTART; n = RLENGTH; rest = substr(line, at + n); body = ""; closed = 0
+          while (match(rest, /`+/)) {
+            if (RLENGTH == n) { body = body substr(rest, 1, RSTART - 1); rest = substr(rest, RSTART + n); closed = 1; break }
+            body = body substr(rest, 1, RSTART + RLENGTH - 1); rest = substr(rest, RSTART + RLENGTH)
+          }
+          if (!closed) { line = substr(line, at + n); continue }
+          if (body ~ cmd) return 1
+          line = rest
+        }
+        return 0
+      }
       /^[[:space:]]*(```|~~~)/ { fenced = !fenced; next }
-      fenced && /(^|[^[:alnum:]_-])(\$DW|dw) (start|resume)([[:space:]]|$)/ { print FNR ":" $0; next }
-      !fenced && /`(\$DW|dw) (start|resume)([ `]|$)/ { print FNR ":" $0 }
+      fenced && $0 ~ cmd { print FNR ":" $0; next }
+      !fenced && span_names_start($0) { print FNR ":" $0 }
     ' "$root/$file")
     [ -n "$hits" ] || continue
     # Each line under its file's name, as grep prints several files
