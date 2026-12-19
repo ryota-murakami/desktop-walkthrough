@@ -641,9 +641,10 @@ test('an unknown word in the effort file sends a walkthrough step at medium', ()
   expect(sent).toEqual(['medium', 'medium', 'medium'])
 })
 
-// Value: protects=the Mirror keeps a Prompt that quotes the first line of the Rules message.
-//   fails_when=the Bridge drops a person's question because it begins with the plugin's words.
-//   no_claim=which Rows the terminal draws
+// Value: protects=a person's Prompt that quotes the first line of the Rules message stays a human Prompt in the Mirror;
+//   fails_when=buildRow tells the Rules message from a Prompt by its words, as the removed Antigravity reader did
+//   with isRulesMessage, and drops or relabels the person's question;
+//   no_claim=how the terminal draws the Rules row itself (the Bridge appends it under its own name)
 test('a question that quotes the Rules message stays in the Mirror as a human Prompt', () => {
   // Arrange
   const text = '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. What does this line mean?'
