@@ -4,6 +4,6 @@
   "private": true,
   "description": "The HUD: a Swift/AppKit app that `scripts/dw` builds on the user's Mac from these sources",
   "scripts": {
-    "typecheck": "sh -c 'if [ \"$(uname)\" = Darwin ] && command -v swiftc >/dev/null 2>&1; then swiftc -typecheck *.swift; else echo \"skipped: swiftc with AppKit is macOS only\"; fi'"
+    "typecheck": "sh -c 'if [ \"$(uname)\" = Darwin ] && command -v swiftc >/dev/null 2>&1; then swiftc -typecheck -target arm64-apple-macos26.0 *.swift; else echo \"skipped: swiftc with AppKit is macOS only\"; fi'"
   }
 }
