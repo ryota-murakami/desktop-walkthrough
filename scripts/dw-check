@@ -12403,7 +12403,8 @@ tools_lint() {
 }
 sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 # Value: protects=issue 80: only this Mac: no product code looks a program up with command -v, and scripts/dw runs each
-#   program of scripts/tools from its path without asking whether it is there (dw go and dw doctor name a missing one);
+#   program of scripts/tools from its path, with no test of that path that picks another way (dw go, dw doctor and need
+#   name a missing one);
 #   fails_when=command -v put back as code in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json
 #   too), hud/ (in a file named in Japanese with a quote too), explainer/ or packages/*/src passes, as it did in all but
 #   the first two; a test of a fixed path (-x, -f, -e, with braces too) put back in scripts/dw passes; a scripts/dw or a
@@ -12415,7 +12416,8 @@ sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
 #   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
 #   scripts/check;
-#   no_claim=that the programs exist (dw doctor checks each one), and other ways to search PATH (which, type -P)
+#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), and
+#   other ways to search PATH (which, type -P, /usr/bin/env)
 # Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
 # test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
 # program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in

@@ -55,14 +55,14 @@ bash_syntax() {
 
 # The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
 # Value: protects=issue 80: only this Mac: a program runs from its path in scripts/tools, nothing looks one up, and
-#   nothing asks whether one is installed (dw go and dw doctor name a missing path at once);
+#   no test of such a path picks another way (dw go, dw doctor and need stop at a missing path and name it);
 #   fails_when=scripts/dw or scripts/dw-bench does not read scripts/tools; a line that is no comment runs command -v in
 #   scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json too), hud/, explainer/ or packages/*/src
-#   (in a file whose name is not ASCII or holds a quote too); or scripts/dw tests whether a path of scripts/tools exists
-#   (-x, -f, -e) instead of running it;
-#   no_claim=that the programs still exist (dw doctor checks each one), the tests (*.test.ts, *.spec.ts, *.spec.tsx),
-#   the workspace's tasks in package.json (CI's Ubuntu jobs have no swiftc or claude), and other ways to search PATH
-#   (which, type -P)
+#   (in a file whose name is not ASCII or holds a quote too); or scripts/dw tests a path of scripts/tools with -x, -f
+#   or -e written out (as the five tests issue 80 removed did) instead of running it;
+#   no_claim=that the programs still exist (dw doctor checks each one), need (it stops at a missing path and names
+#   it), the tests (*.test.ts, *.spec.ts, *.spec.tsx), the workspace's tasks in package.json (CI's Ubuntu jobs have no
+#   swiftc or claude), and other ways to search PATH (which, type -P, /usr/bin/env)
 # ROOT: the tree to read (this repository when left out)
 fixed_tools() {
   local root="${1:-.}" paths=(scripts/dw scripts/dw-bench hooks hud explainer) file dir names lookups tests
