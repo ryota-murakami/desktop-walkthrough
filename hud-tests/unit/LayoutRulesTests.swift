@@ -367,11 +367,12 @@ func layoutStateTests(_ report: TestReport) {
     }
 
     // Written by the coverage audit of /gstack-ship.
-    // Value: protects=issue 14: a chosen layout and 解除 move the surfaces in 0.25 s, the time references/developing.md and
-    //   W36's name give;
-    //   fails_when=LayoutRule.moveSeconds changes: 0.6 s passes every other unit case, and W36 fails only on a jump or on a
-    //   move of 1 s or more;
-    //   why_new=U127 held 0.25 s and went with Reduce motion; W36 allows any move under 1 s and runs only in a VM or CI;
+    // Value: protects=issue 14: a chosen layout and 解除 move the surfaces in 0.25 s, the time references/developing.md
+    //   gives;
+    //   fails_when=LayoutRule.moveSeconds changes: 0.6 s passes every other unit case, and W36 fails only on a jump or on
+    //   a bar that never arrives;
+    //   why_new=U127 held 0.25 s and went with Reduce motion; W36 times no move (a clock there would also count a late
+    //   timer) and runs only in a VM or CI;
     //   seam=none;
     //   no_claim=that moveSurfaces hands it to NSAnimationContext (W36 times the real move), and the ease-out's curve
     report.test("U483", "a chosen layout moves the surfaces in 0.25 s") { expect in

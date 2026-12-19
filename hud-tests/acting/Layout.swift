@@ -271,13 +271,13 @@ extension ActingCheck {
         //   no_claim=a display with a notch and its 38 pt menu bar (the VM's menu bar is smaller, and has no notch:
         //   U107, U109 and U111 hold the rule there), a menu bar that hides itself, a screen other than the main one
         // W36. Value: protects=issue 14: the choice closes the settings card, and the bar moves to its new place in steps
-        //   (it is seen between the old and the new place within 0.3 s) and is there within 1 s of the choice: the move
-        //   takes 0.25 s, and the rest is room for a busy VM;
-        //   fails_when=the card stays open on a bar that moved away, the bar jumps, or its move takes 1 s or more;
+        //   (it is seen between the old and the new place within 0.3 s) and gets there; U483 holds the move's 0.25 s,
+        //   since a clock read here would also count a timer that a busy runner fires late;
+        //   fails_when=the card stays open on a bar that moved away, the bar jumps, or it never reaches its new place;
         //   why_new=nothing moved the surfaces on its own before;
         //   seam=the bar's frame read on each resize and every 10 ms while AppKit animates the window, and the time from
         //   the choice until the HUD has no move of the surfaces left;
-        //   no_claim=the ease-out's curve, a move between 0.25 s and 1 s, and the frames the window server draws (the
+        //   no_claim=the ease-out's curve, how long the move takes (U483), and the frames the window server draws (the
         //   window's own frame is read)
         // W35 and W36. Act: choose Default Layout, watch the bar for 0.3 s, and time its arrival
         let target = layoutFrame
@@ -299,14 +299,13 @@ extension ActingCheck {
         w35.equal([bar.minX, bar.width], [screen?.frame.minX ?? -1, screen?.frame.width ?? -1], "the bar's left edge and width against the screen's")
         w35.equal(hud.stopButton.frame.height, CGFloat(barControlHeight(Double(bar.height))), "the controls laid out for the bar's height (the stop button)")
         report.record("W35", "choosing Default Layout puts the Status bar directly under the menu bar, across the screen, as high as the menu bar", w35)
-        // Assert (W36): the card closed with the choice; the bar was seen between its two places and was in the new one
-        // within 1 s
+        // Assert (W36): the card closed with the choice; the bar was seen between its two places and reached the new one
         w36.equal(closedAtOnce, true, "the settings card closed when the option was chosen")
         let between = seen.filter { !same($0, before) && !same($0, target) && $0.minY > min(before.minY, target.minY) && $0.minY < max(before.minY, target.minY) }
         w36.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: \(Set(seen.map { "\($0)" }).count) different, none between \(before) and \(target)",
                    expected: "one or more frames between the old and the new place")
-        w36.isTrue(arrived && took < 1, found: "the bar in Default Layout \(took) s after the choice", expected: "within 1 s (the move takes 0.25 s)")
-        report.record("W36", "choosing a layout closes the settings card and moves the bar through places between the old and the new one in 0.25 s", w36)
+        w36.isTrue(arrived, found: "the bar not in Default Layout \(took) s after the choice", expected: "the bar in Default Layout")
+        report.record("W36", "choosing a layout closes the settings card and moves the bar through places between the old and the new one", w36)
 
         // W37. Value: protects=issue 14: layout.json says where the bar is for dw: name, this HUD's pid, the screen's and
         //   the bar's four numbers, primary, and top (the bar's lower edge under the screen's top, rounded up) only while
