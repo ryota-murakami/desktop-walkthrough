@@ -2660,19 +2660,19 @@ for browser_kind in managed ide; do
     if [ "$retry" = debug ]; then retry_args+=(end demo); fi
     echo owner > "$retry_home/bridge/owner"
     CLAUDE_CODE_SESSION_ID=other DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
-    if [ "$code" = 1 ] && [[ "$out" == *"owning session"*"dw start"* ]]; then
+    if [ "$code" = 1 ] && [[ "$out" == *"owning session"*"dw go"* ]]; then
       pass "dw ${retry_args[*]} explains which session can approve the Debug browser close ($browser_kind)"
     else fail "dw ${retry_args[*]} from another session ($browser_kind): $code $out"; fi
     rm -f "$retry_home/bridge/owner"
     DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
-    if [ "$code" = 1 ] && [[ "$out" == *"dw start"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
+    if [ "$code" = 1 ] && [[ "$out" == *"dw go"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
       pass "dw ${retry_args[*]} explains how to approve the Debug browser close after dw end ($browser_kind)"
     else fail "dw ${retry_args[*]} after dw end ($browser_kind): $code $out"; fi
     # A quit from the HUD's settings keeps the Walkthrough's owner but prevents a relaunch by dw act.
     echo owner > "$retry_home/bridge/owner"
     : > "$retry_home/hud-closed-by-user"
     DW_HOME="$retry_home" in_dw check_demonstration "${retry_args[@]}"
-    if [ "$code" = 1 ] && [[ "$out" == *"dw start"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
+    if [ "$code" = 1 ] && [[ "$out" == *"dw go"*"dw act "* ]] && [[ "$out" == *"retry"* ]]; then
       pass "dw ${retry_args[*]} explains how to approve the Debug browser close after quitting the HUD ($browser_kind)"
     else fail "dw ${retry_args[*]} after quitting the HUD ($browser_kind): $code $out"; fi
     rm -f "$retry_home/bridge/owner" "$retry_home/hud-closed-by-user"
@@ -2727,7 +2727,7 @@ for field in ideBrowserProfile ideBrowser; do
   for ending in "debug end fe" "debug end --forget fe" "debug end fe --forget" "debug end" "debug end --forget" clear end; do
     read -r -a retry_args <<< "$ending"
     DW_HOME="$debug_retry" in_dw check_demonstration "${retry_args[@]}"
-    if [ "$named:$code" = "0:1" ] && [[ "$out" == *"dw start"*"dw act "* ]]; then
+    if [ "$named:$code" = "0:1" ] && [[ "$out" == *"dw go"*"dw act "* ]]; then
       pass "dw $ending asks for approval to close fe's browser ($field), dw debug end be does not"
     else fail "dw debug end be / dw $ending ($field, exit $named:$code): $out"; fi
   done
@@ -2780,7 +2780,7 @@ else fail "dw act after HUD crash: $code $out"; fi
 rm -f "$act_home/relaunched" "$act_home/asked"
 : > "$act_home/hud-closed-by-user"
 CLAUDE_CODE_SESSION_ID=demo DW_HOME="$act_home" in_dw act_after_crash
-if [ "$code" = 1 ] && [ ! -e "$act_home/relaunched" ] && [ ! -e "$act_home/asked" ] && [[ "$out" == *"dw start"* ]]; then
+if [ "$code" = 1 ] && [ ! -e "$act_home/relaunched" ] && [ ! -e "$act_home/asked" ] && [[ "$out" == *"dw go"* ]]; then
   pass "dw act leaves a HUD closed by the user alone"
 else fail "dw act after user quit: $code $out"; fi
 rm -f "$act_home/hud-closed-by-user"
@@ -9122,7 +9122,7 @@ rm -f "$flow_home/session-ended"
 printf 'running walkthrough' > "$flow_home/bridge/owner"
 DW_HOME="$flow_home" in_dw start_stand_ins observe_flow_cleanup cmd_start --name flow-start
 # Assert
-if [ "$code" = 1 ] && [[ "$out" == *"$flow_home/flow.txt. Unlock the file"*"run dw start again"* ]] \
+if [ "$code" = 1 ] && [[ "$out" == *"$flow_home/flow.txt. Unlock the file"*"run dw go again"* ]] \
   && [ ! -e "$flow_home/launch" ] && [ ! -e "$flow_home/session-ended" ] && [ "$(cat "$flow_home/bridge/owner")" = "running walkthrough" ] \
   && [[ "$(stat -f %Sf "$flow_home/flow.txt")" == *uchg* ]]; then
   pass "dw start explains how to retry a locked flow.txt before changing sessions or launching the HUD"
