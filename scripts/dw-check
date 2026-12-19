@@ -15788,6 +15788,32 @@ debug_pauses() {
      | .frameValues = "├─ count = 3 {number}\n└─ apiKey = \"\($shaped)\""'
 }
 
+# Written by the coverage audit of /gstack-ship. Before the cases that need Node 22: this one needs none.
+# Value: protects=issue 80: a missing fixed path names itself: dw debug with nothing at NODE_BIN, or a Node older than 22
+#   there, exits 1 with DEBUG_NODE and that path;
+#   fails_when=debug_node returns NODE_BIN without running it, runs a node from PATH (one is there), or the line drops
+#   DEBUG_NODE or the path;
+#   why_new=every other dw debug case has Node 22 or newer at NODE_BIN, and the doctor case stands in for debug_node itself;
+#   seam=none;
+#   no_claim=a real Node older than 22 (a script that prints 20 stands in for one), nor that debug.mjs runs on Node 22
+# Arrange: a Node older than 22 (it prints 20, whatever it is asked), and nothing at all at $debug_dir/no-node
+printf '%s\n' '#!/bin/bash' 'echo 20' > "$debug_dir/old-node"
+chmod +x "$debug_dir/old-node"
+# "$@" with NODE_BIN set to $1 after scripts/tools set it. Read by dw's debug_node
+# shellcheck disable=SC2034
+node_at() { NODE_BIN="$1"; shift; "$@"; }
+# Act
+DW_HOME="$debug_home" in_dw node_at "$debug_dir/no-node" cmd_debug status
+without_node="$code:$out"
+DW_HOME="$debug_home" in_dw node_at "$debug_dir/old-node" cmd_debug status
+# Assert
+if [ "$without_node" = "1:dw: DEBUG_NODE dw debug needs Node 22 or newer at $debug_dir/no-node (check scripts/tools)" ] \
+  && [ "$code:$out" = "1:dw: DEBUG_NODE dw debug needs Node 22 or newer at $debug_dir/old-node (check scripts/tools)" ]; then
+  pass "dw debug with nothing at NODE_BIN, or with a Node older than 22 there, stops with DEBUG_NODE and names that path"
+else
+  fail "dw debug without Node 22 at NODE_BIN: nothing there $without_node | a Node older than 22 $code:$out"
+fi
+
 # Set once the stand-in IDE listens: the cases run only then
 debug_ready=""
 if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
