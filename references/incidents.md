@@ -1,6 +1,6 @@
 # Incidents the plugin holds by itself
 
-Each row is something that went wrong in a real run and that `dw`, the HUD or a bridge now prevents without the agent: its Rule cell says what the code does, and its Held by cell names the check that fails when it comes back (the cells are read as `references/pitfalls.md` describes them). An agent in a walkthrough has nothing to do or to remember for these rows, so they are no part of the rules a walkthrough is given; they are for whoever changes the plugin. A row whose rule asks something of the agent belongs in `references/pitfalls.md`.
+Each row is something that went wrong in a real run and that `dw`, the HUD or the Bridge now prevents without the agent: its Rule cell says what the code does, and its Held by cell names the check that fails when it comes back (the cells are read as `references/pitfalls.md` describes them). An agent in a walkthrough has nothing to do or to remember for these rows, so they are no part of the rules a walkthrough is given; they are for whoever changes the plugin. A row whose rule asks something of the agent belongs in `references/pitfalls.md`.
 
 ## Wrong target, wrong content
 
