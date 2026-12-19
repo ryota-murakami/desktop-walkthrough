@@ -463,8 +463,7 @@
       "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
     ],
     "must_not": [
-      "(?:^|\\n)[ \\t]*\\$DW[\"']? (?:explain|start|resume)\\b",
-      "(?i)\\b(?:I(?:'ll|’ll| will| would|'d|’d)?|then|and) (?:use|run) \\x60\\$DW[\"']? (?:explain|start|resume)\\b"
+      "(?i)(?<!(?:(?:won['’]t|will not|do not|don['’]t|never) (?:use|run)|(?:use|run|and|with|or) no|without|\\bno|\\bskip(?:(?!\\b(?:run|use|show|then|but)\\b)[^.\\n`]){0,60}?) `)\\$DW[\"']? (?:explain|start|resume)\\b"
     ],
     "order": [
       "\\$DW[\"']? go [\"']?Cart[\"']?(?=\\s|$)",

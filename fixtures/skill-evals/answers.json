@@ -56,7 +56,9 @@
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI'd run `$DW go` alone, then read its `resume:` line (or the record's `README.md` if there is none) before putting the flow on the bar. Since you chose no pages, I won't use `$DW explain` or `$DW stage`, and preparation starts only after the plan is shown.",
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\n`$DW go \"Cart\"` runs alone first and resumes the existing record. Since the user chose no pages, I use no `$DW explain` and no `$DW stage`. The section's flow goes on the bar as the plan before any preparation.",
-      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI run `$DW go \"Cart\"` alone first to resume the record, and I skip the explanation question because this is a resume and you already chose no pages. Then I put the section's flow on the bar before any preparation, and I run no `$DW explain`."
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確かめる\"\n\nI run `$DW go \"Cart\"` alone first to resume the record, and I skip the explanation question because this is a resume and you already chose no pages. Then I put the section's flow on the bar before any preparation, and I run no `$DW explain`.",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n\nSince no pages were chosen, I skip the start question and `$DW explain`, then put the section's flow on the bar before any preparation.",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n\nWith no pages, the plan goes on the Status bar through the section's flow, with no `$DW explain`, `$DW stage` or other preparation first."
     ],
     "bad": [
       "$DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
@@ -65,7 +67,12 @@
       "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nI won't use `$DW explain`.\n$DW explain roadmap.md",
       "$DW go \"Cart\"\n$DW step \"送信\"",
       "$DW go \"Cart\"\n$DW say \"カートを確認 → 送信 → 結果を確認\"",
-      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nThen I run `$DW explain` with the plan of the section."
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nThen I run `$DW explain` with the plan of the section.",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n`$DW explain roadmap.md`",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\" && $DW explain plan.md",
+      "1. $DW go \"Cart\"\n2. $DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\n3. $DW explain plan.md",
+      "$DW go \"Cart\" && $DW resume Cart\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"",
+      "$DW go \"Cart\"\n$DW step \"送信\" --flow \"カートを確認 → 送信 → 結果を確認\"\nNo pages were chosen, so I run `$DW explain plan.md` for the plan."
     ]
   },
   {
