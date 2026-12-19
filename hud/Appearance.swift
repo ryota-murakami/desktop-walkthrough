@@ -1,6 +1,6 @@
 // Look shared by every surface of the HUD: following the system's light and dark appearance, the
 // colours each surface is known by, the materials behind translucent surfaces (including optional
-// Liquid Glass on macOS 26+), and the user's accessibility display settings.
+// Liquid Glass), and the user's accessibility display settings.
 import AppKit
 
 /// The user's display settings under System Settings → Accessibility → Display.
@@ -142,21 +142,9 @@ func makeHUDMaterial(cornerRadius: CGFloat) -> NSVisualEffectView {
     return view
 }
 
-// MARK: Liquid Glass (macOS 26+)
+// MARK: Liquid Glass
 
-/// True when running on macOS 26+ and AppKit exposes `NSGlassEffectView` at runtime.
-///
-/// Why runtime class lookup: referencing the `NSGlassEffectView` symbol directly fails to compile
-/// on macOS 15 SDKs even inside `#available(macOS 26, *)`. Runtime lookup keeps one source tree
-/// compiling cleanly on both macOS 15 and macOS 26+ SDKs.
-var isLiquidGlassRuntimeAvailable: Bool {
-    if #available(macOS 26, *) {
-        return NSClassFromString("NSGlassEffectView") is NSView.Type
-    }
-    return false
-}
-
-/// Create and configure an `NSGlassEffectView` for the Status bar on macOS 26+, or nil on earlier macOS.
+/// Create and configure an `NSGlassEffectView` for the Status bar.
 ///
 /// Uses regular style, dark appearance (so white bar text stays legible over bright content), dark tint,
 /// and embeds `contentView` inside `NSGlassEffectView.contentView` as required by AppKit's z-order contract.
@@ -164,32 +152,20 @@ var isLiquidGlassRuntimeAvailable: Bool {
 /// @param cornerRadius - Current bar corner radius.
 /// @param tintColor - Dark (or stopped-red) tint applied to the glass.
 /// @param contentView - The bar's dimming/controls view embedded inside the glass.
-/// @returns The configured glass view, or nil when unavailable.
-func makeBarGlassView(cornerRadius: CGFloat, tintColor: NSColor, contentView: NSView) -> NSView? {
-    guard #available(macOS 26, *),
-          let glassClass = NSClassFromString("NSGlassEffectView") as? NSView.Type else {
-        return nil
-    }
-    let glass = glassClass.init(frame: .zero)
+/// @returns The configured glass view.
+func makeBarGlassView(cornerRadius: CGFloat, tintColor: NSColor, contentView: NSView) -> NSGlassEffectView {
+    let glass = NSGlassEffectView(frame: .zero)
     glass.appearance = hudDarkAppearance
     glass.autoresizingMask = [.width, .height]
-    if glass.responds(to: Selector(("setStyle:"))) {
-        glass.setValue(NSNumber(value: LiquidGlassRule.regularStyleRawValue), forKey: "style")
-    }
+    glass.style = .regular
     updateBarGlassView(glass, cornerRadius: cornerRadius, tintColor: tintColor)
-    if glass.responds(to: Selector(("setContentView:"))) {
-        glass.setValue(contentView, forKey: "contentView")
-    }
+    glass.contentView = contentView
     return glass
 }
 
 /// Update an existing `NSGlassEffectView`'s corner radius, dark appearance, and tint colour.
-func updateBarGlassView(_ glass: NSView, cornerRadius: CGFloat, tintColor: NSColor) {
+func updateBarGlassView(_ glass: NSGlassEffectView, cornerRadius: CGFloat, tintColor: NSColor) {
     glass.appearance = hudDarkAppearance
-    if glass.responds(to: Selector(("setCornerRadius:"))) {
-        glass.setValue(NSNumber(value: Double(cornerRadius)), forKey: "cornerRadius")
-    }
-    if glass.responds(to: Selector(("setTintColor:"))) {
-        glass.setValue(tintColor, forKey: "tintColor")
-    }
+    glass.cornerRadius = cornerRadius
+    glass.tintColor = tintColor
 }

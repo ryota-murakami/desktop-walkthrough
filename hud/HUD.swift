@@ -607,8 +607,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let barContent = NSView()
     /// Material under the bar's tint: it blurs what the bar covers (see {@link makeHUDMaterial}).
     let barMaterial = makeHUDMaterial(cornerRadius: 14)
-    /// Optional Liquid Glass view (`NSGlassEffectView` on macOS 26+) when `bar.liquidGlass` is on.
-    var barGlass: NSView?
+    /// Optional Liquid Glass view when `bar.liquidGlass` is on.
+    var barGlass: NSGlassEffectView?
     /// True while the bar is currently backed by `barGlass` rather than `barMaterial`.
     var barUsesGlass = false
     /// Symbol before the status line (stopped, typing, a press on its way); empty for the agent's narration.

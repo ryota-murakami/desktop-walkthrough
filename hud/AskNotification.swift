@@ -83,9 +83,7 @@ final class AskNotifier: NSObject, UNUserNotificationCenterDelegate {
             content.categoryIdentifier = categoryID
             content.userInfo = ["askID": payload.askID]
             if payload.sound { content.sound = .default }
-            if #available(macOS 12.0, *) {
-                content.interruptionLevel = payload.urgency == .timeSensitive ? .timeSensitive : .active
-            }
+            content.interruptionLevel = payload.urgency == .timeSensitive ? .timeSensitive : .active
             let request = UNNotificationRequest(identifier: categoryID, content: content, trigger: nil)
             center.add(request) { _ in }
         }
@@ -133,11 +131,7 @@ final class AskNotifier: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        if #available(macOS 11.0, *) {
-            completionHandler([.banner, .sound])
-        } else {
-            completionHandler([.alert, .sound])
-        }
+        completionHandler([.banner, .sound])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,

@@ -3,7 +3,7 @@
 // - Stop and summon-Mirror shortcuts plus macOS standard shortcut conflict detection
 // - System notifications for out-of-sight / unanswered prompt cards (trigger, urgency, safe backend, verb defaults)
 // - Light and dark system appearance resolution, surface palettes, and Mermaid theme choice
-// - Optional Liquid Glass gating and dimming alpha on macOS 26+
+// - Optional Liquid Glass gating and dimming alpha
 // - Parked prompt card strip click and hand-button reveal state machine
 // - One line appended to a file that dw and the Bridge write too (the journal, the inbox, the control file)
 // - The Prompt card's ask.json taken by rename at a press, and a card that was not pressed put back
@@ -1114,26 +1114,20 @@ enum AppearanceRule {
     }
 }
 
-// MARK: - Optional Liquid Glass (macOS 26+)
+// MARK: - Optional Liquid Glass
 
-/// Pure rules for opting the Status bar into `NSGlassEffectView` on macOS 26+.
+/// Pure rules for opting the Status bar into `NSGlassEffectView`.
 ///
 /// Why it exists: Liquid Glass belongs only to the control layer (never content surfaces like the
 /// Explainer, Note, or Mirror), is opt-in, and falls back to opaque standard material under
-/// "Reduce transparency" or on macOS versions prior to 26. Read by `Appearance.swift` and `Bar.swift`.
+/// "Reduce transparency". Read by `Bar.swift`.
 enum LiquidGlassRule {
-    /// Raw value of `NSGlassEffectViewStyleRegular` (`NSGlassEffectView.Style.regular`).
-    static let regularStyleRawValue = 0
-
     /// True when the Status bar should mount `NSGlassEffectView` instead of `NSVisualEffectView`.
     ///
     /// @param settingOn - Value of `bar.liquidGlass`.
-    /// @param macOS26OrLater - Runtime OS version check (`#available(macOS 26, *)`).
     /// @param reduceTransparency - System "Reduce transparency" display setting.
-    /// @param glassClassAvailable - Whether `NSClassFromString("NSGlassEffectView")` resolved.
-    static func usesGlass(settingOn: Bool, macOS26OrLater: Bool, reduceTransparency: Bool,
-                          glassClassAvailable: Bool = true) -> Bool {
-        settingOn && macOS26OrLater && !reduceTransparency && glassClassAvailable
+    static func usesGlass(settingOn: Bool, reduceTransparency: Bool) -> Bool {
+        settingOn && !reduceTransparency
     }
 
     /// Opacity of the dark dimming layer placed over Liquid Glass so white status text stays readable

@@ -543,7 +543,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.isContinuousSpellCheckingEnabled = false
         textView.isGrammarCheckingEnabled = false
         textView.smartInsertDeleteEnabled = false
-        if #available(macOS 14.0, *) { textView.inlinePredictionType = .no }
+        textView.inlinePredictionType = .no
         textView.drawsBackground = false
         textView.textColor = .textColor
         textView.insertionPointColor = accent

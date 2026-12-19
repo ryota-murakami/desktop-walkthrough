@@ -3,7 +3,7 @@
 // - Stop shortcut move, summon-Mirror default, and macOS HIG shortcut conflict detection (U248 to U250)
 // - System notifications for out-of-sight / unanswered Prompt cards, safe backend selection, and verb defaults (U251 to U254)
 // - System Light/Dark appearance palettes, TUI Mirror protection, and Mermaid theme choice (U255 to U259)
-// - Optional Liquid Glass gating and dark dimming scrim on macOS 26+ (U260 to U261)
+// - Optional Liquid Glass gating and dark dimming scrim (U260 to U261)
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
 // - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
 // - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
@@ -459,15 +459,13 @@ func appearanceRuleTests(_ report: TestReport) {
     }
 }
 
-/// U260 to U261: optional Liquid Glass gating and dark dimming scrim on macOS 26+.
+/// U260 to U261: optional Liquid Glass gating and dark dimming scrim.
 func liquidGlassRuleTests(_ report: TestReport) {
-    report.test("U260", "Liquid Glass activates only when opt-in toggle is on, macOS 26+ class exists, and Reduce transparency is off") { expect in
+    report.test("U260", "Liquid Glass activates only when opt-in toggle is on and Reduce transparency is off") { expect in
         // Arrange & Act & Assert
-        expect.equal(LiquidGlassRule.usesGlass(settingOn: false, macOS26OrLater: true, reduceTransparency: false), false, "off by default")
-        expect.equal(LiquidGlassRule.usesGlass(settingOn: true, macOS26OrLater: false, reduceTransparency: false), false, "off on macOS < 26")
-        expect.equal(LiquidGlassRule.usesGlass(settingOn: true, macOS26OrLater: true, reduceTransparency: true), false, "falls back under Reduce transparency")
-        expect.equal(LiquidGlassRule.usesGlass(settingOn: true, macOS26OrLater: true, reduceTransparency: false, glassClassAvailable: false), false, "off when runtime class missing")
-        expect.equal(LiquidGlassRule.usesGlass(settingOn: true, macOS26OrLater: true, reduceTransparency: false, glassClassAvailable: true), true, "active when all prerequisites hold")
+        expect.equal(LiquidGlassRule.usesGlass(settingOn: false, reduceTransparency: false), false, "off by default")
+        expect.equal(LiquidGlassRule.usesGlass(settingOn: true, reduceTransparency: true), false, "falls back under Reduce transparency")
+        expect.equal(LiquidGlassRule.usesGlass(settingOn: true, reduceTransparency: false), true, "active with the setting on and Reduce transparency off")
     }
 
     report.test("U261", "Liquid Glass dimming scrim keeps dark backing for legible white text and strengthens for stopped and Increase contrast") { expect in

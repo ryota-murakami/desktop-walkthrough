@@ -116,7 +116,7 @@ final class SettingsStore {
                 kind: .slider(min: 0.5, max: BorderGlow.widestLine, step: 0.5), defaultValue: 2, short: "枠の太さ", unit: "pt"),
         Setting(id: "bar.menuBarItem", section: "bar", title: "メニューバーに状態アイコンを表示", symbol: "menubar.rectangle",
                 kind: .toggle, defaultValue: 0, short: "メニューバー"),
-        Setting(id: "bar.liquidGlass", section: "bar", title: "ステータスバーに Liquid Glass を使う（macOS 26 以降）", symbol: "sparkles.rectangle.stack",
+        Setting(id: "bar.liquidGlass", section: "bar", title: "ステータスバーに Liquid Glass を使う", symbol: "sparkles.rectangle.stack",
                 kind: .toggle, defaultValue: 0, short: "Liquid Glass"),
         Setting(id: "bar.reset", section: "bar", title: "位置と幅", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "バーを初期位置へ"),

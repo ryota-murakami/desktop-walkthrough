@@ -61,12 +61,13 @@ jobs:
 
   hud:
     name: HUD (Swift) and bash 3.2
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: The HUD type-checks
-        run: swiftc -typecheck hud/*.swift
+      # The HUD is built for macOS 26 (hud_build in scripts/dw): an API newer than that stops the type check
+      - name: The HUD type-checks for macOS 26
+        run: swiftc -typecheck -target arm64-apple-macos26.0 hud/*.swift
 
       # Every surface is placed inside HUD.usableFrame(of:), the one reader of a screen's visible frame (issue
       # 14): scripts/check's own check, cut out of it, so the rule has one copy. It names each other read.
@@ -100,8 +101,8 @@ jobs:
       - name: The HUD's unit and render tests
         run: scripts/hud-unit
 
-      - name: The Handout renderer type-checks
-        run: swiftc -typecheck handout/*.swift
+      - name: The Handout renderer type-checks for macOS 26
+        run: swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash

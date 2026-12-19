@@ -522,7 +522,7 @@ extension HUD {
                 handle === barTopHandle ? handle.topAnchor.constraint(equalTo: edge) : handle.bottomAnchor.constraint(equalTo: edge),
             ])
         }
-        // The backdrop lies under the box (standard NSVisualEffectView, or optional Liquid Glass on macOS 26+)
+        // The backdrop lies under the box (standard NSVisualEffectView, or optional Liquid Glass)
         panel.contentView = barContent
         applyBarMaterial()
         placeStatusBar()
@@ -535,12 +535,11 @@ extension HUD {
     }
 
     /// Switch the bar's backdrop between standard `NSVisualEffectView` and optional Liquid Glass
-    /// (`NSGlassEffectView` on macOS 26+). Falls back to standard material under Reduce transparency
-    /// or on earlier macOS versions ({@link LiquidGlassRule.usesGlass}).
+    /// (`NSGlassEffectView`). Falls back to standard material under Reduce transparency
+    /// ({@link LiquidGlassRule.usesGlass}).
     func applyBarMaterial() {
         let wantGlass = LiquidGlassRule.usesGlass(
             settingOn: settings.isOn("bar.liquidGlass"),
-            macOS26OrLater: isLiquidGlassRuntimeAvailable,
             reduceTransparency: DisplayOptions.reduceTransparency
         )
         let radius = barCornerRadius
@@ -556,9 +555,7 @@ extension HUD {
 
         // Detach existing backdrop cleanly before remounting `box`
         if let oldGlass = barGlass {
-            if oldGlass.responds(to: Selector(("setContentView:"))) {
-                oldGlass.setValue(nil, forKey: "contentView")
-            }
+            oldGlass.contentView = nil
             oldGlass.removeFromSuperview()
             barGlass = nil
         }
@@ -569,7 +566,8 @@ extension HUD {
         box.autoresizingMask = [.width, .height]
         box.frame = barContent.bounds
 
-        if wantGlass, let glass = makeBarGlassView(cornerRadius: radius, tintColor: tint, contentView: box) {
+        if wantGlass {
+            let glass = makeBarGlassView(cornerRadius: radius, tintColor: tint, contentView: box)
             glass.frame = barContent.bounds
             barContent.addSubview(glass)
             barGlass = glass

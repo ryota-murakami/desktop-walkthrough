@@ -690,11 +690,8 @@ final class SettingRow: NSView {
             titleLabel.textColor = overridden ? .secondaryLabelColor : .labelColor
             toolTip = overridden ? "macOS の System Settings → Accessibility → Display → Reduce Motion がオンのため停止しています" : nil
         } else if setting.id == "bar.liquidGlass" {
-            let available = isLiquidGlassRuntimeAvailable && !DisplayOptions.reduceTransparency
-            toggle?.isEnabled = available
-            toggle?.toolTip = !isLiquidGlassRuntimeAvailable
-                ? "macOS 26 以降で利用できます"
-                : (DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil)
+            toggle?.isEnabled = !DisplayOptions.reduceTransparency
+            toggle?.toolTip = DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil
         }
         if let slider, abs(slider.doubleValue - store.value(setting.id)) > 0.0001 { slider.doubleValue = store.value(setting.id) }
         // "Reduce transparency" makes every surface opaque: the see-through sliders then do nothing

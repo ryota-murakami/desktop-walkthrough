@@ -644,7 +644,7 @@ else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
 run "bash 3.2: brace a variable followed by a multibyte character" multibyte_after_variable
-run "HUD: swiftc -typecheck" swiftc -typecheck hud/*.swift
+run "HUD: swiftc -typecheck for macOS 26" swiftc -typecheck -target arm64-apple-macos26.0 hud/*.swift
 run "HUD: surfaces keep to HUD.usableFrame, which is the one reader of a screen's visible frame" usable_frame_only
 run "HUD acting check: swiftc -typecheck" acting_check_types
 run "HUD preview check: swiftc -typecheck" preview_check_types
@@ -668,7 +668,7 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "== skill-evals: skipped (node is not installed)"
 fi
-run "Handout renderer: swiftc -typecheck" swiftc -typecheck handout/*.swift
+run "Handout renderer: swiftc -typecheck for macOS 26" swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 run "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
   run "sounds: synth.py parses" python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' sounds/synth.py
