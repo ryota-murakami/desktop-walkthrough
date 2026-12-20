@@ -1997,7 +1997,7 @@ prepared_wait_ms() {
 #   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
 prepared_wait() {
-  local action="$1" next="$scratch/step-$1" pid i id status backend elapsed=0
+  local action="$1" next="$scratch/step-$1" pid i id status backend group="" elapsed=0
   # A link a --local pair takes: a GitHub blob URL at a full commit
   local prepared_blob="https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts"
   mkdir -p "$next"/{bridge,scripts}
@@ -2141,6 +2141,8 @@ NOTE
       if [ -s "$next/bridge/acting" ] && { [ -s "$next/backend" ] || [ -e "$next/input" ]; }; then break; fi
       /bin/sleep 0.02
     done
+    # The step's process group, as its marker names it while the step runs: the watcher that leads the group
+    read -r group < "$next/bridge/acting" 2>/dev/null
     # The clock is two files this shell writes itself, the second one right after the wait below: a program
     # started to read the time would add its own launch to the time it reads.
     : > "$next/sent"
@@ -2201,13 +2203,16 @@ NOTE
       [ "$status" = 130 ] && [ -e "$next/input" ] && [ ! -e "$next/published" ] && [ "$elapsed" -le 500 ] ;;
     during|inbox|inbox-append|replaced-during|typing-during)
       elapsed=$(prepared_wait_ms "$next")
-      # The backend's sleep inherited its ignored TERM. Neither may survive cancellation.
-      if [ -s "$next/backend" ] && read -r backend < "$next/backend" &&
-        ! kill -0 "$backend" 2>/dev/null && ! kill -0 -- "-$backend" 2>/dev/null &&
+      # The backend's sleep inherited its ignored TERM. Neither may survive cancellation: the backend is gone, and so
+      # is its group, which holds the sleep
+      if [ -s "$next/backend" ] && read -r backend < "$next/backend" && [ -n "$group" ] &&
+        ! kill -0 "$backend" 2>/dev/null && ! kill -0 -- "-$group" 2>/dev/null &&
         [ "$status" = "$2" ] && [ ! -f "$next/published" ] && [ "$elapsed" -le 500 ]; then # gstack-timing-ok: issue 80's own limit for Stop, a message, typing and a new card
         return 0
       fi
-      echo "$action took ${elapsed}ms, exit $status"; return 1 ;;
+      echo "$action took ${elapsed}ms, exit $status, step's group: $([ -z "$group" ] && echo unread ||
+        { kill -0 -- "-$group" 2>/dev/null && echo "$group left" || echo "$group gone"; })"
+      return 1 ;;
     *) [ "$status" = "$2" ] && [ ! -e "$next/received" ] && grep -q 'the --then step did not run' "$next/out" ;;
   esac
 }
