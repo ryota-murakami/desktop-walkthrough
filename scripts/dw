@@ -159,6 +159,11 @@ ssh() { "$SSH_BIN" "$@"; }
 DW_HOME="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
 BRIDGE="$DW_HOME/bridge"
 HUD_BIN="$DW_HOME/bin/StatusHUD"
+# The digest of the swiftc flags and the hud/*.swift the program was built from: hud_build writes it, hud_current reads
+# it (issue 178)
+HUD_SOURCES="$HUD_BIN.sources"
+# swiftc's flags for the program. They count in its digest, so a dw with another target or flag builds it again
+HUD_SWIFTC_FLAGS=(-O -target arm64-apple-macos26.0 -swift-version 5)
 # Explainer pages (pages/NNN.html + .md, index.json) and the libraries that render them (vendor/)
 EXPLAIN="$DW_HOME/explain"
 # Records: one folder per walkthrough under the skill's own config folder. A record outlives the
@@ -679,6 +684,18 @@ mod_log_has_session() {
 state_has_session() {
   [ -f "$BRIDGE/state.json" ] || return 1
   jq -e --arg sid "$1" '.sessionId == $sid' "$BRIDGE/state.json" >/dev/null 2>&1
+}
+
+# Whether the Bridge of session $1 answers within 2 s: bridge/state.json naming the session, looked for 40 times 0.05 s
+# apart. The Bridge writes the file on its 600 ms tick once the HUD's heartbeat is there, so 2 s is that tick three
+# times over. Called by cmd_start for dw go when nothing names the session yet, and by go_rules_overdue (issue 174)
+wait_for_bridge() {
+  local i
+  for ((i = 0; i < 40; i++)); do
+    state_has_session "$1" && return 0
+    sleep 0.05
+  done
+  state_has_session "$1"
 }
 
 # Session exported by Claude Code. An empty value means no session can claim this walkthrough.
@@ -3833,6 +3850,9 @@ code_gen() {
 # Run the command (the arguments after SECONDS) for at most SECONDS seconds: past that it is ended
 # with TERM, and with KILL two seconds later, together with what it started (including any descendant
 # that outlives the leader). Exit 124 when it was ended so, else the command's own status.
+# Ended itself (INT, TERM or HUP), it passes TERM on and stays until the command's group is gone, KILLs what is left
+# of it after 1 s, and exits 130: whoever ended it cannot reach that group (go_checks KILLs a late check's group, this
+# process among it, 2 s after its TERM)
 code_limited() {
   perl -e '
     use strict; use warnings; use Time::HiRes ();
@@ -3842,7 +3862,24 @@ code_limited() {
     if (!$pid) { setpgrp(0, 0); exec { $command[0] } @command; exit 127 }
     my $timed_out = 0;
     my $term_sent_at = 0;
-    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { kill "TERM", -$pid; kill "TERM", $pid; exit 130 };
+    # Wait until no process is left in the group of the command, and KILL the group at UNTIL (Time::HiRes::time). kill 0
+    # finds no zombie in a group on macOS: a leader that ended ends the wait without being reaped first
+    my $end_group = sub {
+      my ($until) = @_;
+      while (kill 0, -$pid) {
+        if (Time::HiRes::time() >= $until) {
+          kill "KILL", -$pid;
+          last;
+        }
+        Time::HiRes::sleep(0.05);
+      }
+    };
+    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub {
+      Time::HiRes::alarm(0);
+      kill "TERM", -$pid; kill "TERM", $pid;
+      $end_group->(Time::HiRes::time() + 1);
+      exit 130;
+    };
     $SIG{ALRM} = sub {
       if (!$timed_out) {
         $timed_out = 1;
@@ -3865,13 +3902,7 @@ code_limited() {
     if ($timed_out) {
       # A leader may exit on TERM while a descendant in its process group ignores TERM: wait the rest
       # of the 2 s grace window and KILL any surviving process in the group before returning 124
-      while (kill 0, -$pid) {
-        if (Time::HiRes::time() - $term_sent_at >= 2.0) {
-          kill "KILL", -$pid;
-          last;
-        }
-        Time::HiRes::sleep(0.05);
-      }
+      $end_group->($term_sent_at + 2.0);
       exit 124;
     }
     defined $status or exit 125;
@@ -5336,31 +5367,71 @@ code_title_shows() {
   return 1
 }
 
-# Sessions on this Mac share the HUD binary. Skip the lock when no source changed.
+# The digest of what the HUD's program is built from: the MD5 of HUD_SWIFTC_FLAGS and of what md5 -r prints for this
+# checkout's hud/*.swift inside hud/, so the flags and the files' names and contents count and the checkout's path does
+# not. The glob runs under LC_ALL=C: a UTF-8 locale sorts main.swift among the M names and C after every capital, which
+# gave two digests for one tree. The flags are joined by a space whatever IFS the caller has. Prints nothing, and fails,
+# when hud/ or one of its files cannot be read: md5 -r goes on past such a file and prints the others' lines alone.
+# Called by hud_current and hud_build (issue 178)
+hud_sources_digest() (
+  LC_ALL=C
+  IFS=' '
+  local sums
+  cd "$SKILL_DIR/hud" 2>/dev/null && sums=$(md5 -r -- *.swift) &&
+    printf '%s\n%s\n' "${HUD_SWIFTC_FLAGS[*]}" "$sums" | md5 -q
+)
+
+# Whether the HUD's program was built from this checkout's hud/*.swift. Sessions and checkouts on this Mac share one
+# program, and a file time cannot tell two checkouts' sources apart (issue 178): the program must run, its digest file
+# must be there and no older than it (a dw from before issue 178 builds over the program and leaves the digest), and the
+# digest must be this checkout's. Called by hud_build, before and after it takes the build's lock, and by dw build
 hud_current() {
-  local source
-  [ -x "$HUD_BIN" ] || return 1
-  for source in "$SKILL_DIR"/hud/*.swift; do [ ! "$source" -nt "$HUD_BIN" ] || return 1; done
+  local kept="" digest
+  [ -x "$HUD_BIN" ] && [ -f "$HUD_SOURCES" ] && [ ! "$HUD_BIN" -nt "$HUD_SOURCES" ] || return 1
+  { IFS= read -r kept < "$HUD_SOURCES"; } 2>/dev/null
+  digest=$(hud_sources_digest)
+  [ -n "$digest" ] && [ "$digest" = "$kept" ]
 }
 
 # A launch and both SessionStart hooks can race. Recheck after the other compiler finishes,
 # then replace the binary in one rename. The previous HUD survives an interrupted build.
+# The digest is taken before swiftc reads the sources and again after it ends, and written beside the program only
+# when the two agree: a source changed during the build leaves no digest, and the next look builds again. A digest that
+# cannot be taken, before or after, ends the build with 3. The old digest goes before the program is replaced, so no
+# reader finds a digest beside a program it does not describe
 hud_build() (
   hud_current && return 0
   # Said before the wait (this build, or one another dw runs): the command prints nothing else until the build ends
   if [ -x "$HUD_BIN" ]; then
-    echo "dw: the HUD's program is older than its source: building it first (about 30 s)" >&2
+    echo "dw: the HUD's program does not match its source: building it first (about 30 s)" >&2
   else
     echo "dw: the HUD's program is missing: building it first (about 30 s)" >&2
   fi
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
   hud_current && return 0
-  local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$"
+  local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$" digest after
   trap 'rm -f "$part"' EXIT
-  if ! swiftc -O -target arm64-apple-macos26.0 -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
-     ! mv -f "$part" "$HUD_BIN" 2>>"$log"; then
+  digest=$(hud_sources_digest)
+  if [ -z "$digest" ]; then
+    printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
+    return 3
+  fi
+  if ! swiftc "${HUD_SWIFTC_FLAGS[@]}" "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
+     ! { rm -f "$HUD_SOURCES"; mv -f "$part" "$HUD_BIN"; } 2>>"$log"; then
     { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
     printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2
+    return 3
+  fi
+  after=$(hud_sources_digest)
+  if [ -z "$after" ]; then
+    printf 'dw: the HUD was built, but the digest of %s/hud/*.swift could not be taken again (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
+    return 3
+  fi
+  # A source changed while swiftc ran: the program stays without a digest, and the next look builds again
+  [ "$after" = "$digest" ] || return 0
+  # Without its digest the program would be built again by every command, about 30 s each
+  if ! { printf '%s\n' "$digest" > "$HUD_SOURCES"; } 2>>"$log"; then
+    printf 'dw: the HUD was built, but %s could not be written: every command would build it again\nFix: make that path a writable file, then run dw build again.\n' "$HUD_SOURCES" >&2
     return 3
   fi
 )
@@ -6721,20 +6792,69 @@ cmd_effort() {
   echo "effort: $(effort_setting)"
 }
 
+# Wait until no process, or process group (a negative number), of those after SECONDS exists, SECONDS at most. Status 1
+# when one still does. Called by go_checks
+go_checks_wait() {
+  perl -MTime::HiRes=sleep,time -e 'my ($limit, @ids) = @ARGV; my $end = time + $limit;
+    while (grep { kill 0, $_ } @ids) { exit 1 if time >= $end; sleep 0.05 } exit 0' "$@"
+}
+
 # A delayed doctor must not delay the first page, or report a previous walkthrough's problems.
 # The generation is checked while holding the same lock as cmd_start and cmd_end.
+# The three checks have DW_GO_CHECK_LIMIT seconds from their start (15; whole seconds from 1 to 15, for scripts/dw-check):
+# one still running then is ended with its process group, TERM and 2 s later KILL, and its line in go-report says so.
+# The plugin list that dw doctor runs under code_limited has a group of its own, out of reach here: code_limited passes
+# the TERM on, and KILLs that group 1 s later, before the KILL here ends code_limited. A dw doctor that exits non-zero
+# without a ✗ line is said too (issue 171). Started by cmd_start for dw go
 go_checks() (
-  local generation="$1" tmp doctor windows ide
+  local generation="$1" tmp doctor windows ide limit late="" name group groups="" status reason
   tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
   trap 'rm -rf "$tmp"' EXIT
+  limit=${DW_GO_CHECK_LIMIT:-15}
+  case "$limit" in [1-9]|1[0-5]) ;; *) limit=15 ;; esac
+  # Job control gives each check a process group of its own, which the limit ends whole. cmd_start sends this
+  # subshell's standard error to /dev/null, so job control touches no terminal
+  set -m
   ( doctor_debug() { :; }; cmd_doctor ) >"$tmp/doctor" 2>&1 & doctor=$!
   cmd_windows >"$tmp/windows" 2>/dev/null & windows=$!
   doctor_debug >"$tmp/ide" 2>&1 & ide=$!
-  wait "$doctor"; wait "$windows"; wait "$ide"
+  # A check that ended is gone: this shell reaps its children while perl waits
+  go_checks_wait "$limit" "$doctor" "$windows" "$ide"
+  for name in doctor windows ide; do
+    group=${!name}
+    if kill -0 "$group" 2>/dev/null; then
+      late="$late $name "
+      groups="$groups -$group"
+      kill -TERM -- "-$group" 2>/dev/null
+    fi
+  done
+  # The groups are a list of words on purpose
+  # shellcheck disable=SC2086
+  [ -z "$groups" ] || go_checks_wait 2 $groups || kill -KILL -- $groups 2>/dev/null
+  wait "$doctor"
+  status=$?
+  wait "$windows"
+  wait "$ide"
   {
-    printf 'windows: %s\n' "$(awk 'END {print NR}' "$tmp/windows")"
-    grep -E 'PhpStorm|debugger|^✗' "$tmp/ide" | head -2
-    grep -E '^✗|^• permission' "$tmp/doctor" | head -4
+    case "$late" in
+      *" windows "*) printf '✗ the window list did not finish within %s s\n' "$limit" ;;
+      *) printf 'windows: %s\n' "$(awk 'END {print NR}' "$tmp/windows")" ;;
+    esac
+    case "$late" in
+      *" ide "*) printf '✗ the IDE check did not finish within %s s\n' "$limit" ;;
+      *) grep -E 'PhpStorm|debugger|^✗' "$tmp/ide" | head -2 ;;
+    esac
+    case "$late" in
+      *" doctor "*) printf '✗ dw doctor did not finish within %s s\n' "$limit" ;;
+      *)
+        grep -E '^✗|^• permission' "$tmp/doctor" | head -4
+        # A status without a ✗ line said nothing before (a program missing from scripts/tools). The line given with it
+        # is dw's own error (dw: …), never a ✓ or • line printed before the doctor stopped; with none, the status alone
+        if [ "$status" != 0 ] && ! grep -q '^✗' "$tmp/doctor"; then
+          reason=$(grep -m 1 '^dw:' "$tmp/doctor")
+          printf '✗ dw doctor exited with status %s%s\n' "$status" "${reason:+: ${reason%.}}"
+        fi ;;
+    esac
   } >"$tmp/report"
   hold_lock "$BRIDGE/bridge.lock" 6 || return 1
   [ "$(read_trimmed "$BRIDGE/watch.gen")" = "$generation" ] || return 0
@@ -6745,14 +6865,75 @@ go_checks() (
   mv -f "$tmp/report" "$DW_HOME/go-report"
 )
 
-# Claim a warning by rename. A concurrent command cannot show it again.
+# Claim a warning by rename. A concurrent command cannot show it again. Then look whether the checks behind dw go wrote
+# their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone (go_rules_overdue),
+# except before dw end and dw clear (VERB): they end the walkthrough, so no rule is left to hand over, and the look's
+# wait of up to 2 s would only hold up the end. Called by the dispatcher, with the command's verb, before every command
+# but start, resume, go and build
 go_notice() {
   local claimed="$DW_HOME/.go-notice.$$" warning
-  [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null || return 0
-  while IFS= read -r warning; do
-    printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
-  done < "$claimed"
+  if [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
+    while IFS= read -r warning; do
+      printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
+    done < "$claimed"
+    rm -f "$claimed"
+  fi
+  [ ! -f "$DW_HOME/go-checks" ] || go_report_overdue
+  case "${1:-}" in
+    end|clear) ;;
+    *) [ ! -f "$DW_HOME/go-rules" ] || go_rules_overdue ;;
+  esac
+  return 0
+}
+
+# dw go writes go-checks ("<generation> <seconds since 1970> <session id>") right before it starts go_checks, whose
+# report comes within the checks' limit and the wait for bridge.lock. With no report 30 s after dw go, something ended
+# the checks before they wrote it (no scratch folder, the lock not had, the process gone): say so once, in the session
+# that ran dw go (issue 171). The file is taken by rename first, so two commands never both act on it. One of another
+# walkthrough goes without a word; one not yet due, or taken by a command of another session or of none (a dw doctor
+# run in Terminal), goes back (mv -n leaves a newer one in place and exits 0 either way, so the taken copy is removed
+# after it). Called by go_notice
+go_report_overdue() {
+  local claimed="$DW_HOME/.go-checks.$$" generation="" began="" sid="" current=""
+  mv "$DW_HOME/go-checks" "$claimed" 2>/dev/null || return 0
+  { read -r generation began sid < "$claimed"; } 2>/dev/null
+  { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+  if [ -n "$generation" ] && [ "$generation" = "$current" ] && [ ! -f "$DW_HOME/go-report" ]; then
+    case "$began" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ $(($(date +%s) - began)) -lt 30 ] || [ "$sid" != "$(session_id)" ]; then
+          mv -n "$claimed" "$DW_HOME/go-checks" 2>/dev/null
+        else
+          printf '⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.\n' >&2
+        fi ;;
+    esac
+  fi
   rm -f "$claimed"
+}
+
+# dw go said "bridge loaded, wait for the rules" on a line of bridge/mod.log alone and wrote go-rules ("<generation>
+# <session id>"), but a session whose hooks are gone keeps its line there for days (issue 174). In that session's next
+# command, wait for the Bridge as dw go does (wait_for_bridge): one that names the session with rules: true hands the
+# rules over, or tells the agent itself when it cannot. Else say once what rules_line says now. The file is taken by
+# rename first; one of another walkthrough goes without a word, also when a dw go or dw end comes during the wait, and
+# one of another session goes back (mv -n; the taken copy is removed after it). Called by go_notice
+go_rules_overdue() {
+  local claimed="$DW_HOME/.go-rules.$$" generation="" sid="" current="" bridge="" line
+  mv "$DW_HOME/go-rules" "$claimed" 2>/dev/null || return 0
+  { read -r generation sid < "$claimed"; } 2>/dev/null
+  { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+  if [ -z "$generation" ] || [ "$generation" != "$current" ] || [ -z "$sid" ]; then rm -f "$claimed"; return 0; fi
+  if [ "$sid" != "$(session_id)" ]; then mv -n "$claimed" "$DW_HOME/go-rules" 2>/dev/null; rm -f "$claimed"; return 0; fi
+  rm -f "$claimed"
+  wait_for_bridge "$sid" && bridge=connected
+  # A dw go or dw end during the wait: this walkthrough is no longer the one to speak of
+  current=""
+  { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+  [ "$generation" = "$current" ] || return 0
+  if [ "$bridge" = connected ] && jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then return 0; fi
+  line=$(rules_line "$bridge" "$sid")
+  printf '⚠ from dw go: %s\n' "${line#rules:    }" >&2
 }
 
 # The Explainer reports a restored page just as it reports a new one. A closed panel stays
@@ -6843,7 +7024,7 @@ cmd_start() {
   fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$DW_HOME/go-rules" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
@@ -6920,11 +7101,18 @@ cmd_start() {
     if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
     if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
       echo "rules:    bridge loaded, wait for the rules before acting"
+      # A line of mod.log outlives the session's hooks: the next command looks whether a Bridge answered (go_notice)
+      { printf '%s %s\n' "$watch_gen" "$sid" > "$DW_HOME/go-rules"; } 2>/dev/null
     else
+      # mod.log keeps the last 50 loads of all sessions, so a long session's Bridge may have no line there: it writes
+      # state.json at its next tick (issue 174)
+      if [ -z "$bridge" ] && [ -n "$sid" ] && wait_for_bridge "$sid"; then bridge=connected; fi
       rules_line "$bridge" "$sid"
     fi
     ime_line
     echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
+    # The next command of this session says so when no report came 30 s after this (go_notice)
+    { printf '%s %s %s\n' "$watch_gen" "$(date +%s)" "$sid" > "$DW_HOME/go-checks"; } 2>/dev/null
     go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
     if [ -n "$restore" ]; then
       if [ -n "${RESTORED_BUILD:-}" ]; then
@@ -7188,7 +7376,7 @@ cmd_end() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$DW_HOME/go-rules" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
@@ -8034,8 +8222,9 @@ fi
 # (a failing test as the file's last command would fail the source under set -e)
 # Start and resume open their own log. Never start a new interval in the previous one.
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
-  go_notice
+  # The command's time begins first: go_notice can wait up to 2 s for the Bridge, and dw timing counts that as dw's
   timing_command_begin
+  go_notice "${1:-}"
 fi
 # The CLI can also run under source. Every route except the grant itself goes through preflight.
 case "${1:-}" in
