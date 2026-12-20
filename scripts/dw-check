@@ -961,14 +961,14 @@ go_checks_past_the_limit() {
   for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
     kill "$checks" 2>/dev/null
-    /usr/bin/pkill -f dw-check-never-answers
+    /usr/bin/pkill -f '^dw-check-never-answers'
     echo "go_checks still ran after 10 s"
     return 1
   fi
   go_notice 2> "$DW_HOME/notice"
   go_notice 2> "$DW_HOME/again"
   printf '%s|%s|%s|%s' "$(tr '\n' ';' < "$DW_HOME/go-report")" "$(tr '\n' ';' < "$DW_HOME/notice")" \
-    "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$(/usr/bin/pgrep -f dw-check-never-answers | wc -l | tr -d ' ')"
+    "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$(/usr/bin/pgrep -f '^dw-check-never-answers' | wc -l | tr -d ' ')"
 }
 DW_HOME="$scratch/go-checks-limit" in_dw go_checks_past_the_limit
 # Assert

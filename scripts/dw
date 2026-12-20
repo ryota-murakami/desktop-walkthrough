@@ -6751,20 +6751,66 @@ cmd_effort() {
   echo "effort: $(effort_setting)"
 }
 
+# Wait until no process, or process group (a negative number), of those after SECONDS exists, SECONDS at most. Status 1
+# when one still does. Called by go_checks
+go_checks_wait() {
+  perl -MTime::HiRes=sleep,time -e 'my ($limit, @ids) = @ARGV; my $end = time + $limit;
+    while (grep { kill 0, $_ } @ids) { exit 1 if time >= $end; sleep 0.05 } exit 0' "$@"
+}
+
 # A delayed doctor must not delay the first page, or report a previous walkthrough's problems.
 # The generation is checked while holding the same lock as cmd_start and cmd_end.
+# The three checks have DW_GO_CHECK_LIMIT seconds from their start (15; whole seconds from 1 to 15, for scripts/dw-check):
+# one still running then is ended with everything it started, TERM and 2 s later KILL, and its line in go-report says so.
+# A dw doctor that exits non-zero without a ✗ line is said too (issue 171). Started by cmd_start for dw go
 go_checks() (
-  local generation="$1" tmp doctor windows ide
+  local generation="$1" tmp doctor windows ide limit late="" name group groups="" status first
   tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
   trap 'rm -rf "$tmp"' EXIT
+  limit=${DW_GO_CHECK_LIMIT:-15}
+  case "$limit" in [1-9]|1[0-5]) ;; *) limit=15 ;; esac
+  # Job control gives each check a process group of its own, which the limit ends whole. cmd_start sends this
+  # subshell's standard error to /dev/null, so job control touches no terminal
+  set -m
   ( doctor_debug() { :; }; cmd_doctor ) >"$tmp/doctor" 2>&1 & doctor=$!
   cmd_windows >"$tmp/windows" 2>/dev/null & windows=$!
   doctor_debug >"$tmp/ide" 2>&1 & ide=$!
-  wait "$doctor"; wait "$windows"; wait "$ide"
+  # A check that ended is gone: this shell reaps its children while perl waits
+  go_checks_wait "$limit" "$doctor" "$windows" "$ide"
+  for name in doctor windows ide; do
+    group=${!name}
+    if kill -0 "$group" 2>/dev/null; then
+      late="$late $name "
+      groups="$groups -$group"
+      kill -TERM -- "-$group" 2>/dev/null
+    fi
+  done
+  # The groups are a list of words on purpose
+  # shellcheck disable=SC2086
+  [ -z "$groups" ] || go_checks_wait 2 $groups || kill -KILL -- $groups 2>/dev/null
+  wait "$doctor"
+  status=$?
+  wait "$windows"
+  wait "$ide"
   {
-    printf 'windows: %s\n' "$(awk 'END {print NR}' "$tmp/windows")"
-    grep -E 'PhpStorm|debugger|^✗' "$tmp/ide" | head -2
-    grep -E '^✗|^• permission' "$tmp/doctor" | head -4
+    case "$late" in
+      *" windows "*) printf '✗ the window list did not finish within %s s\n' "$limit" ;;
+      *) printf 'windows: %s\n' "$(awk 'END {print NR}' "$tmp/windows")" ;;
+    esac
+    case "$late" in
+      *" ide "*) printf '✗ the IDE check did not finish within %s s\n' "$limit" ;;
+      *) grep -E 'PhpStorm|debugger|^✗' "$tmp/ide" | head -2 ;;
+    esac
+    case "$late" in
+      *" doctor "*) printf '✗ dw doctor did not finish within %s s\n' "$limit" ;;
+      *)
+        grep -E '^✗|^• permission' "$tmp/doctor" | head -4
+        # A status without a ✗ line said nothing before (a program missing from scripts/tools)
+        if [ "$status" != 0 ] && ! grep -q '^✗' "$tmp/doctor"; then
+          first=$(grep -m 1 . "$tmp/doctor")
+          printf '✗ dw doctor exited with status %s%s\n' "$status" "${first:+: ${first%.}}"
+        fi ;;
+    esac
   } >"$tmp/report"
   hold_lock "$BRIDGE/bridge.lock" 6 || return 1
   [ "$(read_trimmed "$BRIDGE/watch.gen")" = "$generation" ] || return 0
@@ -6775,13 +6821,41 @@ go_checks() (
   mv -f "$tmp/report" "$DW_HOME/go-report"
 )
 
-# Claim a warning by rename. A concurrent command cannot show it again.
+# Claim a warning by rename. A concurrent command cannot show it again. Then look whether the checks behind dw go wrote
+# their report (go_report_overdue). Called by the dispatcher before every command but start, resume, go and build
 go_notice() {
   local claimed="$DW_HOME/.go-notice.$$" warning
-  [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null || return 0
-  while IFS= read -r warning; do
-    printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
-  done < "$claimed"
+  if [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
+    while IFS= read -r warning; do
+      printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
+    done < "$claimed"
+    rm -f "$claimed"
+  fi
+  [ ! -f "$DW_HOME/go-checks" ] || go_report_overdue
+  return 0
+}
+
+# dw go writes go-checks ("<generation> <seconds since 1970>") right before it starts go_checks, whose report comes within
+# the checks' limit and the wait for bridge.lock. With no report 30 s after dw go, something ended the checks before they
+# wrote it (no scratch folder, the lock not had, the process gone): say so once (issue 171). The file is taken by rename
+# first, so two commands never both act on it. One of another walkthrough goes without a word; one not yet due goes back
+# (mv -n leaves a newer one in place and exits 0 either way, so the taken copy is removed after it). Called by go_notice
+go_report_overdue() {
+  local claimed="$DW_HOME/.go-checks.$$" generation="" began="" current=""
+  mv "$DW_HOME/go-checks" "$claimed" 2>/dev/null || return 0
+  { read -r generation began < "$claimed"; } 2>/dev/null
+  { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+  if [ -n "$generation" ] && [ "$generation" = "$current" ] && [ ! -f "$DW_HOME/go-report" ]; then
+    case "$began" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ $(($(date +%s) - began)) -lt 30 ]; then
+          mv -n "$claimed" "$DW_HOME/go-checks" 2>/dev/null
+        else
+          printf '⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.\n' >&2
+        fi ;;
+    esac
+  fi
   rm -f "$claimed"
 }
 
@@ -6873,7 +6947,7 @@ cmd_start() {
   fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
@@ -6955,6 +7029,8 @@ cmd_start() {
     fi
     ime_line
     echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
+    # The next command says so when no report came 30 s after this (go_notice)
+    { printf '%s %s\n' "$watch_gen" "$(date +%s)" > "$DW_HOME/go-checks"; } 2>/dev/null
     go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
     if [ -n "$restore" ]; then
       if [ -n "${RESTORED_BUILD:-}" ]; then
@@ -7218,7 +7294,7 @@ cmd_end() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$BRIDGE/acting"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
