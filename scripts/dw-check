@@ -1667,6 +1667,103 @@ for then_case in plain none-open not-reading; do
 done
 [ "$then_refusals" != 3 ] || pass "wait-user refuses --then without --read, with no card open and on an open card that is no reading card, and leaves the card as it was"
 
+# Value: protects=issue 185: only the session that owns the walkthrough arms a prepared step: a session whose
+#   walkthrough another session's dw go took over is refused (exit 2, naming the session that owns it) before it writes
+#   anything, so the other walkthrough's card and its waiter stay as they were;
+#   fails_when=--wait takes the card the other walkthrough holds and this session becomes its waiter (that walkthrough's
+#   own wait ends with 77, and 次へ runs this session's step there), or --read opens this session's card on it;
+#   why_new=every case above runs in a state folder with no owner on file;
+#   seam=cmd_ask with bridge/owner naming another session, a stand-in for the step's dw and this process as the HUD;
+#   for --wait, that session's reading card and its waiter; a press at the first poll answers whatever waits then;
+#   no_claim=the other commands of a session that lost the walkthrough (dw say, dw explain, a card without --then)
+then_from_another_session() {
+  local polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD of the walkthrough sess-b owns
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts" "$BRIDGE"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo second > "$BRIDGE/watch.gen"
+  printf '%s' sess-b > "$BRIDGE/owner"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$polls" in
+      1) answer_card "$DW_HOME" ok ;;
+      2|3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that a missing refusal starts
+    esac
+  }
+  # Act: sess-a, whose walkthrough sess-b's dw go took over
+  CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_KIND=wait-user cmd_ask "$@"
+}
+other_refusals=0
+for other_case in wait read; do
+  # Arrange
+  other_home="$scratch/then-other-session-$other_case"
+  mkdir -p "$other_home"
+  other_card=""
+  if [ "$other_case" = wait ]; then
+    other_card='{"id": "card-b", "text": "読んでください", "ok": "次へ", "no": "", "read": true}'
+    printf '%s\n' "$other_card" > "$other_home/ask.json"
+    printf '%s card-b' "$$" > "$other_home/ask-waiter"
+  fi
+  # Act
+  if [ "$other_case" = wait ]; then
+    DW_HOME="$other_home" in_dw then_from_another_session --wait --until-answered --then note next
+  else
+    DW_HOME="$other_home" in_dw then_from_another_session --read read --until-answered --then note next
+  fi
+  # Assert: refused with the owner named; the card and the waiter as they were, and no step
+  if [ "$code" = 2 ] && [[ "$out" == *'the walkthrough belongs to session "sess-b"'* ]] && [[ "$out" == *"Fix:"* ]] &&
+     [ "$(cat "$other_home/ask.json" 2>/dev/null)" = "$other_card" ] && [ ! -e "$other_home/received" ] &&
+     { [ "$other_case" = read ] && [ ! -e "$other_home/ask-waiter" ] || [ "$(cat "$other_home/ask-waiter" 2>/dev/null)" = "$$ card-b" ]; }; then
+    other_refusals=$((other_refusals + 1))
+  else
+    fail "wait-user --then from a session that does not own the walkthrough ($other_case, exit $code): $out | waiter: $(cat "$other_home/ask-waiter" 2>/dev/null) | received: $(cat "$other_home/received" 2>/dev/null)"
+  fi
+done
+[ "$other_refusals" != 2 ] || pass "wait-user refuses --then from a session that does not own the walkthrough, names the session that does, and leaves its card and waiter as they were"
+
+# Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
+#   is: another session's dw go writes its generation a moment before its own name (cmd_start), so a wait that read the
+#   generation in between holds the new one and the old owner's name; fails_when=the looks compare the generation alone:
+#   次へ runs the step of a session that no longer owns the walkthrough; why_new=the refusal above reads the owner once,
+#   before the wait; seam=cmd_ask armed as the owner, then bridge/owner naming another session with the generation as it
+#   was, and a press in the same poll; no_claim=how often a dw go falls into that moment
+owner_changes_during_wait() {
+  local polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD of the walkthrough sess-a owns
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts" "$BRIDGE"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo second > "$BRIDGE/watch.gen"
+  printf '%s' sess-a > "$BRIDGE/owner"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$polls" in
+      # sess-b's dw go names its session over the generation this wait already holds, and 次へ comes
+      1) printf '%s' sess-b > "$BRIDGE/owner"; answer_card "$DW_HOME" ok ;;
+      2|3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the change and the press
+    esac
+  }
+  # Act
+  CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+}
+owner_home="$scratch/then-owner-changes"
+DW_HOME="$owner_home" in_dw owner_changes_during_wait
+# Assert
+if [ "$code" = 77 ] && [[ "$out" == *"the --then step did not run"* ]] && [ ! -e "$owner_home/received" ]; then
+  pass "a prepared step does not run once another session owns the walkthrough, also with the generation the wait read"
+else
+  fail "a prepared step after another session took the walkthrough's owner (exit $code): $out | received: $(cat "$owner_home/received" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: after a message from the HUD ended the wait of a reading card (読んでいます, Playground, a
 #   question), wait-user --wait arms the prepared step again on the card that is still open, and 次へ runs it once;
 #   fails_when=--wait refuses --then, so the page written ahead is lost at the first 読んでいます and 次へ waits for the
