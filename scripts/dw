@@ -2472,11 +2472,12 @@ run_prepared_step() {
   fi
   # Bash gives a background job /dev/null by default. Only the cancellable child reads a supplied stream.
   # The step runs in a process group of its own, led by a watcher that starts it as its child and ends the whole group
-  # (TERM, then KILL 100 ms later, as finish_prepared_step does) once this dw is gone: a dw ended by KILL runs no EXIT
-  # trap, and its step would else run on, through an IDE wait, a lock or a read of its input, after the wait that
-  # started it (issue 172). The watcher leaves the TERM of finish_prepared_step to the step, and ends with its status
+  # (TERM, then KILL once the step has ended or, as in finish_prepared_step, 100 ms have passed by a clock) once this
+  # dw is gone: a dw ended by KILL runs no EXIT trap, and its step would else run on, through an IDE wait, a lock or a
+  # read of its input, after the wait that started it (issue 172). The watcher leaves the TERM of finish_prepared_step
+  # to the step, and ends with its status
   DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
-    perl -MPOSIX -e '
+    perl -MPOSIX -MTime::HiRes=time -e '
       POSIX::setpgid(0, 0) == 0 or die $!;
       my $waiter = getppid();
       # The dw that waits for the card went before Perl could look (it takes milliseconds to start): launchd (pid 1)
@@ -2492,7 +2493,12 @@ run_prepared_step() {
         # The dw that waits for the card is gone: the step goes with it
         if (getppid() != $waiter) {
           kill("TERM", -$$);
-          for (1 .. 20) { last if waitpid($step, POSIX::WNOHANG()) == $step; select(undef, undef, undef, 0.005); }
+          # One clock for the 100 ms, not a count of waits: a timer can fire late (see finish_prepared_step)
+          my $limit = time + 0.1;
+          until (waitpid($step, POSIX::WNOHANG()) == $step) {
+            last if time >= $limit;
+            select(undef, undef, undef, 0.005);
+          }
           kill("KILL", -$$);
           exit 77;
         }
