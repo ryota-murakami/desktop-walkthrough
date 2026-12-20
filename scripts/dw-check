@@ -1707,7 +1707,8 @@ for other_case in wait read; do
   if [ "$other_case" = wait ]; then
     other_card='{"id": "card-b", "text": "読んでください", "ok": "次へ", "no": "", "read": true}'
     printf '%s\n' "$other_card" > "$other_home/ask.json"
-    printf '%s card-b' "$$" > "$other_home/ask-waiter"
+    # The waiter of sess-b: another process than this shell, whose pid a call of this case would write
+    printf '99999 card-b' > "$other_home/ask-waiter"
   fi
   # Act
   if [ "$other_case" = wait ]; then
@@ -1718,7 +1719,7 @@ for other_case in wait read; do
   # Assert: refused with the owner named; the card and the waiter as they were, and no step
   if [ "$code" = 2 ] && [[ "$out" == *'the walkthrough belongs to session "sess-b"'* ]] && [[ "$out" == *"Fix:"* ]] &&
      [ "$(cat "$other_home/ask.json" 2>/dev/null)" = "$other_card" ] && [ ! -e "$other_home/received" ] &&
-     { [ "$other_case" = read ] && [ ! -e "$other_home/ask-waiter" ] || [ "$(cat "$other_home/ask-waiter" 2>/dev/null)" = "$$ card-b" ]; }; then
+     { [ "$other_case" = read ] && [ ! -e "$other_home/ask-waiter" ] || [ "$(cat "$other_home/ask-waiter" 2>/dev/null)" = '99999 card-b' ]; }; then
     other_refusals=$((other_refusals + 1))
   else
     fail "wait-user --then from a session that does not own the walkthrough ($other_case, exit $code): $out | waiter: $(cat "$other_home/ask-waiter" 2>/dev/null) | received: $(cat "$other_home/received" 2>/dev/null)"
