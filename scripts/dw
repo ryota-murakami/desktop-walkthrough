@@ -2432,10 +2432,10 @@ finish_prepared_step() {
 # a Note). Refused: an option no prepared step takes (one that clears, rebuilds, hides, shows or reads progress, a
 # second --then, or a Note's --in or --match, which go with the --code no prepared Note takes), an option with no value
 # left or an empty one, no source at all, a page's file that is not there, a Note's file that is not there (one line
-# that ends in .md, spaces or not: a Note's text may stand where its file would; at 次へ also any source that was a
-# file when its card opened, cmd_ask's step_source_file), a --local pair that dw note or dw explain would refuse
-# (code_local_pair), a --planned file that is not there, and a Pause that dw pause refuses (pause_args). The form of
-# other values (--anchor, --width, --page) is left to the command.
+# that ends in .md and holds no white space or starts with /: any other source is the Note's text, as dw note reads it;
+# at 次へ also any source that was a file when its card opened, cmd_ask's step_source_file), a --local pair that dw
+# note or dw explain would refuse (code_local_pair), a --planned file that is not there, and a Pause that dw pause
+# refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the command.
 # Prints what is wrong and a Fix line, and returns 2. The Fix line says what to do at this look (empty: the caller
 # says it): SOURCE_FIX for a step with no source or a source file that is not there, FIX for a step whose other words
 # cannot run. Sets the caller's step_source to the source the command reads last ("-": standard input). The words come
@@ -2491,14 +2491,15 @@ prepared_step_check() {
       why="no source: neither its text, a file nor -"
     elif [ "$step_source" != - ] && [ ! -f "$step_source" ]; then
       # A page's source is a file. A Note's source is its text, or its file (dw note <file.md>): one line that ends in
-      # .md, whatever else it holds (a Record's folder, where drafts are kept, has spaces in its name). A text of more
-      # lines may end in .md too
+      # .md and holds no white space (next.md), or starts with / (a Record's folder, where drafts are kept, has spaces
+      # in its name). Any other source is the Note's text, as dw note reads it, also one that ends in .md (# README.md)
       case "$kind:$step_source" in
         explain:*) why="no such file: $step_source" ;;
         # Also a source that was a file when its card was armed (step_source_file), whatever its name: gone at 次へ, it
         # is no text to show
         note:*)
-          if [ -n "${step_source_file:-}" ] || [[ "$step_source" != *$'\n'* && "$step_source" == *.md ]]; then
+          if [ -n "${step_source_file:-}" ] || [[ "$step_source" != *$'\n'* && "$step_source" == *.md &&
+             ( "$step_source" != *[[:space:]]* || "$step_source" == /* ) ]]; then
             why="no such file: $step_source"
           fi ;;
       esac
