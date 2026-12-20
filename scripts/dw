@@ -6838,8 +6838,10 @@ go_checks() (
 )
 
 # Claim a warning by rename. A concurrent command cannot show it again. Then look whether the checks behind dw go wrote
-# their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone (go_rules_overdue).
-# Called by the dispatcher before every command but start, resume, go and build
+# their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone (go_rules_overdue),
+# except before dw end and dw clear (VERB): they end the walkthrough, so no rule is left to hand over, and the look's
+# wait of up to 2 s would only hold up the end. Called by the dispatcher, with the command's verb, before every command
+# but start, resume, go and build
 go_notice() {
   local claimed="$DW_HOME/.go-notice.$$" warning
   if [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
@@ -6849,7 +6851,10 @@ go_notice() {
     rm -f "$claimed"
   fi
   [ ! -f "$DW_HOME/go-checks" ] || go_report_overdue
-  [ ! -f "$DW_HOME/go-rules" ] || go_rules_overdue
+  case "${1:-}" in
+    end|clear) ;;
+    *) [ ! -f "$DW_HOME/go-rules" ] || go_rules_overdue ;;
+  esac
   return 0
 }
 
@@ -8189,7 +8194,7 @@ fi
 # (a failing test as the file's last command would fail the source under set -e)
 # Start and resume open their own log. Never start a new interval in the previous one.
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
-  go_notice
+  go_notice "${1:-}"
   timing_command_begin
 fi
 # The CLI can also run under source. Every route except the grant itself goes through preflight.

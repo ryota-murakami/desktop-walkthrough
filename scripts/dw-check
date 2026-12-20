@@ -881,6 +881,34 @@ else
   fail "dw go with only a mod.log line: dw go '$stale_go' | next '$stale_next' | after '$stale_after' | live '$live_next' ($live_left) | old Bridge '$old_next' | other session '$other_next' ($other_left) | earlier '$earlier_next' ($earlier_left)"
 fi
 
+# Value: protects=issue 174: dw end and dw clear after a dw go with only a mod.log line end the walkthrough without the
+#   next command's wait for the Bridge (up to 2 s) and without its word about the rules;
+#   fails_when=go_notice looks for the Bridge before dw end and dw clear too: the end takes 2 s longer and tells the
+#   agent to read the rules before it acts;
+#   why_new=the case above runs dw effort as the next command; seam=cmd_go with start_stand_ins (go_in_a_session), then
+#   scripts/dw end or clear run as the program in that scratch state, refused when it names a HUD, an agent-desktop
+#   session or a terminal; no_claim=what either closes on a real screen
+for end_verb in end clear; do
+  end_home="$scratch/go-stale-$end_verb"
+  CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$end_home" DW_CONFIG="$end_home-config" in_dw start_stand_ins go_in_a_session "stale-$end_verb" line
+  if [ "$code" != 0 ] || [ ! -f "$end_home/go-rules" ] || [ -e "$end_home/hud.pid" ] || [ -s "$end_home/ad_session" ] \
+    || [ -n "$(find "$end_home/term" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; then
+    fail "dw $end_verb after a dw go with only a mod.log line: dw go (exit $code) left no go-rules, or a HUD, a session or a terminal to close: dw $end_verb was not run"
+    continue
+  fi
+  end_began=$(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000')
+  # Act
+  end_said=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$end_home" DW_CONFIG="$end_home-config" scripts/dw "$end_verb" 2>&1 >/dev/null)
+  end_status=$?
+  end_ms=$(($(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000') - end_began))
+  # Assert: the wait alone is 40 looks 0.05 s apart, so a dw that waits cannot end within 2 s
+  if [ "$end_status" = 0 ] && [ -z "$end_said" ] && [ "$end_ms" -lt 2000 ] && [ ! -e "$end_home/go-rules" ]; then
+    pass "dw $end_verb after a dw go with only a mod.log line ends without the next command's wait for the Bridge and its word about the rules"
+  else
+    fail "dw $end_verb after a dw go with only a mod.log line (exit $end_status, $end_ms ms): '$end_said'"
+  fi
+done
+
 # Value: protects=issue 174 (engineering review): a dw go or dw end during the next command's wait for the Bridge
 #   leaves the walkthrough that command looked at without a word;
 #   fails_when=go_rules_overdue reads bridge/watch.gen only before its wait, and warns of a walkthrough that has ended or
