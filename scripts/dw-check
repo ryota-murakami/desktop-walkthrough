@@ -1670,10 +1670,12 @@ done
 # Value: protects=issue 185: only the session that owns the walkthrough arms a prepared step: a session whose
 #   walkthrough another session's dw go took over is refused (exit 2, naming the session that owns it) before it writes
 #   anything, so the other walkthrough's card and its waiter stay as they were. A walkthrough started outside a Claude
-#   Code session (dw go from Terminal leaves bridge/owner empty) refuses it too, and its refusal says so;
+#   Code session (dw go from Terminal leaves bridge/owner empty) refuses it too, and its refusal says so; a call from
+#   outside a Claude Code session too arms it (scripts/dw-bench's --then);
 #   fails_when=--wait takes the card the other walkthrough holds and this session becomes its waiter (that walkthrough's
 #   own wait ends with 77, and 次へ runs this session's step there), or --read opens this session's card on it; or the
-#   refusal for a walkthrough started outside a Claude Code session names session "";
+#   refusal for a walkthrough started outside a Claude Code session names session ""; or an empty owner refuses every
+#   call, also one from no session (scripts/dw-bench, which runs in the VM only, then fails);
 #   why_new=every case above runs in a state folder with no owner on file;
 #   seam=cmd_ask with bridge/owner naming another session or empty, a stand-in for the step's dw and this process as the
 #   HUD; for --wait, that session's reading card and its waiter; a press at the first poll answers whatever waits then;
@@ -1697,18 +1699,28 @@ then_from_another_session() {
       *) echo on > "$BRIDGE/stop" ;; # Bound a wait that a missing refusal starts
     esac
   }
-  # Act: sess-a, whose walkthrough another dw go took over
-  CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_KIND=wait-user cmd_ask "$@"
+  # Act: a call of sess-a, whose walkthrough another dw go took over, or of no session (other_caller empty)
+  if [ -n "$other_caller" ]; then
+    CLAUDE_CODE_SESSION_ID="$other_caller" DW_ASK_KIND=wait-user cmd_ask "$@"
+  else
+    unset CLAUDE_CODE_SESSION_ID
+    DW_ASK_KIND=wait-user cmd_ask "$@"
+  fi
 }
-other_refusals=0
-for other_case in wait read outside; do
+other_rows=0
+for other_case in wait read outside both-outside; do
   # Arrange
   other_home="$scratch/then-other-session-$other_case"
   mkdir -p "$other_home"
   other_card=""
-  # The walkthrough's owner: sess-b, or no session for a dw go run outside Claude Code (outside)
-  other_owner=sess-b
-  [ "$other_case" != outside ] || other_owner=""
+  # The walkthrough's owner: sess-b, or no session for a dw go run outside Claude Code (outside, both-outside). The
+  # call's session: sess-a, or none for a call from outside Claude Code too (both-outside: scripts/dw-bench unsets the
+  # session id, runs dw go, then wait-user --read --then)
+  other_owner=sess-b other_caller=sess-a
+  case "$other_case" in
+    outside) other_owner="" ;;
+    both-outside) other_owner="" other_caller="" ;;
+  esac
   if [ "$other_case" = wait ]; then
     other_card='{"id": "card-b", "text": "読んでください", "ok": "次へ", "no": "", "read": true}'
     printf '%s\n' "$other_card" > "$other_home/ask.json"
@@ -1721,20 +1733,27 @@ for other_case in wait read outside; do
   else
     DW_HOME="$other_home" in_dw then_from_another_session --read read --until-answered --then note next
   fi
-  # Assert: refused with the owner named, or with no session to name; the card and the waiter as they were, and no step
+  # Assert: refused with the owner named, or with no session to name; the card and the waiter as they were, and no step.
+  # both-outside: armed as for the session that owns a walkthrough, and 次へ runs the step once
   case "$other_case" in
     outside) other_said=$'dw wait-user: the walkthrough was started outside a Claude Code session: --then is not taken.\nFix: leave the HUD to whoever started the walkthrough, and answer in this chat.' ;;
     *) other_said=$'dw wait-user: the walkthrough belongs to session "sess-b", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.' ;;
   esac
-  if [ "$code" = 2 ] && [ "$out" = "$other_said" ] &&
+  if [ "$other_case" = both-outside ]; then
+    if [ "$code" = 0 ] && [ "$(cat "$other_home/received" 2>/dev/null)" = "step note next" ]; then
+      other_rows=$((other_rows + 1))
+    else
+      fail "wait-user --then on a walkthrough started outside a Claude Code session, from no session either (exit $code): $out | received: $(cat "$other_home/received" 2>/dev/null)"
+    fi
+  elif [ "$code" = 2 ] && [ "$out" = "$other_said" ] &&
      [ "$(cat "$other_home/ask.json" 2>/dev/null)" = "$other_card" ] && [ ! -e "$other_home/received" ] &&
      { [ "$other_case" != wait ] && [ ! -e "$other_home/ask-waiter" ] || [ "$(cat "$other_home/ask-waiter" 2>/dev/null)" = '99999 card-b' ]; }; then
-    other_refusals=$((other_refusals + 1))
+    other_rows=$((other_rows + 1))
   else
     fail "wait-user --then from a session that does not own the walkthrough ($other_case, exit $code): $out | waiter: $(cat "$other_home/ask-waiter" 2>/dev/null) | received: $(cat "$other_home/received" 2>/dev/null)"
   fi
 done
-[ "$other_refusals" != 3 ] || pass "wait-user refuses --then from a session that does not own the walkthrough, names the session that does or says that it was started outside a Claude Code session, and leaves its card and waiter as they were"
+[ "$other_rows" != 4 ] || pass "wait-user refuses --then from a session that does not own the walkthrough, names the session that does or says that it was started outside a Claude Code session, and leaves its card and waiter as they were; with no session on either side it arms the step"
 
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
 #   is: another session's dw go writes its generation a moment before its own name (cmd_start), so a wait that read the
