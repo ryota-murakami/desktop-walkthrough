@@ -503,6 +503,95 @@ else
   fail "the targets of dw's builds (exit $code): $out; swiftc was asked for: $(tr '\n' ',' < "$scratch/build-target/targets" 2>/dev/null)"
 fi
 
+# A checkout of its own under folder DIR: a copy of this repository's hud/*.swift, every file dated 2001, so older than
+# any program a case builds. Prints DIR
+hud_checkout() {
+  mkdir -p "$1/hud" && cp hud/*.swift "$1/hud/" && touch -t 200101010101 "$1"/hud/*.swift
+  printf '%s' "$1"
+}
+
+# Value: protects=issue 178: a HUD program built from one checkout's hud/*.swift is built again by another checkout
+#   whose sources differ, though every file of the other is older than the program; the same sources build once, also
+#   when the next dw runs under another locale;
+#   fails_when=dw takes the program for current by file times (in the Cua VM on 2026-12-19, 34 checks of a new dw passed
+#   against the old HUD), or the digest of the sources follows the locale's order (a UTF-8 locale sorts main.swift among
+#   the M names, C after every capital) and every command builds again;
+#   why_new=the build cases above make a program stale by its age; seam=SKILL_DIR set to two scratch checkouts, and a
+#   swiftc of the case's own that writes which checkout it built from; no_claim=what the real Swift compiler builds
+build_per_checkout() {
+  swiftc() { printf 'built from %s\n' "$SKILL_DIR" > "${!#}"; chmod +x "${!#}"; printf '%s\n' "${SKILL_DIR##*/}" >> "$DW_HOME/builds"; }
+  # Arrange: checkout A builds the program
+  SKILL_DIR="$1"
+  LC_ALL=C hud_build 2>/dev/null || return 1
+  # Act: checkout B, whose files are all older than the program and one of them different
+  SKILL_DIR="$2"
+  LC_ALL=C hud_build 2>/dev/null || return 1
+  # The same sources again, under C and under a UTF-8 locale
+  LC_ALL=C hud_build 2>/dev/null || return 1
+  LC_ALL=en_US.UTF-8 hud_build 2>/dev/null || return 1
+  printf '%s|%s' "$(tr '\n' ' ' < "$DW_HOME/builds")" "$(cat "$HUD_BIN")"
+}
+checkout_a=$(hud_checkout "$scratch/checkout-a")
+checkout_b=$(hud_checkout "$scratch/checkout-b")
+printf '// checkout B differs\n' >> "$checkout_b/hud/HUD.swift"
+touch -t 200101010101 "$checkout_b/hud/HUD.swift"
+DW_HOME="$scratch/build-per-checkout" in_dw build_per_checkout "$checkout_a" "$checkout_b"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "checkout-a checkout-b |built from $checkout_b" ]; then
+  pass "dw builds the HUD again for a checkout whose hud/*.swift differ from the ones its program was built from, though every file is older than the program, and builds the same sources once in any locale"
+else
+  fail "the HUD's program across two checkouts (exit $code): '$out', expected 'checkout-a checkout-b |built from $checkout_b'"
+fi
+
+# Value: protects=issue 178: a program newer than its digest is built again (a dw from before issue 178 built over it
+#   and left the digest of the build before), and a source changed while swiftc runs leaves no digest beside the program;
+#   fails_when=the digest file counts for whatever program is beside it, or a digest taken before the build is written
+#   for a program the changed source went into;
+#   why_new=build_per_checkout changes sources between builds only; seam=a scratch checkout, and a swiftc of the case's
+#   own (the second one changes a source while it runs); no_claim=which version of a file the real compiler reads
+build_digest_kept_honest() {
+  swiftc() { echo compile >> "$DW_HOME/builds"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  SKILL_DIR="$1"
+  hud_build 2>/dev/null || return 1
+  # Arrange: an older dw builds over the program: a newer program beside the digest of the build before
+  printf 'from an older dw' > "$HUD_BIN"
+  touch -t 203701010000 "$HUD_BIN"
+  # Act
+  hud_build 2>/dev/null || return 1
+  # Arrange: no digest, and a source that changes while swiftc runs
+  rm -f "$HUD_BIN.sources"
+  swiftc() { printf '// edited during the build\n' >> "$SKILL_DIR/hud/HUD.swift"; echo compile >> "$DW_HOME/builds"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  # Act
+  hud_build 2>/dev/null || return 1
+  printf '%s|%s|%s' "$(grep -c compile "$DW_HOME/builds")" "$(cat "$HUD_BIN")" "$([ -e "$HUD_BIN.sources" ] && echo digest || echo none)"
+}
+DW_HOME="$scratch/build-digest-honest" in_dw build_digest_kept_honest "$(hud_checkout "$scratch/checkout-c")"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "3|built|none" ]; then
+  pass "dw builds again over a program newer than its digest, and keeps no digest for a build whose source changed while it ran"
+else
+  fail "a program newer than its digest, and a source changed during the build (exit $code): '$out', expected '3|built|none'"
+fi
+
+# Value: protects=issue 178: a build whose digest cannot be written ends with status 3 and names the file;
+#   fails_when=hud_build ends with 0 and leaves no digest, so every later command builds again for about 30 s with no
+#   word of why;
+#   why_new=the cases above can write the digest; seam=a folder in the digest file's place, a swiftc of the case's own;
+#   no_claim=why a real file could not be written
+build_digest_not_written() {
+  swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  mkdir -p "$HUD_BIN.sources"
+  hud_build
+}
+DW_HOME="$scratch/build-digest-folder" in_dw build_digest_not_written
+# Assert
+if [ "$code" = 3 ] && [[ "$out" == *"$scratch/build-digest-folder/bin/StatusHUD.sources"* ]] \
+  && [ "$(cat "$scratch/build-digest-folder/bin/StatusHUD" 2>/dev/null)" = built ]; then
+  pass "a HUD build whose digest cannot be written ends with 3 and names the file"
+else
+  fail "a HUD build with a folder where its digest goes (exit $code): $out"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session;
