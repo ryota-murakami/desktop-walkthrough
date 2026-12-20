@@ -671,6 +671,25 @@ else
   fail "the HUD's program across two sets of swiftc flags (exit $code): '$out', expected 'arm64-apple-macos26.0 arm64-apple-macos27.0 '"
 fi
 
+# Value: protects=issue 178 (the ship run's native review): the HUD's digest is the same whatever IFS its caller has,
+#   so a caller with another IFS does not build the HUD again at every command, about 30 s each;
+#   fails_when=the digest joins swiftc's flags with the caller's IFS ("${HUD_SWIFTC_FLAGS[*]}" without IFS=' ');
+#   why_new=every case above takes the digest under the default IFS; seam=none (the caller's IFS set around the call);
+#   no_claim=none beyond protects
+digest_per_ifs() {
+  local plain newline
+  plain=$(hud_sources_digest)
+  newline=$(IFS=$'\n'; hud_sources_digest)
+  printf '%s|%s' "$([ -n "$plain" ] && echo taken || echo empty)" "$([ "$plain" = "$newline" ] && echo same || echo "differs: $plain $newline")"
+}
+DW_HOME="$scratch/digest-per-ifs" in_dw digest_per_ifs
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "taken|same" ]; then
+  pass "the HUD's digest is the same under another IFS, so another caller does not build the HUD again"
+else
+  fail "the HUD's digest under the default IFS and under IFS=newline (exit $code): '$out', expected 'taken|same'"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session;
