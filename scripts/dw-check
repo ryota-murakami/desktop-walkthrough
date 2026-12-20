@@ -2126,7 +2126,7 @@ STEP
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
       local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in|\
-      pause-option-name|note-progress)
+      pause-option-name|note-progress|note-relative-missing)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2187,6 +2187,14 @@ STEP
         #   seam=none;
         #   no_claim=a Note's text that ends in it (Options:--progress), which note-colon-text's rule keeps text
         note-progress) command=(note "one; two" --progress) ;;
+        # Value: protects=issue 172: a Note's file named from the working folder (a name with no white space, such as
+        #   next.md) that is not there is refused before its card, as a file named from / is;
+        #   fails_when=the check takes only a path from / for a file: the card opens, and 次へ shows the name as the
+        #   Note's text;
+        #   why_new=note-missing and note-space-missing name their file from /;
+        #   seam=none;
+        #   no_claim=a name with white space from the working folder, which is the Note's text (note-text-md-line)
+        note-relative-missing) command=(note dw-check-missing-note.md --title 次) ;;
       esac
       DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
@@ -2199,7 +2207,7 @@ STEP
       case "$action" in
         explain-missing|explain-none)
           grep -qxF "Fix: correct the step, or give its text inline: --then explain - <<'MD'." "$next/out" ;;
-        note-missing|note-space-missing|note-none|note-step-missing)
+        note-missing|note-space-missing|note-none|note-step-missing|note-relative-missing)
           grep -qxF "Fix: correct the step, or give its text inline: --then note - <<'MD'." "$next/out" ;;
         title-value|title-empty|explain-title-empty|local-missing|planned-missing|note-in)
           grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
@@ -2258,9 +2266,10 @@ NOTE
     # Value: protects=issue 172: a Note's file is a file whatever its path holds: drafts are kept in a Record's
     #   folder, whose name holds spaces. One that is there is armed and runs at 次へ with its path, one that is not is
     #   refused before the card (note-space-missing, above), and one gone by 次へ does not run;
-    #   fails_when=a path with white space is taken for the Note's text: the card opens on a file that is not there,
-    #   and dw note shows the path as the Note at 次へ;
-    #   no_claim=a Note's text of one line that ends in .md, which is taken for its file (it goes on standard input)
+    #   fails_when=a path from / with white space is taken for the Note's text: the card opens on a file that is not
+    #   there, and dw note shows the path as the Note at 次へ;
+    #   no_claim=a name with white space from the working folder, which is the Note's text, as a line of text that ends
+    #   in .md is (note-text-md-line)
     note-space|note-space-gone)
       mkdir -p "$next/My Notes"
       printf '# 次\n\n本文\n' > "$next/My Notes/next.md"
@@ -2311,9 +2320,19 @@ NOTE
     #   after it): the Note is refused before its card;
     #   why_new=the Note texts of the rows above are one line; note-heredoc gives its text on standard input;
     #   seam=none;
-    #   no_claim=a text of one line that ends in .md, which is taken for a file by design (note-space's card)
+    #   no_claim=a text of one line that ends in .md (note-text-md-line)
     note-text-md)
       "${wait_for_press[@]}" note $'## 次\n詳しくは README.md' --title 次 >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: a Note's text of one line that ends in .md and holds white space (# README.md) is its
+    #   text, as dw note reads it: it is armed and runs at 次へ with its words;
+    #   fails_when=the check takes every line that ends in .md for a file: the Note is refused before its card as "no
+    #   such file", though dw note shows it as text (CodeRabbit's review of #198);
+    #   why_new=note-text-md's text has two lines;
+    #   seam=none;
+    #   no_claim=a file named from the working folder with white space in its name, which is text too (a draft's path
+    #   starts with /: note-space)
+    note-text-md-line)
+      "${wait_for_press[@]}" note '# README.md' --title 次 >"$next/out" 2>&1 & ;;
     stop-read)
       # Hold the writer open without sending text. The card must open before the first byte.
       mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
@@ -2422,6 +2441,8 @@ NOTE
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' explain "$next/page.md" --replace --back)" ] ;;
     note-text-md)
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note $'## 次\n詳しくは README.md' --title 次)" ] ;;
+    note-text-md-line)
+      [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note '# README.md' --title 次)" ] ;;
     # The step started (its words are there) and its end by KILL is named: 128 + 9
     step-killed)
       [ "$status" = 137 ] && [ -s "$next/received" ] && grep -q '✅ 次へ' "$next/out" &&
@@ -2451,7 +2472,7 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
   'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
   'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2' \
-  'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2'; do
+  'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
