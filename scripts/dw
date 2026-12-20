@@ -3850,6 +3850,9 @@ code_gen() {
 # Run the command (the arguments after SECONDS) for at most SECONDS seconds: past that it is ended
 # with TERM, and with KILL two seconds later, together with what it started (including any descendant
 # that outlives the leader). Exit 124 when it was ended so, else the command's own status.
+# Ended itself (INT, TERM or HUP), it passes TERM on and stays until the command's group is gone, KILLs what is left
+# of it after 1 s, and exits 130: whoever ended it cannot reach that group (go_checks KILLs a late check's group, this
+# process among it, 2 s after its TERM)
 code_limited() {
   perl -e '
     use strict; use warnings; use Time::HiRes ();
@@ -3859,7 +3862,20 @@ code_limited() {
     if (!$pid) { setpgrp(0, 0); exec { $command[0] } @command; exit 127 }
     my $timed_out = 0;
     my $term_sent_at = 0;
-    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { kill "TERM", -$pid; kill "TERM", $pid; exit 130 };
+    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub {
+      Time::HiRes::alarm(0);
+      kill "TERM", -$pid; kill "TERM", $pid;
+      my $until = Time::HiRes::time() + 1;
+      # kill 0 finds no zombie in a group on macOS: a leader that ended ends the wait without being reaped first
+      while (kill 0, -$pid) {
+        if (Time::HiRes::time() >= $until) {
+          kill "KILL", -$pid;
+          last;
+        }
+        Time::HiRes::sleep(0.05);
+      }
+      exit 130;
+    };
     $SIG{ALRM} = sub {
       if (!$timed_out) {
         $timed_out = 1;
@@ -6789,8 +6805,9 @@ go_checks_wait() {
 # The generation is checked while holding the same lock as cmd_start and cmd_end.
 # The three checks have DW_GO_CHECK_LIMIT seconds from their start (15; whole seconds from 1 to 15, for scripts/dw-check):
 # one still running then is ended with its process group, TERM and 2 s later KILL, and its line in go-report says so.
-# The plugin list that dw doctor runs under code_limited has a group of its own: it gets the TERM code_limited passes on,
-# never the KILL. A dw doctor that exits non-zero without a ✗ line is said too (issue 171). Started by cmd_start for dw go
+# The plugin list that dw doctor runs under code_limited has a group of its own, out of reach here: code_limited passes
+# the TERM on, and KILLs that group 1 s later, before the KILL here ends code_limited. A dw doctor that exits non-zero
+# without a ✗ line is said too (issue 171). Started by cmd_start for dw go
 go_checks() (
   local generation="$1" tmp doctor windows ide limit late="" name group groups="" status reason
   tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
