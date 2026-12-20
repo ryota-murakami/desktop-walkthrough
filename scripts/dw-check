@@ -2051,6 +2051,8 @@ prepared_wait() {
   cat > "$next/scripts/dw" <<'STEP'
 #!/bin/bash
 printf '%s\n' "$@" > "$DW_HOME/received"
+# The system ends the step by a signal of its own (step-killed)
+if [ -f "$DW_HOME/kill-step" ]; then kill -KILL "$$"; fi
 if [ -e "$DW_HOME/read-input" ]; then
   # Stand in for the source read. An open pipe keeps the child here until Stop.
   cat > "$DW_HOME/input" || exit 1
@@ -2072,7 +2074,7 @@ STEP
   case "$action" in
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
-      local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty)
+      local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2099,6 +2101,16 @@ STEP
         explain-title-empty) command=(explain - --title "") ;;
         local-missing) command=(note "one; two" --local "$prepared_blob" "$next/missing.ts") ;;
         planned-missing) command=(note "one; two" --step 二 --first --planned "$next/missing.txt") ;;
+        # Value (coverage audit of /gstack-ship): protects=issue 172: a step of a run (note <file> --step <name>
+        #   --first) whose file is not there is refused before its card;
+        #   fails_when=the check takes the step's name or --first for the Note's source: the card opens on a missing
+        #   file, and 次へ shows its path as the Note;
+        #   why_new=note-missing's one option is --title; planned-missing is refused for its --planned file, whatever
+        #   its source;
+        #   seam=none;
+        #   no_claim=the other options of a Note (--anchor, --width, --place, --step-key, --step-expect), whose values
+        #   the same walk skips
+        note-step-missing) command=(note "$next/missing.md" --step 二 --first) ;;
       esac
       DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
@@ -2111,7 +2123,7 @@ STEP
       case "$action" in
         explain-missing|explain-none)
           grep -qxF "Fix: correct the step, or give its text inline: --then explain - <<'MD'." "$next/out" ;;
-        note-missing|note-space-missing|note-none)
+        note-missing|note-space-missing|note-none|note-step-missing)
           grep -qxF "Fix: correct the step, or give its text inline: --then note - <<'MD'." "$next/out" ;;
         title-value|title-empty|explain-title-empty|local-missing|planned-missing)
           grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
@@ -2177,6 +2189,26 @@ NOTE
       mkdir -p "$next/My Notes"
       printf '# 次\n\n本文\n' > "$next/My Notes/next.md"
       "${wait_for_press[@]}" note "$next/My Notes/next.md" --title 次 >"$next/out" 2>&1 & ;;
+    # Value (coverage audit of /gstack-ship): protects=issue 172: a page with dw explain's flags after its file
+    #   (--replace, and --back as SKILL.md shows it) is armed and runs at 次へ with those words;
+    #   fails_when=the check takes a flag it does not know for the page's source, or refuses --back with --hide and
+    #   --show: the page is refused before its card;
+    #   why_new=the rows above give a page an option's value (explain-title) or standard input, never a flag after
+    #   its file;
+    #   seam=none;
+    #   no_claim=what --replace and --back do to the panel (a stand-in runs the step)
+    explain-flags)
+      printf '# 次\n\n本文\n' > "$next/page.md"
+      "${wait_for_press[@]}" explain "$next/page.md" --replace --back >"$next/out" 2>&1 & ;;
+    # Value (coverage audit of /gstack-ship): protects=issue 172: a Note's text of more than one line is its text,
+    #   also when its last line ends in .md: it is armed and runs at 次へ with its words;
+    #   fails_when=the check takes any source that ends in .md for a file (the branch for more lines dropped, or put
+    #   after it): the Note is refused before its card;
+    #   why_new=the Note texts of the rows above are one line; note-heredoc gives its text on standard input;
+    #   seam=none;
+    #   no_claim=a text of one line that ends in .md, which is taken for a file by design (note-space's card)
+    note-text-md)
+      "${wait_for_press[@]}" note $'## 次\n詳しくは README.md' --title 次 >"$next/out" 2>&1 & ;;
     stop-read)
       # Hold the writer open without sending text. The card must open before the first byte.
       mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
@@ -2197,6 +2229,14 @@ NOTE
     failed) touch "$next/fail" ;;
     note-gone) rm -f "$next/next.md" ;;
     note-space-gone) rm -f "$next/My Notes/next.md" ;;
+    # Value (coverage audit of /gstack-ship): protects=issue 172: a step that a signal ends (KILL, as the system ends
+    #   a process) is said: the wait ends with 137 and "the --then step ended with 137";
+    #   fails_when=the watcher, which starts the step as its child, ends with the step's exit code alone: a step a
+    #   signal ended reads as 0, "✅ 次へ" alone;
+    #   why_new=failed covers a step that exits with 1; no row ends a step by a signal its wait did not send;
+    #   seam=none;
+    #   no_claim=which signal ends a real step, and when (the stand-in KILLs itself once it starts)
+    step-killed) touch "$next/kill-step" ;;
   esac
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
   # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
@@ -2262,6 +2302,14 @@ NOTE
       [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/My Notes/next.md" "$next/out" &&
         grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" &&
         ! grep -q '^Fix: .*--then' "$next/out" ;;
+    explain-flags)
+      [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' explain "$next/page.md" --replace --back)" ] ;;
+    note-text-md)
+      [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note $'## 次\n詳しくは README.md' --title 次)" ] ;;
+    # The step started (its words are there) and its end by KILL is named: 128 + 9
+    step-killed)
+      [ "$status" = 137 ] && [ -s "$next/received" ] && grep -q '✅ 次へ' "$next/out" &&
+        grep -q 'the --then step ended with 137 after 次へ' "$next/out" && ! grep -q 'did not run' "$next/out" ;;
     stop-read)
       elapsed=$(prepared_wait_ms "$next")
       # gstack-timing-ok: 500 ms from Stop to the end of the wait is issue 80's own limit
@@ -2285,7 +2333,8 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'inbox-append 76' 'replaced-during 77' 'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130' \
   'explain-missing 2' 'note-missing 2' 'pause-place 2' 'pause-meaning 2' 'explain-none 2' 'note-none 2' 'progress 2' \
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
-  'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2'; do
+  'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
+  'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
