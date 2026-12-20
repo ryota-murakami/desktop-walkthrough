@@ -18,7 +18,7 @@ _Avoid_: demo, tour
 The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
 
 **Prepared step**:
-A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the reading card that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card. It does not run when 次へ brings back the Playground reminder: the agent checks the setup first.
+A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the reading card that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card. It does not run on a card the user took to Playground: the agent checks the setup first.
 
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
