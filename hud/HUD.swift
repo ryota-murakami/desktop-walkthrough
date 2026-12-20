@@ -154,6 +154,10 @@ func askAnswerPath(for cardID: String) -> String { "\(stateDir)/ask-answer.\(car
 /// the state, from `dw` or as a late answer, and so does the first Prompt; the one that carried it removes
 /// the file. `dw` removes it when it opens a new card, at `dw start` and at `dw end`.
 let askPlaygroundPath = "\(stateDir)/ask-playground"
+/// The Playground mark a Prompt used up (issue 185): the first Prompt after the press, which carries the reminder,
+/// moves `ask-playground` here by rename (`HUD.submitPrompt`). `dw` reads it at 次へ and holds a step armed again on
+/// that card, as the agent checks the setup first; it removes the file where it removes `ask-playground`.
+let askPlaygroundUsedPath = "\(stateDir)/ask-playground-used"
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
 let askPositionPath = "\(stateDir)/ask-position"
 /// `<pid> <card id>` of the `dw` process waiting for the answer to that card (absent, dead, or another card's =

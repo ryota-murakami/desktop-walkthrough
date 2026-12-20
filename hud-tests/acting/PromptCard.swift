@@ -3,7 +3,8 @@
 // waiter of another card (W94); presses while Stop is set, the card going at Stop, and the mark of a card's
 // record (W95). The reading card's Playground button (issue 74): its press (W96, and W113 on a card dw has just replaced),
 // the reminder after a Stop (W114), and the reminder that the
-// answer or the Prompt after it carries (W97), and the card of two rows it makes (W98). A press on its way and
+// answer or the Prompt after it carries (W97) and the mark that Prompt leaves for dw (W294, issue 185), and the card
+// of two rows it makes (W98). A press on its way and
 // arrived (W122), and the hand button's look (W125, issue 84). Read from the HUD's own
 // files and views. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
@@ -666,6 +667,38 @@ extension ActingCheck {
             expect.equal(markAfterStop, true, "ask-playground after Stop took the card away")
             expect.equal(texts, ["戻りました。続けてください\n" + reminder(since)], "the Prompt written after the Stop")
             expect.equal(markAfterPrompt, false, "ask-playground after that Prompt")
+        }
+
+        // Value: protects=issue 185: the first Prompt after a Playground press leaves the mark it used up in
+        //   ask-playground-used, so that dw holds a step armed again on that card at 次へ, and the next Prompt carries
+        //   no reminder; fails_when=submitPrompt removes the mark (dw then runs the step whether or not the agent checked
+        //   what the walkthrough set up), or leaves it in ask-playground (the next Prompt would carry the reminder again);
+        //   seam=the card's own Playground button and HUD.submitPrompt, the path of the Mirror's Input box;
+        //   ask-playground, ask-playground-used and inbox.jsonl read back;
+        //   no_claim=dw's hold at 次へ (scripts/dw-check), and a Prompt the Bridge gives up (W177)
+        report.test("W294", "the first Prompt after Playground moves the card's mark to ask-playground-used, and the next Prompt carries no reminder") { expect in
+            // Arrange: no dw process waits; Playground pressed on an open reading card
+            for path in [askWaiterPath, askHeldPath, askPlaygroundPath, askPlaygroundUsedPath] { try? FileManager.default.removeItem(atPath: path) }
+            removeAnswerFiles()
+            spin(NSEvent.doubleClickInterval + 0.1)
+            let opened = openCard(readingCard("w294-1", 13), id: "w294-1")
+            (hud.askExtras.arrangedSubviews.last as? NSButton)?.performClick(nil)
+            let mark = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? "(none)"
+            // Act: two Prompts
+            let before = inboxRecords().count
+            hud.submitPrompt("戻りました")
+            let used = (try? String(contentsOfFile: askPlaygroundUsedPath, encoding: .utf8)) ?? "(none)"
+            let markAfterPrompt = FileManager.default.fileExists(atPath: askPlaygroundPath)
+            hud.submitPrompt("続けてください")
+            let texts = Array(inboxRecords().dropFirst(before)).map { ($0["text"] as? String) ?? "" }
+            try? FileManager.default.removeItem(atPath: askPlaygroundUsedPath)
+            // Assert
+            expect.equal(opened, true, "the reading card came up")
+            expect.equal(mark.hasPrefix("w294-1 "), true, "ask-playground names the card after the press")
+            expect.equal(used, mark, "ask-playground-used after the first Prompt")
+            expect.equal(markAfterPrompt, false, "ask-playground after the first Prompt")
+            expect.equal(texts.count, 2, "inbox lines of the two Prompts")
+            expect.equal(texts.last ?? "(none)", "続けてください", "the second Prompt's line, with no reminder")
         }
 
         // Value: protects=issue 74: a reading card with its two answers and two feedback buttons takes two rows for a

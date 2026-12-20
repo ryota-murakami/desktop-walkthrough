@@ -1855,6 +1855,56 @@ else
   fail "a step armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
 fi
 
+# Value: protects=issue 185: after Playground, when the reader came back by writing a message instead of pressing 次へ
+#   (the HUD put the reminder into that message and moved the card's mark to ask-playground-used), a step armed again
+#   on the card does not run at 次へ either: dw says it did not run, as after 次へ with the reminder;
+#   fails_when=dw looks for ask-playground alone: the mark is gone by then, and 次へ runs the step whether or not the
+#   agent checked what the walkthrough set up;
+#   why_new=the case above follows Playground with 次へ, whose answer carries the reminder; here a message carried it;
+#   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: the Playground mark
+#   and its inbox line end the first wait; then the Prompt with the reminder and the mark moved, as HUD.submitPrompt
+#   does; a press answers the second wait;
+#   no_claim=the HUD's move of the mark (W294 in hud-acting-check)
+playground_message_then_rearm() {
+  local polls=0 phase=first first second
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$phase:$polls" in
+      first:1) printf '%s %s' "$(jq -r '.id' "$DW_HOME/ask.json")" "$(date +%s)" > "$DW_HOME/ask-playground"
+               printf '%s\n' '{"text":"[HUD] フィードバック「Playground」"}' >> "$BRIDGE/inbox.jsonl" ;;
+      second:1) answer_card "$DW_HOME" ok ;;
+      second:2|second:3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the message or the press.
+    esac
+  }
+  # Act: Playground ends the first wait
+  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next ); first=$?
+  # The reader comes back by writing in the Mirror: the Prompt carries the reminder, and its mark is used up
+  printf '%s\n' '{"text":"戻りました\n↩ 12:00 から Playground に行っていました。","typed":"戻りました"}' >> "$BRIDGE/inbox.jsonl"
+  mv "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used"
+  # Act: the agent answered, and arms the same step for the card that stayed open
+  phase=second
+  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note next ); second=$?
+  echo "first=$first second=$second"
+}
+pg_used_home="$scratch/rearm-playground-message"
+DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
+# Assert
+if [[ "$out" == *"first=76 second=0"* ]] &&
+   [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
+   [ ! -e "$pg_used_home/received" ]; then
+  pass "a step armed again after a message that carried the Playground reminder does not run at 次へ"
+else
+  fail "a step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: a press of 次へ, which takes ask.json away by rename, is never read as another card;
 #   fails_when=the wait looks at ask.json twice (there, then read): a rename between the two looks answers 77 and
 #   the prepared step of the card just pressed does not run; why_new=the rows below change the files between polls,
@@ -16067,9 +16117,10 @@ else
 fi
 
 # Value: protects=issue 74: a card on which Playground was not pressed prints what it printed before, also when
-#   ask-playground holds the mark of another card, which stays as it is; a new card removes the mark of the card before;
+#   ask-playground holds the mark of another card, which stays as it is; a new card removes the mark of the card before,
+#   and the used mark a message left (ask-playground-used, issue 185);
 #   fails_when=take_ask_answer prints a reminder for any mark, removes a mark that is not its card's, or cmd_ask leaves the
-#   mark of an earlier card for the next one;
+#   mark or the used mark of an earlier card for the next one;
 #   seam=as above;
 #   no_claim=what the HUD does with a mark of another card (U286)
 open_play_card --read "ページ 7 を読んでください"
@@ -16078,15 +16129,17 @@ answer_card "$play_home" ok
 wait "$PLAY_PID"; play_other_rc=$?
 play_other_out=$(cat "$play_home/play.out")
 play_other_mark=$(cat "$play_home/ask-playground" 2>/dev/null)
+printf 'some-other-card %s' "$play_epoch" > "$play_home/ask-playground-used"
 open_play_card --read "ページ 8 を読んでください"
 play_new_mark=$([ -e "$play_home/ask-playground" ] && echo left || echo removed)
+play_new_used=$([ -e "$play_home/ask-playground-used" ] && echo left || echo removed)
 answer_card "$play_home" ok
 wait "$PLAY_PID"
 if [ "$play_other_rc" = 0 ] && ! printf '%s' "$play_other_out" | grep -q '↩' && [ "$play_other_mark" = "some-other-card $play_epoch" ] \
-  && [ "$play_new_mark" = removed ]; then
-  pass "a card without a Playground press prints no reminder, a mark of another card stays, and a new card removes the mark"
+  && [ "$play_new_mark" = removed ] && [ "$play_new_used" = removed ]; then
+  pass "a card without a Playground press prints no reminder, a mark of another card stays, and a new card removes the mark and the used mark"
 else
-  fail "Playground mark of another card: rc=$play_other_rc out='$play_other_out' mark='$play_other_mark' after a new card: $play_new_mark"
+  fail "Playground mark of another card: rc=$play_other_rc out='$play_other_out' mark='$play_other_mark' after a new card: $play_new_mark, used mark $play_new_used"
 fi
 
 echo "== The Prompt card's files: ask.json by rename, answers named by card (issue 71)"
@@ -16226,10 +16279,10 @@ else
 fi
 
 # Value: protects=issue 71: dw start and dw end remove the Prompt card's files (ask.json, ask-waiter, every
-#   ask-answer.<id>, and ask-playground of issue 74), so a card, a waiter, an answer or a Playground mark of an earlier
-#   walkthrough is never read by the next one;
+#   ask-answer.<id>, ask-playground of issue 74 and ask-playground-used of issue 185), so a card, a waiter, an answer or
+#   a Playground mark of an earlier walkthrough is never read by the next one;
 #   fails_when=cmd_start leaves ask.json (the new HUD would show the old card), or cmd_end leaves ask-waiter, an
-#   ask-answer.<id> or ask-playground;
+#   ask-answer.<id>, ask-playground or ask-playground-used;
 #   seam=dw's functions sourced with the stand-ins of the cmd_start and cmd_end cases above; the files planted first;
 #   no_claim=the HUD's own reading of those files at launch
 plant_card_files() {
@@ -16238,10 +16291,11 @@ plant_card_files() {
   printf 'old-1 ok\n' > "$1/ask-answer.old-1"
   printf 'old-2 no\n' > "$1/ask-answer.old-2"
   printf 'old-1 1765775100' > "$1/ask-playground"
+  printf 'old-1 1765775000' > "$1/ask-playground-used"
 }
 card_files_left() {
   local left=""
-  for f in "$1/ask.json" "$1/ask-waiter" "$1"/ask-answer.* "$1/ask-playground"; do [ -e "$f" ] && left="$left ${f##*/}"; done
+  for f in "$1/ask.json" "$1/ask-waiter" "$1"/ask-answer.* "$1/ask-playground" "$1/ask-playground-used"; do [ -e "$f" ] && left="$left ${f##*/}"; done
   printf '%s' "${left# }"
 }
 card_start_home="$scratch/ask-card-start"
@@ -16266,7 +16320,7 @@ DW_HOME="$card_start_home" DW_CONFIG="$scratch/ask-card-config" bash -c '
 ' _ "$scratch/dwlib" >/dev/null 2>&1
 end_left=$(card_files_left "$card_start_home")
 if [ -z "$start_left" ] && [ -z "$end_left" ]; then
-  pass "dw start and dw end remove ask.json, ask-waiter, every ask-answer.<id> and ask-playground"
+  pass "dw start and dw end remove ask.json, ask-waiter, every ask-answer.<id>, ask-playground and ask-playground-used"
 else
   fail "the Prompt card's files left: after dw start '$start_left', after dw end '$end_left'"
 fi
