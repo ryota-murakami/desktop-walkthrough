@@ -2437,8 +2437,30 @@ run_prepared_step() {
     return 2
   fi
   # Bash gives a background job /dev/null by default. Only the cancellable child reads a supplied stream.
+  # The step runs in a process group of its own, led by a watcher that starts it as its child and ends the whole group
+  # (TERM, then KILL 100 ms later, as finish_prepared_step does) once this dw is gone: a dw ended by KILL runs no EXIT
+  # trap, and its step would else run on, through an IDE wait, a lock or a read of its input, after the wait that
+  # started it (issue 172). The watcher leaves the TERM of finish_prepared_step to the step, and ends with its status
   DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
-    perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" < "$prepared_input" &
+    perl -MPOSIX -e '
+      POSIX::setpgid(0, 0) == 0 or die $!;
+      my $waiter = getppid();
+      my $step = fork() // die $!;
+      if ($step == 0) { exec @ARGV or die $!; }
+      $SIG{TERM} = "IGNORE";
+      while (1) {
+        if (waitpid($step, POSIX::WNOHANG()) == $step) {
+          exit(POSIX::WIFSIGNALED($?) ? 128 + POSIX::WTERMSIG($?) : POSIX::WEXITSTATUS($?));
+        }
+        # The dw that waits for the card is gone: the step goes with it
+        if (getppid() != $waiter) {
+          kill("TERM", -$$);
+          for (1 .. 20) { last if waitpid($step, POSIX::WNOHANG()) == $step; select(undef, undef, undef, 0.005); }
+          kill("KILL", -$$);
+          exit 77;
+        }
+        select(undef, undef, undef, 0.025);
+      }' "$SKILL_DIR/scripts/dw" "$@" < "$prepared_input" &
   prepared_pid=$!
   printf '%s\n' "$prepared_pid" > "$BRIDGE/acting.$$" && mv -f "$BRIDGE/acting.$$" "$BRIDGE/acting"
   while kill -0 "$prepared_pid" 2>/dev/null; do
