@@ -518,17 +518,19 @@ hud_checkout() {
 #   the M names, C after every capital) and every command builds again;
 #   why_new=the build cases above make a program stale by its age; seam=SKILL_DIR set to two scratch checkouts, and a
 #   swiftc of the case's own that writes which checkout it built from; no_claim=what the real Swift compiler builds
+# Each build sets its locale by an assignment in a subshell of its own: bash 3.2, which runs this file, sets its locale
+# on an assignment and not on one put before a function's name (LC_ALL=C hud_build sorts as the runner's locale does)
 build_per_checkout() {
   swiftc() { printf 'built from %s\n' "$SKILL_DIR" > "${!#}"; chmod +x "${!#}"; printf '%s\n' "${SKILL_DIR##*/}" >> "$DW_HOME/builds"; }
   # Arrange: checkout A builds the program
   SKILL_DIR="$1"
-  LC_ALL=C hud_build 2>/dev/null || return 1
+  ( LC_ALL=C; hud_build ) 2>/dev/null || return 1
   # Act: checkout B, whose files are all older than the program and one of them different
   SKILL_DIR="$2"
-  LC_ALL=C hud_build 2>/dev/null || return 1
+  ( LC_ALL=C; hud_build ) 2>/dev/null || return 1
   # The same sources again, under C and under a UTF-8 locale
-  LC_ALL=C hud_build 2>/dev/null || return 1
-  LC_ALL=en_US.UTF-8 hud_build 2>/dev/null || return 1
+  ( LC_ALL=C; hud_build ) 2>/dev/null || return 1
+  ( LC_ALL=en_US.UTF-8; hud_build ) 2>/dev/null || return 1
   printf '%s|%s' "$(tr '\n' ' ' < "$DW_HOME/builds")" "$(cat "$HUD_BIN")"
 }
 checkout_a=$(hud_checkout "$scratch/checkout-a")
