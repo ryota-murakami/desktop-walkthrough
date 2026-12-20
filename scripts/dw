@@ -2778,6 +2778,13 @@ cmd_ask() {
   # --wait does not rewrite the card's line: another dw may have opened its own card since
   if [ "$text" = "--wait" ]; then
     hold_lock "$DW_HOME/.ask-lock" 4 5 || return 1
+    # The owner again, under this lock, as for a new card: the card read above can be one of a dw go of another session
+    # that finished since the first look, and a step armed again never takes its waiter or its kept line (issue 185)
+    if [ -n "$has_step" ] && walkthrough_of_another; then
+      release_lock 4
+      then_of_another_refused
+      return 2
+    fi
     if [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" = "$id" ]; then
       if ! keep_step_file; then
         release_lock 4
