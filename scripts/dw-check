@@ -2476,7 +2476,8 @@ fi
 #   watcher for 60 ms of every 65 ms (a 5 ms wait that fires 60 ms late) and counts these cycles; the press written as
 #   the HUD writes it; the wait ended by KILL. The count is asserted, not a time: on a loaded Mac the stand-in's timers
 #   fire late too, so a clock's 100 ms takes fewer of its cycles, and twenty waits no fewer;
-#   no_claim=how late a timer fires on a loaded Mac
+#   no_claim=how late a timer fires on a loaded Mac, and the 100 ms themselves: a clock of up to about 320 ms ends the
+#   group within 5 cycles too
 step_ignoring_term_after_killed_wait() {
   local next="$scratch/killed-wait-late" waiter group="" i ended cycles="" gone=no
   # Arrange: this process is the HUD; the step ignores TERM and, from the TERM on, keeps its watcher's timers late
@@ -2487,6 +2488,9 @@ step_ignoring_term_after_killed_wait() {
 #!/usr/bin/perl
 use Time::HiRes qw(sleep);
 my ($watcher, $termed, $cycles) = (getppid(), 0, 0);
+# A stand-in that dies between a STOP and its CONT (its folder gone with an interrupted suite) continues its watcher
+# first: once the wait is gone nothing else would, and the stopped watcher would stay on the Mac
+END { kill('CONT', $watcher) }
 $SIG{TERM} = sub { $termed = 1 };
 open(my $f, '>', "$ENV{DW_HOME}/step") or die $!;
 print $f "$$\n";
@@ -2512,7 +2516,12 @@ STEP
   answer_card "$next" ok
   for ((i = 0; i < 100; i++)); do [ -s "$next/step" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
   read -r group < "$next/bridge/acting" 2>/dev/null
-  if [ -z "$group" ]; then kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null; echo "group=none"; return 1; fi
+  # The step runs, its TERM ignored, before the wait is ended: a step that wrote no step file would end at the TERM,
+  # and the case would pass with no cycle counted
+  if [ -z "$group" ] || [ ! -s "$next/step" ]; then
+    kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
+    echo "group=${group:-none} step=$([ -s "$next/step" ] && echo written || echo none)"; return 1
+  fi
   # Act: the wait is ended by KILL while its step runs, and its group is waited for
   # gstack-timing-ok: 10 s only bound the wait for a group that does not end; the count of cycles is what is asserted
   ended=$(perl -MTime::HiRes=time -e '
@@ -2530,7 +2539,7 @@ STEP
   [ "$gone" = yes ] && [ "${cycles:-0}" -le 5 ]
 }
 if killed_said=$(step_ignoring_term_after_killed_wait); then
-  pass "a step that ignores TERM is ended with its group by a clock's 100 ms after its wait's KILL, also while the watcher's timers fire late"
+  pass "a step that ignores TERM after its wait's KILL is ended with its group within 5 of the stand-in's 65 ms cycles, also while the watcher's timers fire late"
 else
   fail "a step that ignores TERM after its wait was ended by KILL: $killed_said | $(head -3 "$scratch/killed-wait-late/out" 2>/dev/null)"
   # A group the check could not end is ended here, so that no stand-in outlives the suite
