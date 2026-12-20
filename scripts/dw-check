@@ -2074,7 +2074,8 @@ STEP
   case "$action" in
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
-      local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in)
+      local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in|\
+      pause-option-name)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2119,6 +2120,14 @@ STEP
         #   seam=none;
         #   no_claim=--match, which takes the same branch
         note-in) command=(note "one; two" --in w-9) ;;
+        # Value: protects=issue 172: a Pause whose session's name is missing, an option in its place, is refused before
+        #   its card: dw pause checks the name's form as dw debug takes it;
+        #   fails_when=pause_args takes --first for the session's name: the card opens, and the IDE refuses the name
+        #   only after 次へ;
+        #   why_new=pause-place and pause-meaning give the name;
+        #   seam=none;
+        #   no_claim=a name of the right form that no IDE session has, which only the IDE can tell
+        pause-option-name) command=(pause --first --at src/store.ts:42 --title 保存 --meaning "$next/meaning.md") ;;
       esac
       DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
@@ -2207,6 +2216,25 @@ NOTE
     note-txt|note-txt-gone)
       printf '# 次\n\n本文\n' > "$next/next.txt"
       "${wait_for_press[@]}" note "$next/next.txt" --title 次 >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: a Note's file is a file at 次へ even when its name holds a newline: gone by then, the
+    #   step does not run;
+    #   fails_when=the check takes any source of more lines for text before it asks whether it was a file: the path
+    #   passes as the Note's text, and dw note shows it;
+    #   why_new=note-txt-gone's name is one line;
+    #   seam=none;
+    #   no_claim=a Note's text of more lines, which stays text (note-text-md)
+    note-nl-gone)
+      printf '# 次\n' > "$next/a"$'\n'"b.txt"
+      "${wait_for_press[@]}" note "$next/a"$'\n'"b.txt" >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: a Note's text that ends in an option's name (Options:--show) is text: armed, it runs
+    #   at 次へ with those words;
+    #   fails_when=the walk matches an option by the end of a word (*:--show): the Note is refused before its card as
+    #   "--then takes pause, note or explain";
+    #   why_new=title-option gives --show as a value, never inside a word;
+    #   seam=none;
+    #   no_claim=a word that is the option itself, which stays refused (clear, progress)
+    note-colon-text)
+      "${wait_for_press[@]}" note "Options:--show" >"$next/out" 2>&1 & ;;
     # Value (coverage audit of /gstack-ship): protects=issue 172: a page with dw explain's flags after its file
     #   (--replace, and --back as SKILL.md shows it) is armed and runs at 次へ with those words;
     #   fails_when=the check takes a flag it does not know for the page's source, or refuses --back with --hide and
@@ -2248,6 +2276,7 @@ NOTE
     note-gone) rm -f "$next/next.md" ;;
     note-space-gone) rm -f "$next/My Notes/next.md" ;;
     note-txt-gone) rm -f "$next/next.txt" ;;
+    note-nl-gone) rm -f "$next/a"$'\n'"b.txt" ;;
     # Value (coverage audit of /gstack-ship): protects=issue 172: a step that a signal ends (KILL, as the system ends
     #   a process) is said: the wait ends with 137 and "the --then step ended with 137";
     #   fails_when=the watcher, which starts the step as its child, ends with the step's exit code alone: a step a
@@ -2326,6 +2355,10 @@ NOTE
     note-txt-gone)
       [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/next.txt" "$next/out" &&
         grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" ;;
+    note-nl-gone)
+      [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -q 'no such file' "$next/out" &&
+        grep -q 'the --then step did not run' "$next/out" ;;
+    note-colon-text) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\nOptions:--show' ] ;;
     explain-flags)
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' explain "$next/page.md" --replace --back)" ] ;;
     note-text-md)
@@ -2358,13 +2391,54 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'explain-missing 2' 'note-missing 2' 'pause-place 2' 'pause-meaning 2' 'explain-none 2' 'note-none 2' 'progress 2' \
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
   'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
-  'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2'; do
+  'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2' \
+  'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
     fail "wait-user --then: $example: $(head -3 "$scratch/step-${example% *}/out")"
   fi
 done
+
+# Value: protects=issue 172: a Note's file is kept with its card: armed again with --wait after its first wait ended
+#   (a message, or its time), the step does not run at 次へ when the file is gone by then, whatever its name;
+#   fails_when=the arming again takes the gone file's path for the Note's text, as each wait knows only what it read
+#   itself: the step runs with the path, and dw note shows it;
+#   why_new=note-txt-gone removes the file within one wait;
+#   seam=the first wait ends with no answer (DW_ASK_WAIT=1), which leaves the card open as a message does;
+#   no_claim=a file removed after the check at 次へ, while dw note waits for its lock
+step_file_kept_with_its_card() {
+  local next="$scratch/step-file-rearm" id status pid i
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" > "$DW_HOME/received"' > "$next/scripts/dw"
+  chmod +x "$next/scripts/dw"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  printf '# 次\n\n本文\n' > "$next/next.txt"
+  # Arrange: the card is armed with the file, and its wait ends with no answer; the file goes; the step is armed again
+  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then note "$next/next.txt" \
+    >"$next/out1" 2>&1
+  id=$(jq -r '.id // empty' "$next/ask.json" 2>/dev/null)
+  [ -n "$id" ] || { echo "no card: $(head -2 "$next/out1")"; return 1; }
+  rm -f "$next/next.txt"
+  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --wait --until-answered --then note "$next/next.txt" \
+    >"$next/out" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 100; i++)); do grep -q " $id\$" "$next/ask-waiter" 2>/dev/null && break; /bin/sleep 0.02; done
+  # Act: 次へ
+  answer_card "$next" ok
+  wait "$pid"; status=$?
+  # Assert: refused at 次へ, and the step did not run
+  echo "status=$status received=$([ -e "$next/received" ] && echo yes || echo no) | $(tail -2 "$next/out" | tr '\n' ' ')"
+  [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/next.txt" "$next/out" &&
+    grep -q 'the --then step did not run' "$next/out"
+}
+if kept_said=$(step_file_kept_with_its_card); then
+  pass "a Note's file armed again with --wait on its open card does not run at 次へ once the file is gone"
+else
+  fail "a Note's file armed again with --wait: $kept_said"
+fi
 
 # Value: protects=issue 80: a prepared page or Note that began before Stop or a message writes nothing afterwards:
 #   the command looks again right before it puts its file in place; fails_when=that second look is dropped from

@@ -2415,8 +2415,9 @@ prepared_step_check() {
     return 0
   fi
   while [ "$#" -gt 0 ] && [ -z "$why" ]; do
+    # Each option by its kind's name: a Note's text that ends in one (Options:--show) is text
     case "$kind:$1" in
-      *:--local)
+      note:--local|explain:--local)
         if [ "$#" -lt 3 ]; then
           why="$1 needs a GitHub blob URL and a local file"
         # The pair as the command reads it, in a shell of its own: its own line says what is wrong with it
@@ -2438,7 +2439,8 @@ prepared_step_check() {
           shift
         fi ;;
       note:--keep|note:--first|explain:--replace|explain:--back) ;;
-      *:--clear|*:--clear-code|*:--rebuild|*:--hide|*:--show|*:--then|explain:--progress)
+      note:--clear|note:--clear-code|note:--rebuild|note:--hide|note:--show|note:--then|explain:--clear|\
+        explain:--clear-code|explain:--rebuild|explain:--hide|explain:--show|explain:--then|explain:--progress)
         printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$words" >&2
         return 2 ;;
       *) step_source="$1" ;;
@@ -2456,10 +2458,12 @@ prepared_step_check() {
       # lines may end in .md too
       case "$kind:$step_source" in
         explain:*) why="no such file: $step_source" ;;
-        note:*$'\n'*) ;;
-        note:*.md) why="no such file: $step_source" ;;
-        # A source that was a file when the card opened, whatever its name, is gone at 次へ: no text to show
-        note:*) [ -z "${step_source_file:-}" ] || why="no such file: $step_source" ;;
+        # Also a source that was a file when its card was armed (step_source_file), whatever its name: gone at 次へ, it
+        # is no text to show
+        note:*)
+          if [ -n "${step_source_file:-}" ] || [[ "$step_source" != *$'\n'* && "$step_source" == *.md ]]; then
+            why="no such file: $step_source"
+          fi ;;
       esac
     fi
   fi
@@ -2708,7 +2712,7 @@ cmd_ask() {
     fi
     # A Playground press of the card before is no news for this one. Removed before the card is there: once it
     # shows, a press on it writes the mark anew, and removing it then would lose that press
-    rm -f "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" "$BRIDGE/answered.json"
+    rm -f "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" "$DW_HOME/ask-step-file" "$BRIDGE/answered.json"
     printf '%s' "$id" > "$BRIDGE/status-card"
     if ! mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"; then
       if [ -n "$DW_ACT_CONTEXT" ]; then withdraw_demonstration_card "$id"; fi
@@ -2730,6 +2734,16 @@ cmd_ask() {
       die "the question could not be written to $DW_HOME/ask-waiter"
     fi
     release_lock 4
+  fi
+  # A Note's source that is a file is kept with its card (ask-step-file: "<card id> <source>"): armed again with --wait
+  # after a message, the step still needs that file at 次へ, gone or not by then (prepared_step_check). A new card,
+  # dw start and dw end remove it
+  if [ "${next_step[0]:-}" = note ]; then
+    if [ -n "$step_source_file" ]; then
+      printf '%s %s\n' "$id" "$step_source" > "$DW_HOME/ask-step-file" 2>/dev/null || true
+    elif [ "$text" = "--wait" ] && [ "$(cat "$DW_HOME/ask-step-file" 2>/dev/null)" = "$id $step_source" ]; then
+      step_source_file=1
+    fi
   fi
   # Without --then the gates keep their plain Stop check: dw act's approval is no prepared step
   if [ -n "$has_step" ]; then DW_WAIT_OWNER="${ASK_WAITER_LINE:-}"; fi
@@ -6726,6 +6740,13 @@ pause_place() {
 pause_args() {
   name="${1:-}"
   [ "$#" = 0 ] || shift
+  # The session's name comes first, in the form dw debug takes (SESSION_NAME of packages/debug): an option there
+  # (dw pause --first …) would else be taken for the name, and the IDE would refuse it only after 次へ
+  if [ -n "$name" ] && ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
+    echo "dw pause: \"$name\" is no session's name: the session comes first." >&2
+    echo 'Fix: dw pause <session> --at <file>:<line> --title "<name>" --meaning <file>.' >&2
+    return 2
+  fi
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --first) first=1; shift ;;
@@ -7175,7 +7196,8 @@ cmd_start() {
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
   rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$DW_HOME/go-rules" "$BRIDGE/acting"
-  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used"
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" \
+    "$DW_HOME/ask-step-file"
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
@@ -7527,7 +7549,7 @@ cmd_end() {
     wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
   rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$DW_HOME/go-rules" "$BRIDGE/acting"
-  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" \
+  rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" "$DW_HOME/ask-step-file" \
     "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
