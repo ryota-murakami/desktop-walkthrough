@@ -2396,12 +2396,13 @@ finish_prepared_step() {
 # would), a --local pair that dw note or dw explain would refuse (code_local_pair), a --planned file that is not there,
 # and a Pause that dw pause refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the
 # command.
-# Prints what is wrong and returns 2. FIX is the line that follows a step that cannot run as given: what to do at this
-# look (empty: the caller says it). Sets the caller's step_source to the source the command reads last ("-": standard
-# input). The words come after FIX as the step's command takes them: KIND, then its arguments
+# Prints what is wrong and a Fix line, and returns 2. The Fix line says what to do at this look (empty: the caller
+# says it): SOURCE_FIX for a step with no source or a source file that is not there, FIX for a step whose other words
+# cannot run. Sets the caller's step_source to the source the command reads last ("-": standard input). The words come
+# after the two lines as the step's command takes them: KIND, then its arguments
 prepared_step_check() {
-  local fix="$1" kind="$2" words why=""
-  shift
+  local fix="$1" source_fix="$2" kind="$3" words why=""
+  shift 2
   words="$*"
   step_source=""
   shift
@@ -2440,6 +2441,8 @@ prepared_step_check() {
     [ -n "$why" ] || shift
   done
   if [ -z "$why" ]; then
+    # Every word but the source can run: a refusal from here on is of the source
+    fix="$source_fix"
     if [ -z "$step_source" ]; then
       why="no source: neither its text, a file nor -"
     elif [ "$step_source" != - ] && [ ! -f "$step_source" ]; then
@@ -2465,7 +2468,7 @@ run_prepared_step() {
   prepared_step_status || { prepared_step_error "$?"; return $?; }
   # The step's words once more, right before it starts: a file gone since the card opened is said, not shown as text.
   # 次へ answered the card, so the agent runs the step itself: a step armed again would wait for a card that is gone
-  if ! prepared_step_check "" "$@"; then
+  if ! prepared_step_check "" "" "$@"; then
     echo '✗ it cannot run as given (above): the --then step did not run, and 次へ closed its card.' >&2
     printf 'Fix: correct the step, then run it yourself now (dw %s …).\n' "$1" >&2
     return 2
@@ -2563,8 +2566,10 @@ cmd_ask() {
           printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$*" >&2
           return 2
         fi
-        # The step's own words, before the card opens: a step that cannot run as given is said now (issue 172)
-        prepared_step_check "Fix: correct the step, or give its text inline: --then $1 - <<'MD'." "$@" || return 2
+        # The step's own words, before the card opens: a step that cannot run as given is said now (issue 172). Its text
+        # can come inline only in place of its source
+        prepared_step_check 'Fix: correct the step.' "Fix: correct the step, or give its text inline: --then $1 - <<'MD'." \
+          "$@" || return 2
         if [ "$step_source" = - ]; then
           # A background process group must never try to read from the user's terminal.
           if [ -t 0 ]; then
