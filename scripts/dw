@@ -2392,7 +2392,7 @@ finish_prepared_step() {
 # cmd_explain read them: a word an option takes as its value is never an option or the source (a Note titled --show is
 # a Note). Refused: an option no prepared step takes (one that clears, rebuilds, hides, shows or reads progress, or a
 # second --then), an option with no value left, no source at all, a page's file that is not there, a Note's file that
-# is not there (a word that ends in .md and holds no white space: a Note's text may stand where its file would), a
+# is not there (one line that ends in .md, spaces or not: a Note's text may stand where its file would), a
 # --local pair that dw note or dw explain would refuse (code_local_pair), a --planned file that is not there, and a
 # Pause that dw pause refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the command.
 # Prints what to fix and returns 2. Sets the caller's step_source to the source the command reads last ("-": standard
@@ -2438,10 +2438,12 @@ prepared_step_check() {
     if [ -z "$step_source" ]; then
       why="no source: neither its text, a file nor -"
     elif [ "$step_source" != - ] && [ ! -f "$step_source" ]; then
-      # A page's source is a file. A Note's source is its text unless it is one word that ends in .md
+      # A page's source is a file. A Note's source is its text, or its file (dw note <file.md>): one line that ends in
+      # .md, whatever else it holds (a Record's folder, where drafts are kept, has spaces in its name). A text of more
+      # lines may end in .md too
       case "$kind:$step_source" in
         explain:*) why="no such file: $step_source" ;;
-        note:*[[:space:]]*) ;;
+        note:*$'\n'*) ;;
         note:*.md) why="no such file: $step_source" ;;
       esac
     fi
