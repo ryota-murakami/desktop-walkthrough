@@ -518,6 +518,12 @@ hud_checkout() {
 #   the M names, C after every capital) and every command builds again;
 #   why_new=the build cases above make a program stale by its age; seam=SKILL_DIR set to two scratch checkouts, and a
 #   swiftc of the case's own that writes which checkout it built from; no_claim=what the real Swift compiler builds
+# Value (coverage audit of /gstack-ship, the same sources elsewhere): protects=issue 178: a checkout whose hud/*.swift
+#   are the same as the ones the program was built from takes that program, wherever it lies and however new its files
+#   are; fails_when=the digest takes in the checkout's path (md5 -r of "$SKILL_DIR"/hud/*.swift, without the cd into
+#   hud/) or a source's time again, so two checkouts that share a state folder build in turn, about 30 s each;
+#   why_new=the builds after checkout B's keep its folder and its files' 2001 times; seam=none (a copy of checkout B in
+#   another folder, its files dated 2037); no_claim=what the real compiler builds (a swiftc of the case's own)
 # Each build sets its locale by an assignment in a subshell of its own: bash 3.2, which runs this file, sets its locale
 # on an assignment and not on one put before a function's name (LC_ALL=C hud_build sorts as the runner's locale does)
 build_per_checkout() {
@@ -531,13 +537,19 @@ build_per_checkout() {
   # The same sources again, under C and under a UTF-8 locale
   ( LC_ALL=C; hud_build ) 2>/dev/null || return 1
   ( LC_ALL=en_US.UTF-8; hud_build ) 2>/dev/null || return 1
+  # The same sources in another folder, every file newer than the program
+  SKILL_DIR="$3"
+  ( LC_ALL=C; hud_build ) 2>/dev/null || return 1
   printf '%s|%s' "$(tr '\n' ' ' < "$DW_HOME/builds")" "$(cat "$HUD_BIN")"
 }
 checkout_a=$(hud_checkout "$scratch/checkout-a")
 checkout_b=$(hud_checkout "$scratch/checkout-b")
 printf '// checkout B differs\n' >> "$checkout_b/hud/HUD.swift"
 touch -t 200101010101 "$checkout_b/hud/HUD.swift"
-DW_HOME="$scratch/build-per-checkout" in_dw build_per_checkout "$checkout_a" "$checkout_b"
+# A copy of checkout B in a folder of its own, every file dated 2037
+checkout_b_copy="$scratch/checkout-b-copy"
+mkdir -p "$checkout_b_copy" && cp -R "$checkout_b/hud" "$checkout_b_copy/" && touch -t 203701010000 "$checkout_b_copy"/hud/*.swift
+DW_HOME="$scratch/build-per-checkout" in_dw build_per_checkout "$checkout_a" "$checkout_b" "$checkout_b_copy"
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "checkout-a checkout-b |built from $checkout_b" ]; then
   pass "dw builds the HUD again for a checkout whose hud/*.swift differ from the ones its program was built from, though every file is older than the program, and builds the same sources once in any locale"
@@ -592,6 +604,40 @@ if [ "$code" = 3 ] && [[ "$out" == *"$scratch/build-digest-folder/bin/StatusHUD.
   pass "a HUD build whose digest cannot be written ends with 3 and names the file"
 else
   fail "a HUD build with a folder where its digest goes (exit $code): $out"
+fi
+
+# Value (coverage audit of /gstack-ship): protects=issue 178 (engineering review): a HUD build whose digest cannot be
+#   taken (no hud/ folder, or no md5) ends with status 3 and names the folder, before the compiler runs;
+#   fails_when=an empty digest goes on to the build: the compiler runs (about 30 s) and the program gets a digest that
+#   matches nothing, so every later command builds again with no word of why;
+#   why_new=build_digest_not_written fails the write of the digest, not its taking; seam=none (SKILL_DIR set to a folder
+#   without hud/, then an md5 of the case's own that prints nothing, and a swiftc of the case's own that writes down that
+#   it ran); no_claim=why a real folder cannot be read or md5 is gone
+build_digest_not_taken() {
+  local built
+  swiftc() { echo compiled >> "$DW_HOME/compiles"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  if [ "$1" = no-md5 ]; then md5() { return 1; }; else SKILL_DIR="$2"; fi
+  # Act
+  hud_build
+  built=$?
+  printf '%s|%s|bin: %s' "$built" "$([ -e "$DW_HOME/compiles" ] && echo compiled || echo 'no compiler')" \
+    "$(files_but_lock "$DW_HOME/bin" | tr '\n' ' ')"
+}
+mkdir -p "$scratch/checkout-without-hud"
+DW_HOME="$scratch/build-digest-no-hud" in_dw build_digest_not_taken no-hud "$scratch/checkout-without-hud"
+digest_no_hud="$code:$out"
+DW_HOME="$scratch/build-digest-no-md5" in_dw build_digest_not_taken no-md5
+# Assert
+if [ "$digest_no_hud" = "0:dw: the HUD's program is missing: building it first (about 30 s)
+dw: the digest of $scratch/checkout-without-hud/hud/*.swift could not be taken (md5)
+Fix: check that the folder can be read, then run dw build again.
+3|no compiler|bin: " ] && [ "$code:$out" = "0:dw: the HUD's program is missing: building it first (about 30 s)
+dw: the digest of $DW_SKILL_DIR/hud/*.swift could not be taken (md5)
+Fix: check that the folder can be read, then run dw build again.
+3|no compiler|bin: " ]; then
+  pass "a HUD build whose digest cannot be taken, with no hud/ folder or no md5, ends with 3, names the folder and runs no compiler"
+else
+  fail "a HUD build whose digest cannot be taken: no hud/ folder '$digest_no_hud' | no md5 '$code:$out'"
 fi
 
 # Value: protects=issue 178: the HUD's program is built again when swiftc's flags change, as for a dw with another target
@@ -826,19 +872,28 @@ go_in_a_session() {
 #   over;
 #   why_new=no case read dw go's rules line; seam=cmd_go with start_stand_ins, the Bridge's state.json written by a sleep
 #   that counts the seconds asked for (bridge_after); no_claim=the real Bridge's tick (hooks/register.ts)
+# Value (coverage audit of /gstack-ship, no session id): protects=issue 174: a dw go of no session (scripts/dw-bench
+#   unsets CLAUDE_CODE_SESSION_ID) makes no wait for a Bridge; fails_when=the wait no longer asks for a session id: no
+#   Bridge names an empty one, so every such dw go waits the whole 2 s; why_new=the two runs above have a session;
+#   seam=none (bridge_after counts the sleeps, as above); no_claim=the bench's own times (VM only)
 DW_CHECK_BRIDGE_AT=0.6 DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-bridge-late" \
   DW_CONFIG="$scratch/go-bridge-late-config" in_dw start_stand_ins bridge_after go_in_a_session late none
 bridge_late="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-bridge-late/slept" 2>/dev/null)"
 DW_CHECK_BRIDGE_AT='' DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-bridge-none" \
   DW_CONFIG="$scratch/go-bridge-none-config" in_dw start_stand_ins bridge_after go_in_a_session none none
 bridge_none="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-bridge-none/slept" 2>/dev/null)"
+# No session id, as in scripts/dw-bench
+DW_CHECK_BRIDGE_AT='' DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID='' DW_HOME="$scratch/go-bridge-no-session" \
+  DW_CONFIG="$scratch/go-bridge-no-session-config" in_dw start_stand_ins bridge_after go_in_a_session no-session none
+bridge_no_session="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-bridge-no-session/slept" 2>/dev/null)"
 # Assert
 go_rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos"
 if [ "$bridge_late" = "0|rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call|0.60" ] \
-  && [ "$bridge_none" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|2.00" ]; then
-  pass "dw go waits up to 2 s for the Bridge when neither state.json nor mod.log names the session, and takes a Bridge that answers within them for connected"
+  && [ "$bridge_none" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|2.00" ] \
+  && [ "$bridge_no_session" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|" ]; then
+  pass "dw go waits up to 2 s for the Bridge when neither state.json nor mod.log names the session, takes a Bridge that answers within them for connected, and waits for none with no session id"
 else
-  fail "dw go's rules line with nothing naming the session: a Bridge at 0.6 s '$bridge_late' | no Bridge '$bridge_none'"
+  fail "dw go's rules line with nothing naming the session: a Bridge at 0.6 s '$bridge_late' | no Bridge '$bridge_none' | no session id '$bridge_no_session'"
 fi
 
 # Value: protects=issue 174: a line of mod.log alone keeps dw go's line and speed (no wait), and the next command of
@@ -1102,6 +1157,52 @@ else
   fail "the checks behind dw go with an agent-desktop that never answers (exit $code): '$out'"
 fi
 
+# Value (coverage audit of /gstack-ship): protects=issue 171: an IDE check behind dw go that never answers is ended at
+#   the 15 s limit, named in go-report and warned about once, beside the other checks' own lines, and the TERM reaches
+#   its program through the check's process group, before any KILL;
+#   fails_when=the report loses the IDE check's line (what it printed stands in for it), the TERM goes to each check's
+#   shell alone (a program that would end on TERM is killed 2 s later), or the limit is no longer 15 s;
+#   why_new=go_checks_past_the_limit hangs the doctor and the window list, under DW_GO_CHECK_LIMIT=1, with a program
+#   that ignores TERM; seam=none (the limit dw go has; doctor_debug runs a process of a title of its own that leaves a
+#   mark when TERM reaches it, the doctor and the window list stood in for); no_claim=how a real IDE check hangs
+ide_check_past_the_limit() {
+  local i checks stand_in="dw-check-ide-never-answers-$$"
+  unset DW_GO_CHECK_LIMIT
+  cmd_doctor() { echo '✗ clipboard helper unavailable (same postinstall fix)'; return 1; }
+  cmd_windows() { echo w-1; }
+  # The IDE check never answers. Its program leaves a mark when TERM reaches it, and ends; the echo after it keeps the
+  # check's shell its parent, so a TERM to that shell alone does not reach it
+  doctor_debug() {
+    perl -e '$0 = shift; my $mark = shift; $SIG{TERM} = sub { open(my $f, ">", $mark); exit 0 }; sleep 40' "$stand_in" "$DW_HOME/term-reached"
+    echo '• PhpStorm debugger: not reachable'
+  }
+  mkdir -p "$BRIDGE"
+  echo gen-1 > "$BRIDGE/watch.gen"
+  # Act: the checks behind dw go, under a watchdog of 25 s: a go_checks that waits for ever fails the case, not the run
+  go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  checks=$!
+  for ((i = 0; i < 500; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
+  if kill -0 "$checks" 2>/dev/null; then
+    end_processes "$checks" "$stand_in"
+    echo "go_checks still ran after 25 s"
+    return 1
+  fi
+  go_notice 2> "$DW_HOME/notice"
+  go_notice 2> "$DW_HOME/again"
+  printf '%s|%s|%s|%s|%s' "$(tr '\n' ';' < "$DW_HOME/go-report")" "$(tr '\n' ';' < "$DW_HOME/notice")" \
+    "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$([ -e "$DW_HOME/term-reached" ] && echo 'TERM reached it' || echo 'no TERM')" \
+    "$(/usr/bin/pgrep -f "^$stand_in( |\$)" | wc -l | tr -d ' ')"
+  # What go_checks left (counted above) does not outlive the case
+  end_processes "" "$stand_in"
+}
+DW_HOME="$scratch/go-checks-ide-limit" in_dw ide_check_past_the_limit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "windows: 1;✗ the IDE check did not finish within 15 s;✗ clipboard helper unavailable (same postinstall fix);|⚠ from dw go: ✗ the IDE check did not finish within 15 s. Fix: run dw doctor.;⚠ from dw go: ✗ clipboard helper unavailable (same postinstall fix). Fix: run dw doctor.;|0|TERM reached it|0" ]; then
+  pass "an IDE check behind dw go that does not finish within 15 s is ended through its process group, named in go-report and warned about once"
+else
+  fail "the checks behind dw go with an IDE check that never answers (exit $code): '$out'"
+fi
+
 # Value: protects=issue 171: a dw doctor that exits non-zero without a ✗ line is warned about with its status and dw's
 #   own error line (dw: …), or with its status alone when it printed none; one with ✗ lines is warned about by those
 #   lines alone;
@@ -1109,6 +1210,11 @@ fi
 #   gives a ✓ line the doctor printed before it stopped as the reason it failed;
 #   why_new=the cases above read ✗ lines only; seam=go_checks with cmd_doctor, the window list and the IDE check as
 #   stand-ins; no_claim=what dw doctor checks
+# Value (coverage audit of /gstack-ship, a doctor that passed): protects=issue 171: a dw doctor that passes (status 0,
+#   ✓ lines and a • line that is no permission's) adds nothing to go-report and no warning;
+#   fails_when=the status line no longer asks for a status other than 0, so every dw go whose doctor passed warns
+#   "✗ dw doctor exited with status 0"; why_new=the other rows fail, and go_checks_timing's doctor passes but that case
+#   reads its timing lines alone; seam=none (cmd_doctor stood in for, as in the other rows); no_claim=what dw doctor checks
 go_checks_doctor_status() {
   cmd_windows() { echo w-1; }
   doctor_debug() { :; }
@@ -1116,6 +1222,8 @@ go_checks_doctor_status() {
     missing) cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable or update scripts/tools.\n'; return 3; } ;;
     # Two checks passed, then the doctor stopped, as bash 3.2 does on an unbound variable under set -u
     stopped) cmd_doctor() { echo '✓ agent-desktop native binary (0.1.0)'; echo '✓ clipboard helper'; echo '/x/scripts/dw: line 8003: real: unbound variable' >&2; return 127; } ;;
+    # Every check passed; the • line fails nothing (no Node for dw debug)
+    passed) cmd_doctor() { echo '✓ agent-desktop native binary (0.1.0)'; echo '✓ permission accessibility: granted'; echo '• node 22 or newer missing: dw debug is unavailable'; return 0; } ;;
     *) cmd_doctor() { echo '✗ clipboard helper unavailable (same postinstall fix)'; return 1; } ;;
   esac
   mkdir -p "$BRIDGE"
@@ -1128,14 +1236,17 @@ DW_HOME="$scratch/go-checks-missing" in_dw go_checks_doctor_status missing
 doctor_missing="$code:$out"
 DW_HOME="$scratch/go-checks-stopped" in_dw go_checks_doctor_status stopped
 doctor_stopped="$code:$out"
+DW_HOME="$scratch/go-checks-passed" in_dw go_checks_doctor_status passed
+doctor_passed="$code:$out|$([ -e "$scratch/go-checks-passed/go-notice" ] && echo 'a warning' || echo 'no warning')"
 DW_HOME="$scratch/go-checks-failed" in_dw go_checks_doctor_status failed
 # Assert
 if [ "$doctor_missing" = "0:windows: 1;✗ dw doctor exited with status 3: dw: missing /opt/x/jq (JQ_BIN in scripts/tools);" ] \
   && [ "$doctor_stopped" = "0:windows: 1;✗ dw doctor exited with status 127;" ] \
+  && [ "$doctor_passed" = "0:windows: 1;|no warning" ] \
   && [ "$code:$out" = "0:windows: 1;✗ clipboard helper unavailable (same postinstall fix);" ]; then
-  pass "the checks behind dw go warn of a dw doctor that exits non-zero without a ✗ line, with its status and its dw: line, or its status alone"
+  pass "the checks behind dw go warn of a dw doctor that exits non-zero without a ✗ line, with its status and its dw: line, or its status alone, and say nothing of one that passed"
 else
-  fail "the doctor's status behind dw go: missing '$doctor_missing' | stopped '$doctor_stopped' | failed '$code:$out'"
+  fail "the doctor's status behind dw go: missing '$doctor_missing' | stopped '$doctor_stopped' | passed '$doctor_passed' | failed '$code:$out'"
 fi
 
 # Value: protects=issue 171: when the checks behind dw go write no report, the next command of the walkthrough's session
