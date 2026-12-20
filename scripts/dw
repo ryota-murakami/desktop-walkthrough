@@ -6776,8 +6776,9 @@ go_checks_wait() {
 # A delayed doctor must not delay the first page, or report a previous walkthrough's problems.
 # The generation is checked while holding the same lock as cmd_start and cmd_end.
 # The three checks have DW_GO_CHECK_LIMIT seconds from their start (15; whole seconds from 1 to 15, for scripts/dw-check):
-# one still running then is ended with everything it started, TERM and 2 s later KILL, and its line in go-report says so.
-# A dw doctor that exits non-zero without a ✗ line is said too (issue 171). Started by cmd_start for dw go
+# one still running then is ended with its process group, TERM and 2 s later KILL, and its line in go-report says so.
+# The plugin list that dw doctor runs under code_limited has a group of its own: it gets the TERM code_limited passes on,
+# never the KILL. A dw doctor that exits non-zero without a ✗ line is said too (issue 171). Started by cmd_start for dw go
 go_checks() (
   local generation="$1" tmp doctor windows ide limit late="" name group groups="" status reason
   tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
