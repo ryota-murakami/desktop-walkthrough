@@ -2302,6 +2302,44 @@ else
   [ ! -s "$scratch/killed-wait/bridge/acting" ] || kill -KILL -- "-$(cat "$scratch/killed-wait/bridge/acting")" 2>/dev/null
 fi
 
+# Value: protects=issue 172: a wait ended by KILL in the moment it starts its step, before the step's watcher has
+#   read which process it watches, ends the step too: the watcher then finds launchd as its parent, and starts no
+#   step;
+#   fails_when=the watcher takes whatever parent it finds once Perl has loaded for the wait: a wait gone by then leaves
+#   launchd there, which never goes, and the step runs to its end;
+#   why_new=the case above ends the wait once the step runs, when the watcher has read its wait;
+#   seam=run_prepared_step in a bash of its own with dw's functions and a stand-in look; the bash ends itself by KILL
+#   as it puts the step's marker in place (bridge/acting), right after it started the watcher and before Perl, which
+#   takes several milliseconds to start, could read its parent; a stand-in for the step's dw that writes after 300 ms;
+#   no_claim=how soon the watcher ends a step it started (the case above)
+step_after_wait_killed_at_its_start() {
+  local next="$scratch/killed-at-start" ended
+  # Arrange: the step waits 300 ms, then writes
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' '#!/bin/bash' '/bin/sleep 0.3' 'touch "$DW_HOME/published"' > "$next/scripts/dw"
+  chmod +x "$next/scripts/dw"
+  # Act: the wait starts the step, and is ended by KILL as it names the step's watcher in bridge/acting
+  # shellcheck disable=SC2016
+  DW_HOME="$next" /bin/bash -c '
+    source "$1"
+    # Read by run_prepared_step
+    SKILL_DIR="$DW_HOME" prepared_input=/dev/null prepared_pid="" DW_WAIT_OWNER=x DW_WAIT_GENERATION=x DW_INBOX_BASE=0
+    prepared_step_status() { return 0; }
+    mv() { if [ "${3:-}" = "$BRIDGE/acting" ]; then kill -KILL $$; fi; command mv "$@"; }
+    run_prepared_step note "one; two"
+  ' _ "$scratch/dwlib" > "$next/out" 2>&1
+  ended=$?
+  # Assert: once the step's time is over, it has written nothing
+  /bin/sleep 0.6
+  echo "wait ended with $ended, published=$([ -e "$next/published" ] && echo yes || echo no)"
+  [ "$ended" = 137 ] && [ ! -e "$next/published" ]
+}
+if killed_said=$(step_after_wait_killed_at_its_start); then
+  pass "a step whose wait was ended by KILL as it started the step does not run"
+else
+  fail "a step whose wait was ended by KILL as it started the step: $killed_said | $(head -3 "$scratch/killed-at-start/out" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
 #   between the panel and the record (record_pending_page), with the explainer's lock held; a Note writes no page,
 #   so its end looks at nothing; fails_when=run_prepared_step no longer calls it, calls it for every kind, or calls
