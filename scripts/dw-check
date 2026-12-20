@@ -848,6 +848,29 @@ else
   fail "dw go with only a mod.log line: dw go '$stale_go' | next '$stale_next' | after '$stale_after' | live '$live_next' ($live_left) | old Bridge '$old_next' | other session '$other_next' ($other_left) | earlier '$earlier_next' ($earlier_left)"
 fi
 
+# Value: protects=issue 174 (engineering review): a dw go or dw end during the next command's wait for the Bridge
+#   leaves the walkthrough that command looked at without a word;
+#   fails_when=go_rules_overdue reads bridge/watch.gen only before its wait, and warns of a walkthrough that has ended or
+#   reads the next walkthrough's Bridge;
+#   why_new=the case above has one walkthrough; seam=go_notice with a sleep that writes a new watch.gen at its first call
+#   (a dw go during the wait); no_claim=a real dw go racing a command
+rules_overdue_across_a_start() {
+  mkdir -p "$BRIDGE"
+  echo gen-1 > "$BRIDGE/watch.gen"
+  printf 'gen-1 sess-go\n' > "$DW_HOME/go-rules"
+  sleep() { echo gen-2 > "$BRIDGE/watch.gen"; }
+  # Act
+  go_notice 2>&1
+  [ ! -e "$DW_HOME/go-rules" ] || echo "go-rules kept"
+}
+CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/rules-across-start" in_dw rules_overdue_across_a_start
+# Assert
+if [ "$code" = 0 ] && [ -z "$out" ]; then
+  pass "a dw go during the next command's wait for the Bridge leaves the earlier walkthrough without a word"
+else
+  fail "the next command's look at the Bridge across a new dw go (exit $code): '$out'"
+fi
+
 # Value: protects=issue 80: dw go refuses any name but one folder under walkthroughs/ before it builds or touches
 #   a running HUD;
 #   fails_when=the name check is dropped or moved behind the build, so "../x" or "a/b" names a folder elsewhere;

@@ -683,6 +683,18 @@ state_has_session() {
   jq -e --arg sid "$1" '.sessionId == $sid' "$BRIDGE/state.json" >/dev/null 2>&1
 }
 
+# Whether the Bridge of session $1 answers within 2 s: bridge/state.json naming the session, looked for 40 times 0.05 s
+# apart. The Bridge writes the file on its 600 ms tick once the HUD's heartbeat is there, so 2 s is that tick three
+# times over. Called by cmd_start for dw go when nothing names the session yet, and by go_rules_overdue (issue 174)
+bridge_answers() {
+  local i
+  for ((i = 0; i < 40; i++)); do
+    state_has_session "$1" && return 0
+    sleep 0.05
+  done
+  state_has_session "$1"
+}
+
 # Session exported by Claude Code. An empty value means no session can claim this walkthrough.
 session_id() {
   printf '%s' "${CLAUDE_CODE_SESSION_ID:-}"
@@ -6822,7 +6834,8 @@ go_checks() (
 )
 
 # Claim a warning by rename. A concurrent command cannot show it again. Then look whether the checks behind dw go wrote
-# their report (go_report_overdue). Called by the dispatcher before every command but start, resume, go and build
+# their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone (go_rules_overdue).
+# Called by the dispatcher before every command but start, resume, go and build
 go_notice() {
   local claimed="$DW_HOME/.go-notice.$$" warning
   if [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
@@ -6832,6 +6845,7 @@ go_notice() {
     rm -f "$claimed"
   fi
   [ ! -f "$DW_HOME/go-checks" ] || go_report_overdue
+  [ ! -f "$DW_HOME/go-rules" ] || go_rules_overdue
   return 0
 }
 
@@ -6857,6 +6871,30 @@ go_report_overdue() {
     esac
   fi
   rm -f "$claimed"
+}
+
+# dw go said "bridge loaded, wait for the rules" on a line of bridge/mod.log alone and wrote go-rules ("<generation>
+# <session id>"), but a session whose hooks are gone keeps its line there for days (issue 174). In that session's next
+# command, wait for the Bridge as dw go does (bridge_answers): one that names the session with rules: true hands the
+# rules over, or tells the agent itself when it cannot. Else say once what rules_line says now. The file is taken by
+# rename first; one of another walkthrough goes without a word, also when a dw go or dw end comes during the wait, and
+# one of another session goes back (mv -n; the taken copy is removed after it). Called by go_notice
+go_rules_overdue() {
+  local claimed="$DW_HOME/.go-rules.$$" generation="" sid="" current="" bridge="" line
+  mv "$DW_HOME/go-rules" "$claimed" 2>/dev/null || return 0
+  { read -r generation sid < "$claimed"; } 2>/dev/null
+  { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+  if [ -z "$generation" ] || [ "$generation" != "$current" ] || [ -z "$sid" ]; then rm -f "$claimed"; return 0; fi
+  if [ "$sid" != "$(session_id)" ]; then mv -n "$claimed" "$DW_HOME/go-rules" 2>/dev/null; rm -f "$claimed"; return 0; fi
+  rm -f "$claimed"
+  bridge_answers "$sid" && bridge=connected
+  # A dw go or dw end during the wait: this walkthrough is no longer the one to speak of
+  current=""
+  { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+  [ "$generation" = "$current" ] || return 0
+  if [ "$bridge" = connected ] && jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then return 0; fi
+  line=$(rules_line "$bridge" "$sid")
+  printf '⚠ from dw go: %s\n' "${line#rules:    }" >&2
 }
 
 # The Explainer reports a restored page just as it reports a new one. A closed panel stays
@@ -6947,7 +6985,7 @@ cmd_start() {
   fi
   rm -f "$DW_HOME/typing" "$DW_HOME/mirror-suspend" "$DW_HOME/quit" "$DW_HOME/step" "$DW_HOME/place.json"
   # No card, waiter, answer or Playground mark of an earlier walkthrough is read by this one
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$BRIDGE/acting"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$DW_HOME/go-rules" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground"
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
@@ -7024,7 +7062,12 @@ cmd_start() {
     if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
     if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
       echo "rules:    bridge loaded, wait for the rules before acting"
+      # A line of mod.log outlives the session's hooks: the next command looks whether a Bridge answered (go_notice)
+      { printf '%s %s\n' "$watch_gen" "$sid" > "$DW_HOME/go-rules"; } 2>/dev/null
     else
+      # mod.log keeps the last 50 loads of all sessions, so a long session's Bridge may have no line there: it writes
+      # state.json at its next tick (issue 174)
+      if [ -z "$bridge" ] && [ -n "$sid" ] && bridge_answers "$sid"; then bridge=connected; fi
       rules_line "$bridge" "$sid"
     fi
     ime_line
@@ -7294,7 +7337,7 @@ cmd_end() {
     # A HUD still there at the limit is ended by the pid read above: it may have removed hud.pid and stayed
     wait_hud_gone 60 "$old_hud" || kill "${old_hud:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
   fi
-  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$BRIDGE/acting"
+  rm -f "$DW_HOME/go-report" "$DW_HOME/go-notice" "$DW_HOME/go-checks" "$DW_HOME/go-rules" "$BRIDGE/acting"
   rm -f "$DW_HOME/ask.json" "$DW_HOME/ask-waiter" "$DW_HOME"/ask-answer.* "$DW_HOME/ask-playground" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json"
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
