@@ -423,6 +423,43 @@ else
   fail "concurrent dw build or compiler error (exit $code): $out"
 fi
 
+# Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
+#   one line on standard error says the program is missing, or older than its source, before the build's wait of about
+#   30 s, also when the wait is for another dw's build;
+#   fails_when=the build runs with no line before it, the line comes after the compiler or after the wait for the
+#   build's lock (a dw that waits up to 120 s on another dw's build would say nothing until it ends), the line goes to
+#   standard output (hud=$(hud_binary) would hold it with the path), or a current program is announced too (every dw
+#   command would print it);
+#   seam=hud_build's standard error appended to a file that a swiftc of the case's own appends to as well, so the file
+#   holds both in order, and its standard output in a file of its own; hold_like_another_dw holds the build's lock, with
+#   DW_LOCK_WAIT=0 so the wait gives up at once; no_claim=how long the real build takes
+build_announced() {
+  swiftc() { echo "swiftc ran" >> "$DW_HOME/stderr"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  # Act: no program yet, then one older than its source, then a current one
+  { hud_build && touch -t 200101010101 "$HUD_BIN" && hud_build && hud_build; } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
+}
+announced="$scratch/build-announced"
+DW_HOME="$announced" in_dw build_announced
+announced_code=$code
+# The same with no program while another dw holds the build's lock
+announced_locked="$scratch/build-announced-locked"
+mkdir -p "$announced_locked"
+holder=$(hold_like_another_dw "$announced_locked/build.lock")
+DW_LOCK_WAIT=0 DW_HOME="$announced_locked" in_dw build_announced
+kill "$holder" 2>/dev/null || true
+# Assert
+if [ "$announced_code" = 0 ] && [ "$(cat "$announced/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
+swiftc ran
+dw: the HUD's program is older than its source: building it first (about 30 s)
+swiftc ran" ] && [ ! -s "$announced/stdout" ] \
+  && [ "$code" = 3 ] && [ "$(cat "$announced_locked/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
+dw: $announced_locked is being changed by another dw: nothing changed; run the command again" ] \
+  && [ ! -s "$announced_locked/stdout" ]; then
+  pass "a missing or older HUD is built after one line on standard error that says so, also while another dw holds the build, and a current one is not announced"
+else
+  fail "the line before a HUD build (exit $announced_code, then $code with the lock held): standard error '$(cat "$announced/stderr")' / standard output '$(cat "$announced/stdout")' / with the lock held '$(cat "$announced_locked/stderr")' / '$(cat "$announced_locked/stdout")'"
+fi
+
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=issue 80: dw builds the HUD and the Handout renderer for macOS 26, the target their type checks
 #   use, so the HUD's direct NSGlassEffectView compiles;
@@ -436,11 +473,9 @@ build_target() {
   # Arrange: dw's own handout_renderer (in_dw stands in for it), no HUD and no renderer built yet, and a swiftc that
   # writes down what it was asked for and leaves a program
   eval "$(sed -n '/^handout_renderer() {$/,/^}$/p' "$scratch/dwlib")"
-  # Read by dw's functions sourced in in_dw: the renderer's path, and a compiler path its look for one passes
+  # Read by dw's functions sourced in in_dw: the renderer's path
   # shellcheck disable=SC2034
   HANDOUT_BIN="$DW_HOME/bin/HandoutRenderer"
-  # shellcheck disable=SC2034
-  SWIFTC_BIN=/bin/echo
   swiftc() {
     local program=other target=none previous='' argument
     case "$*" in
@@ -470,7 +505,8 @@ fi
 
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
-#   seam=the real build and launch functions with a failing compiler and a stand-in session
+#   seam=the real build and launch functions with a failing compiler and a stand-in session;
+#   no_claim=what the real Swift compiler prints for a source error
 start_with_failed_build() {
   local result
   # Arrange: the previous HUD is complete but stale, or becomes stale during preparation.
@@ -903,7 +939,8 @@ echo "== wait-user --then"
 
 # Value: protects=issue 80: a Draft must leave the reading card waiting for a press or a sent Prompt;
 #   fails_when=typing alone ends the wait or a sent Prompt starts the prepared step;
-#   seam=one poll with typing set, then the HUD either clears it before 次へ or sends the Prompt
+#   seam=one poll with typing set, then the HUD either clears it before 次へ or sends the Prompt;
+#   no_claim=that the HUD sets typing for a Draft (MirrorFocusRule.draftHold, hud-tests/unit/MirrorFocusRulesTests.swift)
 wait_through_draft() {
   local action="$1" polls=0
   # Arrange: run only a stand-in child, and make this process the live HUD.
@@ -7241,17 +7278,9 @@ panel_renders() {
 }
 
 
-# Like dw_in, with no gh on PATH: the system's folders, and jq, perl and the git wrapper beside them
-dw_in_without_gh() {
-  local dir="$1" tool
-  shift
-  rm -rf "$cw/bin-without-gh"
-  mkdir -p "$cw/bin-without-gh"
-  cp "$cw/bin/git" "$cw/bin-without-gh/git"
-  for tool in jq perl; do ln -s "$(command -v "$tool")" "$cw/bin-without-gh/$tool"; done
-  PATH="$cw/bin-without-gh:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$cw/tmp" DW_SSH_CONFIG="$cw/ssh_config" DW_CHECK_REAL_GIT="$real_git" DW_CHECK_GIT_CALLS="$cw/git-calls" \
-    in_dw in_folder "$dir" "$@"
-}
+# "$@" with GH_BIN set to $1 after scripts/tools set it: the case names where gh is, or is not. Read by dw's code_read_gh
+# shellcheck disable=SC2034
+gh_at() { GH_BIN="$1"; shift; "$@"; }
 
 # "path=status" for each PATH the arguments after the key prefix name, in that order, each followed by a space
 statuses_of() {
@@ -7585,20 +7614,22 @@ explain_code_cases_gh() {
   local gh_endpoint="" git_blobs lacking_made lacking_before lacking_after
 
   # Value: protects=a file with no clone, or in a clone that lacks the commit, is read with gh (the contents API, prompts
-  #   off, the path and the ref percent-encoded) and kept as source gh; with neither a clone nor gh the entry is unread,
-  #   says why, and the page is shown as before;
+  #   off, the path and the ref percent-encoded) and kept as source gh; with no clone and nothing at gh's fixed path, or
+  #   a file there that cannot run, the entry is unread and names that path (issue 80: a fixed path that is missing names
+  #   itself), and the page is shown as before;
   #   fails_when=gh is not asked, is asked with prompts on or without the ref, the clone that lacks the commit is read
-  #   anyway (git cat-file blob), or a missing gh stops the command or removes the page;
+  #   anyway (git cat-file blob), a missing gh stops the command or removes the page, or its entry does not name the
+  #   path (as "gh is not installed" did), or a gh that cannot run is sent to gh's login and the network;
   #   why_new=dw made no gh call before explain_code, and no case ran without gh;
   #   seam=PATH: a gh stand-in script that answers from files (it is not GitHub's API), the git wrapper on scratch
-  #   repositories, a PATH of the system's folders with jq, perl and the wrapper for the run without gh; in_dw's no-op gate,
-  #   ensure_hud and sleep, so dw explain ends with 3 (the render is not confirmed);
-  #   no_claim=a live read of a public file (done by hand, not here), gh's own authentication, a gh in the system's folders
-  #   (the run without gh is not checked then), and what the HUD does with an unread entry;
+  #   repositories; GH_BIN set to a path where nothing is for the run without gh; in_dw's no-op gate, ensure_hud and
+  #   sleep, so dw explain ends with 3 (the render is not confirmed);
+  #   no_claim=a live read of a public file (done by hand, not here), gh's own authentication, and what the HUD does with
+  #   an unread entry;
   #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
-  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); dw_in_without_gh (a PATH of the
-  #   system's folders with jq, perl and the git wrapper only); in_dw's no-op gate, note_owner, ensure_hud,
-  #   explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh); gh_at (GH_BIN named by the
+  #   case); in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor
+  #   files, no renderer, no pause)
   # Arrange (1): a link to a repository with no clone anywhere
   fresh_state
   link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
@@ -7630,23 +7661,37 @@ explain_code_cases_gh() {
   else
     fail "clone without the commit (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300) / git: $(cut -f2- "$cw/git-calls" | tr '\n' ';') / gh: $(cat "$cw/gh-calls")"
   fi
-  # Arrange (3): no clone and no gh on PATH. A gh in the system's folders would make this run another one
+  # Arrange (3): no clone, and nothing at gh's fixed path
   fresh_state
   link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
-  if PATH="/usr/bin:/bin:/usr/sbin:/sbin" command -v gh > /dev/null 2>&1; then
-    unchecked "dw explain without gh (a gh sits in the system's folders)"
+  # Act
+  dw_in "$cw/empty" gh_at "$cw/no-gh" cmd_explain "$cw/page.md"
+  # Assert (3): unread with the path named, reported, no gh asked, the page built and listed, the exit status that of an
+  # unconfirmed render
+  if [ "$code" = 3 ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = unread ] \
+    && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" reason)" = "missing $cw/no-gh (GH_BIN in scripts/tools)" ] \
+    && grep -Fxq "  - lib/Parser.php#L1-L2: missing $cw/no-gh (GH_BIN in scripts/tools)" <<< "$out" && [ ! -s "$cw/gh-calls" ] \
+    && [ -f "$DW_HOME/explain/pages/001.html" ] && [ "$(jq -r '[.pages[].n] | join(",")' "$DW_HOME/explain/index.json")" = 1 ]; then
+    pass "with no clone and nothing at gh's fixed path the entry is unread and names the path, and the page is built and listed as before"
   else
-    # Act
-    dw_in_without_gh "$cw/empty" cmd_explain "$cw/page.md"
-    # Assert (3): unread with its reason, reported, the page built and listed, the exit status that of an unconfirmed render
-    if [ "$code" = 3 ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = unread ] \
-      && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" reason)" = "no local clone, and gh is not installed" ] \
-      && grep -Fxq "  - lib/Parser.php#L1-L2: no local clone, and gh is not installed" <<< "$out" \
-      && [ -f "$DW_HOME/explain/pages/001.html" ] && [ "$(jq -r '[.pages[].n] | join(",")' "$DW_HOME/explain/index.json")" = 1 ]; then
-      pass "with no clone and no gh the entry is unread and says so, and the page is built and listed as before"
-    else
-      fail "no clone, no gh (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
-    fi
+    fail "no clone, nothing at gh's path (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
+  fi
+  # Arrange (4): no clone, and a file at gh's fixed path that cannot run (env exits 126 for it, as for a folder)
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
+  printf '%s\n' '#!/bin/sh' 'echo "$@" >> "$0.calls"' > "$cw/gh-no-x"
+  chmod a-x "$cw/gh-no-x"
+  # Act
+  dw_in "$cw/empty" gh_at "$cw/gh-no-x" cmd_explain "$cw/page.md"
+  # Assert (4): unread with that path named (not gh's login or the network), nothing run, the page built and listed
+  if [ "$code" = 3 ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = unread ] \
+    && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" reason)" = "cannot run $cw/gh-no-x (GH_BIN in scripts/tools)" ] \
+    && grep -Fxq "  - lib/Parser.php#L1-L2: cannot run $cw/gh-no-x (GH_BIN in scripts/tools)" <<< "$out" \
+    && [ ! -e "$cw/gh-no-x.calls" ] && [ -f "$DW_HOME/explain/pages/001.html" ] \
+    && [ "$(jq -r '[.pages[].n] | join(",")' "$DW_HOME/explain/index.json")" = 1 ]; then
+    pass "with no clone and a file at gh's fixed path that cannot run the entry is unread and names the path, and the page is built and listed as before"
+  else
+    fail "no clone, gh's path cannot run (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
   fi
 
   # Value: protects=a clone made with a filter (git clone --filter=blob:none), which holds a commit without all its files, is
@@ -12367,6 +12412,108 @@ else
   fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / this repository '$dark_here' / lines of scripts/check that run it: $dark_runs (1)"
 fi
 
+echo "== scripts/check: only this Mac: every program from its path in scripts/tools (issue 80)"
+# fixed_tools cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
+tools_lint() {
+  # shellcheck source=/dev/null
+  (source "$scratch/fixed-tools.sh" && fixed_tools "$1" 2>&1; printf 'exit %s' "$?")
+}
+sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
+# Value: protects=issue 80: only this Mac: no product code looks a program up with command -v, and scripts/dw runs each
+#   program of scripts/tools from its path, with no test of that path that picks another way (dw go, dw doctor and need
+#   name a missing one);
+#   fails_when=command -v put back as code in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json
+#   too), hud/ (in a file named in Japanese with a quote too), explainer/ or packages/*/src passes, as it did in all but
+#   the first two; a test of a fixed path (-x, -f, -e, with braces too) put back in scripts/dw passes; a scripts/dw or a
+#   scripts/dw-bench that does not read scripts/tools passes; or the step fails on a comment that names command -v (#,
+#   //, ///, /*, *, <!--, after code) or a test of a fixed path, on a test (*.test.ts, *.spec.ts, *.spec.tsx), on a
+#   workspace task in package.json, on a test of a path scripts/tools does not hold (the HUD's own program), or on this
+#   repository; or scripts/check no longer runs the step. Each line the step must pass names command -v and a word, as
+#   code does, so the step names that line once any one of its skips is gone;
+#   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
+#   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
+#   scripts/check;
+#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), other
+#   ways to search PATH (which, type -P, /usr/bin/env), and a lookup or test on a line after a # or // that opens no
+#   comment ($#, ${#x}, a URL; issue 189)
+# Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
+# test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
+# program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in
+# scripts/dw, with a scripts/dw that reads no list, and with a scripts/dw-bench that reads none
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
+  mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud" "$scratch/$tree/explainer" \
+    "$scratch/$tree/packages/mirror/src"
+  printf '%s\n' 'JQ_BIN=/opt/homebrew/bin/jq' 'GH_BIN=/opt/homebrew/bin/gh' > "$scratch/$tree/scripts/tools"
+  printf '%s\n' '#!/bin/bash' 'source "$SKILL_DIR/scripts/tools"' '# Every program from its path: no command -v here, no [ -x "$JQ_BIN" ] either' \
+    'jq() { "$JQ_BIN" "$@"; }' '[ -x "$HUD_BIN" ] || echo "the HUD'"'"'s own program is built, not fixed"' > "$scratch/$tree/scripts/dw"
+  printf '%s\n' '#!/bin/bash' 'source "$repo/scripts/tools" || exit 1' > "$scratch/$tree/scripts/dw-bench"
+  printf '%s\n' '// `command -v agent-desktop` asks where a program is: it runs nothing' \
+    "if (wrapper === 'command' && firstArg === '-v') return cmd" 'const limit = 5 // not a command -v' > "$scratch/$tree/hooks/commands.ts"
+  printf '%s\n' '{ "scripts": { "test": "sh -c '"'"'if command -v claude >/dev/null 2>&1; then claude plugin test ..; fi'"'"'" } }' \
+    > "$scratch/$tree/hooks/package.json"
+  printf '%s\n' "const lookup = 'command -v agent-desktop'" > "$scratch/$tree/hooks/rules.test.ts"
+  printf '%s\n' '{ "scripts": { "typecheck": "sh -c '"'"'command -v swiftc >/dev/null && swiftc -typecheck *.swift'"'"'" } }' \
+    > "$scratch/$tree/hud/package.json"
+  printf '%s\n' '/// Each program runs from its path; a `command -v jq` would look one up' 'let jq = "/opt/homebrew/bin/jq"' \
+    > "$scratch/$tree/hud/HUD.swift"
+  printf '%s\n' '<!-- No command -v jq: the page runs no program -->' '<p>page</p>' > "$scratch/$tree/explainer/page.html"
+  printf '%s\n' '/* command -v is a shell'"'"'s lookup: the page runs none */' '/**' ' * command -v is never run here' ' */' \
+    "export const shell = 'zsh'" > "$scratch/$tree/packages/mirror/src/terminal.ts"
+  printf '%s\n' "expect(text).not.toContain('command -v jq')" > "$scratch/$tree/packages/mirror/src/terminal.spec.ts"
+  printf '%s\n' "const lookup = 'command -v node'" > "$scratch/$tree/packages/mirror/src/Row.spec.tsx"
+  printf '%s\n' "const found = 'command -v node'" > "$scratch/$tree/packages/mirror/src/terminal.test.ts"
+done
+printf '%s\n' 'jq_path=$(command -v jq)' >> "$scratch/tools-lookup/scripts/dw"
+printf '%s\n' 'command -v claude > /dev/null || exit 2' >> "$scratch/tools-lookup/scripts/dw-bench"
+printf '%s\n' "const found = execSync('command -v agent-desktop')" > "$scratch/tools-lookup/hooks/register.ts"
+printf '%s\n' '{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }' \
+  > "$scratch/tools-lookup/hooks/hooks.json"
+printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-lookup/hud/表示\"例.swift"
+printf '%s\n' "<script>run('command -v jq') // looks it up</script>" >> "$scratch/tools-lookup/explainer/page.html"
+printf '%s\n' "const which = 'command -v node'" >> "$scratch/tools-lookup/packages/mirror/src/terminal.ts"
+printf '%s\n' '[ -x "$GH_BIN" ] || return 1' 'if [ ! -f "${JQ_BIN}" ]; then exit 1; fi' '[ -e "$JQ_BIN" ] && echo there' \
+  >> "$scratch/tools-tested/scripts/dw"
+printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-dw-unread/scripts/dw"
+printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-bench-unread/scripts/dw-bench"
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
+  gitx -C "$scratch/$tree" init -q . && gitx -C "$scratch/$tree" add -A
+done
+# Act
+tools_clean=$(tools_lint "$scratch/tools-clean")
+tools_lookup=$(tools_lint "$scratch/tools-lookup")
+tools_tested=$(tools_lint "$scratch/tools-tested")
+tools_dw_unread=$(tools_lint "$scratch/tools-dw-unread")
+tools_bench_unread=$(tools_lint "$scratch/tools-bench-unread")
+tools_here=$(tools_lint .)
+# The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
+tools_runs=$(grep -cFx 'run "only this Mac: use the fixed paths in scripts/tools" fixed_tools' scripts/check)
+# Assert
+tools_rule="Run each program from its path in scripts/tools: never look one up or ask whether it is there (dw go and dw doctor name a missing path)"
+if [ "$tools_clean" = "exit 0" ] \
+  && [ "$tools_lookup" = 'explainer/page.html:3:<script>run('"'"'command -v jq'"'"') // looks it up</script>
+hooks/hooks.json:1:{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }
+hooks/register.ts:1:const found = execSync('"'"'command -v agent-desktop'"'"')
+hud/表示"例.swift:1:let found = shell("command -v jq")
+packages/mirror/src/terminal.ts:6:const which = '"'"'command -v node'"'"'
+scripts/dw:6:jq_path=$(command -v jq)
+scripts/dw-bench:3:command -v claude > /dev/null || exit 2
+'"${tools_rule}"'
+exit 1' ] \
+  && [ "$tools_tested" = 'scripts/dw:6:[ -x "$GH_BIN" ] || return 1
+scripts/dw:7:if [ ! -f "${JQ_BIN}" ]; then exit 1; fi
+scripts/dw:8:[ -e "$JQ_BIN" ] && echo there
+'"${tools_rule}"'
+exit 1' ] \
+  && [ "$tools_dw_unread" = 'scripts/dw must read scripts/tools
+exit 1' ] \
+  && [ "$tools_bench_unread" = 'scripts/dw-bench must read scripts/tools
+exit 1' ] \
+  && [ "$tools_here" = "exit 0" ] && [ "$tools_runs" = 1 ]; then
+  pass "scripts/check passes a tree whose comments, tests and workspace tasks name command -v, and names each line that looks a program up in scripts/dw, scripts/dw-bench, hooks/, hud/, explainer/ or packages/*/src, each test of a fixed path in scripts/dw and either launcher that reads no scripts/tools, and scripts/check runs the step"
+else
+  fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / scripts/dw without scripts/tools '$tools_dw_unread' / scripts/dw-bench without it '$tools_bench_unread' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
+fi
+
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
 # Value: protects=issue 80: dw go is the one start command an agent is given: no message of dw names dw start or dw resume
 #   as a command to run;
@@ -15661,6 +15808,32 @@ debug_pauses() {
      | .frameValues = "├─ count = 3 {number}\n└─ apiKey = \"\($shaped)\""'
 }
 
+# Written by the coverage audit of /gstack-ship. Before the cases that need Node 22: this one needs none.
+# Value: protects=issue 80: a missing fixed path names itself: dw debug with nothing at NODE_BIN, or a Node older than 22
+#   there, exits 1 with DEBUG_NODE and that path;
+#   fails_when=debug_node returns NODE_BIN without running it, runs a node from PATH (one is there), or the line drops
+#   DEBUG_NODE or the path;
+#   why_new=every other dw debug case has Node 22 or newer at NODE_BIN, and the doctor case stands in for debug_node itself;
+#   seam=none;
+#   no_claim=a real Node older than 22 (a script that prints 20 stands in for one), nor that debug.mjs runs on Node 22
+# Arrange: a Node older than 22 (it prints 20, whatever it is asked), and nothing at all at $debug_dir/no-node
+printf '%s\n' '#!/bin/bash' 'echo 20' > "$debug_dir/old-node"
+chmod +x "$debug_dir/old-node"
+# "$@" with NODE_BIN set to $1 after scripts/tools set it. Read by dw's debug_node
+# shellcheck disable=SC2034
+node_at() { NODE_BIN="$1"; shift; "$@"; }
+# Act
+DW_HOME="$debug_home" in_dw node_at "$debug_dir/no-node" cmd_debug status
+without_node="$code:$out"
+DW_HOME="$debug_home" in_dw node_at "$debug_dir/old-node" cmd_debug status
+# Assert
+if [ "$without_node" = "1:dw: DEBUG_NODE dw debug needs Node 22 or newer at $debug_dir/no-node (check scripts/tools)" ] \
+  && [ "$code:$out" = "1:dw: DEBUG_NODE dw debug needs Node 22 or newer at $debug_dir/old-node (check scripts/tools)" ]; then
+  pass "dw debug with nothing at NODE_BIN, or with a Node older than 22 there, stops with DEBUG_NODE and names that path"
+else
+  fail "dw debug without Node 22 at NODE_BIN: nothing there $without_node | a Node older than 22 $code:$out"
+fi
+
 # Set once the stand-in IDE listens: the cases run only then
 debug_ready=""
 if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
@@ -18626,7 +18799,9 @@ exec node "$@"
 NODE
 chmod +x "$debug_dir/logged-node"
 : > "$debug_dir/node-arguments"; : > "$debug_dir/chrome/requests.jsonl"
-debug_with_logged_node() { find_node() { printf '%s' "$debug_dir/logged-node"; }; "$@"; }
+# Read by dw's debug_node
+# shellcheck disable=SC2034
+debug_with_logged_node() { NODE_BIN="$debug_dir/logged-node"; "$@"; }
 # Act
 DW_HOME="$debug_home" in_dw debug_stand_ins debug_with_logged_node cmd_debug cookie SID --url http://localhost:8080 <<< 'value-s7d'
 from_input="$code:$out"
