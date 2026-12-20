@@ -5282,6 +5282,7 @@ cmd_note() {
   local src="" src_file="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   local code="" code_in="" code_match="" lines=""
   local step="" step_first="" step_replace="" step_place="" step_planned="" step_ref="" step_expect="" run="" step_n="" steps="null"
+  local signals=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
@@ -5451,7 +5452,15 @@ cmd_note() {
   if [ -n "${DW_WAIT_OWNER:-}" ]; then
     prepared_step_status || { local cancelled=$?; rm -f "$page.part" "$json.part"; release_lock 5; return "$cancelled"; }
   fi
+  # From the run's write until the Note that counts the step is in place, TERM, INT and HUP are ignored, as record_page
+  # does for its renames: the watcher of a prepared Note sends its group TERM once the wait is gone, and Stop does, and a
+  # Note ended in between would leave a run that counts a step no Note shows (issue 172). Nothing slow belongs in
+  # here: KILL follows that TERM by 100 ms. steps_settle comes after: ended there, it leaves copies the next
+  # steps_commit removes first
+  signals=$(builtin trap -p TERM INT HUP)
+  builtin trap '' TERM INT HUP
   if [ -n "$step" ] && ! steps_commit "$run" "$step_n" "$md"; then
+    take_signals_again "$signals"
     rm -f "$page.part" "$json.part"; release_lock 5; return 1
   fi
   if ! mv -f "$page.part" "$page" || ! { rm -f "$shown"; mv -f "$json.part" "$json"; }; then
@@ -5459,9 +5468,11 @@ cmd_note() {
     # The step was written for a Note that is not on screen: the run is put back as it was, so that the same
     # command again adds the step once, not twice
     [ -z "$step" ] || steps_undo
+    take_signals_again "$signals"
     release_lock 5
     die "the Note could not be put in place ($page): look at the folder's permissions$([ -z "$step" ] || printf '. The step was not added')"
   fi
+  take_signals_again "$signals"
   [ -z "$step" ] || steps_settle "$run"
   # dw debug show built the Pause's page before this Note: said when the run gave the step another number
   if [ -n "$step_expect" ] && [ "$step_expect" != "$step_n" ]; then
