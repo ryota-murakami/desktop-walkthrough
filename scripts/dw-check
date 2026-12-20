@@ -655,6 +655,32 @@ else
   fail "a HUD build whose digest cannot be taken: no hud/ folder '$digest_no_hud' | a source it cannot read '$digest_unreadable' | no md5 '$code:$out'"
 fi
 
+# Value (PR 195's review, hud/ gone during the build): protects=issue 178 (engineering review): a HUD build whose digest
+#   cannot be taken again after the compiler ends with status 3, says the HUD was built and names the folder, and leaves
+#   the program it built without a digest; fails_when=a digest that cannot be taken after the compiler counts as a source that changed during
+#   the build: dw build ends with 0 and says nothing; why_new=build_digest_not_taken fails the digest before the
+#   compiler, and build_digest_kept_honest changes a source during it; seam=a scratch checkout whose hud/ a swiftc of the
+#   case's own moves away; no_claim=why a real folder goes or cannot be read
+build_digest_gone_after() {
+  local built
+  swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; mv "$SKILL_DIR/hud" "$SKILL_DIR/hud-gone"; }
+  SKILL_DIR="$1"
+  # Act
+  hud_build
+  built=$?
+  printf '%s|bin: %s' "$built" "$(files_but_lock "$DW_HOME/bin" | tr '\n' ' ')"
+}
+DW_HOME="$scratch/build-digest-gone" in_dw build_digest_gone_after "$(hud_checkout "$scratch/checkout-gone")"
+# Assert
+if [ "$code:$out" = "0:dw: the HUD's program is missing: building it first (about 30 s)
+dw: the HUD was built, but the digest of $scratch/checkout-gone/hud/*.swift could not be taken again (md5)
+Fix: check that the folder can be read, then run dw build again.
+3|bin: StatusHUD " ]; then
+  pass "a HUD build whose digest cannot be taken after the compiler ends with 3, says the HUD was built, names the folder and leaves the program without a digest"
+else
+  fail "a HUD build whose hud/ goes while the compiler runs: '$code:$out'"
+fi
+
 # Value: protects=issue 178: the HUD's program is built again when swiftc's flags change, as for a dw with another target
 #   (main moved from macos15.0 to macos26.0), though no file of hud/*.swift changed;
 #   fails_when=the digest covers hud/*.swift alone, and the program built with the old flags runs until a source changes;
