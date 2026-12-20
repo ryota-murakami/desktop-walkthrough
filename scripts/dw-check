@@ -2095,8 +2095,10 @@ NOTE
       printf 'export const a = 1\n' > "$next/a.ts"
       "${wait_for_press[@]}" note "one; two" --local "$prepared_blob" "$next/a.ts" >"$next/out" 2>&1 & ;;
     # Value: protects=issue 172: the check runs again at 次へ, before the step starts: a Note file that was there when
-    #   the card opened and is gone at the press does not become a Note that shows its name; fails_when=only the check
-    #   before the card runs, and dw note shows the path as its text; no_claim=a file removed after the step started
+    #   the card opened and is gone at the press does not become a Note that shows its name, and the agent is told to
+    #   run the step itself, as 次へ answered the card; fails_when=only the check before the card runs, and dw note shows
+    #   the path as its text; or the Fix line at 次へ is the one before the card, which arms the step again with --then
+    #   on a card that is gone; no_claim=a file removed after the step started
     note-gone)
       printf '# 次\n\n本文\n' > "$next/next.md"
       "${wait_for_press[@]}" note "$next/next.md" --title 次 >"$next/out" 2>&1 & ;;
@@ -2182,14 +2184,17 @@ NOTE
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' pause cart --at src/store.ts:42 --title --show --meaning "$next/meaning.md")" ] ;;
     local-valid)
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note "one; two" --local "$prepared_blob" "$next/a.ts")" ] ;;
+    # At 次へ the card is answered: the Fix line sends the agent to run the step itself, never to arm it again
     note-gone)
       [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -q "no such file: $next/next.md" "$next/out" &&
-        grep -q 'the --then step did not run' "$next/out" ;;
+        grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" &&
+        ! grep -q '^Fix: .*--then' "$next/out" ;;
     note-space)
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note "$next/My Notes/next.md" --title 次)" ] ;;
     note-space-gone)
       [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/My Notes/next.md" "$next/out" &&
-        grep -q 'the --then step did not run' "$next/out" ;;
+        grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" &&
+        ! grep -q '^Fix: .*--then' "$next/out" ;;
     stop-read)
       elapsed=$(prepared_wait_ms "$next")
       # gstack-timing-ok: 500 ms from Stop to the end of the wait is issue 80's own limit
