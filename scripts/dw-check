@@ -851,6 +851,114 @@ else
   fail "the timing lines around go_checks (exit $code): '$out'"
 fi
 
+# Value: protects=issue 171: a check behind dw go that never finishes is ended at the limit with what it started, named
+#   in go-report, and warned about once by the next command;
+#   fails_when=go_checks waits for its checks with no limit (no report and no warning: the agent reads "when ready" and
+#   nothing after it), or the program that hangs is left running;
+#   why_new=go_with_slow_ide's IDE check ends in 5 s; seam=go_checks itself with DW_GO_CHECK_LIMIT=1, an agent-desktop that
+#   never answers (a perl process titled dw-check-never-answers), the tool paths and the IDE check as stand-ins, under a
+#   watchdog of the case's own (10 s); no_claim=how a real agent-desktop hangs
+go_checks_past_the_limit() {
+  local i checks
+  doctor_tools() { :; }
+  doctor_debug() { echo '• PhpStorm debugger: not reachable'; }
+  agent-desktop() { perl -e '$0 = "dw-check-never-answers"; sleep 30'; }
+  mkdir -p "$BRIDGE"
+  echo gen-1 > "$BRIDGE/watch.gen"
+  # Act: the checks behind dw go, under a watchdog: a go_checks that waits for ever fails the case, not the run
+  DW_GO_CHECK_LIMIT=1 go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  checks=$!
+  for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
+  if kill -0 "$checks" 2>/dev/null; then
+    kill "$checks" 2>/dev/null
+    /usr/bin/pkill -f dw-check-never-answers
+    echo "go_checks still ran after 10 s"
+    return 1
+  fi
+  go_notice 2> "$DW_HOME/notice"
+  go_notice 2> "$DW_HOME/again"
+  printf '%s|%s|%s|%s' "$(tr '\n' ';' < "$DW_HOME/go-report")" "$(tr '\n' ';' < "$DW_HOME/notice")" \
+    "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$(/usr/bin/pgrep -f dw-check-never-answers | wc -l | tr -d ' ')"
+}
+DW_HOME="$scratch/go-checks-limit" in_dw go_checks_past_the_limit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "✗ the window list did not finish within 1 s;• PhpStorm debugger: not reachable;✗ dw doctor did not finish within 1 s;|⚠ from dw go: ✗ the window list did not finish within 1 s. Fix: run dw doctor.;⚠ from dw go: ✗ dw doctor did not finish within 1 s. Fix: run dw doctor.;|0|0" ]; then
+  pass "a check behind dw go that does not finish within its limit is ended with what it started, named in go-report and warned about once"
+else
+  fail "the checks behind dw go with an agent-desktop that never answers (exit $code): '$out'"
+fi
+
+# Value: protects=issue 171: a dw doctor that exits non-zero without a ✗ line is warned about with its status and first
+#   line; one with ✗ lines is warned about by those lines alone;
+#   fails_when=go_checks drops the doctor's status again (a program missing from scripts/tools then says nothing);
+#   why_new=the cases above read ✗ lines only; seam=go_checks with cmd_doctor, the window list and the IDE check as
+#   stand-ins; no_claim=what dw doctor checks
+go_checks_doctor_status() {
+  cmd_windows() { echo w-1; }
+  doctor_debug() { :; }
+  if [ "$1" = missing ]; then
+    cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable or update scripts/tools.\n'; return 3; }
+  else
+    cmd_doctor() { echo '✗ clipboard helper unavailable (same postinstall fix)'; return 1; }
+  fi
+  mkdir -p "$BRIDGE"
+  echo gen-1 > "$BRIDGE/watch.gen"
+  # Act
+  go_checks gen-1 </dev/null >/dev/null 2>&1
+  tr '\n' ';' < "$DW_HOME/go-report"
+}
+DW_HOME="$scratch/go-checks-missing" in_dw go_checks_doctor_status missing
+doctor_missing="$code:$out"
+DW_HOME="$scratch/go-checks-failed" in_dw go_checks_doctor_status failed
+# Assert
+if [ "$doctor_missing" = "0:windows: 1;✗ dw doctor exited with status 3: dw: missing /opt/x/jq (JQ_BIN in scripts/tools);" ] \
+  && [ "$code:$out" = "0:windows: 1;✗ clipboard helper unavailable (same postinstall fix);" ]; then
+  pass "the checks behind dw go warn of a dw doctor that exits non-zero without a ✗ line, with its status and first line"
+else
+  fail "the doctor's status behind dw go: missing '$doctor_missing' | failed '$code:$out'"
+fi
+
+# Value: protects=issue 171: when the checks behind dw go write no report, the next command says so once, 30 s after dw
+#   go, and says nothing before that, after a report came, or of the file of another walkthrough;
+#   fails_when=nothing looks at whether a report came (a go_checks that ended early leaves the agent waiting for it), or
+#   the warning comes before 30 s, twice, or from an earlier walkthrough's file;
+#   why_new=no case starves the report; seam=cmd_go with start_stand_ins and a go_checks that writes nothing, the tool
+#   paths not checked, date stood in for by a clock the case moves; no_claim=why a real go_checks ended early
+go_report_never_comes() {
+  local generation began later=0
+  doctor_tools() { :; }
+  go_checks() { :; }
+  cmd_go "$1" > /dev/null || return 1
+  [ -f "$DW_HOME/go-checks" ] || { echo "dw go left no go-checks"; return 1; }
+  read -r generation began < "$DW_HOME/go-checks"
+  date() { if [ "${1:-}" = +%s ]; then echo "$((began + later))"; else command date "$@"; fi; }
+  # Act: 29 s, then 30 s after dw go, then once more
+  later=29
+  go_notice 2> "$DW_HOME/at-29"
+  [ -f "$DW_HOME/go-checks" ] || { echo "go-checks went at 29 s"; return 1; }
+  later=30
+  go_notice 2> "$DW_HOME/at-30"
+  go_notice 2> "$DW_HOME/again"
+  # A report that came, then a file of an earlier walkthrough, each 40 s old: neither is said
+  later=40
+  printf '%s %s\n' "$generation" "$began" > "$DW_HOME/go-checks"
+  printf 'windows: 1\n' > "$DW_HOME/go-report"
+  go_notice 2> "$DW_HOME/reported"
+  rm -f "$DW_HOME/go-report"
+  printf 'gen-earlier %s\n' "$began" > "$DW_HOME/go-checks"
+  go_notice 2> "$DW_HOME/earlier"
+  printf '%s|%s|%s|%s|%s|%s' "$(wc -c < "$DW_HOME/at-29" | tr -d ' ')" "$(cat "$DW_HOME/at-30")" \
+    "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$(wc -c < "$DW_HOME/reported" | tr -d ' ')" \
+    "$(wc -c < "$DW_HOME/earlier" | tr -d ' ')" "$([ -e "$DW_HOME/go-checks" ] && echo kept || echo gone)"
+}
+DW_HOME="$scratch/go-report-never" DW_CONFIG="$scratch/go-report-never-config" in_dw start_stand_ins go_report_never_comes never
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.|0|0|0|gone" ]; then
+  pass "dw go's next command says once, 30 s after dw go, that its checks wrote no report, and nothing before, after a report or of another walkthrough"
+else
+  fail "a dw go whose checks write no report (exit $code): '$out'"
+fi
+
 # Value: protects=issue 80: the code read of a page or a Note, which runs in a subshell of its command (and behind
 #   dw go for restored pages), leaves the command's dw.out to the command; fails_when=the read's subshell writes
 #   dw.out at its own end: the rest of the command counts as other tools in dw timing;
