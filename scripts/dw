@@ -3862,11 +3862,10 @@ code_limited() {
     if (!$pid) { setpgrp(0, 0); exec { $command[0] } @command; exit 127 }
     my $timed_out = 0;
     my $term_sent_at = 0;
-    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub {
-      Time::HiRes::alarm(0);
-      kill "TERM", -$pid; kill "TERM", $pid;
-      my $until = Time::HiRes::time() + 1;
-      # kill 0 finds no zombie in a group on macOS: a leader that ended ends the wait without being reaped first
+    # Wait until no process is left in the group of the command, and KILL the group at UNTIL (Time::HiRes::time). kill 0
+    # finds no zombie in a group on macOS: a leader that ended ends the wait without being reaped first
+    my $end_group = sub {
+      my ($until) = @_;
       while (kill 0, -$pid) {
         if (Time::HiRes::time() >= $until) {
           kill "KILL", -$pid;
@@ -3874,6 +3873,11 @@ code_limited() {
         }
         Time::HiRes::sleep(0.05);
       }
+    };
+    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub {
+      Time::HiRes::alarm(0);
+      kill "TERM", -$pid; kill "TERM", $pid;
+      $end_group->(Time::HiRes::time() + 1);
       exit 130;
     };
     $SIG{ALRM} = sub {
@@ -3898,13 +3902,7 @@ code_limited() {
     if ($timed_out) {
       # A leader may exit on TERM while a descendant in its process group ignores TERM: wait the rest
       # of the 2 s grace window and KILL any surviving process in the group before returning 124
-      while (kill 0, -$pid) {
-        if (Time::HiRes::time() - $term_sent_at >= 2.0) {
-          kill "KILL", -$pid;
-          last;
-        }
-        Time::HiRes::sleep(0.05);
-      }
+      $end_group->($term_sent_at + 2.0);
       exit 124;
     }
     defined $status or exit 125;
