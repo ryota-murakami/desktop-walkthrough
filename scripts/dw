@@ -2471,6 +2471,9 @@ run_prepared_step() {
     perl -MPOSIX -e '
       POSIX::setpgid(0, 0) == 0 or die $!;
       my $waiter = getppid();
+      # The dw that waits for the card went before Perl could look (it takes milliseconds to start): launchd (pid 1)
+      # is then the parent, which never goes, and the step would run to its end. No step starts
+      exit 77 if $waiter == 1;
       my $step = fork() // die $!;
       if ($step == 0) { exec @ARGV or die $!; }
       $SIG{TERM} = "IGNORE";
