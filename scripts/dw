@@ -2392,12 +2392,13 @@ finish_prepared_step() {
 # (run_prepared_step). A step that cannot run as given is then said while the user has not read for it, and a file
 # gone since the card opened is no Note that shows its name (issue 172). The words are read as cmd_note and
 # cmd_explain read them: a word an option takes as its value is never an option or the source (a Note titled --show is
-# a Note). Refused: an option no prepared step takes (one that clears, rebuilds, hides, shows or reads progress, or a
-# second --then), an option with no value left or an empty one, no source at all, a page's file that is not there, a
-# Note's file that is not there (one line that ends in .md, spaces or not: a Note's text may stand where its file
-# would), a --local pair that dw note or dw explain would refuse (code_local_pair), a --planned file that is not there,
-# and a Pause that dw pause refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the
-# command.
+# a Note). Refused: an option no prepared step takes (one that clears, rebuilds, hides, shows or reads progress, a
+# second --then, or a Note's --in or --match, which go with the --code no prepared Note takes), an option with no value
+# left or an empty one, no source at all, a page's file that is not there, a Note's file that is not there (one line
+# that ends in .md, spaces or not: a Note's text may stand where its file would; at 次へ also any source that was a
+# file when its card opened, cmd_ask's step_source_file), a --local pair that dw note or dw explain would refuse
+# (code_local_pair), a --planned file that is not there, and a Pause that dw pause refuses (pause_args). The form of
+# other values (--anchor, --width, --page) is left to the command.
 # Prints what is wrong and a Fix line, and returns 2. The Fix line says what to do at this look (empty: the caller
 # says it): SOURCE_FIX for a step with no source or a source file that is not there, FIX for a step whose other words
 # cannot run. Sets the caller's step_source to the source the command reads last ("-": standard input). The words come
@@ -2424,7 +2425,9 @@ prepared_step_check() {
         else
           shift 2
         fi ;;
-      explain:--title|explain:--page|explain:--record|note:--title|note:--anchor|note:--width|note:--in|note:--match|\
+      # dw note takes them only with --code, which cmd_ask refuses for a prepared Note: they would end it at 次へ
+      note:--in|note:--match) why="$1 goes with --code, which a prepared Note does not take" ;;
+      explain:--title|explain:--page|explain:--record|note:--title|note:--anchor|note:--width|\
         note:--step|note:--replace|note:--place|note:--planned|note:--step-key|note:--step-expect)
         # The commands refuse an empty value too (${2:?…})
         if [ "$#" -lt 2 ] || [ -z "$2" ]; then
@@ -2455,6 +2458,8 @@ prepared_step_check() {
         explain:*) why="no such file: $step_source" ;;
         note:*$'\n'*) ;;
         note:*.md) why="no such file: $step_source" ;;
+        # A source that was a file when the card opened, whatever its name, is gone at 次へ: no text to show
+        note:*) [ -z "${step_source_file:-}" ] || why="no such file: $step_source" ;;
       esac
     fi
   fi
@@ -2539,7 +2544,7 @@ run_prepared_step() {
 # an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
 # With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
-  local next_step=() has_step="" step_source="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" walkthrough_owner=""
+  local next_step=() has_step="" step_source="" step_source_file="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" walkthrough_owner=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -2572,6 +2577,8 @@ cmd_ask() {
         # can come inline only in place of its source
         prepared_step_check 'Fix: correct the step.' "Fix: correct the step, or give its text inline: --then $1 - <<'MD'." \
           "$@" || return 2
+        # A source that is a file now has to be one at 次へ too (prepared_step_check), whatever its name
+        if [ "$step_source" != - ] && [ -f "$step_source" ]; then step_source_file=1; fi
         if [ "$step_source" = - ]; then
           # A background process group must never try to read from the user's terminal.
           if [ -t 0 ]; then

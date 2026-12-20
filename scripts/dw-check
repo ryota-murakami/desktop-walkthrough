@@ -2074,7 +2074,7 @@ STEP
   case "$action" in
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
-      local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing)
+      local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2111,6 +2111,14 @@ STEP
         #   no_claim=the other options of a Note (--anchor, --width, --place, --step-key, --step-expect), whose values
         #   the same walk skips
         note-step-missing) command=(note "$next/missing.md" --step 二 --first) ;;
+        # Value: protects=issue 172: a Note with --in or --match is refused before its card: both go with --code,
+        #   which no prepared Note takes, so dw note would refuse the step only at 次へ;
+        #   fails_when=the walk takes --in and --match for options with a value only: the card opens, and the step
+        #   ends with dw note's "--in and --match go with --code" after the user read;
+        #   why_new=code covers --in beside --code, which cmd_ask refuses for its --code;
+        #   seam=none;
+        #   no_claim=--match, which takes the same branch
+        note-in) command=(note "one; two" --in w-9) ;;
       esac
       DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
@@ -2125,7 +2133,7 @@ STEP
           grep -qxF "Fix: correct the step, or give its text inline: --then explain - <<'MD'." "$next/out" ;;
         note-missing|note-space-missing|note-none|note-step-missing)
           grep -qxF "Fix: correct the step, or give its text inline: --then note - <<'MD'." "$next/out" ;;
-        title-value|title-empty|explain-title-empty|local-missing|planned-missing)
+        title-value|title-empty|explain-title-empty|local-missing|planned-missing|note-in)
           grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
         *) grep -q 'Fix:' "$next/out" ;;
       esac
@@ -2189,6 +2197,16 @@ NOTE
       mkdir -p "$next/My Notes"
       printf '# 次\n\n本文\n' > "$next/My Notes/next.md"
       "${wait_for_press[@]}" note "$next/My Notes/next.md" --title 次 >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: a Note's file whose name does not end in .md, there when the card opened, is a file at
+    #   次へ too: kept, the step runs with its path; gone, the step does not run and the agent runs it itself;
+    #   fails_when=the check at 次へ knows a file by its .md name alone: the path of the file that is gone passes as
+    #   the Note's text, and dw note shows it;
+    #   why_new=note-gone and note-space-gone remove a file whose name ends in .md;
+    #   seam=none;
+    #   no_claim=a file removed after the check at 次へ, while dw note waits for its lock
+    note-txt|note-txt-gone)
+      printf '# 次\n\n本文\n' > "$next/next.txt"
+      "${wait_for_press[@]}" note "$next/next.txt" --title 次 >"$next/out" 2>&1 & ;;
     # Value (coverage audit of /gstack-ship): protects=issue 172: a page with dw explain's flags after its file
     #   (--replace, and --back as SKILL.md shows it) is armed and runs at 次へ with those words;
     #   fails_when=the check takes a flag it does not know for the page's source, or refuses --back with --hide and
@@ -2229,6 +2247,7 @@ NOTE
     failed) touch "$next/fail" ;;
     note-gone) rm -f "$next/next.md" ;;
     note-space-gone) rm -f "$next/My Notes/next.md" ;;
+    note-txt-gone) rm -f "$next/next.txt" ;;
     # Value (coverage audit of /gstack-ship): protects=issue 172: a step that a signal ends (KILL, as the system ends
     #   a process) is said: the wait ends with 137 and "the --then step ended with 137";
     #   fails_when=the watcher, which starts the step as its child, ends with the step's exit code alone: a step a
@@ -2302,6 +2321,11 @@ NOTE
       [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/My Notes/next.md" "$next/out" &&
         grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" &&
         ! grep -q '^Fix: .*--then' "$next/out" ;;
+    note-txt)
+      [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note "$next/next.txt" --title 次)" ] ;;
+    note-txt-gone)
+      [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/next.txt" "$next/out" &&
+        grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" ;;
     explain-flags)
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' explain "$next/page.md" --replace --back)" ] ;;
     note-text-md)
@@ -2334,7 +2358,7 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'explain-missing 2' 'note-missing 2' 'pause-place 2' 'pause-meaning 2' 'explain-none 2' 'note-none 2' 'progress 2' \
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
   'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
-  'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137'; do
+  'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
