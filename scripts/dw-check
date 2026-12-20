@@ -2668,6 +2668,13 @@ step_after_killed_wait() {
   answer_card "$next" ok
   for ((i = 0; i < 100; i++)); do [ -s "$next/step" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
   read -r group < "$next/bridge/acting" 2>/dev/null
+  # The step runs, in its group, before the wait is ended: a KILL before the step started would test nothing, as the
+  # watcher then starts no step, and its group would be gone with nothing ended
+  if [ -z "$group" ] || [ ! -s "$next/step" ] || ! kill -0 -- "-$group" 2>/dev/null; then
+    kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
+    echo "setup: the step did not run before the KILL: group=${group:-none} step=$([ -s "$next/step" ] && echo written || echo none)"
+    return 1
+  fi
   # Act: the wait is ended by KILL while its step runs
   kill -KILL "$waiter" 2>/dev/null
   wait "$waiter" 2>/dev/null
