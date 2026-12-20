@@ -758,6 +758,95 @@ else
   fail "the ime line of dw go: with an input method '$go_with_ime', with a layout exit $code: $out"
 fi
 
+# A sleep that adds up the seconds it is asked for in $DW_HOME/slept and, once they reach DW_CHECK_BRIDGE_AT, writes the
+# Bridge's state.json for session DW_CHECK_SID with rules: true, as a Bridge does on its 600 ms tick once the HUD's
+# heartbeat is there (in_dw's sleep does nothing, so the time is counted, not waited for). Then "$@"
+bridge_after() {
+  sleep() {
+    local slept
+    slept=$(awk -v a="$(cat "$DW_HOME/slept" 2>/dev/null || echo 0)" -v b="$1" 'BEGIN { printf "%.2f", a + b }')
+    printf '%s\n' "$slept" > "$DW_HOME/slept"
+    if [ -n "${DW_CHECK_BRIDGE_AT:-}" ] && awk -v s="$slept" -v t="$DW_CHECK_BRIDGE_AT" 'BEGIN { exit !(s + 0 >= t + 0) }'; then
+      printf '{"sessionId":"%s","rules":true}' "$DW_CHECK_SID" > "$BRIDGE/state.json"
+    fi
+  }
+  "$@"
+}
+
+# dw go NAME in session sess-go, with no tool paths checked and no checks behind it; with LINE "line", bridge/mod.log
+# names the session as a Bridge writes it when it loads. Then dw go NAME
+go_in_a_session() {
+  doctor_tools() { :; }
+  go_checks() { :; }
+  rm -f "$DW_HOME/slept" "$BRIDGE/state.json" "$BRIDGE/mod.log"
+  mkdir -p "$BRIDGE"
+  if [ "$2" = line ]; then printf '%s sess-go\n' "2026-12-18T01:02:54.251Z" > "$BRIDGE/mod.log"; fi
+  cmd_go "$1"
+}
+
+# Value: protects=issue 174: dw go waits for the Bridge when neither state.json nor mod.log names the session, so a
+#   working Bridge whose load is no longer among mod.log's last 50 lines is not called missing; with no Bridge it gives
+#   up after 2 s;
+#   fails_when=dw go looks once with no wait (state.json comes on the Bridge's next 600 ms tick after the HUD's heartbeat)
+#   and has the agent read every rule file that the Bridge hands over too, or it waits longer than that tick three times
+#   over;
+#   why_new=no case read dw go's rules line; seam=cmd_go with start_stand_ins, the Bridge's state.json written by a sleep
+#   that counts the seconds asked for (bridge_after); no_claim=the real Bridge's tick (hooks/register.ts)
+DW_CHECK_BRIDGE_AT=0.6 DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-bridge-late" \
+  DW_CONFIG="$scratch/go-bridge-late-config" in_dw start_stand_ins bridge_after go_in_a_session late none
+bridge_late="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-bridge-late/slept" 2>/dev/null)"
+DW_CHECK_BRIDGE_AT='' DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-bridge-none" \
+  DW_CONFIG="$scratch/go-bridge-none-config" in_dw start_stand_ins bridge_after go_in_a_session none none
+bridge_none="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-bridge-none/slept" 2>/dev/null)"
+# Assert
+go_rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos"
+if [ "$bridge_late" = "0|rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call|0.60" ] \
+  && [ "$bridge_none" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|2.00" ]; then
+  pass "dw go waits up to 2 s for the Bridge when neither state.json nor mod.log names the session, and takes a Bridge that answers within them for connected"
+else
+  fail "dw go's rules line with nothing naming the session: a Bridge at 0.6 s '$bridge_late' | no Bridge '$bridge_none'"
+fi
+
+# Value: protects=issue 174: a line of mod.log alone keeps dw go's line and speed (no wait), and the next command of
+#   that session says once that no Bridge answered, with dw rules as the way out; a Bridge that answers with rules: true
+#   by then says nothing more; a file of an earlier walkthrough is dropped and one of another session kept;
+#   fails_when=an old mod.log line counts as a loaded Bridge for good (the agent waits for rules that never come), dw go
+#   waits for a session whose line is there, or the warning comes twice, for a Bridge that answers, or in another session;
+#   why_new=no case read dw go's rules line; seam=cmd_go with start_stand_ins and bridge_after, then scripts/dw effort
+#   run as the program (its dispatcher included) for the next command; no_claim=what the agent does with the warning
+DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-stale-line" DW_CONFIG="$scratch/go-stale-line-config" \
+  in_dw start_stand_ins bridge_after go_in_a_session stale line
+stale_go="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-stale-line/slept" 2>/dev/null)"
+# The next command, and the one after it
+stale_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-stale-line" DW_CONFIG="$scratch/go-stale-line-config" scripts/dw effort 2>&1 >/dev/null)
+stale_after=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-stale-line" DW_CONFIG="$scratch/go-stale-line-config" scripts/dw effort 2>&1 >/dev/null)
+# A Bridge that answers with rules: true by the next command
+DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" \
+  in_dw start_stand_ins bridge_after go_in_a_session live line
+printf '{"sessionId":"sess-go","rules":true}' > "$scratch/go-live-line/bridge/state.json"
+live_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" scripts/dw effort 2>&1 >/dev/null)
+live_left=$([ -e "$scratch/go-live-line/go-rules" ] && echo kept || echo gone)
+# A Bridge loaded before the plugin handed the rules over; then a file of another session, and one of an earlier walkthrough
+printf '{"sessionId":"sess-go"}' > "$scratch/go-live-line/bridge/state.json"
+printf '%s sess-go\n' "$(cat "$scratch/go-live-line/bridge/watch.gen")" > "$scratch/go-live-line/go-rules"
+old_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" scripts/dw effort 2>&1 >/dev/null)
+printf '%s sess-other\n' "$(cat "$scratch/go-live-line/bridge/watch.gen")" > "$scratch/go-live-line/go-rules"
+other_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" scripts/dw effort 2>&1 >/dev/null)
+other_left=$([ -e "$scratch/go-live-line/go-rules" ] && echo kept || echo gone)
+printf 'gen-earlier sess-go\n' > "$scratch/go-live-line/go-rules"
+earlier_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" scripts/dw effort 2>&1 >/dev/null)
+earlier_left=$([ -e "$scratch/go-live-line/go-rules" ] && echo kept || echo gone)
+# Assert
+if [ "$stale_go" = "0|rules:    bridge loaded, wait for the rules before acting|" ] \
+  && [ "$stale_next" = "⚠ from dw go: no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names" ] \
+  && [ -z "$stale_after" ] && [ -z "$live_next" ] && [ "$live_left" = gone ] \
+  && [ "$old_next" = "⚠ from dw go: this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $go_rules_names" ] \
+  && [ -z "$other_next" ] && [ "$other_left" = kept ] && [ -z "$earlier_next" ] && [ "$earlier_left" = gone ]; then
+  pass "a mod.log line alone keeps dw go's line with no wait, and the next command says once that no Bridge answered"
+else
+  fail "dw go with only a mod.log line: dw go '$stale_go' | next '$stale_next' | after '$stale_after' | live '$live_next' ($live_left) | old Bridge '$old_next' | other session '$other_next' ($other_left) | earlier '$earlier_next' ($earlier_left)"
+fi
+
 # Value: protects=issue 80: dw go refuses any name but one folder under walkthroughs/ before it builds or touches
 #   a running HUD;
 #   fails_when=the name check is dropped or moved behind the build, so "../x" or "a/b" names a folder elsewhere;
