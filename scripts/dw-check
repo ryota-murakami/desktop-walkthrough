@@ -2093,6 +2093,50 @@ for step_case in 'explain stop 130' 'explain message 76' 'note stop 130' 'note m
 done
 [ "$gave_way" != 4 ] || pass "a prepared page and a prepared Note write nothing once Stop or a message came after their first look"
 
+# Value: protects=issue 172: a step whose wait was ended by KILL while the step runs (an IDE wait, a lock, a read of
+#   its input) ends with its process group, as the wait's own end would end it, and writes nothing: a wait ended by
+#   KILL runs no EXIT trap, and nothing else watched the step;
+#   fails_when=the step's group outlives its wait: the step goes on and writes after the wait that started it is gone;
+#   why_new=every case above ends the wait by Stop, a message, typing or a new card, and the wait itself then ends the
+#   step;
+#   seam=a real dw wait-user --then with a stand-in for the step's dw that notes its process, sleeps a second and then
+#   writes; the press written as the HUD writes it; the wait ended by KILL once the step runs;
+#   no_claim=a request an IDE got before the end (the end takes nothing back)
+step_after_killed_wait() {
+  local next="$scratch/killed-wait" waiter group="" i gone=no
+  # Arrange: this process is the HUD; the step notes its process, waits a second, then writes
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  printf '%s\n' '#!/bin/bash' 'echo "$$" > "$DW_HOME/step"' '/bin/sleep 1' 'touch "$DW_HOME/published"' > "$next/scripts/dw"
+  chmod +x "$next/scripts/dw"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
+  waiter=$!
+  for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
+  answer_card "$next" ok
+  for ((i = 0; i < 100; i++)); do [ -s "$next/step" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+  read -r group < "$next/bridge/acting" 2>/dev/null
+  # Act: the wait is ended by KILL while its step runs
+  kill -KILL "$waiter" 2>/dev/null
+  wait "$waiter" 2>/dev/null
+  # Assert: the step's group is gone within 500 ms, and the step never wrote
+  for ((i = 0; i < 25; i++)); do
+    if [ -n "$group" ] && ! kill -0 -- "-$group" 2>/dev/null; then gone=yes; break; fi
+    /bin/sleep 0.02
+  done
+  /bin/sleep 1.2
+  echo "group=${group:-none} gone=$gone published=$([ -e "$next/published" ] && echo yes || echo no)"
+  [ -n "$group" ] && [ "$gone" = yes ] && [ ! -e "$next/published" ]
+}
+if killed_said=$(step_after_killed_wait); then
+  pass "a step whose wait was ended by KILL while it runs ends with its process group, and writes nothing"
+else
+  fail "a step after its wait was ended by KILL: $killed_said | $(head -3 "$scratch/killed-wait/out" 2>/dev/null)"
+  # A group the check could not end is ended here, so that no stand-in outlives the suite
+  [ ! -s "$scratch/killed-wait/bridge/acting" ] || kill -KILL -- "-$(cat "$scratch/killed-wait/bridge/acting")" 2>/dev/null
+fi
+
 # Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
 #   between the panel and the record (record_pending_page), with the explainer's lock held; a Note writes no page,
 #   so its end looks at nothing; fails_when=run_prepared_step no longer calls it, calls it for every kind, or calls
