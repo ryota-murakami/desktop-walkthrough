@@ -613,6 +613,11 @@ fi
 #   why_new=build_digest_not_written fails the write of the digest, not its taking; seam=none (SKILL_DIR set to a folder
 #   without hud/, then an md5 of the case's own that prints nothing, and a swiftc of the case's own that writes down that
 #   it ran); no_claim=why a real folder cannot be read or md5 is gone
+# Value (PR 195's review, a source it cannot read): protects=issue 178: a HUD build one of whose hud/*.swift cannot be
+#   read ends with status 3 the same way, before the compiler runs; fails_when=the digest is taken from what md5 -r
+#   printed for the other files (it goes on past a file it cannot read, and the MD5 of its lines succeeds): the compiler
+#   runs, and the program gets the digest of other sources; why_new=the rows above fail the cd into hud/ or md5 itself;
+#   seam=none (a scratch checkout whose HUD.swift has mode 000); no_claim=why a real file cannot be read
 build_digest_not_taken() {
   local built
   swiftc() { echo compiled >> "$DW_HOME/compiles"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
@@ -626,18 +631,28 @@ build_digest_not_taken() {
 mkdir -p "$scratch/checkout-without-hud"
 DW_HOME="$scratch/build-digest-no-hud" in_dw build_digest_not_taken no-hud "$scratch/checkout-without-hud"
 digest_no_hud="$code:$out"
+# A checkout one of whose files cannot be read
+unreadable_checkout=$(hud_checkout "$scratch/checkout-unreadable")
+chmod 000 "$unreadable_checkout/hud/HUD.swift"
+DW_HOME="$scratch/build-digest-unreadable" in_dw build_digest_not_taken unreadable "$unreadable_checkout"
+digest_unreadable="$code:$out"
+chmod 644 "$unreadable_checkout/hud/HUD.swift"
 DW_HOME="$scratch/build-digest-no-md5" in_dw build_digest_not_taken no-md5
 # Assert
 if [ "$digest_no_hud" = "0:dw: the HUD's program is missing: building it first (about 30 s)
 dw: the digest of $scratch/checkout-without-hud/hud/*.swift could not be taken (md5)
 Fix: check that the folder can be read, then run dw build again.
+3|no compiler|bin: " ] && [ "$digest_unreadable" = "0:dw: the HUD's program is missing: building it first (about 30 s)
+md5: HUD.swift: Permission denied
+dw: the digest of $unreadable_checkout/hud/*.swift could not be taken (md5)
+Fix: check that the folder can be read, then run dw build again.
 3|no compiler|bin: " ] && [ "$code:$out" = "0:dw: the HUD's program is missing: building it first (about 30 s)
 dw: the digest of $DW_SKILL_DIR/hud/*.swift could not be taken (md5)
 Fix: check that the folder can be read, then run dw build again.
 3|no compiler|bin: " ]; then
-  pass "a HUD build whose digest cannot be taken, with no hud/ folder or no md5, ends with 3, names the folder and runs no compiler"
+  pass "a HUD build whose digest cannot be taken, with no hud/ folder, no md5 or a source it cannot read, ends with 3, names the folder and runs no compiler"
 else
-  fail "a HUD build whose digest cannot be taken: no hud/ folder '$digest_no_hud' | no md5 '$code:$out'"
+  fail "a HUD build whose digest cannot be taken: no hud/ folder '$digest_no_hud' | a source it cannot read '$digest_unreadable' | no md5 '$code:$out'"
 fi
 
 # Value: protects=issue 178: the HUD's program is built again when swiftc's flags change, as for a dw with another target
