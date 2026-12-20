@@ -1263,6 +1263,50 @@ else
   fail "the checks behind dw go with an IDE check that never answers (exit $code): '$out'"
 fi
 
+# Value (PR 195's review, the plugin list): protects=issue 171: a plugin list behind dw go that never answers and ignores
+#   TERM is ended at the limit too, though code_limited, which dw doctor runs it under, gives it a process group of its
+#   own; fails_when=code_limited exits at the TERM it passes on, before its own KILL: go_checks' KILL reaches the
+#   doctor's group alone, and the plugin list runs on after dw go;
+#   why_new=go_checks_past_the_limit's program that ignores TERM is in the check's own group; seam=go_checks itself with
+#   DW_GO_CHECK_LIMIT=1 and dw's own doctor_installs as the doctor, CLAUDE_BIN a script that never answers and ignores
+#   TERM (a perl process titled dw-check-plugin-list-never-answers-<this run's pid>), the window list and the IDE check
+#   stood in for, under a watchdog of the case's own (10 s); no_claim=how a real plugin list hangs
+plugin_list_past_the_limit() {
+  local i checks stand_in="dw-check-plugin-list-never-answers-$$"
+  cmd_windows() { echo w-1; }
+  doctor_debug() { :; }
+  cmd_doctor() { doctor_installs; }
+  mkdir -p "$BRIDGE"
+  echo gen-1 > "$BRIDGE/watch.gen"
+  cat > "$DW_HOME/claude" <<EOF
+#!/bin/bash
+exec perl -e '\$0 = shift; \$SIG{TERM} = "IGNORE"; sleep 30' $stand_in
+EOF
+  chmod +x "$DW_HOME/claude"
+  # Read by dw's doctor_installs, sourced by in_dw
+  # shellcheck disable=SC2034
+  CLAUDE_BIN="$DW_HOME/claude"
+  # Act: the checks behind dw go, under a watchdog: a go_checks that waits for ever fails the case, not the run
+  DW_GO_CHECK_LIMIT=1 go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  checks=$!
+  for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
+  if kill -0 "$checks" 2>/dev/null; then
+    end_processes "$checks" "$stand_in"
+    echo "go_checks still ran after 10 s"
+    return 1
+  fi
+  printf '%s|%s' "$(tr '\n' ';' < "$DW_HOME/go-report")" "$(/usr/bin/pgrep -f "^$stand_in( |\$)" | wc -l | tr -d ' ')"
+  # What go_checks left (counted above) does not outlive the case
+  end_processes "" "$stand_in"
+}
+DW_HOME="$scratch/go-checks-plugin-list" in_dw plugin_list_past_the_limit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "windows: 1;✗ dw doctor did not finish within 1 s;|0" ]; then
+  pass "a plugin list behind dw go that ignores TERM is ended at the limit, though dw doctor runs it in a process group of its own"
+else
+  fail "the checks behind dw go with a plugin list that never answers (exit $code): '$out'"
+fi
+
 # Value: protects=issue 171: a dw doctor that exits non-zero without a ✗ line is warned about with its status and dw's
 #   own error line (dw: …), or with its status alone when it printed none; one with ✗ lines is warned about by those
 #   lines alone;
