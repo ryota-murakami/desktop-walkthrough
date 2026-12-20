@@ -2330,19 +2330,21 @@ then_of_another_refused() {
 # bytes as they are): armed again with --wait after a message, the step still needs that file at 次へ, gone or not by
 # then (prepared_step_check). Run under .ask-lock by the dw that holds the open card, before its card or waiter goes
 # out, so a dw whose card a newer one replaced never writes over the newer card's line; a --wait arming whose source is
-# no file now reads that line back instead. A new card, dw start and dw end remove the file.
+# no file now reads that line back instead. A new card with no such file removes the line of the card it replaces;
+# dw start and dw end remove the file.
 # Reads and sets cmd_ask's next_step, step_source, step_source_file, id and text. Returns 1 when the line cannot be
-# written. Called by cmd_ask
+# written, with the line of the open card as it was. Called by cmd_ask
 keep_step_file() {
   local kept=""
-  [ "${next_step[0]:-}" = note ] || return 0
-  if [ -n "$step_source_file" ]; then
+  if [ "${next_step[0]:-}" = note ] && [ -n "$step_source_file" ]; then
     { printf '%s %s' "$id" "$step_source" > "$DW_HOME/ask-step-file.$$" &&
       mv -f "$DW_HOME/ask-step-file.$$" "$DW_HOME/ask-step-file"; } 2>/dev/null && return 0
     rm -f "$DW_HOME/ask-step-file.$$"
     return 1
   fi
-  if [ "$text" = "--wait" ]; then
+  if [ "$text" != "--wait" ]; then
+    rm -f "$DW_HOME/ask-step-file"
+  elif [ "${next_step[0]:-}" = note ]; then
     # read -d '': the whole file, a source's trailing newlines too, which a command substitution drops
     { IFS= read -r -d '' kept < "$DW_HOME/ask-step-file"; } 2>/dev/null || true
     [ "$kept" != "$id $step_source" ] || step_source_file=1
@@ -2749,15 +2751,17 @@ cmd_ask() {
       release_lock 4
       die "the question could not be written to $DW_HOME/ask-waiter"
     fi
-    # A Playground press of the card before is no news for this one. Removed before the card is there: once it
-    # shows, a press on it writes the mark anew, and removing it then would lose that press
-    rm -f "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" "$DW_HOME/ask-step-file" "$BRIDGE/answered.json"
+    # The step's file is kept with this card before the open card's marks go: a card that cannot keep it does not go
+    # out, and the card that stays open keeps its Playground marks, its hold at 次へ, and its own kept line
     if ! keep_step_file; then
       if [ -n "$DW_ACT_CONTEXT" ]; then withdraw_demonstration_card "$id"; fi
       rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter"
       release_lock 4
       die "the step's file could not be kept with its card in $DW_HOME/ask-step-file"
     fi
+    # A Playground press of the card before is no news for this one. Removed before the card is there: once it
+    # shows, a press on it writes the mark anew, and removing it then would lose that press
+    rm -f "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" "$BRIDGE/answered.json"
     printf '%s' "$id" > "$BRIDGE/status-card"
     if ! mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"; then
       if [ -n "$DW_ACT_CONTEXT" ]; then withdraw_demonstration_card "$id"; fi
