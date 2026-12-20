@@ -6853,21 +6853,23 @@ go_notice() {
   return 0
 }
 
-# dw go writes go-checks ("<generation> <seconds since 1970>") right before it starts go_checks, whose report comes within
-# the checks' limit and the wait for bridge.lock. With no report 30 s after dw go, something ended the checks before they
-# wrote it (no scratch folder, the lock not had, the process gone): say so once (issue 171). The file is taken by rename
-# first, so two commands never both act on it. One of another walkthrough goes without a word; one not yet due goes back
-# (mv -n leaves a newer one in place and exits 0 either way, so the taken copy is removed after it). Called by go_notice
+# dw go writes go-checks ("<generation> <seconds since 1970> <session id>") right before it starts go_checks, whose
+# report comes within the checks' limit and the wait for bridge.lock. With no report 30 s after dw go, something ended
+# the checks before they wrote it (no scratch folder, the lock not had, the process gone): say so once, in the session
+# that ran dw go (issue 171). The file is taken by rename first, so two commands never both act on it. One of another
+# walkthrough goes without a word; one not yet due, or taken by a command of another session or of none (a dw doctor
+# run in Terminal), goes back (mv -n leaves a newer one in place and exits 0 either way, so the taken copy is removed
+# after it). Called by go_notice
 go_report_overdue() {
-  local claimed="$DW_HOME/.go-checks.$$" generation="" began="" current=""
+  local claimed="$DW_HOME/.go-checks.$$" generation="" began="" sid="" current=""
   mv "$DW_HOME/go-checks" "$claimed" 2>/dev/null || return 0
-  { read -r generation began < "$claimed"; } 2>/dev/null
+  { read -r generation began sid < "$claimed"; } 2>/dev/null
   { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
   if [ -n "$generation" ] && [ "$generation" = "$current" ] && [ ! -f "$DW_HOME/go-report" ]; then
     case "$began" in
       ''|*[!0-9]*) ;;
       *)
-        if [ $(($(date +%s) - began)) -lt 30 ]; then
+        if [ $(($(date +%s) - began)) -lt 30 ] || [ "$sid" != "$(session_id)" ]; then
           mv -n "$claimed" "$DW_HOME/go-checks" 2>/dev/null
         else
           printf '⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.\n' >&2
@@ -7076,8 +7078,8 @@ cmd_start() {
     fi
     ime_line
     echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
-    # The next command says so when no report came 30 s after this (go_notice)
-    { printf '%s %s\n' "$watch_gen" "$(date +%s)" > "$DW_HOME/go-checks"; } 2>/dev/null
+    # The next command of this session says so when no report came 30 s after this (go_notice)
+    { printf '%s %s %s\n' "$watch_gen" "$(date +%s)" "$sid" > "$DW_HOME/go-checks"; } 2>/dev/null
     go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
     if [ -n "$restore" ]; then
       if [ -n "${RESTORED_BUILD:-}" ]; then
