@@ -2088,10 +2088,14 @@ NOTE
       printf '# A page' | "${wait_for_press[@]}" explain --title --hide - >"$next/out" 2>&1 & ;;
     pause-title)
       "${wait_for_press[@]}" pause cart --at src/store.ts:42 --title --show --meaning "$next/meaning.md" >"$next/out" 2>&1 & ;;
-    # Value: protects=issue 172: a --local pair whose file is there is armed: the check of the pair refuses only what
-    #   dw note would refuse; fails_when=the check of a pair refuses a pair dw note takes (code_local_pair run without
-    #   its list of pairs, which set -u ends); no_claim=the Code preview the pair gives (a stand-in runs the step)
+    # Value: protects=issue 172: a --local pair is judged as dw note judges it: while its file is not there the step is
+    #   refused before the card, and once the file is there the same step is armed and runs at 次へ with its words;
+    #   fails_when=the check takes the pair unread (a card opens on a file that is not there, as on main), or refuses a
+    #   pair dw note takes (code_local_pair run without its list of pairs, which set -u ends);
+    #   no_claim=the Code preview the pair gives (a stand-in runs the step)
     local-valid)
+      "${wait_for_press[@]}" note "one; two" --local "$prepared_blob" "$next/a.ts" >"$next/out" 2>&1
+      [ "$?" = 2 ] && [ ! -e "$next/ask.json" ] || return 1
       printf 'export const a = 1\n' > "$next/a.ts"
       "${wait_for_press[@]}" note "one; two" --local "$prepared_blob" "$next/a.ts" >"$next/out" 2>&1 & ;;
     # Value: protects=issue 172: the check runs again at 次へ, before the step starts: a Note file that was there when
