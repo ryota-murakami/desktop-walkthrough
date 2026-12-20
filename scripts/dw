@@ -8194,8 +8194,9 @@ fi
 # (a failing test as the file's last command would fail the source under set -e)
 # Start and resume open their own log. Never start a new interval in the previous one.
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
-  go_notice "${1:-}"
+  # The command's time begins first: go_notice can wait up to 2 s for the Bridge, and dw timing counts that as dw's
   timing_command_begin
+  go_notice "${1:-}"
 fi
 # The CLI can also run under source. Every route except the grant itself goes through preflight.
 case "${1:-}" in

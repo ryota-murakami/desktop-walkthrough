@@ -842,10 +842,12 @@ else
 fi
 
 # Value: protects=issue 174: a line of mod.log alone keeps dw go's line and speed (no wait), and the next command of
-#   that session says once that no Bridge answered, with dw rules as the way out; a Bridge that answers with rules: true
-#   by then says nothing more; a file of an earlier walkthrough is dropped and one of another session kept;
+#   that session says once that no Bridge answered, with dw rules as the way out, and counts its wait for the Bridge in
+#   its own time; a Bridge that answers with rules: true by then says nothing more; a file of an earlier walkthrough is
+#   dropped and one of another session kept;
 #   fails_when=an old mod.log line counts as a loaded Bridge for good (the agent waits for rules that never come), dw go
-#   waits for a session whose line is there, or the warning comes twice, for a Bridge that answers, or in another session;
+#   waits for a session whose line is there, the warning comes twice, for a Bridge that answers, or in another session,
+#   or the wait comes before the command's dw.in (dw timing gives its 2 s to the rest of the wait, not to dw);
 #   why_new=no case read dw go's rules line; seam=cmd_go with start_stand_ins and bridge_after, then scripts/dw effort
 #   run as the program (its dispatcher included) for the next command; no_claim=what the agent does with the warning
 DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-stale-line" DW_CONFIG="$scratch/go-stale-line-config" \
@@ -853,6 +855,9 @@ DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-stale-l
 stale_go="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-stale-line/slept" 2>/dev/null)"
 # The next command, and the one after it
 stale_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-stale-line" DW_CONFIG="$scratch/go-stale-line-config" scripts/dw effort 2>&1 >/dev/null)
+# Its wait for the Bridge is its own: dw timing counts the 2 s between the command's dw.in and dw.out
+stale_timed=$(tail -n 2 "$scratch/go-stale-line/timing/dw.tsv" 2>/dev/null | awk -F '\t' '$2 == "dw.in" { began = $1 } $2 == "dw.out" { ended = $1 }
+  END { if (began != "" && ended - began >= 2000) print "inside"; else print "outside (" ended - began " ms)" }')
 stale_after=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-stale-line" DW_CONFIG="$scratch/go-stale-line-config" scripts/dw effort 2>&1 >/dev/null)
 # A Bridge that answers with rules: true by the next command
 DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" \
@@ -873,12 +878,13 @@ earlier_left=$([ -e "$scratch/go-live-line/go-rules" ] && echo kept || echo gone
 # Assert
 if [ "$stale_go" = "0|rules:    bridge loaded, wait for the rules before acting|" ] \
   && [ "$stale_next" = "⚠ from dw go: no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names" ] \
+  && [ "$stale_timed" = inside ] \
   && [ -z "$stale_after" ] && [ -z "$live_next" ] && [ "$live_left" = gone ] \
   && [ "$old_next" = "⚠ from dw go: this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $go_rules_names" ] \
   && [ -z "$other_next" ] && [ "$other_left" = kept ] && [ -z "$earlier_next" ] && [ "$earlier_left" = gone ]; then
-  pass "a mod.log line alone keeps dw go's line with no wait, and the next command says once that no Bridge answered"
+  pass "a mod.log line alone keeps dw go's line with no wait, and the next command says once, in its own time, that no Bridge answered"
 else
-  fail "dw go with only a mod.log line: dw go '$stale_go' | next '$stale_next' | after '$stale_after' | live '$live_next' ($live_left) | old Bridge '$old_next' | other session '$other_next' ($other_left) | earlier '$earlier_next' ($earlier_left)"
+  fail "dw go with only a mod.log line: dw go '$stale_go' | next '$stale_next' (wait $stale_timed its time) | after '$stale_after' | live '$live_next' ($live_left) | old Bridge '$old_next' | other session '$other_next' ($other_left) | earlier '$earlier_next' ($earlier_left)"
 fi
 
 # Value: protects=issue 174: dw end and dw clear after a dw go with only a mod.log line end the walkthrough without the
