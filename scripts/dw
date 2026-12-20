@@ -4103,6 +4103,8 @@ code_read_gh() {
     124) CODE_GH_STOPPED=1; CODE_STATUS=unread; CODE_REASON="GitHub did not answer"; return 0 ;;
     # env found no program at the fixed path: say which path, as dw go and dw doctor do
     127) CODE_STATUS=unread; CODE_REASON="missing $GH_BIN (GH_BIN in scripts/tools)"; return 0 ;;
+    # Something is there that cannot run (no execute bit, or a folder): name the path, not gh's login or the network
+    126) CODE_STATUS=unread; CODE_REASON="cannot run $GH_BIN (GH_BIN in scripts/tools)"; return 0 ;;
     *)
       # GitHub's default contents media type returns HTTP 403 with code "too_large" for blobs over 1 MiB
       if jq -e '(.errors // []) | any(.code == "too_large")' "$out" >/dev/null 2>&1 \

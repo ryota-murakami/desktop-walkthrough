@@ -62,7 +62,8 @@ bash_syntax() {
 #   or -e written out (as the five tests issue 80 removed did) instead of running it;
 #   no_claim=that the programs still exist (dw doctor checks each one), need (it stops at a missing path and names
 #   it), the tests (*.test.ts, *.spec.ts, *.spec.tsx), the workspace's tasks in package.json (CI's Ubuntu jobs have no
-#   swiftc or claude), and other ways to search PATH (which, type -P, /usr/bin/env)
+#   swiftc or claude), other ways to search PATH (which, type -P, /usr/bin/env), and a lookup or test on a line after a
+#   # or // that opens no comment ($#, ${#x}, a URL; issue 189)
 # ROOT: the tree to read (this repository when left out)
 fixed_tools() {
   local root="${1:-.}" paths=(scripts/dw scripts/dw-bench hooks hud explainer) file dir names lookups tests

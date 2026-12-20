@@ -7614,12 +7614,12 @@ explain_code_cases_gh() {
   local gh_endpoint="" git_blobs lacking_made lacking_before lacking_after
 
   # Value: protects=a file with no clone, or in a clone that lacks the commit, is read with gh (the contents API, prompts
-  #   off, the path and the ref percent-encoded) and kept as source gh; with no clone and nothing at gh's fixed path the
-  #   entry is unread and names that path (issue 80: a fixed path that is missing names itself), and the page is shown
-  #   as before;
+  #   off, the path and the ref percent-encoded) and kept as source gh; with no clone and nothing at gh's fixed path, or
+  #   a file there that cannot run, the entry is unread and names that path (issue 80: a fixed path that is missing names
+  #   itself), and the page is shown as before;
   #   fails_when=gh is not asked, is asked with prompts on or without the ref, the clone that lacks the commit is read
   #   anyway (git cat-file blob), a missing gh stops the command or removes the page, or its entry does not name the
-  #   path (as "gh is not installed" did);
+  #   path (as "gh is not installed" did), or a gh that cannot run is sent to gh's login and the network;
   #   why_new=dw made no gh call before explain_code, and no case ran without gh;
   #   seam=PATH: a gh stand-in script that answers from files (it is not GitHub's API), the git wrapper on scratch
   #   repositories; GH_BIN set to a path where nothing is for the run without gh; in_dw's no-op gate, ensure_hud and
@@ -7675,6 +7675,23 @@ explain_code_cases_gh() {
     pass "with no clone and nothing at gh's fixed path the entry is unread and names the path, and the page is built and listed as before"
   else
     fail "no clone, nothing at gh's path (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
+  fi
+  # Arrange (4): no clone, and a file at gh's fixed path that cannot run (env exits 126 for it, as for a folder)
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/lib/blob/v2.0/lib/Parser.php#L1-L2"
+  printf '%s\n' '#!/bin/sh' 'echo "$@" >> "$0.calls"' > "$cw/gh-no-x"
+  chmod a-x "$cw/gh-no-x"
+  # Act
+  dw_in "$cw/empty" gh_at "$cw/gh-no-x" cmd_explain "$cw/page.md"
+  # Assert (4): unread with that path named (not gh's login or the network), nothing run, the page built and listed
+  if [ "$code" = 3 ] && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" status)" = unread ] \
+    && [ "$(index_field "acme/lib@v2.0:lib/Parser.php" reason)" = "cannot run $cw/gh-no-x (GH_BIN in scripts/tools)" ] \
+    && grep -Fxq "  - lib/Parser.php#L1-L2: cannot run $cw/gh-no-x (GH_BIN in scripts/tools)" <<< "$out" \
+    && [ ! -e "$cw/gh-no-x.calls" ] && [ -f "$DW_HOME/explain/pages/001.html" ] \
+    && [ "$(jq -r '[.pages[].n] | join(",")' "$DW_HOME/explain/index.json")" = 1 ]; then
+    pass "with no clone and a file at gh's fixed path that cannot run the entry is unread and names the path, and the page is built and listed as before"
+  else
+    fail "no clone, gh's path cannot run (exit $code: $out): $(jq -c . "$DW_HOME/explain/code/index.json" 2>&1 | head -c 300)"
   fi
 
   # Value: protects=a clone made with a filter (git clone --filter=blob:none), which holds a commit without all its files, is
@@ -12416,8 +12433,9 @@ sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
 #   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
 #   scripts/check;
-#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), and
-#   other ways to search PATH (which, type -P, /usr/bin/env)
+#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), other
+#   ways to search PATH (which, type -P, /usr/bin/env), and a lookup or test on a line after a # or // that opens no
+#   comment ($#, ${#x}, a URL; issue 189)
 # Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
 # test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
 # program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in
