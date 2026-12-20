@@ -6779,7 +6779,7 @@ go_checks_wait() {
 # one still running then is ended with everything it started, TERM and 2 s later KILL, and its line in go-report says so.
 # A dw doctor that exits non-zero without a ✗ line is said too (issue 171). Started by cmd_start for dw go
 go_checks() (
-  local generation="$1" tmp doctor windows ide limit late="" name group groups="" status first
+  local generation="$1" tmp doctor windows ide limit late="" name group groups="" status reason
   tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
   trap 'rm -rf "$tmp"' EXIT
   limit=${DW_GO_CHECK_LIMIT:-15}
@@ -6820,10 +6820,11 @@ go_checks() (
       *" doctor "*) printf '✗ dw doctor did not finish within %s s\n' "$limit" ;;
       *)
         grep -E '^✗|^• permission' "$tmp/doctor" | head -4
-        # A status without a ✗ line said nothing before (a program missing from scripts/tools)
+        # A status without a ✗ line said nothing before (a program missing from scripts/tools). The line given with it
+        # is dw's own error (dw: …), never a ✓ or • line printed before the doctor stopped; with none, the status alone
         if [ "$status" != 0 ] && ! grep -q '^✗' "$tmp/doctor"; then
-          first=$(grep -m 1 . "$tmp/doctor")
-          printf '✗ dw doctor exited with status %s%s\n' "$status" "${first:+: ${first%.}}"
+          reason=$(grep -m 1 '^dw:' "$tmp/doctor")
+          printf '✗ dw doctor exited with status %s%s\n' "$status" "${reason:+: ${reason%.}}"
         fi ;;
     esac
   } >"$tmp/report"

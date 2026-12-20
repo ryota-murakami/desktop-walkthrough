@@ -1068,19 +1068,22 @@ else
   fail "the checks behind dw go with an agent-desktop that never answers (exit $code): '$out'"
 fi
 
-# Value: protects=issue 171: a dw doctor that exits non-zero without a ✗ line is warned about with its status and first
-#   line; one with ✗ lines is warned about by those lines alone;
-#   fails_when=go_checks drops the doctor's status again (a program missing from scripts/tools then says nothing);
+# Value: protects=issue 171: a dw doctor that exits non-zero without a ✗ line is warned about with its status and dw's
+#   own error line (dw: …), or with its status alone when it printed none; one with ✗ lines is warned about by those
+#   lines alone;
+#   fails_when=go_checks drops the doctor's status again (a program missing from scripts/tools then says nothing), or
+#   gives a ✓ line the doctor printed before it stopped as the reason it failed;
 #   why_new=the cases above read ✗ lines only; seam=go_checks with cmd_doctor, the window list and the IDE check as
 #   stand-ins; no_claim=what dw doctor checks
 go_checks_doctor_status() {
   cmd_windows() { echo w-1; }
   doctor_debug() { :; }
-  if [ "$1" = missing ]; then
-    cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable or update scripts/tools.\n'; return 3; }
-  else
-    cmd_doctor() { echo '✗ clipboard helper unavailable (same postinstall fix)'; return 1; }
-  fi
+  case "$1" in
+    missing) cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable or update scripts/tools.\n'; return 3; } ;;
+    # Two checks passed, then the doctor stopped, as bash 3.2 does on an unbound variable under set -u
+    stopped) cmd_doctor() { echo '✓ agent-desktop native binary (0.1.0)'; echo '✓ clipboard helper'; echo '/x/scripts/dw: line 8003: real: unbound variable' >&2; return 127; } ;;
+    *) cmd_doctor() { echo '✗ clipboard helper unavailable (same postinstall fix)'; return 1; } ;;
+  esac
   mkdir -p "$BRIDGE"
   echo gen-1 > "$BRIDGE/watch.gen"
   # Act
@@ -1089,13 +1092,16 @@ go_checks_doctor_status() {
 }
 DW_HOME="$scratch/go-checks-missing" in_dw go_checks_doctor_status missing
 doctor_missing="$code:$out"
+DW_HOME="$scratch/go-checks-stopped" in_dw go_checks_doctor_status stopped
+doctor_stopped="$code:$out"
 DW_HOME="$scratch/go-checks-failed" in_dw go_checks_doctor_status failed
 # Assert
 if [ "$doctor_missing" = "0:windows: 1;✗ dw doctor exited with status 3: dw: missing /opt/x/jq (JQ_BIN in scripts/tools);" ] \
+  && [ "$doctor_stopped" = "0:windows: 1;✗ dw doctor exited with status 127;" ] \
   && [ "$code:$out" = "0:windows: 1;✗ clipboard helper unavailable (same postinstall fix);" ]; then
-  pass "the checks behind dw go warn of a dw doctor that exits non-zero without a ✗ line, with its status and first line"
+  pass "the checks behind dw go warn of a dw doctor that exits non-zero without a ✗ line, with its status and its dw: line, or its status alone"
 else
-  fail "the doctor's status behind dw go: missing '$doctor_missing' | failed '$code:$out'"
+  fail "the doctor's status behind dw go: missing '$doctor_missing' | stopped '$doctor_stopped' | failed '$code:$out'"
 fi
 
 # Value: protects=issue 171: when the checks behind dw go write no report, the next command says so once, 30 s after dw
