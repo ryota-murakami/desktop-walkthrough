@@ -2357,6 +2357,63 @@ else
   fail "a step whose wait was ended by KILL as it started the step: $killed_said | $(head -3 "$scratch/killed-at-start/out" 2>/dev/null)"
 fi
 
+# Value: protects=issue 172: a step that ignores TERM is ended with its group within 500 ms of its wait's KILL (issue
+#   80's limit for the end of a wait's step), also while the watcher's timers fire late: the watcher sends KILL 100 ms
+#   after the TERM by a clock, as finish_prepared_step does;
+#   fails_when=the watcher counts twenty waits of 5 ms for those 100 ms: with each wait 60 ms late, the step runs on
+#   for about a second after the TERM;
+#   why_new=the steps of the two cases above end at TERM or never start, so no case waited for the watcher's KILL;
+#   seam=a real dw wait-user --then with a stand-in step in Perl that ignores TERM and, from the TERM on, stops its
+#   watcher for 60 ms of every 65 ms (a 5 ms wait that fires 60 ms late); the press written as the HUD writes it; one
+#   Perl clock from the wait's KILL to the end of the step's group;
+#   no_claim=how late a timer fires on a loaded Mac
+step_ignoring_term_after_killed_wait() {
+  local next="$scratch/killed-wait-late" waiter group="" i elapsed
+  # Arrange: this process is the HUD; the step ignores TERM and, from the TERM on, keeps its watcher's timers late
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  cat > "$next/scripts/dw" <<'STEP'
+#!/usr/bin/perl
+use Time::HiRes qw(sleep);
+my ($watcher, $termed) = (getppid(), 0);
+$SIG{TERM} = sub { $termed = 1 };
+open(my $f, '>', "$ENV{DW_HOME}/step") or die $!;
+print $f "$$\n";
+close $f;
+sleep 0.01 until $termed;
+# The watcher, this step's parent, runs 5 ms of every 65 ms from now on
+while (1) { kill('STOP', $watcher); sleep 0.06; kill('CONT', $watcher); sleep 0.005; }
+STEP
+  chmod +x "$next/scripts/dw"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
+  waiter=$!
+  for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
+  answer_card "$next" ok
+  for ((i = 0; i < 100; i++)); do [ -s "$next/step" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+  read -r group < "$next/bridge/acting" 2>/dev/null
+  if [ -z "$group" ]; then kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null; echo "group=none"; return 1; fi
+  # Act: the wait is ended by KILL while its step runs. One clock, loaded before the KILL, times the group's end
+  elapsed=$(perl -MTime::HiRes=time -e '
+    my $start = time;
+    kill("KILL", $ARGV[0]);
+    while (kill(0, -$ARGV[1]) && time - $start < 3) { select(undef, undef, undef, 0.002); }
+    printf "%.0f", 1000 * (time - $start);' "$waiter" "$group")
+  wait "$waiter" 2>/dev/null
+  # Assert: the step's group is gone within 500 ms of the wait's KILL
+  echo "group=$group gone after ${elapsed}ms"
+  # gstack-timing-ok: 500 ms is issue 80's own limit for the end of a wait's step
+  ! kill -0 -- "-$group" 2>/dev/null && [ "$elapsed" -le 500 ]
+}
+if killed_said=$(step_ignoring_term_after_killed_wait); then
+  pass "a step that ignores TERM is ended with its group within 500 ms of its wait's KILL, also while the watcher's timers fire late"
+else
+  fail "a step that ignores TERM after its wait was ended by KILL: $killed_said | $(head -3 "$scratch/killed-wait-late/out" 2>/dev/null)"
+  # A group the check could not end is ended here, so that no stand-in outlives the suite
+  [ ! -s "$scratch/killed-wait-late/bridge/acting" ] || kill -KILL -- "-$(cat "$scratch/killed-wait-late/bridge/acting")" 2>/dev/null
+fi
+
 # Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
 #   between the panel and the record (record_pending_page), with the explainer's lock held; a Note writes no page,
 #   so its end looks at nothing; fails_when=run_prepared_step no longer calls it, calls it for every kind, or calls
