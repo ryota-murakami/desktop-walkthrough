@@ -1809,6 +1809,57 @@ else
   fail "a prepared step after another session took the walkthrough's owner (exit $code): $out | received: $(cat "$owner_home/received" 2>/dev/null)"
 fi
 
+# Value: protects=issue 185: a --then card goes out only while its session still owns the walkthrough, looked at again
+#   under the lock every card goes out under: the walkthrough of another session's dw go that finished after the first
+#   look opens its own card under that lock, and the step's card never replaces it or its waiter;
+#   fails_when=cmd_ask looks at the owner once, before the card: a dw go of another session that finishes between that
+#   look and the card's lock has its walkthrough's card and waiter replaced by this session's;
+#   why_new=the cases above change the owner before the call or during its wait, never between its look and its card;
+#   seam=hold_lock, before it takes the card's lock, writes what sess-b's dw go and first card leave: a new generation,
+#   sess-b in bridge/owner, its card and its waiter; this process as the HUD and a stand-in for the step's dw;
+#   no_claim=a card of this session that went out before that dw go removed the cards (the new walkthrough's first
+#   card replaces it, and its step never runs there)
+takeover_before_card_lock() {
+  local polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD of the walkthrough sess-a owns
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts" "$BRIDGE"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo second > "$BRIDGE/watch.gen"
+  printf '%s' sess-a > "$BRIDGE/owner"
+  eval "locked_$(declare -f hold_lock)" || return 1
+  hold_lock() {
+    # sess-b's dw go finishes, and its first card goes out, while this card waits for the lock
+    if [ "$1" = "$DW_HOME/.ask-lock" ] && [ ! -e "$DW_HOME/ask.json" ]; then
+      echo third > "$BRIDGE/watch.gen"
+      printf '%s' sess-b > "$BRIDGE/owner"
+      printf '%s\n' "$takeover_card" > "$DW_HOME/ask.json"
+      printf '99999 card-b' > "$DW_HOME/ask-waiter"
+    fi
+    locked_hold_lock "$@"
+  }
+  sleep() {
+    if [ "$1" != 0.1 ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    [ "$polls" -lt 4 ] || echo on > "$BRIDGE/stop" # Bound a wait that a missing refusal starts
+  }
+  # Act
+  CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+}
+takeover_home="$scratch/then-takeover-before-lock"
+takeover_card='{"id": "card-b", "text": "読んでください", "ok": "次へ", "no": "", "read": true}'
+DW_HOME="$takeover_home" in_dw takeover_before_card_lock
+# Assert
+if [ "$code" = 2 ] && [ "$out" = $'dw wait-user: the walkthrough belongs to session "sess-b", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.' ] &&
+   [ "$(cat "$takeover_home/ask.json" 2>/dev/null)" = "$takeover_card" ] && [ "$(cat "$takeover_home/ask-waiter" 2>/dev/null)" = '99999 card-b' ] &&
+   [ ! -e "$takeover_home/received" ] && [ -z "$(find "$takeover_home" -maxdepth 1 -name 'ask.json.*' 2>/dev/null)" ]; then
+  pass "a --then card whose session lost the walkthrough while it waited for the card's lock is refused, and the new walkthrough's card and waiter stay"
+else
+  fail "a --then card after another session's dw go finished before its lock (exit $code): $out | ask.json: $(cat "$takeover_home/ask.json" 2>/dev/null) | waiter: $(cat "$takeover_home/ask-waiter" 2>/dev/null) | received: $(cat "$takeover_home/received" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: after a message from the HUD ended the wait of a reading card (読んでいます, Playground, a
 #   question), wait-user --wait arms the prepared step again on the card that is still open, and 次へ runs it once;
 #   fails_when=--wait refuses --then, so the page written ahead is lost at the first 読んでいます and 次へ waits for the
@@ -2075,7 +2126,7 @@ STEP
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
       local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in|\
-      pause-option-name)
+      pause-option-name|note-progress)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2128,6 +2179,14 @@ STEP
         #   seam=none;
         #   no_claim=a name of the right form that no IDE session has, which only the IDE can tell
         pause-option-name) command=(pause --first --at src/store.ts:42 --title 保存 --meaning "$next/meaning.md") ;;
+        # Value: protects=issue 172: --progress, a page's option, is refused before a Note's card too, as an option no
+        #   prepared step takes;
+        #   fails_when=the walk names --progress for a page alone: dw note takes it for the Note's text, the card opens,
+        #   and 次へ shows "--progress" in place of the Note;
+        #   why_new=progress refuses it for a page;
+        #   seam=none;
+        #   no_claim=a Note's text that ends in it (Options:--progress), which note-colon-text's rule keeps text
+        note-progress) command=(note "one; two" --progress) ;;
       esac
       DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
@@ -2392,7 +2451,7 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
   'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
   'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2' \
-  'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0'; do
+  'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
@@ -2438,6 +2497,88 @@ if kept_said=$(step_file_kept_with_its_card); then
   pass "a Note's file armed again with --wait on its open card does not run at 次へ once the file is gone"
 else
   fail "a Note's file armed again with --wait: $kept_said"
+fi
+
+# Value: protects=issue 172: the kept line holds the file's name byte for byte: a Note file whose name ends in a newline,
+#   armed again with --wait once it is gone, does not run at 次へ;
+#   fails_when=the line is read back by a command substitution, which drops the name's trailing newline: the arming
+#   again finds no line of its own, and the step runs with the path for the Note's text;
+#   why_new=step_file_kept_with_its_card's name ends in .txt;
+#   seam=as there, with a time limit on the second wait instead of --until-answered;
+#   no_claim=a name with a newline inside, which note-nl-gone covers within one wait
+step_file_kept_with_its_newline() {
+  local next="$scratch/step-file-newline" source id status pid i
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" > "$DW_HOME/received"' > "$next/scripts/dw"
+  chmod +x "$next/scripts/dw"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  source="$next/next.txt"$'\n'
+  printf '# 次\n\n本文\n' > "$source"
+  # Arrange: the card is armed with the file, and its wait ends with no answer; the file goes; the step is armed again
+  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then note "$source" \
+    >"$next/out1" 2>&1
+  id=$(jq -r '.id // empty' "$next/ask.json" 2>/dev/null)
+  [ -n "$id" ] || { echo "no card: $(head -2 "$next/out1")"; return 1; }
+  rm -f "$source"
+  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=10 scripts/dw wait-user --wait --then note "$source" >"$next/out" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 100; i++)); do grep -q " $id\$" "$next/ask-waiter" 2>/dev/null && break; /bin/sleep 0.02; done
+  # Act: 次へ
+  answer_card "$next" ok
+  wait "$pid"; status=$?
+  # Assert: refused at 次へ, and the step did not run
+  echo "status=$status received=$([ -e "$next/received" ] && echo yes || echo no) | $(tail -2 "$next/out" | tr '\n' ' ')"
+  [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/next.txt" "$next/out" &&
+    grep -q 'the --then step did not run' "$next/out"
+}
+if kept_said=$(step_file_kept_with_its_newline); then
+  pass "a Note file whose name ends in a newline, armed again with --wait, does not run at 次へ once the file is gone"
+else
+  fail "a Note file whose name ends in a newline, armed again with --wait: $kept_said"
+fi
+
+# Value: protects=issue 172: the line that keeps a Note's file with its card is written under the card's lock by the dw
+#   whose card goes out, before it goes out: a newer card's line is never replaced by the line of a dw whose card that
+#   newer card replaced;
+#   fails_when=cmd_ask writes the line after the lock: a dw delayed past the lock writes its line over the newer card's,
+#   and that card's Note, armed again with --wait once its .txt file is gone, shows the path;
+#   why_new=the cases above have one card;
+#   seam=hidden_note, which cmd_ask calls once its card is out, writes what another dw's newer card leaves: its card,
+#   its waiter and its line; this process as the HUD and a stand-in for the step's dw;
+#   no_claim=a card armed again on a second file of its own, whose first file's line it replaces
+step_file_of_a_newer_card() {
+  local polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts" "$BRIDGE"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo second > "$BRIDGE/watch.gen"
+  printf '# 前\n' > "$DW_HOME/older.txt"
+  hidden_note() {
+    # Another dw's newer card goes out, with its own Note's file kept beside it
+    printf '%s\n' '{"id": "card-b", "text": "読んでください", "ok": "次へ", "no": "", "read": true}' > "$DW_HOME/ask.json"
+    printf '99999 card-b' > "$DW_HOME/ask-waiter"
+    printf 'card-b %s' "$DW_HOME/newer.txt" > "$DW_HOME/ask-step-file"
+  }
+  sleep() {
+    if [ "$1" != 0.1 ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    [ "$polls" -lt 4 ] || echo on > "$BRIDGE/stop" # Bound a wait that misses the newer card
+  }
+  # Act
+  DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note "$DW_HOME/older.txt"
+}
+newer_home="$scratch/then-step-file-newer-card"
+DW_HOME="$newer_home" in_dw step_file_of_a_newer_card
+# Assert
+if [ "$(cat "$newer_home/ask-step-file" 2>/dev/null)" = "card-b $newer_home/newer.txt" ] && [ ! -e "$newer_home/received" ]; then
+  pass "a dw whose card a newer one replaced leaves the newer card's kept file as it is"
+else
+  fail "the kept file of a newer card (exit $code): $out | ask-step-file: $(cat "$newer_home/ask-step-file" 2>/dev/null) | received: $(cat "$newer_home/received" 2>/dev/null)"
 fi
 
 # Value: protects=issue 80: a prepared page or Note that began before Stop or a message writes nothing afterwards:
@@ -10593,6 +10734,35 @@ if [ "$over_unicode" = "1:1" ] && [ "$code" = 1 ] && printf '%s' "$out" | grep -
   pass "dw note shows no Note whose file is not UTF-8 text, and writes nothing of it"
 else
   fail "dw note and a file that is no UTF-8 text: a value over U+10FFFF '$over_unicode' (1:1) | a lone byte (exit $code): $out | $(find "$DW_HOME/explain" "$RECORDS/notes" -type f 2>&1 | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 172: a Note's source that is a file when dw note starts is read as a file after the Notes' lock
+#   too: a file removed while dw note waited for that lock (another dw note held it, or 次へ started a prepared Note
+#   just after its check) shows no Note, and nothing of it is written;
+#   fails_when=dw note looks at the source only after the lock, and takes the path of a file gone meanwhile for the
+#   Note's text: the Note shows the path, and with --step --replace the path replaces a saved step's text;
+#   why_new=every case above gives dw note a file that stays;
+#   seam=hold_lock removes the file right before it takes the Notes' lock; the HUD's frame reported by hud_shows_notes;
+#   no_claim=a file removed before dw note starts, which dw note never saw as a file and takes for text
+note_file_gone_at_lock() {
+  eval "locked_$(declare -f hold_lock)" || return 1
+  hold_lock() {
+    [ "$1" != "$EXPLAIN/.note-lock" ] || rm -f "$scratch/gone-note.md"
+    locked_hold_lock "$@"
+  }
+  cmd_note "$@"
+}
+# Arrange
+notes_fresh
+printf '# 次\n\n本文\n' > "$scratch/gone-note.md"
+# Act
+in_dw hud_shows_notes note_file_gone_at_lock "$scratch/gone-note.md" --title "題"
+# Assert
+if [ "$code" = 1 ] && [[ "$out" == *"the Note is not shown"* ]] && [ ! -e "$DW_HOME/explain/note.json" ] \
+  && [ ! -e "$DW_HOME/explain/note.md" ] && [ -z "$(find "$RECORDS/notes/notes" -type f 2>/dev/null)" ]; then
+  pass "dw note shows no Note whose file was removed while it waited for the Notes' lock, and writes nothing of it"
+else
+  fail "dw note and a file removed while it waited for the Notes' lock (exit $code): $out | $(cat "$DW_HOME/explain/note.md" 2>&1) | $(find "$DW_HOME/explain" "$RECORDS/notes" -type f 2>&1 | tr '\n' ' ')"
 fi
 
 echo "== dw note --step: the steps of a run, drawn above the Note (issue 81)"

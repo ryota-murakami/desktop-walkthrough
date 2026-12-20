@@ -2313,6 +2313,43 @@ walkthrough_of_another() {
   [ "$walkthrough_owner" != "${CLAUDE_CODE_SESSION_ID:-}" ]
 }
 
+# Says why a --then is not taken from a session that does not own the walkthrough, naming the owner
+# walkthrough_of_another read (none on file: dw go ran outside Claude Code, from Terminal or scripts/dw-bench).
+# Called by cmd_ask before it builds a card, and again under the card's lock
+then_of_another_refused() {
+  if [ -z "$walkthrough_owner" ]; then
+    printf '%s\n' 'dw wait-user: the walkthrough was started outside a Claude Code session: --then is not taken.' \
+      'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.' >&2
+  else
+    printf 'dw wait-user: the walkthrough belongs to session "%s", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
+      "$walkthrough_owner" >&2
+  fi
+}
+
+# Keeps a prepared Note's source that is a file with its card, in ask-step-file ("<card id> <source>", the source's
+# bytes as they are): armed again with --wait after a message, the step still needs that file at 次へ, gone or not by
+# then (prepared_step_check). Run under .ask-lock by the dw that holds the open card, before its card or waiter goes
+# out, so a dw whose card a newer one replaced never writes over the newer card's line; a --wait arming whose source is
+# no file now reads that line back instead. A new card, dw start and dw end remove the file.
+# Reads and sets cmd_ask's next_step, step_source, step_source_file, id and text. Returns 1 when the line cannot be
+# written. Called by cmd_ask
+keep_step_file() {
+  local kept=""
+  [ "${next_step[0]:-}" = note ] || return 0
+  if [ -n "$step_source_file" ]; then
+    { printf '%s %s' "$id" "$step_source" > "$DW_HOME/ask-step-file.$$" &&
+      mv -f "$DW_HOME/ask-step-file.$$" "$DW_HOME/ask-step-file"; } 2>/dev/null && return 0
+    rm -f "$DW_HOME/ask-step-file.$$"
+    return 1
+  fi
+  if [ "$text" = "--wait" ]; then
+    # read -d '': the whole file, a source's trailing newlines too, which a command substitution drops
+    { IFS= read -r -d '' kept < "$DW_HOME/ask-step-file"; } 2>/dev/null || true
+    [ "$kept" != "$id $step_source" ] || step_source_file=1
+  fi
+  return 0
+}
+
 # The waiter owns a prepared step only while the same walkthrough and card own the wait.
 # A press removes ask.json. The waiter line survives that press, but not a replacement card.
 # The walkthrough's owner is read at every look too: another session's dw go writes its generation a moment before its
@@ -2439,7 +2476,7 @@ prepared_step_check() {
           shift
         fi ;;
       note:--keep|note:--first|explain:--replace|explain:--back) ;;
-      note:--clear|note:--clear-code|note:--rebuild|note:--hide|note:--show|note:--then|explain:--clear|\
+      note:--clear|note:--clear-code|note:--rebuild|note:--hide|note:--show|note:--then|note:--progress|explain:--clear|\
         explain:--clear-code|explain:--rebuild|explain:--hide|explain:--show|explain:--then|explain:--progress)
         printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$words" >&2
         return 2 ;;
@@ -2607,14 +2644,7 @@ cmd_ask() {
   # dw go took over would else arm its step on that walkthrough's card (or open one there), and 次へ would run the step
   # there. Refused before any card or waiter is written (issue 185)
   if [ -n "$has_step" ] && walkthrough_of_another; then
-    # The owner the decision read. No session on file: dw go ran outside Claude Code (from Terminal, or scripts/dw-bench)
-    if [ -z "$walkthrough_owner" ]; then
-      printf '%s\n' 'dw wait-user: the walkthrough was started outside a Claude Code session: --then is not taken.' \
-        'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.' >&2
-    else
-      printf 'dw wait-user: the walkthrough belongs to session "%s", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
-        "$walkthrough_owner" >&2
-    fi
+    then_of_another_refused
     return 2
   fi
   # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
@@ -2696,6 +2726,14 @@ cmd_ask() {
       rm -f "$DW_HOME/ask.json.$$"
       return 1
     fi
+    # The owner again, under this lock: the walkthrough of a dw go that finished since the look above opens its cards
+    # under this lock once its owner is on file, so a step's card never replaces one of them (issue 185)
+    if [ -n "$has_step" ] && walkthrough_of_another; then
+      rm -f "$DW_HOME/ask.json.$$"
+      release_lock 4
+      then_of_another_refused
+      return 2
+    fi
     # Publish the request under the same lock as the card so cancellation withdraws both.
     if [ -n "$DW_ACT_CONTEXT" ] && ! printf '%s/%s\n' "$DW_ACT_CONTEXT" "$id" > "$BRIDGE/demonstration-pending.$id"; then
       rm -f "$DW_HOME/ask.json.$$"
@@ -2713,6 +2751,12 @@ cmd_ask() {
     # A Playground press of the card before is no news for this one. Removed before the card is there: once it
     # shows, a press on it writes the mark anew, and removing it then would lose that press
     rm -f "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used" "$DW_HOME/ask-step-file" "$BRIDGE/answered.json"
+    if ! keep_step_file; then
+      if [ -n "$DW_ACT_CONTEXT" ]; then withdraw_demonstration_card "$id"; fi
+      rm -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask-waiter"
+      release_lock 4
+      die "the step's file could not be kept with its card in $DW_HOME/ask-step-file"
+    fi
     printf '%s' "$id" > "$BRIDGE/status-card"
     if ! mv -f "$DW_HOME/ask.json.$$" "$DW_HOME/ask.json"; then
       if [ -n "$DW_ACT_CONTEXT" ]; then withdraw_demonstration_card "$id"; fi
@@ -2729,21 +2773,17 @@ cmd_ask() {
   # --wait does not rewrite the card's line: another dw may have opened its own card since
   if [ "$text" = "--wait" ]; then
     hold_lock "$DW_HOME/.ask-lock" 4 5 || return 1
-    if [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" = "$id" ] && ! publish_ask_waiter "$id"; then
-      release_lock 4
-      die "the question could not be written to $DW_HOME/ask-waiter"
+    if [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" = "$id" ]; then
+      if ! keep_step_file; then
+        release_lock 4
+        die "the step's file could not be kept with its card in $DW_HOME/ask-step-file"
+      fi
+      if ! publish_ask_waiter "$id"; then
+        release_lock 4
+        die "the question could not be written to $DW_HOME/ask-waiter"
+      fi
     fi
     release_lock 4
-  fi
-  # A Note's source that is a file is kept with its card (ask-step-file: "<card id> <source>"): armed again with --wait
-  # after a message, the step still needs that file at 次へ, gone or not by then (prepared_step_check). A new card,
-  # dw start and dw end remove it
-  if [ "${next_step[0]:-}" = note ]; then
-    if [ -n "$step_source_file" ]; then
-      printf '%s %s\n' "$id" "$step_source" > "$DW_HOME/ask-step-file" 2>/dev/null || true
-    elif [ "$text" = "--wait" ] && [ "$(cat "$DW_HOME/ask-step-file" 2>/dev/null)" = "$id $step_source" ]; then
-      step_source_file=1
-    fi
   fi
   # Without --then the gates keep their plain Stop check: dw act's approval is no prepared step
   if [ -n "$has_step" ]; then DW_WAIT_OWNER="${ASK_WAITER_LINE:-}"; fi
@@ -5238,7 +5278,7 @@ note_page() {
 # a Note shown with --keep (an answer to a question) stays until the reader closes it, five at most.
 cmd_note() {
   local code_locals=""
-  local src="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
+  local src="" src_file="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   local code="" code_in="" code_match="" lines=""
   local step="" step_first="" step_replace="" step_place="" step_planned="" step_ref="" step_expect="" run="" step_n="" steps="null"
   while [ $# -gt 0 ]; do
@@ -5277,6 +5317,9 @@ cmd_note() {
     return "$i"
   fi
   [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--local <GitHub-blob-URL> <file>] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
+  # A source that is a file now stays a file: removed while this dw waits for the Notes' lock (another dw note holds it,
+  # or 次へ started this prepared Note just after its check), it shows no Note instead of its path (issue 172)
+  [ "$src" = - ] || [ ! -f "$src" ] || src_file=1
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
   if [ -n "$anchor" ]; then
     # The whole value: grep reads it line by line, and a value of two lines would pass on its first
@@ -5311,7 +5354,7 @@ cmd_note() {
   md="$EXPLAIN/note.md"
   # The text itself, a file holding it, or standard input. A file that cannot be read, or no text at all, shows no
   # Note: an empty one would take the place of the Note on screen (and with --replace, of a step's text)
-  if ! { if [ "$src" = - ]; then cat > "$md"; elif [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi; } \
+  if ! { if [ "$src" = - ]; then cat > "$md"; elif [ -n "$src_file" ] || [ -f "$src" ]; then cat "$src" > "$md"; else printf '%s\n' "$src" > "$md"; fi; } \
     || ! grep -q '[^[:space:]]' "$md"; then
     rm -f "$md"; release_lock 5
     die "the Note is not shown: its text could not be read or is empty ($src)"
