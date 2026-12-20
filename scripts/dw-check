@@ -1860,6 +1860,67 @@ else
   fail "a --then card after another session's dw go finished before its lock (exit $code): $out | ask.json: $(cat "$takeover_home/ask.json" 2>/dev/null) | waiter: $(cat "$takeover_home/ask-waiter" 2>/dev/null) | received: $(cat "$takeover_home/received" 2>/dev/null)"
 fi
 
+# Value: protects=issue 185: a --then armed again with --wait is taken only while its session still owns the
+#   walkthrough, looked at again under the card's lock, where it becomes the card's waiter: a dw go of another session
+#   that finished after the first look, and put its first card out, keeps that card's waiter and its kept file;
+#   fails_when=the --wait branch compares the card's id alone under the lock: it replaces the new walkthrough's waiter
+#   and kept line with its own, its first look then refuses the step (77) and removes its line, and that walkthrough's
+#   own wait has lost its card (CodeRabbit's review of #198);
+#   why_new=the case above opens a new card; here the card is read before the lock, and it is the new walkthrough's;
+#   seam=walkthrough_of_another, right after its first look found sess-a, writes what sess-b's dw go and first card
+#   leave: a new generation, sess-b in bridge/owner, its card, its waiter and its kept line; this process as the HUD
+#   and a stand-in for the step's dw;
+#   no_claim=a dw go of the same session, which the wait's first look ends by its generation
+takeover_before_wait_lock() {
+  local polls=0 looks=0
+  # Arrange: run only a stand-in child, and make this process the live HUD of the walkthrough sess-a owns, its reading
+  # card card-a open after a message ended its wait
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts" "$BRIDGE"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo second > "$BRIDGE/watch.gen"
+  printf '%s' sess-a > "$BRIDGE/owner"
+  printf '%s\n' '{"id": "card-a", "text": "読んでください", "ok": "次へ", "no": "", "read": true}' > "$DW_HOME/ask.json"
+  printf '# 次\n' > "$DW_HOME/next.txt"
+  eval "decided_$(declare -f walkthrough_of_another)" || return 1
+  walkthrough_of_another() {
+    local of_another=0
+    decided_walkthrough_of_another || of_another=$?
+    looks=$((looks + 1))
+    # sess-b's dw go finishes, and its first card goes out, right after this call's first look found sess-a
+    if [ "$looks" = 1 ]; then
+      echo third > "$BRIDGE/watch.gen"
+      printf '%s' sess-b > "$BRIDGE/owner"
+      printf '%s\n' "$takeover_wait_card" > "$DW_HOME/ask.json"
+      printf '99999 card-b' > "$DW_HOME/ask-waiter"
+      printf 'card-b %s' "$DW_HOME/b.txt" > "$DW_HOME/ask-step-file"
+    fi
+    return "$of_another"
+  }
+  sleep() {
+    if [ "$1" != 0.1 ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    [ "$polls" -lt 4 ] || echo on > "$BRIDGE/stop" # Bound a wait that a missing refusal starts
+  }
+  # Act
+  CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note "$DW_HOME/next.txt"
+}
+takeover_wait_home="$scratch/then-takeover-before-wait-lock"
+takeover_wait_card='{"id": "card-b", "text": "読んでください", "ok": "次へ", "no": "", "read": true}'
+DW_HOME="$takeover_wait_home" in_dw takeover_before_wait_lock
+# Assert: refused, naming sess-b; sess-b's card, waiter and kept line as its dw go left them; no step, no wait begun
+if [ "$code" = 2 ] && [ "$out" = $'dw wait-user: the walkthrough belongs to session "sess-b", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.' ] &&
+   [ "$(cat "$takeover_wait_home/ask.json" 2>/dev/null)" = "$takeover_wait_card" ] &&
+   [ "$(cat "$takeover_wait_home/ask-waiter" 2>/dev/null)" = '99999 card-b' ] &&
+   [ "$(cat "$takeover_wait_home/ask-step-file" 2>/dev/null)" = "card-b $takeover_wait_home/b.txt" ] &&
+   [ ! -e "$takeover_wait_home/received" ] && [ ! -e "$takeover_wait_home/bridge/ask-started" ]; then
+  pass "a --then armed again with --wait after its session lost the walkthrough is refused under the card's lock, and the new walkthrough's waiter and kept file stay"
+else
+  fail "a --then armed again with --wait after another session's dw go (exit $code): $out | waiter: $(cat "$takeover_wait_home/ask-waiter" 2>/dev/null) | kept: $(cat "$takeover_wait_home/ask-step-file" 2>/dev/null) | received: $(cat "$takeover_wait_home/received" 2>/dev/null) | ask-started: $(cat "$takeover_wait_home/bridge/ask-started" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: after a message from the HUD ended the wait of a reading card (読んでいます, Playground, a
 #   question), wait-user --wait arms the prepared step again on the card that is still open, and 次へ runs it once;
 #   fails_when=--wait refuses --then, so the page written ahead is lost at the first 読んでいます and 次へ waits for the
