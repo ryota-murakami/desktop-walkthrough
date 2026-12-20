@@ -413,7 +413,7 @@ build_race() {
   # Assert
   [ "$(cat "$DW_HOME/builds")" = compile ] && [ "$(cat "$HUD_BIN")" = complete ] || return 1
   touch "$DW_HOME/broken"
-  touch -t 200101010101 "$HUD_BIN"
+  printf 'another checkout\n' > "$HUD_SOURCES"
   cmd_build; [ "$?" = 3 ] && [ "$(cat "$HUD_BIN")" = complete ]
 }
 DW_HOME="$scratch/build-race" in_dw build_race
@@ -424,8 +424,8 @@ else
 fi
 
 # Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
-#   one line on standard error says the program is missing, or older than its source, before the build's wait of about
-#   30 s, also when the wait is for another dw's build;
+#   one line on standard error says the program is missing, or does not match its source, before the build's wait of
+#   about 30 s, also when the wait is for another dw's build;
 #   fails_when=the build runs with no line before it, the line comes after the compiler or after the wait for the
 #   build's lock (a dw that waits up to 120 s on another dw's build would say nothing until it ends), the line goes to
 #   standard output (hud=$(hud_binary) would hold it with the path), or a current program is announced too (every dw
@@ -435,8 +435,8 @@ fi
 #   DW_LOCK_WAIT=0 so the wait gives up at once; no_claim=how long the real build takes
 build_announced() {
   swiftc() { echo "swiftc ran" >> "$DW_HOME/stderr"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
-  # Act: no program yet, then one older than its source, then a current one
-  { hud_build && touch -t 200101010101 "$HUD_BIN" && hud_build && hud_build; } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
+  # Act: no program yet, then one built from another checkout's sources, then a current one
+  { hud_build && printf 'another checkout\n' > "$HUD_SOURCES" && hud_build && hud_build; } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
 }
 announced="$scratch/build-announced"
 DW_HOME="$announced" in_dw build_announced
@@ -450,12 +450,12 @@ kill "$holder" 2>/dev/null || true
 # Assert
 if [ "$announced_code" = 0 ] && [ "$(cat "$announced/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
 swiftc ran
-dw: the HUD's program is older than its source: building it first (about 30 s)
+dw: the HUD's program does not match its source: building it first (about 30 s)
 swiftc ran" ] && [ ! -s "$announced/stdout" ] \
   && [ "$code" = 3 ] && [ "$(cat "$announced_locked/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
 dw: $announced_locked is being changed by another dw: nothing changed; run the command again" ] \
   && [ ! -s "$announced_locked/stdout" ]; then
-  pass "a missing or older HUD is built after one line on standard error that says so, also while another dw holds the build, and a current one is not announced"
+  pass "a HUD that is missing or does not match its source is built after one line on standard error that says so, also while another dw holds the build, and a current one is not announced"
 else
   fail "the line before a HUD build (exit $announced_code, then $code with the lock held): standard error '$(cat "$announced/stderr")' / standard output '$(cat "$announced/stdout")' / with the lock held '$(cat "$announced_locked/stderr")' / '$(cat "$announced_locked/stdout")'"
 fi
@@ -611,10 +611,11 @@ start_with_failed_build() {
     echo '{"data":{"session_id":"test"}}'
   }
   swiftc() { echo 'error: bad source' >&2; return 1; }
-  prepare_assets() { touch -t 200101010101 "$HUD_BIN"; }
+  # Stale: the digest beside the program is another checkout's
+  prepare_assets() { printf 'another checkout\n' > "$HUD_SOURCES"; }
   printf '%s\n' '#!/bin/bash' 'touch "$1/launched"' > "$HUD_BIN"
   chmod +x "$HUD_BIN"
-  if [ "$1" = changed ]; then touch -t 203701010000 "$HUD_BIN"; else prepare_assets; fi
+  if [ "$1" = changed ]; then hud_sources_digest > "$HUD_SOURCES"; else prepare_assets; fi
   echo previous > "$BRIDGE/owner"
   mkdir -p "$RECORDS/saved"
   echo saved > "$RECORDS/saved/journal.md"
@@ -2359,7 +2360,7 @@ relaunch_with_failed_build() {
   sync_mirror_page() { :; }
   need() { :; }
   swiftc() { echo 'error: bad source' >&2; return 1; }
-  prepare_assets() { touch -t 200101010101 "$HUD_BIN"; }
+  prepare_assets() { printf 'another checkout\n' > "$HUD_SOURCES"; }
   mkdir -p "$(dirname "$HUD_BIN")"
   printf '%s\n' '#!/bin/bash' 'touch "$1/launched"' > "$HUD_BIN"
   chmod +x "$HUD_BIN"
@@ -11984,25 +11985,37 @@ for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
 EOF
 chmod +x "$scratch/slow-hud"
 
-# launch_hud with the sleep it takes on a real Mac, and no assets to prepare. Then "$@"
+# A stand-in for the HUD's program, at PATH, taken for built from this checkout's sources: its digest beside it, as
+# hud_build writes it, so launch_hud builds nothing over it (issue 178)
+built_from_these_sources() {
+  in_dw hud_sources_digest
+  printf '%s\n' "$out" > "$1.sources"
+}
+
+# A launch case that starts a build has lost its stand-in: the real compiler would build the HUD, and launch_hud would
+# start it on this Mac's screen. The build fails at once instead, and the case with it
+no_build() { swiftc() { echo "dw-check: a launch case started a build of the HUD" >&2; return 1; }; }
+
+# launch_hud with the sleep it takes on a real Mac, no assets to prepare, and no build. Then "$@"
 with_real_sleep() {
   sleep() { command sleep "$@"; }
   prepare_assets() { :; }
+  no_build
   "$@"
 }
 
 # Value: protects=issue 14 & issue 22: dw start's HUD launch returns once THIS new HUD's first heartbeat
 #   is there (after layout.json), ignores a stale hud.alive or another HUD's hud.alive, drops any stale
-#   place.json from an earlier HUD, and never rebuilds over a stand-in newer than hud/*.swift;
+#   place.json from an earlier HUD, and never rebuilds over a stand-in that carries this checkout's digest;
 #   fails_when=launch_hud returns after a fixed 1.2 s, accepts another HUD's hud.alive, keeps stale place.json,
 #   or rebuilds the real HUD over the stand-in;
-#   why_new=issue 22 caught another HUD's hud.alive ending the wait and stand-in mtime losing to hud/*.swift;
-#   seam=HUD_BIN is the stand-in script above stamped into the future (2037); with_real_sleep gives real sleep;
+#   why_new=issue 22 caught another HUD's hud.alive ending the wait and the stand-in losing to hud/*.swift;
+#   seam=HUD_BIN is the stand-in script above with this checkout's digest (built_from_these_sources); with_real_sleep
+#   gives real sleep and fails any build;
 #   no_claim=the real HUD's order of writes (hud-acting-check W37)
 mkdir -p "$DW_HOME/bin"
 cp "$scratch/slow-hud" "$DW_HOME/bin/StatusHUD"
-# Future timestamp prevents launch_hud from ever compiling and starting the real HUD during dw-check
-touch -t 203701010000 "$DW_HOME/bin/StatusHUD"
+built_from_these_sources "$DW_HOME/bin/StatusHUD"
 printf 'from an earlier HUD\n' > "$DW_HOME/hud.alive"
 printf '{"bar":[10,10,500]}\n' > "$DW_HOME/place.json"
 rm -f "$DW_HOME/quit"
@@ -12044,11 +12057,11 @@ chmod +x "$scratch/dying-hud"
 #   fails_when=the wait stops asking whether the new HUD's process is still there, so a HUD that cannot start holds
 #   dw start for 10 s;
 #   why_new=the case above starts a HUD that lives and beats; launch_hud waited a fixed 1.2 s before;
-#   seam=HUD_BIN is the stand-in script above stamped into the future; with_real_sleep gives real sleep;
+#   seam=HUD_BIN is the stand-in script above with this checkout's digest; with_real_sleep gives real sleep;
 #   no_claim=why a real HUD ends
 mkdir -p "$DW_HOME/bin"
 cp "$scratch/dying-hud" "$DW_HOME/bin/StatusHUD"
-touch -t 203701010000 "$DW_HOME/bin/StatusHUD"
+built_from_these_sources "$DW_HOME/bin/StatusHUD"
 rm -f "$DW_HOME/hud.alive" "$DW_HOME/hud.pid" "$DW_HOME/quit"
 launch_began=$(date +%s)
 # Act
@@ -12070,10 +12083,12 @@ for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
 EOF
 chmod +x "$scratch/hanging-hud"
 
-# Count launch_hud's 0.05 s wait ticks without spending 10 wall-clock seconds, and skip prepare_assets. Then "$@"
+# Count launch_hud's 0.05 s wait ticks without spending 10 wall-clock seconds, skip prepare_assets, and build nothing.
+# Then "$@"
 with_counted_sleep() {
   sleep() { printf '%s\n' "${1:-}" >> "$scratch/launch-sleeps"; command sleep 0.005; }
   prepare_assets() { :; }
+  no_build
   "$@"
 }
 
@@ -12082,10 +12097,10 @@ with_counted_sleep() {
 #   claiming it is running;
 #   fails_when=launch_hud falls back to hud_alive after 50 ticks, or cmd_start ignores launch_hud's exit status;
 #   why_new=issue 22 (and CodeRabbit on #23) caught launch_hud returning 0 and cmd_start printing running;
-#   seam=HUD_BIN is hanging-hud stamped into 2037; with_counted_sleep counts the 0.05 s ticks
+#   seam=HUD_BIN is hanging-hud with this checkout's digest; with_counted_sleep counts the 0.05 s ticks
 mkdir -p "$DW_HOME/bin"
 cp "$scratch/hanging-hud" "$DW_HOME/bin/StatusHUD"
-touch -t 203701010000 "$DW_HOME/bin/StatusHUD"
+built_from_these_sources "$DW_HOME/bin/StatusHUD"
 rm -f "$DW_HOME/hud.alive" "$DW_HOME/hud.pid" "$DW_HOME/quit"
 : > "$scratch/launch-sleeps"
 # Act 1: launch_hud directly
@@ -12105,6 +12120,7 @@ cmd_start_with_hanging_hud() {
   focused_brief() { :; }
   prepare_assets() { :; }
   sleep() { command sleep 0.01; }
+  no_build
   cmd_start --name hanging-hud-check
 }
 in_dw cmd_start_with_hanging_hud

@@ -106,10 +106,13 @@ mkdir -p "$DW_HOME" "$DW_CONFIG"
 # The Mirror is open when the session starts, so the question has an Input box to land in
 [ "$session" = 0 ] || printf '%s\n' '{"mirror.visible":1}' > "$DW_HOME/settings.json"
 # The HUD's program and the pages' libraries are the machine's own when they are there: a run then measures the
-# walkthrough, not a build or a download (the warm-up run makes what is missing)
+# walkthrough, not a build or a download (the warm-up run makes what is missing). The bench's dw takes the program only
+# when its digest is this checkout's (issue 178). The digest is copied first: a build that runs meanwhile then leaves no
+# digest, or a program newer than it, and the bench's dw builds again
 state_of_machine="${HOME:-}/.local/state/desktop-walkthrough"
-if [ -x "$state_of_machine/bin/StatusHUD" ] && [ -z "$(find hud -name '*.swift' -newer "$state_of_machine/bin/StatusHUD" 2> /dev/null | head -1)" ]; then
-  mkdir -p "$DW_HOME/bin" && cp -p "$state_of_machine/bin/StatusHUD" "$DW_HOME/bin/StatusHUD"
+if [ -x "$state_of_machine/bin/StatusHUD" ] && [ -f "$state_of_machine/bin/StatusHUD.sources" ]; then
+  mkdir -p "$DW_HOME/bin" && cp -p "$state_of_machine/bin/StatusHUD.sources" "$DW_HOME/bin/StatusHUD.sources" \
+    && cp -p "$state_of_machine/bin/StatusHUD" "$DW_HOME/bin/StatusHUD"
 fi
 [ ! -d "$state_of_machine/explain/vendor" ] || { mkdir -p "$DW_HOME/explain" && cp -Rp "$state_of_machine/explain/vendor" "$DW_HOME/explain/vendor"; }
 

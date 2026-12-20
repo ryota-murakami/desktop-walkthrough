@@ -159,6 +159,8 @@ ssh() { "$SSH_BIN" "$@"; }
 DW_HOME="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
 BRIDGE="$DW_HOME/bridge"
 HUD_BIN="$DW_HOME/bin/StatusHUD"
+# The digest of the hud/*.swift the program was built from: hud_build writes it, hud_current reads it (issue 178)
+HUD_SOURCES="$HUD_BIN.sources"
 # Explainer pages (pages/NNN.html + .md, index.json) and the libraries that render them (vendor/)
 EXPLAIN="$DW_HOME/explain"
 # Records: one folder per walkthrough under the skill's own config folder. A record outlives the
@@ -5336,31 +5338,59 @@ code_title_shows() {
   return 1
 }
 
-# Sessions on this Mac share the HUD binary. Skip the lock when no source changed.
+# The digest of this checkout's hud/*.swift: the MD5 of what md5 -r prints for them inside hud/, so the files' names and
+# contents count and the checkout's path does not. The glob runs under LC_ALL=C: a UTF-8 locale sorts main.swift among
+# the M names and C after every capital, which gave two digests for one tree. Prints nothing when hud/ cannot be read.
+# Called by hud_current and hud_build (issue 178)
+hud_sources_digest() (
+  LC_ALL=C
+  cd "$SKILL_DIR/hud" 2>/dev/null && md5 -r -- *.swift | md5 -q
+)
+
+# Whether the HUD's program was built from this checkout's hud/*.swift. Sessions and checkouts on this Mac share one
+# program, and a file time cannot tell two checkouts' sources apart (issue 178): the program must run, its digest file
+# must be there and no older than it (a dw from before issue 178 builds over the program and leaves the digest), and the
+# digest must be this checkout's. Called by hud_build, before and after it takes the build's lock, and by dw build
 hud_current() {
-  local source
-  [ -x "$HUD_BIN" ] || return 1
-  for source in "$SKILL_DIR"/hud/*.swift; do [ ! "$source" -nt "$HUD_BIN" ] || return 1; done
+  local kept="" digest
+  [ -x "$HUD_BIN" ] && [ -f "$HUD_SOURCES" ] && [ ! "$HUD_BIN" -nt "$HUD_SOURCES" ] || return 1
+  { IFS= read -r kept < "$HUD_SOURCES"; } 2>/dev/null
+  digest=$(hud_sources_digest)
+  [ -n "$digest" ] && [ "$digest" = "$kept" ]
 }
 
 # A launch and both SessionStart hooks can race. Recheck after the other compiler finishes,
 # then replace the binary in one rename. The previous HUD survives an interrupted build.
+# The digest is taken before swiftc reads the sources and again after it ends, and written beside the program only
+# when the two agree: a source changed during the build leaves no digest, and the next look builds again. The old
+# digest goes before the program is replaced, so no reader finds a digest beside a program it does not describe
 hud_build() (
   hud_current && return 0
   # Said before the wait (this build, or one another dw runs): the command prints nothing else until the build ends
   if [ -x "$HUD_BIN" ]; then
-    echo "dw: the HUD's program is older than its source: building it first (about 30 s)" >&2
+    echo "dw: the HUD's program does not match its source: building it first (about 30 s)" >&2
   else
     echo "dw: the HUD's program is missing: building it first (about 30 s)" >&2
   fi
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
   hud_current && return 0
-  local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$"
+  local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$" digest
   trap 'rm -f "$part"' EXIT
+  digest=$(hud_sources_digest)
+  if [ -z "$digest" ]; then
+    printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
+    return 3
+  fi
   if ! swiftc -O -target arm64-apple-macos26.0 -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
-     ! mv -f "$part" "$HUD_BIN" 2>>"$log"; then
+     ! { rm -f "$HUD_SOURCES"; mv -f "$part" "$HUD_BIN"; } 2>>"$log"; then
     { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
     printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2
+    return 3
+  fi
+  [ "$(hud_sources_digest)" = "$digest" ] || return 0
+  # Without its digest the program would be built again by every command, about 30 s each
+  if ! { printf '%s\n' "$digest" > "$HUD_SOURCES"; } 2>>"$log"; then
+    printf 'dw: the HUD was built, but %s could not be written: every command would build it again\nFix: make that path a writable file, then run dw build again.\n' "$HUD_SOURCES" >&2
     return 3
   fi
 )
