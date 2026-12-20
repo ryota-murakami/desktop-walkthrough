@@ -2302,13 +2302,15 @@ ask_holds_another() {
 # True while bridge/owner names another session than this call's (CLAUDE_CODE_SESSION_ID, compared byte for byte, so
 # a walkthrough started with no session id takes a call with none): another session's dw go took the walkthrough
 # over. No owner on file (no walkthrough, or after dw end) is no other session. Read with the shell alone, as the wait
-# of a prepared step asks it at every look (issue 185). Called by cmd_ask before it arms a --then step, and by
-# prepared_step_status
+# of a prepared step asks it at every look (issue 185). Sets the caller's walkthrough_owner to the name it read (empty
+# for none): a refusal names that owner, as a second read can find the file a dw end removed or a dw go is writing.
+# Called by cmd_ask before it arms a --then step, and by prepared_step_status
 walkthrough_of_another() {
-  local owner=""
+  walkthrough_owner=""
   [ -f "$BRIDGE/owner" ] || return 1
-  { IFS= read -r owner < "$BRIDGE/owner"; } 2>/dev/null || true
-  [ "${owner%$'\r'}" != "${CLAUDE_CODE_SESSION_ID:-}" ]
+  { IFS= read -r walkthrough_owner < "$BRIDGE/owner"; } 2>/dev/null || true
+  walkthrough_owner="${walkthrough_owner%$'\r'}"
+  [ "$walkthrough_owner" != "${CLAUDE_CODE_SESSION_ID:-}" ]
 }
 
 # The waiter owns a prepared step only while the same walkthrough and card own the wait.
@@ -2537,7 +2539,7 @@ run_prepared_step() {
 # an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
 # With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
-  local next_step=() has_step="" step_source="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" owner=""
+  local next_step=() has_step="" step_source="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" walkthrough_owner=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -2594,14 +2596,13 @@ cmd_ask() {
   # dw go took over would else arm its step on that walkthrough's card (or open one there), and 次へ would run the step
   # there. Refused before any card or waiter is written (issue 185)
   if [ -n "$has_step" ] && walkthrough_of_another; then
-    owner=$(read_trimmed "$BRIDGE/owner")
-    # No session on file: dw go ran outside Claude Code (from Terminal, or scripts/dw-bench)
-    if [ -z "$owner" ]; then
+    # The owner the decision read. No session on file: dw go ran outside Claude Code (from Terminal, or scripts/dw-bench)
+    if [ -z "$walkthrough_owner" ]; then
       printf '%s\n' 'dw wait-user: the walkthrough was started outside a Claude Code session: --then is not taken.' \
         'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.' >&2
     else
       printf 'dw wait-user: the walkthrough belongs to session "%s", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
-        "$owner" >&2
+        "$walkthrough_owner" >&2
     fi
     return 2
   fi
