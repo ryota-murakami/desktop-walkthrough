@@ -1023,16 +1023,18 @@ end_processes() {
 # Value: protects=issue 171: a check behind dw go that never finishes is ended at the limit with what it started, named
 #   in go-report, and warned about once by the next command;
 #   fails_when=go_checks waits for its checks with no limit (no report and no warning: the agent reads "when ready" and
-#   nothing after it), or the program that hangs is left running;
+#   nothing after it), or the program that hangs is left running (a program that ignores TERM outlives a limit without
+#   the KILL 2 s after it);
 #   why_new=go_with_slow_ide's IDE check ends in 5 s; seam=go_checks itself with DW_GO_CHECK_LIMIT=1, an agent-desktop that
-#   never answers (a perl process titled dw-check-never-answers-<this run's pid>), the tool paths and the IDE check as
-#   stand-ins, under a watchdog of the case's own (10 s); a stand-in of another dw-check run is neither counted nor
-#   ended; no_claim=how a real agent-desktop hangs
+#   never answers and ignores TERM (a perl process titled dw-check-never-answers-<this run's pid>), the tool paths and
+#   the IDE check as stand-ins, under a watchdog of the case's own (10 s); a stand-in of another dw-check run is neither
+#   counted nor ended; no_claim=how a real agent-desktop hangs
 go_checks_past_the_limit() {
   local i checks other_run stand_in="dw-check-never-answers-$$"
   doctor_tools() { :; }
   doctor_debug() { echo '• PhpStorm debugger: not reachable'; }
-  agent-desktop() { perl -e '$0 = shift; sleep 30' "$stand_in"; }
+  # TERM ends the check's shell and not this: only the KILL after it does
+  agent-desktop() { perl -e '$0 = shift; $SIG{TERM} = "IGNORE"; sleep 30' "$stand_in"; }
   mkdir -p "$BRIDGE"
   echo gen-1 > "$BRIDGE/watch.gen"
   # Arrange: a stand-in of another dw-check run at the same time; its pid is this run's with a 0 after it, so a title
