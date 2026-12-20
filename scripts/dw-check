@@ -997,38 +997,70 @@ else
   fail "the timing lines around go_checks (exit $code): '$out'"
 fi
 
+# End process ROOT and everything under it, then every process titled TITLE (a stand-in whose parent has ended): KILL,
+# then look again until none is left, 5 s at most. ROOT may be empty, and is walked once, while it runs. A title matches
+# whole, so another dw-check run's stand-ins are left alone. Status 1 when one is still there. Called by
+# go_checks_past_the_limit, whose stand-ins would otherwise run on for 30 s
+end_processes() {
+  perl -e '
+    my ($root, $title) = @ARGV;
+    if ($root ne "" && kill 0, $root) {
+      my (%children, @tree);
+      for (`ps -A -o pid=,ppid=`) { my ($pid, $ppid) = /(\d+)\s+(\d+)/ or next; push @{$children{$ppid}}, $pid }
+      my @todo = ($root);
+      while (@todo) { my $pid = shift @todo; push @tree, $pid; push @todo, @{$children{$pid} || []} }
+      kill "KILL", @tree;
+    }
+    for (1 .. 100) {
+      my @left = map { /^\s*(\d+)\s+\Q$title\E( |$)/ ? $1 : () } `ps -A -o pid=,command=`;
+      exit 0 unless @left;
+      kill "KILL", @left;
+      select undef, undef, undef, 0.05;
+    }
+    exit 1' "$1" "$2"
+}
+
 # Value: protects=issue 171: a check behind dw go that never finishes is ended at the limit with what it started, named
 #   in go-report, and warned about once by the next command;
 #   fails_when=go_checks waits for its checks with no limit (no report and no warning: the agent reads "when ready" and
 #   nothing after it), or the program that hangs is left running;
 #   why_new=go_with_slow_ide's IDE check ends in 5 s; seam=go_checks itself with DW_GO_CHECK_LIMIT=1, an agent-desktop that
-#   never answers (a perl process titled dw-check-never-answers), the tool paths and the IDE check as stand-ins, under a
-#   watchdog of the case's own (10 s); no_claim=how a real agent-desktop hangs
+#   never answers (a perl process titled dw-check-never-answers-<this run's pid>), the tool paths and the IDE check as
+#   stand-ins, under a watchdog of the case's own (10 s); a stand-in of another dw-check run is neither counted nor
+#   ended; no_claim=how a real agent-desktop hangs
 go_checks_past_the_limit() {
-  local i checks
+  local i checks other_run stand_in="dw-check-never-answers-$$"
   doctor_tools() { :; }
   doctor_debug() { echo '• PhpStorm debugger: not reachable'; }
-  agent-desktop() { perl -e '$0 = "dw-check-never-answers"; sleep 30'; }
+  agent-desktop() { perl -e '$0 = shift; sleep 30' "$stand_in"; }
   mkdir -p "$BRIDGE"
   echo gen-1 > "$BRIDGE/watch.gen"
+  # Arrange: a stand-in of another dw-check run at the same time; its pid is this run's with a 0 after it, so a title
+  # matched by its start would take it
+  perl -e '$0 = shift; sleep 30' "${stand_in}0" </dev/null >/dev/null 2>&1 &
+  other_run=$!
   # Act: the checks behind dw go, under a watchdog: a go_checks that waits for ever fails the case, not the run
   DW_GO_CHECK_LIMIT=1 go_checks gen-1 </dev/null >/dev/null 2>&1 &
   checks=$!
   for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
-    kill "$checks" 2>/dev/null
-    /usr/bin/pkill -f '^dw-check-never-answers'
+    end_processes "$checks" "$stand_in"
+    kill -KILL "$other_run" 2>/dev/null
     echo "go_checks still ran after 10 s"
     return 1
   fi
   go_notice 2> "$DW_HOME/notice"
   go_notice 2> "$DW_HOME/again"
   printf '%s|%s|%s|%s' "$(tr '\n' ';' < "$DW_HOME/go-report")" "$(tr '\n' ';' < "$DW_HOME/notice")" \
-    "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$(/usr/bin/pgrep -f '^dw-check-never-answers' | wc -l | tr -d ' ')"
+    "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$(/usr/bin/pgrep -f "^$stand_in( |\$)" | wc -l | tr -d ' ')"
+  # What go_checks left (counted above) does not outlive the case, and the other run's stand-in is still there
+  end_processes "" "$stand_in"
+  ! kill -0 "$other_run" 2>/dev/null || printf '|other run left'
+  kill -KILL "$other_run" 2>/dev/null || true
 }
 DW_HOME="$scratch/go-checks-limit" in_dw go_checks_past_the_limit
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "✗ the window list did not finish within 1 s;• PhpStorm debugger: not reachable;✗ dw doctor did not finish within 1 s;|⚠ from dw go: ✗ the window list did not finish within 1 s. Fix: run dw doctor.;⚠ from dw go: ✗ dw doctor did not finish within 1 s. Fix: run dw doctor.;|0|0" ]; then
+if [ "$code" = 0 ] && [ "$out" = "✗ the window list did not finish within 1 s;• PhpStorm debugger: not reachable;✗ dw doctor did not finish within 1 s;|⚠ from dw go: ✗ the window list did not finish within 1 s. Fix: run dw doctor.;⚠ from dw go: ✗ dw doctor did not finish within 1 s. Fix: run dw doctor.;|0|0|other run left" ]; then
   pass "a check behind dw go that does not finish within its limit is ended with what it started, named in go-report and warned about once"
 else
   fail "the checks behind dw go with an agent-desktop that never answers (exit $code): '$out'"
