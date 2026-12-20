@@ -2537,7 +2537,7 @@ run_prepared_step() {
 # an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
 # With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
-  local next_step=() has_step="" step_source="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
+  local next_step=() has_step="" step_source="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" owner=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -2594,8 +2594,15 @@ cmd_ask() {
   # dw go took over would else arm its step on that walkthrough's card (or open one there), and 次へ would run the step
   # there. Refused before any card or waiter is written (issue 185)
   if [ -n "$has_step" ] && walkthrough_of_another; then
-    printf 'dw wait-user: the walkthrough belongs to session "%s", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
-      "$(read_trimmed "$BRIDGE/owner")" >&2
+    owner=$(read_trimmed "$BRIDGE/owner")
+    # No session on file: dw go ran outside Claude Code (from Terminal, or scripts/dw-bench)
+    if [ -z "$owner" ]; then
+      printf '%s\n' 'dw wait-user: the walkthrough was started outside a Claude Code session: --then is not taken.' \
+        'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.' >&2
+    else
+      printf 'dw wait-user: the walkthrough belongs to session "%s", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
+        "$owner" >&2
+    fi
     return 2
   fi
   # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
