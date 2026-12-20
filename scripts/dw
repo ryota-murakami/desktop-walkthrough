@@ -686,7 +686,7 @@ state_has_session() {
 # Whether the Bridge of session $1 answers within 2 s: bridge/state.json naming the session, looked for 40 times 0.05 s
 # apart. The Bridge writes the file on its 600 ms tick once the HUD's heartbeat is there, so 2 s is that tick three
 # times over. Called by cmd_start for dw go when nothing names the session yet, and by go_rules_overdue (issue 174)
-bridge_answers() {
+wait_for_bridge() {
   local i
   for ((i = 0; i < 40; i++)); do
     state_has_session "$1" && return 0
@@ -6875,7 +6875,7 @@ go_report_overdue() {
 
 # dw go said "bridge loaded, wait for the rules" on a line of bridge/mod.log alone and wrote go-rules ("<generation>
 # <session id>"), but a session whose hooks are gone keeps its line there for days (issue 174). In that session's next
-# command, wait for the Bridge as dw go does (bridge_answers): one that names the session with rules: true hands the
+# command, wait for the Bridge as dw go does (wait_for_bridge): one that names the session with rules: true hands the
 # rules over, or tells the agent itself when it cannot. Else say once what rules_line says now. The file is taken by
 # rename first; one of another walkthrough goes without a word, also when a dw go or dw end comes during the wait, and
 # one of another session goes back (mv -n; the taken copy is removed after it). Called by go_notice
@@ -6887,7 +6887,7 @@ go_rules_overdue() {
   if [ -z "$generation" ] || [ "$generation" != "$current" ] || [ -z "$sid" ]; then rm -f "$claimed"; return 0; fi
   if [ "$sid" != "$(session_id)" ]; then mv -n "$claimed" "$DW_HOME/go-rules" 2>/dev/null; rm -f "$claimed"; return 0; fi
   rm -f "$claimed"
-  bridge_answers "$sid" && bridge=connected
+  wait_for_bridge "$sid" && bridge=connected
   # A dw go or dw end during the wait: this walkthrough is no longer the one to speak of
   current=""
   { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
@@ -7067,7 +7067,7 @@ cmd_start() {
     else
       # mod.log keeps the last 50 loads of all sessions, so a long session's Bridge may have no line there: it writes
       # state.json at its next tick (issue 174)
-      if [ -z "$bridge" ] && [ -n "$sid" ] && bridge_answers "$sid"; then bridge=connected; fi
+      if [ -z "$bridge" ] && [ -n "$sid" ] && wait_for_bridge "$sid"; then bridge=connected; fi
       rules_line "$bridge" "$sid"
     fi
     ime_line
