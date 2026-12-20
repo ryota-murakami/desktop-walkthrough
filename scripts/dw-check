@@ -1851,6 +1851,8 @@ prepared_wait_ms() {
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
 prepared_wait() {
   local action="$1" next="$scratch/step-$1" pid i id status backend elapsed=0
+  # A link a --local pair takes: a GitHub blob URL at a full commit
+  local prepared_blob="https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts"
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
   echo first > "$next/bridge/watch.gen"
@@ -1872,13 +1874,35 @@ fi
 if [ -f "$DW_HOME/fail" ]; then echo "dw: no such file" >&2; exit 1; fi
 STEP
   chmod +x "$next/scripts/dw"
+  # The meaning of a Pause, as dw pause wants it: a file that is there and not empty
+  printf '%s\n' 'この行で注文を保存します。' > "$next/meaning.md"
   # Arrange
   case "$action" in
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
-    clear|front|code)
+    clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
+      local-missing|planned-missing)
       local command=(front Safari)
-      [ "$action" != clear ] || command=(explain --clear)
-      [ "$action" != code ] || command=(note read.md --code a.ts:3 --in w-9)
+      case "$action" in
+        clear) command=(explain --clear) ;;
+        code) command=(note read.md --code a.ts:3 --in w-9) ;;
+        # Value: protects=issue 172: a step that cannot run as given is refused before its card opens, not after the
+        #   user read and pressed 次へ: a page or a Note whose file is not there, a page or a Note with no source at
+        #   all, a Pause whose place or meaning dw pause refuses, explain --progress (which shows no page), an option
+        #   whose value is missing, a --local pair whose file is not there and a --planned file that is not there;
+        #   fails_when=the card opens with such a step and the step fails, or shows nothing new, only at 次へ;
+        #   no_claim=a page or a Note on standard input, which has no file to look at, and the form of the other values
+        #   (--anchor, --width, --page), which the command itself checks at 次へ
+        explain-missing) command=(explain "$next/missing.md") ;;
+        note-missing) command=(note "$next/missing.md" --title 次) ;;
+        pause-place) command=(pause cart --at bad --title 保存 --meaning "$next/meaning.md") ;;
+        pause-meaning) command=(pause cart --at src/store.ts:42 --title 保存 --meaning "$next/missing.md") ;;
+        explain-none) command=(explain --title 次) ;;
+        note-none) command=(note --title 次) ;;
+        progress) command=(explain --progress) ;;
+        title-value) command=(note "one; two" --title) ;;
+        local-missing) command=(note "one; two" --local "$prepared_blob" "$next/missing.ts") ;;
+        planned-missing) command=(note "one; two" --step 二 --first --planned "$next/missing.txt") ;;
+      esac
       DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] && grep -q 'Fix:' "$next/out"
       return ;;
@@ -1888,7 +1912,7 @@ STEP
   local -x DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2
   local wait_for_press=(scripts/dw wait-user --read read --then)
   case "$action" in
-    note-heredoc|explain-pipe|title-dash|pause-input|stop-read) touch "$next/read-input" ;;
+    note-heredoc|explain-pipe|title-dash|pause-input|stop-read|explain-title) touch "$next/read-input" ;;
   esac
   case "$action" in
     note-heredoc)
@@ -1902,7 +1926,29 @@ NOTE
     title-dash)
       "${wait_for_press[@]}" note "a Note" --title - <<<"unrelated" >"$next/out" 2>&1 & ;;
     pause-input)
-      "${wait_for_press[@]}" pause demo <<<"unrelated" >"$next/out" 2>&1 & ;;
+      "${wait_for_press[@]}" pause demo --at src/store.ts:42 --title 保存 --meaning "$next/meaning.md" <<<"unrelated" >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: a word an option takes as its value is no option of the step: a Note titled --show, a
+    #   page titled --hide and a Pause titled --show are armed and run at 次へ with those words; fails_when=the words of
+    #   the step are looked through for --show, --hide and the other refused options with the values included, so such
+    #   a step is refused (exit 2); no_claim=what the step shows (a stand-in runs it)
+    title-option)
+      "${wait_for_press[@]}" note "one; two" --title --show >"$next/out" 2>&1 & ;;
+    explain-title)
+      printf '# A page' | "${wait_for_press[@]}" explain --title --hide - >"$next/out" 2>&1 & ;;
+    pause-title)
+      "${wait_for_press[@]}" pause cart --at src/store.ts:42 --title --show --meaning "$next/meaning.md" >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: a --local pair whose file is there is armed: the check of the pair refuses only what
+    #   dw note would refuse; fails_when=the check of a pair refuses a pair dw note takes (code_local_pair run without
+    #   its list of pairs, which set -u ends); no_claim=the Code preview the pair gives (a stand-in runs the step)
+    local-valid)
+      printf 'export const a = 1\n' > "$next/a.ts"
+      "${wait_for_press[@]}" note "one; two" --local "$prepared_blob" "$next/a.ts" >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: the check runs again at 次へ, before the step starts: a Note file that was there when
+    #   the card opened and is gone at the press does not become a Note that shows its name; fails_when=only the check
+    #   before the card runs, and dw note shows the path as its text; no_claim=a file removed after the step started
+    note-gone)
+      printf '# 次\n\n本文\n' > "$next/next.md"
+      "${wait_for_press[@]}" note "$next/next.md" --title 次 >"$next/out" 2>&1 & ;;
     stop-read)
       # Hold the writer open without sending text. The card must open before the first byte.
       mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
@@ -1921,6 +1967,7 @@ NOTE
     question) echo new > "$next/bridge/inbox.jsonl" ;;
     during|inbox|inbox-append|replaced-during|typing-during) touch "$next/hold" ;;
     failed) touch "$next/fail" ;;
+    note-gone) rm -f "$next/next.md" ;;
   esac
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
   # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
@@ -1967,6 +2014,15 @@ NOTE
     note-heredoc) [ "$status" = 0 ] && printf '%s\n' 'one; two' '  $three' | cmp -s - "$next/input" ;;
     explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" ;;
     title-dash|pause-input) [ "$status" = 0 ] && [ -f "$next/input" ] && [ ! -s "$next/input" ] ;;
+    title-option) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two\n--title\n--show' ] ;;
+    explain-title) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'explain\n--title\n--hide\n-' ] && [ "$(cat "$next/input")" = '# A page' ] ;;
+    pause-title)
+      [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' pause cart --at src/store.ts:42 --title --show --meaning "$next/meaning.md")" ] ;;
+    local-valid)
+      [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note "one; two" --local "$prepared_blob" "$next/a.ts")" ] ;;
+    note-gone)
+      [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -q "no such file: $next/next.md" "$next/out" &&
+        grep -q 'the --then step did not run' "$next/out" ;;
     stop-read)
       elapsed=$(prepared_wait_ms "$next")
       # gstack-timing-ok: 500 ms from Stop to the end of the wait is issue 80's own limit
@@ -1984,7 +2040,10 @@ NOTE
   esac
 }
 for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' \
-  'inbox-append 76' 'replaced-during 77' 'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130'; do
+  'inbox-append 76' 'replaced-during 77' 'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130' \
+  'explain-missing 2' 'note-missing 2' 'pause-place 2' 'pause-meaning 2' 'explain-none 2' 'note-none 2' 'progress 2' \
+  'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
+  'note-gone 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
