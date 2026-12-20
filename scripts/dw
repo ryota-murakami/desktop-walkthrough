@@ -5356,12 +5356,15 @@ code_title_shows() {
 # The digest of what the HUD's program is built from: the MD5 of HUD_SWIFTC_FLAGS and of what md5 -r prints for this
 # checkout's hud/*.swift inside hud/, so the flags and the files' names and contents count and the checkout's path does
 # not. The glob runs under LC_ALL=C: a UTF-8 locale sorts main.swift among the M names and C after every capital, which
-# gave two digests for one tree. The flags are joined by a space whatever IFS the caller has. Prints nothing when hud/
-# cannot be read. Called by hud_current and hud_build (issue 178)
+# gave two digests for one tree. The flags are joined by a space whatever IFS the caller has. Prints nothing, and fails,
+# when hud/ or one of its files cannot be read: md5 -r goes on past such a file and prints the others' lines alone.
+# Called by hud_current and hud_build (issue 178)
 hud_sources_digest() (
   LC_ALL=C
   IFS=' '
-  cd "$SKILL_DIR/hud" 2>/dev/null && { printf '%s\n' "${HUD_SWIFTC_FLAGS[*]}"; md5 -r -- *.swift; } | md5 -q
+  local sums
+  cd "$SKILL_DIR/hud" 2>/dev/null && sums=$(md5 -r -- *.swift) &&
+    printf '%s\n%s\n' "${HUD_SWIFTC_FLAGS[*]}" "$sums" | md5 -q
 )
 
 # Whether the HUD's program was built from this checkout's hud/*.swift. Sessions and checkouts on this Mac share one
