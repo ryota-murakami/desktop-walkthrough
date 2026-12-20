@@ -2114,8 +2114,13 @@ prepared_step_ended_by_force() {
     # Free for another dw: this call came without the explainer's lock
     if ( DW_LOCK_WAIT=0 hold_lock "$EXPLAIN/.dw-lock" 9 ) 2>/dev/null; then echo unlocked >> "$DW_HOME/matched"; else echo matched >> "$DW_HOME/matched"; fi
   }
+  # Words the check before the step takes (issue 172): a file that is there, and a Pause that dw pause takes
+  printf '# 次\n\n本文\n' > "$DW_HOME/x.md"
   # Act
-  run_prepared_step "$1" x.md
+  case "$1" in
+    pause) run_prepared_step pause s --at a.ts:3 --title 次 --meaning "$DW_HOME/x.md" ;;
+    *) run_prepared_step "$1" "$DW_HOME/x.md" ;;
+  esac
 }
 forced_ends=""
 for step_kind in explain pause note; do
@@ -5432,8 +5437,10 @@ forced_end_with_a_lock_held() {
   # shellcheck disable=SC2034
   SKILL_DIR="$DW_HOME/skill" prepared_input=/dev/null prepared_pid="" DW_WAIT_OWNER=x DW_WAIT_GENERATION=x DW_INBOX_BASE=0
   prepared_step_status() { looks=$((looks + 1)); [ "$looks" -lt 2 ] || return 130; }
+  # A page the check before the step takes (issue 172): a file that is there
+  printf '# 次\n\n本文\n' > "$DW_HOME/x.md"
   began=$(now_ms)
-  run_prepared_step explain x.md
+  run_prepared_step explain "$DW_HOME/x.md"
   ended=$(now_ms)
   kill "$holder" 2>/dev/null
   echo "took $((ended - began)) ms, mark $([ -e "$EXPLAIN/.recording" ] && echo kept || echo gone)"

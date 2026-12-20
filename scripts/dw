@@ -2362,30 +2362,80 @@ finish_prepared_step() {
   prepared_pid=""
 }
 
-# cmd_ask forwards input only for a Note or page whose source is "-". Like cmd_note and
-# cmd_explain, skip option values (including a title of "-") and use the last source.
-prepared_step_reads_stdin() {
-  local kind="$1" src=""
-  case "$kind" in note|explain) shift ;; *) return 1 ;; esac
-  while [ "$#" -gt 0 ]; do
+# Check a prepared step's own words: before its card opens (cmd_ask), and again at 次へ right before the step starts
+# (run_prepared_step). A step that cannot run as given is then said while the user has not read for it, and a file
+# gone since the card opened is no Note that shows its name (issue 172). The words are read as cmd_note and
+# cmd_explain read them: a word an option takes as its value is never an option or the source (a Note titled --show is
+# a Note). Refused: an option no prepared step takes (one that clears, rebuilds, hides, shows or reads progress, or a
+# second --then), an option with no value left, no source at all, a page's file that is not there, a Note's file that
+# is not there (a word that ends in .md and holds no white space: a Note's text may stand where its file would), a
+# --local pair that dw note or dw explain would refuse (code_local_pair), a --planned file that is not there, and a
+# Pause that dw pause refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the command.
+# Prints what to fix and returns 2. Sets the caller's step_source to the source the command reads last ("-": standard
+# input). The words come as the step's command takes them: KIND, then its arguments
+prepared_step_check() {
+  local kind="$1" words="$*" why=""
+  step_source=""
+  shift
+  # dw pause's own check, in a shell of its own: the values it reads stay there
+  if [ "$kind" = pause ]; then
+    ( name="" at="" title="" meaning="" first="" no_page=""; pause_args "$@" ) || return 2
+    return 0
+  fi
+  while [ "$#" -gt 0 ] && [ -z "$why" ]; do
     case "$kind:$1" in
-      note:--local|explain:--local) shift 2 || return 1 ;;
-      explain:--title|explain:--page|explain:--record) shift ;;
-      note:--title|note:--anchor|note:--width|note:--in|note:--match|note:--step|note:--replace|\
-        note:--place|note:--planned|note:--step-key|note:--step-expect) shift ;;
+      *:--local)
+        if [ "$#" -lt 3 ]; then
+          why="$1 needs a GitHub blob URL and a local file"
+        # The pair as the command reads it, in a shell of its own: its own line says what is wrong with it
+        elif ! ( code_locals=""; code_local_pair "$2" "$3" ); then
+          why="the --local pair above cannot be read"
+        else
+          shift 2
+        fi ;;
+      explain:--title|explain:--page|explain:--record|note:--title|note:--anchor|note:--width|note:--in|note:--match|\
+        note:--step|note:--replace|note:--place|note:--planned|note:--step-key|note:--step-expect)
+        if [ "$#" -lt 2 ]; then
+          why="$1 needs a value"
+        elif [ "$1" = --planned ] && [ ! -f "$2" ]; then
+          why="no such file: $2"
+        else
+          shift
+        fi ;;
       note:--keep|note:--first|explain:--replace|explain:--back) ;;
-      explain:--progress) return 1 ;;
-      *) src="$1" ;;
+      *:--clear|*:--clear-code|*:--rebuild|*:--hide|*:--show|*:--then|explain:--progress)
+        printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$words" >&2
+        return 2 ;;
+      *) step_source="$1" ;;
     esac
-    shift || return 1
+    [ -n "$why" ] || shift
   done
-  [ "$src" = - ]
+  if [ -z "$why" ]; then
+    if [ -z "$step_source" ]; then
+      why="no source: neither its text, a file nor -"
+    elif [ "$step_source" != - ] && [ ! -f "$step_source" ]; then
+      # A page's source is a file. A Note's source is its text unless it is one word that ends in .md
+      case "$kind:$step_source" in
+        explain:*) why="no such file: $step_source" ;;
+        note:*[[:space:]]*) ;;
+        note:*.md) why="no such file: $step_source" ;;
+      esac
+    fi
+  fi
+  [ -n "$why" ] || return 0
+  printf "dw wait-user: --then %s cannot run as given: %s.\nFix: correct the step, or give its text inline: --then %s - <<'MD'.\n" "$kind" "$why" "$kind" >&2
+  return 2
 }
 
 # Pass argv directly to one dw command. The parent's baseline predates even a very fast reply.
 run_prepared_step() {
-  local result=0
+  local result=0 step_source=""
   prepared_step_status || { prepared_step_error "$?"; return $?; }
+  # The step's words once more, right before it starts: a file gone since the card opened is said, not shown as text
+  if ! prepared_step_check "$@"; then
+    echo '✗ it cannot run as given (above): the --then step did not run.' >&2
+    return 2
+  fi
   # Bash gives a background job /dev/null by default. Only the cancellable child reads a supplied stream.
   DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
     perl -MPOSIX -e 'POSIX::setpgid(0,0) == 0 or die $!; exec @ARGV or die $!' "$SKILL_DIR/scripts/dw" "$@" < "$prepared_input" &
@@ -2419,7 +2469,7 @@ run_prepared_step() {
 # an ordinary question stays on the HUD for --wait. A demonstration request ends with its waiter.
 # With --until-answered (for a background task) the wait has no limit of its own.
 cmd_ask() {
-  local next_step=() has_step="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
+  local next_step=() has_step="" step_source="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
   local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
@@ -2444,15 +2494,13 @@ cmd_ask() {
           echo 'dw wait-user: --then note cannot open code. Fix: after the wait, run dw act before dw note --code.' >&2
           return 2
         fi
-        local flag
-        for flag in "$@"; do
-          case "$flag" in --clear|--clear-code|--rebuild|--hide|--show|--then) has_step="" ;; esac
-        done
         if [ -z "$has_step" ]; then
           printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$*" >&2
           return 2
         fi
-        if prepared_step_reads_stdin "$@"; then
+        # The step's own words, before the card opens: a step that cannot run as given is said now (issue 172)
+        prepared_step_check "$@" || return 2
+        if [ "$step_source" = - ]; then
           # A background process group must never try to read from the user's terminal.
           if [ -t 0 ]; then
             echo "dw wait-user: --then $1 - needs redirected input. Fix: use a pipe, a heredoc or a Markdown file." >&2
@@ -6578,11 +6626,12 @@ pause_place() {
   return 4
 }
 
-# A frontend step may stop in another watched session. Use the paused session, and
-# check the receipt for this Note alone. The folded rows and horizontal scrolling do not count.
-cmd_pause() {
-  local name="${1:-}" at="" title="" meaning="" first="" no_page="" result paused place status=0
-  local pause_note_id="" pause_expected=""
+# Read the arguments of dw pause into the caller's name, at, title, meaning, first and no_page, and check them before
+# anything is asked of the IDE: status 2, with the line that says what to fix, for arguments dw pause cannot run with.
+# One check for both of its callers: cmd_pause, and prepared_step_check for a --then pause before its card opens
+# (issue 172)
+pause_args() {
+  name="${1:-}"
   [ "$#" = 0 ] || shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -6604,6 +6653,14 @@ cmd_pause() {
     echo "dw pause: invalid place ($at) or empty meaning file ($meaning). Fix: check --at <file>:<line> and --meaning <file>." >&2
     return 2
   fi
+}
+
+# A frontend step may stop in another watched session. Use the paused session, and
+# check the receipt for this Note alone. The folded rows and horizontal scrolling do not count.
+cmd_pause() {
+  local name="" at="" title="" meaning="" first="" no_page="" result paused place status=0
+  local pause_note_id="" pause_expected=""
+  pause_args "$@" || return $?
   gate
   [ -n "$first" ] || debug_resume "$name" || return $?
   result=$(debug_wait_sliced --json) || status=$?
