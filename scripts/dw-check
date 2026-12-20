@@ -10880,6 +10880,45 @@ else
 fi
 rm -rf "$bench_records"
 
+# Value (PR 195's review, the bench's copy): protects=issue 178: scripts/dw-bench copies the machine's HUD program into
+#   its own state folder so that its dw takes it when the program's digest is this checkout's, and builds again when the
+#   digest is missing or another checkout's;
+#   fails_when=the copy leaves the digest behind (every bench run builds the HUD, about 30 s), or writes one of its own,
+#   so the bench's dw takes a program built from other sources;
+#   why_new=the digest cases call hud_build and hud_current and never the bench's copy; seam=the bench's own
+#   copy_hud_program, cut out of scripts/dw-bench, on scratch state folders with a stand-in program, then dw's own
+#   hud_current on the bench's folder; no_claim=a build that runs while the bench copies
+# Arrange: the machine's state folder three times: a program with this checkout's digest, with none, with another's
+bench_copy="$scratch/bench-copy"
+mkdir -p "$bench_copy"
+sed -n '/^copy_hud_program() {$/,/^}$/p' scripts/dw-bench > "$bench_copy/copy"
+bench_taken=""
+for machine in this none other; do
+  mkdir -p "$bench_copy/$machine/bin"
+  printf '#!/bin/bash\n' > "$bench_copy/$machine/bin/StatusHUD"
+  chmod +x "$bench_copy/$machine/bin/StatusHUD"
+  case "$machine" in
+    this) in_dw hud_sources_digest; printf '%s\n' "$out" > "$bench_copy/$machine/bin/StatusHUD.sources" ;;
+    other) printf 'another checkout\n' > "$bench_copy/$machine/bin/StatusHUD.sources" ;;
+  esac
+  # Act: the bench's copy into a state folder of its own, then what the bench's dw decides there
+  (
+    DW_HOME="$bench_copy/bench-$machine"
+    # shellcheck source=/dev/null
+    source "$bench_copy/copy"
+    copy_hud_program "$bench_copy/$machine"
+  )
+  DW_HOME="$bench_copy/bench-$machine" in_dw hud_current
+  bench_taken="$bench_taken$machine: $([ "$code" = 0 ] && echo taken || echo 'built again')|"
+done
+# Assert
+if [ "$bench_taken" = "this: taken|none: built again|other: built again|" ]; then
+  pass "scripts/dw-bench takes the machine's HUD program when its digest is this checkout's, and builds again when the digest is missing or another checkout's"
+else
+  fail "the bench's copy of the HUD program: $bench_taken"
+fi
+rm -rf "$bench_copy"
+
 # Value: protects=issue 80: each session waits for its own question to leave the Mirror;
 #   fails_when=an old question or an incomplete send starts the wait for a reply;
 #   seam=the bench's two input modes with a stand-in for the click; no_claim=keyboard delivery
