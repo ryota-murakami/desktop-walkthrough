@@ -2027,7 +2027,7 @@ STEP
   case "$action" in
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
-      local-missing|planned-missing|note-space-missing)
+      local-missing|planned-missing|note-space-missing|title-empty)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2035,8 +2035,9 @@ STEP
         # Value: protects=issue 172: a step that cannot run as given is refused before its card opens, not after the
         #   user read and pressed 次へ: a page or a Note whose file is not there (also a Note's file in a folder whose
         #   name holds a space, as a Record's folder does), a page or a Note with no source at all, a Pause whose place
-        #   or meaning dw pause refuses, explain --progress (which shows no page), an option whose value is missing, a
-        #   --local pair whose file is not there and a --planned file that is not there;
+        #   or meaning dw pause refuses, explain --progress (which shows no page), an option whose value is missing or
+        #   empty (dw note and dw explain refuse both), a --local pair whose file is not there and a --planned file that
+        #   is not there;
         #   fails_when=the card opens with such a step and the step fails, or shows nothing new, only at 次へ;
         #   no_claim=a page or a Note on standard input, which has no file to look at, and the form of the other values
         #   (--anchor, --width, --page), which the command itself checks at 次へ
@@ -2049,6 +2050,7 @@ STEP
         note-none) command=(note --title 次) ;;
         progress) command=(explain --progress) ;;
         title-value) command=(note "one; two" --title) ;;
+        title-empty) command=(note "one; two" --title "") ;;
         local-missing) command=(note "one; two" --local "$prepared_blob" "$next/missing.ts") ;;
         planned-missing) command=(note "one; two" --step 二 --first --planned "$next/missing.txt") ;;
       esac
@@ -2208,7 +2210,7 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'inbox-append 76' 'replaced-during 77' 'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130' \
   'explain-missing 2' 'note-missing 2' 'pause-place 2' 'pause-meaning 2' 'explain-none 2' 'note-none 2' 'progress 2' \
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
-  'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2'; do
+  'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
