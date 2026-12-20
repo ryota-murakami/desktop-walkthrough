@@ -2028,7 +2028,7 @@ STEP
   case "$action" in
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
-      local-missing|planned-missing|note-space-missing|title-empty)
+      local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2052,11 +2052,27 @@ STEP
         progress) command=(explain --progress) ;;
         title-value) command=(note "one; two" --title) ;;
         title-empty) command=(note "one; two" --title "") ;;
+        explain-title-empty) command=(explain - --title "") ;;
         local-missing) command=(note "one; two" --local "$prepared_blob" "$next/missing.ts") ;;
         planned-missing) command=(note "one; two" --step 二 --first --planned "$next/missing.txt") ;;
       esac
       DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
-      [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] && grep -q 'Fix:' "$next/out"
+      [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
+      # Value: protects=issue 172: the Fix line before the card offers the step's text inline only for a refusal of its
+      #   source (none, or its file is not there); a refusal of another of its words (an option's value, a --local
+      #   pair, a --planned file) tells the agent to correct the step;
+      #   fails_when=every refusal offers the text inline, which changes nothing for those words, or a refused source
+      #   gets no offer of its text inline;
+      #   no_claim=the Fix lines of dw pause and of an option no prepared step takes, which say their own
+      case "$action" in
+        explain-missing|explain-none)
+          grep -qxF "Fix: correct the step, or give its text inline: --then explain - <<'MD'." "$next/out" ;;
+        note-missing|note-space-missing|note-none)
+          grep -qxF "Fix: correct the step, or give its text inline: --then note - <<'MD'." "$next/out" ;;
+        title-value|title-empty|explain-title-empty|local-missing|planned-missing)
+          grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
+        *) grep -q 'Fix:' "$next/out" ;;
+      esac
       return ;;
   esac
   # A stub child shares scripts/tools but has no way to touch a real HUD.
@@ -2225,7 +2241,7 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'inbox-append 76' 'replaced-during 77' 'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130' \
   'explain-missing 2' 'note-missing 2' 'pause-place 2' 'pause-meaning 2' 'explain-none 2' 'note-none 2' 'progress 2' \
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
-  'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2'; do
+  'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
