@@ -159,8 +159,11 @@ ssh() { "$SSH_BIN" "$@"; }
 DW_HOME="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
 BRIDGE="$DW_HOME/bridge"
 HUD_BIN="$DW_HOME/bin/StatusHUD"
-# The digest of the hud/*.swift the program was built from: hud_build writes it, hud_current reads it (issue 178)
+# The digest of the swiftc flags and the hud/*.swift the program was built from: hud_build writes it, hud_current reads
+# it (issue 178)
 HUD_SOURCES="$HUD_BIN.sources"
+# swiftc's flags for the program. They count in its digest, so a dw with another target or flag builds it again
+HUD_SWIFTC_FLAGS=(-O -target arm64-apple-macos26.0 -swift-version 5)
 # Explainer pages (pages/NNN.html + .md, index.json) and the libraries that render them (vendor/)
 EXPLAIN="$DW_HOME/explain"
 # Records: one folder per walkthrough under the skill's own config folder. A record outlives the
@@ -5350,13 +5353,13 @@ code_title_shows() {
   return 1
 }
 
-# The digest of this checkout's hud/*.swift: the MD5 of what md5 -r prints for them inside hud/, so the files' names and
-# contents count and the checkout's path does not. The glob runs under LC_ALL=C: a UTF-8 locale sorts main.swift among
-# the M names and C after every capital, which gave two digests for one tree. Prints nothing when hud/ cannot be read.
-# Called by hud_current and hud_build (issue 178)
+# The digest of what the HUD's program is built from: the MD5 of HUD_SWIFTC_FLAGS and of what md5 -r prints for this
+# checkout's hud/*.swift inside hud/, so the flags and the files' names and contents count and the checkout's path does
+# not. The glob runs under LC_ALL=C: a UTF-8 locale sorts main.swift among the M names and C after every capital, which
+# gave two digests for one tree. Prints nothing when hud/ cannot be read. Called by hud_current and hud_build (issue 178)
 hud_sources_digest() (
   LC_ALL=C
-  cd "$SKILL_DIR/hud" 2>/dev/null && md5 -r -- *.swift | md5 -q
+  cd "$SKILL_DIR/hud" 2>/dev/null && { printf '%s\n' "${HUD_SWIFTC_FLAGS[*]}"; md5 -r -- *.swift; } | md5 -q
 )
 
 # Whether the HUD's program was built from this checkout's hud/*.swift. Sessions and checkouts on this Mac share one
@@ -5393,7 +5396,7 @@ hud_build() (
     printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
     return 3
   fi
-  if ! swiftc -O -target arm64-apple-macos26.0 -swift-version 5 "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
+  if ! swiftc "${HUD_SWIFTC_FLAGS[@]}" "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
      ! { rm -f "$HUD_SOURCES"; mv -f "$part" "$HUD_BIN"; } 2>>"$log"; then
     { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
     printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2

@@ -594,6 +594,37 @@ else
   fail "a HUD build with a folder where its digest goes (exit $code): $out"
 fi
 
+# Value: protects=issue 178: the HUD's program is built again when swiftc's flags change, as for a dw with another target
+#   (main moved from macos15.0 to macos26.0), though no file of hud/*.swift changed;
+#   fails_when=the digest covers hud/*.swift alone, and the program built with the old flags runs until a source changes;
+#   why_new=the cases above change the sources only; seam=HUD_SWIFTC_FLAGS set to another target between two builds,
+#   and a swiftc of the case's own that writes the target it is given; no_claim=what the real compiler builds for it
+build_per_flags() {
+  swiftc() {
+    local previous='' argument
+    for argument in "$@"; do
+      [ "$previous" != -target ] || printf '%s\n' "$argument" >> "$DW_HOME/builds"
+      previous=$argument
+    done
+    printf 'built' > "${!#}"
+    chmod +x "${!#}"
+  }
+  hud_build 2>/dev/null || return 1
+  # Act: the same sources with the flags of a later dw, twice. Read by dw's hud_build, sourced by in_dw
+  # shellcheck disable=SC2034
+  HUD_SWIFTC_FLAGS=(-O -target arm64-apple-macos27.0 -swift-version 5)
+  hud_build 2>/dev/null || return 1
+  hud_build 2>/dev/null || return 1
+  tr '\n' ' ' < "$DW_HOME/builds"
+}
+DW_HOME="$scratch/build-per-flags" in_dw build_per_flags
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "arm64-apple-macos26.0 arm64-apple-macos27.0 " ]; then
+  pass "dw builds the HUD again when swiftc's flags change, though no file of hud/*.swift changed, and once for them"
+else
+  fail "the HUD's program across two sets of swiftc flags (exit $code): '$out', expected 'arm64-apple-macos26.0 arm64-apple-macos27.0 '"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session;
