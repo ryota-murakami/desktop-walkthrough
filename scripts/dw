@@ -2391,10 +2391,11 @@ finish_prepared_step() {
 # gone since the card opened is no Note that shows its name (issue 172). The words are read as cmd_note and
 # cmd_explain read them: a word an option takes as its value is never an option or the source (a Note titled --show is
 # a Note). Refused: an option no prepared step takes (one that clears, rebuilds, hides, shows or reads progress, or a
-# second --then), an option with no value left, no source at all, a page's file that is not there, a Note's file that
-# is not there (one line that ends in .md, spaces or not: a Note's text may stand where its file would), a
-# --local pair that dw note or dw explain would refuse (code_local_pair), a --planned file that is not there, and a
-# Pause that dw pause refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the command.
+# second --then), an option with no value left or an empty one, no source at all, a page's file that is not there, a
+# Note's file that is not there (one line that ends in .md, spaces or not: a Note's text may stand where its file
+# would), a --local pair that dw note or dw explain would refuse (code_local_pair), a --planned file that is not there,
+# and a Pause that dw pause refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the
+# command.
 # Prints what to fix and returns 2. Sets the caller's step_source to the source the command reads last ("-": standard
 # input). The words come as the step's command takes them: KIND, then its arguments
 prepared_step_check() {
@@ -2419,7 +2420,8 @@ prepared_step_check() {
         fi ;;
       explain:--title|explain:--page|explain:--record|note:--title|note:--anchor|note:--width|note:--in|note:--match|\
         note:--step|note:--replace|note:--place|note:--planned|note:--step-key|note:--step-expect)
-        if [ "$#" -lt 2 ]; then
+        # The commands refuse an empty value too (${2:?…})
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then
           why="$1 needs a value"
         elif [ "$1" = --planned ] && [ ! -f "$2" ]; then
           why="no such file: $2"
