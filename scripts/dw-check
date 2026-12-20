@@ -2001,6 +2001,59 @@ else
   fail "a step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
 fi
 
+# Value: protects=issue 185: a new card that cannot keep its Note's file does not go out, and the card that stays open
+#   keeps what it had: its used Playground mark, so a step armed again on it still waits for the agent at 次へ, and its
+#   kept file;
+#   fails_when=cmd_ask removes the open card's marks and kept file before it keeps the new card's: the new card fails,
+#   the open card stays on screen with neither, and 次へ runs a step armed again on it without the check of the setup
+#   (CodeRabbit's review of #198);
+#   why_new=in the cases above every new card goes out;
+#   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: card-a open, with
+#   the used mark and the kept file a message after Playground leaves; a new --read card with a Note's file whose kept
+#   line cannot be written (a folder where it is written first); then --wait --then on card-a, and a press;
+#   no_claim=a new card whose own rename fails, after the marks went (the window main has too)
+new_card_cannot_keep_its_file() {
+  local polls=0 first second
+  # Arrange: run only a stand-in child, and make this process the live HUD of card-a, which the user took to
+  # Playground and came back from with a message
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts" "$BRIDGE"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  printf '%s\n' '{"id": "card-a", "text": "読んでください", "ok": "次へ", "no": "", "read": true}' > "$DW_HOME/ask.json"
+  printf 'card-a %s' "$(date +%s)" > "$DW_HOME/ask-playground-used"
+  printf 'card-a %s' "$DW_HOME/older.txt" > "$DW_HOME/ask-step-file"
+  printf '# 次\n' > "$DW_HOME/next.txt"
+  sleep() {
+    if [ "$1" != 0.1 ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$polls" in
+      1) answer_card "$DW_HOME" ok ;;
+      2|3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the press
+    esac
+  }
+  # Act: a new card whose Note's file cannot be kept with it (its line is written under this name first)
+  mkdir "$DW_HOME/ask-step-file.$$"
+  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note "$DW_HOME/next.txt" ); first=$?
+  rmdir "$DW_HOME/ask-step-file.$$"
+  echo "after the new card: $(jq -r .id "$DW_HOME/ask.json" 2>/dev/null) | used: $(cat "$DW_HOME/ask-playground-used" 2>/dev/null | cut -d' ' -f1) | kept: $(cat "$DW_HOME/ask-step-file" 2>/dev/null)"
+  # Act: the agent arms the step again on the card that stayed open, and 次へ comes
+  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note "$DW_HOME/next.txt" ); second=$?
+  echo "first=$first second=$second"
+}
+cannot_keep_home="$scratch/new-card-cannot-keep"
+DW_HOME="$cannot_keep_home" in_dw new_card_cannot_keep_its_file
+# Assert: the new card failed and card-a kept its mark and its file; armed again, its step did not run at 次へ
+if [[ "$out" == *"first=1 second=0"* ]] &&
+   [[ "$out" == *"after the new card: card-a | used: card-a | kept: card-a $cannot_keep_home/older.txt"* ]] &&
+   [[ "$out" == *"↩ Playground came first: the --then step did not run."* ]] && [ ! -e "$cannot_keep_home/received" ]; then
+  pass "a new card that cannot keep its Note's file leaves the open card its Playground mark and kept file, and a step armed again on it waits at 次へ"
+else
+  fail "a new card that cannot keep its Note's file (exit $code): $out | received: $(cat "$cannot_keep_home/received" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: a press of 次へ, which takes ask.json away by rename, is never read as another card;
 #   fails_when=the wait looks at ask.json twice (there, then read): a rename between the two looks answers 77 and
 #   the prepared step of the card just pressed does not run; why_new=the rows below change the files between polls,
