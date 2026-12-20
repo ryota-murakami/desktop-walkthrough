@@ -2289,13 +2289,27 @@ ask_holds_another() {
   return 0
 }
 
+# True while bridge/owner names another session than this call's (CLAUDE_CODE_SESSION_ID, compared byte for byte, so
+# a walkthrough started with no session id takes a call with none): another session's dw go took the walkthrough
+# over. No owner on file (no walkthrough, or after dw end) is no other session. Read with the shell alone, as the wait
+# of a prepared step asks it at every look (issue 185). Called by cmd_ask before it arms a --then step, and by
+# prepared_step_status
+walkthrough_of_another() {
+  local owner=""
+  [ -f "$BRIDGE/owner" ] || return 1
+  { IFS= read -r owner < "$BRIDGE/owner"; } 2>/dev/null || true
+  [ "${owner%$'\r'}" != "${CLAUDE_CODE_SESSION_ID:-}" ]
+}
+
 # The waiter owns a prepared step only while the same walkthrough and card own the wait.
 # A press removes ask.json. The waiter line survives that press, but not a replacement card.
+# The walkthrough's owner is read at every look too: another session's dw go writes its generation a moment before its
+# own name (cmd_start), so a wait can hold the new generation beside the old owner's name (issue 185)
 prepared_step_status() {
   local owner="" generation=""
   { IFS= read -r owner < "$DW_HOME/ask-waiter"; } 2>/dev/null || true
   { IFS= read -r generation < "$BRIDGE/watch.gen"; } 2>/dev/null || true
-  if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] ||
+  if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] || walkthrough_of_another ||
      ask_holds_another "${owner#* }"; then return 77; fi
   stop_on && return 130
   # A Draft alone leaves the card waiting. Check typing at the press, before starting the child and while it runs.
@@ -2540,6 +2554,14 @@ cmd_ask() {
   # the HUD (読んでいます, Playground, a question) ends the wait and leaves the card: --wait arms the step on it again
   if [ -n "$has_step" ] && [ "$reading" != true ] && [ "$text" != --wait ]; then
     echo "dw wait-user: --then needs a reading card. Fix: use --read before --then, or --wait for the card that is open." >&2
+    return 2
+  fi
+  # A prepared step runs on the walkthrough of the session that owns it: a session whose walkthrough another session's
+  # dw go took over would else arm its step on that walkthrough's card (or open one there), and 次へ would run the step
+  # there. Refused before any card or waiter is written (issue 185)
+  if [ -n "$has_step" ] && walkthrough_of_another; then
+    printf 'dw wait-user: the walkthrough belongs to session "%s", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
+      "$(read_trimmed "$BRIDGE/owner")" >&2
     return 2
   fi
   # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
