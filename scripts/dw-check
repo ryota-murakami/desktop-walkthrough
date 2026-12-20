@@ -2027,20 +2027,22 @@ STEP
   case "$action" in
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
-      local-missing|planned-missing)
+      local-missing|planned-missing|note-space-missing)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
         code) command=(note read.md --code a.ts:3 --in w-9) ;;
         # Value: protects=issue 172: a step that cannot run as given is refused before its card opens, not after the
-        #   user read and pressed 次へ: a page or a Note whose file is not there, a page or a Note with no source at
-        #   all, a Pause whose place or meaning dw pause refuses, explain --progress (which shows no page), an option
-        #   whose value is missing, a --local pair whose file is not there and a --planned file that is not there;
+        #   user read and pressed 次へ: a page or a Note whose file is not there (also a Note's file in a folder whose
+        #   name holds a space, as a Record's folder does), a page or a Note with no source at all, a Pause whose place
+        #   or meaning dw pause refuses, explain --progress (which shows no page), an option whose value is missing, a
+        #   --local pair whose file is not there and a --planned file that is not there;
         #   fails_when=the card opens with such a step and the step fails, or shows nothing new, only at 次へ;
         #   no_claim=a page or a Note on standard input, which has no file to look at, and the form of the other values
         #   (--anchor, --width, --page), which the command itself checks at 次へ
         explain-missing) command=(explain "$next/missing.md") ;;
         note-missing) command=(note "$next/missing.md" --title 次) ;;
+        note-space-missing) command=(note "$next/My Notes/next.md" --title 次) ;;
         pause-place) command=(pause cart --at bad --title 保存 --meaning "$next/meaning.md") ;;
         pause-meaning) command=(pause cart --at src/store.ts:42 --title 保存 --meaning "$next/missing.md") ;;
         explain-none) command=(explain --title 次) ;;
@@ -2096,6 +2098,16 @@ NOTE
     note-gone)
       printf '# 次\n\n本文\n' > "$next/next.md"
       "${wait_for_press[@]}" note "$next/next.md" --title 次 >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 172: a Note's file is a file whatever its path holds: drafts are kept in a Record's
+    #   folder, whose name holds spaces. One that is there is armed and runs at 次へ with its path, one that is not is
+    #   refused before the card (note-space-missing, above), and one gone by 次へ does not run;
+    #   fails_when=a path with white space is taken for the Note's text: the card opens on a file that is not there,
+    #   and dw note shows the path as the Note at 次へ;
+    #   no_claim=a Note's text of one line that ends in .md, which is taken for its file (it goes on standard input)
+    note-space|note-space-gone)
+      mkdir -p "$next/My Notes"
+      printf '# 次\n\n本文\n' > "$next/My Notes/next.md"
+      "${wait_for_press[@]}" note "$next/My Notes/next.md" --title 次 >"$next/out" 2>&1 & ;;
     stop-read)
       # Hold the writer open without sending text. The card must open before the first byte.
       mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
@@ -2115,6 +2127,7 @@ NOTE
     during|inbox|inbox-append|replaced-during|typing-during) touch "$next/hold" ;;
     failed) touch "$next/fail" ;;
     note-gone) rm -f "$next/next.md" ;;
+    note-space-gone) rm -f "$next/My Notes/next.md" ;;
   esac
   printf '%s ok\n' "$id" > "$next/ask-answer.$id"
   # Value: protects=issue 80: Stop ends the step within 500 ms and an intervening inbox message prevents publication;
@@ -2170,6 +2183,11 @@ NOTE
     note-gone)
       [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -q "no such file: $next/next.md" "$next/out" &&
         grep -q 'the --then step did not run' "$next/out" ;;
+    note-space)
+      [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note "$next/My Notes/next.md" --title 次)" ] ;;
+    note-space-gone)
+      [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/My Notes/next.md" "$next/out" &&
+        grep -q 'the --then step did not run' "$next/out" ;;
     stop-read)
       elapsed=$(prepared_wait_ms "$next")
       # gstack-timing-ok: 500 ms from Stop to the end of the wait is issue 80's own limit
@@ -2190,7 +2208,7 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'inbox-append 76' 'replaced-during 77' 'typing-during 75' 'note-heredoc 0' 'explain-pipe 0' 'title-dash 0' 'pause-input 0' 'stop-read 130' \
   'explain-missing 2' 'note-missing 2' 'pause-place 2' 'pause-meaning 2' 'explain-none 2' 'note-none 2' 'progress 2' \
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
-  'note-gone 2'; do
+  'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
