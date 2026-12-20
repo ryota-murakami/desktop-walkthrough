@@ -565,8 +565,14 @@
   },
   {
     "id": "prepared-pause",
-    "good": "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-    "bad": "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart"
+    "good": [
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nI would run this as a background task with nothing after it (no `echo`), so the task's own exit status is the answer. 次へ then starts the Pause by itself, without taking the Mac and without a turn of mine, and I end my turn once it is running. I leave out `--no-page` because the user chose pages, and `--first` because cart should resume."
+    ],
+    "bad": [
+      "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first"
+    ]
   },
   {
     "id": "pause",
