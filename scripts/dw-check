@@ -1044,6 +1044,103 @@ else
   fail "the ime line of dw go: with an input method '$go_with_ime', with a layout exit $code: $out"
 fi
 
+# Value: protects=issue 181: dw go reads the input method (defaults) after it lets bridge.lock go, and prints the same
+#   lines in the same order; fails_when=the read runs while dw go holds bridge.lock (every dw end, dw step and check
+#   behind dw go waits for it), or the ime: line moves among dw go's lines;
+#   seam=cmd_go with start_stand_ins and a defaults of the case's own that tries bridge.lock without waiting and names
+#   an input method; no_claim=how long the real read takes (8 to 10 ms on this Mac)
+go_reads_ime_after_lock() {
+  doctor_tools() { :; }
+  go_checks() { :; }
+  defaults() {
+    perl -MFcntl=:flock -e 'open(my $f, "+<", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1' "$BRIDGE/bridge.lock" \
+      && echo free >> "$DW_HOME/lock-at-defaults" || echo held >> "$DW_HOME/lock-at-defaults"
+    [ "$1" = read ] && printf '%s\n' "$2: \"Bundle ID\" = \"com.apple.inputmethod.Kotoeri.RomajiTyping\";"
+  }
+  cmd_go ime-after > "$DW_HOME/go-out" 2> /dev/null
+  printf '%s|%s|%s' "$?" "$(cat "$DW_HOME/lock-at-defaults")" "$(cut -d: -f1 "$DW_HOME/go-out" | tr '\n' ',')"
+}
+DW_HOME="$scratch/go-ime-lock" DW_CONFIG="$scratch/go-ime-lock-config" in_dw start_stand_ins go_reads_ime_after_lock
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|free|hud,record,new,owner,session,rules,ime,checks," ]; then
+  pass "dw go reads the input method once bridge.lock is free, and prints its lines in the same order"
+else
+  fail "dw go's input method read (exit $code): '$out'"
+fi
+
+# Value: protects=issue 193: the look before a command costs one program (date) while the checks behind dw go have
+#   not written their report, and dw go's wait for a Bridge that never answers runs one program for its 2 s;
+#   fails_when=go_report_overdue takes go-checks by rename at every command (mv, date, mv -n and rm: about 15 ms a
+#   command on this Mac), or each of the 40 looks for the Bridge starts jq and /bin/sleep (81 programs, 2.4 s for 2 s);
+#   seam=a PATH whose first folder logs each program dw starts by name, before dw's tools are read, and a sleep that
+#   sleeps; no_claim=the time each program takes (the harness of issue 193 measures it)
+looks_count_programs() {
+  local real name
+  sleep() { command sleep "$@"; }
+  export CLAUDE_CODE_SESSION_ID=sess-looks
+  mkdir -p "$BRIDGE"
+  printf 'gen-looks\n' > "$BRIDGE/watch.gen"
+  # Act: a command of the session that ran dw go, the report not written yet
+  printf 'gen-looks %s sess-looks\n' "$(date +%s)" > "$DW_HOME/go-checks"
+  : > "$DW_HOME/programs"
+  go_notice say 2>/dev/null
+  printf '%s|' "$(sort "$DW_HOME/programs" | uniq -c | awk '{ printf "%s %s ", $2, $1 }')"
+  # Act: the wait for a Bridge that never answers
+  : > "$DW_HOME/programs"
+  wait_for_bridge sess-looks > /dev/null
+  printf '%s' "$(sort "$DW_HOME/programs" | uniq -c | awk '{ printf "%s %s ", $2, $1 }')"
+}
+looks_bin="$scratch/looks-bin"
+mkdir -p "$looks_bin"
+for looked in mv date rm jq sleep perl cat sed awk tr; do
+  real=$(command -v "$looked")
+  printf '#!/bin/bash\necho %s >> "$DW_HOME/programs"\nexec %s "$@"\n' "$looked" "$real" > "$looks_bin/$looked"
+  chmod +x "$looks_bin/$looked"
+done
+PATH="$looks_bin:$PATH" DW_HOME="$scratch/looks-count" in_dw looks_count_programs
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "date 1 |perl 1 " ]; then
+  pass "the look before a command runs one program while dw go's report is due, and the wait for a Bridge one in all"
+else
+  fail "the programs of the looks before a command (exit $code): '$out'"
+fi
+
+# Value: protects=issue 210: a command of another session that looks at go-notice leaves it where it is: the session
+#   that ran dw go says the warning meanwhile; fails_when=go_notice takes the file by rename before it reads whose it
+#   is, so a command of the owning session that comes in that moment finds nothing (and a dw end then drops it);
+#   seam=go_notice of another session stopped right after it takes the file (a mv of the case's own), the owning
+#   session's go_notice in that moment; no_claim=none beyond protects
+notice_looked_at_by_another() {
+  local other i
+  mkdir -p "$BRIDGE"
+  printf 'gen-notice\n' > "$BRIDGE/watch.gen"
+  printf 'gen-notice sess-owner\n✗ dw doctor did not finish within 15 s\n' > "$DW_HOME/go-notice"
+  # Act: another session's command, stopped right after it took the notice
+  (
+    export CLAUDE_CODE_SESSION_ID=sess-other
+    mv() {
+      command mv "$@"
+      [ "$1" != "$DW_HOME/go-notice" ] && return 0
+      touch "$DW_HOME/other-took"
+      for ((i = 0; i < 200; i++)); do [ -e "$DW_HOME/other-may-go" ] && break; command sleep 0.05; done
+    }
+    go_notice say 2>/dev/null
+  ) &
+  other=$!
+  for ((i = 0; i < 200; i++)); do [ -e "$DW_HOME/other-took" ] || ! kill -0 "$other" 2>/dev/null && break; command sleep 0.05; done
+  CLAUDE_CODE_SESSION_ID=sess-owner go_notice say 2> "$DW_HOME/owner-heard"
+  touch "$DW_HOME/other-may-go"
+  wait "$other"
+  printf '%s' "$(cat "$DW_HOME/owner-heard")"
+}
+DW_HOME="$scratch/notice-other" in_dw notice_looked_at_by_another
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "⚠ from dw go: ✗ dw doctor did not finish within 15 s. Fix: run dw doctor." ]; then
+  pass "a command of another session leaves go-notice where it is, and the session that ran dw go says the warning"
+else
+  fail "go-notice looked at by another session (exit $code): '$out'"
+fi
+
 # A sleep that adds up the seconds it is asked for in $DW_HOME/slept and, once they reach DW_CHECK_BRIDGE_AT, writes the
 # Bridge's state.json for session DW_CHECK_SID with rules: true, as a Bridge does on its 600 ms tick once the HUD's
 # heartbeat is there (in_dw's sleep does nothing, so the time is counted, not waited for). Then "$@"
