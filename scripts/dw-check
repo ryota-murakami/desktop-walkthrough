@@ -16185,6 +16185,76 @@ else
   fi
 fi
 
+# Value: protects=issue 205: dw-bench's HUD ($DW_HOME/bin/StatusHUD, a process named StatusHUD) holds the bench's lock
+#   with it, and a GUI check started then stops for the lock as beside any holder (the lock's wait at 0 s):
+#   hud-preview-pointer-check and hud-mirror-pointer-check with 3 and N5, hud-typing-bench with 3 ("not measured") and
+#   dw-bench with 2 ("not run"), each naming dw-bench; a StatusHUD process that holds no lock (as a HUD a killed check
+#   left) still stops each of the four once it has the lock: S0 and 1, and for dw-bench "not run" and 2;
+#   fails_when=the four look for a StatusHUD process before they take the lock (a run beside dw-bench ends at once, as
+#   if a walkthrough's HUD ran, instead of waiting for it), or no longer look for one;
+#   seam=a bash that takes the lock as dw-bench would and runs on as a process named StatusHUD (exec -a); the stand-in
+#   swiftc and agent-desktop first on PATH; no DW_HOME and a HOME of the case's own, as in a run by hand (only then do
+#   the two pointer checks look for a StatusHUD process);
+#   no_claim=the real HUD (CI's HUD jobs and the Cua VM run the checks)
+# Wait up to 20 s until pgrep names the process $1 StatusHUD; status 1 when it never does
+gui_wait_named() {
+  local waited=0
+  until pgrep -x StatusHUD 2> /dev/null | grep -qx "$1" || [ "$waited" -ge 400 ]; do sleep 0.05; waited=$((waited + 1)); done
+  pgrep -x StatusHUD 2> /dev/null | grep -qx "$1"
+}
+# The script $1 as gui_run runs it, with no DW_HOME and no DW_CONFIG, and a HOME of the case's own
+gui_run_by_hand() {
+  local script="$1"; shift
+  (PATH="$gui_case/bin:$PATH" HOME="$gui_case/home" DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=0 \
+    within_seconds 60 env -u DW_HOME -u DW_CONFIG "$DW_SKILL_DIR/scripts/$script" "$@" 2>&1; printf 'exit %s' "$?")
+}
+if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD > /dev/null 2>&1; then
+  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none (the four run only for the console's user, and this case needs no other StatusHUD)"
+else
+  mkdir -p "$gui_case/home"
+  rm -f "$gui_case/swiftc-calls"
+  # Arrange: dw-bench's run, gone on as its HUD: a process named StatusHUD that holds the lock
+  gui_hud_pid=$(gui_holder dw-bench 'exec -a StatusHUD sleep 60')
+  gui_wait_for "$gui_case/ready" && gui_wait_named "$gui_hud_pid"
+  gui_hud_named=$?
+  gui_hud_line="another GUI check runs on this desktop: dw-bench (pid $gui_hud_pid, since "
+  # Act
+  gui_hud_pointer=$(gui_run_by_hand hud-preview-pointer-check)
+  gui_hud_mirror=$(gui_run_by_hand hud-mirror-pointer-check)
+  gui_hud_typing=$(gui_run_by_hand hud-typing-bench --keys 3 --idle-only)
+  gui_hud_bench=$(gui_run_by_hand dw-bench --runs 1 --out "$gui_case/bench-hud-out")
+  kill "$gui_hud_pid" 2> /dev/null
+  gui_wait_gone "$gui_hud_pid"
+  # Arrange: a StatusHUD process that holds no lock (not a job of this shell, as gui_holder's)
+  gui_stray_pid=$( (exec -a StatusHUD sleep 60) > /dev/null 2>&1 & echo "$!")
+  gui_wait_named "$gui_stray_pid"
+  gui_stray_named=$?
+  # Act
+  gui_stray_pointer=$(gui_run_by_hand hud-preview-pointer-check)
+  gui_stray_mirror=$(gui_run_by_hand hud-mirror-pointer-check)
+  gui_stray_typing=$(gui_run_by_hand hud-typing-bench --keys 3 --idle-only)
+  gui_stray_bench=$(gui_run_by_hand dw-bench --runs 1 --out "$gui_case/bench-stray-out")
+  kill "$gui_stray_pid" 2> /dev/null
+  gui_wait_gone "$gui_stray_pid"
+  # Assert: beside the HUD that holds the lock, each names dw-bench; beside the one that holds none, each stops on it;
+  # no compiler called and no results folder
+  gui_stray_s0="S0 live-hud: a StatusHUD process is running (process $gui_stray_pid), expected no live HUD before"
+  if [ "$gui_hud_named" = 0 ] && [ "$gui_stray_named" = 0 ] \
+    && [[ "$gui_hud_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_hud_line"*"exit 3" ]] \
+    && [[ "$gui_hud_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_hud_line"*"exit 3" ]] \
+    && [[ "$gui_hud_typing" == *"hud-typing-bench: not measured: $gui_hud_line"*"exit 3" ]] \
+    && [[ "$gui_hud_bench" == *"dw-bench: not run: $gui_hud_line"*"exit 2" ]] \
+    && [[ "$gui_stray_pointer" == *"✗ $gui_stray_s0 driving the real pointer"*"exit 1" ]] \
+    && [[ "$gui_stray_mirror" == *"✗ $gui_stray_s0 posting real clicks and keys"*"exit 1" ]] \
+    && [[ "$gui_stray_typing" == *"hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it"*"exit 1" ]] \
+    && [[ "$gui_stray_bench" == *"dw-bench: not run: a StatusHUD process runs: end it first"*"exit 2" ]] \
+    && [ ! -e "$gui_case/swiftc-calls" ] && [ ! -e "$gui_case/bench-hud-out" ] && [ ! -e "$gui_case/bench-stray-out" ]; then
+    pass "a GUI check stops for the lock that dw-bench's HUD holds, naming dw-bench, and still stops beside a StatusHUD that holds no lock"
+  else
+    fail "a GUI check beside a StatusHUD (pgrep saw the holder: $gui_hud_named, the other: $gui_stray_named): holding the lock: hud-preview-pointer-check '$gui_hud_pointer' / hud-mirror-pointer-check '$gui_hud_mirror' / hud-typing-bench '$gui_hud_typing' / dw-bench '$gui_hud_bench'; holding none: hud-preview-pointer-check '$gui_stray_pointer' / hud-mirror-pointer-check '$gui_stray_mirror' / hud-typing-bench '$gui_stray_typing' / dw-bench '$gui_stray_bench' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+  fi
+fi
+
 # Value: protects=issue 205: a lock never outlives its run: a holder killed with SIGKILL leaves the next run free to
 #   build; a run that waits (DW_GUI_LOCK_WAIT) says for whom, and builds once the holder ends; the program the acting
 #   check execs into holds the lock while it runs, and frees it when it ends; a process the killed run left behind
