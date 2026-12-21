@@ -449,8 +449,8 @@ extension PreviewCheck {
             }
             let tables = "\(explainDir)/code/local"
             try? FileManager.default.createDirectory(atPath: tables, withIntermediateDirectories: true)
-            try? "\(key)\t\(one)\n".write(toFile: "\(tables)/note-first.tsv", atomically: true, encoding: .utf8)
-            try? "\(key)\t\(two)\n".write(toFile: "\(tables)/note-second.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(one)\n".write(toFile: "\(tables)/note-twin-a.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(tables)/note-twin-b.tsv", atomically: true, encoding: .utf8)
             try? "\(key)\t\(two)\n".write(toFile: "\(explainDir)/code/local.tsv", atomically: true, encoding: .utf8)
             var started: [String] = []
             let wiredApps = previews.runningApps, wiredStart = previews.startEditor
@@ -459,7 +459,7 @@ extension PreviewCheck {
             defer {
                 previews.runningApps = wiredApps
                 previews.startEditor = wiredStart
-                for id in ["first", "second"] {
+                for id in ["twin-a", "twin-b"] {
                     for name in ["\(id).json", "\(id).html", "\(id)-shown.json"] { try? FileManager.default.removeItem(atPath: "\(noteKeptDir)/\(name)") }
                 }
                 try? FileManager.default.removeItem(atPath: tables)
@@ -470,10 +470,10 @@ extension PreviewCheck {
             let link = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
 
             // Act: the first Note's preview pinned; then the same link in the second Note, and each preview's editor button
-            keepNote("first", seq: 1, markdown: link)
+            keepNote("twin-a", seq: 1, markdown: link)
             let firstPreview = restOnTheOpenNotesLink(289...307)
             if let firstPreview { press("コードをピン留め", in: firstPreview) }
-            keepNote("second", seq: 2, markdown: link)
+            keepNote("twin-b", seq: 2, markdown: link)
             let secondPreview = restOnTheOpenNotesLink(289...307)
             let ownPreview = secondPreview != nil && secondPreview !== firstPreview
             let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
@@ -557,8 +557,8 @@ extension PreviewCheck {
             }
             let tables = "\(explainDir)/code/local"
             try? FileManager.default.createDirectory(atPath: tables, withIntermediateDirectories: true)
-            try? "\(key)\t\(one)\n".write(toFile: "\(tables)/note-first.tsv", atomically: true, encoding: .utf8)
-            try? "\(key)\t\(two)\n".write(toFile: "\(tables)/note-second.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(one)\n".write(toFile: "\(tables)/note-follow-a.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(tables)/note-follow-b.tsv", atomically: true, encoding: .utf8)
             try? "\(key)\t\(two)\n".write(toFile: "\(explainDir)/code/local.tsv", atomically: true, encoding: .utf8)
             var started: [String] = []
             let wiredApps = previews.runningApps, wiredStart = previews.startEditor
@@ -567,7 +567,7 @@ extension PreviewCheck {
             defer {
                 previews.runningApps = wiredApps
                 previews.startEditor = wiredStart
-                for id in ["first", "second"] {
+                for id in ["follow-a", "follow-b"] {
                     for name in ["\(id).json", "\(id).html", "\(id)-shown.json"] { try? FileManager.default.removeItem(atPath: "\(noteKeptDir)/\(name)") }
                 }
                 try? FileManager.default.removeItem(atPath: tables)
@@ -579,18 +579,18 @@ extension PreviewCheck {
 
             // Act: the first Note's preview pinned; the second Note opened; the first one's preview unpinned, so it follows
             // the pointer; then the pointer rests on the second Note's link, which is the same
-            keepNote("first", seq: 1, markdown: link)
+            keepNote("follow-a", seq: 1, markdown: link)
             let firstPreview = restOnTheOpenNotesLink(289...307)
             if let firstPreview { press("コードをピン留め", in: firstPreview) }
-            keepNote("second", seq: 2, markdown: link)
+            keepNote("follow-b", seq: 2, markdown: link)
             if let firstPreview { press("ピン留めを外す", in: firstPreview) }
             let followingBefore = previews.unpinned?.origin
             _ = restOnTheOpenNotesLink(289...307)
-            let gaveWay = reach(within: 3) { self.previews.unpinned?.origin == "note-second" && self.previews.unpinned?.isDrawn == true }
+            let gaveWay = reach(within: 3) { self.previews.unpinned?.origin == "note-follow-b" && self.previews.unpinned?.isDrawn == true }
             let fromIt = gaveWay ? previews.unpinned.flatMap { fileItsEditorOpens($0, { started }) } : nil
 
             // Assert
-            expect.equal(followingBefore, "note-first", "the preview that follows the pointer once unpinned")
+            expect.equal(followingBefore, "note-follow-a", "the preview that follows the pointer once unpinned")
             expect.isTrue(gaveWay, found: "the preview on the second Note's link is \(previews.unpinned?.origin ?? "none")'s",
                           expected: "the second Note's own preview")
             expect.equal(fromIt, two, "the file its editor button opens")
