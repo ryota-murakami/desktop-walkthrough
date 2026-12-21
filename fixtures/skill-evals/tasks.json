@@ -8,6 +8,20 @@
     ]
   },
   {
+    "id": "note-links-every-name",
+    "prompt": "You explain one step of a pull request in a Note. The step: the class `OrderExport` (declared at line 12 of src/Export/OrderExport.php) takes its rows from its method `rows()` (declared at line 44 of the same file) and hands them to the method `write()` (declared at line 30 of src/Export/XlsxWriter.php). The pull request is at commit 0123456789abcdef0123456789abcdef01234567 of https://github.com/acme/shop. Write only the Markdown of the Note, in at most three sentences, and name both files in it.",
+    "must": [
+      "\\[[^\\]]*OrderExport[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L12(?:-L\\d+)?\\)",
+      "\\[[^\\]]*rows\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L44(?:-L\\d+)?\\)",
+      "\\[[^\\]]*write\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter\\.php#L30(?:-L\\d+)?\\)",
+      "\\[[^\\]]*OrderExport\\.php[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php(?:#L\\d+(?:-L\\d+)?)?\\)",
+      "\\[[^\\]]*XlsxWriter\\.php[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter\\.php(?:#L\\d+(?:-L\\d+)?)?\\)"
+    ],
+    "must_not": [
+      "(?:^|\\n|\\]\\([^)\\n]*\\))[^\\[\\n]*`[^`\\n]*\\.php`"
+    ]
+  },
+  {
     "id": "second-answer",
     "prompt": "The user explicitly asks to bring the chat forward for a longer question. Show the commands using focus-chat, including the demonstration request and when you give the Mac back.",
     "must": [
