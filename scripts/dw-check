@@ -1355,6 +1355,63 @@ else
   fail "record names and hidden pages (exit $code): '$out'"
 fi
 
+# Value: protects=issue 206: dw go on a Record whose page 2 a dw left set aside (pages/.02.aside.4242.0) puts that
+#   page back under its number before the panel is restored: the panel lists pages 1 and 2, the next dw explain saves
+#   page 3, and page 2 keeps its bytes; a set-aside page that cannot be put back, an entry no list holds (a page whose
+#   name ends in .MD), a pages/ that cannot be listed or one that is a link end the resume with 1 before anything ends;
+#   fails_when=the resume restores only what record_pages lists (the next page takes number 2, and the save puts the
+#   set-aside page back and replaces it), or resumes around a page it cannot list or put back, or writes through a
+#   linked pages/;
+#   seam=start_stand_ins; a Record with the left-over of an ended dw; no_claim=who ended the dw that set the page aside
+resume_set_aside_page() {
+  local name
+  doctor_tools() { :; }
+  go_checks() { :; }
+  export CLAUDE_CODE_SESSION_ID=sess-new
+  mkdir -p "$BRIDGE"
+  # Arrange: page 1 in place, page 2 only where a dw set it aside
+  mkdir -p "$RECORDS/aside-resume/pages"
+  printf '# 記録：aside-resume\n' > "$RECORDS/aside-resume/journal.md"
+  printf '# 一枚目\n\n本文 1\n' > "$RECORDS/aside-resume/pages/01-一枚目.md"
+  printf '# 二枚目\n\n本文 2\n' > "$RECORDS/aside-resume/pages/.02.aside.4242.0"
+  # Act
+  cmd_go aside-resume > /dev/null 2>&1
+  printf '%s|%s|' "$?" "$(jq -c '[.pages[].n]' "$EXPLAIN/index.json" 2>/dev/null)"
+  printf '# 三枚目\n\n本文 3\n' > "$DW_HOME/third.md"
+  cmd_explain "$DW_HOME/third.md" > /dev/null 2>&1
+  printf '%s|%s\n' "$(ls "$RECORDS/aside-resume/pages" | grep -c '^03-')" "$(cat "$RECORDS/aside-resume/pages"/02-*.md 2>/dev/null | tr '\n' ' ')"
+  # Arrange: a running walkthrough, and Records the resume must refuse
+  printf 'sess-running' > "$BRIDGE/owner"
+  printf '%s' "$RECORDS/aside-resume" > "$DW_HOME/record_dir"
+  for name in stuck md-page closed linked; do
+    mkdir -p "$RECORDS/$name"
+    printf '# 記録：%s\n' "$name" > "$RECORDS/$name/journal.md"
+  done
+  mkdir -p "$RECORDS/stuck/pages" "$RECORDS/md-page/pages" "$RECORDS/closed/pages" "$DW_HOME/elsewhere"
+  printf '# 二枚目\n' > "$RECORDS/stuck/pages/.02.aside.4242.0"
+  chmod 555 "$RECORDS/stuck/pages"
+  printf '# 一枚目\n' > "$RECORDS/md-page/pages/01-一枚目.MD"
+  printf '# 一枚目\n' > "$RECORDS/closed/pages/01-一枚目.md"
+  chmod 000 "$RECORDS/closed/pages"
+  printf '# 一枚目\n' > "$DW_HOME/elsewhere/01-一枚目.md"
+  ln -s "$DW_HOME/elsewhere" "$RECORDS/linked/pages"
+  # Act
+  for name in stuck md-page closed linked; do
+    cmd_go "$name" > /dev/null 2>&1
+    printf '%s ' "$?"
+  done
+  chmod 755 "$RECORDS/stuck/pages" "$RECORDS/closed/pages"
+  printf '|%s|%s|%s' "$(cat "$BRIDGE/owner")" "$(basename "$(cat "$DW_HOME/record_dir")")" "$(ls -A "$RECORDS/stuck/pages" | tr '\n' ' ')"
+}
+DW_HOME="$scratch/resume-aside" DW_CONFIG="$scratch/resume-aside-config" in_dw start_stand_ins resume_set_aside_page
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|[1,2]|1|# 二枚目  本文 2 
+1 1 1 1 |sess-running|aside-resume|.02.aside.4242.0 " ]; then
+  pass "dw go puts back a page a dw set aside before it restores the panel, and refuses a Record whose page it cannot put back or list, or whose pages/ is a link"
+else
+  fail "dw go on a Record with a page set aside, or one it must refuse (exit $code): '$out'"
+fi
+
 # Value: protects=a Record's pages: dw go and a start under a name start nothing in a folder that holds pages and
 #   no journal;
 #   fails_when=the missing journal alone makes the folder a new Record, and the first page written there takes the
