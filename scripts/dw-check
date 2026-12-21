@@ -20474,6 +20474,52 @@ if [ "$code" = 0 ] && grep -q '^t ' "$debug_home/debug/note-pause" &&
 else
   fail "dw pause on another watched session ($code): $out"
 fi
+# Value: protects=issue 172: --at says which project's file it names when two watched projects pause at one relative
+#   place: a relative --at whose file lies in the folders of two watched projects is refused before anything resumes
+#   (exit 2, its full path offered), before a prepared Pause's card too; a full path is compared with the paused
+#   session's own file; a relative --at whose file lies in one project's folder alone is that project's file, also when
+#   another project's session reports that relative place for a file that is not on this Mac;
+#   fails_when=dw pause compares the relative place alone: project B's Pause at its a.ts:3 is shown with the title and
+#   the meaning written for project A's a.ts:3, a full --at never matches, or a prepared Pause with such an --at opens
+#   its card (the outside review of the spec found the file not on this Mac);
+#   why_new=the case above attaches both sessions in one project;
+#   seam=the stand-in IDE: s in debug_web, t in a second folder, both holding a.ts, t paused at its a.ts:3, then at an
+#   only-a.ts:3 that only debug_web holds; pause_stand_ins for the Note and the windows;
+#   no_claim=the IDE's own report of a place (a stand-in reports it)
+# Arrange: s in debug_web and t in web-b, both folders with a.ts; t pauses at its own a.ts:3
+debug_attached
+debug_pauses
+debug_web_b="$debug_dir/web-b"
+mkdir -p "$debug_web_b"
+cp "$debug_web/a.ts" "$debug_web_b/a.ts"
+cp "$debug_web/a.ts" "$debug_web/only-a.ts"
+debug_scene_change ide '.runConfigurations += ["Y"]'
+debug_dw attach t --ide phpstorm --project "$debug_web_b" --config Y
+debug_scene_change ide --arg file "file://$debug_web_b/a.ts" '.sessions["sess-2"] += {state:"paused",position:{filePath:$file,line:3}}'
+: > "$debug_dir/ide/requests.jsonl"
+# Act: a relative --at of a file both projects hold (s would resume, and t's Pause would be shown)
+pause_here s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
+both_rel="$code:$out:$(debug_calls xdebug_control_session | wc -l | tr -d ' ')"
+# s runs from here on: t's is the one Pause a wait finds. Act: a full --at of t's file, then of s's file
+debug_scene_change ide '.sessions["sess-1"].state = "running"'
+pause_here s --first --at "$debug_web_b/a.ts:3" --title Next --meaning "$debug_dir/m.md"
+full_t="$code:$(head -c 2 "$debug_home/debug/note-pause" 2>/dev/null)"
+pause_here s --first --at "$debug_web/a.ts:3" --title Next --meaning "$debug_dir/m.md"
+full_s="$code"
+# The check before a prepared Pause's card
+DW_HOME="$debug_home" in_dw prepared_step_check '' '' pause s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
+prepared_rel="$code:$out"
+# t at an only-a.ts:3 that only debug_web holds (its file is not in web-b): a relative --at names debug_web's
+debug_scene_change ide --arg file "file://$debug_web_b/only-a.ts" '.sessions["sess-2"] += {state:"paused",position:{filePath:$file,line:3}}'
+pause_here s --first --at only-a.ts:3 --title Next --meaning "$debug_dir/m.md"
+one_rel="$code"
+# Assert
+if [[ "$both_rel" == 2:*"Fix: give its full path"*":0" ]] && [ "$full_t" = "0:t " ] && [ "$full_s" = 4 ] &&
+   [[ "$prepared_rel" == 2:*"Fix: give its full path"* ]] && [ "$one_rel" = 4 ]; then
+  pass "dw pause tells the project of --at when two watched projects pause at one relative place"
+else
+  fail "dw pause with two watched projects: relative in both '$both_rel' | t's full path '$full_t' | s's full path '$full_s' | before the card '$prepared_rel' | relative in one '$one_rel'"
+fi
 
 
 # Value: protects=issue 50, criterion 8: show writes a page into the record with the paused line's values on its row of
