@@ -6601,6 +6601,60 @@ if [ "$code" = 0 ] && [ "$(stat -f '%i %m' "$dir/pages/01-一枚目.md")" = "$fi
 else
   fail "the save of a pending page (exit $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ') / $(cat "$dir/pages/02-二枚目.md" 2>&1 | tr '\n' ' ')"
 fi
+# Value: protects=issue 172: dw go saves the page an ended dw explain left out of the running walkthrough's Record
+#   before it drops the panel: the Record holds page 3 with its journal line and the mark is gone; while another dw
+#   holds the explainer's lock, dw go ends with 1 and ends nothing (owner, record_dir, the panel's pages and the mark
+#   as they were); and the save comes before the last look at the folder: a start under the name of a Record whose only
+#   page was the pending one is refused, and that page stays the Record's;
+#   fails_when=cmd_start removes the mark with the panel's pages (a page the reader saw is gone from the Record),
+#   replaces the panel while another dw holds the explainer's lock, or looks at the folder before the save (the new
+#   walkthrough's page 1 then replaces the page just saved);
+#   seam=start_stand_ins, the panel and mark of pending_page_fixture, another dw's hold of the explainer's lock;
+#   no_claim=who ended the dw explain
+go_saves_pending_page() {
+  local holder
+  doctor_tools() { :; }
+  go_checks() { :; }
+  export CLAUDE_CODE_SESSION_ID=sess-new
+  # Arrange: the running walkthrough records into $1 (pages 1 and 2), its panel shows page 3, which the Record lacks
+  mkdir -p "$BRIDGE"
+  printf 'sess-running' > "$BRIDGE/owner"
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  # Act: while another dw holds the explainer's lock
+  holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock")
+  DW_LOCK_WAIT=0 cmd_go fresh > /dev/null 2>&1
+  printf '%s|%s|%s|%s|%s\n' "$?" "$(cat "$BRIDGE/owner")" "$(basename "$(cat "$DW_HOME/record_dir")")" \
+    "$(ls "$EXPLAIN/pages" | grep -c 'md$')" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
+  kill "$holder" 2>/dev/null
+  # Act: once the lock is free
+  cmd_go fresh > /dev/null 2>&1
+  printf '%s|%s|%s|%s\n' "$?" "$(head -n 1 "$1/pages/03-三枚目.md" 2>/dev/null)" "$(grep -c '解説 3「三枚目」' "$1/journal.md")" \
+    "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
+  # Arrange: a walkthrough that records into $2, whose only page is the one its panel shows and the Record lacks
+  rm -rf "$EXPLAIN/pages" && mkdir -p "$EXPLAIN/pages"
+  printf '# 最初の一枚\n' > "$EXPLAIN/pages/001.md"
+  printf '<script id="dw-data" type="application/json">\n{"n":1,"buildId":"build-1"}\n</script>\n' > "$EXPLAIN/pages/001.html"
+  printf '{"current":1,"pages":[{"n":1,"title":"最初の一枚"}]}' > "$EXPLAIN/index.json"
+  printf '%s' "$2" > "$DW_HOME/record_dir"
+  printf '1\nbuild-1\n%s\n' "$2" > "$EXPLAIN/.recording"
+  # Act: a start under that Record's name
+  cmd_start --name "$(basename "$2")" > /dev/null 2> "$DW_HOME/own.err"
+  printf '%s|%s|%s' "$?" "$(head -n 1 "$2"/pages/01-*.md 2>/dev/null)" "$(cat "$DW_HOME/own.err")"
+}
+dir=$(two_page_record pending-go)
+own_record="$scratch/pending-go-config/walkthroughs/only-pending"
+mkdir -p "$own_record/pages"
+printf '# 記録：only-pending\n' > "$own_record/journal.md"
+DW_HOME="$scratch/pending-go" DW_CONFIG="$scratch/pending-go-config" in_dw start_stand_ins go_saves_pending_page "$dir" "$own_record"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1|sess-running|pending-go|3|marked
+0|# 三枚目|1|no mark
+1|# 最初の一枚|dw start: $own_record is a Record with pages. Fix: run dw go 'only-pending' to take it up, or use another name." ]; then
+  pass "dw go saves the page of an ended dw explain into the running walkthrough's Record before it drops the panel, ends nothing while another dw holds the explainer's lock, and looks at the folder after the save"
+else
+  fail "dw go with the page of an ended dw explain (exit $code): '$out'"
+fi
 # Value (pre-landing review of /gstack-ship, the page of an ended dw explain after dw end): protects=issue 169: dw
 #   record after dw end saves the page a dw explain was ended on into the Record it was shown for, though it refuses the
 #   name (no record is being recorded, and the Record holds pages), so the next dw go, which drops the panel and its
