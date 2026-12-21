@@ -7044,9 +7044,11 @@ go_checks_wait() {
 # one still running then is ended with its process group, TERM and 2 s later KILL, and its line in go-report says so.
 # The plugin list that dw doctor runs under code_limited has a group of its own, out of reach here: code_limited passes
 # the TERM on, and KILLs that group 1 s later, before the KILL here ends code_limited. A dw doctor that exits non-zero
-# without a ✗ line is said too (issue 171). Started by cmd_start for dw go
+# without a ✗ line is said too (issue 171). The warnings go into go-notice under a first line that names the generation
+# and SESSION, the session that ran dw go: go_notice says them in that session alone (issue 194). Started by cmd_start
+# for dw go
 go_checks() (
-  local generation="$1" tmp doctor windows ide limit late="" name group groups="" status reason
+  local generation="$1" session="$2" tmp doctor windows ide limit late="" name group groups="" status reason
   tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
   trap 'rm -rf "$tmp"' EXIT
   limit=${DW_GO_CHECK_LIMIT:-15}
@@ -7098,23 +7100,37 @@ go_checks() (
   hold_lock "$BRIDGE/bridge.lock" 6 || return 1
   [ "$(read_trimmed "$BRIDGE/watch.gen")" = "$generation" ] || return 0
   # Publish the report last. A caller seeing it can immediately claim the warning.
-  if grep -E '^✗|^• permission' "$tmp/report" >"$tmp/notice"; then
-    mv -f "$tmp/notice" "$DW_HOME/go-notice" || return 1
+  if grep -E '^✗|^• permission' "$tmp/report" >"$tmp/warnings"; then
+    { printf '%s %s\n' "$generation" "$session" && cat "$tmp/warnings"; } >"$tmp/notice" &&
+      mv -f "$tmp/notice" "$DW_HOME/go-notice" || return 1
   fi
   mv -f "$tmp/report" "$DW_HOME/go-report"
 )
 
-# Claim a warning by rename. A concurrent command cannot show it again. Then look whether the checks behind dw go wrote
-# their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone (go_rules_overdue),
-# except before dw end and dw clear (VERB): they end the walkthrough, so no rule is left to hand over, and the look's
-# wait of up to 2 s would only hold up the end. Called by the dispatcher, with the command's verb, before every command
-# but start, resume, go and build
+# Claim a warning by rename. A concurrent command cannot show it again. Its first line names the walkthrough and the
+# session it is for ("<generation> <session id>", go_checks): one of an earlier walkthrough goes without a word, also one
+# that a command of another session put back after a dw go; one of another session, or of a session when this command
+# has none (a dw doctor run in Terminal), goes back (mv -n leaves a newer one in place and exits 0 either way, so the
+# taken copy is removed after it), as go_report_overdue does with go-checks (issue 194). Then look whether the checks
+# behind dw go wrote their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone
+# (go_rules_overdue), except before dw end and dw clear (VERB): they end the walkthrough, so no rule is left to hand
+# over, and the look's wait of up to 2 s would only hold up the end. Called by the dispatcher, with the command's verb,
+# before every command but start, resume, go and build
 go_notice() {
-  local claimed="$DW_HOME/.go-notice.$$" warning
+  local claimed="$DW_HOME/.go-notice.$$" generation="" sid="" current="" warning
   if [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
-    while IFS= read -r warning; do
-      printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
-    done < "$claimed"
+    { read -r generation sid < "$claimed"; } 2>/dev/null
+    { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+    if [ -n "$generation" ] && [ "$generation" = "$current" ]; then
+      if [ "$sid" = "$(session_id)" ]; then
+        # The warnings, after the first line
+        sed 1d "$claimed" | while IFS= read -r warning; do
+          printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
+        done
+      else
+        mv -n "$claimed" "$DW_HOME/go-notice" 2>/dev/null
+      fi
+    fi
     rm -f "$claimed"
   fi
   [ ! -f "$DW_HOME/go-checks" ] || go_report_overdue
@@ -7353,7 +7369,7 @@ cmd_start() {
     echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
     # The next command of this session says so when no report came 30 s after this (go_notice)
     { printf '%s %s %s\n' "$watch_gen" "$(date +%s)" "$sid" > "$DW_HOME/go-checks"; } 2>/dev/null
-    go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
+    go_checks "$watch_gen" "$sid" </dev/null >/dev/null 2>&1 6>&- &
     if [ -n "$restore" ]; then
       if [ -n "${RESTORED_BUILD:-}" ]; then
         time_restored_page "$watch_gen" "$RESTORED_BUILD" </dev/null >/dev/null 2>&1 6>&- &

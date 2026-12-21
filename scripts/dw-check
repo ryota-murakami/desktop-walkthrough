@@ -1133,7 +1133,7 @@ go_checks_timing() {
   echo gen-1 > "$BRIDGE/watch.gen"
   timing_command_begin
   # Act: the checks run behind the command and end before it does
-  go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   wait $!
   timing_command_end
   cut -f2 "$TIMING/dw.tsv" | tr '\n' ' '
@@ -1191,7 +1191,7 @@ go_checks_past_the_limit() {
   perl -e '$0 = shift; sleep 30' "${stand_in}0" </dev/null >/dev/null 2>&1 &
   other_run=$!
   # Act: the checks behind dw go, under a watchdog: a go_checks that waits for ever fails the case, not the run
-  DW_GO_CHECK_LIMIT=1 go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  DW_GO_CHECK_LIMIT=1 go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   checks=$!
   for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
@@ -1239,7 +1239,7 @@ ide_check_past_the_limit() {
   mkdir -p "$BRIDGE"
   echo gen-1 > "$BRIDGE/watch.gen"
   # Act: the checks behind dw go, under a watchdog of 25 s: a go_checks that waits for ever fails the case, not the run
-  go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   checks=$!
   for ((i = 0; i < 500; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
@@ -1287,7 +1287,7 @@ EOF
   # shellcheck disable=SC2034
   CLAUDE_BIN="$DW_HOME/claude"
   # Act: the checks behind dw go, under a watchdog: a go_checks that waits for ever fails the case, not the run
-  DW_GO_CHECK_LIMIT=1 go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  DW_GO_CHECK_LIMIT=1 go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   checks=$!
   for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
@@ -1333,7 +1333,7 @@ go_checks_doctor_status() {
   mkdir -p "$BRIDGE"
   echo gen-1 > "$BRIDGE/watch.gen"
   # Act
-  go_checks gen-1 </dev/null >/dev/null 2>&1
+  go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1
   tr '\n' ';' < "$DW_HOME/go-report"
 }
 DW_HOME="$scratch/go-checks-missing" in_dw go_checks_doctor_status missing
