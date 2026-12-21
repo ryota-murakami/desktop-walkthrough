@@ -9,6 +9,7 @@ This plugin is ryotamurakami's own, for this Mac (the one [references/this-mac.m
 - Never weigh "other users", "end users" or "another machine" in a design, a question, a review or a doc.
 - How ryotamurakami works goes into `SKILL.md` and `references/`; a fact about this Mac goes into `references/this-mac.md`.
 - A value is masked only when the Explainer is exported as a Handout (issue 113). Never add a mask to the HUD, the Mirror, a Note, a record or a log; `scripts/check` fails on one.
+- This repository is public: no file, commit, issue or pull request names another of ryotamurakami's projects; examples use `acme/shop`. `scripts/check` fails on a name listed in `~/.config/desktop-walkthrough/private-names.txt` (one a line, outside the repository; issue 204).
 
 ## Taking an issue through ship
 
