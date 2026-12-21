@@ -593,7 +593,7 @@ handout_contract() {
   used=$(cat scripts/dw handout/main.swift packages/handout/src/builder/*.ts | grep -o 'HANDOUT_[A-Z][A-Z0-9_]*' \
     | grep -v -x -e HANDOUT_DOM -e HANDOUT_HEAD -e HANDOUT_PROTOCOL_VERSION \
       -e HANDOUT_HUD_WORDS -e HANDOUT_BIN -e HANDOUT_DIST -e HANDOUT_PAGE_LIMIT_MS -e HANDOUT_RUN_LIMIT_MS \
-      -e HANDOUT_CONTROLLER_SOURCE -e HANDOUT_CONTROLLER_SHA256 | sort -u)
+      -e HANDOUT_CONTROLLER_SOURCE -e HANDOUT_CONTROLLER_SHA256 -e HANDOUT_SWIFTC_FLAGS | sort -u)
   if [ "$enum" != "$table" ]; then
     echo "references/handout.md's code table and contract.ts differ:"; diff <(printf '%s\n' "$enum") <(printf '%s\n' "$table"); status=1
   fi
