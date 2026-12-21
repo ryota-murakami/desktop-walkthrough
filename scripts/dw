@@ -981,13 +981,15 @@ journal_writable() {
 
 # The first numbered entry of DIR's pages/ that record_pages leaves out of its list, as its page
 # number, a tab and what it is: a link whose file is gone, a folder, something else that is no plain
-# file, or a file with a line break in its name. Its name is never printed: it comes from the page's
-# title, which no secret scan has read at this point. Succeeds when there is such an entry; fails
-# when every entry is listed. Called by dw handout and record_clear, which would otherwise export or
-# archive the record a page short without a word.
+# file, a file with a line break in its name, or a page whose name ends in .MD or another spelling of
+# .md (APFS takes it for the .md file of that name, and every list reads .md alone, issue 207). Its
+# name is never printed: it comes from the page's title, which no secret scan has read at this
+# point. Succeeds when there is such an entry; fails when every entry is listed. Called by dw
+# handout, record_clear and record_folder_taken, which would otherwise export, archive or take over
+# the record a page short without a word.
 record_odd_entry() {
   local dir="$1" entry base number what
-  for entry in "$dir"/pages/[0-9]*-*.md; do
+  for entry in "$dir"/pages/[0-9]*-*.[mM][dD]; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     base="${entry##*/}"
     number="${base%%-*}"
@@ -996,12 +998,13 @@ record_odd_entry() {
     [ "${#number}" -le 9 ] && [ "$((10#$number))" -ge 1 ] || continue
     case "$base" in
       *$'\n'*) what="a file with a line break in its name" ;;
-      *)
+      *.md)
         # A plain file (or a link to one) is a page every list holds
         [ -f "$entry" ] && continue
         if [ -L "$entry" ] && [ ! -e "$entry" ]; then what="a link whose file is gone"
         elif [ -d "$entry" ]; then what="a folder"
         else what="not a plain file"; fi ;;
+      *) what="a page whose name does not end in .md (rename it to end in .md)" ;;
     esac
     printf '%d\t%s' "$((10#$number))" "$what"
     return 0
@@ -1691,6 +1694,16 @@ pending_page_at_end() {
   return 1
 }
 
+# Whether NAME is no record name: empty, holding a slash, starting with a dot (. and .. too) or holding a control
+# character (a line break would split every list of records). A Record is one folder under RECORDS. Called by cmd_go,
+# cmd_start (--name) and cmd_record before anything is written (issue 207)
+record_name_refused() {
+  case "$1" in
+    ''|*/*|.*|*[[:cntrl:]]*) return 0 ;;
+  esac
+  return 1
+}
+
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
 cmd_record() {
   local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0 refusal pending_n="" pending_dir=""
@@ -1699,15 +1712,25 @@ cmd_record() {
     if [ -n "$dir" ]; then echo "recording: $dir"; else echo "not recording: dw record <name>"; fi
     return 0
   fi
-  case "$name" in */*|.*) die "a record name is a plain folder name, without slashes" ;; esac
+  if record_name_refused "$name"; then
+    echo "dw record: a record name is one plain folder name (no slash, no leading dot, no control character): $(printf '%s' "$name" | tr '[:cntrl:]' '?')" >&2
+    return 2
+  fi
   dir="$RECORDS/$name"
-  # Under the explainer's lock from before the record is renamed or pointed at to the last page
-  # saved, taken before the record's as dw explain does. Two dw record at once take turns: one never
-  # renames the record, or points at another, while the other saves the panel's pages into it; and
-  # a page shown again meanwhile (dw explain --page) is never saved here under the title it had
-  # before. While another dw holds the lock nothing changes
-  mkdir -p "$EXPLAIN"
+  # Under bridge.lock, then the explainer's lock, from before the record is renamed or pointed at to the last page
+  # saved (the order dw go and dw end take them in). bridge.lock: a start holds it from its last look at the folder it
+  # records into to its switch of record, and a rename into that name in between would have it record into another
+  # walkthrough's Record (issue 207). The explainer's lock, taken before the record's as dw explain does: two dw record
+  # at once take turns, one never renames the record, or points at another, while the other saves the panel's pages
+  # into it, and a page shown again meanwhile (dw explain --page) is never saved here under the title it had before.
+  # While another dw holds either nothing changes
+  mkdir -p "$BRIDGE" "$EXPLAIN"
+  if ! hold_lock "$BRIDGE/bridge.lock" 6; then
+    echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
+    return 1
+  fi
   if ! hold_lock "$EXPLAIN/.dw-lock" 7; then
+    release_lock 6
     echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
     return 1
   fi
@@ -1728,11 +1751,13 @@ cmd_record() {
   # drop it). One that could not be saved was named with its retry, which names the record as it is now
   if ! record_pending_page; then
     release_lock 7
+    release_lock 6
     echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
     return 1
   fi
   if [ -n "$refusal" ]; then
     release_lock 7
+    release_lock 6
     # After dw end, the page of an ended dw explain went into the very Record named here: that was what dw end asked
     # dw record for (issue 214), and naming the ended walkthrough's own Record stays refused
     if [ -z "$(record_dir)" ] && [ -n "$pending_dir" ] && [ ! -f "$EXPLAIN_PENDING" ] && [ "$pending_dir" -ef "$dir" ]; then
@@ -1756,6 +1781,7 @@ cmd_record() {
     # entry (rows split on them would put part of a title where the next field is read)
     if ! rows=$(jq -c '.pages[]?' "$EXPLAIN/index.json" 2>/dev/null); then
       release_lock 7
+      release_lock 6
       echo "recording: $dir"
       echo "dw record: the panel's index ($EXPLAIN/index.json) could not be read, so its pages were not saved in the record: show a page again (dw explain <file> --page N) or clear the panel, then run dw record $name" >&2
       return 1
@@ -1779,6 +1805,7 @@ cmd_record() {
     done <<< "$rows"
   fi
   release_lock 7
+  release_lock 6
   echo "recording: $dir"
   if [ -n "$missing" ]; then
     echo "dw record: page(s)$missing of the panel could not be saved in the record yet (see above): run dw record $name again to save them" >&2
@@ -7391,14 +7418,20 @@ time_restored_page() {
 # the next save puts a page set aside (pages/.NN.aside.*) back under its number, then replaces it; a page half cleared
 # (pages/.NN.clearing.*) is one dw explain --clear had copied into pages/cleared-*/ before it was ended, and nothing
 # puts it back. go takes up a whole Record (its pages and journal.md) and refuses pages without a journal; start (under
-# a name) and record refuse any folder that holds pages (issue 169). After dw end (no record is being recorded), the
-# walkthrough's own Record (last_record) is named as such to record, with dw go as the way back into it. The name in
-# a Fix line is one shell word (shell_word, issue 210). Called by cmd_go before it builds, by cmd_start for a start
-# under a name (before the build, and again under bridge.lock once it is done) and by cmd_record under the explainer's
-# lock
+# a name, dw go's new start included) and record refuse any folder that holds pages (issue 169), and a pages/ they
+# cannot list (issue 207). After dw end (no record is being recorded), the walkthrough's own Record (last_record) is
+# named as such to record, with dw go as the way back into it. The name in a Fix line is one shell word (shell_word,
+# issue 210). VERB, the word after dw in the line, is COMMAND unless given. Called by cmd_go before it builds, by
+# cmd_start for a start under a name (before the build, and again under bridge.lock once it is done; for dw go only
+# then, with go as VERB) and by cmd_record under bridge.lock and the explainer's lock
 record_folder_taken() {
-  local dir="$RECORDS/$1" left="" word
+  local dir="$RECORDS/$1" left="" word verb="${3:-$2}"
   if [ "$2" = go ] && [ -f "$dir/journal.md" ]; then return 1; fi
+  # A pages/ that cannot be listed hides whatever pages it holds: no look below could see them (issue 207)
+  if [ -d "$dir/pages" ] && { [ ! -r "$dir/pages" ] || [ ! -x "$dir/pages" ]; }; then
+    echo "dw $verb: $dir/pages cannot be listed. Fix: check its permissions, or use another name." >&2
+    return 0
+  fi
   if [ -z "$(record_pages "$dir" 2>/dev/null)" ] && ! record_odd_entry "$dir" >/dev/null; then
     for left in "$dir"/pages/.[0-9]*.aside.* "$dir"/pages/.[0-9]*.clearing.*; do
       [ -e "$left" ] && break
@@ -7413,9 +7446,9 @@ record_folder_taken() {
     # A name for the walkthrough that runs: dw go there would end it
     echo "dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use)." >&2
   elif [ -f "$dir/journal.md" ]; then
-    echo "dw $2: $dir is a Record with pages. Fix: run dw go $word to take it up, or use another name." >&2
+    echo "dw $verb: $dir is a Record with pages. Fix: run dw go $word to take it up, or use another name." >&2
   else
-    echo "dw $2: $dir holds pages but no journal.md. Fix: put its journal.md back and run dw go $word, or use another name." >&2
+    echo "dw $verb: $dir holds pages but no journal.md. Fix: put its journal.md back and run dw go $word, or use another name." >&2
   fi
   # The answer is yes also when the line could not be written
   return 0
@@ -7423,7 +7456,7 @@ record_folder_taken() {
 
 cmd_go() {
   local name="${1:-}" go=1 go_began_ms
-  if [ "$#" != 1 ] || [[ "$name" == */* || "$name" == . || "$name" == .. || "$name" == *[[:cntrl:]]* || -z "$name" ]]; then
+  if [ "$#" != 1 ] || record_name_refused "$name"; then
     echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
   fi
   if record_folder_taken "$name" go; then return 1; fi
@@ -7448,11 +7481,17 @@ cmd_start() {
       *) shift ;;
     esac
   done
-  # dw go asked before it built. A start under a name is the other way into that folder: only a resume of that very
-  # Record (cmd_resume passes it as --pages-of) takes up a folder that holds pages (issue 169)
-  local named=""
-  if [ -n "$name" ] && [ "$restore" != "$RECORDS/$name" ] && [ "${go:-}" != 1 ]; then named=$name; fi
-  if [ -n "$named" ] && record_folder_taken "$named" start; then return 1; fi
+  if [ -n "$name" ] && record_name_refused "$name"; then
+    echo "dw start: --name takes one plain folder name under $RECORDS (no slash, no leading dot, no control character): $(printf '%s' "$name" | tr '[:cntrl:]' '?')" >&2
+    return 2
+  fi
+  # A start under a name is the other way into that folder: only a resume of that very Record (cmd_resume passes it as
+  # --pages-of) takes up a folder that holds pages (issue 169). dw go asked before it built, and its new start is looked
+  # at again below, under bridge.lock, like any other: its folder can change during the build (issue 207)
+  local named="" verb=start
+  if [ -n "$name" ] && [ "$restore" != "$RECORDS/$name" ]; then named=$name; fi
+  if [ "${go:-}" = 1 ]; then verb=go; fi
+  if [ -n "$named" ] && [ "$verb" = start ] && record_folder_taken "$named" start; then return 1; fi
   # Acquire bridge.lock (fd 6, distinct from explain/record locks on fds 7/8/9) BEFORE dismantling
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
@@ -7481,7 +7520,7 @@ cmd_start() {
   fi
   # Asked again once the build is done, before anything ends: a page saved there meanwhile (a prepared step of the
   # running walkthrough, or the save above) would be replaced by this walkthrough's page of that number
-  if [ -n "$named" ] && record_folder_taken "$named" start; then
+  if [ -n "$named" ] && record_folder_taken "$named" start "$verb"; then
     release_lock 7
     release_lock 6
     return 1
