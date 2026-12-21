@@ -2919,8 +2919,13 @@ cmd_ask() {
       fi
     fi
     take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
-    # A typed message or ⏹ wins over the pending question
-    if stop_on; then rm -f "$DW_HOME/ask.json"; echo "⏹ stopped by the user: do not continue, wait for their message" >&2; timing_user_back; exit 130; fi
+    # A typed message or ⏹ wins over the pending question. A wait with a step says that the step did not run, as its look
+    # does: Stop can land after the look above
+    if stop_on; then
+      rm -f "$DW_HOME/ask.json"; timing_user_back
+      if [ -n "$has_step" ]; then prepared_step_error 130; exit 130; fi
+      echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130
+    fi
     # A message appended to inbox.jsonl ends the wait so the agent can read and answer it right away
     cur_inbox=$(file_size "$BRIDGE/inbox.jsonl")
     if [ "$cur_inbox" -lt "$inbox_size" ]; then
