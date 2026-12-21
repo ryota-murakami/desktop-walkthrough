@@ -532,6 +532,8 @@ type TestHarness = {
   toolRunBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
   toolCheckBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
   compactBehavior: { set: (fn: ((e: Record<string, unknown>) => Promise<unknown>) | undefined) => void }
+  /** What the engine does at a turn's end, before its answer reaches the Bridge: a function that throws fails the end. */
+  completeBehavior: { set: (fn: (() => Promise<void>) | undefined) => void }
   setRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
   completeRunningTurn: ($: HarnessEngine, turnId: string) => Promise<void>
 }
@@ -585,6 +587,7 @@ async function setupBridgeHarness(
   let onToolRun: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
   let onToolCheck: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
   let onCompact: ((e: Record<string, unknown>) => Promise<unknown>) | undefined
+  let onComplete: (() => Promise<void>) | undefined
 
   const utf8Len = (s: string) => new TextEncoder().encode(s).byteLength
   const utf8Slice = (s: string, offset: number, length: number) => {
@@ -647,7 +650,10 @@ async function setupBridgeHarness(
   const hook = on as unknown as (event: string, fn: (...args: any[]) => unknown) => void
   hook('session.start', (_: unknown, e: unknown) => e)
   hook('turn.start', (_: unknown, e: unknown) => e)
-  hook('turn.complete', (_: unknown, e: { answer?: string }) => ({ text: e.answer ?? '' }))
+  hook('turn.complete', async (_: unknown, e: { answer?: string }) => {
+    if (onComplete) await onComplete()
+    return { text: e.answer ?? '' }
+  })
   hook('session.id', () => ({ value: sessionId }))
   // The in-memory files need no OS lock. All switch reads and writes still go through the file hooks.
   hook('process.open', () => ({ value: { token: 'stop' } }))
@@ -835,6 +841,11 @@ async function setupBridgeHarness(
     compactBehavior: {
       set: (fn) => {
         onCompact = fn
+      },
+    },
+    completeBehavior: {
+      set: (fn) => {
+        onComplete = fn
       },
     },
     setRunningTurn: async (engine, turnId) => {
@@ -5011,6 +5022,43 @@ test("the command's turn keeps the session's effort after another session's dw g
 
   // Assert
   expect([beforeGo?.effort, afterGo?.effort, afterChange?.effort]).toEqual(['medium', 'medium', 'max'])
+})
+
+// Value: protects=issue 181: the turn of /desktop-walkthrough starts unowned also when the end of the command's turn
+//   before it never reached the Bridge: its steps before dw go go out at the walkthrough's effort, though that earlier
+//   turn had found this Session owning a walkthrough, which has ended since;
+//   fails_when=only the turn's end takes back the ownership a step noted, so a turn whose end failed leaves it to the
+//   next command's turn, and the steps before dw go go out at the session's effort (issue 80's slow first steps);
+//   seam=the Bridge's own hooks; the first turn's turn.complete refused by the test's bottom hook;
+//   no_claim=what makes the engine fail a turn's end
+test("the turn of /desktop-walkthrough sends its steps at medium after the end of the command's turn before it failed", async ($, on) => {
+  // Arrange: a first command's turn owns a walkthrough; its end fails below the Bridge's hook, and the walkthrough ends
+  const h = await setupBridgeHarness($, on)
+  h.files.delete(`${h.bridge}/owner`)
+  await $.prompt.submit(commandPrompt('一つ目'))
+  await h.setRunningTurn($, 'turn-1')
+  h.writeFile(`${h.bridge}/owner`, 'sess-15\n')
+  h.writeFile(`${h.home}/hud.alive`, String(Date.now() / 1000))
+  const owned = await sendStep($, { turnId: 'turn-1', effort: 'max' })
+  h.completeBehavior.set(async () => {
+    throw new Error("the turn's end failed")
+  })
+  const ended = await h.completeRunningTurn($, 'turn-1').then(
+    () => 'resolved',
+    () => 'rejected',
+  )
+  h.completeBehavior.set(undefined)
+  h.files.delete(`${h.bridge}/owner`)
+  h.files.delete(`${h.home}/hud.alive`)
+
+  // Act: the next command's turn, before its dw go
+  await $.prompt.submit(commandPrompt('二つ目'))
+  await h.setRunningTurn($, 'turn-2')
+  const sent = await sendStep($, { turnId: 'turn-2', effort: 'max' })
+
+  // Assert
+  expect(ended).toBe('rejected')
+  expect([owned?.effort, sent?.effort]).toEqual(['medium', 'medium'])
 })
 
 // Value: protects=issue 181: after the user quit the HUD, the owner's next step keeps the session's effort also before
