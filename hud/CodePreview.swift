@@ -1029,16 +1029,19 @@ final class CodePreviews {
             return
         }
         let pt = pointer()
-        let following = unpinned.flatMap { panel in panel.link.map { (panel.panel.frame, $0) } }
+        // A preview shows its link for the Note or page it was opened from only: the same link in another one opens a
+        // preview of its own, whose editor button opens the file that Note or page gave (issue 176). A pinned one of
+        // another Note or page is no copy of it, and on such a link the one that follows the pointer gives way to it
+        let origin = linkOrigin
+        let following = unpinned.flatMap { panel in
+            link == nil || panel.origin == origin ? panel.link.map { (panel.panel.frame, $0) } : nil
+        }
         let isCovered = unpinned.map { panel in
             panel.panel.frame.contains(pt) && topWindowAt(pt) != panel.panel.windowNumber
         } ?? false
         // A selection drag in any preview (unpinned or pinned), as its page reported it, while the primary
         // button has stayed down: a drag out of a pinned preview holds hover off, and a lost end cannot hold it
         let held = panels.contains(where: \.isDragHeld) && buttons() & 1 == 1
-        // A pinned preview shows its link for the Note or page it was opened from only: the same link in another one opens
-        // a preview of its own, whose editor button opens the file that Note or page gave (issue 176)
-        let origin = linkOrigin
         switch hover.step(now: clock(), point: pt, link: link, unpinned: following,
                           pinned: pinned.filter { $0.origin == origin }.compactMap(\.link), held: held, isCovered: isCovered) {
         case .none: break

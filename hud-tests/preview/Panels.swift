@@ -58,13 +58,14 @@ extension PreviewCheck {
         showsCodeBesideANote()
         loadsAPageDuringAWindowQuery()
         timesOnlyAnOpenExplainer()
-        // Issue 176: the editor button of a preview and a Note replaced under the pointer (W61 to W66)
+        // Issue 176: the editor button of a preview and a Note replaced under the pointer (W61 to W67)
         takesItsEditorOnceThePairIsStored()
         opensTheFileEachNoteGave()
         opensAgainUnderAReplacedNote()
         opensAgainUnderAReloadedPage()
         opensItsOwnBesideAPinnedTwin()
         closesAtRestWithNoPage()
+        givesWayToTheOpenNotesOwn()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -531,6 +532,68 @@ extension PreviewCheck {
             expect.equal(following, true, "the Note's preview follows the pointer once unpinned")
             expect.isTrue(closed, found: "the preview still follows the pointer after a rest of 0.6 s away from it",
                           expected: "the preview gone after the 0.4 s rest")
+        }
+    }
+
+    private func givesWayToTheOpenNotesOwn() {
+        // Value: protects=issue 176, point 2: a preview that follows the pointer from one Note gives way, on the same link
+        //   of the Note open now, to that Note's own preview, whose editor button opens the file that Note gave;
+        //   fails_when=the preview that follows the pointer counts as showing the link for every Note, so it stays on the
+        //   second Note's link and its editor button opens the file the first Note gave;
+        //   why_new=W65 opens the second Note's link with the first Note's preview pinned, not following the pointer;
+        //   seam=CodePreviews.startEditor records the file a press opens; the tables written as dw writes them (each Note's
+        //   own, and local.tsv with the last pair); an editor that runs stands in through CodePreviews.runningApps;
+        //   no_claim=the editor's own launcher and window (U480 holds its arguments)
+        report.test("W67", "a preview that follows the pointer from another Note gives way to the open Note's own on the same link") { expect in
+            // Arrange: copies of the cached file in two places, the tables as two dw note --keep --local calls leave them
+            startOver()
+            _ = showPage(1)
+            let key = "acme/shop@\(Fixture.commit):src/board/Board.tsx"
+            let code = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+            let one = "\(scratch)/vendor-one/Board.tsx", two = "\(scratch)/vendor-two/Board.tsx"
+            for file in [one, two] {
+                try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try? code.write(toFile: file, atomically: true, encoding: .utf8)
+            }
+            let tables = "\(explainDir)/code/local"
+            try? FileManager.default.createDirectory(atPath: tables, withIntermediateDirectories: true)
+            try? "\(key)\t\(one)\n".write(toFile: "\(tables)/note-first.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(tables)/note-second.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(explainDir)/code/local.tsv", atomically: true, encoding: .utf8)
+            var started: [String] = []
+            let wiredApps = previews.runningApps, wiredStart = previews.startEditor
+            previews.runningApps = { [unowned self] in self.anEditorThatRuns }
+            previews.startEditor = { _, file, _, _ in started.append(file) }
+            defer {
+                previews.runningApps = wiredApps
+                previews.startEditor = wiredStart
+                for id in ["first", "second"] {
+                    for name in ["\(id).json", "\(id).html", "\(id)-shown.json"] { try? FileManager.default.removeItem(atPath: "\(noteKeptDir)/\(name)") }
+                }
+                try? FileManager.default.removeItem(atPath: tables)
+                try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
+                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                startOver()
+            }
+            let link = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
+
+            // Act: the first Note's preview pinned; the second Note opened; the first one's preview unpinned, so it follows
+            // the pointer; then the pointer rests on the second Note's link, which is the same
+            keepNote("first", seq: 1, markdown: link)
+            let firstPreview = restOnTheOpenNotesLink(289...307)
+            if let firstPreview { press("コードをピン留め", in: firstPreview) }
+            keepNote("second", seq: 2, markdown: link)
+            if let firstPreview { press("ピン留めを外す", in: firstPreview) }
+            let followingBefore = previews.unpinned?.origin
+            _ = restOnTheOpenNotesLink(289...307)
+            let gaveWay = reach(within: 3) { self.previews.unpinned?.origin == "note-second" && self.previews.unpinned?.isDrawn == true }
+            let fromIt = gaveWay ? previews.unpinned.flatMap { fileItsEditorOpens($0, { started }) } : nil
+
+            // Assert
+            expect.equal(followingBefore, "note-first", "the preview that follows the pointer once unpinned")
+            expect.isTrue(gaveWay, found: "the preview on the second Note's link is \(previews.unpinned?.origin ?? "none")'s",
+                          expected: "the second Note's own preview")
+            expect.equal(fromIt, two, "the file its editor button opens")
         }
     }
 
