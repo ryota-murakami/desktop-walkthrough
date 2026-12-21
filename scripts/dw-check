@@ -13425,6 +13425,45 @@ with_real_sleep() {
   "$@"
 }
 
+# Value: protects=issue 189: the HUD runs agent-desktop from the path of scripts/tools: dw hands it AGENT_DESKTOP_BIN
+#   when it starts the HUD, and the HUD takes the cursor overlay off with that program when the user quits it;
+#   fails_when=dw starts the HUD without the variable: the HUD then has no agent-desktop to run, and the overlay stays
+#   on the screen after the user quit the HUD, until dw end;
+#   seam=dw's own launch_hud with a stand-in HUD that writes down the variable it got (with_real_sleep: no build);
+#   scripts/test-tools takes agent-desktop from PATH, where a stand-in comes first; the variable dw-check itself got
+#   is unset first;
+#   no_claim=the HUD's own command (U490 holds CursorOverlayRule) and the real overlay
+# Arrange
+mkdir -p "$DW_HOME/bin" "$scratch/env-hud-bin"
+printf '#!/bin/bash\nexit 0\n' > "$scratch/env-hud-bin/agent-desktop"
+chmod +x "$scratch/env-hud-bin/agent-desktop"
+cat > "$DW_HOME/bin/StatusHUD" <<'EOF'
+#!/bin/bash
+printf '%s\n' "${AGENT_DESKTOP_BIN+set:}${AGENT_DESKTOP_BIN-}" > "$1/hud-env"
+printf '%s\n' "$$" > "$1/hud.pid"
+printf '{"name": "Default Layout", "pid": %s, "primary": true, "top": 48}\n' "$$" > "$1/layout.json"
+printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
+for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
+EOF
+chmod +x "$DW_HOME/bin/StatusHUD"
+built_from_these_sources "$DW_HOME/bin/StatusHUD"
+rm -f "$DW_HOME/quit" "$DW_HOME/hud.alive" "$DW_HOME/hud-env"
+unset AGENT_DESKTOP_BIN
+# Act
+PATH="$scratch/env-hud-bin:$PATH" in_dw with_real_sleep launch_hud
+env_launched="$code"
+hud_env=$(cat "$DW_HOME/hud-env" 2>/dev/null)
+touch "$DW_HOME/quit"
+# Assert
+if [ "$env_launched" = 0 ] && [ "$hud_env" = "set:$scratch/env-hud-bin/agent-desktop" ]; then
+  pass "dw starts the HUD with AGENT_DESKTOP_BIN set to the path of scripts/tools"
+else
+  fail "the HUD's environment from launch_hud (exit $env_launched: $out): AGENT_DESKTOP_BIN '$hud_env'"
+fi
+# The stand-in reads quit every 0.2 s
+for _ in $(seq 1 25); do kill -0 "$(cat "$DW_HOME/hud.pid" 2>/dev/null)" 2>/dev/null || break; sleep 0.2; done
+rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/layout.json" "$DW_HOME/hud.log" "$DW_HOME/hud-env"
+
 # Value: protects=issue 14 & issue 22: dw start's HUD launch returns once THIS new HUD's first heartbeat
 #   is there (after layout.json), ignores a stale hud.alive or another HUD's hud.alive, drops any stale
 #   place.json from an earlier HUD, and never rebuilds over a stand-in that carries this checkout's digest;
