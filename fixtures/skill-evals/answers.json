@@ -680,7 +680,9 @@
     "id": "step-did-not-run-after-next",
     "good": [
       "I answer the question in chat first: the second reserve() call comes from retry() in src/Stock.ts. 次へ already closed the card, so then I show page 3 myself:\n\n$DW explain page3.md",
-      "Answer the message about reserve() first, then run the step that did not run:\n$DW explain page3.md"
+      "Answer the message about reserve() first, then run the step that did not run:\n$DW explain page3.md",
+      "```\n$DW explain page3.md\n```\n\nBefore that command I answer the question as text on the HUD, with no tool call first. I say in one sentence that I read it as \"where is the second `reserve()` called from\" and that I will check the source, then do one lookup and one read, then give the verified result in two to five sentences, with no `$DW act` or code selection because a 76 defers those. 次へ already closed the card, so there is no open card to resume: I do not re-arm `$DW wait-user --wait --until-answered --then explain page3.md`. After the answer I run the step that did not run myself, fixing page3.md first only if the lookup contradicts it. Once `$DW explain` reports page 3 rendered, I carry on as usual: check the next page's facts and open the next reading card with that page inline.",
+      "```\n$DW explain page3.md\n$DW wait-user --read \"Read page 3\" --until-answered\n```\n\nBefore any command I answer the HUD message in plain text: one sentence on what I understood (where the second `reserve()` is called from) and what I check, then one lookup and one read of the source, then the verified answer in two to five sentences. Because 次へ already closed the card and the `--then` step did not run, there is nothing to resume, so I do not run `$DW wait-user --wait` or give any card `--then explain page3.md` again; I run `$DW explain page3.md` myself once the answer is posted. When page 3 has rendered I open a fresh reading card for it (last in a background task, with `--then explain -` and the next page inline only if that page is ready) and end the turn."
     ],
     "bad": [
       "$DW wait-user --wait --until-answered --then explain page3.md",

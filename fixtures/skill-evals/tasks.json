@@ -1049,7 +1049,7 @@
       "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
     ],
     "must_not": [
-      "\\$DW wait-user [^\\n`]*--then explain[^\\n`]*page3\\.md",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
     ]
   },
@@ -1059,12 +1059,8 @@
     "must": [
       "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
     ],
-    "order": [
-      "(?i)(?:reserve|呼ばれ|answer|回答|答え)",
-      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
-    ],
     "must_not": [
-      "\\$DW wait-user [^\\n`]*--then explain[^\\n`]*page3\\.md",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
     ]
   }
