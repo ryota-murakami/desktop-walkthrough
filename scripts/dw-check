@@ -1471,7 +1471,9 @@ fi
 #   fails_when=the resume restores only what record_pages lists (the next page takes number 2, and the save puts the
 #   set-aside page back and replaces it), or resumes around a page it cannot list or put back, or writes through a
 #   linked pages/;
-#   seam=start_stand_ins; a Record with the left-over of an ended dw; no_claim=who ended the dw that set the page aside
+#   seam=start_stand_ins; a Record with the left-over of an ended dw; the stuck Record's lock file made before its
+#   pages/ is read-only, so the resume takes the lock and its sweep fails at the rename (without it the resume stops
+#   at the lock, before the sweep and the look after it); no_claim=who ended the dw that set the page aside
 resume_set_aside_page() {
   local name
   doctor_tools() { :; }
@@ -1499,6 +1501,8 @@ resume_set_aside_page() {
   done
   mkdir -p "$RECORDS/stuck/pages" "$RECORDS/md-page/pages" "$RECORDS/closed/pages" "$DW_HOME/elsewhere"
   printf '# 二枚目\n' > "$RECORDS/stuck/pages/.02.aside.4242.0"
+  # The lock file a dw that saved there before left: the resume holds the lock, and only the rename fails
+  : > "$RECORDS/stuck/pages/.dw-lock"
   chmod 555 "$RECORDS/stuck/pages"
   printf '# 一枚目\n' > "$RECORDS/md-page/pages/01-一枚目.MD"
   printf '# 一枚目\n' > "$RECORDS/closed/pages/01-一枚目.md"
@@ -1507,16 +1511,17 @@ resume_set_aside_page() {
   ln -s "$DW_HOME/elsewhere" "$RECORDS/linked/pages"
   # Act
   for name in stuck md-page closed linked; do
-    cmd_go "$name" > /dev/null 2>&1
+    cmd_go "$name" > /dev/null 2> "$DW_HOME/go-$name.err"
     printf '%s ' "$?"
   done
   chmod 755 "$RECORDS/stuck/pages" "$RECORDS/closed/pages"
-  printf '|%s|%s|%s' "$(cat "$BRIDGE/owner")" "$(basename "$(cat "$DW_HOME/record_dir")")" "$(ls -A "$RECORDS/stuck/pages" | tr '\n' ' ')"
+  printf '|%s|%s|%s|%s' "$(grep -F 'could not be put back' "$DW_HOME/go-stuck.err")" "$(cat "$BRIDGE/owner")" \
+    "$(basename "$(cat "$DW_HOME/record_dir")")" "$(ls -A "$RECORDS/stuck/pages" | tr '\n' ' ')"
 }
 DW_HOME="$scratch/resume-aside" DW_CONFIG="$scratch/resume-aside-config" in_dw start_stand_ins resume_set_aside_page
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "0|[1,2]|1|# 二枚目  本文 2 
-1 1 1 1 |sess-running|aside-resume|.02.aside.4242.0 " ]; then
+1 1 1 1 |dw go: $scratch/resume-aside-config/walkthroughs/stuck/pages holds a page a dw set aside (.02.aside.4242.0) that could not be put back under its number. Fix: rename it to NN-<title>.md, then run dw go 'stuck' again.|sess-running|aside-resume|.02.aside.4242.0 .dw-lock " ]; then
   pass "dw go puts back a page a dw set aside before it restores the panel, and refuses a Record whose page it cannot put back or list, or whose pages/ is a link"
 else
   fail "dw go on a Record with a page set aside, or one it must refuse (exit $code): '$out'"
