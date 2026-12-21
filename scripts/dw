@@ -260,12 +260,15 @@ timing_mark() {
 }
 
 # Whether the arguments of dw explain ask for a page (a file, or - for standard input), not for the panel to be
-# shown, hidden, cleared or read; prints "back" for a page that goes behind the app's window, else "front"
+# shown, hidden, cleared or read; prints "back" for a page that goes behind the app's window, else "front". The
+# options that take values skip them as cmd_explain does: one after --title, --page and --record, two after --local
 explain_page_place() {
   local place=front shows=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --title|--page|--record) shift; [ $# -eq 0 ] || shift ;;
+      # A URL and a file, either of which may look like an option (a file named --back)
+      --local) shift; [ $# -eq 0 ] || shift; [ $# -eq 0 ] || shift ;;
       --back) place=back; shift ;;
       --*) shift ;;
       *) shows=1; shift ;;
