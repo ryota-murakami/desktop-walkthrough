@@ -623,7 +623,9 @@ extension PreviewCheck {
         //   that file and not the last one given (issue 176); with no row of local.tsv the file is the one of the
         //   worktree that worktrees.tsv names for the link's commit, though a clone of the repository has the file too; a
         //   click whose editor does not start opens no link and leaves the notice that the editor did not open for the
-        //   Status bar;
+        //   Status bar; a click whose local rows no longer match the kept code starts the editor at the link's own line
+        //   and leaves the warning that the place could not be confirmed, and only the notice of the failed start when
+        //   the editor does not start;
         //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
         //   when the click comes (the mouse-down a real click starts with, CodePreviews.mouseDown, included), the editor
         //   gets the link's own line and not the moved one, the first button of the preview is not the editor the click
@@ -631,7 +633,8 @@ extension PreviewCheck {
         //   shows a notice starts one, a click starts one while the setting is off, a click looks the file up without
         //   the table of the Note or page the link was read from (the last file given opens), or the HUD leaves
         //   worktrees.tsv unread (another file name, or the table left out of its lookup) and the clone's file opens; or
-        //   a click whose launcher answers false opens the browser, or says nothing;
+        //   a click whose launcher answers false opens the browser, or says nothing; or the warning for rows that do not
+        //   match is lost, or stands in place of the notice of an editor that did not start;
         //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
         //   U482 hands CodeLink.localFile its rows as text and dw-check reads the rows dw writes, so no case read
         //   worktrees.tsv through the HUD's own lookup;
@@ -644,7 +647,8 @@ extension PreviewCheck {
         //   own tables local/page-1.tsv and the Note's local/note-<id>.tsv, written as dw writes them, name copies with
         //   four and five rows added; for the last two acts worktrees.tsv names a folder that holds the copy with three
         //   rows and clones.tsv a folder that holds the kept file, and a launcher that records what it is asked and
-        //   answers false stands for an editor that does not start;
+        //   answers false stands for an editor that does not start; for the acts of the rows that do not match local.tsv
+        //   names a copy of the kept file with its row 290 changed;
         //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
         //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
         //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); that dw
@@ -670,6 +674,8 @@ extension PreviewCheck {
             // For the act of the own tables: the page's and a Note's own file, with four and five rows added
             let ownTables = "\(explainDir)/code/local"
             let copyOfPage = "\(scratch)/Board-of-page.tsx", copyOfNote = "\(scratch)/Board-of-note.tsx"
+            // For the acts of the rows that do not match: the kept file with its row 290 changed
+            let copyChanged = "\(scratch)/Board-changed.tsx"
             let running = previews.runningApps
             // PhpStorm runs and gives no icon: its button then has the generic one
             previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil })] }
@@ -681,7 +687,7 @@ extension PreviewCheck {
                 previews.startEditor = launcher
                 try? FileManager.default.removeItem(atPath: table)
                 try? FileManager.default.removeItem(atPath: ownTables)
-                for file in [copy, copyOfPage, copyOfNote] { try? FileManager.default.removeItem(atPath: file) }
+                for file in [copy, copyOfPage, copyOfNote, copyChanged] { try? FileManager.default.removeItem(atPath: file) }
                 // Each table as it was before the case: a file that was not there is removed
                 for (path, before) in tablesBefore {
                     if let before { try? before.write(to: URL(fileURLWithPath: path), options: .atomic) } else { try? FileManager.default.removeItem(atPath: path) }
@@ -827,6 +833,30 @@ extension PreviewCheck {
             let notStarted = since(atNoStart)
             let noStartNotice = hud.notePopup.noticeLine()
             previews.startEditor = launcher
+            // Act: local.tsv names a copy whose row 290, one of the linked rows, was changed on this Mac. From the page
+            startOver()
+            var changedRows = kept.components(separatedBy: "\n")
+            if changedRows.count > 289 { changedRows[289] = "// changed on this Mac" }
+            try? changedRows.joined(separator: "\n").write(toFile: copyChanged, atomically: true, encoding: .utf8)
+            try? "acme/shop@\(Fixture.commit):\(board.path)\t\(copyChanged)\n".write(toFile: table, atomically: true, encoding: .utf8)
+            let atUnmatched = marked()
+            hover(board)
+            clickInPage(board)
+            let unmatched = since(atUnmatched)
+            let unmatchedNotice = hud.notePopup.noticeLine()
+            let atLinkedLine = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: copyChanged).resolvingSymlinksInPath().path, line: 289)
+            // Act: the same file, and the launcher that does not start the editor. From the page
+            startOver()
+            previews.startEditor = { editor, file, line in
+                _ = launcher(editor, file, line)
+                return false
+            }
+            let atUnmatchedNoStart = marked()
+            hover(board)
+            clickInPage(board)
+            let unmatchedNotStarted = since(atUnmatchedNoStart)
+            let unmatchedNoStartNotice = hud.notePopup.noticeLine()
+            previews.startEditor = launcher
 
             // Assert
             expect.equal(buttons, ["PhpStorm で開く"], "the first button of the preview")
@@ -848,6 +878,12 @@ extension PreviewCheck {
             expect.equal(notStarted.editors, [movedInWorktree], "what the launcher was asked for by a click whose editor then did not start")
             expect.equal([notStarted.page, notStarted.note, notStarted.previews], [[], [], []], "links opened in the browser by a click whose editor did not start (page, Note, preview header)")
             expect.equal(noStartNotice, "PhpStorm で開けませんでした", "the notice for the Status bar after a click whose editor did not start")
+            expect.equal(unmatched.editors, [atLinkedLine], "the editor, the file and the line of a start whose local rows do not match the kept code: the link's own first line")
+            expect.equal([unmatched.page, unmatched.note, unmatched.previews], [[], [], []], "links opened in the browser by a click whose local rows do not match (page, Note, preview header)")
+            expect.equal(unmatchedNotice, "手元のコードと一致する位置を確認できません。リンクの 289 行目を開きます", "the warning for the Status bar after that start")
+            expect.equal(unmatchedNotStarted.editors, [atLinkedLine], "what the launcher was asked for by the same click when the editor then did not start")
+            expect.equal([unmatchedNotStarted.page, unmatchedNotStarted.note, unmatchedNotStarted.previews], [[], [], []], "links opened in the browser by that click (page, Note, preview header)")
+            expect.equal(unmatchedNoStartNotice, "PhpStorm で開けませんでした", "the notice for the Status bar when the rows do not match and the editor did not start: the failed start alone")
         }
     }
 
