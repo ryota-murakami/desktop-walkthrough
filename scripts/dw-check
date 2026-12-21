@@ -14966,16 +14966,17 @@ sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 #   cannot be read passes; or the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code,
 #   the inner lines of a /* */ and of a <!-- --> comment) or a test of a fixed path, on a test (*.test.ts, *.test.tsx,
 #   *.spec.ts, *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the
-#   HUD's own program), on an option before a fixed path (pgrep -f, readlink -f), on a string test of one (-n), on a
-#   loop that tests each path of a list, or on this repository; or scripts/check no longer runs the step. Each line the
-#   step must pass names command -v and a word, as code does, so the step names that line once any one of its skips is
-#   gone;
+#   HUD's own program), on an option before a fixed path (pgrep -f, readlink -f; in a $( ) or backticks inside [ ] or
+#   [[ ]] too), on a string test of one (-n), on a loop that tests each path of a list, or on this repository; or
+#   scripts/check no longer runs the step. Each line the step must pass names command -v and a word, as code does, so
+#   the step names that line once any one of its skips is gone;
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
 #   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
 #   scripts/check;
 #   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), which,
 #   a test split over lines, a file test after a string inside its test that holds the test's end (], ;, &, | for [ ],
-#   ]] for [[ ]], and ;, &, |, ( or ) for test), and a // or /* inside a string
+#   ]] for [[ ]], and ;, &, |, ( or ) for test) or after a $( ) or backticks inside its test, and a // or /* inside a
+#   string
 # Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
 # test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
 # program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in
@@ -15011,6 +15012,10 @@ for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-un
   printf '%s\n' "const lookup = 'command -v node'" > "$scratch/$tree/packages/mirror/src/Row.spec.tsx"
   printf '%s\n' "const found = 'command -v node'" > "$scratch/$tree/packages/mirror/src/terminal.test.ts"
 done
+# An option before a fixed path in a command substitution inside a test, $( ) or backticks: it tests no path either
+printf '%s\n' 'if [ -n "$(pgrep -f "$PHPSTORM_BIN")" ]; then :; fi' '[[ "$(readlink -f "$AGENT_DESKTOP_BIN")" == /opt/* ]]' \
+  'while [ -z "`pgrep -f "$PHPSTORM_BIN"`" ]; do sleep 1; done' 'test -n "`readlink -f "$AGENT_DESKTOP_BIN"`" && echo linked' \
+  >> "$scratch/tools-clean/scripts/dw"
 printf '%s\n' 'jq_path=$(command -v jq)' 'echo $# ; command -v jq' 'echo ${#x} ; command -v jq' \
   'curl https://a.example/b#c; command -v jq' 'command -V jq' 'gh_path=$(type -P gh)' >> "$scratch/tools-lookup/scripts/dw"
 printf '%s\n' "const u = 'https://a.example/x'; run('command -v jq')" > "$scratch/tools-lookup/hooks/url.ts"
