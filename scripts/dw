@@ -3907,7 +3907,8 @@ explain_build() {
 #   files/NNNN.txt   what was read, byte for byte
 #   clones.tsv       the folder each <owner>/<repo> was found in, tried first the next time
 #   worktrees.tsv    the folder of a linked worktree of such a clone for each commit it has checked out
-#                    ("<owner>/<repo>@<commit>"): the HUD opens a link at that commit from there, not from the clone
+#                    ("<owner>/<repo>@<commit>"): the HUD looks a link at that commit up there before the clone, and
+#                    takes the clone's file when the worktree gives none
 #   local.tsv        an explicit working copy for a linked file (--local)
 # explain_build reads nothing itself: the HUD golden and the Handout build stay off the network.
 # Called by cmd_explain, explain_rebuild and explain_restore once their page is built. Nothing here may
@@ -4490,14 +4491,14 @@ code_read() {
 
 # Point the rows of OWNER/REPO in explain/code/worktrees.tsv at the linked worktrees of the clone code_read just read
 # from (CODE_CLONE), for a link at the full commit REF: one row for each commit a worktree has checked out
-# ("<owner>/<repo>@<commit>", a tab and the worktree's folder), so that the HUD opens a link at that commit from the
-# worktree, whose files are that commit's, and not from the clone, which may be on another branch. `git worktree list
-# --porcelain -z` is asked once for each clone in a run (the list of clones asked is CODE_WORK/worktrees-run.txt), outside
-# the code lock like every git call here; a clone it fails for changes nothing. Gets no row: the clone itself, a
-# worktree git marks prunable, a bare one, one at the commit the clone has checked out (the clone serves it), and
-# one whose folder holds a control character (it cannot be a row); of two worktrees at a commit the first listed
-# has the row. A tag or a branch has no worktree: a link to one asks for no listing. Called by explain_code_run after
-# code_read
+# ("<owner>/<repo>@<commit>", a tab and the worktree's folder), so that the HUD looks a link at that commit up in the
+# worktree, whose files are that commit's, before the clone, which may be on another branch (it takes the clone's file
+# when the worktree gives none). `git worktree list --porcelain -z` is asked once for each clone in a run (the list of
+# clones asked is CODE_WORK/worktrees-run.txt), outside the code lock like every git call here; a clone it fails for
+# changes nothing. Gets no row: the clone itself, a worktree git marks prunable, a bare one, one at the commit the
+# clone has checked out (the clone serves it), and one whose folder holds a control character (it cannot be a row); of
+# two worktrees at a commit the first listed has the row. A tag or a branch has no worktree: a link to one asks for no
+# listing. Called by explain_code_run after code_read
 code_worktrees() {
   local owner="$1" repo="$2" ref="$3" clone="${CODE_CLONE:-}" listing="$CODE_WORK/worktrees.list" rows="$CODE_WORK/worktrees.rows"
   code_is_commit "$ref" || return 0

@@ -59,7 +59,7 @@ The steps of one section, explained in the order the code runs (a Call Stack, a 
 _Avoid_: sequence, flow, chain
 
 **Code link**:
-A link to a file of a GitHub repository at a commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>#L<from>-L<to>`, on an Explainer page or in a Note. Every class, method, function and file such a text names is one: a class, method or function links to its declaration (its `class` or `function` line), a file to the file. Hover shows its Code preview. A click opens the file in the first running editor. The file comes from the `--local` pair when the link has one, else from the worktree that has the commit checked out, else from the clone. With no such file, or no editor running, the click opens GitHub.
+A link to a file of a GitHub repository at a commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>#L<from>-L<to>`, on an Explainer page or in a Note. The manual asks the agent to write every class, method, function and file such a text names as one (a class, method or function links to its declaration, its `class` or `function` line; a file to the file); `dw` and the HUD neither make nor check those links. Hover shows its Code preview. A click opens the file in the first running editor when the Code preview shows the code. The file comes from the `--local` pair when the link has one, else from a worktree that `dw` listed when it read a file of that repository and whose row is still there, else from the clone. With no such file, or no editor running, the click opens GitHub.
 _Avoid_: GitHub link, source link
 
 **Code preview**:
