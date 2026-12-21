@@ -7295,18 +7295,27 @@ hud_sources_for() {
 # replaces a program (issue 209), from its look at the program to the new HUD's first heartbeat: no other checkout's dw
 # puts its own program in place in between, and one put there before is built again from this checkout's sources
 # first. So the page a HUD starts with is the one made for its program, and hud.sources names that HUD and its
-# program's digest (hud_sources_for, issue 192). A HUD alive by the time the lock is had (another command launched it
-# meanwhile) ends the launch with 0, its page and heartbeat untouched. Called by cmd_start and ensure_hud, neither of
-# which holds fd 5 then
+# program's digest (hud_sources_for, issue 192). A HUD alive by the time the lock is had was launched by another command
+# meanwhile. For ensure_hud it ends the launch with 0, its page and heartbeat untouched. For a start ("own"), which quit
+# the HUD before it, that HUD came from another session's command, started with that session's chat window and owner
+# pid: it is quit, and the start launches its own. Called by cmd_start (with "own") and ensure_hud, neither of which
+# holds fd 5 then
 launch_hud() {
-  local digest="" launched waited=0
+  local digest="" launched waited=0 other
   prepare_assets
   # The dispatcher made it for every command: a process only for a caller that did not run through it
   [ -d "$DW_HOME/bin" ] || mkdir -p "$DW_HOME/bin"
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
   if hud_alive; then
-    release_lock 5
-    return 0
+    if [ "${1:-}" != own ]; then
+      release_lock 5
+      return 0
+    fi
+    # Read before the HUD is asked: it removes hud.pid a moment before its process ends
+    other=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
+    touch "$DW_HOME/quit"
+    wait_hud_gone 30 "$other" || kill "${other:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
+    rm -f "$DW_HOME/quit"
   fi
   # The one look at the program, under the lock: built here when it is not this checkout's (missing, of other sources,
   # or another checkout's dw put its own in place)
@@ -7834,7 +7843,7 @@ cmd_start() {
   rm -f "$DW_HOME/hud-closed-by-user"
   printf '%s' "${owner:-}" > "$DW_HOME/owner.pid"
   printf '%s' "${chat:-}" > "$DW_HOME/chat_window"
-  launch_hud || launch_status=$?
+  launch_hud own || launch_status=$?
   wait "$session_job"
   ad_status=$?
   # The sources can change during preparation. hud_build already named the build log.
