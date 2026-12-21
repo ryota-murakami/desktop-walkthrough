@@ -850,6 +850,32 @@ else
   fail "the renderer's build with a digest that cannot be taken or written, or a source changed during it: unreadable '$renderer_unreadable' | not written '$renderer_not_written' | gone after swiftc '$renderer_gone_after' | changed '$code:$out'"
 fi
 
+# Value: protects=issue 210: a folder at bin/HandoutRenderer, with a digest beside it that matches this checkout, is
+#   no renderer: dw does not take it for current, and the build ends with 1, says why in handout-build.log, moves no
+#   program into the folder and leaves no digest;
+#   fails_when=program_current takes a folder for a program (-x alone holds for a folder), or swift_build's mv -f moves
+#   the new program into the folder and writes a digest beside it;
+#   seam=a scratch checkout and a swiftc of the case's own (with_renderer_build); no_claim=what the real Swift compiler
+#   builds, or a link or a pipe at that path
+renderer_at_a_folder() {
+  SKILL_DIR="$1"
+  mkdir -p "$HANDOUT_BIN"
+  swift_sources_digest "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}" > "$HANDOUT_BIN.sources"
+  # Act
+  if handout_current; then echo current; else echo 'not current'; fi
+  handout_renderer 2>/dev/null
+  printf 'build %s|%s|%s|%s\n' "$?" "$(ls -A "$HANDOUT_BIN" | tr '\n' ' ')" \
+    "$([ -f "$HANDOUT_BIN.sources" ] && echo digest || echo 'no digest')" "$(head -n 1 "$DW_HOME/handout-build.log" 2>/dev/null)"
+}
+DW_HOME="$scratch/renderer-folder" in_dw with_renderer_build renderer_at_a_folder "$(handout_checkout "$scratch/renderer-folder-checkout")"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "not current
+build 1||no digest|$scratch/renderer-folder/bin/HandoutRenderer is not a plain file: remove it, then build again" ]; then
+  pass "a folder at the renderer's path is no renderer: the build ends with 1, says why, and moves nothing into it"
+else
+  fail "a folder at the renderer's path (exit $code): '$out'"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session;
