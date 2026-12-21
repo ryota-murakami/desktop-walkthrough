@@ -17089,6 +17089,37 @@ else
 fi
 : > "$gui_case/end"
 
+# Value: protects=issue 205: a GUI check that finds the lock taken a moment ago, before the run that took it wrote its
+#   line, names that run once the line comes, not the run before it, whose line the file still holds (as two checks
+#   started at once do: the loser read the line before 47 times of 50 in QA's race);
+#   fails_when=the check names the line it read first: the run before, as ended with a process it started still
+#   holding the lock, or a run that wrote no line;
+#   seam=a bash that takes the lock as gui_lock does and writes its line a second later; the lock's file first holds
+#   the line of a run that ended;
+#   no_claim=the real HUD, and a holder that never writes its line (the check then names the line it found)
+# Arrange: the line a run left as it ended, then a holder that writes its own line a second after it took the lock
+sleep 0 &
+gui_ended_pid=$!
+wait "$gui_ended_pid"
+printf 'hud-acting-check (pid %s, since 00:00:00, in %s)\n' "$gui_ended_pid" "$DW_SKILL_DIR" > "$gui_case/gui.lock"
+rm -f "$gui_case/ready" "$gui_case/swiftc-calls"
+gui_late_pid=$(DW_GUI_LOCK_FILE="$gui_case/gui.lock" /bin/bash -c 'cd "$1" && source scripts/gui-lock \
+  && exec 19>> "$(gui_lock_file)" && gui_lock_take 0 && : > "$2/ready" && sleep 1 \
+  && printf "hud-preview-check (pid %s, since %s, in %s)\n" "$$" "$(date +%H:%M:%S)" "$PWD" > "$(gui_lock_file)" \
+  && exec sleep 60' _ "$DW_SKILL_DIR" "$gui_case" > /dev/null 2>&1 & echo "$!")
+gui_wait_for "$gui_case/ready"
+# Act
+gui_beside_late=$(gui_run hud-acting-check --no-screen)
+kill "$gui_late_pid" 2> /dev/null
+gui_wait_gone "$gui_late_pid"
+# Assert: the N5 line names the holder, with no word of the run before, and nothing was built
+if [[ "$gui_beside_late" == *"hud-acting-check: not checked: N5, another GUI check runs on this desktop: hud-preview-check (pid $gui_late_pid, since "*", in $DW_SKILL_DIR)"$'\n'"exit 3" ]] \
+  && [ ! -e "$gui_case/swiftc-calls" ]; then
+  pass "a GUI check that finds the lock taken a moment ago names the run that took it, not the run before"
+else
+  fail "a GUI check beside a lock taken a moment ago (the holder pid $gui_late_pid, the run before pid $gui_ended_pid): '$gui_beside_late' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+fi
+
 echo "== A unit test that fails"
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=hud-unit exits 1 when one of its tests fails, names that test with what it found and expected, and
