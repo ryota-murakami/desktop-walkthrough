@@ -1318,6 +1318,41 @@ fi
 #   is refused all the same; why_new=the rows above run with bridge.lock free, where a look under the lock gives the
 #   same line and the same one build; seam=none (hold_like_another_dw holds bridge.lock; DW_LOCK_WAIT=0, so a start that
 #   asks for the lock first gives up at once); no_claim=none beyond protects
+# Value: protects=issue 185: a reader of bridge/owner never finds it empty while dw go writes it: the new owner is
+#   written under another name and renamed into place; an owner that cannot be put in place ends the start with 1,
+#   with no owner and no watch.gen left, so the earlier session's Bridge cannot take the new walkthrough;
+#   fails_when=cmd_start writes the owner in place (the shell empties the file before it writes the id: another
+#   session's --then is told the walkthrough was started outside Claude Code), or goes on with the earlier owner beside
+#   the new watch.gen when the new one could not be written;
+#   seam=start_stand_ins; a printf of the case's own that looks at bridge/owner whenever it runs (the redirection of
+#   the owner's write is open by then), and an mv that fails for bridge/owner; no_claim=the Bridge's own read of the
+#   file (hooks/register.ts)
+owner_by_rename() {
+  printf() {
+    if [ -e "$BRIDGE/owner" ] && [ ! -s "$BRIDGE/owner" ]; then echo empty >> "$DW_HOME/owner-looks"; fi
+    builtin printf "$@"
+  }
+  mkdir -p "$BRIDGE"
+  builtin printf 'sess-old' > "$BRIDGE/owner"
+  # Act
+  CLAUDE_CODE_SESSION_ID=sess-new cmd_start > /dev/null 2>&1
+  builtin printf '%s|%s|%s\n' "$?" "$(cat "$BRIDGE/owner")" "$(cat "$DW_HOME/owner-looks" 2>/dev/null)"
+  # Act: the rename into place fails
+  mv() { case "${!#}" in "$BRIDGE/owner") return 1 ;; esac; command mv "$@"; }
+  builtin printf 'sess-old' > "$BRIDGE/owner"
+  CLAUDE_CODE_SESSION_ID=sess-new cmd_start > /dev/null 2> "$DW_HOME/owner-err"
+  builtin printf '%s|%s|%s|%s' "$?" "$([ -e "$BRIDGE/owner" ] && cat "$BRIDGE/owner" || echo 'no owner')" \
+    "$([ -e "$BRIDGE/watch.gen" ] && echo watch.gen || echo 'no watch.gen')" "$(cat "$DW_HOME/owner-err")"
+}
+DW_HOME="$scratch/owner-rename" DW_CONFIG="$scratch/owner-rename-config" in_dw start_stand_ins owner_by_rename
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|sess-new|
+1|no owner|no watch.gen|dw: the walkthrough's owner could not be written into $scratch/owner-rename/bridge/owner: nothing was started. Fix: make that folder writable, then run dw go again." ]; then
+  pass "dw go puts the new owner in place by rename, never empty, and a start whose owner cannot be put in place ends with 1 and leaves no owner"
+else
+  fail "the owner's write (exit $code): '$out'"
+fi
+
 # Value (coverage audit of /gstack-ship, dw go over a page set aside): protects=issue 169 (engineering review): dw go
 #   ends with 1 and the line of pages without a journal, before the build and the running walkthrough, on a folder whose
 #   only page a dw left aside (pages/.01.aside.*) and that has no journal.md; fails_when=the look for pages set aside or
