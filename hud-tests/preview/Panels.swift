@@ -191,17 +191,19 @@ extension PreviewCheck {
         //   with a preview that shows a notice in place of the code (its panel says the click opens GitHub), and with no
         //   file on this Mac;
         //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
-        //   when the click comes, the editor gets the link's own line and not the moved one, the first button of the
-        //   preview is not the editor the click opens (an editor with no icon lost its button), a link with no file
-        //   starts an editor, a link whose preview shows a notice starts one, or a click starts one while the setting
-        //   is off;
+        //   when the click comes (the mouse-down a real click starts with, CodePreviews.mouseDown, included), the editor
+        //   gets the link's own line and not the moved one, the first button of the preview is not the editor the click
+        //   opens (an editor with no icon lost its button), a link with no file starts an editor, a link whose preview
+        //   shows a notice starts one, or a click starts one while the setting is off;
         //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
         //   seam=CodePreviews.runningAppIDs lists PhpStorm alone, and CodePreviews.launchEditor, Explainer.open and
-        //   NotePopup.openLink keep what they were given (hold); the setting is switched off through the store, as W10
-        //   does, and the pointer is brought to the link with it off; local.tsv names a copy of the kept Board.tsx with three
-        //   rows added at its top for Board.tsx and for src/status/missing.ts, whose entry in the index says that the
-        //   commit has no such file;
-        //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer, and the link a
+        //   NotePopup.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
+        //   the HUD's click watcher calls at the first thing of a real click (the watcher is off here, as in W48); the
+        //   setting is switched off through the store, as W10 does, and the pointer is brought to the link with it off;
+        //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
+        //   src/status/missing.ts, whose entry in the index says that the commit has no such file;
+        //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
+        //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
         //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close)
         report.test("W61", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, and with no file on this Mac, no code in its preview or the Code preview off opens the link as the page wrote it") { expect in
             // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
@@ -233,9 +235,10 @@ extension PreviewCheck {
                  noteOpened.dropFirst(mark[2]).map(\.absoluteString), opened.dropFirst(mark[3]).map(\.absoluteString))
             }
             /// Click a link of the Explainer's page, and wait until the click has done something (started an editor or
-            /// opened a link) and a moment more for a second thing
+            /// opened a link) and a moment more for a second thing. The mouse-down a real click starts with comes first
             func clickInPage(_ link: FixtureLink) {
                 let before = marked()
+                previews.mouseDown()
                 explainer.evaluate("""
                 (() => {
                   const link = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(link.href)'));
@@ -245,8 +248,9 @@ extension PreviewCheck {
                 reach(within: 5) { marked() != before }
                 spin(0.2)
             }
-            /// Show a Note with the link, rest the pointer on it (the Note reports the link under the pointer), click it,
-            /// and wait as clickInPage does. With the Code preview off the HUD keeps no link: `reported` is false then
+            /// Show a Note with the link, rest the pointer on it (the Note reports the link under the pointer), send the
+            /// mouse-down and click it, and wait as clickInPage does. With the Code preview off the HUD keeps no link:
+            /// `reported` is false then
             func clickInNote(_ id: String, _ link: FixtureLink, reported: Bool = true) -> Bool {
                 guard showNote(id, markdown: "[\(link.path)](\(urlOf(link)))") else { return false }
                 _ = noteAnswer("""
@@ -261,6 +265,7 @@ extension PreviewCheck {
                     spin(0.3)
                 }
                 let before = marked()
+                previews.mouseDown()
                 _ = noteAnswer("document.querySelector('#content a').click()")
                 reach(within: 5) { marked() != before }
                 spin(0.2)
